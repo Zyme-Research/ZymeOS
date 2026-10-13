@@ -34,9 +34,9 @@ One shell, built in-house, for both the Linux session and the contained world on
 | Component | What it is | Status | Priority | Phase | Lives in |
 |---|---|---|---|---|---|
 | Session / compositor | A minimal Wayland compositor (River or Wayfire, still open) configured as the Zyme session. It manages windows; the shell draws on top. | idea | unranked | 7 | — |
-| Start menu (launcher) | Search and launch apps. 380px panel standing on the taskbar at bottom left; opened by the logo or Ctrl+Space, Up/Down/Enter to pick. Filters a hard-coded roster, launches nothing yet. | exploring | unranked | 7, pulled forward | `crates/zyme-shell/` |
+| Start menu (launcher) | Search and launch apps. 380px panel standing on the taskbar at bottom left; opened by the logo or Ctrl+Space, Up/Down/Enter to pick. Lists apps from `.desktop` files carrying `X-Zyme-Glyph` and starts them as processes. | exploring | unranked | 7, pulled forward | `crates/zyme-shell/` |
 | Top bar | Clock, workspaces, a few status items. Skeleton: 44px bar, workspace micro cells (static, no compositor yet), mono clock. | exploring | unranked | 7, pulled forward | `crates/zyme-shell/` |
-| Taskbar (dock) | Running apps, nothing pinned: a cell appears when an app is launched from the start menu. Full-width 44px bar, Zyme logo as start button, two-letter mono glyphs, focused app marked by a 3px rule. | exploring | unranked | 7, pulled forward | `crates/zyme-shell/` |
+| Taskbar (dock) | Running apps, nothing pinned: one cell per app with an open window, from the compositor's window list (`wlr-foreign-toplevel-management`). The rule follows focus; a click focuses the app. Without that protocol it tracks the processes the shell started. Full-width 44px bar, Zyme logo as start button, two-letter mono glyphs, focused app marked by a 3px rule. | exploring | unranked | 7, pulled forward | `crates/zyme-shell/` |
 | Shutdown ritual | The machine's own way of ending a session, distinct from quitting. | idea | unranked | 5 | — |
 | Contained-world host | The full-screen macOS/Windows app that runs the shell and hosts the sub-apps. How the sub-apps run inside it is still open (§8, "Contained-world shell"). | idea | unranked | 5 | — |
 
@@ -59,7 +59,7 @@ One shell, built in-house, for both the Linux session and the contained world on
 |---|---|---|---|---|---|
 | Package build | Builds every workspace crate into a `.deb` inside a Debian trixie container and publishes a flat apt repo. | building | — | — | `build/` |
 | VM preview loop | A QEMU/KVM Debian baseline for checking things as Zyme OS. | building | — | — | `vm/` |
-| Smoke test | `zyme-hello`: lists the GPUs wgpu can see. Proves the build-to-VM pipeline works. | building | — | — | `crates/zyme-hello/` |
+| Smoke test | `zyme-hello`: lists the GPUs wgpu can see. Proves the build-to-VM pipeline works. With `--window` it opens a window, and its `.desktop` file makes it the first app the start menu launches. | building | — | — | `crates/zyme-hello/` |
 | Metapackage | Pulls in the Zyme apps, the shell and the session. | idea | unranked | 7 | `core/distro.md` |
 | Preseeded install | An installer that doesn't ask questions. | idea | unranked | 7 | `core/distro.md` |
 | ISO recipe | `live-build` recipe; `build/zbuild iso` produces the live ISO. The MVP boots in the VM. | building | unranked | 7 | `build/live/`, `core/distro.md` |

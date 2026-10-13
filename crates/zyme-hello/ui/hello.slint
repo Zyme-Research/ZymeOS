@@ -1,0 +1,53 @@
+// The window `zyme-hello --window` opens: the same GPU list, in the desktop
+// language. Fonts and colours are borrowed from the shell until there is a
+// shared design-system crate.
+import "../../zyme-shell/ui/assets/fonts/Inter-Regular.ttf";
+import "../../zyme-shell/ui/assets/fonts/JetBrainsMono-Regular.ttf";
+
+export component Hello inherits Window {
+    in property <string> version;
+    in property <[string]> adapters;
+
+    title: "Zyme Hello";
+    preferred-width: 520px;
+    preferred-height: 280px;
+    background: #1a1a1a;
+    default-font-family: "Inter";
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 12px;
+        alignment: start;
+
+        Text {
+            text: "ZYME HELLO";
+            font-size: 11px;
+            letter-spacing: 0.064 * 11px;
+            color: #8f8f88;
+        }
+
+        Text {
+            text: "Launched from the start menu. The GPUs wgpu can see:";
+            font-size: 14px;
+            color: #e9e9e3;
+            wrap: word-wrap;
+        }
+
+        Rectangle { height: 1px; background: #e9e9e338; }
+
+        for adapter in root.adapters: Text {
+            text: adapter;
+            font-family: "JetBrains Mono";
+            font-size: 12px;
+            color: #e9e9e3;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: root.version;
+            font-family: "JetBrains Mono";
+            font-size: 11px;
+            color: #8f8f88;
+        }
+    }
+}

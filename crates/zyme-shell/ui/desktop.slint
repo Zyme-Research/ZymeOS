@@ -10,14 +10,19 @@ export { AppEntry }
 
 export component Desktop inherits Window {
     in property <string> clock;
-    // Running apps, in launch order. Nothing is pinned.
+    // Apps with open windows (or, without the compositor's window list, live
+    // processes the shell started), in order of appearance. Nothing is pinned.
     in property <[AppEntry]> running;
+    // The id of the app holding keyboard focus.
     in property <string> focused;
     in property <[AppEntry]> results;
     in-out property <bool> start-open;
     callback launch(string);
     callback activate(string);
     callback query-changed(string);
+    // Raised from Rust when a process the shell started has exited (used
+    // only without the window list).
+    callback exited(string);
 
     function open-start() {
         root.start-open = true;

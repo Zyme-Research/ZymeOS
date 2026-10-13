@@ -6,6 +6,24 @@
 
 ---
 
+## 2026-10-13 — the taskbar follows the compositor's windows
+
+- **[decided]** **The taskbar shows every open window's app, from the compositor's window list** (`wlr-foreign-toplevel-management`), not only what the shell launched. One cell per app (grouped by the window's Wayland `app_id`) in order of its first window; the rule marks the app holding focus; a click asks the compositor to focus that app's newest window. *A taskbar that only knew its own children would miss every window opened another way, and couldn't tell which one has focus.* The listener runs on its own Wayland connection and thread, in `toplevels.rs`, the thin Linux platform layer that §4.2 set aside. → `crates/zyme-shell/src/toplevels.rs`
+- **[decided]** **An app's `.desktop` file name is its `app_id`.** Each Zyme app sets its window's `app_id` to that name (`slint::set_xdg_app_id`), so the shell matches windows to registry entries and their glyphs. Apps without a Zyme entry still get a cell, with a glyph from their `app_id` (`foot` reads `Fo`). Start-menu and taskbar callbacks now pass this id, not the display name. The shell's own window (`zyme-shell`) is left out.
+- **[decided]** **Fallback:** where the protocol is missing (macOS, Windows, X11, GNOME's compositor), the taskbar keeps tracking the processes the shell started, as before. *The contained world has no compositor, so it needs this path anyway.*
+- Tested on the Hyprland dev host: cells appeared for windows already open; a window opened outside the shell got its cell and the rule; closing it removed the cell; activating a cell moved compositor focus and the rule followed. **[open]** Clicking the focused app's cell does nothing yet (Windows minimises); there is no close from the taskbar yet; the list covers every workspace.
+
+---
+
+## 2026-10-13 — how the shell finds and starts apps
+
+- **[decided]** **Apps are registered with freedesktop `.desktop` files**, installed by each app's `.deb` into `/usr/share/applications/`. The shell reads the XDG data directories in priority order (`$XDG_DATA_HOME`, then `$XDG_DATA_DIRS`). *It's the Linux standard, so packaging stays boring: one extra asset per app. An app appears in the start menu by being installed.* Only entries with a **`X-Zyme-Glyph`** key (the two-letter taskbar glyph) are listed. *The start menu offers Zyme apps, not every program the host has.* Debug builds also read `crates/*/*.desktop`, so `cargo run` offers apps straight from source. → `crates/zyme-shell/src/apps.rs`
+- **[decided]** **The shell starts apps as child processes.** A bare program name is looked up beside the shell's own executable first (`/usr/bin` when installed, `target/debug` in development), then on `PATH`. Each process is reaped on its own thread. When the last process of an app exits, its taskbar cell goes. Focus and window state still need the compositor's window list (`wlr-foreign-toplevel-management`), which is the next step. Support for that protocol is now a requirement in the River vs Wayfire choice.
+- **[decided]** **`zyme-hello` is the first launchable app.** `zyme-hello --window` opens its GPU list in a window; plain `zyme-hello` still prints and exits, so the ISO's console boot test is unchanged. Its window uses Slint because that's already in the workspace. *It's a smoke test, not a decision on the apps' toolkit (§8, item 2, stays [open]).*
+- **[decided]** The build container installs **`libfontconfig-dev`**. *Slint links fontconfig, so neither `zyme-shell` nor the new `zyme-hello` could be packaged without it. Found the first time `zyme-shell` went through `zbuild`.* → `build/Containerfile`
+
+---
+
 ## 2026-10-13 — desktop language v0 and the taskbar
 
 - **[decided]** **The desktop's visual language is "Desktop language v0"**, a page in the Paper file *ZymeOS Desktop Design*. It cherry-picks the atoms of the v1 web-tool spec (page 1 of that file) and restates them for a whole machine. The atoms: two values (ground `#1A1A1A`, ink `#E9E9E3`), one 1px line weight, zero radius, interaction on the border, and one alarm hue (`#A9FF00`). *v1 was written for one dense web tool; the desktop keeps its atoms and leaves its app-specific parts (rails, sliders, the inverted primary action) to the apps.* The shell's `ui/theme.slint` mirrors the page's token section one to one. → `crates/zyme-shell/ui/theme.slint`

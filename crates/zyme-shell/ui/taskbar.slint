@@ -104,8 +104,8 @@ export component Taskbar inherits Rectangle {
 
         for app in root.apps: TaskCell {
             app: app;
-            focused: app.name == root.focused;
-            clicked => { root.activate(app.name); }
+            focused: app.id == root.focused;
+            clicked => { root.activate(app.id); }
         }
 
         Rectangle { horizontal-stretch: 1; }

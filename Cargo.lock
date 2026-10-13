@@ -5935,17 +5935,21 @@ dependencies = [
 
 [[package]]
 name = "zyme-hello"
-version = "0.1.0"
+version = "0.2.1"
 dependencies = [
  "pollster",
+ "slint",
+ "slint-build",
  "wgpu",
 ]
 
 [[package]]
 name = "zyme-shell"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "slint",
  "slint-build",
+ "wayland-client",
+ "wayland-protocols-wlr",
 ]

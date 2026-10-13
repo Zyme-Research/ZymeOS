@@ -94,7 +94,7 @@ export component StartMenu inherits Rectangle {
 
     function launch-selected() {
         if (root.selected >= 0 && root.selected < root.results.length) {
-            root.launch(root.results[root.selected].name);
+            root.launch(root.results[root.selected].id);
         }
     }
 
@@ -167,7 +167,7 @@ export component StartMenu inherits Rectangle {
             for app[i] in root.results: ResultRow {
                 app: app;
                 selected: i == root.selected;
-                clicked => { root.launch(app.name); }
+                clicked => { root.launch(app.id); }
             }
 
             if root.results.length == 0: Text {

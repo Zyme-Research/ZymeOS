@@ -351,7 +351,7 @@ The notes establish that a brush is an *operator* (what it samples, how it displ
 ### Later
 
 - **Contained-world shell.** *Partly settled on 13 October: it's Zyme's own shell, shared with the Linux session (§4.2).* ~~Which UI toolkit?~~ *Slint, decided 13 October.* **[open]** How do sub-apps run inside it on macOS and Windows: separate processes behind one full-screen surface, or embedded? How does desktop Zyme (Electron, later Tauri) live inside it?
-- **Distro tooling.** ~~`live-build` or `debos`?~~ *`live-build`, decided 13 October.* **[open]** Wayfire or River? *The own-shell decision narrows this to window management plus `wlr-layer-shell` (`core/distro.md` §4).*
+- **Distro tooling.** ~~`live-build` or `debos`?~~ *`live-build`, decided 13 October.* **[open]** Wayfire or River? *The own-shell decision narrows this to window management plus `wlr-layer-shell` (`core/distro.md` §4). The taskbar adds `wlr-foreign-toplevel-management` (the window list, focus and close); whichever compositor is chosen must support it (13 October).*
 - **The Composter's open questions** (§5).
 - **Social infrastructure**, agents, and constraint packs.
 - **Newsletter build.**

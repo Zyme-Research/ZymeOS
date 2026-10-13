@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Zyme Hello
+Comment=Lists the GPUs wgpu can see
+Exec=zyme-hello --window
+Terminal=false
+Categories=System;
+X-Zyme-Glyph=He

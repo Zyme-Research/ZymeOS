@@ -39,6 +39,9 @@ export global Theme {
 }
 
 export struct AppEntry {
+    // The app's id: its .desktop file name, which is also the app_id its
+    // windows carry. Callbacks pass this, never the display name.
+    id: string,
     name: string,
     // Two letters of JetBrains Mono: the iconography. Apps carry no colour.
     glyph: string,

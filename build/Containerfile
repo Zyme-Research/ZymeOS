@@ -16,3 +16,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         live-build debootstrap squashfs-tools xorriso mtools dosfstools cpio \
         grub-efi-amd64-bin grub-pc-bin isolinux syslinux-common \
     && rm -rf /var/lib/apt/lists/*
+
+# Headers for crates that link system libraries at build time. Slint's text
+# stack links fontconfig. Kept last so adding one doesn't rebuild the layers above.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libfontconfig-dev \
+    && rm -rf /var/lib/apt/lists/*
