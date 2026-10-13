@@ -1,0 +1,11 @@
+Package: zyme-terminal
+Version: 0.1.0
+Architecture: all
+Section: x11
+Priority: optional
+Maintainer: stewrat
+Depends: foot, fonts-jetbrains-mono
+Description: Zyme OS terminal (foot in the desktop language)
+ foot, a small Wayland-native terminal, started with Zyme's colours, type
+ and spacing, and listed in the start menu as Terminal. A person's own
+ ~/.config/foot/foot.ini still wins.

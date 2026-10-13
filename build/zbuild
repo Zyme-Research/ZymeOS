@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# zbuild — build every workspace crate (and every metapackage in build/meta)
+# zbuild — build every workspace crate (and every no-code package in build/meta)
 # into a .deb inside Debian trixie, then publish them as a flat apt repository in dist/repo.
 #
 #   zbuild           build all packages and refresh the repo index
@@ -39,7 +39,8 @@ case "${1:-}" in
           grep -q "^\[package.metadata.deb\]" "$manifest" || continue
           cargo deb --locked --manifest-path "$manifest" --output dist/repo/
         done
-        # Metapackages have no code: just a control file naming what to install.
+        # Packages with no code: a control file naming what to install, plus any
+        # files they ship (zyme-terminal: a launcher and a foot config).
         for meta in build/meta/*/; do
           dpkg-deb --root-owner-group --build "$meta" dist/repo/
         done

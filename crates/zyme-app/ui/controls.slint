@@ -120,6 +120,12 @@ export component ZField inherits Rectangle {
     callback edited(string);
     callback accepted(string);
 
+    // Puts the caret here with the text selected, ready to be typed over.
+    public function focus-input() {
+        input.focus();
+        input.select-all();
+    }
+
     height: Theme.control;
 
     Text {
@@ -140,6 +146,9 @@ export component ZField inherits Rectangle {
         font-family: root.mono ? Theme.mono : Theme.sans;
         font-size: Theme.text-base;
         color: Theme.ink;
+        // Selected text inverts, rather than taking the platform's hue.
+        selection-background-color: Theme.ink;
+        selection-foreground-color: Theme.ground;
         vertical-alignment: center;
         single-line: true;
         edited => { root.edited(self.text); }

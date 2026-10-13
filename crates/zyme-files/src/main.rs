@@ -1,0 +1,875 @@
+//! Files: Zyme's file browser, the same on every platform.
+//!
+//! `zyme-files [PATH]` browses. `zyme-files --pick [--title T] [--kind K]
+//! [--ext png,jpg]` is the picker every app opens through
+//! `zyme_app::pick_file`: it prints the chosen path and exits 0, or exits 1
+//! when the person cancels.
+//!
+//! The state lives here, in [`Browser`]; the window only shows it and reports
+//! what was pressed. Every action goes through [`Ctx::act`], which then pushes
+//! the new state to the window.
+
+mod listing;
+mod ops;
+mod thumbs;
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::pin::Pin;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::rc::Rc;
+
+use futures_core::Stream;
+use slint::{Image, Model, ModelRc, SharedString, VecModel};
+
+use listing::{Column, Entry};
+use ops::Paste;
+use thumbs::Thumbnailer;
+
+slint::include_modules!();
+
+const USAGE: &str = "usage: zyme-files [PATH]\n       zyme-files --pick [--title TITLE] [--kind KIND] [--ext png,jpg] [PATH]";
+
+#[derive(Default)]
+struct Options {
+    start: Option<PathBuf>,
+    picking: bool,
+    title: Option<String>,
+    kind: Option<String>,
+    extensions: Vec<String>,
+}
+
+fn options() -> Result<Options, String> {
+    let mut options = Options::default();
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        let mut value = |flag: &str| {
+            args.next().and_then(|v| v.into_string().ok()).ok_or_else(|| format!("{flag} needs a value"))
+        };
+        match arg.to_str() {
+            Some("--pick") => options.picking = true,
+            Some("--title") => options.title = Some(value("--title")?),
+            Some("--kind") => options.kind = Some(value("--kind")?),
+            Some("--ext") => options.extensions.extend(
+                value("--ext")?
+                    .split(',')
+                    .map(|ext| ext.trim().trim_start_matches('.').to_lowercase())
+                    .filter(|ext| !ext.is_empty()),
+            ),
+            Some(flag) if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
+            _ => options.start = Some(PathBuf::from(arg)),
+        }
+    }
+    Ok(options)
+}
+
+/// The sidebar: the usual folders that exist here, then the top of the tree.
+fn places() -> Vec<(String, PathBuf)> {
+    let home = dirs::home_dir();
+    let mut places: Vec<(String, PathBuf)> = home.iter().map(|home| ("Home".to_owned(), home.clone())).collect();
+    for (name, dir) in [
+        ("Desktop", dirs::desktop_dir()),
+        ("Documents", dirs::document_dir()),
+        ("Downloads", dirs::download_dir()),
+        ("Pictures", dirs::picture_dir()),
+    ] {
+        if let Some(dir) = dir
+            && dir.is_dir()
+            && home.as_ref() != Some(&dir)
+        {
+            places.push((name.to_owned(), dir));
+        }
+    }
+    // `/`, or the drive home is on.
+    let top = home.as_deref().and_then(|home| home.ancestors().last()).unwrap_or(Path::new("/"));
+    places.push(("Computer".to_owned(), top.to_owned()));
+    places
+}
+
+struct Browser {
+    dir: PathBuf,
+    /// Everything in `dir`, sorted.
+    entries: Vec<Entry>,
+    /// Indices into `entries` of what the filters let through, in order.
+    /// The window's rows are these.
+    shown: Vec<usize>,
+    selection: HashSet<PathBuf>,
+    /// Where the keyboard is, and where a shift-selection starts from.
+    cursor: Option<PathBuf>,
+    anchor: Option<PathBuf>,
+    back: Vec<PathBuf>,
+    forward: Vec<PathBuf>,
+    places: Vec<(String, PathBuf)>,
+    show_hidden: bool,
+    filter: String,
+    sort: Column,
+    descending: bool,
+    clipboard: Option<(Vec<PathBuf>, Paste)>,
+    /// A copy or move running on its own thread.
+    busy: bool,
+    /// Shown in place of the selection summary until the next action.
+    note: String,
+    error: String,
+    prompt: Prompt,
+    prompt_text: String,
+    /// Pick mode: the extensions a pickable file has (empty: any file).
+    picking: Option<Vec<String>>,
+    picked: Option<PathBuf>,
+    /// The grid is showing, so this folder's images want thumbnails.
+    grid: bool,
+    thumbnailer: Thumbnailer,
+    /// This folder's thumbnails so far, and the files that had none to give.
+    thumbs: HashMap<PathBuf, Image>,
+    unthumbable: HashSet<PathBuf>,
+    rows: Rc<VecModel<Row>>,
+    /// The rows need rebuilding, not just their selection marks.
+    stale: bool,
+    scroll_to_top: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Prompt {
+    Closed,
+    Rename,
+    NewFolder,
+}
+
+impl Prompt {
+    fn label(self) -> &'static str {
+        match self {
+            Prompt::Closed => "",
+            Prompt::Rename => "rename",
+            Prompt::NewFolder => "new folder",
+        }
+    }
+}
+
+impl Browser {
+    fn new(picking: Option<Vec<String>>, thumbnailer: Thumbnailer) -> Self {
+        Browser {
+            dir: PathBuf::new(),
+            entries: Vec::new(),
+            shown: Vec::new(),
+            selection: HashSet::new(),
+            cursor: None,
+            anchor: None,
+            back: Vec::new(),
+            forward: Vec::new(),
+            places: places(),
+            show_hidden: false,
+            filter: String::new(),
+            sort: Column::Name,
+            descending: false,
+            clipboard: None,
+            busy: false,
+            note: String::new(),
+            error: String::new(),
+            prompt: Prompt::Closed,
+            prompt_text: String::new(),
+            picking,
+            picked: None,
+            grid: false,
+            thumbnailer,
+            thumbs: HashMap::new(),
+            unthumbable: HashSet::new(),
+            rows: Rc::new(VecModel::default()),
+            stale: true,
+            scroll_to_top: true,
+        }
+    }
+
+    fn path(&self, index: usize) -> Option<&Path> {
+        self.shown.get(index).map(|&i| self.entries[i].path.as_path())
+    }
+
+    fn entry(&self, path: &Path) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.path == path)
+    }
+
+    fn index_of(&self, path: &Path) -> Option<usize> {
+        self.shown.iter().position(|&i| self.entries[i].path == path)
+    }
+
+    fn pickable(&self, entry: &Entry) -> bool {
+        match &self.picking {
+            Some(extensions) => !entry.dir && (extensions.is_empty() || extensions.contains(&entry.kind)),
+            None => false,
+        }
+    }
+
+    /// Goes to `dir`. On failure nothing changes but the error.
+    fn open_dir(&mut self, dir: &Path, remember: bool) -> bool {
+        let entries = match listing::read(dir) {
+            Ok(entries) => entries,
+            Err(err) => {
+                self.error = ops::describe(dir, &err);
+                return false;
+            }
+        };
+        if remember && !self.dir.as_os_str().is_empty() && self.dir != dir {
+            self.back.push(self.dir.clone());
+            self.forward.clear();
+        }
+        self.dir = dir.to_owned();
+        self.entries = entries;
+        self.thumbs.clear();
+        self.unthumbable.clear();
+        self.filter.clear();
+        self.selection.clear();
+        self.cursor = None;
+        self.anchor = None;
+        self.prompt = Prompt::Closed;
+        self.scroll_to_top = true;
+        self.arrange();
+        true
+    }
+
+    /// Reads the folder again, keeping the selection where it still exists,
+    /// or selecting `select` instead when given.
+    fn reload(&mut self, select: Option<Vec<PathBuf>>) {
+        match listing::read(&self.dir) {
+            Ok(entries) => self.entries = entries,
+            Err(err) => self.error = ops::describe(&self.dir, &err),
+        }
+        if let Some(select) = select {
+            self.cursor = select.first().cloned();
+            self.anchor = self.cursor.clone();
+            self.selection = select.into_iter().collect();
+        }
+        self.arrange();
+    }
+
+    /// Sorts and filters, then drops selection and cursor from anything
+    /// that's no longer shown.
+    fn arrange(&mut self) {
+        listing::sort(&mut self.entries, self.sort, self.descending);
+        let filter = self.filter.to_lowercase();
+        self.shown = (0..self.entries.len())
+            .filter(|&i| {
+                let entry = &self.entries[i];
+                (self.show_hidden || !entry.hidden())
+                    && (filter.is_empty() || entry.name.to_lowercase().contains(&filter))
+                    && (self.picking.is_none() || entry.dir || self.pickable(entry))
+            })
+            .collect();
+        let shown: HashSet<&Path> = self.shown.iter().map(|&i| self.entries[i].path.as_path()).collect();
+        self.selection.retain(|path| shown.contains(path.as_path()));
+        for mark in [&mut self.cursor, &mut self.anchor] {
+            if mark.as_ref().is_some_and(|path| !shown.contains(path.as_path())) {
+                *mark = None;
+            }
+        }
+        self.stale = true;
+    }
+
+    fn go(&mut self, dir: PathBuf) {
+        self.open_dir(&dir, true);
+    }
+
+    fn back(&mut self) {
+        if let Some(dir) = self.back.pop() {
+            let from = self.dir.clone();
+            if self.open_dir(&dir, false) {
+                self.forward.push(from);
+            } else {
+                self.back.push(dir);
+            }
+        }
+    }
+
+    fn forward(&mut self) {
+        if let Some(dir) = self.forward.pop() {
+            let from = self.dir.clone();
+            if self.open_dir(&dir, false) {
+                self.back.push(from);
+            } else {
+                self.forward.push(dir);
+            }
+        }
+    }
+
+    /// Up a level, with the folder you came out of selected.
+    fn up(&mut self) {
+        let from = self.dir.clone();
+        if let Some(parent) = from.parent()
+            && self.open_dir(parent, true)
+        {
+            self.select_only(from);
+        }
+    }
+
+    fn select_only(&mut self, path: PathBuf) {
+        self.selection.clear();
+        self.selection.insert(path.clone());
+        self.cursor = Some(path.clone());
+        self.anchor = Some(path);
+    }
+
+    /// A click: plain selects one, Ctrl toggles one, Shift selects a run.
+    fn press(&mut self, index: usize, toggle: bool, extend: bool) {
+        let Some(path) = self.path(index).map(Path::to_owned) else { return };
+        if extend {
+            let from = self.anchor.as_deref().and_then(|anchor| self.index_of(anchor)).unwrap_or(index);
+            if !toggle {
+                self.selection.clear();
+            }
+            self.select_run(from, index);
+            self.cursor = Some(path);
+        } else if toggle {
+            if !self.selection.remove(&path) {
+                self.selection.insert(path.clone());
+            }
+            self.cursor = Some(path.clone());
+            self.anchor = Some(path);
+        } else {
+            self.select_only(path);
+        }
+    }
+
+    fn select_run(&mut self, from: usize, to: usize) {
+        let (low, high) = (from.min(to), from.max(to));
+        for index in low..=high {
+            if let Some(path) = self.path(index).map(Path::to_owned) {
+                self.selection.insert(path);
+            }
+        }
+    }
+
+    /// The keyboard: moves the cursor by `delta` rows (or cells), and with
+    /// Shift extends the selection to it.
+    fn step(&mut self, delta: i32, extend: bool) {
+        let Some(last) = self.shown.len().checked_sub(1) else { return };
+        let from = self.cursor.as_deref().and_then(|path| self.index_of(path));
+        let to = match from {
+            Some(from) => from.saturating_add_signed(delta as isize).min(last),
+            None if delta > 0 => 0,
+            None => last,
+        };
+        if extend {
+            let anchor = self.anchor.as_deref().and_then(|anchor| self.index_of(anchor)).or(from).unwrap_or(to);
+            self.selection.clear();
+            self.select_run(anchor, to);
+            if self.anchor.is_none() {
+                self.anchor = self.path(anchor).map(Path::to_owned);
+            }
+            self.cursor = self.path(to).map(Path::to_owned);
+        } else if let Some(path) = self.path(to).map(Path::to_owned) {
+            self.select_only(path);
+        }
+    }
+
+    fn select_all(&mut self) {
+        self.selection = self.shown.iter().map(|&i| self.entries[i].path.clone()).collect();
+    }
+
+    /// Double-click or Enter: into a folder, or open (or pick) a file.
+    fn activate(&mut self, index: usize) {
+        let Some(&i) = self.shown.get(index) else { return };
+        let entry = &self.entries[i];
+        if entry.dir {
+            self.go(entry.path.clone());
+        } else if self.picking.is_some() {
+            if self.pickable(entry) {
+                self.picked = Some(entry.path.clone());
+                // Ends `App::run`; main prints the choice.
+                let _ = slint::quit_event_loop();
+            }
+        } else if let Err(err) = open::that_detached(&entry.path) {
+            self.error = format!("can't open {}: {err}", entry.name);
+        }
+    }
+
+    fn pick(&mut self) {
+        if let Some(index) = self.single_selection().and_then(|path| self.index_of(&path)) {
+            self.activate(index);
+        }
+    }
+
+    fn single_selection(&self) -> Option<PathBuf> {
+        let mut selected = self.selection.iter();
+        match (selected.next(), selected.next()) {
+            (Some(path), None) => Some(path.clone()),
+            _ => None,
+        }
+    }
+
+    /// The selection in the order it's shown.
+    fn selected(&self) -> Vec<PathBuf> {
+        self.shown
+            .iter()
+            .map(|&i| &self.entries[i].path)
+            .filter(|path| self.selection.contains(*path))
+            .cloned()
+            .collect()
+    }
+
+    fn sort_by(&mut self, column: Column) {
+        if self.sort == column {
+            self.descending = !self.descending;
+        } else {
+            self.sort = column;
+            self.descending = false;
+        }
+        self.arrange();
+    }
+
+    fn start_prompt(&mut self, prompt: Prompt) {
+        let text = match prompt {
+            Prompt::Closed => String::new(),
+            Prompt::Rename => match self.single_selection().and_then(|path| self.entry(&path).map(|e| e.name.clone())) {
+                Some(name) => name,
+                None => return,
+            },
+            Prompt::NewFolder => {
+                let free = ops::free_name(&self.dir, "new folder".as_ref());
+                free.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+            }
+        };
+        self.prompt = prompt;
+        self.prompt_text = text;
+    }
+
+    fn prompt_accepted(&mut self, text: &str) {
+        let done = match self.prompt {
+            Prompt::Closed => return,
+            Prompt::Rename => match self.single_selection() {
+                Some(path) => ops::rename(&path, text),
+                None => Err("select one thing to rename".to_owned()),
+            },
+            Prompt::NewFolder => ops::new_folder(&self.dir, text),
+        };
+        match done {
+            Ok(path) => {
+                self.prompt = Prompt::Closed;
+                self.reload(Some(vec![path]));
+            }
+            // The prompt stays open, so the name can be fixed.
+            Err(err) => {
+                self.prompt_text = text.to_owned();
+                self.error = err;
+            }
+        }
+    }
+
+    fn trash(&mut self) {
+        let selected = self.selected();
+        if selected.is_empty() {
+            return;
+        }
+        let first = selected.first().and_then(|path| self.index_of(path));
+        match trash::delete_all(&selected) {
+            Ok(()) => self.note = format!("moved {} to the trash", count(selected.len())),
+            Err(err) => self.error = format!("couldn't move to the trash: {err}"),
+        }
+        self.selection.clear();
+        self.reload(None);
+        // The cursor lands on what's now in the gap, as in every file manager.
+        if let Some(path) = first.map(|i| i.min(self.shown.len().saturating_sub(1))).and_then(|i| self.path(i)) {
+            self.cursor = Some(path.to_owned());
+        }
+    }
+
+    fn clip(&mut self, how: Paste) {
+        let selected = self.selected();
+        if selected.is_empty() {
+            return;
+        }
+        self.note = format!("{} {}", count(selected.len()), if how == Paste::Copy { "copied" } else { "cut" });
+        self.clipboard = Some((selected, how));
+    }
+
+    fn pasted(&mut self, result: Result<Vec<PathBuf>, String>, how: Paste) {
+        self.busy = false;
+        match result {
+            Ok(landed) => {
+                self.note = format!("{} {}", if how == Paste::Copy { "copied" } else { "moved" }, count(landed.len()));
+                if how == Paste::Move {
+                    self.clipboard = None;
+                }
+                self.reload(Some(landed));
+            }
+            Err(err) => {
+                self.error = err;
+                self.reload(None);
+            }
+        }
+    }
+
+    fn summary(&self) -> String {
+        if !self.note.is_empty() {
+            return self.note.clone();
+        }
+        let total = count(self.shown.len());
+        if self.selection.is_empty() {
+            return total;
+        }
+        let bytes: u64 = self.selection.iter().filter_map(|path| self.entry(path)).filter(|e| !e.dir).map(|e| e.size).sum();
+        let size = if bytes > 0 { format!(" · {}", listing::size_label(bytes)) } else { String::new() };
+        format!("{} of {total} selected{size}", self.selection.len())
+    }
+
+    fn crumbs(&self) -> Vec<(Crumb, PathBuf)> {
+        let mut steps: Vec<&Path> = self.dir.ancestors().collect();
+        steps.reverse();
+        let root_ends_in_separator = steps.first().is_some_and(|root| {
+            root.as_os_str().to_string_lossy().ends_with(std::path::MAIN_SEPARATOR)
+        });
+        steps
+            .into_iter()
+            .enumerate()
+            .map(|(index, step)| {
+                let name = step.file_name().map_or_else(|| step.display().to_string(), |n| n.to_string_lossy().into_owned());
+                let separator = index >= 2 || (index == 1 && !root_ends_in_separator);
+                (Crumb { name: name.into(), separator }, step.to_owned())
+            })
+            .collect()
+    }
+
+    fn row(&self, entry: &Entry) -> Row {
+        Row {
+            name: entry.name.as_str().into(),
+            dir: entry.dir,
+            size: if entry.dir { SharedString::new() } else { listing::size_label(entry.size).into() },
+            modified: entry.modified.map(listing::date_label).unwrap_or_default().into(),
+            kind: entry.kind.as_str().into(),
+            glyph: entry.glyph().into(),
+            selected: self.selection.contains(&entry.path),
+            thumb: self.thumbs.get(&entry.path).cloned().unwrap_or_default(),
+            has_thumb: self.thumbs.contains_key(&entry.path),
+        }
+    }
+
+    /// Asks for thumbnails of the shown images that don't have one yet, in
+    /// display order. Only while the grid shows them.
+    fn request_thumbnails(&mut self) {
+        if !self.grid {
+            return;
+        }
+        let wanted = self
+            .shown
+            .iter()
+            .map(|&i| &self.entries[i])
+            .filter(|e| !e.dir && thumbs::can_thumbnail(&e.kind))
+            .filter(|e| !self.thumbs.contains_key(&e.path) && !self.unthumbable.contains(&e.path))
+            .map(|e| e.path.clone())
+            .collect();
+        self.thumbnailer.request(wanted);
+    }
+
+    /// A thumbnail arrived. Results from an earlier request still count if
+    /// the file is still here; only the queue behind them was dropped.
+    fn thumbnail_done(&mut self, done: thumbs::Done) {
+        if self.entry(&done.path).is_none() {
+            return;
+        }
+        let Some(pixels) = done.pixels else {
+            self.unthumbable.insert(done.path);
+            return;
+        };
+        let image = Image::from_rgba8(pixels);
+        if let Some(index) = self.index_of(&done.path)
+            && let Some(mut row) = self.rows.row_data(index)
+        {
+            row.thumb = image.clone();
+            row.has_thumb = true;
+            self.rows.set_row_data(index, row);
+        }
+        self.thumbs.insert(done.path, image);
+    }
+
+    /// Pushes the state to the window. Rows are rebuilt only when the
+    /// listing changed; otherwise just their selection marks are touched.
+    fn present(&mut self, app: &App) {
+        if self.stale {
+            let rows: Vec<Row> = self.shown.iter().map(|&i| self.row(&self.entries[i])).collect();
+            self.rows.set_vec(rows);
+            // Places and the path change only with the folder, which is
+            // always a new listing.
+            let places: Vec<Place> = self
+                .places
+                .iter()
+                .map(|(name, path)| Place { name: name.as_str().into(), current: *path == self.dir })
+                .collect();
+            app.set_places(ModelRc::new(VecModel::from(places)));
+            let crumbs: Vec<Crumb> = self.crumbs().into_iter().map(|(crumb, _)| crumb).collect();
+            app.set_crumbs(ModelRc::new(VecModel::from(crumbs)));
+            self.stale = false;
+            self.request_thumbnails();
+        } else {
+            for (index, &i) in self.shown.iter().enumerate() {
+                let selected = self.selection.contains(&self.entries[i].path);
+                if let Some(mut row) = self.rows.row_data(index)
+                    && row.selected != selected
+                {
+                    row.selected = selected;
+                    self.rows.set_row_data(index, row);
+                }
+            }
+        }
+        if std::mem::take(&mut self.scroll_to_top) {
+            app.set_scroll(0.0);
+        }
+        let cursor = self.cursor.as_deref().and_then(|path| self.index_of(path));
+        app.set_cursor(cursor.map_or(-1, |i| i as i32));
+
+        app.set_can_back(!self.back.is_empty());
+        app.set_can_forward(!self.forward.is_empty());
+        app.set_can_up(self.dir.parent().is_some());
+        app.set_show_hidden(self.show_hidden);
+        app.set_sort_column(Column::ALL.iter().position(|c| *c == self.sort).unwrap_or(0) as i32);
+        app.set_sort_descending(self.descending);
+        app.set_selected_count(self.selection.len() as i32);
+        app.set_can_paste(self.clipboard.is_some() && !self.busy);
+        app.set_status(self.summary().into());
+        app.set_error(self.error.as_str().into());
+        app.set_empty_text(if self.filter.is_empty() { "Empty." } else { "Nothing matches." }.into());
+        app.set_can_pick(self.single_selection().and_then(|path| self.entry(&path)).is_some_and(|e| self.pickable(e)));
+        app.set_prompt(self.prompt.label().into());
+        // Only when they differ, so the caret isn't disturbed mid-typing.
+        if app.get_prompt_text() != self.prompt_text.as_str() {
+            app.set_prompt_text(self.prompt_text.as_str().into());
+        }
+        if app.get_filter_text() != self.filter.as_str() {
+            app.set_filter_text(self.filter.as_str().into());
+        }
+    }
+}
+
+fn count(n: usize) -> String {
+    if n == 1 { "1 item".to_owned() } else { format!("{n} items") }
+}
+
+/// The window and the state, for the callbacks to share.
+#[derive(Clone)]
+struct Ctx {
+    app: slint::Weak<App>,
+    browser: Rc<RefCell<Browser>>,
+}
+
+impl Ctx {
+    /// Runs one action. The last note or error goes as it starts: the next
+    /// action is what supersedes a message.
+    fn act(&self, action: impl FnOnce(&mut Browser)) {
+        let Some(app) = self.app.upgrade() else { return };
+        let mut browser = self.browser.borrow_mut();
+        browser.note.clear();
+        browser.error.clear();
+        action(&mut browser);
+        browser.present(&app);
+    }
+
+    /// Copying can take a while, so it runs on its own thread and reports
+    /// back to this one.
+    fn paste(&self) {
+        let mut job = None;
+        self.act(|b| {
+            if b.busy {
+                return;
+            }
+            if let Some((sources, how)) = b.clipboard.clone() {
+                b.busy = true;
+                b.note = format!("{} {}…", if how == Paste::Copy { "copying" } else { "moving" }, count(sources.len()));
+                job = Some((sources, how, b.dir.clone()));
+            }
+        });
+        let Some((sources, how, dest)) = job else { return };
+        let (send, receive) = futures_channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(ops::paste(&sources, &dest, how));
+        });
+        let ctx = self.clone();
+        let waiting = slint::spawn_local(async move {
+            let result = receive.await.unwrap_or_else(|_| Err("the copy stopped partway".to_owned()));
+            ctx.act(|b| b.pasted(result, how));
+        });
+        if let Err(err) = waiting {
+            self.act(|b| b.pasted(Err(err.to_string()), how));
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let options = match options() {
+        Ok(options) => options,
+        Err(err) => {
+            eprintln!("zyme-files: {err}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(options) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("zyme-files: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
+    zyme_app::init(env!("CARGO_PKG_NAME"))?;
+    let app = App::new()?;
+
+    let picking = options.picking.then(|| options.extensions.clone());
+    let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(picking, Thumbnailer::new(send));
+    app.set_rows(ModelRc::from(browser.rows.clone()));
+    app.set_separator(std::path::MAIN_SEPARATOR_STR.into());
+    if options.picking {
+        app.set_picking(true);
+        app.set_window_title(options.title.as_deref().unwrap_or("Choose a file").into());
+        let kind = options.kind.clone().unwrap_or_default();
+        let label = match (kind.is_empty(), options.extensions.is_empty()) {
+            (_, true) => kind,
+            (true, false) => options.extensions.join(" "),
+            (false, false) => format!("{kind} · {}", options.extensions.join(" ")),
+        };
+        app.set_pick_kind(label.into());
+    }
+
+    // A file to start at opens its folder with it selected. A picker starts
+    // in Pictures, where scans and photos land.
+    let start = options.start.clone().or_else(|| if options.picking { dirs::picture_dir() } else { None });
+    let start = start.filter(|path| path.exists()).or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("/"));
+    match (start.is_dir(), start.parent()) {
+        (false, Some(parent)) => {
+            browser.open_dir(parent, false);
+            browser.select_only(start.clone());
+        }
+        _ => {
+            browser.open_dir(&start, false);
+        }
+    }
+    browser.present(&app);
+
+    let ctx = Ctx { app: app.as_weak(), browser: Rc::new(RefCell::new(browser)) };
+    wire(&app, &ctx);
+
+    // Thumbnails arrive from the workers here, on the UI thread. They update
+    // their rows directly: they aren't actions, so they leave messages be.
+    let browser = Rc::clone(&ctx.browser);
+    slint::spawn_local(async move {
+        while let Some(done) = std::future::poll_fn(|cx| Pin::new(&mut thumbnails).poll_next(cx)).await {
+            browser.borrow_mut().thumbnail_done(done);
+        }
+    })
+    .map_err(|err| slint::PlatformError::Other(err.to_string()))?;
+
+    app.run()?;
+
+    let picked = ctx.browser.borrow_mut().picked.take();
+    if !options.picking {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let Some(path) = picked else { return Ok(ExitCode::FAILURE) };
+    let mut out = std::io::stdout().lock();
+    let printed = out.write_all(path_bytes(&path).as_ref()).and_then(|()| out.write_all(b"\n")).and_then(|()| out.flush());
+    Ok(if printed.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+/// The path exactly, so a name that isn't UTF-8 still reaches the app.
+#[cfg(unix)]
+fn path_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
+    std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).into()
+}
+
+#[cfg(not(unix))]
+fn path_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
+    path.to_string_lossy().into_owned().into_bytes().into()
+}
+
+fn wire(app: &App, ctx: &Ctx) {
+    let c = ctx.clone();
+    app.on_go_place(move |index| {
+        c.act(|b| {
+            if let Some((_, path)) = b.places.get(index as usize) {
+                b.go(path.clone());
+            }
+        });
+    });
+    let c = ctx.clone();
+    app.on_go_crumb(move |index| {
+        c.act(|b| {
+            if let Some((_, path)) = b.crumbs().into_iter().nth(index as usize) {
+                b.go(path);
+            }
+        });
+    });
+    let c = ctx.clone();
+    app.on_back(move || c.act(Browser::back));
+    let c = ctx.clone();
+    app.on_forward(move || c.act(Browser::forward));
+    let c = ctx.clone();
+    app.on_up(move || c.act(Browser::up));
+    let c = ctx.clone();
+    app.on_refresh(move || c.act(|b| b.reload(None)));
+    let c = ctx.clone();
+    app.on_press(move |index, toggle, extend| c.act(|b| b.press(index as usize, toggle, extend)));
+    let c = ctx.clone();
+    app.on_activate(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            c.act(|b| b.activate(index));
+        }
+    });
+    let c = ctx.clone();
+    app.on_step(move |delta, extend| c.act(|b| b.step(delta, extend)));
+    let c = ctx.clone();
+    app.on_select_all(move || c.act(Browser::select_all));
+    let c = ctx.clone();
+    app.on_clear_selection(move || {
+        c.act(|b| {
+            b.selection.clear();
+            b.anchor = None;
+        });
+    });
+    let c = ctx.clone();
+    app.on_filter_changed(move |text| {
+        c.act(|b| {
+            b.filter = text.into();
+            b.arrange();
+        });
+    });
+    let c = ctx.clone();
+    app.on_sort_by(move |column| {
+        if let Some(&column) = Column::ALL.get(column as usize) {
+            c.act(|b| b.sort_by(column));
+        }
+    });
+    let c = ctx.clone();
+    app.on_toggle_hidden(move || {
+        c.act(|b| {
+            b.show_hidden = !b.show_hidden;
+            b.arrange();
+        });
+    });
+    let c = ctx.clone();
+    app.on_start_prompt(move |kind| {
+        let prompt = if kind == "rename" { Prompt::Rename } else { Prompt::NewFolder };
+        c.act(|b| b.start_prompt(prompt));
+    });
+    let c = ctx.clone();
+    app.on_prompt_accepted(move |text| c.act(|b| b.prompt_accepted(&text)));
+    let c = ctx.clone();
+    app.on_prompt_cancelled(move || c.act(|b| b.prompt = Prompt::Closed));
+    let c = ctx.clone();
+    app.on_trash(move || c.act(Browser::trash));
+    let c = ctx.clone();
+    app.on_copy(move || c.act(|b| b.clip(Paste::Copy)));
+    let c = ctx.clone();
+    app.on_cut(move || c.act(|b| b.clip(Paste::Move)));
+    let c = ctx.clone();
+    app.on_paste(move || c.paste());
+    let c = ctx.clone();
+    app.on_view_changed(move |grid| {
+        c.act(|b| {
+            b.grid = grid;
+            b.request_thumbnails();
+        });
+    });
+    let c = ctx.clone();
+    app.on_pick(move || c.act(Browser::pick));
+    app.on_cancel_pick(|| {
+        let _ = slint::quit_event_loop();
+    });
+}

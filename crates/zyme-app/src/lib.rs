@@ -4,10 +4,14 @@
 //! The visual side is a Slint library in `ui/`, imported as `@zyme` (each app's
 //! build script maps it; `build/template/` writes that script). It provides
 //! `Theme` (the tokens), `AppWindow` (the base every app window inherits) and the
-//! embedded fonts. The Rust side is [`init`] and [`pick_file`].
+//! embedded fonts. The Rust side is [`init`] and [`pick_file`], which opens
+//! Zyme's file browser (`zyme-files`) to choose a file.
 
+use std::io;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 
+use futures_channel::oneshot;
 use slint::PlatformError;
 
 /// Prepares the windowing platform for a Zyme app. Call it first in `main`,
@@ -31,17 +35,68 @@ pub fn init(app_id: &str) -> Result<(), PlatformError> {
 
 /// Asks for a file to open, offering only the given extensions.
 ///
-/// Every app chooses files through this, so it's the one place where Zyme's
-/// own file browser will plug in (it isn't designed yet). Until then it opens
-/// the platform's dialog: the XDG portal on Linux, so where no portal is
-/// installed (the live ISO today) it finds nothing and returns `None`, as it
-/// does when the person cancels. Await it from `slint::spawn_local`; the UI
-/// keeps running meanwhile.
+/// Every app chooses files through this. It opens Zyme's own file browser in
+/// pick mode (`zyme-files --pick`), the same on every platform and on the
+/// live ISO. Where `zyme-files` isn't installed (an app run alone from
+/// source) it falls back to the platform's dialog: the XDG portal on Linux,
+/// which finds nothing where no portal is installed. Returns `None` when the
+/// person cancels. Await it from `slint::spawn_local`; the UI keeps running
+/// meanwhile.
 pub async fn pick_file(title: &str, kind: &str, extensions: &[&str]) -> Option<PathBuf> {
-    rfd::AsyncFileDialog::new()
-        .set_title(title)
-        .add_filter(kind, extensions)
-        .pick_file()
-        .await
-        .map(|file| file.path().to_owned())
+    match pick_with_zyme_files(title, kind, extensions) {
+        Ok(picked) => picked.await.ok().flatten(),
+        Err(_) => rfd::AsyncFileDialog::new()
+            .set_title(title)
+            .add_filter(kind, extensions)
+            .pick_file()
+            .await
+            .map(|file| file.path().to_owned()),
+    }
+}
+
+/// Starts the picker and waits for it on a thread of its own. Fails only if
+/// `zyme-files` can't be started.
+fn pick_with_zyme_files(
+    title: &str,
+    kind: &str,
+    extensions: &[&str],
+) -> io::Result<oneshot::Receiver<Option<PathBuf>>> {
+    let child = Command::new(zyme_files())
+        .args(["--pick", "--title", title, "--kind", kind, "--ext", &extensions.join(",")])
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let (send, receive) = oneshot::channel();
+    std::thread::spawn(move || {
+        // It prints the path and exits 0, or exits 1 on cancel.
+        let picked = child.wait_with_output().ok().filter(|out| out.status.success()).and_then(|out| {
+            let mut bytes = out.stdout;
+            if bytes.last() == Some(&b'\n') {
+                bytes.pop();
+            }
+            (!bytes.is_empty()).then(|| path_from(bytes))
+        });
+        let _ = send.send(picked);
+    });
+    Ok(receive)
+}
+
+/// `zyme-files` beside this app's executable (`/usr/bin` when installed,
+/// `target/debug` in development), or else wherever `PATH` finds it.
+fn zyme_files() -> PathBuf {
+    let name = format!("zyme-files{}", std::env::consts::EXE_SUFFIX);
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(&name)))
+        .filter(|sibling| sibling.is_file())
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
+#[cfg(unix)]
+fn path_from(bytes: Vec<u8>) -> PathBuf {
+    PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes))
+}
+
+#[cfg(not(unix))]
+fn path_from(bytes: Vec<u8>) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(&bytes).into_owned())
 }

@@ -1,0 +1,41 @@
+[package]
+name = "zyme-files"
+version = "0.1.0"
+description = "Zyme OS file browser: browse, open and choose files, in the desktop language"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+slint.workspace = true
+zyme-app.workspace = true
+# Places in the sidebar (home, pictures…) on every platform.
+dirs = "7"
+# Delete moves to the trash: the freedesktop spec on Linux, the Recycle Bin and
+# the Bin on Windows and macOS.
+trash = "5"
+# Opening a file hands it to the platform's default app.
+open = "5"
+# Finished copies and thumbnails report back to the UI thread.
+futures-channel = "0.3"
+futures-core = "0.3"
+# Thumbnails: the rasters scanners, cameras and the web produce, decoded on
+# worker threads and cached as PNGs the freedesktop way (MD5-named, with the
+# source's URI and time in text chunks, which needs png directly).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
+png = "0.18"
+md-5 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[build-dependencies]
+slint-build.workspace = true
+
+# wgpu and winit load EGL, Vulkan, Wayland and xkbcommon at runtime (dlopen), so
+# $auto can't see them. The .desktop file is how the shell's start menu finds it.
+[package.metadata.deb]
+depends = "$auto, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+section = "utils"
+assets = [
+    ["target/release/zyme-files", "usr/bin/", "755"],
+    ["zyme-files.desktop", "usr/share/applications/", "644"],
+]

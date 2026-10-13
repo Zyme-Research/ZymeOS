@@ -1,0 +1,810 @@
+// Files: places on the left; the folder in the middle as a list or a grid;
+// where you are along the top; what's selected, and what to do with it, along
+// the bottom. In pick mode the bottom bar asks for a file instead.
+import { Theme, AppWindow } from "@zyme/theme.slint";
+import { ZButton, ZField } from "@zyme/controls.slint";
+
+// One entry in the folder, labelled by the Rust side.
+export struct Row {
+    name: string,
+    dir: bool,
+    size: string,
+    modified: string,
+    kind: string,
+    glyph: string,
+    selected: bool,
+    // The grid's thumbnail, once a worker has made it.
+    thumb: image,
+    has-thumb: bool,
+}
+
+export struct Place {
+    name: string,
+    current: bool,
+}
+
+// A step of the path. `separator` draws the path separator before it.
+export struct Crumb {
+    name: string,
+    separator: bool,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component HRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+component VRule inherits Rectangle {
+    width: Theme.hairline;
+    background: Theme.line;
+}
+
+// The one picture in the app until real icons are drawn: a folder in a
+// hairline, square-cornered like everything else.
+component FolderIcon inherits Path {
+    in property <color> ink: Theme.ink;
+    viewbox-width: 24;
+    viewbox-height: 20;
+    commands: "M 1.5 2.5 L 9 2.5 L 11 5 L 22.5 5 L 22.5 17.5 L 1.5 17.5 Z";
+    stroke: root.ink;
+    stroke-width: Theme.hairline;
+    fill: transparent;
+}
+
+// A place, a list row and a grid cell share one rule: the selection is boxed
+// at 100%, hover is the 22% line.
+component Selectable inherits Rectangle {
+    in property <bool> selected;
+    in property <bool> cursor;
+    callback pressed(bool, bool);
+    callback activated();
+
+    border-width: Theme.hairline;
+    border-color: root.selected ? Theme.ink : touch.has-hover || root.cursor ? Theme.line : transparent;
+    animate border-color { duration: Theme.border-motion; }
+
+    @children
+
+    touch := TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.pressed(event.modifiers.control, event.modifiers.shift);
+            }
+        }
+        double-clicked => { root.activated(); }
+    }
+}
+
+component PlaceRow inherits Selectable {
+    in property <string> name;
+    height: Theme.control;
+
+    Text {
+        x: 8px;
+        width: parent.width - 16px;
+        text: root.name;
+        font-size: Theme.text-sm;
+        color: Theme.ink;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component Crumbs inherits Rectangle {
+    in property <[Crumb]> crumbs;
+    in property <string> separator;
+    callback go(int);
+
+    clip: true;
+
+    // Pinned to the right, so a deep path loses its start, not where you are.
+    trail := HorizontalLayout {
+        x: min(0, parent.width - self.preferred-width);
+        width: self.preferred-width;
+
+        for crumb[index] in root.crumbs: HorizontalLayout {
+            if crumb.separator: Text {
+                text: root.separator;
+                font-family: Theme.mono;
+                font-size: Theme.text-sm;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: label.preferred-width + 8px;
+                label := Text {
+                    horizontal-alignment: center;
+                    text: crumb.name;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-sm;
+                    color: index == root.crumbs.length - 1 || touch.has-hover ? Theme.ink : Theme.muted;
+                    vertical-alignment: center;
+                }
+                touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.go(index); }
+                }
+            }
+        }
+    }
+}
+
+component Head inherits Rectangle {
+    in property <string> text;
+    in property <bool> sorted;
+    in property <bool> descending;
+    in property <bool> right;
+    callback clicked();
+
+    HorizontalLayout {
+        alignment: root.right ? end : start;
+        spacing: 4px;
+
+        Label {
+            text: root.text;
+            color: root.sorted || touch.has-hover ? Theme.ink : Theme.muted;
+        }
+        if root.sorted: Text {
+            text: root.descending ? "↓" : "↑";
+            font-family: Theme.mono;
+            font-size: Theme.text-xs;
+            color: Theme.ink;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The list's lanes, shared by the header and every row.
+global Lanes {
+    out property <length> icon: 24px;
+    out property <length> size: 72px;
+    out property <length> modified: 128px;
+    out property <length> kind: 56px;
+    out property <length> spacing: 8px;
+    out property <length> padding: 8px;
+}
+
+component ListRow inherits Selectable {
+    in property <Row> item;
+    height: Theme.control;
+
+    HorizontalLayout {
+        padding-left: Lanes.padding;
+        padding-right: Lanes.padding;
+        spacing: Lanes.spacing;
+
+        Rectangle {
+            width: Lanes.icon;
+            if root.item.dir: FolderIcon {
+                x: 2px;
+                width: 18px;
+                height: 15px;
+                ink: Theme.muted;
+            }
+            if !root.item.dir: Text {
+                x: 2px;
+                text: "—";
+                font-family: Theme.mono;
+                font-size: Theme.text-sm;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.item.name;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            width: Lanes.size;
+            text: root.item.size;
+            font-family: Theme.mono;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: Lanes.modified;
+            text: root.item.modified;
+            font-family: Theme.mono;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        Text {
+            width: Lanes.kind;
+            text: root.item.kind;
+            font-family: Theme.mono;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+component GridCell inherits Selectable {
+    in property <Row> item;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        Rectangle {
+            vertical-stretch: 1;
+            if root.item.dir: FolderIcon {
+                width: 48px;
+                height: 40px;
+            }
+            // An image shows itself: the work carries the colour.
+            if root.item.has-thumb: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.item.thumb;
+                image-fit: contain;
+            }
+            // Other files show their kind as type, the way apps show a glyph.
+            if !root.item.dir && !root.item.has-thumb: Text {
+                text: root.item.glyph == "" ? "—" : root.item.glyph;
+                font-family: Theme.mono;
+                font-size: Theme.text-md;
+                font-weight: 500;
+                color: Theme.muted;
+            }
+        }
+        Text {
+            text: root.item.name;
+            font-size: Theme.text-xs;
+            color: Theme.ink;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// A hairline thumb along the right edge, for long folders. Drag it to scroll.
+component ScrollRule inherits Rectangle {
+    in property <length> content;
+    in-out property <length> offset;
+
+    width: 9px;
+    visible: root.content > root.height;
+
+    thumb := Rectangle {
+        x: parent.width - self.width - 3px;
+        width: Theme.rule;
+        height: max(24px, root.height * root.height / max(root.content, 1px));
+        y: (root.height - self.height) * (-root.offset) / max(root.content - root.height, 1px);
+        background: drag.pressed || drag.has-hover ? Theme.ink : Theme.line;
+    }
+
+    drag := TouchArea {
+        property <length> start;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                self.start = -root.offset;
+            }
+        }
+        moved => {
+            let travel = max(root.height - thumb.height, 1px);
+            let range = root.content - root.height;
+            root.offset = -clamp(self.start + (self.mouse-y - self.pressed-y) * range / travel, 0, range);
+        }
+    }
+}
+
+export component App inherits AppWindow {
+    in property <[Place]> places;
+    in property <[Crumb]> crumbs;
+    in property <string> separator: "/";
+    in property <[Row]> rows;
+    in property <int> cursor: -1;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    in property <bool> can-up;
+    in property <bool> show-hidden;
+    in property <int> sort-column;
+    in property <bool> sort-descending;
+    in property <int> selected-count;
+    in property <bool> can-paste;
+    in property <string> status;
+    in property <string> error;
+    in property <string> empty-text;
+    // Pick mode: `zyme-files --pick`, which is how apps choose a file.
+    in property <bool> picking;
+    in property <string> pick-kind;
+    in property <bool> can-pick;
+    // "" when closed, "rename" or "new folder" when the strip under the
+    // toolbar is asking for a name.
+    in property <string> prompt;
+    in-out property <string> prompt-text;
+    in-out property <string> filter-text;
+    in-out property <bool> grid-view;
+
+    callback go-place(int);
+    callback go-crumb(int);
+    callback back();
+    callback forward();
+    callback up();
+    callback refresh();
+    callback press(int, bool, bool);
+    callback activate(int);
+    callback step(int, bool);
+    callback select-all();
+    callback clear-selection();
+    callback filter-changed(string);
+    callback sort-by(int);
+    callback toggle-hidden();
+    callback start-prompt(string);
+    callback prompt-accepted(string);
+    callback prompt-cancelled();
+    callback trash();
+    callback copy();
+    callback cut();
+    callback paste();
+    callback pick();
+    callback cancel-pick();
+    // The grid shows thumbnails, so the Rust side makes them only while it's on.
+    callback view-changed(bool);
+
+    in property <string> window-title: "Files";
+    // The folder's scroll position; the Rust side sets it to 0 on a new folder.
+    in-out property <length> scroll;
+
+    title: root.window-title;
+    preferred-width: 980px;
+    preferred-height: 640px;
+    min-width: 640px;
+    min-height: 360px;
+
+    property <length> cell-width: 132px;
+    property <length> cell-height: 152px;
+    property <length> row-pitch: Theme.control + 2px;
+    property <int> columns: max(1, floor((body.width - 16px) / root.cell-width));
+    property <length> pitch: root.grid-view ? root.cell-height : root.row-pitch;
+    property <int> per-line: root.grid-view ? root.columns : 1;
+    property <length> lead: root.grid-view ? 8px : 0px;
+    property <length> view-height: root.grid-view ? body.height : body.height - Theme.control - Theme.hairline;
+
+    // Keeps the cursor on screen as the keyboard moves it.
+    function reveal(index: int) {
+        if index < 0 {
+            return;
+        }
+        let top = floor(index / root.per-line) * root.pitch + root.lead;
+        if top < -root.scroll {
+            root.scroll = -top;
+        } else if top + root.pitch > root.view-height - root.scroll {
+            root.scroll = -(top + root.pitch + root.lead - root.view-height);
+        }
+    }
+
+    changed cursor => { root.reveal(root.cursor); }
+    changed grid-view => {
+        root.view-changed(root.grid-view);
+        root.scroll = 0;
+        root.reveal(root.cursor);
+    }
+    changed prompt => {
+        if root.prompt == "" {
+            keys.focus();
+        }
+    }
+
+    function escape() {
+        if root.prompt != "" {
+            root.prompt-cancelled();
+        } else if root.filter-text != "" {
+            root.filter-text = "";
+            root.filter-changed("");
+            keys.focus();
+        } else if root.picking {
+            root.cancel-pick();
+        } else {
+            root.clear-selection();
+            keys.focus();
+        }
+    }
+
+    keys := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        init => { self.focus(); }
+
+        // Keys a focused field doesn't use (arrows up and down, Escape)
+        // reach here too, so the list can be steered from the filter.
+        key-pressed(event) => {
+            let ctrl = event.modifiers.control;
+            if event.modifiers.alt && event.text == Key.LeftArrow {
+                root.back();
+            } else if event.modifiers.alt && event.text == Key.RightArrow {
+                root.forward();
+            } else if event.modifiers.alt && event.text == Key.UpArrow {
+                root.up();
+            } else if event.text == Key.UpArrow {
+                root.step(-root.per-line, event.modifiers.shift);
+            } else if event.text == Key.DownArrow {
+                root.step(root.per-line, event.modifiers.shift);
+            } else if event.text == Key.LeftArrow && root.grid-view {
+                root.step(-1, event.modifiers.shift);
+            } else if event.text == Key.RightArrow && root.grid-view {
+                root.step(1, event.modifiers.shift);
+            } else if event.text == Key.PageUp {
+                root.step(-root.per-line * max(1, floor(root.view-height / root.pitch)), event.modifiers.shift);
+            } else if event.text == Key.PageDown {
+                root.step(root.per-line * max(1, floor(root.view-height / root.pitch)), event.modifiers.shift);
+            } else if event.text == Key.Home {
+                root.step(-root.rows.length, event.modifiers.shift);
+            } else if event.text == Key.End {
+                root.step(root.rows.length, event.modifiers.shift);
+            } else if event.text == Key.Return {
+                if root.picking && root.can-pick {
+                    root.pick();
+                } else {
+                    root.activate(root.cursor);
+                }
+            } else if event.text == Key.Backspace {
+                root.up();
+            } else if event.text == Key.Escape {
+                root.escape();
+            } else if event.text == Key.F2 && !root.picking {
+                root.start-prompt("rename");
+            } else if event.text == Key.F5 {
+                root.refresh();
+            } else if event.text == Key.Delete && !root.picking {
+                root.trash();
+            } else if ctrl && event.text == "a" {
+                root.select-all();
+            } else if ctrl && event.text == "h" {
+                root.toggle-hidden();
+            } else if ctrl && (event.text == "f" || event.text == "l") {
+                filter.focus-input();
+            } else if ctrl && event.text == "1" {
+                root.grid-view = false;
+            } else if ctrl && event.text == "2" {
+                root.grid-view = true;
+            } else if ctrl && event.modifiers.shift && (event.text == "N" || event.text == "n") && !root.picking {
+                root.start-prompt("new folder");
+            } else if ctrl && event.text == "c" && !root.picking {
+                root.copy();
+            } else if ctrl && event.text == "x" && !root.picking {
+                root.cut();
+            } else if ctrl && event.text == "v" && !root.picking {
+                root.paste();
+            } else {
+                return reject;
+            }
+            accept
+        }
+
+        VerticalLayout {
+            // Where you are.
+            Rectangle {
+                height: 44px;
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 6px;
+                    alignment: stretch;
+
+                    VerticalLayout {
+                        alignment: center;
+                        ZButton { width: Theme.control; text: "‹"; enabled: root.can-back; clicked => { root.back(); keys.focus(); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        ZButton { width: Theme.control; text: "›"; enabled: root.can-forward; clicked => { root.forward(); keys.focus(); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        ZButton { width: Theme.control; text: "↑"; enabled: root.can-up; clicked => { root.up(); keys.focus(); } }
+                    }
+                    Rectangle { width: 6px; }
+                    Crumbs {
+                        horizontal-stretch: 1;
+                        crumbs: root.crumbs;
+                        separator: root.separator;
+                        go(index) => { root.go-crumb(index); keys.focus(); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        filter := ZField {
+                            width: 180px;
+                            placeholder: "Filter";
+                            text <=> root.filter-text;
+                            edited(text) => { root.filter-changed(text); }
+                            accepted => { keys.focus(); }
+                        }
+                    }
+                    Rectangle { width: 6px; }
+                    VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "list"; active: !root.grid-view; clicked => { root.grid-view = false; keys.focus(); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "grid"; active: root.grid-view; clicked => { root.grid-view = true; keys.focus(); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "hidden"; active: root.show-hidden; clicked => { root.toggle-hidden(); keys.focus(); } }
+                    }
+                }
+            }
+            HRule { }
+
+            // Asks for a name in a fixed place under the toolbar; nothing floats.
+            if root.prompt != "": VerticalLayout {
+                Rectangle {
+                    height: 44px;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
+
+                        Label { width: 92px; text: root.prompt == "rename" ? "RENAME" : "NEW FOLDER"; }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            name := ZField {
+                                text <=> root.prompt-text;
+                                init => { self.focus-input(); }
+                                accepted(text) => { root.prompt-accepted(text); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            ZButton { text: root.prompt == "rename" ? "rename" : "create"; clicked => { root.prompt-accepted(root.prompt-text); } }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            ZButton { text: "cancel"; clicked => { root.prompt-cancelled(); } }
+                        }
+                    }
+                }
+                HRule { }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                // Places.
+                VerticalLayout {
+                    width: 200px;
+                    padding: 12px;
+                    spacing: 2px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        padding-top: 6px;
+                        padding-bottom: 4px;
+                        padding-left: 8px;
+                        Label { text: "PLACES"; }
+                    }
+                    for place[index] in root.places: PlaceRow {
+                        name: place.name;
+                        selected: place.current;
+                        pressed => {
+                            root.go-place(index);
+                            keys.focus();
+                        }
+                    }
+                }
+
+                VRule { }
+
+                // The folder.
+                body := Rectangle {
+                    horizontal-stretch: 1;
+
+                    if !root.grid-view: VerticalLayout {
+                        Rectangle {
+                            height: Theme.control;
+                            HorizontalLayout {
+                                padding-left: Lanes.padding + Theme.hairline;
+                                padding-right: Lanes.padding + Theme.hairline;
+                                spacing: Lanes.spacing;
+
+                                Rectangle { width: Lanes.icon; }
+                                Head {
+                                    horizontal-stretch: 1;
+                                    text: "NAME";
+                                    sorted: root.sort-column == 0;
+                                    descending: root.sort-descending;
+                                    clicked => { root.sort-by(0); }
+                                }
+                                Head {
+                                    width: Lanes.size;
+                                    right: true;
+                                    text: "SIZE";
+                                    sorted: root.sort-column == 1;
+                                    descending: root.sort-descending;
+                                    clicked => { root.sort-by(1); }
+                                }
+                                Head {
+                                    width: Lanes.modified;
+                                    text: "MODIFIED";
+                                    sorted: root.sort-column == 2;
+                                    descending: root.sort-descending;
+                                    clicked => { root.sort-by(2); }
+                                }
+                                Head {
+                                    width: Lanes.kind;
+                                    text: "KIND";
+                                    sorted: root.sort-column == 3;
+                                    descending: root.sort-descending;
+                                    clicked => { root.sort-by(3); }
+                                }
+                            }
+                        }
+                        HRule { }
+
+                        Rectangle {
+                            vertical-stretch: 1;
+
+                            list := Flickable {
+                                content-width: self.width;
+                                content-height: max(self.height, root.rows.length * root.row-pitch);
+                                content-y <=> root.scroll;
+
+                                // Empty space: a click there selects nothing.
+                                TouchArea {
+                                    width: list.width;
+                                    height: list.content-height;
+                                    clicked => {
+                                        root.clear-selection();
+                                        keys.focus();
+                                    }
+                                }
+
+                                for row[index] in root.rows: ListRow {
+                                    x: 0;
+                                    y: index * root.row-pitch;
+                                    width: list.width;
+                                    item: row;
+                                    selected: row.selected;
+                                    cursor: index == root.cursor;
+                                    pressed(ctrl, shift) => {
+                                        root.press(index, ctrl, shift);
+                                        keys.focus();
+                                    }
+                                    activated => { root.activate(index); }
+                                }
+                            }
+                            ScrollRule {
+                                x: parent.width - self.width;
+                                height: parent.height;
+                                content: list.content-height;
+                                offset <=> root.scroll;
+                            }
+                        }
+                    }
+
+                    if root.grid-view: Rectangle {
+                        grid := Flickable {
+                            content-width: self.width;
+                            content-height: max(self.height, ceil(root.rows.length / root.columns) * root.cell-height + 16px);
+                            content-y <=> root.scroll;
+
+                            TouchArea {
+                                width: grid.width;
+                                height: grid.content-height;
+                                clicked => {
+                                    root.clear-selection();
+                                    keys.focus();
+                                }
+                            }
+
+                            for row[index] in root.rows: GridCell {
+                                x: 8px + mod(index, root.columns) * root.cell-width;
+                                y: 8px + floor(index / root.columns) * root.cell-height;
+                                width: root.cell-width - 4px;
+                                height: root.cell-height - 4px;
+                                item: row;
+                                selected: row.selected;
+                                cursor: index == root.cursor;
+                                pressed(ctrl, shift) => {
+                                    root.press(index, ctrl, shift);
+                                    keys.focus();
+                                }
+                                activated => { root.activate(index); }
+                            }
+                        }
+                        ScrollRule {
+                            x: parent.width - self.width;
+                            height: parent.height;
+                            content: grid.content-height;
+                            offset <=> root.scroll;
+                        }
+                    }
+
+                    if root.rows.length == 0: Text {
+                        text: root.empty-text;
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            HRule { }
+
+            // What's selected, and what to do with it.
+            Rectangle {
+                height: 44px;
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 6px;
+
+                    // A failure is the one thing in the alarm hue, and it stays
+                    // until the next action replaces it.
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.error != "" ? root.error : root.status;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-xs;
+                        color: root.error != "" ? Theme.alarm : Theme.muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    if !root.picking: VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "new folder"; clicked => { root.start-prompt("new folder"); } }
+                    }
+                    if !root.picking: VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "rename"; enabled: root.selected-count == 1; clicked => { root.start-prompt("rename"); } }
+                    }
+                    if !root.picking: VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "copy"; enabled: root.selected-count > 0; clicked => { root.copy(); keys.focus(); } }
+                    }
+                    if !root.picking: VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "cut"; enabled: root.selected-count > 0; clicked => { root.cut(); keys.focus(); } }
+                    }
+                    if !root.picking: VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "paste"; enabled: root.can-paste; clicked => { root.paste(); keys.focus(); } }
+                    }
+                    if !root.picking: VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "trash"; enabled: root.selected-count > 0; clicked => { root.trash(); keys.focus(); } }
+                    }
+
+                    if root.picking: Label { text: root.pick-kind; letter-spacing: 0; }
+                    if root.picking: Rectangle { width: 6px; }
+                    if root.picking: VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "cancel"; clicked => { root.cancel-pick(); } }
+                    }
+                    if root.picking: VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "open"; active: true; enabled: root.can-pick; clicked => { root.pick(); } }
+                    }
+                }
+            }
+        }
+    }
+}

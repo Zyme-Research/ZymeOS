@@ -1,3 +1,23 @@
-vm/images/
-target/
-dist/
+# Build output: native and Debian cargo builds, live-build's scratch tree.
+/target/
+# Built .debs, the apt repo and ISOs (zbuild, zbuild iso).
+/dist/
+*.iso
+
+# The VM baseline's disk images, installer ISO and firmware variables (zvm).
+/vm/images/
+
+# Half-written files from interrupted saves.
+*.part
+*.zbrush-saving
+
+# OS and editor leftovers.
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+
+# Claude Code's per-machine settings.
+.claude/settings.local.json

@@ -1,0 +1,6 @@
+#!/bin/sh
+# The Zyme terminal is foot with Zyme's config, under its own app id so the
+# taskbar matches it to its start-menu entry. A person's own foot.ini wins.
+config="${XDG_CONFIG_HOME:-$HOME/.config}/foot/foot.ini"
+[ -f "$config" ] || set -- --config=/usr/share/zyme-terminal/foot.ini "$@"
+exec foot --app-id=zyme-terminal "$@"
