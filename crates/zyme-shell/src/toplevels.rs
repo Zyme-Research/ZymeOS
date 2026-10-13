@@ -3,7 +3,7 @@
 //! This is the thin Linux platform layer for the taskbar (`CONTEXT.md` §4.2):
 //! the compositor tells the shell which windows exist, which app each belongs
 //! to and which one has focus, and the shell can ask it to focus one. It works
-//! on any wlroots-style compositor (Hyprland on the dev host, River or Wayfire
+//! on any wlroots-style compositor (Hyprland on the dev host, Wayfire
 //! in the session). Where the protocol is missing (macOS, Windows, X11, GNOME)
 //! `watch` returns `None` and the shell falls back to tracking its own children.
 //!

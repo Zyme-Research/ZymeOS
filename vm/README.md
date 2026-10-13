@@ -68,9 +68,9 @@ The guest has `/etc/apt/sources.list.d/zyme.sources` pointing at `http://10.0.2.
 ./zvm live                # boots the newest one with no disk, fresh UEFI vars; ssh on 2223
 ```
 
-The live system auto-logs in as `zyme` on tty1. SSH only accepts keys (live-config refuses passwords, because every live image shares the password "live"). To test without a keyboard:
+The live system auto-logs in as `zyme` on tty1, which starts the Zyme session (Wayfire + the shell). For a shell, switch to tty2 (`sendkey ctrl-alt-f2`, user `zyme`, password `live`); the session's log is `~/.local/state/zyme/session.log`. SSH only accepts keys (live-config refuses passwords, because every live image shares the password "live"). To test without a keyboard:
 
-- `ZVM_GL=0 ./zvm live`, then `./zvm screenshot live` to see the screen. Screenshots fail with "no surface" while virgl GL is active.
+- `ZVM_GL=0 ./zvm live`, then `./zvm screenshot live` to see the screen. Screenshots fail with "no surface" while virgl GL is active. Without GL, Slint app windows (not the shell) fail to open: there's no GPU adapter at all, only CPU ones, and Wayfire renders on llvmpipe.
 - Type commands over the monitor socket `images/monitor-2223.sock` (QEMU `sendkey`), and have them write results to the repo via `sudo mount -t 9p -o trans=virtio zyme /mnt`.
 
 ## Everyday use

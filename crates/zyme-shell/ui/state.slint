@@ -1,0 +1,24 @@
+// The shell's state, owned by Rust. Every surface (the one window, or each
+// layer-shell panel) holds its own copy of this global; Rust keeps them all
+// in step, so the start menu can live on one surface and its button on another.
+import { AppEntry } from "theme.slint";
+
+export global ShellState {
+    in property <string> clock;
+    // Apps with open windows, in order of appearance. Nothing is pinned.
+    in property <[AppEntry]> running;
+    // The id of the app holding keyboard focus.
+    in property <string> focused;
+    in property <[AppEntry]> results;
+    in property <bool> start-open;
+
+    // Asks Rust to open or close the start menu everywhere.
+    callback set-start-open(bool);
+    callback launch(string);
+    callback activate(string);
+    callback query-changed(string);
+
+    // Rust to Rust: how the compositor's window list, read on its own
+    // thread, reaches the shell's state on the UI thread.
+    callback windows-changed([AppEntry], string);
+}

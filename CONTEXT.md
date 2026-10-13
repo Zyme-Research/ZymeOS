@@ -65,6 +65,7 @@ These are the tests every new idea is measured against. If an idea conflicts wit
 7. **Breadth of ideas is welcome; quality of what ships is not negotiable.** Rank ruthlessly.
 8. **The anti-distraction property is cultural, not technical.** Don't build architecture to enforce it. Out-of-the-box is the whole product.
 9. **Constraint is a generative engine.** Aim for a diversity of personalities around one purpose, plus a few robust tools that go deep in a narrow domain.
+10. **The core runs on cheap hardware.** *(13 October 2026.)* The core OS and core apps must work on something like a Raspberry Pi or a small, inexpensive desktop: no ML runtimes (ONNX, CUDA, LLMs), no heavy GPU work, as few external dependencies as possible. Anything heavier is an optional extra that adds to the experience but is never needed for it. Build the light version first and scale up from there (§4.2).
 
 ---
 
@@ -75,6 +76,7 @@ These are the tests every new idea is measured against. If an idea conflicts wit
 | **Recursion server** | Built, running 24/7 | A headless Ubuntu server in the studio. It makes roughly one image a minute via image-to-image recursion, driven by a ComfyUI JSON pipeline with a web dashboard of tunable parameters. It has a loaded image pool, an ingestion portal for uploads, and a browser-based square-grid curatorial view. It predates the OS concept, which grew out of it. |
 | **Zyme (desktop)** | Shipped | A card-deck collage tool. TypeScript (three.js + Canvas API) in Electron, built over four to five months. Each card is a constrained Photoshop-like operation (an erase brush, a blur brush, adding an image with a threshold), plus deck-building cards that manipulate draw order. It includes a deck builder and a card designer, with a carefully considered card set and deck balance. The server supplies its source material. |
 | **Zyme (iOS)** | Shipped | Mobile sketching in Swift. It pulls an image from the server as a layer, and a radial menu applies manipulations. Pressing *pull* again commits to the canvas and fetches a new random image. No layers, no undo: purely destructive, accumulative and blend-mode-driven. |
+| **Zyme Draw** | Built (separate repo) | Some features need the ONNX runtime and CUDA. When the machine can't run them they're switched off, and the universal features still work. *The model of graceful degradation for the extras tier (§4.2).* |
 | **Zyme Research** | Exists, underused | The existing blog. It's owned infrastructure. |
 | **Project docs** | `decisions-log.md`, `core/file-format.md`, `apps/_catalogue.md`, `apps/composter.md` | These are consistent with this document as of 25 September 2026. |
 
@@ -102,8 +104,13 @@ The two shipped apps already define the house style. The polarity between them, 
 - **[decided]** There is no image-optimised kernel. Pixel work happens in userspace, so performance comes from Mesa, Vulkan and the apps themselves. *Debian's older graphics drivers only bite on very new GPUs, and backports fix that. The target is modest hardware anyway.*
 - **[decided]** "Building an OS" means building a **Debian derivative**: a preseeded install, a metapackage pulling in the Zyme apps, an opinionated session configuration, and an ISO built with `live-build` (*decided 13 October 2026 over `debos`; see `core/distro.md`*). *The work is curation and packaging, not systems programming.*
 - **[decided]** The reason for a distro at all is that it makes this a **world** rather than a folder of applications. *Coherence is part of the art.*
-- **[leaning]** The session is a minimal Wayland compositor, such as **Wayfire** or **River** (which one is **[open]**), configured into an opinionated session. *A full desktop environment is the wrong shape.*
+- **[decided]** The session is a minimal Wayland compositor configured into an opinionated session. *A full desktop environment is the wrong shape.* *13 October 2026:* the compositor is **Wayfire**, over River (and labwc, a late third candidate). *A floating window manager fits the Windows-style taskbar and start menu; it's packaged in trixie (River isn't); and it supports both protocols the shell needs (`wlr-layer-shell`, `wlr-foreign-toplevel-management`). Its effects are plugins, so the session simply doesn't load them.* → `crates/zyme-session/`
 - **[decided]** *13 October 2026:* **Zyme builds its own desktop shell** (launcher, top bar, dock, shutdown ritual) rather than restyling and stripping down GNOME or KDE. The compositor manages the windows and the shell draws everything on top. *Restyling a big desktop environment is a constant fight with its defaults and still looks like that desktop in disguise. A bar, dock and launcher on Wayland's layer-shell are small programs. The contained world (§4.6) needs a shell anyway, so one shell serves both: the Linux session on the compositor, and the full-screen app on macOS and Windows.* The shell's look comes from the design system. The Linux-specific part (layer-shell surfaces, talking to the compositor) stays in a thin platform layer, so the rest of the shell obeys the portability rule. *13 October 2026:* the shell is built in **Slint**, using its wgpu renderer (`renderer-femtovg-wgpu`), so it meets the portability rule as written. → `crates/zyme-shell/`
+- **[decided]** *13 October 2026:* **Two tiers: a lightweight core and optional extras.** *A small, intact core can run on cheap hardware, could be sold pre-installed (a Pi 5 or a small desktop as a bundle), and scales up from there; heavy software can't scale down.*
+  - **Core** (`zyme-desktop`): the session, the shell, and Zyme's own simple apps and utilities. Core apps avoid ML runtimes and intense GPU work and keep external dependencies to a minimum. No Blender, no third-party apps.
+  - **Extras**: apps that need ONNX, CUDA or a strong GPU, and third-party software such as Blender. Offered at first install, for machines that can run them. The core never depends on an extra, and an extra that finds the hardware lacking turns those features off rather than failing (as Zyme Draw already does).
+  - This extends §4.7's "the OS stays CUDA-free and light" from the recursion server to every app.
+- **[idea]** Hardware targets: a **Raspberry Pi 5** or a small affordable desktop, sold with Zyme OS pre-installed. The author's **Raspberry Pi 4B**s are the stress test. *That's ARM (arm64); everything is built for amd64 today (§8).*
 - **[decided]** Development can happen on any host (Arch, Mac). Only packaging needs Debian, done in a container or chroot (`sbuild`, `pbuilder`). The preview loop is: write the recipe → build the ISO → boot in QEMU or VirtualBox → see what broke → repeat. GPU passthrough comes later. *13 October 2026: made concrete in `core/distro.md`. The baseline is Debian 13.7 trixie, shipped code is built in a trixie container with `cargo-deb` (rootless Podman, **[leaning]** over `sbuild`), the VM is QEMU/KVM, the model is repository-first, and passthrough turns out to need a second GPU.*
 
 ### 4.3 Architecture
@@ -247,7 +254,7 @@ Kept privately by the author.
 | Social time-attack | Shared deck, shared clock, then everyone votes one to five stars. Single-player first. | social | idea | P3 | — |
 | The Composter | The recycle bin as a creative app. Trashed files slowly blend and glitch into each other. | chance | idea | unranked | `apps/composter.md` |
 
-Blender ships with the distro but isn't a Zyme app. *It's a known quantity and integrates in interesting ways.*
+Blender isn't a Zyme app. *It's a known quantity and integrates in interesting ways.* *13 October 2026:* it moves from the core distro to the **extras** (§4.2), offered at first install on machines that can run it.
 
 ### App notes
 
@@ -350,8 +357,10 @@ The notes establish that a brush is an *operator* (what it samples, how it displ
 
 ### Later
 
+- **Core and extras (§4.2).** **[open]** How extras are offered at first install: a choice in the installer, a `zyme-extras` metapackage, or both? **[open]** A resource budget for the core (idle RAM, disk, GPU features), measured on a Pi. *First data point: the shell uses ~340 MB in panels mode (debug build); a release build on a Pi is the real number.* **[open]** Which tier desktop Zyme (Electron, later Tauri) belongs to. **[leaning]** SANE and CUPS stay in the core: they're drivers, not apps, and the pass-through principle depends on them.
+- **ARM.** **[open]** Building for arm64 and making a Raspberry Pi image. Debian supports arm64, but a Pi boots from an SD-card image, not this ISO, and `zbuild` builds amd64 only. *Needed before the Pi 4B tests.*
 - **Contained-world shell.** *Partly settled on 13 October: it's Zyme's own shell, shared with the Linux session (§4.2).* ~~Which UI toolkit?~~ *Slint, decided 13 October.* **[open]** How do sub-apps run inside it on macOS and Windows: separate processes behind one full-screen surface, or embedded? How does desktop Zyme (Electron, later Tauri) live inside it?
-- **Distro tooling.** ~~`live-build` or `debos`?~~ *`live-build`, decided 13 October.* **[open]** Wayfire or River? *The own-shell decision narrows this to window management plus `wlr-layer-shell` (`core/distro.md` §4). The taskbar adds `wlr-foreign-toplevel-management` (the window list, focus and close); whichever compositor is chosen must support it (13 October).*
+- **Distro tooling.** ~~`live-build` or `debos`?~~ *`live-build`, decided 13 October.* ~~Wayfire or River?~~ *Wayfire, decided 13 October (§4.2).*
 - **The Composter's open questions** (§5).
 - **Social infrastructure**, agents, and constraint packs.
 - **Newsletter build.**

@@ -1,6 +1,6 @@
 [package]
 name = "zyme-shell"
-version = "0.3.0"
+version = "0.4.0"
 description = "Zyme OS desktop shell: top bar, taskbar and start menu"
 edition.workspace = true
 license.workspace = true
@@ -14,14 +14,23 @@ slint = { version = "1.18", default-features = false, features = [
     "accessibility",
     "backend-winit",
     "renderer-femtovg-wgpu",
+    # The panels' platform renders through Slint's wgpu texture renderer.
+    "unstable-wgpu-30",
 ] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
-# The compositor's window list for the taskbar. Linux only; elsewhere the shell
-# tracks the processes it starts. winit already links the same crates.
+# The Linux platform layer: the compositor's window list for the taskbar, and
+# the layer-shell panels (`--panels`). winit already links the Wayland crates.
 [target.'cfg(target_os = "linux")'.dependencies]
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+smithay-client-toolkit = "0.19"
+raw-window-handle = "0.6"
+pollster = "1"
+
+# SIGUSR1 toggles the start menu: the compositor owns global shortcuts.
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.4"
 
 [build-dependencies]
 slint-build = "1.18"

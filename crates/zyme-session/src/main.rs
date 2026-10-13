@@ -1,0 +1,71 @@
+//! Starts the Zyme session: Wayfire, configured to manage windows and stay
+//! out of the way, which then starts `zyme-shell --panels` (`CONTEXT.md` §4.2).
+//!
+//! It names the desktop for the apps that ask (portals, `OnlyShowIn=`), lets
+//! Slint apps draw without a Vulkan GPU, sends the session's output to a log
+//! file instead of the console, and then becomes Wayfire. Everything else about the session lives in `wayfire.ini`.
+
+use std::fs::{self, File, OpenOptions};
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
+
+/// The packaged config. Debug builds use the one beside this file, so a
+/// change can be tried without reinstalling.
+const CONFIG: &str = if cfg!(debug_assertions) {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/wayfire.ini")
+} else {
+    "/usr/share/zyme-session/wayfire.ini"
+};
+
+/// `$XDG_STATE_HOME/zyme/session.log`, which survives the session for a look
+/// over SSH or from another console.
+fn log_path() -> Option<PathBuf> {
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|home| home.join(".local/state")))?;
+    Some(state.join("zyme/session.log"))
+}
+
+fn main() -> ExitCode {
+    let mut wayfire = Command::new("wayfire");
+    wayfire
+        .args(["-c", CONFIG])
+        .env("XDG_CURRENT_DESKTOP", "Zyme")
+        .env("XDG_SESSION_DESKTOP", "zyme")
+        .env("XDG_SESSION_TYPE", "wayland")
+        // Slint's window renderer can't use wgpu's OpenGL backend on Wayland
+        // and refuses CPU adapters, so where OpenGL is the only way to the
+        // GPU (the VM's virgl, GPUs without Vulkan) apps get no window at all.
+        // This lets them fall back to Mesa's CPU Vulkan driver. wgpu ranks
+        // CPU adapters last, so machines with a Vulkan GPU are unaffected.
+        .env("SLINT_WGPU_CPU", "1");
+
+    // Wayfire writes here, and so does the shell: Wayfire sends what it
+    // autostarts to /dev/null, so `wayfire.ini` redirects the shell to
+    // `$ZYME_SESSION_LOG`. Append mode keeps the writers from overwriting
+    // each other. Without a log the console still works, so a failure to
+    // open one isn't fatal.
+    if let Some(path) = log_path() {
+        let opened = path
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| File::create(&path))
+            .and_then(|_| OpenOptions::new().append(true).open(&path));
+        match opened.and_then(|log| Ok((log.try_clone()?, log))) {
+            Ok((out, err)) => {
+                wayfire.stdout(out).stderr(err).env("ZYME_SESSION_LOG", &path);
+            }
+            Err(err) => eprintln!("zyme-session: no log at {}: {err}", path.display()),
+        }
+    }
+
+    // On success this never returns: the process becomes Wayfire, so logind
+    // and the login shell see the compositor itself.
+    #[cfg(unix)]
+    let err = std::os::unix::process::CommandExt::exec(&mut wayfire);
+    #[cfg(not(unix))]
+    let err = wayfire.status().err().unwrap_or_else(|| std::io::Error::other("the session is Linux-only"));
+
+    eprintln!("zyme-session: could not start wayfire: {err}");
+    ExitCode::FAILURE
+}

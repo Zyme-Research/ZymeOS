@@ -18,7 +18,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Headers for crates that link system libraries at build time. Slint's text
-# stack links fontconfig. Kept last so adding one doesn't rebuild the layers above.
+# stack links fontconfig; the shell's layer-shell panels link xkbcommon (keymaps).
+# Kept last so adding one doesn't rebuild the layers above.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libfontconfig-dev \
+        libfontconfig-dev libxkbcommon-dev \
     && rm -rf /var/lib/apt/lists/*

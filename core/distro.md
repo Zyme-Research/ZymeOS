@@ -35,26 +35,36 @@ Zyme OS on Linux is a **Debian derivative**: stock Debian stable, plus a Zyme ap
 - **The VM tests integration, not performance.** virgl gives OpenGL 4.2 / GLES 3.2 with compute, so wgpu runs its **GL backend** in the guest. Performance on modest hardware is judged on **real old hardware booting from USB**.
 - **GPU passthrough needs a second GPU.** The dev host's only GPU drives its display.
 - **The dev repo is unsigned** (`Trusted: yes` in the guest). Fine for development. A public repo must be signed.
+- **The compositor is Wayfire** (trixie's 0.9, `CONTEXT.md` §4.2). *The shell draws everything, so the compositor only manages windows, supports `wlr-layer-shell` and `wlr-foreign-toplevel-management`, and stays out of the way.*
+- **Package split:**
+  - one `.deb` per app (`zyme-<slug>`), and `zyme-shell`;
+  - `zyme-session`: the launcher, Wayfire's config (`/usr/share/zyme-session/wayfire.ini`), a `wayland-sessions` entry and a login hook. It depends on `wayfire` and `zyme-shell`;
+  - `zyme-desktop`: a metapackage with no files, depending on the session and the **core** apps (`CONTEXT.md` §4.2). *The ISO recipe names only this package.* It stays light enough for cheap hardware: no Blender, no ML runtimes.
+  - extras (GPU- or ONNX-heavy apps, Blender) come later as separate packages offered at first install, never as dependencies of `zyme-desktop`. Metapackages are bare `DEBIAN/control` files in `build/meta/`, built with `dpkg-deb`; a Rust crate would be an empty program.
+- **The session starts from the console.** Logging in on tty1 runs `zyme-session` (`/etc/profile.d/zyme-session.sh`); the live ISO autologs in there. SSH and the other consoles keep a plain shell, and quitting the session drops back to one. *No display manager to configure, and a broken session never locks you out.* `zyme-session` sets `XDG_CURRENT_DESKTOP=Zyme` and `SLINT_WGPU_CPU=1` (below), logs to `~/.local/state/zyme/session.log`, and becomes Wayfire.
+- **Wayfire's config keeps only window management:** autostart (the shell, with wf-shell turned off), the Ctrl+Space binding, foreign-toplevel, decorations, move/resize/place, Alt+Tab, and one workspace. No animations or effects.
+- **Slint apps fall back to Mesa's CPU Vulkan driver where OpenGL is the only GPU path** (`SLINT_WGPU_CPU=1` in the session). *Slint's window renderer creates wgpu without the Wayland display connection, which wgpu's OpenGL backend needs, so on the VM's virgl (and GPUs without Vulkan) an app found no adapter and silently drew nothing. Slint also refuses CPU adapters unless this is set. wgpu ranks CPU adapters last, so real Vulkan GPUs still win.* The shell's panels aren't affected: they set up wgpu themselves, display included.
 - **Packages state their runtime-loaded libraries.** wgpu `dlopen`s EGL and Vulkan, so `cargo-deb`'s `$auto` can't see them. Each graphical app lists `libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri` explicitly.
 
 ## 3. Leaning
 
 - **Rootless Podman + `cargo-deb`** for builds, rather than `sbuild`/`pbuilder`. *Pure Rust crates don't need Debian source packages, and Podman needs no daemon.* Revisit if packages ever go to Debian proper.
-- **Package split:**
-  - one `.deb` per app (`zyme-<slug>`);
-  - `zyme-session`: compositor config and defaults;
-  - the shell's packages;
-  - `zyme-desktop`: an empty metapackage depending on all of the above plus Blender and SANE/CUPS. *The ISO recipe then only names one package.*
+- **SANE and CUPS in `zyme-desktop`.** They're drivers, not apps, and the pass-through principle (scan in, print out) depends on them.
 
 ## 4. Open questions
 
-- **Wayfire or River?** *Now that Zyme draws its own shell (`CONTEXT.md` §4.2), the compositor only needs to manage windows, support `wlr-layer-shell`, and stay out of the way. Try both in the VM before deciding.*
+- **A display manager?** The session starts from a console login (`/etc/profile.d`), which suits the live ISO's autologin. An installed system with several users may want a greeter (`greetd` is in trixie); `zyme.desktop` is already in `wayland-sessions/` for one.
+- **Window title bars.** Wayfire's `decoration` plugin draws them for apps that ask, with its own font and buttons, which doesn't match the shell. Restyle them in the config, or drop the plugin and let apps draw their own.
+- **Restarting the shell.** Wayfire's autostart runs `zyme-shell --panels` once; if the shell crashes, the desktop is gone until the next login.
+- **ARM and the Raspberry Pi.** The hardware target includes a Pi 5 (and Pi 4Bs to test on), so packages need arm64 builds and the Pi needs an SD-card image. `zbuild` and `live-build` produce amd64 only today.
+- **How extras are offered at first install** (an installer choice, a `zyme-extras` metapackage, or both).
 - **Repository hosting and signing.** Where the public repo lives, and where its signing key is kept.
 - **Preseed scope.** How many installer questions remain (disk, user, Wi-Fi)?
 - **Kernel and Mesa from backports?** Only if a real target machine needs it. *The target is modest hardware.*
 
 ## 5. Ideas
 
+- Test the core on a Raspberry Pi 4B: boot time, idle RAM, and whether the shell and Wayfire stay smooth.
 - A cheap used older GPU in the dev host's spare slot, serving as both the passthrough card and a modest-hardware stand-in.
 - Retest Venus (`ZVM_VENUS=1`) after NVIDIA driver or virglrenderer updates. Vulkan in the guest would remove the GL-only blind spot.
 - CI (e.g. GitHub Actions) running the same container recipe, so loop 2 is reproducible off the dev machine.
@@ -73,7 +83,9 @@ Measured on 13 October 2026 (RTX 3090 Ti host, nvidia-open 610.57, QEMU 11.1, gu
 
 An ISO built with `live-build` in the build container: trixie + the local Zyme repo + `zyme-hello`. It boots in `zvm`, and `zyme-hello` lists a GPU. *That proves loop 3 end to end before any real app or session depends on it.*
 
-**Done 13 October 2026.** The 934 MB ISO boots unattended in 7.6 s and `zyme-hello` sees the GPU through virgl. Next: the session (compositor + shell) as packages, the `zyme-desktop` metapackage, and a first boot on real hardware from USB.
+**Done 13 October 2026.** The 934 MB ISO boots unattended in 7.6 s and `zyme-hello` sees the GPU through virgl.
+
+**Session, 13 October 2026.** The ISO now installs only `zyme-desktop` (990 MB). It boots straight into Wayfire with the shell's panels, on virgl and on llvmpipe. Tested in `zvm live`: Ctrl+Space opens the start menu, typing filters it, Enter starts `zyme-hello`, its window opens centred with a focused cell on the taskbar, Alt+F4 closes it and the cell goes, Esc closes the menu. Next: a first boot on real hardware from USB.
 
 ## 8. Connects to
 

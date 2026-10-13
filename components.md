@@ -29,12 +29,12 @@ Shared code that every app consumes.
 
 ## Shell — the desktop environment
 
-One shell, built in-house, for both the Linux session and the contained world on macOS and Windows (`CONTEXT.md` §4.2). Built in **Slint**, rendered through wgpu (decided 13 October 2026). Started ahead of the roadmap on purpose: a working desktop to populate. For now the shell draws in one ordinary window (`cargo run -p zyme-shell`); a Linux layer-shell mode comes later.
+One shell, built in-house, for both the Linux session and the contained world on macOS and Windows (`CONTEXT.md` §4.2). Built in **Slint**, rendered through wgpu (decided 13 October 2026). Started ahead of the roadmap on purpose: a working desktop to populate. It draws in two shapes: one ordinary window (`cargo run -p zyme-shell`, the contained world's shape), or `--panels`, one `wlr-layer-shell` surface per piece, which is how the Linux session runs it (`src/panels.rs`).
 
 | Component | What it is | Status | Priority | Phase | Lives in |
 |---|---|---|---|---|---|
-| Session / compositor | A minimal Wayland compositor (River or Wayfire, still open) configured as the Zyme session. It manages windows; the shell draws on top. | idea | unranked | 7 | — |
-| Start menu (launcher) | Search and launch apps. 380px panel standing on the taskbar at bottom left; opened by the logo or Ctrl+Space, Up/Down/Enter to pick. Lists apps from `.desktop` files carrying `X-Zyme-Glyph` and starts them as processes. | exploring | unranked | 7, pulled forward | `crates/zyme-shell/` |
+| Session / compositor | Wayfire (decided 13 October 2026), configured to manage windows and stay out of the way; it starts `zyme-shell --panels`. `zyme-session` is the launcher, the config and a tty1 login hook. | building | unranked | 7, pulled forward | `crates/zyme-session/` |
+| Start menu (launcher) | Search and launch apps. 380px panel standing on the taskbar at bottom left; opened by the logo or Ctrl+Space (in panels mode the compositor binds the shortcut to `pkill -USR1 -x zyme-shell`), Up/Down/Enter to pick. In panels mode it is an overlay surface holding the keyboard while open. Lists apps from `.desktop` files carrying `X-Zyme-Glyph` and starts them as processes. | exploring | unranked | 7, pulled forward | `crates/zyme-shell/` |
 | Top bar | Clock, workspaces, a few status items. Skeleton: 44px bar, workspace micro cells (static, no compositor yet), mono clock. | exploring | unranked | 7, pulled forward | `crates/zyme-shell/` |
 | Taskbar (dock) | Running apps, nothing pinned: one cell per app with an open window, from the compositor's window list (`wlr-foreign-toplevel-management`). The rule follows focus; a click focuses the app. Without that protocol it tracks the processes the shell started. Full-width 44px bar, Zyme logo as start button, two-letter mono glyphs, focused app marked by a 3px rule. | exploring | unranked | 7, pulled forward | `crates/zyme-shell/` |
 | Shutdown ritual | The machine's own way of ending a session, distinct from quitting. | idea | unranked | 5 | — |
@@ -60,7 +60,9 @@ One shell, built in-house, for both the Linux session and the contained world on
 | Package build | Builds every workspace crate into a `.deb` inside a Debian trixie container and publishes a flat apt repo. | building | — | — | `build/` |
 | VM preview loop | A QEMU/KVM Debian baseline for checking things as Zyme OS. | building | — | — | `vm/` |
 | Smoke test | `zyme-hello`: lists the GPUs wgpu can see. Proves the build-to-VM pipeline works. With `--window` it opens a window, and its `.desktop` file makes it the first app the start menu launches. | building | — | — | `crates/zyme-hello/` |
-| Metapackage | Pulls in the Zyme apps, the shell and the session. | idea | unranked | 7 | `core/distro.md` |
+| Metapackage | `zyme-desktop`: the **core** tier. It pulls in the session, the shell and the core Zyme apps, light enough for cheap hardware (`CONTEXT.md` §4.2). The ISO installs only this. SANE/CUPS join later; Blender doesn't (it's an extra). | building | unranked | 7 | `build/meta/`, `core/distro.md` |
+| Extras | GPU- or ONNX-heavy Zyme apps and third-party apps (Blender), offered at first install on machines that can run them. Never a dependency of the core. | idea | unranked | 7 | `CONTEXT.md` §4.2 |
+| arm64 / Raspberry Pi image | arm64 package builds and an SD-card image, for a Pi 5 bundle and Pi 4B testing. | idea | unranked | 7 | `core/distro.md` |
 | Preseeded install | An installer that doesn't ask questions. | idea | unranked | 7 | `core/distro.md` |
 | ISO recipe | `live-build` recipe; `build/zbuild iso` produces the live ISO. The MVP boots in the VM. | building | unranked | 7 | `build/live/`, `core/distro.md` |
 | Scan and print support | SANE and CUPS. Smoke-test them before writing a brush (§8, item 4). | idea | unranked | — | — |

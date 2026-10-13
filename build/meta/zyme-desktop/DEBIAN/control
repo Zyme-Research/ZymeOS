@@ -1,0 +1,10 @@
+Package: zyme-desktop
+Version: 0.1.0
+Architecture: all
+Section: metapackages
+Priority: optional
+Maintainer: stewrat
+Depends: zyme-session, zyme-shell, zyme-hello
+Description: Zyme OS desktop (metapackage)
+ Installs the Zyme session (Wayfire with the Zyme shell) and the Zyme apps.
+ The ISO recipe names only this package.

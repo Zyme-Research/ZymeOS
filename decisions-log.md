@@ -6,6 +6,41 @@
 
 ---
 
+## 2026-10-13 — build philosophy: a lightweight core, optional extras
+
+- **[decided]** **Build the light, essential version first and scale up from there.** The core (session, shell, Zyme's own simple apps and utilities) must run on cheap hardware. Core apps avoid ML runtimes (ONNX, CUDA, LLMs), intense GPU work and external dependencies. *A small core can run on cheap hardware and be sold pre-installed; heavy software can't scale down.* → `CONTEXT.md` §2 (principle 10), §4.2
+- **[decided]** **Heavier apps are optional extras**, offered at first install on machines that can run them. The core never depends on them. An extra that finds the hardware lacking turns those features off and keeps the rest, as Zyme Draw already does with its ONNX and CUDA features. → `CONTEXT.md` §4.2, `components.md`
+- **[decided]** **Blender moves from the core distro to the extras.** This overrides "Blender ships with the distro" (§5). → `CONTEXT.md` §5, `core/distro.md`
+- **[idea]** A **Raspberry Pi 5** or small affordable desktop sold with Zyme OS pre-installed; the author's **Pi 4B**s as the stress test. **[open]** That needs arm64 builds and a Pi image. → `CONTEXT.md` §8, `core/distro.md`
+- **[leaning]** SANE and CUPS stay in the core: they're drivers, and the pass-through principle depends on them.
+- **[open]** How extras are offered at install, a resource budget for the core, and which tier desktop Zyme (Electron) belongs to. → `CONTEXT.md` §8
+
+---
+
+## 2026-10-13 — the session: Wayfire, zyme-session and zyme-desktop
+
+- **[decided]** **The compositor is Wayfire**, closing the [open] "Wayfire or River?". *A floating window manager fits the Windows-style taskbar and start menu. Wayfire 0.9 is packaged in trixie, while River isn't (we'd be packaging Zig and River ourselves). It supports `wlr-layer-shell` and `wlr-foreign-toplevel-management`. Its effects are plugins, so the session doesn't load them.* labwc (also in trixie, Openbox-style) was the strongest alternative and stays the fallback. → `CONTEXT.md` §4.2, `core/distro.md`
+- **[decided]** **`zyme-session`** is a small launcher plus Wayfire's config. It sets `XDG_CURRENT_DESKTOP=Zyme`, logs to `~/.local/state/zyme/session.log`, and becomes Wayfire with `/usr/share/zyme-session/wayfire.ini`. The config loads only window management (autostart, command, foreign-toplevel, decoration, move/resize/place, Alt+Tab), one workspace, wf-shell off, Ctrl+Space bound to `pkill -USR1 -x zyme-shell`. → `crates/zyme-session/`
+- **[decided]** **The session starts from a console login on tty1** (`/etc/profile.d/zyme-session.sh`), not a display manager. *The live ISO already autologs in there; SSH and other consoles keep a plain shell; quitting the session falls back to one.* A `wayland-sessions/zyme.desktop` is shipped for a greeter later.
+- **[decided]** **`zyme-desktop` is a bare `DEBIAN/control` in `build/meta/`**, built by `dpkg-deb` in `zbuild`. *A metapackage has no code, so a Rust crate would be an empty program.* The ISO's package list names only `zyme-desktop`. Blender and SANE/CUPS are left out for now so the ISO stays small.
+- **[decided]** **The session sets `SLINT_WGPU_CPU=1`.** Slint's window renderer creates wgpu without the Wayland display connection, and wgpu's OpenGL backend needs it there, so on a GL-only GPU (the VM's virgl) a Slint app finds no adapter and never draws. Slint also refuses CPU adapters unless this variable is set. With it, apps fall back to lavapipe (Mesa's CPU Vulkan, already a dependency); wgpu ranks CPU adapters last, so Vulkan GPUs are unaffected. *Rejected: a per-app fallback in code (every app would carry it) and forcing `WGPU_BACKEND` (would override real GPUs).* **[open]** The app template (step 5) should check whether a newer Slint passes the display, so GL-only machines get the GPU.
+- Wayfire sends everything it autostarts to `/dev/null`, so the shell's autostart line redirects to `$ZYME_SESSION_LOG`.
+- Tested in `zvm live` from a fresh ISO: boots into the session on virgl and on llvmpipe; Ctrl+Space, typing, Enter (zyme-hello opens centred, taskbar cell appears focused), Alt+F4 (cell goes) and Esc all work. **[open]** Wayfire's own title bars don't match the shell's look.
+
+---
+
+## 2026-10-13 — the shell's layer-shell mode
+
+- **[decided]** **`zyme-shell --panels` puts each piece on its own `wlr-layer-shell` surface:** the wallpaper on the background layer; the top bar and taskbar on the top layer, with their height reserved so windows keep clear; the start menu on the overlay layer, only while open, holding the keyboard. The default (no flag) stays the one ordinary window, which is the contained world's shape and the quick dev loop. *This is how the session will run on River or Wayfire, and it works on the Hyprland dev host today.* → `crates/zyme-shell/src/panels.rs`
+- **[decided]** **It's a small custom Slint platform, still drawing through wgpu.** winit can't make layer surfaces. smithay-client-toolkit talks to the compositor, and Slint's FemtoVG wgpu texture renderer (`unstable-wgpu-30`) draws each surface. *Same renderer as the windowed mode, so the portability rule holds; the Linux-only part stays in the thin platform layer (§4.2).* Rejected: `layer-shika` (AGPL, and a second abstraction over Slint) and a software renderer (would leave wgpu).
+- **[decided]** **One `ShellState` global is the shell's state, owned by Rust.** Every surface has its own copy and Rust keeps them in step, so the start menu (its own surface) and its button (on the taskbar) agree. The Slint side only asks (`set-start-open`, `launch`, `activate`).
+- **[decided]** **The start-menu shortcut belongs to the compositor.** A layer-shell client can't grab global keys, so the session binds Ctrl+Space to `pkill -USR1 -x zyme-shell`; SIGUSR1 toggles the menu in either mode.
+- The taskbar surface is 36px taller than the bar and transparent above it, so a cell's hover tag has room; only the bar's 44px take input or space. Apps the shell started are now reaped once a second, with no thread per process.
+- The build container adds **`libxkbcommon-dev`** (sctk's keymaps). → `build/Containerfile`
+- Tested on Hyprland: the panels map and windows keep clear of them; the window list, hover tag, SIGUSR1 toggle, typing to filter, Enter to launch and Esc all work. Mouse clicks weren't driven by the tests. **[open]** All panels go on one output (the first one a panel lands on); one set per monitor comes later. Memory: ~340 MB resident in panels mode against ~200 MB windowed (debug build; GPU driver and the full-screen wallpaper surface).
+
+---
+
 ## 2026-10-13 — the taskbar follows the compositor's windows
 
 - **[decided]** **The taskbar shows every open window's app, from the compositor's window list** (`wlr-foreign-toplevel-management`), not only what the shell launched. One cell per app (grouped by the window's Wayland `app_id`) in order of its first window; the rule marks the app holding focus; a click asks the compositor to focus that app's newest window. *A taskbar that only knew its own children would miss every window opened another way, and couldn't tell which one has focus.* The listener runs on its own Wayland connection and thread, in `toplevels.rs`, the thin Linux platform layer that §4.2 set aside. → `crates/zyme-shell/src/toplevels.rs`

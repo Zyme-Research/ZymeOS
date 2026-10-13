@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# zbuild — build every workspace crate into a .deb inside Debian trixie,
-# then publish them as a flat apt repository in dist/repo.
+# zbuild — build every workspace crate (and every metapackage in build/meta)
+# into a .deb inside Debian trixie, then publish them as a flat apt repository in dist/repo.
 #
 #   zbuild           build all packages and refresh the repo index
 #   zbuild image     (re)build the container image only
@@ -34,6 +34,10 @@ case "${1:-}" in
       "$IMAGE" bash -euc '
         for manifest in crates/*/Cargo.toml; do
           cargo deb --locked --manifest-path "$manifest" --output dist/repo/
+        done
+        # Metapackages have no code: just a control file naming what to install.
+        for meta in build/meta/*/; do
+          dpkg-deb --root-owner-group --build "$meta" dist/repo/
         done
         cd dist/repo && dpkg-scanpackages --multiversion . /dev/null > Packages && gzip -kf Packages
       '

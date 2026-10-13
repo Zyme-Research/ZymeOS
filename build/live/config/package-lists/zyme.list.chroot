@@ -1,6 +1,6 @@
 # Zyme software. During an ISO build, zbuild copies the .debs from dist/repo into
 # config/packages.chroot, and live-build serves them to the chroot as a local repo.
-zyme-hello
+zyme-desktop
 
 # Base system, matching the netinst baseline ("standard system utilities" + "SSH server").
 # Recommends are installed, as on a netinst install. Leaving them out silently drops

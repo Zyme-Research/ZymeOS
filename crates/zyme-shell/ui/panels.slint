@@ -1,0 +1,92 @@
+// The Linux session's shape: each piece on its own layer-shell surface, so
+// the compositor keeps windows clear of the bars and the shell needs no
+// window of its own. Rust places each surface (src/panels.rs) using the
+// heights these components report.
+import { Theme } from "theme.slint";
+import { ShellState } from "state.slint";
+import { TopBar } from "bar.slint";
+import { Taskbar } from "taskbar.slint";
+import { StartMenu } from "start-menu.slint";
+
+// The background layer, under every window.
+export component WallpaperPanel inherits Window {
+    background: Theme.ground;
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: @image-url("assets/wallpaper.png");
+        image-fit: cover;
+    }
+}
+
+export component BarPanel inherits Window {
+    out property <length> surface-height: Theme.bar;
+
+    background: Theme.ground;
+    default-font-family: Theme.sans;
+    default-font-size: Theme.text-base;
+
+    TopBar {
+        width: parent.width;
+        clock: ShellState.clock;
+    }
+}
+
+// Taller than the taskbar by the hover tag's headroom: the strip above the
+// bar is transparent and lets clicks through, and windows only keep clear of
+// the bar itself (`reserved`).
+export component TaskbarPanel inherits Window {
+    out property <length> reserved: Theme.taskbar;
+    out property <length> surface-height: Theme.taskbar + 36px;
+
+    background: transparent;
+    default-font-family: Theme.sans;
+    default-font-size: Theme.text-base;
+
+    Taskbar {
+        y: parent.height - self.height;
+        width: parent.width;
+        apps: ShellState.running;
+        focused: ShellState.focused;
+        start-open: ShellState.start-open;
+        start => { ShellState.set-start-open(!ShellState.start-open); }
+        activate(id) => { ShellState.activate(id); }
+    }
+}
+
+// Covers the screen between the bars while open, transparent but for the
+// menu itself, so a click anywhere else closes it. Shown and hidden by Rust.
+export component MenuPanel inherits Window {
+    property <bool> open: ShellState.start-open;
+    changed open => {
+        if (self.open) { menu.reset(); }
+    }
+
+    background: transparent;
+    default-font-family: Theme.sans;
+    default-font-size: Theme.text-base;
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape || (event.modifiers.control && event.text == " ")) {
+                ShellState.set-start-open(false);
+                return accept;
+            }
+            reject
+        }
+
+        TouchArea {
+            clicked => { ShellState.set-start-open(false); }
+        }
+
+        menu := StartMenu {
+            x: 0;
+            y: parent.height - self.height;
+            results: ShellState.results;
+            query-changed(query) => { ShellState.query-changed(query); }
+            launch(id) => { ShellState.launch(id); }
+        }
+    }
+}

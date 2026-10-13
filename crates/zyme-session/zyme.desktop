@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Zyme
+Comment=Wayfire with the Zyme shell
+Exec=zyme-session
+DesktopNames=Zyme
