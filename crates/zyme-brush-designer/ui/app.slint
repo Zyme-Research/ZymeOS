@@ -1,0 +1,288 @@
+// Brush Designer: your brushes on the left, the mask in the middle, the
+// recipe's stack of steps on the right.
+import { Theme, AppWindow } from "@zyme/theme.slint";
+import { ZButton, ZSlider, ZField } from "@zyme/controls.slint";
+
+// One step of the stack, as the Rust side describes it. Every card is the
+// same shape: choices (rows of toggles, one selected), sliders, a reroll if it
+// has a seed, a file button if it reads an image.
+export struct Param {
+    label: string,
+    value: float,
+    minimum: float,
+    maximum: float,
+    integer: bool,
+}
+
+export struct Choice {
+    label: string,
+    options: [string],
+    selected: int,
+}
+
+export struct Card {
+    title: string,
+    removable: bool,
+    first: bool,
+    last: bool,
+    params: [Param],
+    choices: [Choice],
+    seeded: bool,
+    image: bool,
+    file: string,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component Rule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+component StepCard inherits Rectangle {
+    in property <Card> card;
+    callback param-changed(int, float);
+    callback select(int, int);
+    callback reroll();
+    callback remove();
+    callback shift(int);
+    callback choose-image();
+
+    border-width: Theme.hairline;
+    border-color: Theme.line;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Label { text: root.card.title; horizontal-stretch: 1; }
+            if root.card.removable: ZButton { text: "↑"; enabled: !root.card.first; clicked => { root.shift(-1); } }
+            if root.card.removable: ZButton { text: "↓"; enabled: !root.card.last; clicked => { root.shift(1); } }
+            if root.card.removable: ZButton { text: "×"; clicked => { root.remove(); } }
+        }
+
+        for choice[c] in root.card.choices: HorizontalLayout {
+            spacing: 10px;
+            Label { width: 76px; text: choice.label; letter-spacing: 0; }
+            HorizontalLayout {
+                spacing: 4px;
+                for option[o] in choice.options: ZButton {
+                    horizontal-stretch: 1;
+                    text: option;
+                    active: o == choice.selected;
+                    clicked => { root.select(c, o); }
+                }
+            }
+        }
+
+        if root.card.image: HorizontalLayout {
+            spacing: 10px;
+            Label { width: 76px; text: "file"; letter-spacing: 0; }
+            Text {
+                horizontal-stretch: 1;
+                text: root.card.file == "" ? "none yet" : root.card.file;
+                font-family: Theme.mono;
+                font-size: Theme.text-sm;
+                color: root.card.file == "" ? Theme.muted : Theme.ink;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            ZButton { text: "choose image…"; clicked => { root.choose-image(); } }
+        }
+
+        if root.card.seeded: HorizontalLayout {
+            alignment: end;
+            ZButton { text: "reroll seed"; clicked => { root.reroll(); } }
+        }
+
+        for param[index] in root.card.params: ZSlider {
+            label: param.label;
+            value: param.value;
+            minimum: param.minimum;
+            maximum: param.maximum;
+            integer: param.integer;
+            changed(value) => { root.param-changed(index, value); }
+        }
+    }
+}
+
+export component App inherits AppWindow {
+    in property <image> mask;
+    in property <[string]> brushes;
+    in property <int> current: -1;
+    in property <[Card]> cards;
+    in property <string> status;
+    in property <string> size-label;
+    in-out property <string> brush-name;
+
+    callback param-changed(int, int, float);
+    callback select(int, int, int);
+    callback reroll(int);
+    callback remove(int);
+    callback shift(int, int);
+    callback choose-image(int);
+    callback add(string);
+    callback new-brush();
+    callback open(int);
+    callback save();
+
+    title: "Brush Designer";
+    preferred-width: 1180px;
+    preferred-height: 760px;
+
+    HorizontalLayout {
+        // Your brushes.
+        VerticalLayout {
+            width: 200px;
+            padding: 20px;
+            spacing: 8px;
+
+            Label { text: "BRUSHES"; }
+            Rule { }
+            for name[index] in root.brushes: Rectangle {
+                height: 28px;
+                background: index == root.current ? Theme.wash : touch.has-hover ? Theme.wash.with-alpha(0.5) : transparent;
+                Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text: name;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-sm;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open(index); }
+                }
+            }
+            if root.brushes.length == 0: Text {
+                text: "Nothing saved yet.";
+                font-size: Theme.text-sm;
+                color: Theme.muted;
+            }
+            Rectangle { vertical-stretch: 1; }
+            ZButton { text: "new brush"; clicked => { root.new-brush(); } }
+        }
+
+        Rectangle { width: Theme.hairline; background: Theme.line; }
+
+        // The mask.
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 20px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                spacing: 12px;
+                ZField {
+                    horizontal-stretch: 1;
+                    text <=> root.brush-name;
+                    placeholder: "Name this brush";
+                    accepted => { root.save(); }
+                }
+                ZButton { text: "save"; clicked => { root.save(); } }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                property <length> side: min(self.width, self.height);
+
+                Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.side;
+                    height: parent.side;
+                    border-width: Theme.hairline;
+                    border-color: Theme.line;
+
+                    Image {
+                        x: Theme.hairline;
+                        y: Theme.hairline;
+                        width: parent.width - 2 * Theme.hairline;
+                        height: parent.height - 2 * Theme.hairline;
+                        source: root.mask;
+                        image-fit: contain;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.status;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.size-label;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                }
+            }
+        }
+
+        Rectangle { width: Theme.hairline; background: Theme.line; }
+
+        // The recipe.
+        VerticalLayout {
+            width: 380px;
+            padding: 20px;
+            spacing: 10px;
+
+            Label { text: "STACK"; }
+
+            Flickable {
+                vertical-stretch: 1;
+                content-height: stack.preferred-height;
+
+                stack := VerticalLayout {
+                    width: parent.width;
+                    alignment: start;
+                    spacing: 10px;
+
+                    for card[index] in root.cards: StepCard {
+                        card: card;
+                        param-changed(param, value) => { root.param-changed(index, param, value); }
+                        select(choice, option) => { root.select(index, choice, option); }
+                        reroll => { root.reroll(index); }
+                        remove => { root.remove(index); }
+                        shift(by) => { root.shift(index, by); }
+                        choose-image => { root.choose-image(index); }
+                    }
+                }
+            }
+
+            Rule { }
+            Label { text: "ADD A STEP"; }
+            HorizontalLayout {
+                spacing: 6px;
+                for kind in ["levels", "threshold", "blur"]: ZButton {
+                    horizontal-stretch: 1;
+                    text: kind;
+                    clicked => { root.add(kind); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                for kind in ["invert", "warp", "combine"]: ZButton {
+                    horizontal-stretch: 1;
+                    text: kind;
+                    clicked => { root.add(kind); }
+                }
+            }
+        }
+    }
+}

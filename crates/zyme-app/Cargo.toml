@@ -12,5 +12,8 @@ links = "zyme_app"
 
 [dependencies]
 slint.workspace = true
+# Behind pick_file until Zyme has its own file browser: the XDG portal on
+# Linux, the native dialog on macOS and Windows.
+rfd = "0.17"
 
 # A library, not a package: zbuild only packages crates with [package.metadata.deb].

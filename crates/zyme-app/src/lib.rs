@@ -4,7 +4,9 @@
 //! The visual side is a Slint library in `ui/`, imported as `@zyme` (each app's
 //! build script maps it; `build/template/` writes that script). It provides
 //! `Theme` (the tokens), `AppWindow` (the base every app window inherits) and the
-//! embedded fonts. The Rust side is [`init`].
+//! embedded fonts. The Rust side is [`init`] and [`pick_file`].
+
+use std::path::PathBuf;
 
 use slint::PlatformError;
 
@@ -25,4 +27,21 @@ pub fn init(app_id: &str) -> Result<(), PlatformError> {
         .renderer_name("femtovg-wgpu".to_owned())
         .select()?;
     slint::set_xdg_app_id(app_id)
+}
+
+/// Asks for a file to open, offering only the given extensions.
+///
+/// Every app chooses files through this, so it's the one place where Zyme's
+/// own file browser will plug in (it isn't designed yet). Until then it opens
+/// the platform's dialog: the XDG portal on Linux, so where no portal is
+/// installed (the live ISO today) it finds nothing and returns `None`, as it
+/// does when the person cancels. Await it from `slint::spawn_local`; the UI
+/// keeps running meanwhile.
+pub async fn pick_file(title: &str, kind: &str, extensions: &[&str]) -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .add_filter(kind, extensions)
+        .pick_file()
+        .await
+        .map(|file| file.path().to_owned())
 }

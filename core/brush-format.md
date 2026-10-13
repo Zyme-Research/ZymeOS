@@ -1,6 +1,6 @@
 ---
 type: core
-status: exploring
+status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [brush-designer, file-format, design-system]
@@ -46,14 +46,15 @@ A Zyme brush is a **mask**: a greyscale image saying where, and how strongly, a 
 - **Mask polarity:** white means full effect. *It's how Photoshop, GIMP and Krita read brush tips, so imported and exported masks don't need inverting.*
 - **Any size, not necessarily square.** The designer defaults to 512 × 512.
 - **The recipe is the designer's own.** Other apps ignore it, so its format can change with the designer (a node graph later) without touching any app. It carries its own version number.
+- **Noise and image sources carry a vignette**, a fade to black towards the edges inside the mask's inscribed ellipse, on by default. *Noise and images fill the whole rectangle, so without it an exported brush stamps a hard square edge. A shape has its own falloff.*
 - **Recipes render the same mask every time:** noise steps store their seed. *The recipe is a description of the mask, so it has to be repeatable. Rolling a fresh seed is a button in the designer, not randomness in the file.*
 - **First steps for the stack:**
 
   | Kind | Step | What it does |
   |---|---|---|
-  | Source | `noise` | Value, Perlin or fBm noise: scale, octaves, seed |
-  | Source | `image` | An image from `inputs/`, read as greyscale |
-  | Source | `shape` | Circle or ellipse with a falloff: the plain round brush |
+  | Source | `noise` | Value or Perlin noise: scale, octaves (more than one makes it fBm), seed, vignette |
+  | Source | `image` | An image from `inputs/`, read as greyscale, with a vignette |
+  | Source | `shape` | A centred ellipse (size, aspect, falloff): the plain round brush |
   | Operation | `levels` | Black point, white point, gamma |
   | Operation | `threshold` | Hard cut at a level, with optional softness |
   | Operation | `blur` | Gaussian blur, radius in px |
@@ -84,6 +85,8 @@ A Zyme brush is a **mask**: a greyscale image saying where, and how strongly, a 
 ## 7. MVP
 
 The brush designer, with a canvas showing the mask: a stack of `noise`, `image` and `shape` sources and the operations above, rendered with wgpu, saved as a `.zbrush` bundle (manifest, 16-bit mask and recipe). `zyme-brush` reads and writes the manifest and mask. Nothing else consumes brushes yet. The first app to use them decides for itself what a stroke does.
+
+**Built 13 October 2026** (`crates/zyme-brush/`, `crates/zyme-brush-designer/`). The recipe is a source plus a list of steps (`{"recipe": 1, "width", "height", "source", "steps"}`), so "a source comes first" can't be broken. The designer renders on its own wgpu device (one compute pass per step, `steps.wgsl`) and reads the mask back for the preview and the save. Saving builds the bundle beside the old one and swaps it in. Saving an opened brush under a new name sets `derived_from` to the old name. Gaps: masks are always 512 × 512 (no size control yet); an image source is chosen with a button through `zyme_app::pick_file`, which opens the platform's dialog until Zyme has its own file browser, so on the live ISO (no XDG portal) it can't pick anything yet; opening a brush re-renders its recipe rather than showing the stored mask.
 
 ## 8. Connects to
 

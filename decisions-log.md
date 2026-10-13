@@ -6,6 +6,23 @@
 
 ---
 
+## 2026-10-13 — the brush designer MVP
+
+- **Built:** `zyme-brush` (the format: manifest, 16-bit mask, load/save, the XDG brush directories; no GPU) and `zyme-brush-designer` (brushes on the left, the mask in the middle, the step stack on the right). It's in `zyme-desktop`: it's a light app (small compute passes, no ML), so it belongs to the core. → `crates/zyme-brush/`, `crates/zyme-brush-designer/`
+- **[decided]** **The designer renders on its own wgpu device and reads the mask back**, rather than sharing Slint's. *A 512 × 512 mask is a 1 MB copy, and it keeps the renderer independent of the UI toolkit (`CONTEXT.md` §8, item 2 is only [leaning]).* One compute pass per step, each writing a fresh buffer, in `steps.wgsl`.
+- **[decided]** **The recipe is a source plus a list of steps**, so "a source comes first" can't be broken. Noise is value or Perlin, and fBm is just octaves above one. The shape is a centred ellipse.
+- **[decided]** **Brushes are listed and saved without a file dialog**: the designer lists the brush directories and saves into yours.
+- **[decided]** **Files are chosen with a button, never a typed path.** Every app goes through `zyme_app::pick_file`, the one place **Zyme's own file browser** will plug in once it's designed. Until then it opens the platform's dialog (rfd: the XDG portal on Linux, native on macOS and Windows). *The live ISO has no portal, so the button finds nothing there yet; adding a portal would pull GTK into the core.* → `crates/zyme-app/src/lib.rs`
+- **[decided]** **Choices are rows of toggles, one selected**, not buttons that cycle: the source kind, the noise type and the combine mode all show every option.
+- **[decided]** **Noise and image sources have a vignette** (on by default, 0.4), fading to black inside the mask's inscribed ellipse, so an exported brush never has square edges. The outermost pixels are always fully black. → `core/brush-format.md`
+- **[decided]** **Saving builds the bundle beside the old one and swaps it in**, so a failed save leaves the old brush intact. Image sources are copied into `inputs/`. Saving an opened brush under a new name sets `derived_from` to the old name.
+- **[decided]** **`ZButton`, `ZSlider` and `ZField` live in `@zyme/controls.slint`**, the first shared controls. *The next app gets them for free; the shell can move onto them later.*
+- **[idea]** A Zyme file browser, which `pick_file` would open on every platform, the contained world included.
+- **[open]** Masks are fixed at 512 × 512. Opening a brush re-renders its recipe rather than showing the stored mask, which leaves "recipe versus mask drift" (`core/brush-format.md` §4) live.
+- Tested on Hyprland: the window opens and renders. A GPU test renders every step and an image source, another checks the vignette blacks out the edges, then saves, reopens and re-renders to the identical mask, with the image found inside the bundle. Clicking through the UI by hand hasn't been done yet.
+
+---
+
 ## 2026-10-13 — the brush format: a brush is a mask
 
 - **[decided]** **A brush is a greyscale mask, not an operator.** The brush designer is a simple shader tool that builds masks from noise or image inputs; brushes are images in their own format, as in Photoshop. *Supersedes `CONTEXT.md` §5's "a small operator: what it samples, how it displaces", and a first draft of the spec written the same day (an operator chain over named inputs, run as dabs with per-dab jitter), which described how an app uses a brush rather than what a brush is.* → `core/brush-format.md`, `CONTEXT.md` §5, §8

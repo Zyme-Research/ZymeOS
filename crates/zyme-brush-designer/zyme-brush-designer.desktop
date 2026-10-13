@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Brush Designer
+Exec=zyme-brush-designer
+Terminal=false
+Categories=Graphics;
+X-Zyme-Glyph=Br

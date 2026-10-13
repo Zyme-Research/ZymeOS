@@ -1,0 +1,154 @@
+// Controls in the desktop language: hairlines, ink, mono values, no fills
+// beyond the wash. Apps import them as "@zyme/controls.slint".
+import { Theme } from "theme.slint";
+
+// A text button: hairline border, wash on hover. `active` marks the current choice.
+export component ZButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: Theme.control;
+    min-width: label.preferred-width + 20px;
+    border-width: Theme.hairline;
+    border-color: root.active ? Theme.ink : Theme.line;
+    background: root.active || (touch.has-hover && root.enabled) ? Theme.wash : transparent;
+
+    label := Text {
+        text: root.text;
+        font-family: Theme.mono;
+        font-size: Theme.text-sm;
+        color: root.enabled ? Theme.ink : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A labelled value along a hairline track. Drag or click the track to set it.
+export component ZSlider inherits Rectangle {
+    in property <string> label;
+    in-out property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <bool> integer;
+    callback changed(float);
+
+    height: Theme.control;
+
+    function set-from(x: length) {
+        let raw = root.minimum + clamp(x / track.width, 0, 1) * (root.maximum - root.minimum);
+        let next = root.integer ? round(raw) : raw;
+        if next != root.value {
+            root.value = next;
+            root.changed(next);
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+
+        Text {
+            width: 76px;
+            text: root.label;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+
+        track := Rectangle {
+            property <float> fraction: (root.value - root.minimum) / max(root.maximum - root.minimum, 0.000001);
+
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: Theme.hairline;
+                background: Theme.line;
+            }
+            Rectangle {
+                x: 0;
+                y: (parent.height - self.height) / 2;
+                width: parent.width * parent.fraction;
+                height: Theme.hairline;
+                background: Theme.ink;
+            }
+            Rectangle {
+                x: parent.width * parent.fraction - self.width / 2;
+                y: (parent.height - self.height) / 2;
+                width: Theme.rule;
+                height: 14px;
+                background: Theme.ink;
+            }
+
+            TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down {
+                        root.set-from(self.mouse-x);
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        root.set-from(self.mouse-x);
+                    }
+                }
+            }
+        }
+
+        Text {
+            width: 52px;
+            text: root.integer ? round(root.value) : root.value.to-fixed(2);
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A single line of text over a hairline.
+export component ZField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <bool> mono;
+    callback edited(string);
+    callback accepted(string);
+
+    height: Theme.control;
+
+    Text {
+        x: 0;
+        visible: input.text == "";
+        text: root.placeholder;
+        font-family: root.mono ? Theme.mono : Theme.sans;
+        font-size: Theme.text-base;
+        color: Theme.muted;
+        height: parent.height;
+        vertical-alignment: center;
+    }
+
+    input := TextInput {
+        x: 0;
+        width: parent.width;
+        height: parent.height;
+        font-family: root.mono ? Theme.mono : Theme.sans;
+        font-size: Theme.text-base;
+        color: Theme.ink;
+        vertical-alignment: center;
+        single-line: true;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+
+    Rectangle {
+        y: parent.height - self.height;
+        height: Theme.hairline;
+        background: input.has-focus ? Theme.ink : Theme.line;
+    }
+}

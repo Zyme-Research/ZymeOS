@@ -1,0 +1,15 @@
+[package]
+name = "zyme-brush"
+version = "0.1.0"
+description = "The Zyme brush format: a greyscale mask in a .zbrush bundle (core/brush-format.md)"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# Format only, no GPU: every app that takes a brush links this.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.18"
+
+# A library, not a package: zbuild only packages crates with [package.metadata.deb].

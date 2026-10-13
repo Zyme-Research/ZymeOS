@@ -1,0 +1,32 @@
+[package]
+name = "zyme-brush-designer"
+version = "0.1.0"
+description = "Zyme OS brush designer: builds greyscale brush masks from noise, images and shapes"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+slint.workspace = true
+zyme-app.workspace = true
+zyme-brush = { path = "../zyme-brush" }
+# Its own device for the recipe's compute passes, separate from Slint's.
+wgpu = "30"
+pollster = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Image sources: PNG and JPEG are what a scanner and a camera produce.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[build-dependencies]
+slint-build.workspace = true
+
+# wgpu and winit load EGL, Vulkan, Wayland and xkbcommon at runtime (dlopen), so
+# $auto can't see them. The .desktop file is how the shell's start menu finds it.
+[package.metadata.deb]
+depends = "$auto, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+section = "graphics"
+assets = [
+    ["target/release/zyme-brush-designer", "usr/bin/", "755"],
+    ["zyme-brush-designer.desktop", "usr/share/applications/", "644"],
+]
