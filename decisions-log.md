@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-10-13 — the brush format: a brush is a mask
+
+- **[decided]** **A brush is a greyscale mask, not an operator.** The brush designer is a simple shader tool that builds masks from noise or image inputs; brushes are images in their own format, as in Photoshop. *Supersedes `CONTEXT.md` §5's "a small operator: what it samples, how it displaces", and a first draft of the spec written the same day (an operator chain over named inputs, run as dabs with per-dab jitter), which described how an app uses a brush rather than what a brush is.* → `core/brush-format.md`, `CONTEXT.md` §5, §8
+- **[decided]** **What a brush does is each app's call**, and differs between apps: erase, smudge, displace, stamp, spacing, pressure. The format carries none of it.
+- **[decided]** **Desktop Zyme (the card app) is one opinion of one tool, not a model for the stack.** Its concepts don't shape other tools. The card question in §8, item 3 is struck rather than answered.
+- **[decided]** A brush file holds **the rendered mask plus an optional recipe** (so the designer can reopen it); **one mask per brush**; a **bundle like `.zyme`** (manifest, mask, recipe); the designer builds masks as a **linear stack of steps** (node graph later); lineage is an optional free string, `derived_from`.
+- **[decided]** **No usage hints** in a brush, not even defaults apps may ignore; **masks are 16-bit greyscale** for now; **no importing** Photoshop, GIMP or Krita brushes (images still come in as a recipe source). *A hint is where behaviour creeps into the format.*
+- **[leaning]** `.zbrush` bundles with a JSON manifest (`"zyme_brush": 1`, name, size), a 16-bit greyscale `mask.png` (white = full effect), `recipe.json` owned by the designer, and copied-in `inputs/`. Noise steps store their seed so recipes re-render the same mask. A small `zyme-brush` crate (format only, no GPU) for every app; the recipe renderer lives in the designer.
+
+---
+
 ## 2026-10-13 — the app template: zyme-app and `zbuild new`
 
 - **[leaning]** **Apps are built on Slint, like the shell** (`CONTEXT.md` §8, item 2, was [open]). *One house style from the first app; the tokens already exist in .slint. The canvas spike for the brush designer can still overturn it.* → `CONTEXT.md` §8

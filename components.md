@@ -23,7 +23,7 @@ Shared code that every app consumes.
 | Component | What it is | Status | Priority | Phase | Lives in |
 |---|---|---|---|---|---|
 | `.zyme` format | Layered file format: a manifest plus content-addressed chunks, with lineage. The MVP is specced. | specced | P1 | 1–2 | `core/file-format.md` *(not yet in repo)* |
-| Brush format + engine | A brush as an operator (erase, blur, smudge, displace), as data, plus the one crate that runs it. Has no spec yet (§8, item 3). | idea | P1 | 1 | — |
+| Brush format | A brush is a greyscale mask in a `.zbrush` bundle (manifest, 16-bit mask, optional recipe), read by every app through a small `zyme-brush` crate. What a brush does when used is each app's call. | exploring | P1 | 1 | `core/brush-format.md` |
 | Project manifest | Project = directory + manifest, so moving between apps is a click. | idea | unranked | 2 | — |
 | App template | `zyme-app`: the desktop language as a Slint library (`@zyme`: `Theme`, `AppWindow`, embedded fonts) plus `init`, which picks the wgpu renderer and sets the `app_id`. The shell uses its tokens too. `build/zbuild new <slug>` writes a new app on it from `build/template/`; `zyme-hello` is the first app on it. | building | P1 | 1 | `crates/zyme-app/`, `build/template/` |
 | Design system | Machine-readable visual language (tokens, components) shared by the apps and the shell. Its first code form is `zyme-app`'s `theme.slint`. | idea | unranked | 3 | — |
@@ -45,7 +45,7 @@ One shell, built in-house, for both the Linux session and the contained world on
 
 | Component | What it is | Constraint | Status | Priority | Phase | Lives in |
 |---|---|---|---|---|---|---|
-| Brush designer | Design brushes as lenses that reveal, displace, smudge or tear. | depth | idea | P1 | 1 | — |
+| Brush designer | A simple shader tool that builds brush masks from noise, image and shape sources through a linear stack of operations (levels, threshold, blur, warp, combine), saved as `.zbrush`. | depth | idea | P1 | 1 | — |
 | Library / curatorial tool | An Eagle-like hub for things you made, where lineage beats tags. | depth | idea | P1 | 1 | — |
 | Texture engine | Paper substrates from modulated noise seeded with real scans. | depth | idea | P2 | 4 | — |
 | Time-based collage tool | Collage under a clock. | time | idea | P3 | 4 | — |

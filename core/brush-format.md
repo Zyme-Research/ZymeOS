@@ -1,0 +1,94 @@
+---
+type: core
+status: exploring
+priority: P1
+platforms: linux, mac, windows
+connects: [brush-designer, file-format, design-system]
+updated: 2026-10-13
+---
+
+# Brush format
+
+## 1. Purpose
+
+A Zyme brush is a **mask**: a greyscale image saying where, and how strongly, a mark takes effect. It's an image format of its own, much as Photoshop imports brushes as images. The **brush designer** makes these masks: a simple shader tool that builds brush shapes from noise or image inputs and manipulates the black-and-white result. **What a brush does when it's used is up to each app.** One app erases through it, another smudges or displaces, another stamps it; the format doesn't say. This file covers the format only. It lives in `core/` because every app that takes a brush reads it.
+
+## 2. Decided
+
+*13 October 2026.*
+
+- **A brush is a mask, not an operator.** The format holds a shape, not a behaviour. *Behaviour belongs to the tool using it, and tools in this stack differ in opinion; a format that encoded erase or smudge would impose one opinion on all of them.* This supersedes the brush-designer note in `CONTEXT.md` §5 ("a small operator: what it samples, how it displaces") and the first draft of this file (an operator chain run in dabs), both of which described how an app uses a brush.
+- **How brushes are used differs across apps**, and that's intended. Spacing, rotation, pressure, jitter, what the mask erases or reveals: each app decides. Nothing in the format describes them.
+- **A brush file holds the rendered mask plus an optional recipe.** Any app reads the mask as a plain image, with no shader engine. The recipe (the steps that made the mask) is for the brush designer, so a brush can be reopened and edited. *Mask-only files couldn't be edited again; recipe-only files would make every app run the designer's shaders just to load a brush.*
+- **One mask per brush.** *Simplest for every app to read. Variants are separate brushes.*
+- **The container is a bundle, like `.zyme`:** a manifest, the mask and the recipe, as a directory for now and zipped when `.zyme` is. *One set of habits and tooling covers both formats.*
+- **The brush designer builds a mask as a linear stack of steps:** a source (noise, an image, a shape), then operations applied top to bottom. *It's quick to build and to understand. A node graph can come later, and the recipe format should leave room for it.*
+- **Lineage is an optional free string, `derived_from`**, as in the `.zyme` MVP. *A brush can say what it came from now, and the meaning gets settled together with `.zyme` lineage.*
+- **No usage hints.** A brush can't suggest a size, spacing or anything else about use, even as a default apps may ignore. *A hint is where behaviour starts creeping into the format.*
+- **Masks are 16-bit greyscale** for now. *Revisit only if heavy warps or levels show banding.*
+- **No importing foreign brushes** (`.abr`, `.gbr`, `.gih`). *Brushes are made in the brush designer. A scan or any image still comes in as an `image` source in a recipe.*
+- **Brushes and desktop Zyme's cards are unrelated.** The card app is one tool with its own opinion, not a model for this one.
+
+## 3. Leaning
+
+- **Bundle layout,** with the extension `.zbrush`:
+
+  ```
+  torn-edge.zbrush/
+  ├── manifest.json
+  ├── mask.png        16-bit greyscale. White = full effect, black = none.
+  ├── recipe.json     optional: the brush designer's step stack
+  └── inputs/         optional: images the recipe uses, copied in
+  ```
+
+  *Copying input images in keeps a brush self-contained when it's moved or shared.*
+- **The manifest** is JSON (matching `.zyme`): `"zyme_brush": 1`, `name`, `width`, `height`, and optionally `derived_from`. *Nothing about how to use the brush.*
+- **Mask polarity:** white means full effect. *It's how Photoshop, GIMP and Krita read brush tips, so imported and exported masks don't need inverting.*
+- **Any size, not necessarily square.** The designer defaults to 512 × 512.
+- **The recipe is the designer's own.** Other apps ignore it, so its format can change with the designer (a node graph later) without touching any app. It carries its own version number.
+- **Recipes render the same mask every time:** noise steps store their seed. *The recipe is a description of the mask, so it has to be repeatable. Rolling a fresh seed is a button in the designer, not randomness in the file.*
+- **First steps for the stack:**
+
+  | Kind | Step | What it does |
+  |---|---|---|
+  | Source | `noise` | Value, Perlin or fBm noise: scale, octaves, seed |
+  | Source | `image` | An image from `inputs/`, read as greyscale |
+  | Source | `shape` | Circle or ellipse with a falloff: the plain round brush |
+  | Operation | `levels` | Black point, white point, gamma |
+  | Operation | `threshold` | Hard cut at a level, with optional softness |
+  | Operation | `blur` | Gaussian blur, radius in px |
+  | Operation | `invert` | Swaps black and white |
+  | Operation | `warp` | Displaces the mask by a noise field |
+  | Operation | `combine` | Merges another source in: multiply, screen, min, max |
+
+- **Two homes for the code.** A small `zyme-brush` crate holds the format: types, load and save, and the mask as a greyscale buffer, with no GPU. Every app links it. The recipe renderer (the "simple shader tool": wgpu passes per step) lives in the brush designer. *Apps that only use brushes shouldn't carry a shader engine.*
+- **Where brushes live:** shipped brushes in `/usr/share/zyme/brushes/`, your own in `~/.local/share/zyme/brushes/`, read in XDG priority order, like the shell reads apps.
+
+## 4. Open questions
+
+- **Recipe versus mask drift.** If the designer's recipe format changes, old recipes may not re-render identically. Does the stored mask always win?
+- **Lineage semantics** for `derived_from` (a name, a hash, an id?), settled with `.zyme` lineage (`CONTEXT.md` §8, "Next").
+
+## 5. Ideas
+
+- **A scan as the source.** A scanned torn paper edge or fabric, levelled and thresholded into a mask: the obvious first brush.
+- **Breeding brushes.** The designer rerolls a brush's seeds into a few children, each with `derived_from` set. You keep the ones you like.
+- **Texture-engine output as a source** step, so the texture engine feeds the brush designer.
+- **A node graph** in place of the stack, once the stack's limits are felt.
+
+## 6. Research
+
+- Photoshop `.abr`, GIMP `.gbr` / `.gih` and Krita brush tips: brushes as greyscale images, white as the mark. Prior art for the mask (not read: no importing).
+- Substance Designer, Blender's texture nodes and Material Maker: building greyscale masks from noise and images. Prior art for the recipe and for a later node graph.
+
+## 7. MVP
+
+The brush designer, with a canvas showing the mask: a stack of `noise`, `image` and `shape` sources and the operations above, rendered with wgpu, saved as a `.zbrush` bundle (manifest, 16-bit mask and recipe). `zyme-brush` reads and writes the manifest and mask. Nothing else consumes brushes yet. The first app to use them decides for itself what a stroke does.
+
+## 8. Connects to
+
+- **brush-designer:** the app that makes brushes; owns the recipe and its renderer.
+- **file-format:** the same bundle shape, JSON manifests and free-string lineage as `.zyme`.
+- **design-system:** how a brush is previewed in the apps (its mask, in the desktop language).
+- **texture-engine:** a likely source for masks.
+- `CONTEXT.md` §8, item 3, where the question was first raised.

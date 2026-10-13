@@ -247,7 +247,7 @@ Kept privately by the author.
 |---|---|---|---|---|---|
 | Zyme (desktop) | Card-deck collage. Each card is a constrained Photoshop-like operation, plus deck-building cards that bend draw order. | chance | shipped | P1 | — |
 | Zyme (iOS) | Mobile sketching. Pull a server image, manipulate it via a radial menu, pull again to commit. No layers, no undo. | time | shipped | P2 | — |
-| Brush designer | Design brushes as *lenses*: small operators that reveal, displace, smudge or tear material rather than draw. | depth | idea | P1 | — |
+| Brush designer | A simple shader tool that builds brush *masks* from noise or image inputs. Apps decide what a brush does (13 October 2026). | depth | idea | P1 | — |
 | Library / curatorial tool | An Eagle-like hub for things *you made*, where lineage matters more than tags. Auto-imports from the server. | depth | idea | P1 | — |
 | Texture engine | Paper and scan substrate textures from modulated noise seeded with real paper scans. | depth | idea | P2 | — |
 | Time-based collage tool | Collage under a clock, e.g. five seconds per action. | time | idea | P3 | — |
@@ -259,6 +259,7 @@ Blender isn't a Zyme app. *It's a known quantity and integrates in interesting w
 ### App notes
 
 **Brush designer** *(probably first)*. In a reductive workflow, a brush isn't a mark-maker; it's a **lens** that decides how material gets revealed or destroyed. A brush is not just a shape and falloff but a small operator: what it samples, how it displaces, whether it erases softly or tears. It's used for erasing, blurring and smudging, not drawing. **Every other tool consumes the brush format, so it's worth designing properly.** This makes it the signature component. (See §8, item 3: the brush format has no spec yet.)
+- ⚠️ *Superseded on 13 October 2026:* a brush is **a mask, not an operator**. The brush designer is a simple shader tool that builds greyscale masks from noise or image inputs, and saves them in their own format, as Photoshop brushes are images. What a brush does (erase, smudge, displace, tear) is decided by each app that uses it, and differs between them. → `core/brush-format.md`
 
 **Library / curatorial tool.** This is a personally designed equivalent of Eagle (eagle.cool), which organises assets by subject, style, shape, colour and rating, with smart folders, queries, tags, annotations, auto-import, and search by colour, shape, size and resolution. There are two deliberate divergences, both **[decided]**:
 - **Steal auto-import:** a watched folder the server dumps into.
@@ -327,7 +328,7 @@ The portability rule fixes the graphics layer (wgpu) but not the UI toolkit. The
 
 **[suggested]** A one-day spike: the same tiny canvas and one erase brush in two candidates. Decide on feel, not on docs.
 
-**3. What is a brush, as data?** **[open, and not recorded anywhere yet]**
+**3. What is a brush, as data?** *13 October 2026: answered in `core/brush-format.md`. A brush is a greyscale mask: a `.zbrush` bundle with a manifest, the mask and the brush designer's recipe. Behaviour belongs to each app. The operator framing below, and the card question, no longer apply. The questions as first raised:*
 The notes establish that a brush is an *operator* (what it samples, how it displaces, soft erase versus tear) and that every tool consumes the format. Nothing says what the format is. The questions are:
 - Is a brush a fixed parameter set, a composable chain of operators, or a small shader or script?
 - Where do brush files live?
@@ -378,7 +379,7 @@ The notes establish that a brush is an *operator* (what it samples, how it displ
 *These are flagged, not fixed. Nothing here overwrites a decision.*
 
 1. **Phase ordering versus format dependency.** Phase 1 builds two apps that need the format; Phase 2 formalises it. → §8, item 1.
-2. **The brush format has no home.** It's called the signature component that every tool consumes, but it has no spec and no open questions recorded. → §8, item 3.
+2. *(Resolved 13 October 2026: `core/brush-format.md`.)* **The brush format has no home.** It's called the signature component that every tool consumes, but it has no spec and no open questions recorded. → §8, item 3.
 3. **The in-person event is missing from the master map.** **[unrouted]** Earlier context describes Zyme's ultimate shape as an *in-person event*: many people using the collage tool on many machines, all pointed at the server as the shared source pile. §4.8 only describes online peer-to-peer play. They may be the same idea. The social layer's "one machine hosts the round, LAN-game style" design is literally a LAN event, and it needs no matchmaking service at all. If so, the event could be the social layer's **first form**, ahead of anything online. Is it the same thing or a separate one?
 4. **iOS Zyme and the portability rule.** iOS Zyme is Swift and iOS-only. The rule says every app must run on all three desktop platforms. Is iOS a companion that sits outside the rule? `core/file-format.md` lists `ios` as a platform. Does iOS Zyme read or write `.zyme`? Relatedly, retrofitting `.zyme` support into either shipped app isn't on the roadmap.
 5. **Designer timing.** §4.12 says bring the designer in *early*, since two shipped apps are enough to interpret. The roadmap puts it in Phase 3. Which wins?
