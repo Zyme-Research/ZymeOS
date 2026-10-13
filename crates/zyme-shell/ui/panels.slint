@@ -2,7 +2,7 @@
 // the compositor keeps windows clear of the bars and the shell needs no
 // window of its own. Rust places each surface (src/panels.rs) using the
 // heights these components report.
-import { Theme } from "theme.slint";
+import { Theme, Metrics } from "theme.slint";
 import { ShellState } from "state.slint";
 import { TopBar } from "bar.slint";
 import { Taskbar } from "taskbar.slint";
@@ -21,7 +21,7 @@ export component WallpaperPanel inherits Window {
 }
 
 export component BarPanel inherits Window {
-    out property <length> surface-height: Theme.bar;
+    out property <length> surface-height: Metrics.bar;
 
     background: Theme.ground;
     default-font-family: Theme.sans;
@@ -37,8 +37,8 @@ export component BarPanel inherits Window {
 // bar is transparent and lets clicks through, and windows only keep clear of
 // the bar itself (`reserved`).
 export component TaskbarPanel inherits Window {
-    out property <length> reserved: Theme.taskbar;
-    out property <length> surface-height: Theme.taskbar + 36px;
+    out property <length> reserved: Metrics.taskbar;
+    out property <length> surface-height: Metrics.taskbar + 36px;
 
     background: transparent;
     default-font-family: Theme.sans;

@@ -37,9 +37,8 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
 
+    zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let hello = Hello::new()?;
-    // Matches the .desktop file's name, so the shell's taskbar knows the window.
-    slint::set_xdg_app_id("zyme-hello")?;
     hello.set_version(version.into());
     let lines: Vec<SharedString> = lines.into_iter().map(SharedString::from).collect();
     hello.set_adapters(ModelRc::new(VecModel::from(lines)));

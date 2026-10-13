@@ -1,0 +1,16 @@
+[package]
+name = "zyme-app"
+version = "0.1.0"
+description = "What every Zyme app shares: the desktop language as a Slint library, the fonts, and window setup"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+# Not a native library: `links` is how Cargo hands this crate's build-script
+# metadata (the path of its .slint library) to the crates that depend on it,
+# as DEP_ZYME_APP_UI.
+links = "zyme_app"
+
+[dependencies]
+slint.workspace = true
+
+# A library, not a package: zbuild only packages crates with [package.metadata.deb].

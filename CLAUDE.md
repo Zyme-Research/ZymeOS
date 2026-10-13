@@ -16,8 +16,8 @@ An opinionated Debian-derived Linux distribution for making images, which also s
 
 ## Repo layout
 
-- `crates/`: the Cargo workspace (`members = ["crates/*"]`). One crate per component, named `zyme-<slug>`. Every directory here must contain a `Cargo.toml`.
-- `build/`: `zbuild` builds every crate (and every metapackage in `build/meta/`) into a `.deb` in a Debian trixie container and publishes `dist/repo`. `zbuild iso` then builds the live ISO from the `live-build` recipe in `build/live/`.
+- `crates/`: the Cargo workspace (`members = ["crates/*"]`). One crate per component, named `zyme-<slug>`. Every directory here must contain a `Cargo.toml`. Every app links `zyme-app` (the desktop language, `@zyme` in .slint). Start a new app with `build/zbuild new <slug>`, which copies `build/template/`.
+- `build/`: `zbuild` builds every packaged crate (and every metapackage in `build/meta/`) into a `.deb` in a Debian trixie container and publishes `dist/repo`. `zbuild iso` then builds the live ISO from the `live-build` recipe in `build/live/`.
 - `vm/`: `zvm` runs the QEMU Debian baseline. See `vm/README.md`.
 - `core/`, `decisions-log.md`: cross-cutting piece files and the dated decision log (`CONTEXT.md` §10). `core/distro.md` covers the baseline, the build and the preview loops.
 - `apps/`: per-app piece files. Not in the repo yet.

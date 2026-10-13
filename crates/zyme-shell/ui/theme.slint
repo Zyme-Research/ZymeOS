@@ -1,41 +1,15 @@
-// Desktop language v0 tokens (Paper: "ZymeOS Desktop Design" → "Desktop
-// language v0", section 06). Values change here, not across files.
+// The shared tokens live in zyme-app (Paper: "Desktop language v0"). The shell
+// re-exports them and adds its own measurements, which no app needs.
+import { Theme } from "@zyme/theme.slint";
+export { Theme }
 
-// Embedded so the shell looks the same on every host, with or without the
-// fonts installed. OFL licences sit beside the files.
-import "assets/fonts/Inter-Regular.ttf";
-import "assets/fonts/JetBrainsMono-Regular.ttf";
-import "assets/fonts/JetBrainsMono-Medium.ttf";
-
-export global Theme {
-    // Two values, four derivations, one alarm.
-    out property <color> ground: #1a1a1a;
-    out property <color> ink: #e9e9e3;
-    out property <color> muted: #8f8f88;
-    out property <color> line: #e9e9e338;   // ink at 22%
-    out property <color> wash: #e9e9e314;   // ink at 8%
-    out property <color> scrim: #1a1a1ab8;  // ground at 72%
-    out property <color> alarm: #a9ff00;
-
+export global Metrics {
     out property <length> bar: 44px;
     out property <length> taskbar: 44px;
     out property <length> task-cell: 44px;
     out property <length> start: 52px;
-    out property <length> control: 30px;
     out property <length> micro-cell: 22px;
     out property <length> start-menu: 380px;
-    out property <length> rule: 3px;
-    out property <length> hairline: 1px;
-
-    out property <string> sans: "Inter";
-    out property <string> mono: "JetBrains Mono";
-    out property <length> text-xs: 11px;
-    out property <length> text-sm: 12px;
-    out property <length> text-base: 13px;
-    out property <length> text-md: 14px;
-    out property <length> tracking-label: 0.064 * 11px;
-
-    out property <duration> border-motion: 120ms;
 }
 
 export struct AppEntry {

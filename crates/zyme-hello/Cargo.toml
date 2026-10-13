@@ -1,6 +1,6 @@
 [package]
 name = "zyme-hello"
-version = "0.2.1"
+version = "0.3.0"
 description = "Zyme OS smoke test: lists the GPUs wgpu can see, on the console or in a window"
 edition.workspace = true
 license.workspace = true
@@ -9,18 +9,13 @@ authors.workspace = true
 [dependencies]
 wgpu = "30"
 pollster = "1"
-# Same Slint build as the shell. A smoke test's window, not a decision on the
-# apps' toolkit (CONTEXT.md §8, item 2, stays open).
-slint = { version = "1.18", default-features = false, features = [
-    "std",
-    "compat-1-2",
-    "accessibility",
-    "backend-winit",
-    "renderer-femtovg-wgpu",
-] }
+# Slint, as every app (CONTEXT.md §8, item 2: [leaning]). zyme-app brings the
+# desktop language and the window setup.
+slint.workspace = true
+zyme-app.workspace = true
 
 [build-dependencies]
-slint-build = "1.18"
+slint-build.workspace = true
 
 # wgpu and winit load EGL, Vulkan, Wayland and xkbcommon at runtime (dlopen), so
 # $auto can't see them. The .desktop file is how the shell's start menu finds it.

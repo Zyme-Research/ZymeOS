@@ -5999,13 +5999,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "zyme-app"
+version = "0.1.0"
+dependencies = [
+ "slint",
+]
+
+[[package]]
+name = "zyme-brush-designer"
+version = "0.1.0"
+dependencies = [
+ "slint",
+ "slint-build",
+ "zyme-app",
+]
+
+[[package]]
 name = "zyme-hello"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "pollster",
  "slint",
  "slint-build",
  "wgpu",
+ "zyme-app",
 ]
 
 [[package]]
@@ -6014,7 +6031,7 @@ version = "0.1.2"
 
 [[package]]
 name = "zyme-shell"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "pollster",
@@ -6025,4 +6042,5 @@ dependencies = [
  "smithay-client-toolkit",
  "wayland-client",
  "wayland-protocols-wlr",
+ "zyme-app",
 ]

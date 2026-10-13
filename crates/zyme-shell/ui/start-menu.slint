@@ -1,4 +1,4 @@
-import { Theme, AppEntry } from "theme.slint";
+import { Theme, Metrics, AppEntry } from "theme.slint";
 
 component GroupLabel inherits VerticalLayout {
     in property <string> text;
@@ -98,13 +98,13 @@ export component StartMenu inherits Rectangle {
         }
     }
 
-    width: Theme.start-menu;
+    width: Metrics.start-menu;
     height: column.preferred-height;
     background: Theme.ground;
 
     column := VerticalLayout {
         Rectangle {
-            height: Theme.bar;
+            height: Metrics.bar;
 
             HorizontalLayout {
                 padding-left: 12px;

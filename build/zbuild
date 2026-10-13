@@ -6,6 +6,8 @@
 #   zbuild image     (re)build the container image only
 #   zbuild serve     serve dist/repo on :8000 (the VM sees it at 10.0.2.2:8000)
 #   zbuild iso       build the packages, then the live ISO from build/live → dist/zyme-os-DATE.iso
+#   zbuild new SLUG [NAME] [GLYPH]
+#                    start a new app: crates/zyme-SLUG from build/template, on zyme-app
 
 set -euo pipefail
 
@@ -33,6 +35,8 @@ case "${1:-}" in
       -e CARGO_TARGET_DIR=/src/target/debian \
       "$IMAGE" bash -euc '
         for manifest in crates/*/Cargo.toml; do
+          # Libraries (zyme-app) have no [package.metadata.deb] and ship inside the apps.
+          grep -q "^\[package.metadata.deb\]" "$manifest" || continue
           cargo deb --locked --manifest-path "$manifest" --output dist/repo/
         done
         # Metapackages have no code: just a control file naming what to install.
@@ -61,6 +65,28 @@ case "${1:-}" in
     ISO="$REPO/dist/zyme-os-$(date +%Y%m%d).iso"
     mv "$WORK/live-image-amd64.hybrid.iso" "$ISO"
     ls -lh "$ISO"
+    ;;
+  new)
+    # One name everywhere: crate, package, binary, .desktop file and app_id.
+    SLUG="${2:?usage: zbuild new SLUG [NAME] [GLYPH]}"
+    [[ "$SLUG" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] || { echo "SLUG is lowercase words joined by '-', e.g. brush-designer" >&2; exit 1; }
+    PACKAGE="zyme-$SLUG"
+    DEST="$REPO/crates/$PACKAGE"
+    [[ ! -e "$DEST" ]] || { echo "$DEST already exists" >&2; exit 1; }
+    # Defaults: brush-designer → "Brush Designer", glyph "Br".
+    NAME="${3:-$(sed -E 's/(^|-)([a-z])/ \u\2/g; s/^ //' <<<"$SLUG")}"
+    GLYPH="${4:-${SLUG:0:1}}"
+    [[ -n "${4:-}" ]] || GLYPH="${GLYPH^}${SLUG:1:1}"
+    [[ ${#GLYPH} -eq 2 ]] || { echo "GLYPH is two characters" >&2; exit 1; }
+    [[ "$NAME" != *[\|\&]* ]] || { echo "NAME can't contain | or &" >&2; exit 1; }
+    cp -r "$HERE/template" "$DEST"
+    mv "$DEST/app.desktop" "$DEST/$PACKAGE.desktop"
+    find "$DEST" -type f -exec sed -i \
+      -e "s|@PACKAGE@|$PACKAGE|g" -e "s|@NAME@|$NAME|g" \
+      -e "s|@LABEL@|${NAME^^}|g" -e "s|@GLYPH@|$GLYPH|g" {} +
+    echo "created crates/$PACKAGE ($NAME, glyph $GLYPH). Next:"
+    echo "  cargo run -p $PACKAGE            # or open it from: cargo run -p zyme-shell"
+    echo "  add a row to components.md, and to build/meta/zyme-desktop if it's a core app"
     ;;
   *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

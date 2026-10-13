@@ -1,4 +1,4 @@
-import { Theme } from "theme.slint";
+import { Theme, Metrics } from "theme.slint";
 
 // One workspace number in a 22px micro cell: current is boxed at 100%,
 // occupied is muted, empty fades to 40%.
@@ -7,8 +7,8 @@ component WorkspaceCell inherits Rectangle {
     in property <bool> current;
     in property <bool> occupied;
 
-    width: Theme.micro-cell;
-    height: Theme.micro-cell;
+    width: Metrics.micro-cell;
+    height: Metrics.micro-cell;
     border-width: Theme.hairline;
     border-color: root.current ? Theme.ink : transparent;
 
@@ -27,7 +27,7 @@ export component TopBar inherits Rectangle {
     // No compositor to ask yet: one workspace, the current one.
     in property <int> workspace: 1;
 
-    height: Theme.bar;
+    height: Metrics.bar;
     background: Theme.ground;
 
     Rectangle {

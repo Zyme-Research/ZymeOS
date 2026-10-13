@@ -1,4 +1,4 @@
-import { Theme, AppEntry } from "theme.slint";
+import { Theme, Metrics, AppEntry } from "theme.slint";
 
 // The Zyme logo, recoloured to ink. `colorize` tints it per state, so one
 // asset serves rest, hover and open.
@@ -6,7 +6,7 @@ component StartButton inherits Rectangle {
     in property <bool> open;
     callback clicked;
 
-    width: Theme.start;
+    width: Metrics.start;
     accessible-role: button;
     accessible-label: "Start";
     background: root.open ? Theme.wash : transparent;
@@ -31,7 +31,7 @@ component TaskCell inherits Rectangle {
     in property <bool> focused;
     callback clicked;
 
-    width: Theme.task-cell;
+    width: Metrics.task-cell;
     accessible-role: button;
     accessible-label: root.app.name;
     border-width: Theme.hairline;
@@ -84,7 +84,7 @@ export component Taskbar inherits Rectangle {
     callback start;
     callback activate(string);
 
-    height: Theme.taskbar;
+    height: Metrics.taskbar;
     background: Theme.ground;
 
     Rectangle {

@@ -319,7 +319,7 @@ Both Phase 1 apps depend on the format, which the roadmap puts in Phase 2. The b
 - **Single file or directory.** **[suggested] A bare directory for the MVP, zipped later as a "pack" step.** *You can inspect it with `ls`, diff it, and debug it without a zip library. It matches project = directory + manifest. OpenRaster shows the zipped form works when you need it.*
 - **Lineage reference.** **[suggested]** Keep it a free string in the MVP, as specced, and defer the semantics to "Next". *That way the field exists from day one and nothing needs migrating.*
 
-**2. The Rust GUI stack for the brush designer.** **[open]** *13 October 2026: the **shell** is decided as **Slint** (§4.2). This item now covers the apps only: Slint as well, for one house style, or egui/iced where a custom wgpu canvas is easier.*
+**2. The Rust GUI stack for the brush designer.** **[leaning] Slint** *(13 October 2026)*. *The **shell** is decided as **Slint** (§4.2). The app template (`zyme-app`, `build/template/`) builds apps on Slint too, for one house style from day one. The canvas question stays open: the brush designer's spike below can still pick egui or iced for a custom wgpu canvas, and the template would follow.*
 The portability rule fixes the graphics layer (wgpu) but not the UI toolkit. The candidates to evaluate are egui, iced, Slint, or **Tauri** (a web front end with a Rust core). The fallback is C++/Qt. The criteria:
 - Custom-canvas performance.
 - How fully the UI can be custom-drawn. *The contained world (§4.6) needs chrome that is deliberately not native.*

@@ -1,22 +1,16 @@
 [package]
 name = "zyme-shell"
-version = "0.4.0"
+version = "0.4.1"
 description = "Zyme OS desktop shell: top bar, taskbar and start menu"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
 [dependencies]
-# Rendered through wgpu (renderer-femtovg-wgpu) to keep to the portability rule.
-slint = { version = "1.18", default-features = false, features = [
-    "std",
-    "compat-1-2",
-    "accessibility",
-    "backend-winit",
-    "renderer-femtovg-wgpu",
-    # The panels' platform renders through Slint's wgpu texture renderer.
-    "unstable-wgpu-30",
-] }
+# The panels' platform renders through Slint's wgpu texture renderer.
+slint = { workspace = true, features = ["unstable-wgpu-30"] }
+# The desktop language's tokens and fonts, shared with the apps.
+zyme-app.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 # The Linux platform layer: the compositor's window list for the taskbar, and
@@ -33,7 +27,7 @@ pollster = "1"
 signal-hook = "0.4"
 
 [build-dependencies]
-slint-build = "1.18"
+slint-build.workspace = true
 
 # winit and wgpu load Wayland, xkbcommon, EGL and Vulkan at runtime (dlopen), so $auto can't see them.
 [package.metadata.deb]

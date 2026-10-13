@@ -6,6 +6,19 @@
 
 ---
 
+## 2026-10-13 — the app template: zyme-app and `zbuild new`
+
+- **[leaning]** **Apps are built on Slint, like the shell** (`CONTEXT.md` §8, item 2, was [open]). *One house style from the first app; the tokens already exist in .slint. The canvas spike for the brush designer can still overturn it.* → `CONTEXT.md` §8
+- **[decided]** **`zyme-app` is the crate every app links.** Its `ui/` is a Slint library imported as `@zyme`: `Theme` (the desktop-language tokens), `AppWindow` (the base window: ground, Inter) and the embedded fonts, moved from the shell so there's one copy. `zyme_app::init(env!("CARGO_PKG_NAME"))` comes first in `main`. *One name everywhere: crate, package, binary, `.desktop` file and `app_id`.* → `crates/zyme-app/`
+- **[decided]** **The library's path reaches each app's build script through Cargo's `links` metadata** (`DEP_ZYME_APP_UI`), which the app maps to `@zyme`. *A shared build helper would need zyme-app as a build-dependency, compiling Slint twice.*
+- **[decided]** **`init` selects the winit backend with the `femtovg-wgpu` renderer by name** before setting the app id. *`set_xdg_app_id` fails with "No default Slint platform was selected" before a platform exists (zyme-hello only worked by calling it after creating its window), and naming the renderer pins every app to wgpu whatever features Cargo unifies.*
+- **[decided]** **The shell takes the shared tokens from `@zyme`** and keeps its own measurements (bar, taskbar, start menu, micro cell) in a `Metrics` global. Slint and its features are now `[workspace.dependencies]`.
+- **[decided]** **`build/zbuild new <slug> [name] [glyph]`** copies `build/template/` to `crates/zyme-<slug>/`: a Cargo.toml with deb metadata, the build script, a `main.rs`, an `AppWindow` with the name as its label, and a `.desktop` entry. The defaults give `brush-designer` the name "Brush Designer" and the glyph `Br`. *The template lives outside `crates/` so it never joins the workspace.* `zbuild` now packages only crates with `[package.metadata.deb]`, so libraries are skipped. → `build/template/`, `build/zbuild`
+- **Checked: Slint 1.18.1 (the latest) still creates its wgpu instance with `display: None`** on every path (`i-slint-core/graphics/wgpu_30.rs`), so GL-only machines still need `SLINT_WGPU_CPU=1`. Closes the [open] from the session entry for this release. *A fix at app level would mean supplying our own instance (`WGPUConfiguration::Manual`) on a second Wayland connection to winit's, which EGL doesn't support.* Recheck on each Slint upgrade.
+- Tested on Hyprland: a generated `zyme-brush-designer` and `zyme-hello` both open in the desktop language with the embedded fonts, under their own `app_id`s. Clippy clean. The test crate was removed afterwards.
+
+---
+
 ## 2026-10-13 — build philosophy: a lightweight core, optional extras
 
 - **[decided]** **Build the light, essential version first and scale up from there.** The core (session, shell, Zyme's own simple apps and utilities) must run on cheap hardware. Core apps avoid ML runtimes (ONNX, CUDA, LLMs), intense GPU work and external dependencies. *A small core can run on cheap hardware and be sold pre-installed; heavy software can't scale down.* → `CONTEXT.md` §2 (principle 10), §4.2

@@ -6,3 +6,16 @@ members = ["crates/*"]
 edition = "2024"
 license = "GPL-3.0-or-later"
 authors = ["stewrat"]
+
+# One Slint for the shell and every app: the same version and renderer, drawn
+# through wgpu (renderer-femtovg-wgpu) to keep to the portability rule.
+[workspace.dependencies]
+slint = { version = "1.18", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "accessibility",
+    "backend-winit",
+    "renderer-femtovg-wgpu",
+] }
+slint-build = "1.18"
+zyme-app = { path = "crates/zyme-app" }
