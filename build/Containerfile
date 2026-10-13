@@ -1,0 +1,18 @@
+# The Debian build environment. Everything that ships is compiled here, so it links
+# against trixie's glibc and libraries rather than the Arch host's newer ones.
+FROM docker.io/library/debian:trixie
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential pkg-config ca-certificates curl dpkg-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+ARG RUST_VERSION
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION" \
+    && cargo install --locked cargo-deb
+
+# ISO building (zbuild iso). A separate layer, so the Rust layers above stay cached.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        live-build debootstrap squashfs-tools xorriso mtools dosfstools cpio \
+        grub-efi-amd64-bin grub-pc-bin isolinux syslinux-common \
+    && rm -rf /var/lib/apt/lists/*

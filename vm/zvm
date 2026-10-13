@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# zvm — the Zyme OS preview VM.
+#
+#   zvm install     boot the Debian netinst ISO to install the baseline onto the disk
+#   zvm run         boot the installed disk
+#   zvm ssh         ssh into the running VM (forwarded to host port 2222)
+#   zvm snapshot N  save the disk state under name N   (VM must be off)
+#   zvm restore N   roll the disk back to snapshot N   (VM must be off)
+#   zvm reset       delete the disk and UEFI vars, start over
+#   zvm screenshot  save the running VM's screen to vm/images/screen.png (add 'live' for the live VM)
+#   zvm live [ISO]  boot a Zyme live ISO with no disk, like a USB stick in a bare
+#                   machine (default: newest dist/zyme-os-*.iso; ssh on port 2223)
+#
+# Env: ZVM_MEM (default 8G), ZVM_CPUS (default 4), ZVM_DISK_SIZE (default 32G),
+#      ZVM_GL=0 to fall back to plain virtio-vga if host GL misbehaves,
+#      ZVM_VENUS=1 to try Vulkan passthrough (experimental on NVIDIA).
+
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(dirname "$HERE")"
+IMAGES="$HERE/images"
+ISO="$(ls -1 "$IMAGES"/debian-*-amd64-netinst.iso 2>/dev/null | sort -V | tail -1 || true)"
+DISK="$IMAGES/zyme.qcow2"
+VARS="$IMAGES/OVMF_VARS.4m.fd"
+OVMF_CODE=/usr/share/edk2/x64/OVMF_CODE.4m.fd
+OVMF_VARS_TEMPLATE=/usr/share/edk2/x64/OVMF_VARS.4m.fd
+
+MEM="${ZVM_MEM:-8G}"
+CPUS="${ZVM_CPUS:-4}"
+DISK_SIZE="${ZVM_DISK_SIZE:-32G}"
+SSH_PORT=2222
+
+die() { echo "zvm: $*" >&2; exit 1; }
+
+# The installed disk, unless `live` swaps it out.
+DRIVES=(-drive file="$DISK",if=virtio,format=qcow2,discard=unmap)
+
+boot() {
+  [[ -f "$DISK" || ${#DRIVES[@]} -eq 0 ]] || die "no disk yet — run: zvm install"
+
+  local gpu=(-device virtio-vga-gl -display gtk,gl=on,show-cursor=on)
+  [[ "${ZVM_GL:-1}" == 0 ]] && gpu=(-device virtio-vga -display gtk,show-cursor=on)
+  # Venus: Vulkan passthrough over virtio-gpu. Needs guest RAM in shared memory.
+  [[ "${ZVM_VENUS:-0}" == 1 ]] && gpu=(
+    -object memory-backend-memfd,id=mem0,size="$MEM",share=on -machine memory-backend=mem0
+    -device virtio-vga-gl,blob=true,venus=true,hostmem=4G -display gtk,gl=on,show-cursor=on)
+
+  exec qemu-system-x86_64 \
+    -name zyme-os \
+    -machine q35,accel=kvm -cpu host -smp "$CPUS" -m "$MEM" \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file="$VARS" \
+    "${DRIVES[@]}" \
+    "${gpu[@]}" \
+    -device qemu-xhci -device usb-tablet \
+    -audiodev pipewire,id=snd -device intel-hda -device hda-duplex,audiodev=snd \
+    -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22 \
+    -virtfs local,path="$REPO",mount_tag=zyme,security_model=none,id=zyme \
+    -monitor unix:"$IMAGES/monitor-$SSH_PORT.sock",server,nowait \
+    "$@"
+}
+
+case "${1:-}" in
+  install)
+    [[ -n "$ISO" ]] || die "no netinst ISO in $IMAGES"
+    if [[ ! -f "$DISK" ]]; then
+      qemu-img create -f qcow2 "$DISK" "$DISK_SIZE"
+      cp "$OVMF_VARS_TEMPLATE" "$VARS"
+    fi
+    boot -cdrom "$ISO" -boot once=d
+    ;;
+  run)      boot ;;
+  ssh)      shift; exec ssh -p "$SSH_PORT" -o StrictHostKeyChecking=no \
+              -o UserKnownHostsFile=/dev/null zyme@127.0.0.1 "$@" ;;
+  snapshot) qemu-img snapshot -c "${2:?name}" "$DISK" && qemu-img snapshot -l "$DISK" ;;
+  restore)  qemu-img snapshot -a "${2:?name}" "$DISK" ;;
+  reset)    rm -i "$DISK" "$VARS" ;;
+  screenshot)
+    port=$([[ "${2:-}" == live ]] && echo 2223 || echo "$SSH_PORT")
+    echo "screendump $IMAGES/screen.ppm" | socat - UNIX-CONNECT:"$IMAGES/monitor-$port.sock" >/dev/null
+    for _ in {1..20}; do [[ -s "$IMAGES/screen.ppm" ]] && break; sleep 0.25; done
+    magick "$IMAGES/screen.ppm" "$IMAGES/screen.png" && rm "$IMAGES/screen.ppm"
+    echo "$IMAGES/screen.png"
+    ;;
+  live)
+    LIVE_ISO="${2:-$(ls -1 "$REPO"/dist/zyme-os-*.iso 2>/dev/null | sort | tail -1 || true)}"
+    [[ -f "$LIVE_ISO" ]] || die "no live ISO — run: build/zbuild iso"
+    # Fresh UEFI vars and no disk each time: every boot is a first boot.
+    VARS="$IMAGES/OVMF_VARS.live.fd"; cp "$OVMF_VARS_TEMPLATE" "$VARS"
+    DRIVES=()
+    SSH_PORT=2223
+    boot -cdrom "$LIVE_ISO"
+    ;;
+  *)        sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac

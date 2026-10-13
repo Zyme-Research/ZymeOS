@@ -1,0 +1,113 @@
+import { Theme, AppEntry } from "theme.slint";
+
+// The Zyme logo, recoloured to ink. `colorize` tints it per state, so one
+// asset serves rest, hover and open.
+component StartButton inherits Rectangle {
+    in property <bool> open;
+    callback clicked;
+
+    width: Theme.start;
+    accessible-role: button;
+    accessible-label: "Start";
+    background: root.open ? Theme.wash : transparent;
+
+    Image {
+        width: 24px;
+        height: 24px;
+        source: @image-url("assets/logo.png");
+        colorize: root.open || touch.has-hover ? Theme.ink : Theme.muted;
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// A running app: two letters of mono, full bar height. Focus welds the 3px
+// progress rule to the bottom edge; hover takes the line to 100% and shows
+// the app's name above the cell. No lift, no magnification.
+component TaskCell inherits Rectangle {
+    in property <AppEntry> app;
+    in property <bool> focused;
+    callback clicked;
+
+    width: Theme.task-cell;
+    accessible-role: button;
+    accessible-label: root.app.name;
+    border-width: Theme.hairline;
+    border-color: touch.has-hover ? Theme.ink : transparent;
+    animate border-color { duration: Theme.border-motion; }
+
+    Text {
+        text: root.app.glyph;
+        font-family: Theme.mono;
+        font-size: Theme.text-md;
+        font-weight: 500;
+        color: root.focused || touch.has-hover ? Theme.ink : Theme.muted;
+    }
+
+    if root.focused: Rectangle {
+        y: parent.height - self.height;
+        height: Theme.rule;
+        background: Theme.ink;
+    }
+
+    // Drawn above the taskbar's top edge; nothing clips it in the
+    // one-window shell.
+    if touch.has-hover: Rectangle {
+        width: tag-label.preferred-width + 16px;
+        height: tag-label.preferred-height + 6px;
+        x: (parent.width - self.width) / 2;
+        y: -self.height - 6px;
+        background: Theme.ground;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+
+        tag-label := Text {
+            text: root.app.name;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Full width along the foot of the screen, like a Windows taskbar. Nothing
+// is pinned: a cell exists only while its app runs.
+export component Taskbar inherits Rectangle {
+    in property <[AppEntry]> apps;
+    in property <string> focused;
+    in property <bool> start-open;
+    callback start;
+    callback activate(string);
+
+    height: Theme.taskbar;
+    background: Theme.ground;
+
+    Rectangle {
+        y: 0;
+        height: Theme.hairline;
+        background: Theme.line;
+    }
+
+    HorizontalLayout {
+        y: Theme.hairline;
+        height: parent.height - Theme.hairline;
+
+        StartButton {
+            open: root.start-open;
+            clicked => { root.start(); }
+        }
+
+        for app in root.apps: TaskCell {
+            app: app;
+            focused: app.name == root.focused;
+            clicked => { root.activate(app.name); }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+    }
+}

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# zbuild — build every workspace crate into a .deb inside Debian trixie,
+# then publish them as a flat apt repository in dist/repo.
+#
+#   zbuild           build all packages and refresh the repo index
+#   zbuild image     (re)build the container image only
+#   zbuild serve     serve dist/repo on :8000 (the VM sees it at 10.0.2.2:8000)
+#   zbuild iso       build the packages, then the live ISO from build/live → dist/zyme-os-DATE.iso
+
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(dirname "$HERE")"
+IMAGE=zyme-build:trixie
+RUST_VERSION="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO/rust-toolchain.toml")"
+OUT="$REPO/dist/repo"
+
+image() {
+  podman build -t "$IMAGE" --build-arg RUST_VERSION="$RUST_VERSION" -f "$HERE/Containerfile" "$HERE"
+}
+
+case "${1:-}" in
+  image) image ;;
+  serve) cd "$OUT" && exec python3 -m http.server 8000 ;;
+  "")
+    podman image exists "$IMAGE" || image
+    mkdir -p "$OUT"
+    # Rootless podman maps container root to you, so outputs are owned by your user.
+    # Debian builds get their own target dir so they never mix with native Arch builds.
+    podman run --rm \
+      -v "$REPO":/src:Z -w /src \
+      -v zyme-cargo-registry:/opt/cargo/registry \
+      -e CARGO_TARGET_DIR=/src/target/debian \
+      "$IMAGE" bash -euc '
+        for manifest in crates/*/Cargo.toml; do
+          cargo deb --locked --manifest-path "$manifest" --output dist/repo/
+        done
+        cd dist/repo && dpkg-scanpackages --multiversion . /dev/null > Packages && gzip -kf Packages
+      '
+    ls -1 "$OUT"/*.deb
+    ;;
+  iso)
+    "$0"
+    # live-build works in target/live, a scratch copy of the recipe. Its apt cache
+    # survives between builds (lb clean without --purge), so rebuilds are much faster.
+    WORK="$REPO/target/live"
+    mkdir -p "$WORK"
+    rm -rf "$WORK/auto" "$WORK/config"
+    cp -r "$HERE/live/auto" "$HERE/live/config" "$WORK/"
+    mkdir -p "$WORK/config/packages.chroot"
+    cp "$OUT"/*.deb "$WORK/config/packages.chroot/"
+    # live-build needs root: it debootstraps, mounts /proc and /sys and chroots.
+    # --privileged gives container-root those powers inside your user namespace.
+    podman run --rm --privileged \
+      -v "$WORK":/live:Z -w /live \
+      "$IMAGE" bash -euc 'lb clean && lb config && lb build'
+    ISO="$REPO/dist/zyme-os-$(date +%Y%m%d).iso"
+    mv "$WORK/live-image-amd64.hybrid.iso" "$ISO"
+    ls -lh "$ISO"
+    ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac

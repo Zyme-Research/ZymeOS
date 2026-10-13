@@ -1,0 +1,20 @@
+#!/bin/sh
+# The Zyme OS live ISO recipe. live-build runs this via `lb config`.
+# Everything else in config/ is plain files that live-build layers on top.
+set -e
+
+lb config noauto \
+  --distribution trixie \
+  --archive-areas "main contrib non-free non-free-firmware" \
+  --mirror-bootstrap http://deb.debian.org/debian/ \
+  --mirror-binary http://deb.debian.org/debian/ \
+  --security true \
+  --updates true \
+  --apt-recommends true \
+  --debian-installer none \
+  --binary-images iso-hybrid \
+  --iso-volume "ZYME OS" \
+  --iso-application "Zyme OS" \
+  --iso-publisher "Zyme" \
+  --bootappend-live "boot=live components username=zyme hostname=zyme quiet" \
+  "${@}"

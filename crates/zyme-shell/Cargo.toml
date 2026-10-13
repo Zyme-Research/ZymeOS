@@ -1,0 +1,26 @@
+[package]
+name = "zyme-shell"
+version = "0.1.0"
+description = "Zyme OS desktop shell: top bar, dock and launcher"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+# Rendered through wgpu (renderer-femtovg-wgpu) to keep to the portability rule.
+slint = { version = "1.18", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "accessibility",
+    "backend-winit",
+    "renderer-femtovg-wgpu",
+] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[build-dependencies]
+slint-build = "1.18"
+
+# winit and wgpu load Wayland, xkbcommon, EGL and Vulkan at runtime (dlopen), so $auto can't see them.
+[package.metadata.deb]
+depends = "$auto, libwayland-client0, libwayland-cursor0, libxkbcommon0, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, fonts-dejavu-core"
+section = "x11"

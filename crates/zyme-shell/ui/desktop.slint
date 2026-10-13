@@ -1,0 +1,101 @@
+// The whole shell in one window: the contained world's shape, and the dev
+// view on any host. Each piece is its own component, so a Linux layer-shell
+// mode can later place TopBar and Taskbar in their own surfaces unchanged.
+import { Theme, AppEntry } from "theme.slint";
+import { TopBar } from "bar.slint";
+import { Taskbar } from "taskbar.slint";
+import { StartMenu } from "start-menu.slint";
+
+export { AppEntry }
+
+export component Desktop inherits Window {
+    in property <string> clock;
+    // Running apps, in launch order. Nothing is pinned.
+    in property <[AppEntry]> running;
+    in property <string> focused;
+    in property <[AppEntry]> results;
+    in-out property <bool> start-open;
+    callback launch(string);
+    callback activate(string);
+    callback query-changed(string);
+
+    function open-start() {
+        root.start-open = true;
+        menu.reset();
+    }
+
+    function close-start() {
+        root.start-open = false;
+        keys.focus();
+    }
+
+    function toggle-start() {
+        if (root.start-open) { root.close-start(); } else { root.open-start(); }
+    }
+
+    title: "Zyme";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    background: Theme.ground;
+    default-font-family: Theme.sans;
+    default-font-size: Theme.text-base;
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.modifiers.control && event.text == " ") {
+                root.toggle-start();
+                return accept;
+            }
+            if (event.text == Key.Escape && root.start-open) {
+                root.close-start();
+                return accept;
+            }
+            reject
+        }
+
+        // Embedded at compile time; `cover` crops the edges and keeps the centred logo centred.
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: @image-url("assets/wallpaper.png");
+            image-fit: cover;
+        }
+
+        TopBar {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            clock: root.clock;
+        }
+
+        // A click anywhere outside the start menu closes it. No scrim: the
+        // menu stands on the taskbar, it is not a modal.
+        if root.start-open: TouchArea {
+            clicked => { root.close-start(); }
+        }
+
+        taskbar := Taskbar {
+            x: 0;
+            y: parent.height - self.height;
+            width: parent.width;
+            apps: root.running;
+            focused: root.focused;
+            start-open: root.start-open;
+            start => { root.toggle-start(); }
+            activate(name) => { root.activate(name); }
+        }
+
+        menu := StartMenu {
+            visible: root.start-open;
+            x: 0;
+            y: taskbar.y - self.height;
+            results: root.results;
+            query-changed(query) => { root.query-changed(query); }
+            launch(name) => {
+                root.close-start();
+                root.launch(name);
+            }
+        }
+    }
+}

@@ -1,0 +1,187 @@
+import { Theme, AppEntry } from "theme.slint";
+
+component GroupLabel inherits VerticalLayout {
+    in property <string> text;
+    padding-top: 6px;
+    padding-bottom: 4px;
+
+    Text {
+        text: root.text;
+        font-size: Theme.text-xs;
+        letter-spacing: Theme.tracking-label;
+        color: Theme.muted;
+    }
+}
+
+// One result. Selection is a boxed row at 100%; hover is the 22% line.
+// Enter sits in a fixed 48px lane so the right edge reads as a column.
+component ResultRow inherits Rectangle {
+    in property <AppEntry> app;
+    in property <bool> selected;
+    callback clicked;
+
+    height: Theme.control;
+    border-width: Theme.hairline;
+    border-color: root.selected ? Theme.ink : touch.has-hover ? Theme.line : transparent;
+    animate border-color { duration: Theme.border-motion; }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+
+        Text {
+            width: 24px;
+            text: root.app.glyph;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            font-weight: 500;
+            color: root.selected ? Theme.ink : Theme.muted;
+            vertical-alignment: center;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.app.name;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            width: 48px;
+            alignment: end;
+
+            if root.selected: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    border-width: Theme.hairline;
+                    border-color: Theme.line;
+                    width: chip.preferred-width + 10px;
+                    height: chip.preferred-height + 2px;
+
+                    chip := Text {
+                        text: "Enter";
+                        font-family: Theme.mono;
+                        font-size: 10px;
+                        color: Theme.muted;
+                    }
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// v1's 380px panel, anchored to the bottom-left corner and standing on the
+// taskbar's line: 100% border on three sides, none on the side it stands on.
+// Filtering happens in Rust: the query goes out, matching apps come back.
+export component StartMenu inherits Rectangle {
+    in property <[AppEntry]> results;
+    in-out property <int> selected;
+    callback query-changed(string);
+    callback launch(string);
+
+    public function reset() {
+        input.text = "";
+        root.selected = 0;
+        root.query-changed("");
+        input.focus();
+    }
+
+    function launch-selected() {
+        if (root.selected >= 0 && root.selected < root.results.length) {
+            root.launch(root.results[root.selected].name);
+        }
+    }
+
+    width: Theme.start-menu;
+    height: column.preferred-height;
+    background: Theme.ground;
+
+    column := VerticalLayout {
+        Rectangle {
+            height: Theme.bar;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+
+                Text {
+                    text: "›";
+                    font-family: Theme.mono;
+                    font-size: Theme.text-md;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+
+                keys := FocusScope {
+                    // Up and Down move the selection while typing keeps going
+                    // to the field.
+                    capture-key-pressed(event) => {
+                        if (event.text == Key.DownArrow) {
+                            root.selected = min(root.selected + 1, root.results.length - 1);
+                            return accept;
+                        }
+                        if (event.text == Key.UpArrow) {
+                            root.selected = max(root.selected - 1, 0);
+                            return accept;
+                        }
+                        reject
+                    }
+
+                    input := TextInput {
+                        vertical-alignment: center;
+                        font-size: Theme.text-md;
+                        color: Theme.ink;
+                        selection-background-color: Theme.line;
+                        edited => {
+                            root.selected = 0;
+                            root.query-changed(self.text);
+                        }
+                        accepted => { root.launch-selected(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                y: parent.height - self.height;
+                height: Theme.hairline;
+                background: Theme.line;
+            }
+        }
+
+        VerticalLayout {
+            padding-top: 8px;
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-bottom: 12px;
+            spacing: 2px;
+
+            GroupLabel { text: "APPS"; }
+
+            for app[i] in root.results: ResultRow {
+                app: app;
+                selected: i == root.selected;
+                clicked => { root.launch(app.name); }
+            }
+
+            if root.results.length == 0: Text {
+                height: Theme.control;
+                text: "Nothing matches";
+                font-size: Theme.text-sm;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Three sides at 100%; the fourth is the taskbar's own line.
+    Rectangle { x: 0; width: Theme.hairline; background: Theme.ink; }
+    Rectangle { x: parent.width - self.width; width: Theme.hairline; background: Theme.ink; }
+    Rectangle { y: 0; height: Theme.hairline; background: Theme.ink; }
+}
