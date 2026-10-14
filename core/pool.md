@@ -43,16 +43,20 @@ Each **[suggested]** below is a default to accept, reject or argue with.
 
 **Filling (the manager)**
 
-- **[suggested] A source is an HTTP folder**: `index.json` or a plain directory listing, the protocol Zyme Draw already uses. *It's what the public repository server needs to be (`CONTEXT.md` §4.7), and any web server can serve one.*
-- **[suggested] The cap is a size on disk** (say 2 GB by default), per source or overall. *Disk is what you actually run out of.*
-- **[suggested] When full, the oldest fetched image goes first.** *The Pool keeps turning over, which answers the "firehose" caution (`CONTEXT.md` §4.7) with a fixed size, and the "recursion converges" one by bringing in fresh material.*
-- **[suggested] A sync runs on a timer and on demand.** `zyme-pool sync` as a command; on Linux a systemd user timer runs it, in the contained world the host does.
+*Built this way on 14 October 2026 (stage 2), so these are **[leaning]** until they've been lived with.*
+
+- **[leaning] A source is an HTTP folder**: an `index.json` beside the images (`{"images": [{"file", "source"}]}`, or a list of names), or else the server's directory listing. The protocol Zyme Draw already uses. *It's what the public repository server needs to be (`CONTEXT.md` §4.7), and any web server can serve one. The recursion server's favourites folder, served through a Tailscale funnel, already publishes the index.*
+- **[leaning] One cap, a size on disk across every source**: 2 GB by default. *Disk is what you actually run out of.*
+- **[leaning] Each sync fetches a random batch** (50 by default) of images not yet seen from each source. *Random, so a big server fills the Pool with a sample, not its first files in name order.*
+- **[leaning] When over the cap, the oldest fetched image goes first**, and it's forgotten, so a later sync may bring it back. *The Pool keeps turning over, which answers the "firehose" caution (`CONTEXT.md` §4.7) with a fixed size, and the "recursion converges" one by bringing in fresh material.*
+- **[leaning] A sync runs at login and on demand.** The session starts `zyme-pool sync` once; `zyme-pool sync` runs it any time. *A timer can come later; one batch per login is a pace you can feel.*
+- **The sources and the cap are a machine setting,** in `<config>/zyme/pool.json`, not in the Pool and not in this repo. *A server's address is yours, not the OS's.*
 
 **Curation**
 
 - **[suggested] Keep:** moving a cached image into your part of the Pool keeps it for good. *Curating is just moving a file.*
-- **[suggested] Reject:** deleting a cached image adds its hash to a reject list, so the manager won't fetch it again.
-- **[suggested] Provenance lives in the cache**, in a small `.zyme-pool.json` per source folder: each file's source URL, its server ID and when it was fetched. *That's where `zyme-pool` finds the URL a pulled layer's `derived_from` needs, and a kept image takes its entry with it.*
+- **[leaning] Reject:** deleting a cached image. An image that leaves the cache without the sync removing it (kept or rejected) is marked `gone` in the provenance and never fetched again. *By name, not by hash, for now: it's what the listing gives without downloading.*
+- **[leaning] Provenance lives in the cache**, in a `.zyme-pool.json` per source folder: each image's URL, the server's own name for it (the index's `source`), when it was fetched, and whether it's gone. *That's where a pull finds the URL a layer's `derived_from` records.* A kept image doesn't take its entry with it yet (stage 3).
 
 ## 4. Open questions
 
@@ -81,14 +85,26 @@ Each **[suggested]** below is a default to accept, reject or argue with.
 Built in stages, each useful on its own:
 
 1. **The folder and the pull.** `~/Pool` exists (made by the session and by `zyme-pool` if missing). The `zyme-pool` crate's `pull(n)` returns random images from it, with no repeats per session. Promise imports through it. No server yet: you fill the Pool by hand.
-2. **The manager, from the command line.** `zyme-pool sync` fetches from HTTP folder sources into `.sources/`, keeps under the cap, evicts the oldest first and keeps provenance. Sources and the cap live in `~/.config/zyme/pool.json`. A systemd user timer runs it on Linux.
+2. **The manager, from the command line.** `zyme-pool sync` fetches from HTTP folder sources into `.sources/`, keeps under the cap, evicts the oldest first and keeps provenance. Sources and the cap live in `~/.config/zyme/pool.json`. The session runs it at login.
 3. **Curation.** Keep and reject; the Pool always in the library's sidebar.
 4. **The manager app.** The settings window in the desktop language.
 5. **Private pairing** with the recursion server (Phase 6).
 
 Stage 1 is a day; stages 2 and 3 come before Promise ships; 4 and 5 can wait.
 
-**Stage 1 built 14 October 2026** (`crates/zyme-pool/`). `zyme_pool::ensure()` makes `~/Pool`, and `zyme-session` calls it at login. `Pool::open()` then `pull()` gives a random image as a `Pull` with its path and the `derived_from` a layer should record (the path, until stage 2 gives cached images their server URL). The folder is read on every pull, so anything dropped in is in the next one. A session sees every image once per round, and a new round never starts on the image the last one ended on. Gaps: no app pulls through it yet (Promise will be the first); the Pool isn't yet a place in Files or the library's sidebar.
+**Stage 1 built 14 October 2026** (`crates/zyme-pool/`). `zyme_pool::ensure()` makes `~/Pool`, and `zyme-session` calls it at login. `Pool::open()` then `pull()` gives a random image as a `Pull` with its path and the `derived_from` a layer should record (the path, until stage 2 gives cached images their server URL). The folder is read on every pull, so anything dropped in is in the next one. A session sees every image once per round, and a new round never starts on the image the last one ended on. Promise is the first app to pull through it. Gap: the Pool isn't yet a place in Files or the library's sidebar.
+
+**Stage 2 built 14 October 2026** (`crates/zyme-pool/`, 0.2.0, packaged and in `zyme-desktop`):
+- **The command:** `zyme-pool` with `sync`, `status`, `add URL [NAME]`, `remove NAME` and `cap MB`.
+- **The library stays light.** The fetching is behind a `sync` feature, so apps that only pull never link the HTTP client (`ureq`, with rustls).
+- **Pulls know their origin.** A pull from the cache now gives the image's server URL as `derived_from`.
+- **How it fetches:** an image is downloaded beside its target and renamed in, so the Pool never holds half a file. Images over 64 MB are refused, and only plain image file names are accepted from a listing.
+- **First source:** the recursion server's favourites folder (597 images), added on this machine; the first sync fetched 50.
+- **Gaps:**
+  - No timer, only the sync at login.
+  - Sources and the cap are changed through the command, with no app for it yet (stage 4).
+  - A kept image loses its provenance when it's moved out (stage 3).
+  - Not yet run from a real Zyme session.
 
 ## 8. Connects to
 

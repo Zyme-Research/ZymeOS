@@ -9,6 +9,13 @@
 //!
 //! A [`Pool`] is one app session's view of it. Pulling uses nothing up, but a
 //! session sees every image once before any comes round again.
+//!
+//! With the `sync` feature, [`sync`] fills the cache from the servers listed
+//! in `~/.config/zyme/pool.json`; the `zyme-pool` command runs it.
+
+pub mod provenance;
+#[cfg(feature = "sync")]
+pub mod sync;
 
 use std::collections::HashSet;
 use std::fs;
@@ -67,14 +74,22 @@ fn is_image(path: &Path) -> bool {
     path.extension().is_some_and(|ext| KINDS.contains(&ext.to_string_lossy().to_lowercase().as_str()))
 }
 
+/// The URL an image in a source's cache was fetched from.
+fn origin(root: &Path, path: &Path) -> Option<String> {
+    let inside = path.strip_prefix(root.join(SOURCES)).ok()?;
+    let mut parts = inside.iter();
+    let (source, file, None) = (parts.next()?, parts.next()?, parts.next()) else { return None };
+    let provenance = provenance::Provenance::load(&root.join(SOURCES).join(source))?;
+    provenance.images.get(file.to_str()?).map(|origin| origin.url.clone())
+}
+
 /// One image pulled from the Pool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pull {
     pub path: PathBuf,
-    /// What a layer made from it should record as `derived_from`. For now
-    /// that's always the path; once the manager fills the cache, an image
-    /// from a server gives the server's URL or ID instead, so lineage
-    /// survives the cache turning over (`core/pool.md` §2).
+    /// What a layer made from it should record as `derived_from`: the
+    /// server's URL for an image from the cache, so lineage survives the
+    /// cache turning over (`core/pool.md` §2), and the path for your own.
     pub derived_from: String,
 }
 
@@ -116,7 +131,8 @@ impl Pool {
         };
         self.seen.insert(path.clone());
         self.last = Some(path.clone());
-        Ok(Some(Pull { path: path.clone(), derived_from: path.to_string_lossy().into_owned() }))
+        let derived_from = origin(&self.root, path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+        Ok(Some(Pull { path: path.clone(), derived_from }))
     }
 
     #[cfg(test)]
@@ -192,6 +208,22 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(pool.pull().expect("pull").map(|pull| pull.path), Some(root.join("only.png")));
         }
+    }
+
+    #[test]
+    fn a_cached_image_derives_from_its_server() {
+        let root = scratch("origin");
+        let cache = root.join(SOURCES).join("server");
+        touch(&cache.join("a.jpg"));
+        let mut record = provenance::Provenance::new("https://server/favorites/");
+        record.images.insert(
+            "a.jpg".to_owned(),
+            provenance::Origin { url: "https://server/favorites/a.jpg".to_owned(), source: None, fetched: 1, gone: false },
+        );
+        record.save(&cache).expect("save");
+        let mut pool = Pool::at(root);
+        let pull = pool.pull().expect("pull").expect("the cached image");
+        assert_eq!(pull.derived_from, "https://server/favorites/a.jpg");
     }
 
     #[test]

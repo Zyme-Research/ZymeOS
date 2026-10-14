@@ -78,7 +78,7 @@ One shell, built in-house, for both the Linux session and the contained world on
 |---|---|---|---|---|---|
 | Recursion server | Makes about one image a minute; source material for everything. | external | — | — | studio server |
 | Public repository server | A big public pile of media; no pairing needed. | idea | unranked | 6 | — |
-| The Pool | `~/Pool`, the folder every random pull comes from: your own material plus a size-capped cache that a manager fills from servers in batches, so pulls are instant and offline. Read by apps through the `zyme-pool` crate. Replaces the sync client. Stage 1 built: the folder (made at login) and random pulls with no repeats per round. | building | P1 | 1 | `core/pool.md`, `crates/zyme-pool/` |
+| The Pool | `~/Pool`, the folder every random pull comes from: your own material plus a size-capped cache filled from servers in batches, so pulls are instant and offline. Apps read it through the `zyme-pool` crate; the `zyme-pool` command (`sync`, `status`, `add`, `remove`, `cap`) is its manager, run at login. Replaces the sync client. Stages 1 and 2 built; in `zyme-desktop`. | building | P1 | 1 | `core/pool.md`, `crates/zyme-pool/` |
 | ~~Sync client~~ | *Folded into the Pool on 14 October 2026: its manager is the sync client.* | — | — | — | `core/pool.md` |
 | Matchmaking service | A stateless list of open social rounds. | idea | unranked | 8 | — |
 

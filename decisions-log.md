@@ -6,6 +6,21 @@
 
 ---
 
+## 2026-10-14 — the Pool, stage 2: syncing from servers
+
+- **[decided]** **The first source is the recursion server's favourites**, served through a Tailscale funnel. It's added on this machine, in `~/.config/zyme/pool.json`, not in the repo. → `core/pool.md` §3
+- **[leaning]** Built as suggested, with refinements:
+  - a source is an HTTP folder, read through its `index.json` or else its directory listing;
+  - one 2 GB cap across all sources;
+  - each sync fetches a random batch of 50 per source;
+  - when over the cap, the oldest fetched goes first and is forgotten;
+  - an image that leaves the cache any other way is marked `gone` and never fetched again;
+  - the session syncs once at login rather than on a timer.
+
+  → `core/pool.md` §3
+- **[decided]** **The fetching stays out of apps:** it's behind `zyme-pool`'s `sync` feature, so Promise and the session link no HTTP client.
+- **Built:** `zyme-pool` 0.2.0, the command and the provenance file; `zyme-session` 0.1.4 runs a sync at login; `zyme-desktop` 0.1.5 installs `zyme-pool`. Tested: an index in every shape, a directory listing with links that must be skipped, naming sources from their URL, eviction oldest first, kept or rejected images remembered, a cached image deriving from its server (6 new tests, 11 in the crate); Clippy clean; a real sync from the favourites (597 listed, 50 fetched, 31 MB) and a scratch sync with a tiny cap to watch eviction. Not yet run from a real Zyme session.
+
 ## 2026-10-14 — the Promise MVP
 
 - **[decided]** **Pixels are worked on the CPU, a gesture at a time, and only what changed is flattened again.** Slint draws the result through wgpu. *Each gesture touches a small area, so the CPU is the simplest thing that works; a GPU path can come later for slow machines.* `zyme-format` gains `flatten_area` for it. → `apps/promise.md` §7, `core/file-format.md` §7

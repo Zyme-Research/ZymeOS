@@ -1,10 +1,10 @@
 Package: zyme-desktop
-Version: 0.1.4
+Version: 0.1.5
 Architecture: all
 Section: metapackages
 Priority: optional
 Maintainer: stewrat
-Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-hello, zyme-brush-designer, zyme-library, zyme-promise
+Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-hello, zyme-brush-designer, zyme-library, zyme-promise, zyme-pool
 Description: Zyme OS desktop (metapackage)
  Installs the Zyme session (Wayfire with the Zyme shell), the Zyme apps and
  the terminal (foot, themed).

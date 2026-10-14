@@ -1,6 +1,6 @@
 [package]
 name = "zyme-session"
-version = "0.1.3"
+version = "0.1.4"
 description = "Zyme OS session: Wayfire manages the windows, zyme-shell draws the desktop"
 edition.workspace = true
 license.workspace = true
