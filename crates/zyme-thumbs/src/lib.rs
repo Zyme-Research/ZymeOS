@@ -1,7 +1,8 @@
-//! Thumbnails for the grid, made on worker threads and kept on disk.
+//! Thumbnails for every Zyme app's grid, made on worker threads and kept on
+//! disk. `zyme-files` and the library share it, and so share one cache.
 //!
-//! The cache follows the freedesktop thumbnail spec: a 128px PNG in
-//! `<cache>/thumbnails/normal/`, named by the MD5 of the file's URI, carrying
+//! The cache follows the freedesktop thumbnail spec: a PNG in
+//! `<cache>/thumbnails/<size>/`, named by the MD5 of the file's URI, carrying
 //! that URI and the file's modification time. On Linux that's the shared
 //! cache, so thumbnails made here or by other tools are reused both ways; on
 //! macOS and Windows it's just Zyme's own. A thumbnail whose time doesn't
@@ -14,25 +15,68 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
+use image::RgbaImage;
 use image::{DynamicImage, ImageBuffer};
 use md5::{Digest, Md5};
-use slint::{Rgba8Pixel, SharedPixelBuffer};
 
-/// The spec's "normal" size.
-pub const SIZE: u32 = 128;
-
-/// What can be thumbnailed: the rasters the image crate here decodes, and
-/// Zyme's own bundles.
-pub fn can_thumbnail(kind: &str) -> bool {
-    matches!(kind, "png" | "jpg" | "jpeg" | "gif" | "webp" | "tif" | "tiff" | "bmp" | "zyme" | "zb")
+/// The spec's sizes, each with its own cache directory. A thumbnail fits
+/// inside the square and keeps its proportions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Size {
+    /// 128px: `zyme-files`' grid.
+    Normal,
+    /// 256px.
+    Large,
+    /// 512px: the library's largest grid.
+    XLarge,
 }
 
-pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
+impl Size {
+    pub fn pixels(self) -> u32 {
+        match self {
+            Size::Normal => 128,
+            Size::Large => 256,
+            Size::XLarge => 512,
+        }
+    }
+
+    /// The smallest size at least `pixels` across, or the largest there is.
+    pub fn at_least(pixels: u32) -> Size {
+        [Size::Normal, Size::Large].into_iter().find(|size| size.pixels() >= pixels).unwrap_or(Size::XLarge)
+    }
+
+    fn dir_name(self) -> &'static str {
+        match self {
+            Size::Normal => "normal",
+            Size::Large => "large",
+            Size::XLarge => "x-large",
+        }
+    }
+}
+
+/// What can be thumbnailed, by lowercase extension: the rasters the image
+/// crate here decodes, and Zyme's own bundles.
+pub fn can_thumbnail(kind: &str) -> bool {
+    matches!(kind, "png" | "jpg" | "jpeg" | "gif" | "webp" | "tif" | "tiff" | "bmp") || BUNDLES.contains(&kind)
+}
+
+/// Zyme's bundle formats: directories that are one picture to a person.
+const BUNDLES: [&str; 2] = [zyme_format::EXTENSION, zyme_brush::EXTENSION];
+
+/// A `.zyme` or `.zb`: a directory with the extension and a manifest. Apps
+/// list, pick, open, copy and trash it as one file, and never go into it.
+/// *A chunk folder of hash names is nothing a person should navigate; macOS
+/// treats `.app` bundles the same way.*
+pub fn is_bundle(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| BUNDLES.iter().any(|bundle| ext.eq_ignore_ascii_case(bundle)))
+        && path.join("manifest.json").is_file()
+}
 
 /// One finished thumbnail, or `None` for a file that couldn't be read.
 pub struct Done {
     pub path: PathBuf,
-    pub pixels: Option<Pixels>,
+    pub size: Size,
+    pub pixels: Option<RgbaImage>,
 }
 
 /// Makes thumbnails on a few threads. A new batch supersedes the last: the
@@ -47,8 +91,9 @@ impl Thumbnailer {
         Thumbnailer { generation: Arc::new(AtomicU64::new(0)), send }
     }
 
-    /// Thumbnails `paths` in order (the first ones are on screen first).
-    pub fn request(&self, paths: Vec<PathBuf>) {
+    /// Thumbnails `paths` at `size`, in order (the first ones are on screen
+    /// first).
+    pub fn request(&self, paths: Vec<PathBuf>, size: Size) {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         if paths.is_empty() {
             return;
@@ -60,9 +105,11 @@ impl Thumbnailer {
             let (queue, current, send) = (Arc::clone(&queue), Arc::clone(&self.generation), self.send.clone());
             std::thread::spawn(move || {
                 while current.load(Ordering::SeqCst) == generation {
-                    let Some(path) = queue.lock().ok().and_then(|mut queue| queue.pop()) else { break };
-                    let pixels = thumbnail(&path);
-                    if send.unbounded_send(Done { path, pixels }).is_err() {
+                    let Some(path) = queue.lock().ok().and_then(|mut queue| queue.pop()) else {
+                        break;
+                    };
+                    let pixels = thumbnail(&path, size);
+                    if send.unbounded_send(Done { path, size, pixels }).is_err() {
                         break;
                     }
                 }
@@ -73,23 +120,24 @@ impl Thumbnailer {
 
 /// The thumbnail for `path`, from the cache if it's current, else made and
 /// cached.
-pub fn thumbnail(path: &Path) -> Option<Pixels> {
+pub fn thumbnail(path: &Path, size: Size) -> Option<RgbaImage> {
     let path = fs::canonicalize(path).ok()?;
     let mtime = fs::metadata(&path).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
     let uri = file_uri(&path);
-    let cache = cache_dir().map(|dir| dir.join(format!("{:x}.png", Md5::digest(uri.as_bytes()))));
+    let cache =
+        cache_root().map(|root| root.join(size.dir_name()).join(format!("{:x}.png", Md5::digest(uri.as_bytes()))));
     // Never thumbnail the thumbnails.
-    let in_cache = cache.as_deref().and_then(Path::parent).is_some_and(|dir| path.starts_with(dir));
+    let in_cache = cache_root().is_some_and(|root| path.starts_with(root));
 
     if let Some(pixels) = cache.as_deref().and_then(|cache| cached(cache, &uri, mtime)) {
         return Some(pixels);
     }
-    let thumb = decode(&path)?.thumbnail(SIZE, SIZE).to_rgba8();
+    let thumb = decode(&path)?.thumbnail(size.pixels(), size.pixels()).to_rgba8();
     if let Some(cache) = cache.filter(|_| !in_cache) {
         // A cache that can't be written only costs time next visit.
         let _ = store(&cache, &thumb, &uri, mtime);
     }
-    Some(SharedPixelBuffer::clone_from_slice(thumb.as_raw(), thumb.width(), thumb.height()))
+    Some(thumb)
 }
 
 /// The whole picture: a `.zyme` flattened, a brush's mask as it's stored
@@ -107,12 +155,12 @@ fn decode(path: &Path) -> Option<DynamicImage> {
     }
 }
 
-fn cache_dir() -> Option<PathBuf> {
-    dirs::cache_dir().map(|dir| dir.join("thumbnails").join("normal"))
+fn cache_root() -> Option<PathBuf> {
+    dirs::cache_dir().map(|dir| dir.join("thumbnails"))
 }
 
 /// A cached thumbnail, if it's for this file as it is now.
-fn cached(cache: &Path, uri: &str, mtime: u64) -> Option<Pixels> {
+fn cached(cache: &Path, uri: &str, mtime: u64) -> Option<RgbaImage> {
     let bytes = fs::read(cache).ok()?;
     let reader = png::Decoder::new(Cursor::new(&bytes)).read_info().ok()?;
     let text = &reader.info().uncompressed_latin1_text;
@@ -120,13 +168,12 @@ fn cached(cache: &Path, uri: &str, mtime: u64) -> Option<Pixels> {
     if field("Thumb::URI") != Some(uri) || field("Thumb::MTime") != Some(mtime.to_string().as_str()) {
         return None;
     }
-    let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?.to_rgba8();
-    Some(SharedPixelBuffer::clone_from_slice(image.as_raw(), image.width(), image.height()))
+    Some(image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?.to_rgba8())
 }
 
 /// Writes beside the target and renames, so a reader never sees half a
 /// file. The spec asks for the cache to be private to the user.
-fn store(cache: &Path, thumb: &image::RgbaImage, uri: &str, mtime: u64) -> io::Result<()> {
+fn store(cache: &Path, thumb: &RgbaImage, uri: &str, mtime: u64) -> io::Result<()> {
     let dir = cache.parent().ok_or_else(|| io::Error::other("no cache dir"))?;
     fs::create_dir_all(dir)?;
     #[cfg(unix)]
@@ -197,12 +244,23 @@ mod tests {
     }
 
     #[test]
+    fn sizes_round_up() {
+        assert_eq!(Size::at_least(64), Size::Normal);
+        assert_eq!(Size::at_least(129), Size::Large);
+        assert_eq!(Size::at_least(300), Size::XLarge);
+        assert_eq!(Size::at_least(2000), Size::XLarge);
+    }
+
+    #[test]
     fn bundles_decode() {
         let dir = std::env::temp_dir().join(format!("zyme-thumbs-bundles-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let collage = dir.join("collage.zyme");
         let mut doc = zyme_format::Document::new(300, 200);
-        doc.layers.push(zyme_format::Layer::new("red", image::RgbaImage::from_pixel(300, 200, image::Rgba([255, 0, 0, 255]))));
+        doc.layers.push(zyme_format::Layer::new(
+            "red",
+            image::RgbaImage::from_pixel(300, 200, image::Rgba([255, 0, 0, 255])),
+        ));
         zyme_format::save(&collage, &mut doc).expect("save zyme");
 
         let brush = dir.join("round.zb");
@@ -234,7 +292,8 @@ mod tests {
         let cache = dir.join("cache.png");
         let uri = file_uri(&source);
 
-        let thumb = image::open(&source).expect("open").thumbnail(SIZE, SIZE).to_rgba8();
+        let side = Size::Normal.pixels();
+        let thumb = image::open(&source).expect("open").thumbnail(side, side).to_rgba8();
         assert_eq!((thumb.width(), thumb.height()), (128, 64));
         store(&cache, &thumb, &uri, 42).expect("store");
         let back = cached(&cache, &uri, 42).expect("cached");

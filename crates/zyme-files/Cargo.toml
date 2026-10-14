@@ -19,15 +19,9 @@ open = "5"
 # Finished copies and thumbnails report back to the UI thread.
 futures-channel = "0.3"
 futures-core = "0.3"
-# Thumbnails: the rasters scanners, cameras and the web produce, decoded on
-# worker threads and cached as PNGs the freedesktop way (MD5-named, with the
-# source's URI and time in text chunks, which needs png directly).
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
-png = "0.18"
-md-5 = "0.10"
-# Zyme's own bundles get thumbnails too: a .zyme flattened, a .zb's mask.
-zyme-format = { path = "../zyme-format" }
-zyme-brush = { path = "../zyme-brush" }
+# Thumbnails, and which directories are bundles: shared with the library, so
+# both use one cache.
+zyme-thumbs = { path = "../zyme-thumbs" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [build-dependencies]

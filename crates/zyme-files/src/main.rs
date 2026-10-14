@@ -11,7 +11,6 @@
 
 mod listing;
 mod ops;
-mod thumbs;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -22,11 +21,11 @@ use std::process::ExitCode;
 use std::rc::Rc;
 
 use futures_core::Stream;
-use slint::{Image, Model, ModelRc, SharedString, VecModel};
+use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 
 use listing::{Column, Entry};
 use ops::Paste;
-use thumbs::Thumbnailer;
+use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 slint::include_modules!();
 
@@ -555,7 +554,7 @@ impl Browser {
             .filter(|e| !self.thumbs.contains_key(&e.path) && !self.unthumbable.contains(&e.path))
             .map(|e| e.path.clone())
             .collect();
-        self.thumbnailer.request(wanted);
+        self.thumbnailer.request(wanted, thumbs::Size::Normal);
     }
 
     /// A thumbnail arrived. Results from an earlier request still count if
@@ -568,7 +567,7 @@ impl Browser {
             self.unthumbable.insert(done.path);
             return;
         };
-        let image = Image::from_rgba8(pixels);
+        let image = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height()));
         if let Some(index) = self.index_of(&done.path)
             && let Some(mut row) = self.rows.row_data(index)
         {

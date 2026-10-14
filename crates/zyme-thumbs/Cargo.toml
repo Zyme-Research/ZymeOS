@@ -1,0 +1,25 @@
+[package]
+name = "zyme-thumbs"
+version = "0.1.0"
+description = "Thumbnails for every Zyme app, cached the freedesktop way"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# No UI toolkit: apps turn the RgbaImage into whatever their toolkit draws.
+[dependencies]
+# Places the cache (dirs::cache_dir) on every platform.
+dirs = "7"
+# Finished thumbnails report back to the app's UI thread.
+futures-channel = "0.3"
+# The rasters scanners, cameras and the web produce, decoded on worker threads
+# and cached as PNGs the freedesktop way (MD5-named, with the source's URI and
+# time in text chunks, which needs png directly).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
+png = "0.18"
+md-5 = "0.10"
+# Zyme's own bundles: a .zyme flattened, a .zb's mask.
+zyme-format = { path = "../zyme-format" }
+zyme-brush = { path = "../zyme-brush" }
+
+# A library, not a package: zbuild only packages crates with [package.metadata.deb].

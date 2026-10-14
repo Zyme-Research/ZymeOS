@@ -55,17 +55,8 @@ pub fn read(dir: &Path) -> io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// Zyme's bundle formats: directories that are one file to a person.
-const BUNDLES: [&str; 2] = [zyme_format::EXTENSION, zyme_brush::EXTENSION];
-
-/// A `.zyme` or `.zb`: a directory with the extension and a manifest. It's
-/// listed, picked, opened, copied and trashed as one file, never gone into.
-/// *A chunk folder of hash names is nothing a person should navigate; macOS
-/// treats `.app` bundles the same way.*
-pub fn is_bundle(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| BUNDLES.iter().any(|bundle| ext.eq_ignore_ascii_case(bundle)))
-        && path.join("manifest.json").is_file()
-}
+/// A `.zyme` or `.zb`, listed as one file and never gone into.
+pub use zyme_thumbs::is_bundle;
 
 /// The bytes in a directory's files, all the way down. Links aren't followed.
 fn tree_size(dir: &Path) -> u64 {

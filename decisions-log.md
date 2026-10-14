@@ -11,6 +11,7 @@
 - **[decided]** **The files are the truth; any index is a cache.** The library reads lineage from the manifests and can rebuild everything else from the folder. Ratings, tags and annotations, when they come, live on disk beside the files; their exact form (a sidecar per item or per folder) is open until the library needs them. *Closes `CONTEXT.md` §8 "Library data model". Moving or backing up a folder moves its history with it.* → `CONTEXT.md` §4.3
 - **[decided]** **Tags organise, lineage explains**, revising the 25 September **[decided]** "lineage beats tags". *Eagle's way of organising is right; what Zyme adds is ancestry.* → `CONTEXT.md` §4.3, §5, `apps/library.md`
 - **[decided]** **The library is the folders you add** to its sidebar, from anywhere; nothing is imported or copied. Thumbnails scale from icons to large, as in Eagle. → `apps/library.md`
+- **Built:** `zyme-thumbs`, the thumbnailer moved out of `zyme-files` so the library can share it. It now makes the spec's `large` (256px) and `x-large` (512px) sizes as well as `normal`, returns a plain `RgbaImage` rather than a Slint buffer (no UI toolkit in the crate), and owns `is_bundle`, since it's the crate that knows every kind of Zyme picture. → `crates/zyme-thumbs/`
 - **[decided]** It shows `.zyme` and flat images; `derived_from` is tried as a path and otherwise shown as text; tags (second cut) live in a hidden `.zyme-library.json` per folder; thumbnails are shared with `zyme-files` through one crate and cache.
 
 ---

@@ -6272,16 +6272,12 @@ dependencies = [
  "dirs",
  "futures-channel",
  "futures-core",
- "image",
- "md-5",
  "open",
- "png",
  "slint",
  "slint-build",
  "trash",
  "zyme-app",
- "zyme-brush",
- "zyme-format",
+ "zyme-thumbs",
 ]
 
 [[package]]
@@ -6323,4 +6319,17 @@ dependencies = [
  "wayland-client",
  "wayland-protocols-wlr",
  "zyme-app",
+]
+
+[[package]]
+name = "zyme-thumbs"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "futures-channel",
+ "image",
+ "md-5",
+ "png",
+ "zyme-brush",
+ "zyme-format",
 ]
