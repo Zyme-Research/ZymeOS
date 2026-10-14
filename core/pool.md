@@ -54,13 +54,13 @@ Each **[suggested]** below is a default to accept, reject or argue with.
 
 **Curation**
 
-- **[suggested] Keep:** moving a cached image into your part of the Pool keeps it for good. *Curating is just moving a file.*
+- **[leaning] Keep:** moving a cached image into your part of the Pool keeps it for good. *Curating is just moving a file.* The library's "keep" moves it to the Pool's top folder and takes its provenance and tags with it (stage 3). Moving it by hand anywhere else keeps the file but loses where it came from.
 - **[leaning] Reject:** deleting a cached image. An image that leaves the cache without the sync removing it (kept or rejected) is marked `gone` in the provenance and never fetched again. *By name, not by hash, for now: it's what the listing gives without downloading.*
 - **[leaning] Provenance lives in the cache**, in a `.zyme-pool.json` per source folder: each image's URL, the server's own name for it (the index's `source`), when it was fetched, and whether it's gone. *That's where a pull finds the URL a layer's `derived_from` records.* A kept image doesn't take its entry with it yet (stage 3).
 
 ## 4. Open questions
 
-- **What the library does with a URL in `derived_from`.** It shows it as text today (a dead end); it could fetch a thumbnail, or find the image if it's still in the cache.
+- ~~**What the library does with a URL in `derived_from`.**~~ *Answered 14 October 2026 (stage 3): it links to the Pool's copy, kept or cached, while there is one, and otherwise shows "on the server, not in the Pool". Fetching a thumbnail from the server is still open.*
 - **One Pool or several?** Could a piece of work use a named pool ("only scans", "only this week's server output") instead of the whole thing?
 - **Does an app choose a part of the Pool?** For example, Promise pulling only from your own material for one piece.
 - **Subfolders of yours:** they all count for now (§3). Should you be able to turn some off?
@@ -105,6 +105,19 @@ Stage 1 is a day; stages 2 and 3 come before Promise ships; 4 and 5 can wait.
   - Sources and the cap are changed through the command, with no app for it yet (stage 4).
   - A kept image loses its provenance when it's moved out (stage 3).
   - Not yet run from a real Zyme session.
+
+**Stage 3 built 14 October 2026** (`zyme_pool::curate`, `crates/zyme-library/`):
+- **The Pool in the library's sidebar.** A POOL section sits above FOLDERS: everything, yours, and one row per server's cache, each with a count. The library opens on the Pool when no folders are added.
+- **Keep and reject** appear in the selection panel whenever the selection holds pictures from a server. They act on all of those at once and never on your own pictures.
+  - **Keep** moves a picture to the Pool's top folder (with ` 2`, ` 3`… if the name is taken). Its provenance goes into a `.zyme-pool.json` there, and its tags move with it.
+  - **Reject** deletes it and drops its tags.
+  - Either way, the cache remembers it as gone, so it isn't fetched again.
+- **Lineage reaches the server.** A server URL in a piece's lineage links to the Pool's copy while one exists, and a picture from a server shows a "fetched from" strip with the server's own name for it.
+- **Pulls know kept images too.** A pull from a kept image gives its server URL as `derived_from`, as a cached one does.
+- **Gaps:**
+  - The Pool isn't yet a place in Files.
+  - There's no undo for reject, by design: it's the server's copy that remains.
+  - Not clicked through by hand: keep, reject and the counts were driven through the library's own code in tests, and the sidebar was checked in a live window.
 
 ## 8. Connects to
 

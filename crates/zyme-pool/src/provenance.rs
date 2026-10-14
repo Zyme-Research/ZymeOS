@@ -1,5 +1,6 @@
-//! Where each image in a source's cache came from: one `.zyme-pool.json`
-//! per source folder, `~/Pool/.sources/<source>/` (`core/pool.md` §3).
+//! Where each image from a server came from: one `.zyme-pool.json` per
+//! source folder, `~/Pool/.sources/<source>/` (`core/pool.md` §3), and one
+//! at the Pool's top for the images you've kept, whose `url` is empty.
 //!
 //! ```json
 //! {"zyme_pool": 1, "url": "https://server/favorites/",

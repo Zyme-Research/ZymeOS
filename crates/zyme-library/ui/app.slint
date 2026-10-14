@@ -1,4 +1,4 @@
-// Library: the folders you've added and the tags in use on the left; a folder
+// Library: the Pool, the folders you've added and the tags in use on the left; a folder
 // or a tag's pictures in the middle, as a grid you scale with the size
 // control at the bottom right; the selection, its tags and where it came from
 // on the right. A double-click shows a picture large, over the grid.
@@ -265,6 +265,8 @@ component StepRow inherits HorizontalLayout {
 }
 
 export component App inherits AppWindow {
+    // The Pool's rows: everything, yours, then each server's cache.
+    in property <[TagRow]> pool-rows;
     in property <[Folder]> folders;
     in property <[TagRow]> tags;
     in property <[Cell]> cells;
@@ -284,6 +286,8 @@ export component App inherits AppWindow {
     in property <image> selected-thumb;
     in property <bool> selected-has-thumb;
     in property <[SelectedTag]> selected-tags;
+    // How many of the selection came from a server, so can be kept or rejected.
+    in property <int> from-servers;
     // The large view.
     in property <bool> viewing;
     in property <bool> view-ready;
@@ -294,6 +298,9 @@ export component App inherits AppWindow {
     callback remove-folder();
     callback open-folder(int);
     callback open-tag(string);
+    callback open-pool(int);
+    callback keep-selected();
+    callback reject-selected();
     callback press(int, bool, bool);
     callback select-all();
     callback clear-selection();
@@ -346,6 +353,18 @@ export component App inherits AppWindow {
                             alignment: start;
                             spacing: 2px;
 
+                            Label { text: "POOL"; height: 28px; }
+                            for row[index] in root.pool-rows: SideRow {
+                                text: row.name;
+                                value: row.count;
+                                selected: row.current;
+                                pressed => {
+                                    root.open-pool(index);
+                                    keys.focus();
+                                }
+                            }
+
+                            Rectangle { height: 14px; }
                             Label { text: "FOLDERS"; height: 28px; }
                             for folder[index] in root.folders: SideRow {
                                 text: folder.name;
@@ -520,6 +539,30 @@ export component App inherits AppWindow {
                         accepted(text) => {
                             root.add-tag(text);
                             self.text = "";
+                        }
+                    }
+
+                    // Pictures from a server: keep them (they move to the top
+                    // of the Pool) or reject them (deleted, never fetched again).
+                    if root.from-servers > 0: HRule { }
+                    if root.from-servers > 0: Label {
+                        text: root.from-servers == root.selected-count ? "FROM A SERVER" : root.from-servers + " FROM A SERVER";
+                    }
+                    if root.from-servers > 0: HorizontalLayout {
+                        spacing: 6px;
+                        ZButton {
+                            text: "keep";
+                            clicked => {
+                                root.keep-selected();
+                                keys.focus();
+                            }
+                        }
+                        ZButton {
+                            text: "reject";
+                            clicked => {
+                                root.reject-selected();
+                                keys.focus();
+                            }
                         }
                     }
 

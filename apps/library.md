@@ -28,6 +28,9 @@ An image viewer and organiser in the spirit of Eagle (eagle.cool), for the thing
 - **A tag in the sidebar gathers its pictures from every folder**, not just the open one, with a count of the pictures that still exist. *That's what lets a tag organise work spread over several folders; it only reads one small file per folder.*
 - **Tags apply to the selection.** Ctrl- and Shift-click select several, as in Files; adding a tag adds it to all of them, × takes it off all of them, and a tag only some have shows as "2 of 5".
 - **The tag file:** `{"zyme_library": 1, "tags": {"<file name>": ["<tag>", …]}}`, sorted by file name so it diffs cleanly. It's removed once nothing in the folder is tagged, so a folder you stop tagging is left as it was. A file from a newer library is never written over: that folder's tags are read-only until the app catches up.
+- **The Pool is always in the sidebar**, above the folders, as everything, yours, and each server's cache (`core/pool.md`). *Browsing and curating the Pool happens here, not in a separate manager.*
+- **Pictures from a server are kept or rejected here.** Keep moves a picture to the Pool's top folder with its provenance and tags. Reject deletes it, and it's never fetched again.
+- **A server URL in `derived_from` leads into the Pool**: to the Pool's copy while one exists, and otherwise it's shown as "on the server". A picture from a server shows where it was fetched from.
 - **Thumbnails are shared with `zyme-files`**, through one crate and one cache. *Something thumbnailed in one app is ready in the other.*
 
 ## 3. Leaning
@@ -57,6 +60,8 @@ An image viewer and organiser in the spirit of Eagle (eagle.cool), for the thing
 ## 7. MVP
 
 First cut: add and remove folders in the sidebar; a thumbnail grid with a size control; a large view of one item; a lineage strip for the selected item. No tags, no index, no search: a folder is scanned when it's opened. Second cut: tags, in `.zyme-library.json`.
+
+**Third cut built 14 October 2026:** the Pool in the sidebar, keep and reject, and lineage through server URLs (`core/pool.md`, stage 3).
 
 **Second cut built 14 October 2026:** tags as above; the sidebar's TAGS list with counts; a tag view across every folder; Ctrl/Shift-click, Ctrl+A and Esc in the grid; the size control moved to the bottom right, as in Eagle, so the header fits a tiled window.
 

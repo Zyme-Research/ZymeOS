@@ -6,6 +6,10 @@
 //! hidden file in each folder; nothing is imported, copied or indexed, and a
 //! folder is read when it's opened.
 //!
+//! The Pool (`core/pool.md`) is always in the sidebar, above the folders:
+//! everything in it, your own, and each server's cache. Pictures from a
+//! server are kept or rejected here.
+//!
 //! The state lives here, in [`Library`]; the window only shows it and reports
 //! what was pressed. Every action goes through [`Ctx::act`], which then pushes
 //! the new state to the window. Thumbnails and large views are made on worker
@@ -40,10 +44,46 @@ enum Showing {
     Folder(usize),
     /// Every picture with this tag, from every folder.
     Tag(String),
+    /// Part of the Pool.
+    Pool(PoolView),
+}
+
+/// The ways into the Pool, in the sidebar's order.
+#[derive(Debug, Clone, PartialEq)]
+enum PoolView {
+    /// Everything in it.
+    All,
+    /// What you put there or kept: everything not in a server's cache.
+    Yours,
+    /// One server's cache, by its folder name.
+    Source(String),
+}
+
+impl PoolView {
+    fn label(&self) -> &str {
+        match self {
+            PoolView::All => "everything",
+            PoolView::Yours => "yours",
+            PoolView::Source(name) => name,
+        }
+    }
+
+    fn holds(&self, root: &Path, path: &Path) -> bool {
+        let source = zyme_pool::curate::source_of(root, path);
+        match self {
+            PoolView::All => true,
+            PoolView::Yours => source.is_none(),
+            PoolView::Source(name) => source.as_ref() == Some(name),
+        }
+    }
 }
 
 struct Library {
     settings: Settings,
+    /// `~/Pool`, or `None` if it can't be made.
+    pool: Option<PathBuf>,
+    /// The Pool's rows in the sidebar, with how many pictures each holds.
+    pool_rows: Vec<(PoolView, usize)>,
     showing: Option<Showing>,
     items: Vec<Item>,
     /// By path, so it survives the grid changing under it.
@@ -73,9 +113,16 @@ struct Library {
 }
 
 impl Library {
-    fn new(settings: Settings, thumbs: &UnboundedSender<zyme_thumbs::Done>, views: UnboundedSender<View>) -> Self {
+    fn new(
+        settings: Settings,
+        pool: Option<PathBuf>,
+        thumbs: &UnboundedSender<zyme_thumbs::Done>,
+        views: UnboundedSender<View>,
+    ) -> Self {
         let mut library = Library {
             settings,
+            pool,
+            pool_rows: Vec::new(),
             showing: None,
             items: Vec::new(),
             selection: HashSet::new(),
@@ -97,7 +144,107 @@ impl Library {
         for dir in library.settings.folders.clone() {
             library.reload_tags(&dir);
         }
+        library.refresh_pool();
         library
+    }
+
+    /// Counts the Pool again, and reads the tags in every folder of it.
+    fn refresh_pool(&mut self) {
+        let Some(root) = self.pool.clone() else { return };
+        let images = zyme_pool::images(&root).unwrap_or_default();
+        let mut sources: BTreeMap<String, usize> = BTreeMap::new();
+        let mut dirs = HashSet::new();
+        for path in &images {
+            if let Some(source) = zyme_pool::curate::source_of(&root, path) {
+                *sources.entry(source).or_default() += 1;
+            }
+            if let Some(dir) = path.parent() {
+                dirs.insert(dir.to_owned());
+            }
+        }
+        let cached: usize = sources.values().sum();
+        self.pool_rows = vec![(PoolView::All, images.len()), (PoolView::Yours, images.len() - cached)];
+        self.pool_rows.extend(sources.into_iter().map(|(name, count)| (PoolView::Source(name), count)));
+        for dir in dirs {
+            self.reload_tags(&dir);
+        }
+    }
+
+    fn open_pool(&mut self, row: usize) {
+        if let Some((view, _)) = self.pool_rows.get(row).cloned() {
+            self.open_pool_view(view);
+        }
+    }
+
+    fn open_pool_view(&mut self, view: PoolView) {
+        let Some(root) = self.pool.clone() else { return };
+        self.refresh_pool();
+        let mut items: Vec<Item> = zyme_pool::images(&root)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|path| view.holds(&root, path))
+            .filter_map(folders::item)
+            .collect();
+        folders::sort(&mut items);
+        self.show(Showing::Pool(view), items);
+    }
+
+    /// Keeps or rejects the selected pictures that came from a server. Kept,
+    /// a picture moves to the top of the Pool with its tags; rejected, it's
+    /// deleted and never fetched again.
+    fn curate(&mut self, keep: bool) {
+        let Some(root) = self.pool.clone() else { return };
+        let chosen: Vec<PathBuf> = self
+            .selected()
+            .map(|item| item.path.clone())
+            .filter(|path| zyme_pool::curate::source_of(&root, path).is_some())
+            .collect();
+        for path in chosen {
+            let done = if keep {
+                zyme_pool::curate::keep(&root, &path).map(Some)
+            } else {
+                zyme_pool::curate::reject(&root, &path).map(|()| None)
+            };
+            match done {
+                Ok(to) => {
+                    self.retag(&path, to.as_deref());
+                    self.selection.remove(&path);
+                    self.selection.extend(to);
+                }
+                Err(err) => self.error = format!("can't {} {}: {err}", if keep { "keep" } else { "reject" }, path.display()),
+            }
+        }
+        self.reshow();
+    }
+
+    /// Moves a picture's tags to where it went, or drops them if it's gone.
+    fn retag(&mut self, from: &Path, to: Option<&Path>) {
+        let (Some(dir), Some(name)) = (from.parent(), from.file_name().and_then(|name| name.to_str())) else { return };
+        let tags: Vec<String> = self.tags.folders.get(dir).map(|tags| tags.of(name).to_vec()).unwrap_or_default();
+        if tags.is_empty() {
+            return;
+        }
+        if let Some(folder) = self.tags.folders.get_mut(dir) {
+            for tag in &tags {
+                folder.remove(name, tag);
+            }
+            if let Err(err) = folder.save(dir) {
+                self.error = format!("can't save the tags in {}: {err}", dir.display());
+            }
+        }
+        let Some((to_dir, to_name)) = to.and_then(|to| Some((to.parent()?.to_owned(), to.file_name()?.to_str()?.to_owned())))
+        else {
+            return;
+        };
+        self.reload_tags(&to_dir);
+        if let Some(folder) = self.tags.folders.get_mut(&to_dir) {
+            for tag in &tags {
+                folder.add(&to_name, tag);
+            }
+            if let Err(err) = folder.save(&to_dir) {
+                self.error = format!("can't save the tags in {}: {err}", to_dir.display());
+            }
+        }
     }
 
     fn reload_tags(&mut self, dir: &Path) {
@@ -151,6 +298,7 @@ impl Library {
         match self.showing.clone() {
             Some(Showing::Tag(tag)) => self.open_tag(tag),
             Some(Showing::Folder(index)) => self.open_folder(index),
+            Some(Showing::Pool(view)) => self.open_pool_view(view),
             None => {}
         }
     }
@@ -392,7 +540,7 @@ impl Library {
         };
         let mut rows = Vec::new();
         self.step_paths.clear();
-        for strip in only.map(|path| lineage::lineage(&path)).unwrap_or_default() {
+        for strip in only.map(|path| lineage::lineage(&path, self.pool.as_deref())).unwrap_or_default() {
             for (index, step) in strip.steps.into_iter().enumerate() {
                 let thumb = step.path.as_ref().and_then(|path| self.thumbs.get(path)).map(|(_, image)| image.clone());
                 rows.push(LineStep {
@@ -466,6 +614,20 @@ impl Library {
             })
             .collect();
         app.set_tags(ModelRc::from(Rc::new(VecModel::from(listed))));
+        let current_pool = match &self.showing {
+            Some(Showing::Pool(view)) => Some(view),
+            _ => None,
+        };
+        let pool_rows: Vec<TagRow> = self
+            .pool_rows
+            .iter()
+            .map(|(view, count)| TagRow {
+                name: view.label().into(),
+                count: count.to_string().into(),
+                current: current_pool == Some(view),
+            })
+            .collect();
+        app.set_pool_rows(ModelRc::from(Rc::new(VecModel::from(pool_rows))));
 
         let (title, subtitle) = match &self.showing {
             Some(Showing::Folder(index)) => {
@@ -473,6 +635,10 @@ impl Library {
                 (folders::label(dir), dir.display().to_string())
             }
             Some(Showing::Tag(tag)) => (tag.clone(), "tag · every folder".to_owned()),
+            Some(Showing::Pool(view)) => (
+                format!("Pool · {}", view.label()),
+                self.pool.as_deref().map(|root| root.display().to_string()).unwrap_or_default(),
+            ),
             None => (String::new(), String::new()),
         };
         app.set_title_text(title.into());
@@ -495,6 +661,10 @@ impl Library {
         app.set_selected_has_thumb(thumb.is_some());
         app.set_selected_thumb(thumb.unwrap_or_default());
         app.set_selected_tags(ModelRc::from(Rc::new(VecModel::from(self.selection_tags()))));
+        let from_servers = self.pool.as_deref().map_or(0, |root| {
+            self.selected().filter(|item| zyme_pool::curate::source_of(root, &item.path).is_some()).count()
+        });
+        app.set_from_servers(from_servers as i32);
 
         app.set_viewing(self.viewing.is_some());
         app.set_view_name(
@@ -568,11 +738,13 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let (thumbs, thumb_results) = futures_channel::mpsc::unbounded();
     let (views, view_results) = futures_channel::mpsc::unbounded();
-    let mut library = Library::new(Settings::load(), &thumbs, views);
+    let mut library = Library::new(Settings::load(), zyme_pool::ensure().ok(), &thumbs, views);
     library.scale = app.window().scale_factor();
     app.set_cells(ModelRc::from(Rc::clone(&library.cells)));
     app.set_steps(ModelRc::from(Rc::clone(&library.steps)));
-    if !library.settings.folders.is_empty() {
+    if library.settings.folders.is_empty() {
+        library.open_pool_view(PoolView::All);
+    } else {
         library.open_folder(0);
     }
     library.present(&app);
@@ -607,6 +779,12 @@ fn wire(app: &App, ctx: &Ctx) {
     let c = ctx.clone();
     app.on_open_folder(move |index| c.act(|library| library.open_folder(index as usize)));
     let c = ctx.clone();
+    app.on_open_pool(move |row| c.act(|library| library.open_pool(row as usize)));
+    let c = ctx.clone();
+    app.on_keep_selected(move || c.act(|library| library.curate(true)));
+    let c = ctx.clone();
+    app.on_reject_selected(move || c.act(|library| library.curate(false)));
+    let c = ctx.clone();
     app.on_open_tag(move |tag| c.act(|library| library.open_tag(tag.into())));
     let c = ctx.clone();
     app.on_press(move |index, ctrl, shift| c.act(|library| library.press(index as usize, ctrl, shift)));
@@ -624,4 +802,76 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_close_view(move || c.act(Library::close_view));
     let c = ctx.clone();
     app.on_size_changed(move |size| c.act(|library| library.set_size(size.round() as u32)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use zyme_pool::provenance::{Origin, Provenance};
+
+    /// A library over a scratch Pool with `a.jpg` and `b.jpg` cached from one
+    /// server and `mine.png` of your own.
+    fn library(name: &str) -> (Library, PathBuf) {
+        let root = std::env::temp_dir().join(format!("zyme-library-pool-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cache = root.join(zyme_pool::SOURCES).join("box");
+        fs::create_dir_all(&cache).expect("cache");
+        fs::write(root.join("mine.png"), "x").expect("yours");
+        let mut record = Provenance::new("https://box/");
+        for file in ["a.jpg", "b.jpg"] {
+            fs::write(cache.join(file), "x").expect("cached");
+            record.images.insert(
+                file.to_owned(),
+                Origin { url: format!("https://box/{file}"), source: None, fetched: 1, gone: false },
+            );
+        }
+        record.save(&cache).expect("record");
+
+        let (thumbs, _) = futures_channel::mpsc::unbounded();
+        let (views, _) = futures_channel::mpsc::unbounded();
+        (Library::new(Settings::default(), Some(root.clone()), &thumbs, views), root)
+    }
+
+    fn counts(library: &Library) -> Vec<(String, usize)> {
+        library.pool_rows.iter().map(|(view, count)| (view.label().to_owned(), *count)).collect()
+    }
+
+    fn select(library: &mut Library, name: &str) {
+        let index = library.items.iter().position(|item| item.name == name).expect("shown");
+        library.press(index, false, false);
+    }
+
+    #[test]
+    fn the_pool_is_counted_by_where_pictures_came_from() {
+        let (mut library, _) = library("rows");
+        assert_eq!(counts(&library), [("everything".to_owned(), 3), ("yours".to_owned(), 1), ("box".to_owned(), 2)]);
+        library.open_pool_view(PoolView::Source("box".to_owned()));
+        let names: Vec<&str> = library.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["a.jpg", "b.jpg"]);
+    }
+
+    #[test]
+    fn keeping_moves_a_picture_and_its_tags_to_yours() {
+        let (mut library, root) = library("keep");
+        library.open_pool_view(PoolView::All);
+        select(&mut library, "a.jpg");
+        library.add_tag("torn paper");
+        library.curate(true);
+        assert!(root.join("a.jpg").is_file());
+        assert_eq!(counts(&library)[1], ("yours".to_owned(), 2));
+        assert!(library.selection.contains(&root.join("a.jpg")), "the kept picture stays selected");
+        assert_eq!(library.tags.tagged("torn paper"), [root.join("a.jpg")]);
+    }
+
+    #[test]
+    fn rejecting_deletes_and_leaves_your_own_alone() {
+        let (mut library, root) = library("reject");
+        library.open_pool_view(PoolView::All);
+        library.select_all();
+        library.curate(false);
+        assert!(!root.join(zyme_pool::SOURCES).join("box/b.jpg").exists());
+        assert!(root.join("mine.png").is_file(), "only pictures from a server are rejected");
+        assert_eq!(counts(&library), [("everything".to_owned(), 1), ("yours".to_owned(), 1)]);
+    }
 }

@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-10-14 — the Pool, stage 3: curating in the library
+
+- **[decided]** **Provenance lives beside the file.** The Pool's top folder gets a `.zyme-pool.json` too, recording where kept images came from, in the same format as a source cache's. *So a kept image still knows its server, and a pulled layer still records the server URL.* → `core/pool.md` §3
+- **[leaning]** **Keep** moves a picture from a server's cache to the Pool's top folder, taking its tags along. **Reject** deletes it and drops its tags. Both mark it gone in the cache, and both act only on pictures from a server. → `core/pool.md` §3, `apps/library.md` §2
+- **[decided]** **A server URL in `derived_from` leads into the Pool**: to the Pool's copy while there is one, otherwise "on the server, not in the Pool". This answers the open question in `core/pool.md` §4. → `apps/library.md` §2
+- **Built:** `zyme_pool::curate` (`keep`, `reject`, `find`, `origin_of`, `source_of`); the library's POOL section and keep and reject; lineage through URLs. Versions: zyme-pool 0.2.1, zyme-library 0.1.1, zyme-promise 0.1.1. Tested: keep with a name clash, provenance and the gone mark; reject; your own pictures untouchable (3 tests in `zyme-pool`, 14 in all). Lineage: a URL into the Pool, a URL that isn't there, and a picture's "fetched from" strip (1 test). Through the library's own code: the Pool's counts, keep moving tags and keeping the selection, reject leaving your own alone (3 tests, 17 in the crate). Clippy clean. The sidebar was checked in a live window against a Pool of the server's favourites. Not yet clicked through by hand.
+
 ## 2026-10-14 — the Pool, stage 2: syncing from servers
 
 - **[decided]** **The first source is the recursion server's favourites**, served through a Tailscale funnel. It's added on this machine, in `~/.config/zyme/pool.json`, not in the repo. → `core/pool.md` §3

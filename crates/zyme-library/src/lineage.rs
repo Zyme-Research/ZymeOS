@@ -6,6 +6,10 @@
 //! names a file, the chain links to it and keeps walking; otherwise it's shown
 //! as text and the chain ends there. Only `.zyme` manifests are walked. A flat
 //! image records nothing, so it's where a chain starts.
+//!
+//! The Pool (`core/pool.md`) adds one more way back: a server's URL, which a
+//! layer pulled from the Pool records, links to the Pool's copy while it's
+//! still there, and a picture from a server shows where it was fetched from.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -32,24 +36,30 @@ pub struct Strip {
 }
 
 /// The piece's own chain first, then one per layer that records a source.
-/// Empty when nothing is recorded.
-pub fn lineage(item: &Path) -> Vec<Strip> {
-    let Some(manifest) = read_manifest(item) else { return Vec::new() };
+/// For a picture from a server, in the Pool at `pool`, where it was fetched
+/// from. Empty when nothing is recorded.
+pub fn lineage(item: &Path, pool: Option<&Path>) -> Vec<Strip> {
+    let Some(manifest) = read_manifest(item) else {
+        return pool.and_then(|root| zyme_pool::curate::origin_of(root, item)).map_or_else(Vec::new, |origin| {
+            let name = origin.source.unwrap_or_else(|| last_part(&origin.url));
+            vec![Strip { title: "fetched from".to_owned(), steps: vec![Step { name, path: None, note: origin.url }] }]
+        });
+    };
     let base = item.parent().unwrap_or(Path::new("."));
     let mut strips = Vec::new();
     if let Some(origin) = &manifest.derived_from {
-        strips.push(Strip { title: "made from".to_owned(), steps: walk(item, origin, base) });
+        strips.push(Strip { title: "made from".to_owned(), steps: walk(item, origin, base, pool) });
     }
     for layer in manifest.layers.iter().rev() {
         if let Some(origin) = &layer.props.derived_from {
-            strips.push(Strip { title: layer.props.name.clone(), steps: walk(item, origin, base) });
+            strips.push(Strip { title: layer.props.name.clone(), steps: walk(item, origin, base, pool) });
         }
     }
     strips
 }
 
 /// Follows `origin` back as far as it resolves.
-fn walk(item: &Path, origin: &str, base: &Path) -> Vec<Step> {
+fn walk(item: &Path, origin: &str, base: &Path, pool: Option<&Path>) -> Vec<Step> {
     let mut seen: HashSet<PathBuf> = item.canonicalize().into_iter().collect();
     let mut steps = Vec::new();
     let mut next = Some((origin.to_owned(), base.to_owned()));
@@ -58,8 +68,10 @@ fn walk(item: &Path, origin: &str, base: &Path) -> Vec<Step> {
             steps.push(Step { name: "…".to_owned(), path: None, note: "further back".to_owned() });
             break;
         }
-        let Some(path) = resolve(&reference, &base) else {
-            steps.push(Step { name: reference, path: None, note: "not found".to_owned() });
+        let Some(path) = resolve(&reference, &base, pool) else {
+            let note = if is_url(&reference) { "on the server, not in the Pool" } else { "not found" };
+            let name = if is_url(&reference) { last_part(&reference) } else { reference };
+            steps.push(Step { name, path: None, note: note.to_owned() });
             break;
         };
         let name = path.file_name().map_or_else(|| reference.clone(), |name| name.to_string_lossy().into_owned());
@@ -75,14 +87,27 @@ fn walk(item: &Path, origin: &str, base: &Path) -> Vec<Step> {
     steps
 }
 
-/// `reference` as an existing path: absolute, or relative to `base`.
-fn resolve(reference: &str, base: &Path) -> Option<PathBuf> {
+/// `reference` as an existing path: absolute, or relative to `base`. A
+/// server's URL resolves to the Pool's copy, kept or cached, if there is one.
+fn resolve(reference: &str, base: &Path, pool: Option<&Path>) -> Option<PathBuf> {
     if reference.is_empty() {
         return None;
+    }
+    if is_url(reference) {
+        return pool.and_then(|root| zyme_pool::curate::find(root, reference)).and_then(|path| path.canonicalize().ok());
     }
     let path = Path::new(reference);
     let path = if path.is_absolute() { path.to_owned() } else { base.join(path) };
     path.canonicalize().ok()
+}
+
+fn is_url(reference: &str) -> bool {
+    reference.starts_with("https://") || reference.starts_with("http://")
+}
+
+/// A URL's file name, for showing.
+fn last_part(url: &str) -> String {
+    url.trim_end_matches('/').rsplit('/').next().unwrap_or(url).to_owned()
 }
 
 /// A `.zyme`'s manifest; `None` for anything else, or one that can't be read.
@@ -124,6 +149,10 @@ mod tests {
         zyme_format::save(path, &mut doc).expect("save");
     }
 
+    fn lineage_of(item: &Path) -> Vec<Strip> {
+        lineage(item, None)
+    }
+
     fn names(strip: &Strip) -> Vec<(&str, bool, &str)> {
         strip.steps.iter().map(|step| (step.name.as_str(), step.path.is_some(), step.note.as_str())).collect()
     }
@@ -138,7 +167,7 @@ mod tests {
         let absolute = dir.join("first.zyme").display().to_string();
         piece(&dir.join("second.zyme"), Some(&absolute), &[]);
 
-        let strips = lineage(&dir.join("second.zyme"));
+        let strips = lineage_of(&dir.join("second.zyme"));
         assert_eq!(strips.len(), 1);
         assert_eq!(strips[0].title, "made from");
         assert_eq!(names(&strips[0]), [("first.zyme", true, ""), ("map.png", true, "")]);
@@ -149,12 +178,12 @@ mod tests {
         let scratch = Scratch::new("ends");
         let dir = &scratch.0;
         piece(&dir.join("lost.zyme"), Some("server image 4411"), &[]);
-        assert_eq!(names(&lineage(&dir.join("lost.zyme"))[0]), [("server image 4411", false, "not found")]);
+        assert_eq!(names(&lineage_of(&dir.join("lost.zyme"))[0]), [("server image 4411", false, "not found")]);
 
         piece(&dir.join("a.zyme"), Some("b.zyme"), &[]);
         piece(&dir.join("b.zyme"), Some("a.zyme"), &[]);
         assert_eq!(
-            names(&lineage(&dir.join("a.zyme"))[0]),
+            names(&lineage_of(&dir.join("a.zyme"))[0]),
             [("b.zyme", true, ""), ("a.zyme", false, "a loop: it's above already")]
         );
     }
@@ -165,16 +194,42 @@ mod tests {
         let dir = &scratch.0;
         fs::write(dir.join("paper.jpg"), "x").expect("file");
         piece(&dir.join("collage.zyme"), None, &[("paper", Some("paper.jpg")), ("blank", None), ("torn", Some("gone.png"))]);
-        let strips = lineage(&dir.join("collage.zyme"));
+        let strips = lineage_of(&dir.join("collage.zyme"));
         let titles: Vec<_> = strips.iter().map(|strip| strip.title.as_str()).collect();
         assert_eq!(titles, ["torn", "paper"]);
         assert_eq!(names(&strips[1]), [("paper.jpg", true, "")]);
     }
 
     #[test]
+    fn server_urls_lead_into_the_pool() {
+        use zyme_pool::provenance::{Origin, Provenance};
+        let scratch = Scratch::new("pool");
+        let root = scratch.0.join("Pool");
+        let cache = root.join(zyme_pool::SOURCES).join("box");
+        fs::create_dir_all(&cache).expect("cache");
+        fs::write(cache.join("a.jpg"), "x").expect("image");
+        let mut record = Provenance::new("https://box/");
+        record.images.insert(
+            "a.jpg".to_owned(),
+            Origin { url: "https://box/a.jpg".to_owned(), source: Some("may/a.jpg".to_owned()), fetched: 1, gone: false },
+        );
+        record.save(&cache).expect("record");
+
+        let piece_path = scratch.0.join("collage.zyme");
+        piece(&piece_path, None, &[("a", Some("https://box/a.jpg")), ("b", Some("https://box/b.jpg"))]);
+        let strips = lineage(&piece_path, Some(&root));
+        assert_eq!(names(&strips[0]), [("b.jpg", false, "on the server, not in the Pool")]);
+        assert_eq!(names(&strips[1]), [("a.jpg", true, "")]);
+
+        let fetched = lineage(&cache.join("a.jpg"), Some(&root));
+        assert_eq!(fetched[0].title, "fetched from");
+        assert_eq!(names(&fetched[0]), [("may/a.jpg", false, "https://box/a.jpg")]);
+    }
+
+    #[test]
     fn flat_images_record_nothing() {
         let scratch = Scratch::new("flat");
         fs::write(scratch.0.join("scan.png"), "x").expect("file");
-        assert!(lineage(&scratch.0.join("scan.png")).is_empty());
+        assert!(lineage_of(&scratch.0.join("scan.png")).is_empty());
     }
 }

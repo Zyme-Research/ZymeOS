@@ -10,9 +10,11 @@
 //! A [`Pool`] is one app session's view of it. Pulling uses nothing up, but a
 //! session sees every image once before any comes round again.
 //!
-//! With the `sync` feature, [`sync`] fills the cache from the servers listed
-//! in `~/.config/zyme/pool.json`; the `zyme-pool` command runs it.
+//! [`curate`] keeps and rejects what came from servers. With the `sync`
+//! feature, [`sync`] fills the cache from the servers listed in
+//! `~/.config/zyme/pool.json`; the `zyme-pool` command runs it.
 
+pub mod curate;
 pub mod provenance;
 #[cfg(feature = "sync")]
 pub mod sync;
@@ -74,22 +76,14 @@ fn is_image(path: &Path) -> bool {
     path.extension().is_some_and(|ext| KINDS.contains(&ext.to_string_lossy().to_lowercase().as_str()))
 }
 
-/// The URL an image in a source's cache was fetched from.
-fn origin(root: &Path, path: &Path) -> Option<String> {
-    let inside = path.strip_prefix(root.join(SOURCES)).ok()?;
-    let mut parts = inside.iter();
-    let (source, file, None) = (parts.next()?, parts.next()?, parts.next()) else { return None };
-    let provenance = provenance::Provenance::load(&root.join(SOURCES).join(source))?;
-    provenance.images.get(file.to_str()?).map(|origin| origin.url.clone())
-}
-
 /// One image pulled from the Pool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pull {
     pub path: PathBuf,
     /// What a layer made from it should record as `derived_from`: the
-    /// server's URL for an image from the cache, so lineage survives the
-    /// cache turning over (`core/pool.md` §2), and the path for your own.
+    /// server's URL for an image from a server, cached or kept, so lineage
+    /// survives the cache turning over (`core/pool.md` §2), and the path for
+    /// your own.
     pub derived_from: String,
 }
 
@@ -131,7 +125,8 @@ impl Pool {
         };
         self.seen.insert(path.clone());
         self.last = Some(path.clone());
-        let derived_from = origin(&self.root, path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+        let derived_from =
+            curate::origin_of(&self.root, path).map_or_else(|| path.to_string_lossy().into_owned(), |origin| origin.url);
         Ok(Some(Pull { path: path.clone(), derived_from }))
     }
 

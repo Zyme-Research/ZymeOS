@@ -49,7 +49,7 @@ One shell, built in-house, for both the Linux session and the contained world on
 | Component | What it is | Constraint | Status | Priority | Phase | Lives in |
 |---|---|---|---|---|---|---|
 | Brush designer | A simple shader tool that builds brush masks from noise, image and shape sources through a linear stack of operations (levels, threshold, blur, invert, warp, combine), rendered in wgpu compute passes and saved as `.zb`. MVP built; in `zyme-desktop`. | depth | building | P1 | 1 | `crates/zyme-brush-designer/`, `core/brush-format.md` |
-| Library / curatorial tool | An Eagle-like image viewer and organiser: any folders you add, a scalable thumbnail grid; tags organise, lineage explains. Files are the truth; tags in a hidden `.zyme-library.json` per folder. Built: folders, grid, large view, lineage panel, tags (plain words, gathered across folders, applied to a multi-selection); in `zyme-desktop`. | depth | building | P1 | 1 | `apps/library.md`, `crates/zyme-library/` |
+| Library / curatorial tool | An Eagle-like image viewer and organiser: any folders you add, a scalable thumbnail grid; tags organise, lineage explains. Files are the truth; tags in a hidden `.zyme-library.json` per folder. Built: folders, grid, large view, lineage panel, tags (plain words, gathered across folders, applied to a multi-selection), the Pool in the sidebar with keep and reject, lineage through server URLs; in `zyme-desktop`. | depth | building | P1 | 1 | `apps/library.md`, `crates/zyme-library/` |
 | Promise | A collage tool with no undo: pictures drop in blind from the Pool as layers, worked with blur, noise, erase, smudge, warp and five blend modes. Each tool has a stroke budget per composition and its button fades as it runs down. Writes `.zyme` with lineage. MVP built; in `zyme-desktop`. | other | building | P1 | 1 | `apps/promise.md`, `crates/zyme-promise/` |
 | Texture engine | Paper substrates from modulated noise seeded with real scans. | depth | idea | P2 | 4 | — |
 | Time-based collage tool | Collage under a clock. | time | idea | P3 | 4 | — |
@@ -78,7 +78,7 @@ One shell, built in-house, for both the Linux session and the contained world on
 |---|---|---|---|---|---|
 | Recursion server | Makes about one image a minute; source material for everything. | external | — | — | studio server |
 | Public repository server | A big public pile of media; no pairing needed. | idea | unranked | 6 | — |
-| The Pool | `~/Pool`, the folder every random pull comes from: your own material plus a size-capped cache filled from servers in batches, so pulls are instant and offline. Apps read it through the `zyme-pool` crate; the `zyme-pool` command (`sync`, `status`, `add`, `remove`, `cap`) is its manager, run at login. Replaces the sync client. Stages 1 and 2 built; in `zyme-desktop`. | building | P1 | 1 | `core/pool.md`, `crates/zyme-pool/` |
+| The Pool | `~/Pool`, the folder every random pull comes from: your own material plus a size-capped cache filled from servers in batches, so pulls are instant and offline. Apps read it through the `zyme-pool` crate; the `zyme-pool` command (`sync`, `status`, `add`, `remove`, `cap`) is its manager, run at login. Replaces the sync client. Curated in the library: keep and reject. Stages 1–3 built; in `zyme-desktop`. | building | P1 | 1 | `core/pool.md`, `crates/zyme-pool/` |
 | ~~Sync client~~ | *Folded into the Pool on 14 October 2026: its manager is the sync client.* | — | — | — | `core/pool.md` |
 | Matchmaking service | A stateless list of open social rounds. | idea | unranked | 8 | — |
 

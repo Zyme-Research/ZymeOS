@@ -1,6 +1,6 @@
 [package]
 name = "zyme-library"
-version = "0.1.0"
+version = "0.1.1"
 description = "Zyme OS library: the pictures in the folders you add, and where each came from"
 edition.workspace = true
 license.workspace = true
@@ -14,6 +14,9 @@ zyme-app.workspace = true
 zyme-thumbs = { path = "../zyme-thumbs" }
 # Lineage: derived_from, read from .zyme manifests.
 zyme-format = { path = "../zyme-format" }
+# The Pool: always in the sidebar, curated here (keep and reject), and where
+# a server URL in derived_from leads.
+zyme-pool = { path = "../zyme-pool" }
 # The folder list is a setting: <config>/zyme/library.json.
 dirs = "7"
 serde = { version = "1", features = ["derive"] }

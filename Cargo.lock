@@ -6447,7 +6447,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-library"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dirs",
  "futures-channel",
@@ -6458,12 +6458,13 @@ dependencies = [
  "slint-build",
  "zyme-app",
  "zyme-format",
+ "zyme-pool",
  "zyme-thumbs",
 ]
 
 [[package]]
 name = "zyme-pool"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dirs",
  "fastrand",
@@ -6474,7 +6475,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "fastrand",
  "futures-channel",
