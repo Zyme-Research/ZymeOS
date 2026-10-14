@@ -88,8 +88,9 @@ pub fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
     }
     let path = Path::new(name);
     // A folder's dot isn't an extension: `photos.old` becomes `photos.old 2`.
+    // A bundle's is: `collage.zyme` becomes `collage 2.zyme`.
     let (stem, ext) = match (path.file_stem(), path.extension()) {
-        (Some(stem), Some(ext)) if !first.is_dir() => (stem, Some(ext)),
+        (Some(stem), Some(ext)) if !first.is_dir() || crate::listing::is_bundle(&first) => (stem, Some(ext)),
         _ => (name, None),
     };
     (2..)
@@ -199,6 +200,13 @@ mod tests {
         assert!(!a.join("scan.png").exists());
 
         assert!(paste(std::slice::from_ref(&b), &b.join("inner"), Paste::Copy).is_err());
+
+        // A bundle's extension stays an extension, and the whole bundle comes along.
+        fs::create_dir(b.join("collage.zyme")).expect("bundle");
+        fs::write(b.join("collage.zyme/manifest.json"), "{}").expect("manifest");
+        let bundle = paste(&[b.join("collage.zyme")], &b, Paste::Copy).expect("copy");
+        assert_eq!(bundle, [b.join("collage 2.zyme")]);
+        assert!(b.join("collage 2.zyme/manifest.json").is_file());
     }
 
     #[test]

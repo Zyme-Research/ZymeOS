@@ -6280,6 +6280,8 @@ dependencies = [
  "slint-build",
  "trash",
  "zyme-app",
+ "zyme-brush",
+ "zyme-format",
 ]
 
 [[package]]

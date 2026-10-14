@@ -14,15 +14,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
+use image::{DynamicImage, ImageBuffer};
 use md5::{Digest, Md5};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
 /// The spec's "normal" size.
 pub const SIZE: u32 = 128;
 
-/// What can be thumbnailed: the rasters the image crate here decodes.
+/// What can be thumbnailed: the rasters the image crate here decodes, and
+/// Zyme's own bundles.
 pub fn can_thumbnail(kind: &str) -> bool {
-    matches!(kind, "png" | "jpg" | "jpeg" | "gif" | "webp" | "tif" | "tiff" | "bmp")
+    matches!(kind, "png" | "jpg" | "jpeg" | "gif" | "webp" | "tif" | "tiff" | "bmp" | "zyme" | "zbrush")
 }
 
 pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
@@ -82,13 +84,27 @@ pub fn thumbnail(path: &Path) -> Option<Pixels> {
     if let Some(pixels) = cache.as_deref().and_then(|cache| cached(cache, &uri, mtime)) {
         return Some(pixels);
     }
-    let image = image::ImageReader::open(&path).ok()?.with_guessed_format().ok()?.decode().ok()?;
-    let thumb = image.thumbnail(SIZE, SIZE).to_rgba8();
+    let thumb = decode(&path)?.thumbnail(SIZE, SIZE).to_rgba8();
     if let Some(cache) = cache.filter(|_| !in_cache) {
         // A cache that can't be written only costs time next visit.
         let _ = store(&cache, &thumb, &uri, mtime);
     }
     Some(SharedPixelBuffer::clone_from_slice(thumb.as_raw(), thumb.width(), thumb.height()))
+}
+
+/// The whole picture: a `.zyme` flattened, a brush's mask as it's stored
+/// (white is full effect), or a raster. A bundle's time is its directory's,
+/// which moves whenever a save renames a new manifest or mask into it.
+fn decode(path: &Path) -> Option<DynamicImage> {
+    let ext = path.extension().map(|ext| ext.to_string_lossy().to_lowercase());
+    match ext.as_deref() {
+        Some(zyme_format::EXTENSION) => Some(zyme_format::flatten(&zyme_format::load(path).ok()?).into()),
+        Some(zyme_brush::EXTENSION) => {
+            let mask = zyme_brush::load(path).ok()?.mask;
+            ImageBuffer::from_raw(mask.width, mask.height, mask.data).map(DynamicImage::ImageLuma16)
+        }
+        _ => image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok(),
+    }
 }
 
 fn cache_dir() -> Option<PathBuf> {
@@ -178,6 +194,35 @@ mod tests {
         // The worked example from the freedesktop thumbnail spec.
         let name = format!("{:x}", Md5::digest(b"file:///home/jens/photos/me.png"));
         assert_eq!(name, "c6ee772d9e49320e97ec29a7eb5b1697");
+    }
+
+    #[test]
+    fn bundles_decode() {
+        let dir = std::env::temp_dir().join(format!("zyme-thumbs-bundles-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let collage = dir.join("collage.zyme");
+        let mut doc = zyme_format::Document::new(300, 200);
+        doc.layers.push(zyme_format::Layer::new("red", image::RgbaImage::from_pixel(300, 200, image::Rgba([255, 0, 0, 255]))));
+        zyme_format::save(&collage, &mut doc).expect("save zyme");
+
+        let brush = dir.join("round.zbrush");
+        let manifest = zyme_brush::Manifest {
+            zyme_brush: zyme_brush::VERSION,
+            name: "round".to_owned(),
+            width: 2,
+            height: 1,
+            derived_from: None,
+        };
+        let mask = zyme_brush::Mask { width: 2, height: 1, data: vec![0, u16::MAX] };
+        zyme_brush::save(&brush, &zyme_brush::Brush { manifest, mask }).expect("save brush");
+
+        let flat = decode(&collage).expect("zyme").to_rgba8();
+        let mask = decode(&brush).expect("zbrush").to_rgba8();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!((flat.width(), flat.height()), (300, 200));
+        assert_eq!(*flat.get_pixel(10, 10), image::Rgba([255, 0, 0, 255]));
+        assert_eq!(*mask.get_pixel(0, 0), image::Rgba([0, 0, 0, 255]));
+        assert_eq!(*mask.get_pixel(1, 0), image::Rgba([255, 255, 255, 255]));
     }
 
     #[test]

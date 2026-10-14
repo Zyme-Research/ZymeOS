@@ -118,12 +118,12 @@ updated: 2026-10-14
 
 `zyme-format`: read and write the bundle above, flatten it to an RGBA buffer, and open PNG and JPEG as one-layer documents, with round-trip tests. Write PNG and JPEG by flattening. No foreign layered formats, autosave, garbage collection or pack step. The first consumer is `zyme-files`, which thumbnails a `.zyme` by flattening it.
 
-**Built 14 October 2026** (`crates/zyme-format/`). `load_manifest` reads layout and lineage without decoding pixels (what the library will mostly want); `load` also checks every chunk against its hash, so a damaged chunk is refused rather than shown wrong. A layer's pixels are private behind `pixels_mut` and `set_pixels`, which forget its chunk: saving re-encodes only changed layers, with no dirty flag for apps to forget. Saving into a different bundle re-encodes any layer whose chunk isn't there. `export` writes PNG or JPEG by extension; JPEG is flattened onto white. Chunk names are checked as 64 hex characters before they become paths. Gaps: no app uses it yet; flattening is per-pixel `f32` on the CPU, fine for thumbnails, slow for a live canvas, which would do it on the GPU.
+**Built 14 October 2026** (`crates/zyme-format/`). `load_manifest` reads layout and lineage without decoding pixels (what the library will mostly want); `load` also checks every chunk against its hash, so a damaged chunk is refused rather than shown wrong. A layer's pixels are private behind `pixels_mut` and `set_pixels`, which forget its chunk: saving re-encodes only changed layers, with no dirty flag for apps to forget. Saving into a different bundle re-encodes any layer whose chunk isn't there. `export` writes PNG or JPEG by extension; JPEG is flattened onto white. Chunk names are checked as 64 hex characters before they become paths. `zyme-files` is the first consumer: it lists bundles as files and thumbnails a `.zyme` by flattening it. Gaps: no app edits `.zyme` yet; flattening is per-pixel `f32` on the CPU, fine for thumbnails, slow for a live canvas, which would do it on the GPU.
 
 ## 8. Connects to
 
 - **brush-format:** the same bundle shape, JSON manifest and `derived_from` as `.zbrush`.
 - **library:** lineage is the library's organising principle; it reads `derived_from` from every document and layer.
-- **file-browser:** thumbnails `.zyme` bundles and should show them as files, not folders.
+- **file-browser:** lists `.zyme` bundles as single files and thumbnails them by flattening.
 - **composter:** the garbage collection question.
 - **distro:** file associations for `.zyme` in the session.

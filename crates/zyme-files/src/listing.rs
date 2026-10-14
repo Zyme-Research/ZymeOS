@@ -14,7 +14,9 @@ pub struct Entry {
     /// valid UTF-8 intact.
     pub name: String,
     pub path: PathBuf,
+    /// A folder to go into. A bundle is a directory on disk but not a folder here.
     pub dir: bool,
+    /// For a bundle, everything inside it.
     pub size: u64,
     pub modified: Option<SystemTime>,
     /// "folder", the lowercase extension, or "file" when there's none.
@@ -44,10 +46,39 @@ pub fn read(dir: &Path) -> io::Result<Vec<Entry>> {
         let path = item.path();
         let Ok(meta) = fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path)) else { continue };
         let name = item.file_name().to_string_lossy().into_owned();
-        let kind = kind(&name, meta.is_dir());
-        entries.push(Entry { name, path, dir: meta.is_dir(), size: meta.len(), modified: meta.modified().ok(), kind });
+        let bundle = meta.is_dir() && is_bundle(&path);
+        let dir = meta.is_dir() && !bundle;
+        let size = if bundle { tree_size(&path) } else { meta.len() };
+        let kind = kind(&name, dir);
+        entries.push(Entry { name, path, dir, size, modified: meta.modified().ok(), kind });
     }
     Ok(entries)
+}
+
+/// Zyme's bundle formats: directories that are one file to a person.
+const BUNDLES: [&str; 2] = [zyme_format::EXTENSION, zyme_brush::EXTENSION];
+
+/// A `.zyme` or `.zbrush`: a directory with the extension and a manifest. It's
+/// listed, picked, opened, copied and trashed as one file, never gone into.
+/// *A chunk folder of hash names is nothing a person should navigate; macOS
+/// treats `.app` bundles the same way.*
+pub fn is_bundle(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| BUNDLES.iter().any(|bundle| ext.eq_ignore_ascii_case(bundle)))
+        && path.join("manifest.json").is_file()
+}
+
+/// The bytes in a directory's files, all the way down. Links aren't followed.
+fn tree_size(dir: &Path) -> u64 {
+    let Ok(items) = fs::read_dir(dir) else { return 0 };
+    items
+        .filter_map(Result::ok)
+        .filter_map(|item| Some((item.path(), item.file_type().ok()?)))
+        .map(|(path, kind)| match kind {
+            kind if kind.is_dir() => tree_size(&path),
+            kind if kind.is_file() => fs::metadata(&path).map_or(0, |meta| meta.len()),
+            _ => 0,
+        })
+        .sum()
 }
 
 fn kind(name: &str, dir: bool) -> String {
@@ -184,6 +215,25 @@ mod tests {
         assert_eq!(entry(".config.toml", false, 0).kind, "toml");
         assert_eq!(entry("notes", false, 0).glyph(), "");
         assert_eq!(entry("photos.old", true, 0).kind, "folder");
+    }
+
+    #[test]
+    fn bundles_list_as_files() {
+        let dir = std::env::temp_dir().join(format!("zyme-files-bundles-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("collage.zyme/chunks")).expect("bundle");
+        fs::write(dir.join("collage.zyme/manifest.json"), "{}").expect("manifest");
+        fs::write(dir.join("collage.zyme/chunks/abc.png"), [0; 100]).expect("chunk");
+        fs::create_dir_all(dir.join("empty.zyme")).expect("not a bundle");
+        fs::create_dir_all(dir.join("photos")).expect("folder");
+
+        let mut entries = read(&dir).expect("read");
+        sort(&mut entries, Column::Name, false);
+        let _ = fs::remove_dir_all(&dir);
+        let summary: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.dir, e.kind.as_str())).collect();
+        assert_eq!(summary, [("empty.zyme", true, "folder"), ("photos", true, "folder"), ("collage.zyme", false, "zyme")]);
+        assert_eq!(entries[2].size, 102);
+        assert_eq!(entries[2].glyph(), "ZYME");
     }
 
     #[test]
