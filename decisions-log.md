@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-10-14 — tags in the library
+
+- **[decided]** **A tag is a plain word**, up to 64 characters, matched without regard to case and kept in its first spelling. No groups, hierarchy or colour yet. → `apps/library.md` §2
+- **[decided]** **A tag gathers its pictures from every folder.** The sidebar lists every tag in use, with a count of existing pictures. → `apps/library.md` §2
+- **[decided]** **Tags apply to a multi-selection** (Ctrl/Shift-click as in Files, Ctrl+A, Esc); a tag only some of the selection has shows as "n of m".
+- **[decided]** **The tag file is removed once a folder has no tags**, and **a newer tag file is never written over.** *A folder you stop tagging is left as it was; a newer library's data isn't lost to an older one.*
+- **[decided]** **The size control moves to the status line at the bottom right**, as in Eagle. *In the header it squeezed the right panel off a tiled window.*
+- **Built:** `crates/zyme-library/src/tags.rs` and the tag UI. Tested: plain words, add and remove across case, the file appearing and disappearing, newer files left alone, counts across folders that skip missing pictures, gathering from every folder (6 new tests, 13 in the crate); Clippy clean; the folder view with a multi-selection and the tag view across two folders rendered in a live window. Not yet clicked through by hand: typing a tag, the × buttons, Ctrl/Shift-click.
+
+---
+
 ## 2026-10-14 — the library's data model
 
 - **[decided]** **The files are the truth; any index is a cache.** The library reads lineage from the manifests and can rebuild everything else from the folder. Ratings, tags and annotations, when they come, live on disk beside the files; their exact form (a sidecar per item or per folder) is open until the library needs them. *Closes `CONTEXT.md` §8 "Library data model". Moving or backing up a folder moves its history with it.* → `CONTEXT.md` §4.3

@@ -1,8 +1,10 @@
 //! Library: the pictures in the folders you add, as a grid you can scale from
-//! icons to large, with where each one came from (`apps/library.md`).
+//! icons to large, organised by tags, with where each one came from
+//! (`apps/library.md`).
 //!
-//! The files are the truth. The folder list is an app setting; nothing is
-//! imported, copied or indexed, and a folder is read when it's opened.
+//! The files are the truth. The folder list is an app setting; tags live in a
+//! hidden file in each folder; nothing is imported, copied or indexed, and a
+//! folder is read when it's opened.
 //!
 //! The state lives here, in [`Library`]; the window only shows it and reports
 //! what was pressed. Every action goes through [`Ctx::act`], which then pushes
@@ -11,9 +13,10 @@
 
 mod folders;
 mod lineage;
+mod tags;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
@@ -30,12 +33,24 @@ slint::include_modules!();
 /// A finished large view: the picture, or `None` when it couldn't be read.
 type View = (PathBuf, Option<RgbaImage>);
 
+/// What the grid holds.
+#[derive(Debug, Clone, PartialEq)]
+enum Showing {
+    /// One of `settings.folders`.
+    Folder(usize),
+    /// Every picture with this tag, from every folder.
+    Tag(String),
+}
+
 struct Library {
     settings: Settings,
-    /// Which of `settings.folders` is open.
-    current: Option<usize>,
+    showing: Option<Showing>,
     items: Vec<Item>,
-    selected: Option<usize>,
+    /// By path, so it survives the grid changing under it.
+    selection: HashSet<PathBuf>,
+    /// Where a shift-click range starts.
+    anchor: Option<usize>,
+    tags: tags::Index,
     error: String,
     /// Thumbnails so far, with the size each was made at.
     thumbs: HashMap<PathBuf, (Size, Image)>,
@@ -50,7 +65,7 @@ struct Library {
     viewing: Option<PathBuf>,
     view: Option<Image>,
     views: UnboundedSender<View>,
-    /// The window's grid; rebuilt when the folder changes, patched otherwise.
+    /// The window's grid; rebuilt when the items change, patched otherwise.
     cells: Rc<VecModel<Cell>>,
     steps: Rc<VecModel<LineStep>>,
     /// The lineage panel's files, for patching in thumbnails as they arrive.
@@ -59,11 +74,13 @@ struct Library {
 
 impl Library {
     fn new(settings: Settings, thumbs: &UnboundedSender<zyme_thumbs::Done>, views: UnboundedSender<View>) -> Self {
-        Library {
+        let mut library = Library {
             settings,
-            current: None,
+            showing: None,
             items: Vec::new(),
-            selected: None,
+            selection: HashSet::new(),
+            anchor: None,
+            tags: tags::Index::default(),
             error: String::new(),
             thumbs: HashMap::new(),
             unthumbable: HashSet::new(),
@@ -76,40 +93,85 @@ impl Library {
             cells: Rc::new(VecModel::default()),
             steps: Rc::new(VecModel::default()),
             step_paths: Vec::new(),
+        };
+        for dir in library.settings.folders.clone() {
+            library.reload_tags(&dir);
+        }
+        library
+    }
+
+    fn reload_tags(&mut self, dir: &Path) {
+        if let Err(err) = self.tags.reload(dir) {
+            self.error = format!("can't read the tags in {}: {err}", dir.display());
         }
     }
 
     fn open_folder(&mut self, index: usize) {
         let Some(dir) = self.settings.folders.get(index).cloned() else { return };
-        self.current = Some(index);
-        self.selected = None;
-        self.viewing = None;
-        // Another folder's thumbnails won't be wanted again soon.
-        self.thumbs.clear();
-        self.unthumbable.clear();
-        self.items = folders::scan(&dir).unwrap_or_else(|err| {
+        self.reload_tags(&dir);
+        let items = folders::scan(&dir).unwrap_or_else(|err| {
             self.error = format!("can't read {}: {err}", dir.display());
             Vec::new()
         });
-        self.cells.set_vec(self.items.iter().map(|item| cell(item, None, false)).collect::<Vec<_>>());
+        self.show(Showing::Folder(index), items);
+    }
+
+    /// Gathers every picture with `tag`, from every folder.
+    fn open_tag(&mut self, tag: String) {
+        let mut items: Vec<Item> = self.tags.tagged(&tag).into_iter().filter_map(folders::item).collect();
+        folders::sort(&mut items);
+        self.show(Showing::Tag(tag), items);
+    }
+
+    /// Puts `items` in the grid. The selection keeps what's still there.
+    fn show(&mut self, showing: Showing, items: Vec<Item>) {
+        if self.showing.as_ref() != Some(&showing) {
+            self.viewing = None;
+            self.anchor = None;
+        }
+        self.showing = Some(showing);
+        self.items = items;
+        let shown: HashSet<&PathBuf> = self.items.iter().map(|item| &item.path).collect();
+        self.selection.retain(|path| shown.contains(path));
+        // Thumbnails for pictures no longer shown won't be wanted again soon.
+        self.thumbs.retain(|path, _| shown.contains(path));
+        self.unthumbable.retain(|path| shown.contains(path));
+        let cells: Vec<Cell> = self
+            .items
+            .iter()
+            .map(|item| cell(item, self.thumbs.get(&item.path).map(|(_, image)| image.clone()), self.selection.contains(&item.path)))
+            .collect();
+        self.cells.set_vec(cells);
         self.refresh_lineage();
         self.request_thumbnails();
     }
 
+    /// Shows what's showing again, after tags changed under it.
+    fn reshow(&mut self) {
+        match self.showing.clone() {
+            Some(Showing::Tag(tag)) => self.open_tag(tag),
+            Some(Showing::Folder(index)) => self.open_folder(index),
+            None => {}
+        }
+    }
+
     fn add_folder(&mut self, dir: PathBuf) {
         let index = self.settings.add(dir);
-        self.save();
+        self.save_settings();
         self.open_folder(index);
     }
 
-    /// Takes the open folder off the list. Its files aren't touched.
+    /// Takes the open folder off the list. Its files, tags included, aren't
+    /// touched.
     fn remove_folder(&mut self) {
-        let Some(index) = self.current.take() else { return };
-        self.settings.folders.remove(index);
-        self.save();
+        let Some(Showing::Folder(index)) = self.showing else { return };
+        let dir = self.settings.folders.remove(index);
+        self.tags.folders.remove(&dir);
+        self.save_settings();
         if self.settings.folders.is_empty() {
+            self.showing = None;
             self.items.clear();
-            self.selected = None;
+            self.selection.clear();
             self.cells.set_vec(Vec::new());
             self.refresh_lineage();
         } else {
@@ -117,33 +179,124 @@ impl Library {
         }
     }
 
-    fn save(&mut self) {
+    fn save_settings(&mut self) {
         if let Err(err) = self.settings.save() {
             self.error = format!("can't save the folder list: {err}");
         }
     }
 
-    fn select(&mut self, index: usize) {
-        if index >= self.items.len() || self.selected == Some(index) {
-            return;
-        }
-        for (old, new) in [(self.selected, false), (Some(index), true)] {
-            if let Some(i) = old
-                && let Some(mut row) = self.cells.row_data(i)
-            {
-                row.selected = new;
-                self.cells.set_row_data(i, row);
+    /// A click in the grid: alone it selects one picture, with Ctrl it
+    /// toggles one, with Shift it selects a range from the last click.
+    fn press(&mut self, index: usize, ctrl: bool, shift: bool) {
+        let Some(path) = self.items.get(index).map(|item| item.path.clone()) else { return };
+        match (shift, self.anchor) {
+            (true, Some(anchor)) => {
+                if !ctrl {
+                    self.selection.clear();
+                }
+                let range = anchor.min(index)..=anchor.max(index);
+                self.selection.extend(self.items[range].iter().map(|item| item.path.clone()));
+            }
+            _ if ctrl => {
+                if !self.selection.remove(&path) {
+                    self.selection.insert(path);
+                }
+                self.anchor = Some(index);
+            }
+            _ => {
+                self.selection = HashSet::from([path]);
+                self.anchor = Some(index);
             }
         }
-        self.selected = Some(index);
+        self.selection_changed();
+    }
+
+    fn select_all(&mut self) {
+        self.selection = self.items.iter().map(|item| item.path.clone()).collect();
+        self.selection_changed();
+    }
+
+    fn clear_selection(&mut self) {
+        self.selection.clear();
+        self.anchor = None;
+        self.selection_changed();
+    }
+
+    /// Patches the grid's selection marks and redoes the lineage panel.
+    fn selection_changed(&mut self) {
+        for (index, item) in self.items.iter().enumerate() {
+            let selected = self.selection.contains(&item.path);
+            if let Some(mut row) = self.cells.row_data(index)
+                && row.selected != selected
+            {
+                row.selected = selected;
+                self.cells.set_row_data(index, row);
+            }
+        }
         self.refresh_lineage();
+    }
+
+    /// The selected pictures, in grid order.
+    fn selected(&self) -> impl Iterator<Item = &Item> {
+        self.items.iter().filter(|item| self.selection.contains(&item.path))
+    }
+
+    /// Adds a typed tag to every selected picture, spelled as it already is
+    /// anywhere in the library.
+    fn add_tag(&mut self, typed: &str) {
+        let Some(tag) = tags::clean(typed) else {
+            self.error = "a tag is a word or a few, up to 64 characters".to_owned();
+            return;
+        };
+        let tag = self.tags.spelling(&tag).unwrap_or(tag);
+        self.edit_tags(|tags, name| tags.add(name, &tag));
+    }
+
+    /// Takes a tag off every selected picture.
+    fn remove_tag(&mut self, tag: &str) {
+        self.edit_tags(|tags, name| tags.remove(name, tag));
+    }
+
+    /// Applies `edit` to each selected picture's tags and saves each folder
+    /// touched, once.
+    fn edit_tags(&mut self, edit: impl Fn(&mut tags::FolderTags, &str)) {
+        let mut by_folder: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+        let mut unnamed = None;
+        for item in self.selected() {
+            match (item.path.parent(), item.path.file_name().and_then(|name| name.to_str())) {
+                (Some(dir), Some(name)) => by_folder.entry(dir.to_owned()).or_default().push(name.to_owned()),
+                _ => unnamed = Some(item.path.clone()),
+            }
+        }
+        if let Some(path) = unnamed {
+            self.error = format!("can't tag {}: its name isn't UTF-8", path.display());
+        }
+        for (dir, names) in by_folder {
+            // Left out when its tag file couldn't be read: never written over.
+            let Some(tags) = self.tags.folders.get_mut(&dir) else {
+                self.error = format!("can't tag in {}: its tag file couldn't be read", dir.display());
+                continue;
+            };
+            for name in &names {
+                edit(tags, name);
+            }
+            if let Err(err) = tags.save(&dir) {
+                self.error = format!("can't save the tags in {}: {err}", dir.display());
+                self.reload_tags(&dir);
+            }
+        }
+        if matches!(self.showing, Some(Showing::Tag(_))) {
+            self.reshow();
+        }
     }
 
     /// Shows one picture large. It's read on a thread of its own: a big
     /// scan or a many-layered `.zyme` would otherwise stall the window.
     fn open_item(&mut self, index: usize) {
         let Some(path) = self.items.get(index).map(|item| item.path.clone()) else { return };
-        self.select(index);
+        self.selection = HashSet::from([path.clone()]);
+        self.anchor = Some(index);
+        self.selection_changed();
         self.viewing = Some(path.clone());
         self.view = None;
         let send = self.views.clone();
@@ -181,9 +334,8 @@ impl Library {
         Size::at_least((self.settings.size as f32 * self.scale).ceil() as u32)
     }
 
-    /// Asks for the folder's thumbnails that are missing or too small for
-    /// the grid, in order. A smaller one keeps showing until the larger
-    /// arrives.
+    /// Asks for the grid's thumbnails that are missing or too small, in
+    /// order. A smaller one keeps showing until the larger arrives.
     fn request_thumbnails(&mut self) {
         let want = self.wanted();
         let paths = self
@@ -228,13 +380,19 @@ impl Library {
         self.thumbs.insert(done.path, (done.size, image));
     }
 
-    /// Rebuilds the lineage panel for the selection and asks for its
-    /// ancestors' thumbnails.
+    /// Rebuilds the lineage panel, for one selected picture only, and asks
+    /// for its ancestors' thumbnails.
     fn refresh_lineage(&mut self) {
-        let strips = self.selected.and_then(|i| self.items.get(i)).map(|item| lineage::lineage(&item.path));
+        let only = {
+            let mut selected = self.selected();
+            match (selected.next(), selected.next()) {
+                (Some(item), None) => Some(item.path.clone()),
+                _ => None,
+            }
+        };
         let mut rows = Vec::new();
         self.step_paths.clear();
-        for strip in strips.unwrap_or_default() {
+        for strip in only.map(|path| lineage::lineage(&path)).unwrap_or_default() {
             for (index, step) in strip.steps.into_iter().enumerate() {
                 let thumb = step.path.as_ref().and_then(|path| self.thumbs.get(path)).map(|(_, image)| image.clone());
                 rows.push(LineStep {
@@ -253,7 +411,38 @@ impl Library {
         self.side.request(wanted, Size::Normal);
     }
 
+    /// The selection's tags: every tag any of them has, and whether all do.
+    fn selection_tags(&self) -> Vec<SelectedTag> {
+        let mut counts: BTreeMap<String, (String, usize)> = BTreeMap::new();
+        let mut total = 0;
+        for item in self.selected() {
+            total += 1;
+            let (Some(dir), Some(name)) = (item.path.parent(), item.path.file_name().and_then(|name| name.to_str()))
+            else {
+                continue;
+            };
+            for tag in self.tags.folders.get(dir).map_or(&[][..], |tags| tags.of(name)) {
+                counts.entry(tags::key(tag)).or_insert_with(|| (tag.clone(), 0)).1 += 1;
+            }
+        }
+        counts
+            .into_values()
+            .map(|(name, count)| SelectedTag {
+                name: name.into(),
+                partial: if count < total { format!("{count} of {total}").into() } else { Default::default() },
+            })
+            .collect()
+    }
+
     fn present(&self, app: &App) {
+        let current_folder = match self.showing {
+            Some(Showing::Folder(index)) => Some(index),
+            _ => None,
+        };
+        let current_tag = match &self.showing {
+            Some(Showing::Tag(tag)) => Some(tag.as_str()),
+            _ => None,
+        };
         let folders: Vec<Folder> = self
             .settings
             .folders
@@ -261,15 +450,35 @@ impl Library {
             .enumerate()
             .map(|(index, dir)| Folder {
                 name: folders::label(dir).into(),
-                current: self.current == Some(index),
+                current: current_folder == Some(index),
                 missing: !dir.is_dir(),
             })
             .collect();
         app.set_folders(ModelRc::from(Rc::new(VecModel::from(folders))));
-        let dir = self.current.and_then(|i| self.settings.folders.get(i));
-        app.set_folder_title(dir.map(|dir| folders::label(dir)).unwrap_or_default().into());
-        app.set_folder_path(dir.map(|dir| dir.display().to_string()).unwrap_or_default().into());
-        app.set_has_folder(dir.is_some());
+        let listed: Vec<TagRow> = self
+            .tags
+            .listed()
+            .into_iter()
+            .map(|listed| TagRow {
+                current: current_tag.is_some_and(|tag| tags::same(tag, &listed.name)),
+                name: listed.name.into(),
+                count: listed.count.to_string().into(),
+            })
+            .collect();
+        app.set_tags(ModelRc::from(Rc::new(VecModel::from(listed))));
+
+        let (title, subtitle) = match &self.showing {
+            Some(Showing::Folder(index)) => {
+                let dir = &self.settings.folders[*index];
+                (folders::label(dir), dir.display().to_string())
+            }
+            Some(Showing::Tag(tag)) => (tag.clone(), "tag · every folder".to_owned()),
+            None => (String::new(), String::new()),
+        };
+        app.set_title_text(title.into());
+        app.set_subtitle(subtitle.into());
+        app.set_showing(self.showing.is_some());
+        app.set_can_remove(current_folder.is_some());
         app.set_count(match self.items.len() {
             1 => "1 picture".into(),
             n => format!("{n} pictures").into(),
@@ -277,13 +486,15 @@ impl Library {
         app.set_size(self.settings.size as f32);
         app.set_error(self.error.as_str().into());
 
-        let item = self.selected.and_then(|i| self.items.get(i));
-        app.set_has_selection(item.is_some());
-        app.set_selected_name(item.map(|item| item.name.as_str()).unwrap_or_default().into());
-        app.set_selected_kind(item.map(|item| item.kind.to_uppercase()).unwrap_or_default().into());
-        let thumb = item.and_then(|item| self.thumbs.get(&item.path)).map(|(_, image)| image.clone());
+        let count = self.selection.len();
+        app.set_selected_count(count as i32);
+        let only = (count == 1).then(|| self.selected().next()).flatten();
+        app.set_selected_name(only.map(|item| item.name.as_str()).unwrap_or_default().into());
+        app.set_selected_kind(only.map(|item| item.kind.to_uppercase()).unwrap_or_default().into());
+        let thumb = only.and_then(|item| self.thumbs.get(&item.path)).map(|(_, image)| image.clone());
         app.set_selected_has_thumb(thumb.is_some());
         app.set_selected_thumb(thumb.unwrap_or_default());
+        app.set_selected_tags(ModelRc::from(Rc::new(VecModel::from(self.selection_tags()))));
 
         app.set_viewing(self.viewing.is_some());
         app.set_view_name(
@@ -396,7 +607,17 @@ fn wire(app: &App, ctx: &Ctx) {
     let c = ctx.clone();
     app.on_open_folder(move |index| c.act(|library| library.open_folder(index as usize)));
     let c = ctx.clone();
-    app.on_select(move |index| c.act(|library| library.select(index as usize)));
+    app.on_open_tag(move |tag| c.act(|library| library.open_tag(tag.into())));
+    let c = ctx.clone();
+    app.on_press(move |index, ctrl, shift| c.act(|library| library.press(index as usize, ctrl, shift)));
+    let c = ctx.clone();
+    app.on_select_all(move || c.act(Library::select_all));
+    let c = ctx.clone();
+    app.on_clear_selection(move || c.act(Library::clear_selection));
+    let c = ctx.clone();
+    app.on_add_tag(move |tag| c.act(|library| library.add_tag(&tag)));
+    let c = ctx.clone();
+    app.on_remove_tag(move |tag| c.act(|library| library.remove_tag(&tag)));
     let c = ctx.clone();
     app.on_open_item(move |index| c.act(|library| library.open_item(index as usize)));
     let c = ctx.clone();

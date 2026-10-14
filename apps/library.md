@@ -24,6 +24,10 @@ An image viewer and organiser in the spirit of Eagle (eagle.cool), for the thing
 - **It shows `.zyme` bundles and flat images.** *Scans and exports are where lineage starts; without them every chain stops at the first `.zyme`.*
 - **`derived_from` is tried as a path.** If it names a file (relative to the item's folder, or absolute) the chain links to it and keeps walking; otherwise it's shown as text, a dead end. *The real "lineage target" question (`core/file-format.md` §4) stays open.*
 - **Tags live in one hidden file per folder** (`.zyme-library.json`, mapping file names to tags). *One file, no clutter, and tags travel when the folder is copied. A file moved by another app loses its tags; the library could later notice and offer to re-attach them.*
+- **A tag is a plain word** (or a few: `torn paper`), up to 64 characters, with no hierarchy, groups or colour. It matches without regard to case and keeps its first spelling: `paper` typed later joins `Paper`. *Groups or hierarchy can come later without changing the file.*
+- **A tag in the sidebar gathers its pictures from every folder**, not just the open one, with a count of the pictures that still exist. *That's what lets a tag organise work spread over several folders; it only reads one small file per folder.*
+- **Tags apply to the selection.** Ctrl- and Shift-click select several, as in Files; adding a tag adds it to all of them, × takes it off all of them, and a tag only some have shows as "2 of 5".
+- **The tag file:** `{"zyme_library": 1, "tags": {"<file name>": ["<tag>", …]}}`, sorted by file name so it diffs cleanly. It's removed once nothing in the folder is tagged, so a folder you stop tagging is left as it was. A file from a newer library is never written over: that folder's tags are read-only until the app catches up.
 - **Thumbnails are shared with `zyme-files`**, through one crate and one cache. *Something thumbnailed in one app is ready in the other.*
 
 ## 3. Leaning
@@ -33,7 +37,9 @@ An image viewer and organiser in the spirit of Eagle (eagle.cool), for the thing
 
 ## 4. Open questions
 
-- What a tag is beyond a word: hierarchy, colour, a "smart folder" query?
+- Tag groups, hierarchy or colour, and "smart folders" (saved queries such as two tags at once): which earn a place?
+- Renaming or merging a tag across every folder.
+- Re-attaching tags to a picture another app renamed or moved.
 - Does a folder's contents include its subfolders?
 - Rating, annotations, colour search: which of Eagle's other organising tools earn a place?
 - Descendants: lineage points backwards, so finding what was made *from* a piece needs the index.
@@ -52,7 +58,9 @@ An image viewer and organiser in the spirit of Eagle (eagle.cool), for the thing
 
 First cut: add and remove folders in the sidebar; a thumbnail grid with a size control; a large view of one item; a lineage strip for the selected item. No tags, no index, no search: a folder is scanned when it's opened. Second cut: tags, in `.zyme-library.json`.
 
-**First cut built 14 October 2026** (`crates/zyme-library/`, in `zyme-desktop`). The folder list and the cell size are kept in `<config>/zyme/library.json`; folders are added through `zyme_app::pick_folder`. The grid's cell size runs from 64 to 512px, and thumbnails come from `zyme-thumbs` at the cache size that's sharp at it (128, 256 or 512px, allowing for HiDPI), a smaller one showing until the larger arrives. A double-click shows the picture large, read on a worker thread; Esc, Space or a click closes it. The lineage panel walks `derived_from` and ends at a dead end ("not found") or a loop. Gaps: no keyboard navigation in the grid; ancestors in the lineage panel can't be clicked through to; the large view scales small pictures up rather than stopping at 100%; a folder isn't watched, so new files show when it's reopened.
+**Second cut built 14 October 2026:** tags as above; the sidebar's TAGS list with counts; a tag view across every folder; Ctrl/Shift-click, Ctrl+A and Esc in the grid; the size control moved to the bottom right, as in Eagle, so the header fits a tiled window.
+
+**First cut built 14 October 2026** (`crates/zyme-library/`, in `zyme-desktop`). The folder list and the cell size are kept in `<config>/zyme/library.json`; folders are added through `zyme_app::pick_folder`. The grid's cell size runs from 64 to 512px, and thumbnails come from `zyme-thumbs` at the cache size that's sharp at it (128, 256 or 512px, allowing for HiDPI), a smaller one showing until the larger arrives. A double-click shows the picture large, read on a worker thread; Esc, Space or a click closes it. The lineage panel walks `derived_from` and ends at a dead end ("not found") or a loop. Gaps: no arrow-key navigation in the grid; ancestors in the lineage panel can't be clicked through to; the large view scales small pictures up rather than stopping at 100%; a folder isn't watched, so new files show when it's reopened.
 
 ## 8. Connects to
 

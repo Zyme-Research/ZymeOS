@@ -90,20 +90,26 @@ pub struct Item {
 /// thumbnails can be made of, by name. Hidden files and subfolders are left
 /// out (whether subfolders belong is open, `apps/library.md` §4).
 pub fn scan(dir: &Path) -> io::Result<Vec<Item>> {
-    let mut items: Vec<Item> = fs::read_dir(dir)?
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let kind = path.extension()?.to_string_lossy().to_lowercase();
-            let picture = !name.starts_with('.')
-                && zyme_thumbs::can_thumbnail(&kind)
-                && (path.is_file() || zyme_thumbs::is_bundle(&path));
-            picture.then_some(Item { name, path, kind })
-        })
-        .collect();
-    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name)));
+    let mut items: Vec<Item> = fs::read_dir(dir)?.filter_map(Result::ok).filter_map(|entry| item(entry.path())).collect();
+    sort(&mut items);
     Ok(items)
+}
+
+/// `path` as a picture the library shows, or `None` if it isn't one.
+pub fn item(path: PathBuf) -> Option<Item> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let kind = path.extension()?.to_string_lossy().to_lowercase();
+    let picture =
+        !name.starts_with('.') && zyme_thumbs::can_thumbnail(&kind) && (path.is_file() || zyme_thumbs::is_bundle(&path));
+    picture.then_some(Item { name, path, kind })
+}
+
+/// By name, case aside, then by path so pictures with one name from several
+/// folders keep a steady order.
+pub fn sort(items: &mut [Item]) {
+    items.sort_by(|a, b| {
+        a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name)).then_with(|| a.path.cmp(&b.path))
+    });
 }
 
 /// The name a folder goes by in the sidebar: its last component, or the
