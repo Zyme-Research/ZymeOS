@@ -187,6 +187,7 @@ A `.zyme` bundle containing a manifest plus one PNG chunk per layer, named by co
 - **[decided]** Private pairing happens over Tailscale.
 - **[decided]** A **public repository server** ships first: a big pile of media, no Tailscale needed, available to anyone. *It's simpler.* Private pairing is the advanced path.
 - **[decided]** Standing caution 1: **recursion converges.** Enough passes and everything drifts toward the same palette, mush and texture. The useful question is what injects fresh entropy. *Scans are the obvious answer, which ties back into physical input.*
+- **[decided]** *14 October 2026:* **The Pool.** `~/Pool` is a key folder that always exists, and every app's random pull comes from it, never straight from a server. A manager fills it from servers in batches, up to a size you set; you can add your own material and turn the servers off. Routing and curation are the manager's job. *Pulls are instant and offline, and a fixed size is a form of curation.* → `core/pool.md`
 - **[decided]** Standing caution 2: **a firehose is its own distraction.** The scarcity of a limited deck is what makes the card tool work. The server needs curation built in, not just volume.
 
 ### 4.8 Social layer
@@ -250,6 +251,7 @@ Kept privately by the author.
 | Zyme (iOS) | Mobile sketching. Pull a server image, manipulate it via a radial menu, pull again to commit. No layers, no undo. | time | shipped | P2 | — |
 | Brush designer | A simple shader tool that builds brush *masks* from noise or image inputs. Apps decide what a brush does (13 October 2026). | depth | idea | P1 | — |
 | Library / curatorial tool | An Eagle-like hub for things *you made*: tags organise, lineage explains. Auto-imports from the server. | depth | idea | P1 | — |
+| Promise | Collage with no undo and a wearing-down budget per tool. Menus as in Photoshop. The first app that makes `.zyme` pieces (14 October 2026). | other | specced | P1 | `apps/promise.md` |
 | Texture engine | Paper and scan substrate textures from modulated noise seeded with real paper scans. | depth | idea | P2 | — |
 | Time-based collage tool | Collage under a clock, e.g. five seconds per action. | time | idea | P3 | — |
 | Social time-attack | Shared deck, shared clock, then everyone votes one to five stars. Single-player first. | social | idea | P3 | — |
@@ -290,7 +292,7 @@ The square grid view is the natural default (**[leaning]**), since it's already 
 | **3 — Design system** | Bring in a designer. Extract guidelines from the working apps. Build the machine-readable source. Add the newsletter. |
 | **4 — More tools** | Texture engine. Time-constrained editor. Further constraint personalities. |
 | **5 — The contained world** | The faux-OS shell for macOS and Windows. The probable first commercial product. |
-| **6 — Material pipeline** | Public repository server first, private Tailscale pairing second. A sync client that pulls into the local pool. |
+| **6 — Material pipeline** | Public repository server first, private Tailscale pairing second. ~~A sync client that pulls into the local pool.~~ *14 October 2026: the Pool (`core/pool.md`) replaces the sync client, and its first stages move into Phase 1 because Promise needs them.* |
 | **7 — Distro** | `live-build` recipe, metapackage, preseed, opinionated session. A QEMU preview loop throughout. The purist edition. |
 | **8 — Social** | Single-player time-attack first; voting and matchmaking once there are players. Possibly released standalone online ahead of everything else. |
 
@@ -349,7 +351,7 @@ The notes establish that a brush is an *operator* (what it samples, how it displ
 
 ### Next — before Phase 2–3
 
-- **Lineage reference target.** **[open]** Does it point at a chunk hash, a composition ID or a server image ID? How does it meet the recursion server's genealogy?
+- **Lineage reference target.** **[open]** Does it point at a chunk hash, a composition ID or a server image ID? How does it meet the recursion server's genealogy? *14 October 2026, partly answered: a layer pulled from the Pool's server cache points at the server's URL or ID (`core/pool.md`). Everything else stays open.*
 - **Flatten.** **[open]** Does it preserve a lineage summary, or is it a deliberate severing?
 - **Garbage collection** of unreferenced chunks. **[open]** Who deletes them, and when? *This interacts with the Composter, which wants orphaned material to stay around.*
 - **Concurrent access.** **[open]** The default assumption is that other apps see nothing until a commit, and the last manifest write wins. Let it emerge in production.

@@ -92,7 +92,7 @@ updated: 2026-10-14
 
 ## 4. Open questions
 
-- **Lineage target.** Does `derived_from` point at a chunk hash, a composition, a path or a server image ID? How does it meet the recursion server's genealogy? Settled together with `.zb` lineage (`CONTEXT.md` §8, "Next").
+- **Lineage target.** Does `derived_from` point at a chunk hash, a composition, a path or a server image ID? How does it meet the recursion server's genealogy? Settled together with `.zb` lineage (`CONTEXT.md` §8, "Next"). *14 October 2026: for images pulled from the Pool's server cache, it's the server's URL or ID (`core/pool.md`).*
 - **Flatten and lineage.** Does exporting a flat file keep a lineage summary (in PNG text chunks, say), or is it a deliberate severing?
 - **Garbage collection.** Who deletes unreferenced chunks, and when? *The Composter may want orphans to stay.*
 - **Concurrent access.** The assumption: other apps see nothing until a commit, and the last manifest write wins.

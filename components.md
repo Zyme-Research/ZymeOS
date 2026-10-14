@@ -50,6 +50,7 @@ One shell, built in-house, for both the Linux session and the contained world on
 |---|---|---|---|---|---|---|
 | Brush designer | A simple shader tool that builds brush masks from noise, image and shape sources through a linear stack of operations (levels, threshold, blur, invert, warp, combine), rendered in wgpu compute passes and saved as `.zb`. MVP built; in `zyme-desktop`. | depth | building | P1 | 1 | `crates/zyme-brush-designer/`, `core/brush-format.md` |
 | Library / curatorial tool | An Eagle-like image viewer and organiser: any folders you add, a scalable thumbnail grid; tags organise, lineage explains. Files are the truth; tags in a hidden `.zyme-library.json` per folder. Built: folders, grid, large view, lineage panel, tags (plain words, gathered across folders, applied to a multi-selection); in `zyme-desktop`. | depth | building | P1 | 1 | `apps/library.md`, `crates/zyme-library/` |
+| Promise | A collage tool with no undo: images from the server or a folder drop in as layers, worked with blur, noise, erase, smudge, warp and five blend modes. Each tool has a limited number of uses per composition and its button wears away. Writes `.zyme` with lineage. Working title. | other | specced | P1 | 1 | `apps/promise.md` |
 | Texture engine | Paper substrates from modulated noise seeded with real scans. | depth | idea | P2 | 4 | — |
 | Time-based collage tool | Collage under a clock. | time | idea | P3 | 4 | — |
 | Social time-attack | Shared deck, shared clock, star voting. Single-player first. | social | idea | P3 | 8 | — |
@@ -77,7 +78,8 @@ One shell, built in-house, for both the Linux session and the contained world on
 |---|---|---|---|---|---|
 | Recursion server | Makes about one image a minute; source material for everything. | external | — | — | studio server |
 | Public repository server | A big public pile of media; no pairing needed. | idea | unranked | 6 | — |
-| Sync client | Pulls server material into the local pool; private pairing over Tailscale. | idea | unranked | 6 | — |
+| The Pool | `~/Pool`, the folder every random pull comes from: your own material plus a size-capped cache that a manager fills from servers in batches, so pulls are instant and offline. Read by apps through the `zyme-pool` crate. Replaces the sync client. Stage 1 built: the folder (made at login) and random pulls with no repeats per round. | building | P1 | 1 | `core/pool.md`, `crates/zyme-pool/` |
+| ~~Sync client~~ | *Folded into the Pool on 14 October 2026: its manager is the sync client.* | — | — | — | `core/pool.md` |
 | Matchmaking service | A stateless list of open social rounds. | idea | unranked | 8 | — |
 
 ## Parked

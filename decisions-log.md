@@ -6,6 +6,29 @@
 
 ---
 
+## 2026-10-14 — the Pool
+
+- **[decided]** **`~/Pool` is a key OS folder that always exists, and every random pull comes from it.** A manager fills it from servers in batches, as a cache whose size you set. You can add your own material by hand and choose not to pull from any server. Routing and curation are the manager's job. → `core/pool.md`, `CONTEXT.md` §4.7
+- **[decided]** The Pool replaces the Phase 6 sync client, and its first stages move into Phase 1, since Promise imports from it. → `CONTEXT.md` §6, `components.md`
+- **[decided]** **`~/Pool` is visible; the cache is `~/Pool/.sources/<source>/`**, and the manager never touches anything outside it. → `core/pool.md` §2
+- **[decided]** **A layer pulled from the cache gets the server's URL or ID as `derived_from`**, not a Pool path. *This answers the open lineage-target question for server images only.* → `core/pool.md` §2, `CONTEXT.md` §8
+- **[decided]** **Pulling uses nothing up**, with no repeats per session. **Browsing and curating happen in the library**; the manager app is settings only. → `core/pool.md` §2
+- **Built, stage 1:** `crates/zyme-pool/`, the folder and the pull. `zyme-session` makes `~/Pool` at login (0.1.3). Everything in `~/Pool` counts for now, subfolders and the cache included. Tested: what counts and what's skipped, an empty Pool, every image once per round with no back-to-back repeat, a single image, a file dropped in mid-session (5 tests); Clippy clean. Not yet tried at a real login.
+- **[suggested]** The rest: HTTP folder sources, a size cap with oldest-first eviction, a sync timer, keep by moving and reject by hash, provenance in `.zyme-pool.json`. → `core/pool.md` §3
+
+## 2026-10-14 — Promise: how it decays
+
+- **[decided]** A use is a stroke; budgets reset per composition; a spent tool is disabled for the rest of the piece without ending it; blend modes and layer moves are free; import is a blind random drop from the Pool. → `apps/promise.md` §2
+- **[idea]** The tool itself getting worse as it wears, not just its button. Noted, not for the MVP. → `apps/promise.md` §5
+
+## 2026-10-14 — Promise, a collage tool with no undo
+
+- **[decided]** **A new app, Promise** (working title): a collage tool with no undo, where each tool has a limited number of uses per composition and its button wears away. *It's also the first app that makes `.zyme` pieces, which gives the library real lineage.* → `apps/promise.md`
+- **[decided]** **Its tools, ported from Zyme Draw without ML:** one blur brush, noise, erase to transparency, smudge, warp on the current layer, random import as a new layer, and blend modes. All are menu items on screen, as in Photoshop. → `apps/promise.md` §2
+- **[decided]** **Blend modes stay the format's five.** *Zyme Draw's overlay, color and soft-light would change `core/file-format.md`'s fixed set.* → `apps/promise.md` §2
+- **[leaning]** No-undo as tool behaviour, as `CONTEXT.md` §8 item 5 suggests. → `apps/promise.md` §3
+- **[open]** How the decay works: what counts as a use, per piece or for life, how wear shows, whether running out ends the piece. And the constraint tag: it's `other` for now. → `apps/promise.md` §4
+
 ## 2026-10-14 — tags in the library
 
 - **[decided]** **A tag is a plain word**, up to 64 characters, matched without regard to case and kept in its first spelling. No groups, hierarchy or colour yet. → `apps/library.md` §2
