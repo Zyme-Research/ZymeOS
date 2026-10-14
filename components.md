@@ -22,7 +22,7 @@ Shared code that every app consumes.
 
 | Component | What it is | Status | Priority | Phase | Lives in |
 |---|---|---|---|---|---|
-| `.zyme` format | Layered file format: a JSON manifest plus PNG chunks named by BLAKE3 hash, positioned layers, five blend modes, `derived_from` lineage. The MVP is specced; next is the `zyme-format` crate. | specced | P1 | 1 | `core/file-format.md` |
+| `.zyme` format | Layered file format: a JSON manifest plus PNG chunks named by BLAKE3 hash, positioned layers, five blend modes, `derived_from` lineage. The `zyme-format` crate (no GPU) reads, writes, flattens and exports it. No app uses it yet. | building | P1 | 1 | `core/file-format.md`, `crates/zyme-format/` |
 | Brush format | A brush is a greyscale mask in a `.zbrush` bundle (manifest, 16-bit mask, optional recipe), read by every app through a small `zyme-brush` crate (no GPU). What a brush does when used is each app's call. | building | P1 | 1 | `core/brush-format.md`, `crates/zyme-brush/` |
 | Project manifest | Project = directory + manifest, so moving between apps is a click. | idea | unranked | 2 | — |
 | App template | `zyme-app`: the desktop language as a Slint library (`@zyme`: `Theme`, `AppWindow`, embedded fonts) plus `init`, which picks the wgpu renderer and sets the `app_id`. Shared controls in `@zyme/controls.slint`: `ZButton`, `ZSlider`, `ZField`. `zyme_app::pick_file` is where every app chooses a file: it opens Zyme's file browser (`zyme-files --pick`), and the platform dialog only where that isn't installed. The shell uses its tokens too. `build/zbuild new <slug>` writes a new app on it from `build/template/`; `zyme-hello` is the first app on it. | building | P1 | 1 | `crates/zyme-app/`, `build/template/` |

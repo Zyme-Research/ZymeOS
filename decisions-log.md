@@ -15,6 +15,11 @@
 - **[decided]** **Blend modes are `normal`, `multiply`, `screen`, `darken`, `lighten`**; an unknown mode reads as `normal`.
 - **[leaning]** Chunks are 8-bit RGBA PNGs, sRGB, straight alpha; the hash is over the PNG file's bytes; layers carry `visible`; flattening happens in sRGB space with the W3C formulas; saving writes new chunks, then renames a temp manifest into place. → `core/file-format.md` §3
 - **Written:** `core/file-format.md`, the spec referenced since the consolidation but never brought into the repo.
+- **Built:** `zyme-format`: the types, `load_manifest`, `load`, `save`, `flatten`, `open` (a `.zyme`, or a PNG/JPEG as one layer with its path as lineage) and `export`. → `crates/zyme-format/`
+- **[decided]** **A layer's pixels are only reachable through `pixels_mut`/`set_pixels`, which forget its chunk.** *Saving then knows what changed without a dirty flag every app would have to remember to set.*
+- **[decided]** **Loading checks every chunk against its hash, and chunk names must be 64 hex characters.** *A damaged chunk is refused instead of shown wrong, and a manifest can't name a path outside the bundle.*
+- **[decided]** **JPEG export flattens onto white.** *JPEG has no alpha, and the colour under a transparent pixel is arbitrary; white is the paper.*
+- Tested: round trip, unchanged layers keeping their chunk, shared chunks, save-as, missing and unknown fields, version, bad names, damaged chunks, blends with clipping, opacity, flat import and JPEG export (12 tests); Clippy clean.
 
 ---
 

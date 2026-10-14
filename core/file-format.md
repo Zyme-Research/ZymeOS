@@ -1,6 +1,6 @@
 ---
 type: core
-status: specced
+status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [library, brush-designer, file-browser, composter, brush-format]
@@ -117,6 +117,8 @@ updated: 2026-10-14
 ## 7. MVP
 
 `zyme-format`: read and write the bundle above, flatten it to an RGBA buffer, and open PNG and JPEG as one-layer documents, with round-trip tests. Write PNG and JPEG by flattening. No foreign layered formats, autosave, garbage collection or pack step. The first consumer is `zyme-files`, which thumbnails a `.zyme` by flattening it.
+
+**Built 14 October 2026** (`crates/zyme-format/`). `load_manifest` reads layout and lineage without decoding pixels (what the library will mostly want); `load` also checks every chunk against its hash, so a damaged chunk is refused rather than shown wrong. A layer's pixels are private behind `pixels_mut` and `set_pixels`, which forget its chunk: saving re-encodes only changed layers, with no dirty flag for apps to forget. Saving into a different bundle re-encodes any layer whose chunk isn't there. `export` writes PNG or JPEG by extension; JPEG is flattened onto white. Chunk names are checked as 64 hex characters before they become paths. Gaps: no app uses it yet; flattening is per-pixel `f32` on the CPU, fine for thumbnails, slow for a live canvas, which would do it on the GPU.
 
 ## 8. Connects to
 
