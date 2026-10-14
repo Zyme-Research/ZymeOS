@@ -3,7 +3,8 @@
 //! `zyme-files [PATH]` browses. `zyme-files --pick [--title T] [--kind K]
 //! [--ext png,jpg]` is the picker every app opens through
 //! `zyme_app::pick_file`: it prints the chosen path and exits 0, or exits 1
-//! when the person cancels.
+//! when the person cancels. `zyme-files --pick --folder [--title T]` chooses a
+//! folder instead, for `zyme_app::pick_folder`.
 //!
 //! The state lives here, in [`Browser`]; the window only shows it and reports
 //! what was pressed. Every action goes through [`Ctx::act`], which then pushes
@@ -29,12 +30,13 @@ use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 slint::include_modules!();
 
-const USAGE: &str = "usage: zyme-files [PATH]\n       zyme-files --pick [--title TITLE] [--kind KIND] [--ext png,jpg] [PATH]";
+const USAGE: &str = "usage: zyme-files [PATH]\n       zyme-files --pick [--title TITLE] [--kind KIND] [--ext png,jpg] [PATH]\n       zyme-files --pick --folder [--title TITLE] [PATH]";
 
 #[derive(Default)]
 struct Options {
     start: Option<PathBuf>,
     picking: bool,
+    folder: bool,
     title: Option<String>,
     kind: Option<String>,
     extensions: Vec<String>,
@@ -49,6 +51,7 @@ fn options() -> Result<Options, String> {
         };
         match arg.to_str() {
             Some("--pick") => options.picking = true,
+            Some("--folder") => options.folder = true,
             Some("--title") => options.title = Some(value("--title")?),
             Some("--kind") => options.kind = Some(value("--kind")?),
             Some("--ext") => options.extensions.extend(
@@ -87,6 +90,14 @@ fn places() -> Vec<(String, PathBuf)> {
     places
 }
 
+/// What a picker is choosing.
+enum Pick {
+    /// A file with one of these extensions (empty: any file).
+    File(Vec<String>),
+    /// A folder: the selected one, or else the one that's open.
+    Folder,
+}
+
 struct Browser {
     dir: PathBuf,
     /// Everything in `dir`, sorted.
@@ -113,8 +124,8 @@ struct Browser {
     error: String,
     prompt: Prompt,
     prompt_text: String,
-    /// Pick mode: the extensions a pickable file has (empty: any file).
-    picking: Option<Vec<String>>,
+    /// Pick mode, and what it's choosing.
+    picking: Option<Pick>,
     picked: Option<PathBuf>,
     /// The grid is showing, so this folder's images want thumbnails.
     grid: bool,
@@ -146,7 +157,7 @@ impl Prompt {
 }
 
 impl Browser {
-    fn new(picking: Option<Vec<String>>, thumbnailer: Thumbnailer) -> Self {
+    fn new(picking: Option<Pick>, thumbnailer: Thumbnailer) -> Self {
         Browser {
             dir: PathBuf::new(),
             entries: Vec::new(),
@@ -193,7 +204,8 @@ impl Browser {
 
     fn pickable(&self, entry: &Entry) -> bool {
         match &self.picking {
-            Some(extensions) => !entry.dir && (extensions.is_empty() || extensions.contains(&entry.kind)),
+            Some(Pick::File(extensions)) => !entry.dir && (extensions.is_empty() || extensions.contains(&entry.kind)),
+            Some(Pick::Folder) => entry.dir,
             None => false,
         }
     }
@@ -380,8 +392,13 @@ impl Browser {
         }
     }
 
+    /// The open button: the selected file, or for a folder picker the
+    /// selected folder, else the one that's open.
     fn pick(&mut self) {
-        if let Some(index) = self.single_selection().and_then(|path| self.index_of(&path)) {
+        if matches!(self.picking, Some(Pick::Folder)) {
+            self.picked = Some(self.single_selection().filter(|path| path.is_dir()).unwrap_or_else(|| self.dir.clone()));
+            let _ = slint::quit_event_loop();
+        } else if let Some(index) = self.single_selection().and_then(|path| self.index_of(&path)) {
             self.activate(index);
         }
     }
@@ -624,7 +641,10 @@ impl Browser {
         app.set_status(self.summary().into());
         app.set_error(self.error.as_str().into());
         app.set_empty_text(if self.filter.is_empty() { "Empty." } else { "Nothing matches." }.into());
-        app.set_can_pick(self.single_selection().and_then(|path| self.entry(&path)).is_some_and(|e| self.pickable(e)));
+        app.set_can_pick(
+            matches!(self.picking, Some(Pick::Folder))
+                || self.single_selection().and_then(|path| self.entry(&path)).is_some_and(|e| self.pickable(e)),
+        );
         app.set_prompt(self.prompt.label().into());
         // Only when they differ, so the caret isn't disturbed mid-typing.
         if app.get_prompt_text() != self.prompt_text.as_str() {
@@ -710,21 +730,27 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
 
-    let picking = options.picking.then(|| options.extensions.clone());
+    let picking = options
+        .picking
+        .then(|| if options.folder { Pick::Folder } else { Pick::File(options.extensions.clone()) });
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
     let mut browser = Browser::new(picking, Thumbnailer::new(send));
     app.set_rows(ModelRc::from(browser.rows.clone()));
     app.set_separator(std::path::MAIN_SEPARATOR_STR.into());
     if options.picking {
         app.set_picking(true);
-        app.set_window_title(options.title.as_deref().unwrap_or("Choose a file").into());
-        let kind = options.kind.clone().unwrap_or_default();
+        let fallback = if options.folder { "Choose a folder" } else { "Choose a file" };
+        app.set_window_title(options.title.as_deref().unwrap_or(fallback).into());
+        let kind = options.kind.clone().unwrap_or_else(|| if options.folder { "folder".to_owned() } else { String::new() });
         let label = match (kind.is_empty(), options.extensions.is_empty()) {
             (_, true) => kind,
             (true, false) => options.extensions.join(" "),
             (false, false) => format!("{kind} · {}", options.extensions.join(" ")),
         };
         app.set_pick_kind(label.into());
+        if options.folder {
+            app.set_pick_label("choose".into());
+        }
     }
 
     // A file to start at opens its folder with it selected. A picker starts

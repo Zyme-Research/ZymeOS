@@ -12,6 +12,7 @@
 - **[decided]** **Tags organise, lineage explains**, revising the 25 September **[decided]** "lineage beats tags". *Eagle's way of organising is right; what Zyme adds is ancestry.* → `CONTEXT.md` §4.3, §5, `apps/library.md`
 - **[decided]** **The library is the folders you add** to its sidebar, from anywhere; nothing is imported or copied. Thumbnails scale from icons to large, as in Eagle. → `apps/library.md`
 - **Built:** `zyme-thumbs`, the thumbnailer moved out of `zyme-files` so the library can share it. It now makes the spec's `large` (256px) and `x-large` (512px) sizes as well as `normal`, returns a plain `RgbaImage` rather than a Slint buffer (no UI toolkit in the crate), and owns `is_bundle`, since it's the crate that knows every kind of Zyme picture. → `crates/zyme-thumbs/`
+- **Built:** `zyme_app::pick_folder`, on `zyme-files --pick --folder`: only folders are shown, a double-click goes in, and **choose** returns the selected folder or else the open one, as macOS folder pickers do. *The library adds folders to its sidebar through it.* → `crates/zyme-app/src/lib.rs`, `crates/zyme-files/src/main.rs`
 - **[decided]** It shows `.zyme` and flat images; `derived_from` is tried as a path and otherwise shown as text; tags (second cut) live in a hidden `.zyme-library.json` per folder; thumbnails are shared with `zyme-files` through one crate and cache.
 
 ---

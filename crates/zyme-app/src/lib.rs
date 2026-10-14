@@ -4,8 +4,8 @@
 //! The visual side is a Slint library in `ui/`, imported as `@zyme` (each app's
 //! build script maps it; `build/template/` writes that script). It provides
 //! `Theme` (the tokens), `AppWindow` (the base every app window inherits) and the
-//! embedded fonts. The Rust side is [`init`] and [`pick_file`], which opens
-//! Zyme's file browser (`zyme-files`) to choose a file.
+//! embedded fonts. The Rust side is [`init`], and [`pick_file`] and
+//! [`pick_folder`], which open Zyme's file browser (`zyme-files`) to choose.
 
 use std::io;
 use std::path::PathBuf;
@@ -43,7 +43,8 @@ pub fn init(app_id: &str) -> Result<(), PlatformError> {
 /// person cancels. Await it from `slint::spawn_local`; the UI keeps running
 /// meanwhile.
 pub async fn pick_file(title: &str, kind: &str, extensions: &[&str]) -> Option<PathBuf> {
-    match pick_with_zyme_files(title, kind, extensions) {
+    let ext = extensions.join(",");
+    match pick_with_zyme_files(&["--pick", "--title", title, "--kind", kind, "--ext", &ext]) {
         Ok(picked) => picked.await.ok().flatten(),
         Err(_) => rfd::AsyncFileDialog::new()
             .set_title(title)
@@ -54,17 +55,20 @@ pub async fn pick_file(title: &str, kind: &str, extensions: &[&str]) -> Option<P
     }
 }
 
-/// Starts the picker and waits for it on a thread of its own. Fails only if
-/// `zyme-files` can't be started.
-fn pick_with_zyme_files(
-    title: &str,
-    kind: &str,
-    extensions: &[&str],
-) -> io::Result<oneshot::Receiver<Option<PathBuf>>> {
-    let child = Command::new(zyme_files())
-        .args(["--pick", "--title", title, "--kind", kind, "--ext", &extensions.join(",")])
-        .stdout(Stdio::piped())
-        .spawn()?;
+/// Asks for a folder, as [`pick_file`] asks for a file: Zyme's file browser
+/// showing only folders, choosing the selected one or else the one that's
+/// open. Returns `None` when the person cancels.
+pub async fn pick_folder(title: &str) -> Option<PathBuf> {
+    match pick_with_zyme_files(&["--pick", "--folder", "--title", title]) {
+        Ok(picked) => picked.await.ok().flatten(),
+        Err(_) => rfd::AsyncFileDialog::new().set_title(title).pick_folder().await.map(|folder| folder.path().to_owned()),
+    }
+}
+
+/// Starts the picker with `args` and waits for it on a thread of its own.
+/// Fails only if `zyme-files` can't be started.
+fn pick_with_zyme_files(args: &[&str]) -> io::Result<oneshot::Receiver<Option<PathBuf>>> {
+    let child = Command::new(zyme_files()).args(args).stdout(Stdio::piped()).spawn()?;
     let (send, receive) = oneshot::channel();
     std::thread::spawn(move || {
         // It prints the path and exits 0, or exits 1 on cancel.

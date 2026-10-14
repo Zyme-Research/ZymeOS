@@ -330,6 +330,8 @@ export component App inherits AppWindow {
     in property <bool> picking;
     in property <string> pick-kind;
     in property <bool> can-pick;
+    // A folder picker chooses rather than opens.
+    in property <string> pick-label: "open";
     // "" when closed, "rename" or "new folder" when the strip under the
     // toolbar is asking for a name.
     in property <string> prompt;
@@ -801,7 +803,7 @@ export component App inherits AppWindow {
                     }
                     if root.picking: VerticalLayout {
                         alignment: center;
-                        ZButton { text: "open"; active: true; enabled: root.can-pick; clicked => { root.pick(); } }
+                        ZButton { text: root.pick-label; active: true; enabled: root.can-pick; clicked => { root.pick(); } }
                     }
                 }
             }
