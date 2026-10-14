@@ -1,0 +1,36 @@
+[package]
+name = "zyme-library"
+version = "0.1.0"
+description = "Zyme OS library: the pictures in the folders you add, and where each came from"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+slint.workspace = true
+zyme-app.workspace = true
+# Pictures: which files are, their thumbnails (one cache with zyme-files) and
+# the full picture for the large view.
+zyme-thumbs = { path = "../zyme-thumbs" }
+# Lineage: derived_from, read from .zyme manifests.
+zyme-format = { path = "../zyme-format" }
+# The folder list is a setting: <config>/zyme/library.json.
+dirs = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Thumbnails and large views report back to the UI thread.
+futures-channel = "0.3"
+futures-core = "0.3"
+
+[build-dependencies]
+slint-build.workspace = true
+
+# wgpu and winit load EGL, Vulkan, Wayland and xkbcommon at runtime (dlopen), so
+# $auto can't see them. The .desktop file is how the shell's start menu finds it.
+[package.metadata.deb]
+depends = "$auto, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+section = "graphics"
+assets = [
+    ["target/release/zyme-library", "usr/bin/", "755"],
+    ["zyme-library.desktop", "usr/share/applications/", "644"],
+]

@@ -15,13 +15,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
-use image::RgbaImage;
+pub use image::RgbaImage;
 use image::{DynamicImage, ImageBuffer};
 use md5::{Digest, Md5};
 
 /// The spec's sizes, each with its own cache directory. A thumbnail fits
 /// inside the square and keeps its proportions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Size {
     /// 128px: `zyme-files`' grid.
     Normal,
@@ -138,6 +138,11 @@ pub fn thumbnail(path: &Path, size: Size) -> Option<RgbaImage> {
         let _ = store(&cache, &thumb, &uri, mtime);
     }
     Some(thumb)
+}
+
+/// The whole picture at full size, as thumbnails see it: for a large view.
+pub fn picture(path: &Path) -> Option<RgbaImage> {
+    decode(path).map(|image| image.to_rgba8())
 }
 
 /// The whole picture: a `.zyme` flattened, a brush's mask as it's stored

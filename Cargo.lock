@@ -6302,6 +6302,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "zyme-library"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "futures-channel",
+ "futures-core",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "zyme-app",
+ "zyme-format",
+ "zyme-thumbs",
+]
+
+[[package]]
 name = "zyme-session"
 version = "0.1.2"
 
