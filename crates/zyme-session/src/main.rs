@@ -27,6 +27,12 @@ fn log_path() -> Option<PathBuf> {
     Some(state.join("zyme/session.log"))
 }
 
+/// Whether `virtio_gpu`, the driver for QEMU's virtual GPU, is loaded. The
+/// card itself reports its bus driver (`virtio-pci`), so ask the module.
+fn on_virtio_gpu() -> bool {
+    fs::exists("/sys/module/virtio_gpu").unwrap_or(false)
+}
+
 fn main() -> ExitCode {
     let mut wayfire = Command::new("wayfire");
     wayfire
@@ -40,6 +46,13 @@ fn main() -> ExitCode {
         // This lets them fall back to Mesa's CPU Vulkan driver. wgpu ranks
         // CPU adapters last, so machines with a Vulkan GPU are unaffected.
         .env("SLINT_WGPU_CPU", "1");
+
+    // On virtio-gpu (the VM) the hardware cursor comes out upside down, its
+    // tip below where clicks land, whichever QEMU display shows it. Drawing
+    // the cursor into the frame instead costs nothing that matters in a VM.
+    if on_virtio_gpu() {
+        wayfire.env("WLR_NO_HARDWARE_CURSORS", "1");
+    }
 
     // Wayfire writes here, and so does the shell: Wayfire sends what it
     // autostarts to /dev/null, so `wayfire.ini` redirects the shell to
