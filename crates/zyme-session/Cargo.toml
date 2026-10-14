@@ -1,12 +1,14 @@
 [package]
 name = "zyme-session"
-version = "0.1.2"
+version = "0.1.3"
 description = "Zyme OS session: Wayfire manages the windows, zyme-shell draws the desktop"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
 [dependencies]
+# Makes ~/Pool at login, so it always exists (core/pool.md).
+zyme-pool = { path = "../zyme-pool" }
 
 # The launcher, Wayfire's config, the session entry a display manager would
 # list, and the hook that starts the session on the first console.

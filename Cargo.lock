@@ -6318,8 +6318,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zyme-pool"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+]
+
+[[package]]
 name = "zyme-session"
-version = "0.1.2"
+version = "0.1.3"
+dependencies = [
+ "zyme-pool",
+]
 
 [[package]]
 name = "zyme-shell"

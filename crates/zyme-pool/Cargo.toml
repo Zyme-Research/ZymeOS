@@ -1,0 +1,14 @@
+[package]
+name = "zyme-pool"
+version = "0.1.0"
+description = "The Pool: the folder every random pull in Zyme comes from"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# Reads the folder directly: no daemon, no UI toolkit, no image decoding.
+[dependencies]
+# Picks at random. Small, no system dependencies, and seedable for tests.
+fastrand = "2"
+
+# A library, not a package: zbuild only packages crates with [package.metadata.deb].

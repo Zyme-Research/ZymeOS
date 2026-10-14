@@ -3,7 +3,8 @@
 //!
 //! It names the desktop for the apps that ask (portals, `OnlyShowIn=`), lets
 //! Slint apps draw without a Vulkan GPU, sends the session's output to a log
-//! file instead of the console, and then becomes Wayfire. Everything else about the session lives in `wayfire.ini`.
+//! file instead of the console, makes sure the Pool (`~/Pool`) exists, and
+//! then becomes Wayfire. Everything else about the session lives in `wayfire.ini`.
 
 use std::fs::{self, File, OpenOptions};
 use std::path::PathBuf;
@@ -57,6 +58,12 @@ fn main() -> ExitCode {
             }
             Err(err) => eprintln!("zyme-session: no log at {}: {err}", path.display()),
         }
+    }
+
+    // The Pool is a folder that always exists (`core/pool.md`). Apps make it
+    // too, so a failure here is only worth a warning.
+    if let Err(err) = zyme_pool::ensure() {
+        eprintln!("zyme-session: no Pool: {err}");
     }
 
     // On success this never returns: the process becomes Wayfire, so logind
