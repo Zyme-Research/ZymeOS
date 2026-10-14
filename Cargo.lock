@@ -6325,6 +6325,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "zyme-promise"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "futures-channel",
+ "image",
+ "slint",
+ "slint-build",
+ "zyme-app",
+ "zyme-format",
+ "zyme-pool",
+]
+
+[[package]]
 name = "zyme-session"
 version = "0.1.3"
 dependencies = [

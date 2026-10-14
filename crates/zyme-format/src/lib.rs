@@ -320,10 +320,35 @@ pub fn save(dir: &Path, doc: &mut Document) -> Result<(), Error> {
 /// do by default.
 pub fn flatten(doc: &Document) -> RgbaImage {
     let mut canvas = RgbaImage::new(doc.width, doc.height);
-    for layer in doc.layers.iter().filter(|layer| layer.props.visible && layer.props.opacity > 0.0) {
-        composite(&mut canvas, layer);
-    }
+    flatten_area(doc, &mut canvas, Area { x: 0, y: 0, width: doc.width, height: doc.height });
     canvas
+}
+
+/// A rectangle on the canvas, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Area {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Flattens only `area` of `doc` into `canvas` (which must be the document's
+/// size), leaving the rest of it as it was. An app redraws just what a stroke
+/// changed this way, and gets the same pixels as [`flatten`].
+pub fn flatten_area(doc: &Document, canvas: &mut RgbaImage, area: Area) {
+    let x1 = area.x.saturating_add(area.width).min(canvas.width());
+    let y1 = area.y.saturating_add(area.height).min(canvas.height());
+    let (x0, y0) = (area.x.min(x1), area.y.min(y1));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            canvas.put_pixel(x, y, Rgba([0; 4]));
+        }
+    }
+    let clip = (i64::from(x0), i64::from(y0), i64::from(x1), i64::from(y1));
+    for layer in doc.layers.iter().filter(|layer| layer.props.visible && layer.props.opacity > 0.0) {
+        composite(canvas, layer, clip);
+    }
 }
 
 /// Flattens `doc` into a PNG or JPEG, chosen by `path`'s extension. JPEG has
@@ -338,12 +363,13 @@ pub fn export(doc: &Document, path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn composite(canvas: &mut RgbaImage, layer: &Layer) {
+/// Composites `layer` onto `canvas` within `clip` (x0, y0, x1, y1).
+fn composite(canvas: &mut RgbaImage, layer: &Layer, clip: (i64, i64, i64, i64)) {
     let (x, y) = (i64::from(layer.props.x), i64::from(layer.props.y));
     let (width, height) = (i64::from(layer.pixels.width()), i64::from(layer.pixels.height()));
     let opacity = layer.props.opacity.clamp(0.0, 1.0);
-    let columns = x.max(0)..(x + width).min(i64::from(canvas.width()));
-    for cy in y.max(0)..(y + height).min(i64::from(canvas.height())) {
+    let columns = x.max(clip.0)..(x + width).min(clip.2);
+    for cy in y.max(clip.1)..(y + height).min(clip.3) {
         for cx in columns.clone() {
             // Both are inside their images: the ranges are the intersection.
             let source = *layer.pixels.get_pixel((cx - x) as u32, (cy - y) as u32);
@@ -524,6 +550,24 @@ mod tests {
         doc.layers.push(Layer::new("b", solid(2, 2, [1, 2, 3, 4])));
         save(&scratch.bundle(), &mut doc).expect("save");
         assert_eq!(chunk_count(&scratch.bundle()), 1);
+    }
+
+    #[test]
+    fn an_area_flattens_as_the_whole_does() {
+        let mut doc = Document::new(6, 5);
+        doc.layers.push(Layer::new("under", RgbaImage::from_pixel(6, 5, Rgba([200, 40, 40, 255]))));
+        let mut over = Layer::new("over", RgbaImage::from_pixel(3, 3, Rgba([20, 90, 220, 180])));
+        over.props.x = 2;
+        over.props.y = -1;
+        over.props.blend = Blend::Multiply;
+        doc.layers.push(over);
+        let whole = flatten(&doc);
+        let mut part = RgbaImage::from_pixel(6, 5, Rgba([1, 2, 3, 4]));
+        flatten_area(&doc, &mut part, Area { x: 1, y: 0, width: 3, height: 9 });
+        for (x, y, pixel) in part.enumerate_pixels() {
+            let expected = if (1..4).contains(&x) { *whole.get_pixel(x, y) } else { Rgba([1, 2, 3, 4]) };
+            assert_eq!(*pixel, expected, "at {x},{y}");
+        }
     }
 
     #[test]

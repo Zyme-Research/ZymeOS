@@ -1,0 +1,32 @@
+[package]
+name = "zyme-promise"
+version = "0.1.0"
+description = "Zyme OS Promise: a collage tool with no undo, where every tool runs out"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+slint.workspace = true
+zyme-app.workspace = true
+zyme-format = { path = "../zyme-format" }
+zyme-pool = { path = "../zyme-pool" }
+# Pictures from the Pool: what scanners, cameras and the web produce.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# A picture read on a worker thread reports back to the UI thread.
+futures-channel = "0.3"
+# Seeds for noise and smudge jitter.
+fastrand = "2"
+
+[build-dependencies]
+slint-build.workspace = true
+
+# wgpu and winit load EGL, Vulkan, Wayland and xkbcommon at runtime (dlopen), so
+# $auto can't see them. The .desktop file is how the shell's start menu finds it.
+[package.metadata.deb]
+depends = "$auto, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+section = "graphics"
+assets = [
+    ["target/release/zyme-promise", "usr/bin/", "755"],
+    ["zyme-promise.desktop", "usr/share/applications/", "644"],
+]

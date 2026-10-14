@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-10-14 — the Promise MVP
+
+- **[decided]** **Pixels are worked on the CPU, a gesture at a time, and only what changed is flattened again.** Slint draws the result through wgpu. *Each gesture touches a small area, so the CPU is the simplest thing that works; a GPU path can come later for slow machines.* `zyme-format` gains `flatten_area` for it. → `apps/promise.md` §7, `core/file-format.md` §7
+- **[leaning]** First budgets: blur 12, noise 6, erase 16, smudge 10, warp 5, imports 8. A 1600 × 2000 canvas on white paper. → `apps/promise.md` §3
+- **[decided]** Dabs pile up within a stroke (source-over) but never past its strength. *Taking the strongest dab instead left a beaded line.*
+- **Built:** `crates/zyme-promise/`, in `zyme-desktop` 0.1.4. Tested: budgets running out, dab shape and even spacing, blur, noise and erase, smudge doing nothing when pressed still and carrying colour when dragged, an unbent warp changing nothing, the surface passing through a dragged node, a pushed edge growing the layer, a warp costing a stroke only if it bends, moving costing nothing (17 tests); `flatten_area` matching `flatten` (1 test); Clippy clean. A real session of every gesture, on pictures from a scratch Pool, rendered and checked by eye; the window checked empty. Not yet clicked through by hand.
+
 ## 2026-10-14 — the Pool
 
 - **[decided]** **`~/Pool` is a key OS folder that always exists, and every random pull comes from it.** A manager fills it from servers in batches, as a cache whose size you set. You can add your own material by hand and choose not to pull from any server. Routing and curation are the manager's job. → `core/pool.md`, `CONTEXT.md` §4.7

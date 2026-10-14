@@ -1,0 +1,370 @@
+// Promise: a collage tool with no undo. The tools run down the left, each
+// fading as its strokes are spent; the canvas is in the middle; the tool's
+// settings and the layers are on the right. Import, New and Save are along
+// the top.
+import { Theme, AppWindow } from "@zyme/theme.slint";
+import { ZButton, ZSlider } from "@zyme/controls.slint";
+
+export struct ToolButton {
+    name: string,
+    key: string,
+    // Strokes left, or "" for a free tool.
+    left: string,
+    // 1 untouched, down to 0 spent.
+    wear: float,
+    spent: bool,
+    active: bool,
+}
+
+// Top first.
+export struct LayerRow {
+    name: string,
+    blend: string,
+    current: bool,
+}
+
+// A warp lattice node, in canvas pixels.
+export struct Node {
+    x: float,
+    y: float,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component HRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+component VRule inherits Rectangle {
+    width: Theme.hairline;
+    background: Theme.line;
+}
+
+// A tool: its key large, its strokes left small. It fades as it's used and
+// can't be chosen once it's spent.
+component ToolTile inherits Rectangle {
+    in property <ToolButton> tool;
+    callback clicked();
+
+    height: 56px;
+    opacity: root.tool.spent ? 0.12 : 0.3 + 0.7 * root.tool.wear;
+    border-width: Theme.hairline;
+    border-color: root.tool.active ? Theme.ink : touch.has-hover && !root.tool.spent ? Theme.line : transparent;
+    background: root.tool.active ? Theme.wash : transparent;
+    animate opacity { duration: 400ms; }
+
+    VerticalLayout {
+        padding: 6px;
+        Text {
+            text: root.tool.key;
+            font-family: Theme.mono;
+            font-size: 18px;
+            color: Theme.ink;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.tool.left == "" ? root.tool.name : root.tool.left;
+            font-family: Theme.mono;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            horizontal-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: !root.tool.spent;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component App inherits AppWindow {
+    title: "Promise";
+    preferred-width: 1280px;
+    preferred-height: 880px;
+
+    in property <image> canvas;
+    in property <int> canvas-width: 1600;
+    in property <int> canvas-height: 2000;
+    in property <[ToolButton]> tools;
+    in property <string> tool-name;
+    in property <string> imports-left;
+    in property <bool> can-import;
+    // Which settings the current tool has.
+    in property <bool> brush;
+    in property <bool> blur;
+    in-out property <float> size;
+    in-out property <float> softness;
+    in-out property <float> strength;
+    in-out property <float> radius;
+    in property <[LayerRow]> layers;
+    // The current layer's blend mode, as an index into the five, or -1.
+    in property <int> blend: -1;
+    in property <[Node]> nodes;
+    in property <string> status;
+
+    callback tool-chosen(int);
+    callback import();
+    callback new-piece();
+    callback save();
+    callback layer-chosen(int);
+    callback blend-chosen(int);
+    callback settings-changed();
+    callback pressed(float, float);
+    callback moved(float, float);
+    callback released();
+
+    property <[string]> blends: ["Normal", "Multiply", "Screen", "Darken", "Lighten"];
+    property <[string]> initials: ["N", "M", "S", "D", "L"];
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.modifiers.control && (event.text == "s" || event.text == "S") {
+                root.save();
+                return accept;
+            }
+            if event.modifiers.control || event.modifiers.alt {
+                return reject;
+            }
+            if event.text == "v" { root.tool-chosen(0); return accept; }
+            if event.text == "b" { root.tool-chosen(1); return accept; }
+            if event.text == "n" { root.tool-chosen(2); return accept; }
+            if event.text == "e" { root.tool-chosen(3); return accept; }
+            if event.text == "s" { root.tool-chosen(4); return accept; }
+            if event.text == "w" { root.tool-chosen(5); return accept; }
+            if event.text == "i" { root.import(); return accept; }
+            if root.brush && (event.text == "[" || event.text == "]") {
+                root.size = clamp(root.size + (event.text == "]" ? 20 : -20), 10, 600);
+                root.settings-changed();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // The top bar.
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                Label {
+                    text: "PROMISE";
+                }
+                Rectangle { width: 16px; }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Import · " + root.imports-left;
+                        enabled: root.can-import;
+                        clicked => { root.import(); keys.focus(); }
+                    }
+                }
+                Rectangle { }
+                Text {
+                    text: root.status;
+                    font-size: Theme.text-sm;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "New";
+                        clicked => { root.new-piece(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Save";
+                        clicked => { root.save(); keys.focus(); }
+                    }
+                }
+            }
+            HRule { }
+
+            HorizontalLayout {
+                // The tools.
+                VerticalLayout {
+                    width: 72px;
+                    padding: 8px;
+                    spacing: 4px;
+                    alignment: start;
+                    for tool[index] in root.tools: ToolTile {
+                        tool: tool;
+                        clicked => { root.tool-chosen(index); keys.focus(); }
+                    }
+                }
+                VRule { }
+
+                // The canvas, as large as fits.
+                view := Rectangle {
+                    property <float> scale: min(self.width / 1px / root.canvas-width, self.height / 1px / root.canvas-height) * 0.94;
+                    clip: true;
+
+                    picture := Image {
+                        source: root.canvas;
+                        width: root.canvas-width * view.scale * 1px;
+                        height: root.canvas-height * view.scale * 1px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    for node in root.nodes: Rectangle {
+                        x: picture.x + node.x * view.scale * 1px - 5px;
+                        y: picture.y + node.y * view.scale * 1px - 5px;
+                        width: 10px;
+                        height: 10px;
+                        background: Theme.ground;
+                        border-width: Theme.hairline;
+                        border-color: Theme.ink;
+                    }
+
+                    // The brush's size, as a ring dark and light so it shows
+                    // on any picture.
+                    if root.brush && touch.has-hover: Rectangle {
+                        width: root.size * view.scale * 1px;
+                        height: self.width;
+                        x: picture.x + touch.mouse-x - self.width / 2;
+                        y: picture.y + touch.mouse-y - self.height / 2;
+                        border-radius: self.width / 2;
+                        border-width: Theme.hairline;
+                        border-color: #000000a0;
+                        Rectangle {
+                            x: 1px;
+                            y: 1px;
+                            width: parent.width - 2px;
+                            height: parent.height - 2px;
+                            border-radius: self.width / 2;
+                            border-width: Theme.hairline;
+                            border-color: #ffffffc0;
+                        }
+                    }
+
+                    touch := TouchArea {
+                        x: picture.x;
+                        y: picture.y;
+                        width: picture.width;
+                        height: picture.height;
+                        mouse-cursor: root.brush ? MouseCursor.crosshair : MouseCursor.default;
+                        pointer-event(event) => {
+                            if event.button == PointerEventButton.left {
+                                if event.kind == PointerEventKind.down {
+                                    root.pressed(self.mouse-x / 1px / view.scale, self.mouse-y / 1px / view.scale);
+                                } else if event.kind == PointerEventKind.up {
+                                    root.released();
+                                }
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                root.moved(self.mouse-x / 1px / view.scale, self.mouse-y / 1px / view.scale);
+                            }
+                        }
+                    }
+                }
+                VRule { }
+
+                // The tool's settings, then the layers.
+                VerticalLayout {
+                    width: 280px;
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    Label {
+                        text: root.tool-name.to-uppercase();
+                    }
+                    if root.brush: ZSlider {
+                        label: "Size";
+                        value <=> root.size;
+                        minimum: 10;
+                        maximum: 600;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+                    if root.brush: ZSlider {
+                        label: "Softness";
+                        value <=> root.softness;
+                        changed => { root.settings-changed(); }
+                    }
+                    if root.brush: ZSlider {
+                        label: "Strength";
+                        value <=> root.strength;
+                        minimum: 0.05;
+                        changed => { root.settings-changed(); }
+                    }
+                    if root.blur: ZSlider {
+                        label: "Radius";
+                        value <=> root.radius;
+                        minimum: 2;
+                        maximum: 80;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+
+                    Rectangle { height: 12px; }
+                    Label {
+                        text: "LAYERS";
+                    }
+                    HRule { }
+                    if root.layers.length == 0: Text {
+                        text: "Import to drop a picture from the Pool.";
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    for layer[index] in root.layers: Rectangle {
+                        height: Theme.control;
+                        border-width: Theme.hairline;
+                        border-color: layer.current ? Theme.ink : row-touch.has-hover ? Theme.line : transparent;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            Text {
+                                text: layer.name;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: layer.blend;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                            }
+                        }
+                        row-touch := TouchArea {
+                            clicked => { root.layer-chosen(index); keys.focus(); }
+                        }
+                    }
+
+                    if root.blend >= 0: Rectangle { height: 4px; }
+                    if root.blend >= 0: Label {
+                        text: "BLEND · " + root.blends[root.blend].to-uppercase();
+                    }
+                    if root.blend >= 0: HorizontalLayout {
+                        spacing: 4px;
+                        for _[index] in root.blends: ZButton {
+                            text: root.initials[index];
+                            active: index == root.blend;
+                            clicked => { root.blend-chosen(index); keys.focus(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

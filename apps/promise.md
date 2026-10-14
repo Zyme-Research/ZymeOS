@@ -1,6 +1,6 @@
 ---
 type: app
-status: specced
+status: building
 priority: P1
 constraint: other
 platforms: linux, mac, windows
@@ -43,11 +43,13 @@ A simple collage tool with no undo. Images drop in as layers, from the server or
 ## 3. Leaning
 
 - **No-undo is tool behaviour, not a format flag** (`CONTEXT.md` §8, item 5). The later idea still applies: the manifest could record that a piece was made without undo, and with what budgets, so the constraint becomes a property of the work.
-- **Brush engine as in Zyme Draw:** size 6–300, soft or hard with a softness setting, a dab every 35% of the radius, settings fixed for the length of a stroke. No pen pressure in the MVP.
+- **Brush engine as in Zyme Draw:** a softness setting (0 is a hard edge), a dab every 35% of the radius, settings fixed for the length of a stroke, dabs piling up within a stroke but never past its strength. Sizes are in canvas pixels, 10–600. No pen pressure in the MVP.
+- **First budgets, to be tuned by using it:** blur 12, noise 6, erase 16, smudge 10, warp 5, imports 8 (`crates/zyme-promise/src/tools.rs`).
+- **The canvas is 1600 × 2000**, 4:5 as Zyme Draw's, shown on white paper. The saved `.zyme` keeps its transparency.
 
 ## 4. Open questions
 
-- **The budgets themselves:** how many strokes each tool gets, and whether they differ per tool.
+- **The budgets themselves:** the first numbers (§3) are guesses. Should they differ per piece, or be set when a piece starts?
 - **The constraint tag.** None of chance, time, social or depth fits a budget. It's `other` for now. Is it a new tag (`scarcity`, `wear`)?
 - **The name.** "Promise" is the working title.
 - **Placing a layer:** can a layer be moved, scaled or rotated after it drops in, or does it land where it lands?
@@ -73,7 +75,23 @@ A simple collage tool with no undo. Images drop in as layers, from the server or
 
 ## 7. MVP
 
-A canvas and a layer list. Import drops a random image from the Pool as a new layer. The six tools sit in a menu, each with a stroke counter that runs down and a button that fades as it does; at zero the tool is disabled for the rest of the piece. Layers can be moved and given a blend mode freely. Save writes a `.zyme` with each imported layer's `derived_from` set. Until the Pool exists (`core/pool.md`, stage 1), import reads `~/Pool` as a plain folder.
+A canvas and a layer list. Import drops a random image from the Pool as a new layer. The six tools sit in a menu, each with a stroke counter that runs down and a button that fades as it does; at zero the tool is disabled for the rest of the piece. Layers can be moved and given a blend mode freely. Save writes a `.zyme` with each imported layer's `derived_from` set.
+
+**Built 14 October 2026** (`crates/zyme-promise/`, in `zyme-desktop`):
+- **The window:** the tools down the left (keys V, B, N, E, S, W), each showing its strokes left and fading as they go, unusable at zero. The canvas in the middle. On the right, the tool's settings (size, softness, strength, and blur's radius) and the layers, top first, with the current layer's blend mode as five buttons.
+- **Import** (I) pulls blind from the Pool through `zyme-pool`. It reads and scales the picture on a worker thread, and an import is only spent once the picture lands.
+- **Saving** (Ctrl+S) asks for a folder the first time and writes `promise-N.zyme`; later saves go to the same bundle. New asks twice if the piece isn't saved.
+- **How it works:** pixels are worked on the CPU a gesture at a time. Only the area a gesture changed is flattened again, through `zyme_format::flatten_area`, and shown on white.
+  - Blur, noise and erase share one engine: the effect is made once when the stroke starts and the stroke reveals it.
+  - Blur is three box blurs approximating a Gaussian, in premultiplied alpha.
+  - Smudge is Zyme Draw's pickup brush.
+  - Warp is a 3 × 3 Catmull-Rom lattice drawn as a triangle mesh. One drag of a node is one stroke, and pressing away from a node does nothing and costs nothing.
+- **Gaps:**
+  - Warp redraws the whole layer on every step of a drag, about 60 ms for a 1000 px layer in a release build, so a drag on a big layer lags.
+  - Debug builds are much slower throughout: use `cargo run --release -p zyme-promise`.
+  - No reordering, hiding or deleting layers.
+  - No reopening a saved piece: budgets belong to a composition, and reopening would need them saved with it.
+  - Not clicked through by hand: the gestures were driven through the same code in a test and their output checked by eye, and the window was checked empty, not in use.
 
 ## 8. Connects to
 
