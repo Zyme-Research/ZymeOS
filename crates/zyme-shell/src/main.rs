@@ -29,6 +29,8 @@ slint::include_modules!();
 
 /// The shell's own app_id, so the taskbar can leave its window out.
 const SHELL_ID: &str = "zyme-shell";
+/// What the Pool's folder on the desktop opens: the library, on the Pool.
+const POOL_APP: &str = "zyme-library";
 
 /// Without a compositor to ask, the shell tracks the processes it starts.
 #[cfg(not(target_os = "linux"))]
@@ -147,7 +149,8 @@ impl Surfaces {
         match self {
             Self::Window(desktop) => apply(desktop.global()),
             #[cfg(target_os = "linux")]
-            Self::Panels { wallpaper: _, bar, taskbar, menu } => {
+            Self::Panels { wallpaper, bar, taskbar, menu } => {
+                apply(wallpaper.global());
                 apply(bar.global());
                 apply(taskbar.global());
                 apply(menu.global());
@@ -240,9 +243,21 @@ impl Shell {
     }
 
     fn launch(&self, id: &SharedString) {
+        self.start(id, &[]);
+    }
+
+    /// The Pool's folder on the desktop opens the library on the Pool.
+    fn open_pool(&self) {
+        self.start(&SharedString::from(POOL_APP), &["--pool"]);
+    }
+
+    fn start(&self, id: &SharedString, extra: &[&str]) {
         self.set_start_open(false);
-        let Some(app) = self.registry.iter().find(|app| *id == app.id.as_str()) else { return };
-        match app.spawn() {
+        let Some(app) = self.registry.iter().find(|app| *id == app.id.as_str()) else {
+            eprintln!("zyme-shell: {id} isn't installed");
+            return;
+        };
+        match app.spawn(extra) {
             Ok(child) => self.children.borrow_mut().push((id.clone(), child)),
             Err(err) => {
                 eprintln!("zyme-shell: could not start {id}: {err}");
@@ -321,6 +336,8 @@ impl Shell {
             state.on_set_start_open(move |open| with(&shell, |shell| shell.set_start_open(open)));
             let shell = Rc::downgrade(self);
             state.on_launch(move |id| with(&shell, |shell| shell.launch(&id)));
+            let shell = Rc::downgrade(self);
+            state.on_open_pool(move || with(&shell, Shell::open_pool));
             let shell = Rc::downgrade(self);
             state.on_activate(move |id| with(&shell, |shell| shell.activate(&id)));
             let shell = Rc::downgrade(self);

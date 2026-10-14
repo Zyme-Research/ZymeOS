@@ -1,0 +1,70 @@
+// What sits on the desktop itself, over the wallpaper: for now one folder,
+// the Pool (core/pool.md), which every random pull comes from. A click
+// selects it, a double-click opens it in the library.
+import { Theme } from "theme.slint";
+import { ShellState } from "state.slint";
+
+// A folder drawn in hairlines: a tab over a body, ink on the ground.
+component FolderGlyph inherits Rectangle {
+    width: 56px;
+    height: 44px;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 22px;
+        height: 8px;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+        background: Theme.ground;
+    }
+    Rectangle {
+        x: 0;
+        y: 7px;
+        width: parent.width;
+        height: parent.height - 7px;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+        background: Theme.ground;
+    }
+}
+
+export component DesktopIcons inherits Rectangle {
+    property <bool> selected;
+
+    pool := Rectangle {
+        x: 24px;
+        y: 24px;
+        width: 92px;
+        height: 92px;
+        border-width: Theme.hairline;
+        border-color: root.selected ? Theme.ink : touch.has-hover ? Theme.line : transparent;
+        background: root.selected ? Theme.scrim : transparent;
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 8px;
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                FolderGlyph { }
+            }
+            Text {
+                text: "Pool";
+                font-family: Theme.mono;
+                font-size: Theme.text-sm;
+                color: Theme.ink;
+                horizontal-alignment: center;
+            }
+        }
+
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.selected = true; }
+            double-clicked => {
+                root.selected = false;
+                ShellState.open-pool();
+            }
+        }
+    }
+}

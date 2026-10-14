@@ -106,6 +106,8 @@ Stage 1 is a day; stages 2 and 3 come before Promise ships; 4 and 5 can wait.
   - A kept image loses its provenance when it's moved out (stage 3).
   - Not yet run from a real Zyme session.
 
+**The Pool on the desktop, 14 October 2026.** A Pool folder sits at the desktop's top left, and a double-click opens the library on the Pool. *The library, not Files: Files hides the server cache, so the Pool would look nearly empty there.* The live ISO carries the build machine's sources (below), so a live session fills its Pool at login.
+
 **Stage 3 built 14 October 2026** (`zyme_pool::curate`, `crates/zyme-library/`):
 - **The Pool in the library's sidebar.** A POOL section sits above FOLDERS: everything, yours, and one row per server's cache, each with a count. The library opens on the Pool when no folders are added.
 - **Keep and reject** appear in the selection panel whenever the selection holds pictures from a server. They act on all of those at once and never on your own pictures.

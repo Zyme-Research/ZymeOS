@@ -17,6 +17,8 @@ export global ShellState {
     callback launch(string);
     callback activate(string);
     callback query-changed(string);
+    // Opens the Pool, from its folder on the desktop.
+    callback open-pool();
 
     // Rust to Rust: how the compositor's window list, read on its own
     // thread, reaches the shell's state on the UI thread.

@@ -8,7 +8,8 @@
 //!
 //! The Pool (`core/pool.md`) is always in the sidebar, above the folders:
 //! everything in it, your own, and each server's cache. Pictures from a
-//! server are kept or rejected here.
+//! server are kept or rejected here. `zyme-library --pool` opens on the Pool,
+//! as its folder on the desktop does.
 //!
 //! The state lives here, in [`Library`]; the window only shows it and reports
 //! what was pressed. Every action goes through [`Ctx::act`], which then pushes
@@ -742,7 +743,7 @@ fn main() -> Result<(), slint::PlatformError> {
     library.scale = app.window().scale_factor();
     app.set_cells(ModelRc::from(Rc::clone(&library.cells)));
     app.set_steps(ModelRc::from(Rc::clone(&library.steps)));
-    if library.settings.folders.is_empty() {
+    if library.settings.folders.is_empty() || std::env::args().any(|arg| arg == "--pool") {
         library.open_pool_view(PoolView::All);
     } else {
         library.open_folder(0);

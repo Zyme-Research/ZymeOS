@@ -6496,7 +6496,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-shell"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "chrono",
  "pollster 1.0.1",

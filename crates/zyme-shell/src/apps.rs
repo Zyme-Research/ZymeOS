@@ -21,15 +21,16 @@ pub struct AppInfo {
 }
 
 impl AppInfo {
-    /// Starts the app as a child process. A bare program name is looked for
-    /// beside the shell's own executable first: `/usr/bin` in an install,
-    /// `target/debug` during development.
-    pub fn spawn(&self) -> io::Result<Child> {
+    /// Starts the app as a child process, with `extra` arguments after its
+    /// own. A bare program name is looked for beside the shell's own
+    /// executable first: `/usr/bin` in an install, `target/debug` during
+    /// development.
+    pub fn spawn(&self, extra: &[&str]) -> io::Result<Child> {
         let (program, args) = self
             .exec
             .split_first()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty Exec line"))?;
-        Command::new(resolve(program)).args(args).spawn()
+        Command::new(resolve(program)).args(args).args(extra).spawn()
     }
 }
 

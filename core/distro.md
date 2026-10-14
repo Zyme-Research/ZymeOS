@@ -30,6 +30,7 @@ Zyme OS on Linux is a **Debian derivative**: stock Debian stable, plus a Zyme ap
 - **Recommends are installed** (`--apt-recommends true`), as on a netinst install. *Without them the live user, D-Bus and logind silently go missing. They cost ~30 MB.*
 - **Boot menus time out after 3 s.** The stock GRUB (UEFI) and isolinux (BIOS) templates live in `build/live/config/bootloaders/`. *Old studio hardware may only boot BIOS, so both are kept.*
 - **No password SSH on the live system** (live-config's default). Test through the console.
+- **The live ISO carries the build machine's Pool sources.** `zbuild iso` copies `~/.config/zyme/pool.json` into the live user's `/etc/skel`, so the live session's Pool syncs from them at login. `ZBUILD_POOL_CONFIG` names another file, or `none` for no sources. *Sources are a machine setting, kept out of the repo (`core/pool.md`), but a test ISO wants pictures. An ISO built this way carries those addresses, so don't share it.*
 - **The Rust toolchain is pinned** in `rust-toolchain.toml` to the host's version, so native and container builds use the same compiler.
 - **The preview VM is QEMU/KVM** (`vm/zvm`): UEFI, virtio, virgl graphics, host port 2222 → guest SSH, and the repo shared over 9p at `/mnt/zyme`. *Already on the host, scriptable, and has virgl.*
 - **The VM tests integration, not performance.** virgl gives OpenGL 4.2 / GLES 3.2 with compute, so wgpu runs its **GL backend** in the guest. Performance on modest hardware is judged on **real old hardware booting from USB**.
@@ -86,6 +87,16 @@ An ISO built with `live-build` in the build container: trixie + the local Zyme r
 **Done 13 October 2026.** The 934 MB ISO boots unattended in 7.6 s and `zyme-hello` sees the GPU through virgl.
 
 **Session, 13 October 2026.** The ISO now installs only `zyme-desktop` (990 MB). It boots straight into Wayfire with the shell's panels, on virgl and on llvmpipe. Tested in `zvm live`: Ctrl+Space opens the start menu, typing filters it, Enter starts `zyme-hello`, its window opens centred with a focused cell on the taskbar, Alt+F4 closes it and the cell goes, Esc closes the menu. Next: a first boot on real hardware from USB.
+
+**Every app, 14 October 2026.** The ISO (1.1 GB) installs `zyme-desktop` 0.1.5:
+- **What's in it:** the session, the shell with the Pool folder on its desktop, Files, Library, Promise, Brush Designer, the terminal and `zyme-pool`. It also carries the build machine's Pool sources.
+- **Tested in `zvm live`** (`ZVM_GL=0`):
+  - It boots to the desktop with the Pool folder.
+  - The login sync fetched 50 pictures from the favourites over the VM's network.
+  - Library, opened from the start menu, showed them under POOL.
+  - Promise imported pictures from the Pool as layers.
+- **Not tested:** the double-click on the Pool folder. The QEMU monitor's `mouse_move` didn't reach the guest's pointer, so the guest was driven by keyboard only.
+- **Screendumps come out sheared** at the VM's 1261 px width. It's a capture artifact, not what the screen shows.
 
 ## 8. Connects to
 

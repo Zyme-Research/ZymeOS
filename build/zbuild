@@ -6,6 +6,8 @@
 #   zbuild image     (re)build the container image only
 #   zbuild serve     serve dist/repo on :8000 (the VM sees it at 10.0.2.2:8000)
 #   zbuild iso       build the packages, then the live ISO from build/live → dist/zyme-os-DATE.iso
+#                    (your Pool sources, ~/.config/zyme/pool.json, go into the live user's
+#                    home; ZBUILD_POOL_CONFIG names another file, or "none" for no sources)
 #   zbuild new SLUG [NAME] [GLYPH]
 #                    start a new app: crates/zyme-SLUG from build/template, on zyme-app
 
@@ -58,6 +60,15 @@ case "${1:-}" in
     cp -r "$HERE/live/auto" "$HERE/live/config" "$WORK/"
     mkdir -p "$WORK/config/packages.chroot"
     cp "$OUT"/*.deb "$WORK/config/packages.chroot/"
+    # The Pool's sources are a machine setting, not part of the repo
+    # (core/pool.md), so the build takes yours: the live session syncs from
+    # them at login. /etc/skel is what the live user's home starts as.
+    POOL_CONFIG="${ZBUILD_POOL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/zyme/pool.json}"
+    if [[ "$POOL_CONFIG" != none && -f "$POOL_CONFIG" ]]; then
+      mkdir -p "$WORK/config/includes.chroot/etc/skel/.config/zyme"
+      cp "$POOL_CONFIG" "$WORK/config/includes.chroot/etc/skel/.config/zyme/pool.json"
+      echo "zbuild: the live user's Pool syncs from the sources in $POOL_CONFIG"
+    fi
     # live-build needs root: it debootstraps, mounts /proc and /sys and chroots.
     # --privileged gives container-root those powers inside your user namespace.
     podman run --rm --privileged \

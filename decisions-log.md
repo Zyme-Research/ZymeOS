@@ -6,6 +6,12 @@
 
 ---
 
+## 2026-10-14 — everything in the ISO, and the Pool on the desktop
+
+- **[decided]** **A Pool folder on the desktop.** It sits at top left on the wallpaper, in the session and the contained world alike, and a double-click opens the library on the Pool (`zyme-library --pool`). *The library, not Files, because Files hides the server cache.* → `core/pool.md` §7, `components.md`
+- **[decided]** **`zbuild iso` puts the build machine's Pool sources in the live user's home**, so a live session fills its Pool at login. *The address stays out of the repo but is in the ISO, so an ISO built this way isn't for sharing.* `ZBUILD_POOL_CONFIG=none` leaves them out. → `core/distro.md` §2
+- **Built and booted:** zyme-shell 0.4.2 (desktop icons), zyme-library `--pool`. The live ISO booted in `zvm live`. It synced 50 favourites at login, Library showed them under POOL, and Promise imported from them. The folder was seen on the host (the shell's window) and in the VM; its double-click hasn't been tried anywhere yet. → `core/distro.md` §7
+
 ## 2026-10-14 — the Pool, stage 3: curating in the library
 
 - **[decided]** **Provenance lives beside the file.** The Pool's top folder gets a `.zyme-pool.json` too, recording where kept images came from, in the same format as a source cache's. *So a kept image still knows its server, and a pulled layer still records the server URL.* → `core/pool.md` §3

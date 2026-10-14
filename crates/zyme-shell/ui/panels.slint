@@ -7,16 +7,27 @@ import { ShellState } from "state.slint";
 import { TopBar } from "bar.slint";
 import { Taskbar } from "taskbar.slint";
 import { StartMenu } from "start-menu.slint";
+import { DesktopIcons } from "desktop-icons.slint";
 
-// The background layer, under every window.
+// The background layer, under every window: the wallpaper and what sits on
+// the desktop.
 export component WallpaperPanel inherits Window {
     background: Theme.ground;
+    default-font-family: Theme.sans;
+    default-font-size: Theme.text-base;
 
     Image {
         width: parent.width;
         height: parent.height;
         source: @image-url("assets/wallpaper.png");
         image-fit: cover;
+    }
+
+    // Clear of the top bar, which is its own surface over this one.
+    DesktopIcons {
+        y: Metrics.bar;
+        width: parent.width;
+        height: parent.height - Metrics.bar;
     }
 }
 
