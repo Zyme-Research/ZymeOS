@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-10-14 — the `.zyme` MVP moves into Phase 1
+
+- **[decided]** **The `.zyme` MVP is Phase 1 work, not Phase 2**, closing `CONTEXT.md` §8 item 1 and §9 item 1. *Both Phase 1 apps need it, and the library's premise is lineage, which is the hardest thing to retrofit.* → `CONTEXT.md` §6, `core/file-format.md`
+- **[decided]** **The manifest is JSON, the MVP bundle is a bare directory (zipped later by a pack step), and lineage is a free string, `derived_from`.** *These were the [suggested] defaults, and `.zbrush` already works this way, so both formats share one set of habits.* → `core/file-format.md` §2
+- **[decided]** **Chunks are named by their BLAKE3 hash.** *Fast on a Pi, a small pure-Rust crate, with Swift and TypeScript ports.*
+- **[decided]** **Layers are positioned**: their own size plus an `x`/`y` offset. *A small cut-out stays small, and moving a layer rewrites only the manifest.*
+- **[decided]** **Blend modes are `normal`, `multiply`, `screen`, `darken`, `lighten`**; an unknown mode reads as `normal`.
+- **[leaning]** Chunks are 8-bit RGBA PNGs, sRGB, straight alpha; the hash is over the PNG file's bytes; layers carry `visible`; flattening happens in sRGB space with the W3C formulas; saving writes new chunks, then renames a temp manifest into place. → `core/file-format.md` §3
+- **Written:** `core/file-format.md`, the spec referenced since the consolidation but never brought into the repo.
+
+---
+
 ## 2026-10-13 — Files, and foot as the terminal
 
 - **[decided]** **The terminal is Debian's `foot`, themed, not built.** *A terminal is a large, solved problem (PTYs, escape sequences, Unicode width, font shaping) and not where Zyme differs. foot is in trixie (1.21), Wayland-native and small, and everything visible is set from one `foot.ini`.* It isn't a Zyme app, so the portability rule doesn't apply: the terminal is Linux-only, and the contained world leaves terminals to the host. → `build/meta/zyme-terminal/`

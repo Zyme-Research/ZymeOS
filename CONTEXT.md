@@ -138,7 +138,7 @@ The two shipped apps already define the house style. The polarity between them, 
 
 - **[leaning]** The structure is **immutable content-addressed chunks** (pixel data, one per layer state, named by the hash of their contents) plus a **small mutable manifest** (dimensions, layer order, the chunk hash per layer, blend mode, opacity, lineage). *The manifest is the brain and the chunks are the body. This is Git's object model applied to pixels.*
 - **[leaning]** Commits happen at three speeds. (1) **Live**: the stroke happens in memory or on the GPU and never touches chunks. (2) **Commit**: on save or an autosave heartbeat, each changed layer is hashed and written as a new chunk, while unchanged layers keep theirs. (3) **Manifest update**: the pointer to the new arrangement is rewritten. Chunks are never overwritten.
-- **[leaning]** On disk, a `.zyme` is a directory plus a manifest, possibly zipped for single-file handling.
+- **[decided]** *14 October 2026:* On disk, a `.zyme` is a directory plus a JSON manifest for the MVP, zipped later by a pack step. Chunks are named by BLAKE3 hash; layers are positioned; blend modes are normal, multiply, screen, darken, lighten.
 
 **MVP (as specced)**
 
@@ -283,7 +283,7 @@ The square grid view is the natural default (**[leaning]**), since it's already 
 
 | Phase | Scope |
 |---|---|
-| **1 — Tools (now)** | The brush designer and the library, in Rust, against a portable graphics layer. Material lives in a plain local folder; the server is a later plumbing problem. Nail the local experience first. Start posting to Zyme Research in parallel. |
+| **1 — Tools (now)** | The `.zyme` MVP (pulled forward from Phase 2, §8 item 1), the brush designer and the library, in Rust, against a portable graphics layer. Material lives in a plain local folder; the server is a later plumbing problem. Nail the local experience first. Start posting to Zyme Research in parallel. |
 | **2 — Format and glue** | Formalise `.zyme` (chunks + manifest, genealogy). Define *project = directory + manifest*. Make transitions between apps cheap. |
 | **3 — Design system** | Bring in a designer. Extract guidelines from the working apps. Build the machine-readable source. Add the newsletter. |
 | **4 — More tools** | Texture engine. Time-constrained editor. Further constraint personalities. |
@@ -314,7 +314,7 @@ The square grid view is the natural default (**[leaning]**), since it's already 
 
 ### Now — these block Phase 1
 
-**1. Pull the `.zyme` MVP into Phase 1.** **[suggested]**
+**1. Pull the `.zyme` MVP into Phase 1.** *14 October 2026: **[decided]**, all three defaults accepted, plus BLAKE3 chunk hashes, positioned layers and five blend modes. Spec in `core/file-format.md`. As first raised:*
 Both Phase 1 apps depend on the format, which the roadmap puts in Phase 2. The brush designer is recorded as "the first real consumer of the layered format", and the library's whole premise is lineage-first. Building them against flat PNG folders means retrofitting lineage later, which is the hardest thing to retrofit. The specced MVP (§4.4) is already small enough to build first. This also needs three smaller calls:
 - **Manifest serialisation.** **[suggested] JSON.** *Every language in the stack reads it natively: serde in Rust, built in for TypeScript, Codable in Swift. TOML is nicer to hand-edit, but nested per-layer data like lineage gets awkward. Humans will rarely edit manifests; programs always will.*
 - **Single file or directory.** **[suggested] A bare directory for the MVP, zipped later as a "pack" step.** *You can inspect it with `ls`, diff it, and debug it without a zip library. It matches project = directory + manifest. OpenRaster shows the zipped form works when you need it.*
@@ -378,7 +378,7 @@ The notes establish that a brush is an *operator* (what it samples, how it displ
 
 *These are flagged, not fixed. Nothing here overwrites a decision.*
 
-1. **Phase ordering versus format dependency.** Phase 1 builds two apps that need the format; Phase 2 formalises it. → §8, item 1.
+1. ~~**Phase ordering versus format dependency.**~~ *Resolved 14 October 2026: the `.zyme` MVP moved into Phase 1 (§8, item 1).*
 2. *(Resolved 13 October 2026: `core/brush-format.md`.)* **The brush format has no home.** It's called the signature component that every tool consumes, but it has no spec and no open questions recorded. → §8, item 3.
 3. **The in-person event is missing from the master map.** **[unrouted]** Earlier context describes Zyme's ultimate shape as an *in-person event*: many people using the collage tool on many machines, all pointed at the server as the shared source pile. §4.8 only describes online peer-to-peer play. They may be the same idea. The social layer's "one machine hosts the round, LAN-game style" design is literally a LAN event, and it needs no matchmaking service at all. If so, the event could be the social layer's **first form**, ahead of anything online. Is it the same thing or a separate one?
 4. **iOS Zyme and the portability rule.** iOS Zyme is Swift and iOS-only. The rule says every app must run on all three desktop platforms. Is iOS a companion that sits outside the rule? `core/file-format.md` lists `ios` as a platform. Does iOS Zyme read or write `.zyme`? Relatedly, retrofitting `.zyme` support into either shipped app isn't on the roadmap.
@@ -402,7 +402,7 @@ The notes establish that a brush is an *operator* (what it samples, how it displ
 │   └── composter.md
 ├── core/                   ← cross-cutting piece files
 │   ├── distro.md
-│   └── file-format.md      (not yet in repo)
+│   └── file-format.md
 ├── crates/                 ← Cargo workspace, one crate per component (zyme-<slug>)
 ├── build/                  ← zbuild: crates → .debs → dist/repo
 └── vm/                     ← zvm: the QEMU preview loop

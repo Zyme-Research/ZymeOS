@@ -1,0 +1,127 @@
+---
+type: core
+status: specced
+priority: P1
+platforms: linux, mac, windows
+connects: [library, brush-designer, file-browser, composter, brush-format]
+updated: 2026-10-14
+---
+
+# File format
+
+## 1. Purpose
+
+`.zyme` is Zyme's own layered image format: a small mutable **manifest** saying how layers stack, plus immutable **chunks** of pixels named by the hash of their contents. It exists for two reasons. Layers need to move between Zyme apps intact, and every layer needs to carry where it came from (lineage), because the library is built on that ancestry. Flat formats (PNG, JPEG) stay the way to leave the ecosystem; `.zyme` is the way to stay inside it. This file lives in `core/` because every app that keeps layers reads and writes it.
+
+## 2. Decided
+
+*Carried from `CONTEXT.md` §4.4 (25 September 2026), plus the 14 October 2026 calls.*
+
+- **Two tiers.** Flat (PNG, JPEG and other standard rasters), which any app consumes; layered (`.zyme`). Apps that don't take layers flatten on read.
+- **The layered format is Zyme's own, `.zyme`.** *A distinct format makes the ecosystem legible.*
+- **Read broadly, write narrowly.** Write only `.zyme` and flat rasters. Never write PSD. *Reading a foreign format is bounded work; writing one faithfully is a bottomless pit.*
+- **Destructive versus non-destructive is the tool's call, not the format's.** *The format records state, not policy.*
+- **Every layer can carry a lineage reference.** *A collage imported into a new composition brings its ancestry with it.*
+- **The MVP is Phase 1 work, not Phase 2** *(14 October 2026)*. *Both Phase 1 apps need it, and lineage is the hardest thing to retrofit.*
+- **The manifest is JSON.** *serde, TypeScript and Swift all read it natively; humans rarely edit manifests, programs always do.* Same as `.zbrush`.
+- **A `.zyme` is a bare directory in the MVP**, zipped later by a "pack" step. *Inspectable with `ls`, diffable, no zip library; the same habit as `.zbrush`.*
+- **Lineage is an optional free string, `derived_from`.** Its meaning is settled later (§4); the field exists from day one so nothing needs migrating. Same name as in `.zbrush`.
+- **Chunks are named by their BLAKE3 hash.** *Fast on a Pi, a small pure-Rust crate, ports exist for Swift and TypeScript.*
+- **Layers are positioned:** each has its own size and an `x`/`y` offset on the canvas. *A small cut-out stays small on disk, and moving a layer rewrites only the manifest, never a chunk. That suits collage.*
+- **Blend modes are a small fixed set:** `normal`, `multiply`, `screen`, `darken`, `lighten`. A reader treats a mode it doesn't know as `normal`. *These are the modes that matter for paper and print.*
+
+## 3. Leaning
+
+- **Bundle layout:**
+
+  ```
+  harbour.zyme/
+  ├── manifest.json
+  └── chunks/
+      ├── 9f2c…e1.png     one file per layer state, named <blake3 hex>.png
+      └── 41ab…07.png
+  ```
+
+- **The manifest:**
+
+  ```json
+  {
+    "zyme": 1,
+    "width": 2400,
+    "height": 1600,
+    "derived_from": "optional free string",
+    "layers": [
+      {
+        "name": "paper",
+        "chunk": "9f2c…e1",
+        "x": 0, "y": 0,
+        "width": 2400, "height": 1600,
+        "blend": "normal",
+        "opacity": 1.0,
+        "visible": true
+      },
+      {
+        "name": "torn map",
+        "chunk": "41ab…07",
+        "x": 310, "y": -40,
+        "width": 900, "height": 1200,
+        "blend": "multiply",
+        "opacity": 0.85,
+        "visible": true,
+        "derived_from": "scans/harbour-map.jpg"
+      }
+    ]
+  }
+  ```
+
+  - `layers` runs **bottom to top**, the order they're composited in.
+  - `chunk` is the full 64-character lowercase hex hash; the file is `chunks/<chunk>.png`.
+  - A layer's `width`/`height` repeat the chunk's size, so a reader can lay out a document without decoding any PNG. If they disagree with the chunk, the reader refuses the file.
+  - `x`/`y` may be negative, and a layer may extend past the canvas. Anything outside is clipped on flatten, not deleted. *Dragging a piece off the edge and back shouldn't lose it.*
+  - `opacity` is 0.0–1.0. `visible` defaults to `true` and `blend` to `normal` when absent.
+  - Layer names needn't be unique.
+  - `derived_from` sits on the document as well as on each layer, as in `.zbrush`. *A whole composition can come from somewhere too.*
+  - Readers ignore fields they don't know. A reader refuses a `zyme` version above its own.
+- **Chunks are 8-bit RGBA PNGs, sRGB, straight (not premultiplied) alpha.** *It's what scans, JPEGs and every image crate produce, and what other tools expect when someone opens a chunk directly. Revisit for 16-bit if levels show banding, as with brush masks.*
+- **The hash is over the PNG file's bytes**, not the decoded pixels. *Anyone can check a chunk with `b3sum` and nothing else, as with Git. The cost is that the same pixels encoded twice give two chunks, which is harmless.*
+- **Chunks are never overwritten.** Saving writes only chunks that don't exist yet, then writes `manifest.json.tmp` and renames it over `manifest.json`. *A crash mid-save leaves the old manifest pointing at chunks that all still exist. This is the commit and manifest-update speeds of §4.4; the live speed is the app's business.*
+- **Unreferenced chunks stay on disk** until garbage collection is decided (§4).
+- **Flattening:** start from a transparent canvas of the document's size; for each visible layer from the bottom, apply its blend mode, scale by its opacity, and composite source-over, all in sRGB space with straight alpha in and out. The separable blend formulas are the W3C Compositing and Blending ones. *Working in sRGB rather than linear light matches what Photoshop, Krita and GIMP do by default, so a flattened `.zyme` looks like the same stack in those tools.*
+- **A flat image read as a `.zyme` is a one-layer document** the image's size, with `derived_from` set to its path. *That way importing a scan starts its lineage.*
+- **Code:** a `zyme-format` crate, no GPU, linked by every app that touches `.zyme`: the types, load, save, flatten to an RGBA buffer, and opening PNG/JPEG as one-layer documents.
+
+## 4. Open questions
+
+- **Lineage target.** Does `derived_from` point at a chunk hash, a composition, a path or a server image ID? How does it meet the recursion server's genealogy? Settled together with `.zbrush` lineage (`CONTEXT.md` §8, "Next").
+- **Flatten and lineage.** Does exporting a flat file keep a lineage summary (in PNG text chunks, say), or is it a deliberate severing?
+- **Garbage collection.** Who deletes unreferenced chunks, and when? *The Composter may want orphans to stay.*
+- **Concurrent access.** The assumption: other apps see nothing until a commit, and the last manifest write wins.
+- **The no-undo flag.** Tool behaviour only for the MVP (`CONTEXT.md` §8, item 5). A later manifest flag could make "made without undo" a property of the work.
+- **Foreign formats.** Which can be read: PSD, KRA, XCF, OpenRaster? Affinity is likely out of reach.
+- **Colour management.** No ICC profiles in the MVP: everything is assumed sRGB. Print work may force this.
+- **The pack step.** Zip layout and extension once single-file handling is needed (sharing, the contained world).
+
+## 5. Ideas
+
+- **Undo history for free.** Old manifests kept as `manifests/<time>.json` would make every commit a restorable state, since chunks are never overwritten. *Git's reflog, for pixels.*
+- **Shared chunk pool.** A library-wide `chunks/` directory that documents reference, so a scan used in ten collages is stored once.
+- **Lineage visible in the file browser**, from the manifest alone, without decoding.
+
+## 6. Research
+
+- **Git's object model:** content-addressed objects plus a moving ref. The direct analogue.
+- **OpenRaster (`.ora`):** a zip of a stack XML plus PNG layers. Prior art for the pack step and a likely read target.
+- **W3C Compositing and Blending Level 1:** the blend formulas.
+- **BLAKE3:** the hash, and `b3sum` for checking chunks by hand.
+
+## 7. MVP
+
+`zyme-format`: read and write the bundle above, flatten it to an RGBA buffer, and open PNG and JPEG as one-layer documents, with round-trip tests. Write PNG and JPEG by flattening. No foreign layered formats, autosave, garbage collection or pack step. The first consumer is `zyme-files`, which thumbnails a `.zyme` by flattening it.
+
+## 8. Connects to
+
+- **brush-format:** the same bundle shape, JSON manifest and `derived_from` as `.zbrush`.
+- **library:** lineage is the library's organising principle; it reads `derived_from` from every document and layer.
+- **file-browser:** thumbnails `.zyme` bundles and should show them as files, not folders.
+- **composter:** the garbage collection question.
+- **distro:** file associations for `.zyme` in the session.
