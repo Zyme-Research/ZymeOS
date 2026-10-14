@@ -118,8 +118,9 @@ The two shipped apps already define the house style. The polarity between them, 
 - **[decided]** Separate applications sharing a file layer, rather than one shared-canvas process with plugins. *This is robust (one crash doesn't take everything down), language-agnostic, and lets third parties build tools. The friction at each handoff is acceptable and arguably part of the constraint. It's Unix philosophy applied to art tools.*
 - **[decided]** The genuinely hard part is making transitions between apps cheap, not the apps themselves.
 - **[leaning]** A **project is a directory plus a manifest**. Any tool can open it, so moving between tools is a click rather than an export.
-- **[decided]** The library holds things *you made*, so lineage matters more than tags.
+- ~~**[decided]** The library holds things *you made*, so lineage matters more than tags.~~ *Revised 14 October 2026:* **[decided]** **tags organise, lineage explains.** Both are first class (`apps/library.md`).
 - **[leaning]** The library and the provenance graph are the same object.
+- **[decided]** *14 October 2026:* **The library's truth is the files.** Lineage is read from each `.zyme` manifest's `derived_from`; any index (SQLite, say) is a cache rebuilt from the files and safe to delete. Library-only data (ratings, tags, annotations), when it arrives, lives on disk beside the files, never only in the index. *A library whose state lives in a database stops being "project = directory + manifest": copy the folder elsewhere and the history is gone. Eagle keeps its truth in its own library folder, and that's the lock-in this avoids.*
 
 ### 4.4 File format
 
@@ -248,7 +249,7 @@ Kept privately by the author.
 | Zyme (desktop) | Card-deck collage. Each card is a constrained Photoshop-like operation, plus deck-building cards that bend draw order. | chance | shipped | P1 | — |
 | Zyme (iOS) | Mobile sketching. Pull a server image, manipulate it via a radial menu, pull again to commit. No layers, no undo. | time | shipped | P2 | — |
 | Brush designer | A simple shader tool that builds brush *masks* from noise or image inputs. Apps decide what a brush does (13 October 2026). | depth | idea | P1 | — |
-| Library / curatorial tool | An Eagle-like hub for things *you made*, where lineage matters more than tags. Auto-imports from the server. | depth | idea | P1 | — |
+| Library / curatorial tool | An Eagle-like hub for things *you made*: tags organise, lineage explains. Auto-imports from the server. | depth | idea | P1 | — |
 | Texture engine | Paper and scan substrate textures from modulated noise seeded with real paper scans. | depth | idea | P2 | — |
 | Time-based collage tool | Collage under a clock, e.g. five seconds per action. | time | idea | P3 | — |
 | Social time-attack | Shared deck, shared clock, then everyone votes one to five stars. Single-player first. | social | idea | P3 | — |
@@ -263,7 +264,8 @@ Blender isn't a Zyme app. *It's a known quantity and integrates in interesting w
 
 **Library / curatorial tool.** This is a personally designed equivalent of Eagle (eagle.cool), which organises assets by subject, style, shape, colour and rating, with smart folders, queries, tags, annotations, auto-import, and search by colour, shape, size and resolution. There are two deliberate divergences, both **[decided]**:
 - **Steal auto-import:** a watched folder the server dumps into.
-- **Change the premise:** Eagle is for found things; this is for things you made, so lineage beats tags.
+- **Change the premise:** Eagle is for found things; this is for things you made, so lineage matters as much as tags. *Revised 14 October 2026 from "lineage beats tags": tags organise, lineage explains (`apps/library.md`).*
+- *14 October 2026:* the library is **the folders you add** to its sidebar, from anywhere on the machine; the server's auto-import folder becomes one of them.
 
 The square grid view is the natural default (**[leaning]**), since it's already how server output is reviewed. It becomes the hub where every export lands.
 
@@ -353,7 +355,7 @@ The notes establish that a brush is an *operator* (what it samples, how it displ
 - **Concurrent access.** **[open]** The default assumption is that other apps see nothing until a commit, and the last manifest write wins. Let it emerge in production.
 - **Foreign formats.** **[open]** Which are realistically readable: PSD, KRA, XCF, Affinity (proprietary, possibly out of reach)? Survey the Rust crates and study OpenRaster as prior art and a possible read target.
 - **Designer timing.** **[open]** See §9, item 5.
-- **Library data model.** **[open]** Are the files themselves the truth, with an index (e.g. SQLite) rebuilt from them, or does the index hold state of its own? *This follows from the library being the genealogy graph.*
+- ~~**Library data model.**~~ *Decided 14 October 2026: the files are the truth. Any index is a cache rebuilt from them and safe to delete. See §4.3.*
 - **Catalogue ranking pass.** **[open]** Current priorities just mirror the roadmap and aren't yet ruthlessly ranked.
 
 ### Later

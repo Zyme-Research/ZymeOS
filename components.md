@@ -48,7 +48,7 @@ One shell, built in-house, for both the Linux session and the contained world on
 | Component | What it is | Constraint | Status | Priority | Phase | Lives in |
 |---|---|---|---|---|---|---|
 | Brush designer | A simple shader tool that builds brush masks from noise, image and shape sources through a linear stack of operations (levels, threshold, blur, invert, warp, combine), rendered in wgpu compute passes and saved as `.zb`. MVP built; in `zyme-desktop`. | depth | building | P1 | 1 | `crates/zyme-brush-designer/`, `core/brush-format.md` |
-| Library / curatorial tool | An Eagle-like hub for things you made, where lineage beats tags. | depth | idea | P1 | 1 | — |
+| Library / curatorial tool | An Eagle-like image viewer and organiser: any folders you add, a scalable thumbnail grid; tags organise, lineage explains. Files are the truth; tags in a hidden file per folder. | depth | building | P1 | 1 | `apps/library.md` |
 | Texture engine | Paper substrates from modulated noise seeded with real scans. | depth | idea | P2 | 4 | — |
 | Time-based collage tool | Collage under a clock. | time | idea | P3 | 4 | — |
 | Social time-attack | Shared deck, shared clock, star voting. Single-player first. | social | idea | P3 | 8 | — |
