@@ -328,7 +328,7 @@ The portability rule fixes the graphics layer (wgpu) but not the UI toolkit. The
 
 **[suggested]** A one-day spike: the same tiny canvas and one erase brush in two candidates. Decide on feel, not on docs.
 
-**3. What is a brush, as data?** *13 October 2026: answered in `core/brush-format.md`. A brush is a greyscale mask: a `.zbrush` bundle with a manifest, the mask and the brush designer's recipe. Behaviour belongs to each app. The operator framing below, and the card question, no longer apply. The questions as first raised:*
+**3. What is a brush, as data?** *13 October 2026: answered in `core/brush-format.md`. A brush is a greyscale mask: a `.zb` bundle with a manifest, the mask and the brush designer's recipe. Behaviour belongs to each app. The operator framing below, and the card question, no longer apply. The questions as first raised:*
 The notes establish that a brush is an *operator* (what it samples, how it displaces, soft erase versus tear) and that every tool consumes the format. Nothing says what the format is. The questions are:
 - Is a brush a fixed parameter set, a composable chain of operators, or a small shader or script?
 - Where do brush files live?

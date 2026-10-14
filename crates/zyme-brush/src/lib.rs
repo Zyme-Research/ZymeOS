@@ -2,10 +2,10 @@
 //!
 //! A brush is a greyscale mask: white is full effect, black is none. What a
 //! brush *does* is up to the app using it, so this crate only reads and writes
-//! the mask and its manifest. A `.zbrush` bundle is a directory:
+//! the mask and its manifest. A `.zb` bundle is a directory:
 //!
 //! ```text
-//! name.zbrush/
+//! name.zb/
 //! ├── manifest.json   this crate
 //! ├── mask.png        this crate: 16-bit greyscale
 //! ├── recipe.json     the brush designer's own; ignored here
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 /// The format version this crate reads and writes.
 pub const VERSION: u32 = 1;
 /// A bundle's file extension.
-pub const EXTENSION: &str = "zbrush";
+pub const EXTENSION: &str = "zb";
 
 const MANIFEST: &str = "manifest.json";
 const MASK: &str = "mask.png";
@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let dir = std::env::temp_dir().join(format!("zyme-brush-test-{}.zbrush", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zyme-brush-test-{}.zb", std::process::id()));
         let brush = Brush {
             manifest: Manifest {
                 zyme_brush: VERSION,

@@ -9,7 +9,7 @@
 
 # Half-written files from interrupted saves.
 *.part
-*.zbrush-saving
+*.zb-saving
 
 # OS and editor leftovers.
 .DS_Store

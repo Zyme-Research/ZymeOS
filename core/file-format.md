@@ -23,9 +23,9 @@ updated: 2026-10-14
 - **Destructive versus non-destructive is the tool's call, not the format's.** *The format records state, not policy.*
 - **Every layer can carry a lineage reference.** *A collage imported into a new composition brings its ancestry with it.*
 - **The MVP is Phase 1 work, not Phase 2** *(14 October 2026)*. *Both Phase 1 apps need it, and lineage is the hardest thing to retrofit.*
-- **The manifest is JSON.** *serde, TypeScript and Swift all read it natively; humans rarely edit manifests, programs always do.* Same as `.zbrush`.
-- **A `.zyme` is a bare directory in the MVP**, zipped later by a "pack" step. *Inspectable with `ls`, diffable, no zip library; the same habit as `.zbrush`.*
-- **Lineage is an optional free string, `derived_from`.** Its meaning is settled later (§4); the field exists from day one so nothing needs migrating. Same name as in `.zbrush`.
+- **The manifest is JSON.** *serde, TypeScript and Swift all read it natively; humans rarely edit manifests, programs always do.* Same as `.zb`.
+- **A `.zyme` is a bare directory in the MVP**, zipped later by a "pack" step. *Inspectable with `ls`, diffable, no zip library; the same habit as `.zb`.*
+- **Lineage is an optional free string, `derived_from`.** Its meaning is settled later (§4); the field exists from day one so nothing needs migrating. Same name as in `.zb`.
 - **Chunks are named by their BLAKE3 hash.** *Fast on a Pi, a small pure-Rust crate, ports exist for Swift and TypeScript.*
 - **Layers are positioned:** each has its own size and an `x`/`y` offset on the canvas. *A small cut-out stays small on disk, and moving a layer rewrites only the manifest, never a chunk. That suits collage.*
 - **Blend modes are a small fixed set:** `normal`, `multiply`, `screen`, `darken`, `lighten`. A reader treats a mode it doesn't know as `normal`. *These are the modes that matter for paper and print.*
@@ -80,7 +80,7 @@ updated: 2026-10-14
   - `x`/`y` may be negative, and a layer may extend past the canvas. Anything outside is clipped on flatten, not deleted. *Dragging a piece off the edge and back shouldn't lose it.*
   - `opacity` is 0.0–1.0. `visible` defaults to `true` and `blend` to `normal` when absent.
   - Layer names needn't be unique.
-  - `derived_from` sits on the document as well as on each layer, as in `.zbrush`. *A whole composition can come from somewhere too.*
+  - `derived_from` sits on the document as well as on each layer, as in `.zb`. *A whole composition can come from somewhere too.*
   - Readers ignore fields they don't know. A reader refuses a `zyme` version above its own.
 - **Chunks are 8-bit RGBA PNGs, sRGB, straight (not premultiplied) alpha.** *It's what scans, JPEGs and every image crate produce, and what other tools expect when someone opens a chunk directly. Revisit for 16-bit if levels show banding, as with brush masks.*
 - **The hash is over the PNG file's bytes**, not the decoded pixels. *Anyone can check a chunk with `b3sum` and nothing else, as with Git. The cost is that the same pixels encoded twice give two chunks, which is harmless.*
@@ -92,7 +92,7 @@ updated: 2026-10-14
 
 ## 4. Open questions
 
-- **Lineage target.** Does `derived_from` point at a chunk hash, a composition, a path or a server image ID? How does it meet the recursion server's genealogy? Settled together with `.zbrush` lineage (`CONTEXT.md` §8, "Next").
+- **Lineage target.** Does `derived_from` point at a chunk hash, a composition, a path or a server image ID? How does it meet the recursion server's genealogy? Settled together with `.zb` lineage (`CONTEXT.md` §8, "Next").
 - **Flatten and lineage.** Does exporting a flat file keep a lineage summary (in PNG text chunks, say), or is it a deliberate severing?
 - **Garbage collection.** Who deletes unreferenced chunks, and when? *The Composter may want orphans to stay.*
 - **Concurrent access.** The assumption: other apps see nothing until a commit, and the last manifest write wins.
@@ -122,7 +122,7 @@ updated: 2026-10-14
 
 ## 8. Connects to
 
-- **brush-format:** the same bundle shape, JSON manifest and `derived_from` as `.zbrush`.
+- **brush-format:** the same bundle shape, JSON manifest and `derived_from` as `.zb`.
 - **library:** lineage is the library's organising principle; it reads `derived_from` from every document and layer.
 - **file-browser:** lists `.zyme` bundles as single files and thumbnails them by flattening.
 - **composter:** the garbage collection question.

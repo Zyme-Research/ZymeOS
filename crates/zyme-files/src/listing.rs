@@ -58,7 +58,7 @@ pub fn read(dir: &Path) -> io::Result<Vec<Entry>> {
 /// Zyme's bundle formats: directories that are one file to a person.
 const BUNDLES: [&str; 2] = [zyme_format::EXTENSION, zyme_brush::EXTENSION];
 
-/// A `.zyme` or `.zbrush`: a directory with the extension and a manifest. It's
+/// A `.zyme` or `.zb`: a directory with the extension and a manifest. It's
 /// listed, picked, opened, copied and trashed as one file, never gone into.
 /// *A chunk folder of hash names is nothing a person should navigate; macOS
 /// treats `.app` bundles the same way.*

@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [brush-designer, file-format, design-system]
-updated: 2026-10-13
+updated: 2026-10-14
 ---
 
 # Brush format
@@ -31,10 +31,10 @@ A Zyme brush is a **mask**: a greyscale image saying where, and how strongly, a 
 
 ## 3. Leaning
 
-- **Bundle layout,** with the extension `.zbrush`:
+- **Bundle layout,** with the extension `.zb` *(14 October 2026; it was `.zbrush`, which reads as Maxon's ZBrush, a well-known 3D sculpting tool)*:
 
   ```
-  torn-edge.zbrush/
+  torn-edge.zb/
   ├── manifest.json
   ├── mask.png        16-bit greyscale. White = full effect, black = none.
   ├── recipe.json     optional: the brush designer's step stack
@@ -84,7 +84,7 @@ A Zyme brush is a **mask**: a greyscale image saying where, and how strongly, a 
 
 ## 7. MVP
 
-The brush designer, with a canvas showing the mask: a stack of `noise`, `image` and `shape` sources and the operations above, rendered with wgpu, saved as a `.zbrush` bundle (manifest, 16-bit mask and recipe). `zyme-brush` reads and writes the manifest and mask. Nothing else consumes brushes yet. The first app to use them decides for itself what a stroke does.
+The brush designer, with a canvas showing the mask: a stack of `noise`, `image` and `shape` sources and the operations above, rendered with wgpu, saved as a `.zb` bundle (manifest, 16-bit mask and recipe). `zyme-brush` reads and writes the manifest and mask. Nothing else consumes brushes yet. The first app to use them decides for itself what a stroke does.
 
 **Built 13 October 2026** (`crates/zyme-brush/`, `crates/zyme-brush-designer/`). The recipe is a source plus a list of steps (`{"recipe": 1, "width", "height", "source", "steps"}`), so "a source comes first" can't be broken. The designer renders on its own wgpu device (one compute pass per step, `steps.wgsl`) and reads the mask back for the preview and the save. Saving builds the bundle beside the old one and swaps it in. Saving an opened brush under a new name sets `derived_from` to the old name. Gaps: masks are always 512 × 512 (no size control yet); an image source is chosen with a button through `zyme_app::pick_file`, which opens the platform's dialog until Zyme has its own file browser, so on the live ISO (no XDG portal) it can't pick anything yet; opening a brush re-renders its recipe rather than showing the stored mask.
 

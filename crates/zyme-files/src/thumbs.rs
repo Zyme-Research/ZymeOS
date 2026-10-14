@@ -24,7 +24,7 @@ pub const SIZE: u32 = 128;
 /// What can be thumbnailed: the rasters the image crate here decodes, and
 /// Zyme's own bundles.
 pub fn can_thumbnail(kind: &str) -> bool {
-    matches!(kind, "png" | "jpg" | "jpeg" | "gif" | "webp" | "tif" | "tiff" | "bmp" | "zyme" | "zbrush")
+    matches!(kind, "png" | "jpg" | "jpeg" | "gif" | "webp" | "tif" | "tiff" | "bmp" | "zyme" | "zb")
 }
 
 pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
@@ -205,7 +205,7 @@ mod tests {
         doc.layers.push(zyme_format::Layer::new("red", image::RgbaImage::from_pixel(300, 200, image::Rgba([255, 0, 0, 255]))));
         zyme_format::save(&collage, &mut doc).expect("save zyme");
 
-        let brush = dir.join("round.zbrush");
+        let brush = dir.join("round.zb");
         let manifest = zyme_brush::Manifest {
             zyme_brush: zyme_brush::VERSION,
             name: "round".to_owned(),
@@ -217,7 +217,7 @@ mod tests {
         zyme_brush::save(&brush, &zyme_brush::Brush { manifest, mask }).expect("save brush");
 
         let flat = decode(&collage).expect("zyme").to_rgba8();
-        let mask = decode(&brush).expect("zbrush").to_rgba8();
+        let mask = decode(&brush).expect("zb").to_rgba8();
         let _ = fs::remove_dir_all(&dir);
         assert_eq!((flat.width(), flat.height()), (300, 200));
         assert_eq!(*flat.get_pixel(10, 10), image::Rgba([255, 0, 0, 255]));

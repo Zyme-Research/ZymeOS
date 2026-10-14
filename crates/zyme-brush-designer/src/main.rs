@@ -1,5 +1,5 @@
 //! Brush Designer: builds brush masks from noise, image and shape sources
-//! through a stack of operations, and saves them as `.zbrush` bundles
+//! through a stack of operations, and saves them as `.zb` bundles
 //! (`core/brush-format.md`). What a brush does when used is up to each app.
 
 mod cards;
@@ -68,7 +68,7 @@ impl Designer {
             return Err("name the brush first".to_owned());
         }
         let target = brushes.join(format!("{}.{}", file_stem(name), zyme_brush::EXTENSION));
-        let staging = target.with_extension("zbrush-saving");
+        let staging = target.with_extension("zb-saving");
         if staging.exists() {
             fs::remove_dir_all(&staging).map_err(|e| e.to_string())?;
         }
@@ -113,7 +113,7 @@ impl Designer {
         };
         zyme_brush::save(&staging, &brush).map_err(|e| e.to_string())?;
 
-        let old = target.with_extension("zbrush-old");
+        let old = target.with_extension("zb-old");
         if target.exists() {
             fs::rename(&target, &old).map_err(|e| e.to_string())?;
         }
@@ -338,7 +338,7 @@ mod tests {
         assert!(first.iter().any(|&v| v != first[0]), "not a flat mask");
 
         let saved = designer.save("Torn Edge #2", &dir).expect("save");
-        assert_eq!(saved, dir.join("torn-edge-2.zbrush"));
+        assert_eq!(saved, dir.join("torn-edge-2.zb"));
         assert!(saved.join("inputs/1.png").exists(), "image copied in");
 
         let mut reopened = Designer { bundle: None, opened_as: None, ..designer };
