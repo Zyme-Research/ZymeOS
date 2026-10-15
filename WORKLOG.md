@@ -10,6 +10,21 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [21] #33 — Two-pane mode in zyme-files (2026-10-15)
+What: F3 (or a "split" toolbar button) splits zyme-files into two panes, each its own `Browser` (folder, path, history, selection, sort, view, 1 s disk check) held in a new `Panes` with an active index; Tab switches, a press activates. A drag let go in the other pane (empty space, a folder, a step of its path) goes through the same `drop_onto`, moved or Ctrl-copied. The split and both folders are remembered in `<config>/zyme/files.json`. zyme-files 0.5.0.
+Where: PR #36
+Choices:
+- Divider: a fixed half, no dragging. The second pane's path goes along its own top; the toolbar keeps the path only in a single window, so that view is unchanged.
+- Active-pane marker: the active pane's path strip sits on the theme's 8% wash (`Theme.wash`); nothing else changes.
+- Turning split on keeps the first pane active; the new pane copies its sort, hidden-files and view settings to start from, with an empty history. Off keeps the active pane (it becomes the only one).
+- Settings: a new `<config>/zyme/files.json` (`{split, panes, active}`, a pane in the trash remembered as `"trash"`), written after any action that changes it, quietly if it can't be. A single window remembers only that it isn't split, so it opens at home as before.
+- Launch with a remembered split: a path argument or `--trash` opens in the active pane, the other keeps its remembered folder; a remembered folder that's gone opens at home. Pick and save modes neither read nor write it, and offer no split (F3 and the button are off).
+- The other pane's whole area is a drop target (a `DropArea` under everything, boxed in ink while hovered), live only for a drag from the other pane (`Drops.from-pane`), so a pane never takes drops onto its own empty space; its last path step (its own folder) takes them too. `Drops.dropped` gained a pane argument; places ignore it.
+- After a copy or move finishes, the other pane reads its folder again too, with what landed selected if it landed there; the note goes to the pane it started in.
+- Each pane has its own `Thumbnailer` on the shared channel; finished thumbnails go to both panes, each keeping those of files it lists.
+- Per-pane Slint state is a `PaneState` struct plus separate rows and crumbs models per pane (`first-*`, `second-*`), so the rows aren't rebuilt when the cursor or selection moves.
+Files: crates/zyme-files/{src/main.rs,ui/app.slint,Cargo.toml}, components.md, core/drag-and-drop.md
+
 ## [20] #32 — Drag within a zyme-files window: onto folders, sidebar places and breadcrumbs (2026-10-15)
 What: In list and grid, a selected item or the whole selection drags (Slint's in-window `DragArea`/`DropArea`) onto a folder row, a sidebar place or a breadcrumb above, boxed in ink over the 22% line while hovered. Drops move (Ctrl copies) through `ops::paste` off the UI thread; Trash throws away; a new Pool place (`zyme_pool::ensure`) takes things at its top. Every target reduces to a `Landing` and `Browser::drop_onto(paths, landing, how)`, so #33's other pane is one more landing. zyme-files 0.4.0.
 Where: PR #35

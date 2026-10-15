@@ -45,8 +45,20 @@
 //! thread as a paste is; the Trash place throws away, and the Pool place
 //! puts things at the top of the Pool's folder (`zyme_pool::ensure`). Each
 //! target is reduced to a [`Landing`] and [`Browser::drop_onto`] does the
-//! rest, so anything that later takes drops (a second pane) is just one
-//! more landing. Nothing is dragged in the trash, or while picking or saving.
+//! rest, so anything that takes drops is just one more landing. Nothing is
+//! dragged in the trash, or while picking or saving.
+//!
+//! F3 (or the split button) splits the window into two panes side by side,
+//! each a [`Browser`] with its own folder, path, history, selection, sort and
+//! view, held in [`Panes`] with the one that's active: the last clicked, or
+//! the other one after Tab. The sidebar, toolbar, keys, menu and bottom bar
+//! act on it. A drag let go in the other pane lands in its folder (or a
+//! folder or step of the path in it), moved or (with Ctrl) copied, through
+//! the same [`Browser::drop_onto`]. Each pane follows the disk on its own.
+//! The split and both panes' folders are remembered in
+//! `<config>/zyme/files.json` ([`Settings`]) for the next launch; a path or
+//! `--trash` given then opens in the active pane, the other keeping its
+//! remembered folder. Split view isn't offered while picking or saving.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -58,6 +70,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 
 use futures_core::Stream;
+use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, DataTransfer, Image, Model, ModelRc, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 
 use zyme_files::clipboard::{self, Clip, Clipboard, Pasted};
@@ -125,8 +138,8 @@ enum Location {
 type PoolDir = fn() -> io::Result<PathBuf>;
 
 /// Where dragged things can be let go: a folder (one in the listing, a
-/// place, a step of the path; a second pane would be one more), the Pool's
-/// folder, or the trash.
+/// place, a step of the path, the other pane), the Pool's folder, or the
+/// trash.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Landing {
     Folder(PathBuf),
@@ -282,9 +295,15 @@ struct Browser {
     thumbs: HashMap<PathBuf, Image>,
     unthumbable: HashSet<PathBuf>,
     rows: Rc<VecModel<Row>>,
+    /// The path along the top, and the sidebar with this folder marked in
+    /// it: rebuilt with the rows.
+    crumbs_model: Rc<VecModel<Crumb>>,
+    places_model: Rc<VecModel<Place>>,
     /// The rows need rebuilding, not just their selection marks.
     stale: bool,
     scroll_to_top: bool,
+    /// Moves on each time the pane should scroll back to the top.
+    top: i32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -342,9 +361,27 @@ impl Browser {
             thumbs: HashMap::new(),
             unthumbable: HashSet::new(),
             rows: Rc::new(VecModel::default()),
+            crumbs_model: Rc::new(VecModel::default()),
+            places_model: Rc::new(VecModel::default()),
             stale: true,
             scroll_to_top: true,
+            top: 0,
         }
+    }
+
+    /// A second pane beside this one: browsing, with the same places, Pool
+    /// and clipboard, and this one's sort, hidden files and view to start
+    /// from. It opens nowhere until it's sent somewhere.
+    fn sibling(&self, thumbnailer: Thumbnailer) -> Self {
+        let mut pane = Browser::new(None, thumbnailer);
+        pane.places.clone_from(&self.places);
+        pane.pool = self.pool;
+        pane.clipboard = self.clipboard.clone();
+        pane.sort = self.sort;
+        pane.descending = self.descending;
+        pane.show_hidden = self.show_hidden;
+        pane.grid = self.grid;
+        pane
     }
 
     fn path(&self, index: usize) -> Option<&Path> {
@@ -430,6 +467,23 @@ impl Browser {
                 }
             },
             Location::Trash => self.open_trash(remember),
+        }
+    }
+
+    /// Opens where the window was asked to start: a folder, or a file's
+    /// folder with it selected. A picker starts in Pictures, where scans
+    /// and photos land; anything else, at home.
+    fn start_at(&mut self, start: Option<PathBuf>, choosing: bool) {
+        let start = start.or_else(|| if choosing { dirs::picture_dir() } else { None });
+        let start = start.filter(|path| path.exists()).or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("/"));
+        match (start.is_dir(), start.parent()) {
+            (false, Some(parent)) => {
+                self.open_dir(parent, false);
+                self.select_only(start);
+            }
+            _ => {
+                self.open_dir(&start, false);
+            }
         }
     }
 
@@ -838,7 +892,8 @@ impl Browser {
     }
 
     /// What a drop target in the window stands for: `kind` "row" (a folder
-    /// in the listing), "place" (the sidebar) or "crumb" (the path).
+    /// in the listing), "place" (the sidebar), "crumb" (the path) or "pane"
+    /// (anywhere else in this pane, from the other one: its folder).
     fn landing(&self, kind: &str, index: usize) -> Option<Landing> {
         match kind {
             "row" => {
@@ -851,6 +906,7 @@ impl Browser {
                 Location::Trash => Landing::Trash,
             }),
             "crumb" if !self.in_trash => self.crumbs().into_iter().nth(index).map(|(_, dir)| Landing::Folder(dir)),
+            "pane" if self.can_drag() => Some(Landing::Folder(self.dir.clone())),
             _ => None,
         }
     }
@@ -1046,12 +1102,12 @@ impl Browser {
 
     /// A thumbnail arrived. Results from an earlier request still count if
     /// the file is still here; only the queue behind them was dropped.
-    fn thumbnail_done(&mut self, done: thumbs::Done) {
+    fn thumbnail_done(&mut self, done: &thumbs::Done) {
         if self.entry(&done.path).is_none() {
             return;
         }
-        let Some(pixels) = done.pixels else {
-            self.unthumbable.insert(done.path);
+        let Some(pixels) = &done.pixels else {
+            self.unthumbable.insert(done.path.clone());
             return;
         };
         let image = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height()));
@@ -1062,12 +1118,13 @@ impl Browser {
             row.has_thumb = true;
             self.rows.set_row_data(index, row);
         }
-        self.thumbs.insert(done.path, image);
+        self.thumbs.insert(done.path.clone(), image);
     }
 
-    /// Pushes the state to the window. Rows are rebuilt only when the
-    /// listing changed; otherwise just their selection marks are touched.
-    fn present(&mut self, app: &App) {
+    /// Pushes this pane's state to its slot in the window (0 or 1). Rows are
+    /// rebuilt only when the listing changed; otherwise just their
+    /// selection marks are touched.
+    fn present_pane(&mut self, app: &App, slot: usize) {
         if self.stale {
             let rows: Vec<Row> = self.shown.iter().map(|&i| self.row(&self.entries[i])).collect();
             self.rows.set_vec(rows);
@@ -1087,9 +1144,9 @@ impl Browser {
                     trash: *place == Location::Trash,
                 })
                 .collect();
-            app.set_places(ModelRc::new(VecModel::from(places)));
+            self.places_model.set_vec(places);
             let crumbs: Vec<Crumb> = self.crumbs().into_iter().map(|(crumb, _)| crumb).collect();
-            app.set_crumbs(ModelRc::new(VecModel::from(crumbs)));
+            self.crumbs_model.set_vec(crumbs);
             self.stale = false;
             self.request_thumbnails();
         } else {
@@ -1104,11 +1161,48 @@ impl Browser {
             }
         }
         if std::mem::take(&mut self.scroll_to_top) {
-            app.set_scroll(0.0);
+            self.top = self.top.wrapping_add(1);
         }
-        let cursor = self.cursor.as_deref().and_then(|path| self.index_of(path));
-        app.set_cursor(cursor.map_or(-1, |i| i as i32));
+        let empty = match (self.filter.is_empty(), self.in_trash) {
+            (false, _) => "Nothing matches.",
+            (true, true) => "The trash is empty.",
+            (true, false) => "Empty.",
+        };
+        let state = PaneState {
+            cursor: self.cursor_index(),
+            sort_column: Column::ALL.iter().position(|c| *c == self.sort).unwrap_or(0) as i32,
+            sort_descending: self.descending,
+            in_trash: self.in_trash,
+            can_drag: self.can_drag(),
+            empty_text: empty.into(),
+            grid: self.grid,
+            top: self.top,
+        };
+        // The same models every time, so setting them again changes nothing.
+        let (rows, crumbs) = (ModelRc::from(Rc::clone(&self.rows)), ModelRc::from(Rc::clone(&self.crumbs_model)));
+        if slot == 0 {
+            app.set_first(state);
+            app.set_first_rows(rows);
+            app.set_first_crumbs(crumbs);
+        } else {
+            app.set_second(state);
+            app.set_second_rows(rows);
+            app.set_second_crumbs(crumbs);
+        }
+    }
 
+    /// Where the keyboard is, as a row of the window's (-1 for nowhere).
+    fn cursor_index(&self) -> i32 {
+        self.cursor.as_deref().and_then(|path| self.index_of(path)).map_or(-1, |i| i as i32)
+    }
+
+    /// Pushes what the rest of the window shows to it, from this pane: the
+    /// active one, whose sidebar, toolbar and bottom bar these are.
+    fn present_window(&mut self, app: &App) {
+        app.set_places(ModelRc::from(Rc::clone(&self.places_model)));
+        app.set_cursor(self.cursor_index());
+        app.set_row_count(self.shown.len() as i32);
+        app.set_grid_view(self.grid);
         app.set_can_back(!self.back.is_empty());
         app.set_can_forward(!self.forward.is_empty());
         app.set_can_up(!self.in_trash && self.dir.parent().is_some());
@@ -1125,18 +1219,10 @@ impl Browser {
         app.set_asking(question.into());
         app.set_ask_label(answer.into());
         app.set_show_hidden(self.show_hidden);
-        app.set_sort_column(Column::ALL.iter().position(|c| *c == self.sort).unwrap_or(0) as i32);
-        app.set_sort_descending(self.descending);
         app.set_selected_count(self.selection.len() as i32);
         app.set_can_paste(self.can_paste());
         app.set_status(self.summary().into());
         app.set_error(self.error.as_str().into());
-        let empty = match (self.filter.is_empty(), self.in_trash) {
-            (false, _) => "Nothing matches.",
-            (true, true) => "The trash is empty.",
-            (true, false) => "Empty.",
-        };
-        app.set_empty_text(empty.into());
         app.set_can_pick(
             matches!(self.picking, Some(Pick::Folder))
                 || self.single_selection().and_then(|path| self.entry(&path)).is_some_and(|e| self.pickable(e)),
@@ -1157,6 +1243,13 @@ impl Browser {
         let replacing = self.replacing.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy());
         app.set_replacing(replacing.unwrap_or_default().as_ref().into());
     }
+
+    /// Pushes this pane to the window as its only one.
+    #[cfg(test)]
+    fn present(&mut self, app: &App) {
+        self.present_pane(app, 0);
+        self.present_window(app);
+    }
 }
 
 /// A folder as people say it: under home, `~/Pictures`.
@@ -1176,29 +1269,268 @@ fn count(n: usize) -> String {
     if n == 1 { "1 item".to_owned() } else { format!("{n} items") }
 }
 
-/// The window and the state, for the callbacks to share.
+/// Where a remembered pane was: a folder, or the trash.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Remembered {
+    Folder(PathBuf),
+    Trash,
+}
+
+impl Remembered {
+    fn location(&self) -> Location {
+        match self {
+            Remembered::Folder(dir) => Location::Folder(dir.clone()),
+            Remembered::Trash => Location::Trash,
+        }
+    }
+}
+
+/// What `zyme-files` remembers between launches, in
+/// `<config>/zyme/files.json`: whether the window was split, and then where
+/// each pane was and which was active. A single window remembers nothing
+/// else: it opens where it's asked to, or at home.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+struct Settings {
+    #[serde(default)]
+    split: bool,
+    #[serde(default)]
+    panes: Vec<Remembered>,
+    #[serde(default)]
+    active: usize,
+}
+
+impl Settings {
+    /// `<config>/zyme/files.json`, beside the Pool's and the library's.
+    fn path() -> Option<PathBuf> {
+        dirs::config_dir().map(|config| config.join("zyme").join("files.json"))
+    }
+
+    /// What was saved at `path`; nothing if it's missing or unreadable.
+    fn load(path: &Path) -> Option<Settings> {
+        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    }
+
+    /// Writes them to `path`, whole or not at all.
+    fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+        let partial = path.with_extension("json.partial");
+        std::fs::write(&partial, json)?;
+        std::fs::rename(&partial, path)
+    }
+
+    /// The remembered split, if the window was split.
+    fn split_panes(&self) -> Option<(&[Remembered], usize)> {
+        (self.split && self.panes.len() == 2).then_some((self.panes.as_slice(), self.active.min(1)))
+    }
+}
+
+/// The window's panes: one, or two side by side, and which is active.
+struct Panes {
+    /// The first is on the left. Never empty, never more than two.
+    panes: Vec<Browser>,
+    active: usize,
+    /// Where a new pane's thumbnails go: the same channel as the first's.
+    thumbnails: futures_channel::mpsc::UnboundedSender<thumbs::Done>,
+    /// Where the split is remembered; none while picking or saving.
+    settings: Option<PathBuf>,
+    /// What was last written there.
+    saved: Option<Settings>,
+}
+
+impl Panes {
+    fn new(first: Browser, thumbnails: futures_channel::mpsc::UnboundedSender<thumbs::Done>) -> Self {
+        Panes { panes: vec![first], active: 0, thumbnails, settings: None, saved: None }
+    }
+
+    fn active(&self) -> &Browser {
+        &self.panes[self.active]
+    }
+
+    fn active_mut(&mut self) -> &mut Browser {
+        &mut self.panes[self.active]
+    }
+
+    fn split(&self) -> bool {
+        self.panes.len() > 1
+    }
+
+    /// A pane beside the first, opened at `to`, or at home if that can't be
+    /// read (the reason stays, as an error).
+    fn add_pane(&mut self, to: &Location) {
+        let mut pane = self.panes[0].sibling(Thumbnailer::new(self.thumbnails.clone()));
+        if !pane.go_to(to, false) {
+            let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+            pane.open_dir(&home, false);
+        }
+        self.panes.push(pane);
+    }
+
+    /// F3: split, the new pane on the active one's folder, the active one
+    /// staying active; or back to one pane, the active one. Never while
+    /// picking or saving.
+    fn toggle_split(&mut self) {
+        if self.active().picking.is_some() {
+            return;
+        }
+        if self.split() {
+            let kept = self.panes.swap_remove(self.active);
+            self.panes = vec![kept];
+            self.active = 0;
+        } else {
+            let here = self.active().here();
+            self.add_pane(&here);
+        }
+    }
+
+    /// Where the window opens: the remembered split if there is one (never
+    /// while picking or saving), then the trash or `start` when asked for,
+    /// in the active pane. Without a remembered split, the one pane opens on
+    /// `start` or as it always has.
+    fn open(&mut self, remembered: Option<&Settings>, trash: bool, start: Option<PathBuf>, choosing: bool) {
+        let restored = remembered.and_then(Settings::split_panes).filter(|_| !choosing);
+        if let Some((places, active)) = restored {
+            let first = places[0].location();
+            if !self.panes[0].go_to(&first, false) {
+                let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+                self.panes[0].open_dir(&home, false);
+            }
+            self.add_pane(&places[1].location());
+            self.active = active;
+        }
+        // The trash, when asked for. Where it can't be listed, the error
+        // shows over the remembered folder, or the home folder.
+        let pane = self.active_mut();
+        let in_trash = trash && !choosing && pane.open_trash(false);
+        if !in_trash && (restored.is_none() || start.is_some()) {
+            pane.start_at(start, choosing);
+        }
+    }
+
+    /// What's remembered of the window as it is now.
+    fn snapshot(&self) -> Settings {
+        if !self.split() {
+            return Settings::default();
+        }
+        let panes = self
+            .panes
+            .iter()
+            .map(|pane| if pane.in_trash { Remembered::Trash } else { Remembered::Folder(pane.dir.clone()) })
+            .collect();
+        Settings { split: true, panes, active: self.active }
+    }
+
+    /// Writes down the split and where the panes are, when that changed.
+    /// Failing to is no reason to stop browsing, so it's quiet.
+    fn remember(&mut self) {
+        let Some(path) = &self.settings else { return };
+        let now = self.snapshot();
+        if self.saved.as_ref() != Some(&now) && now.save(path).is_ok() {
+            self.saved = Some(now);
+        }
+    }
+
+    /// The poll, for every pane. True when any of them read its folder again.
+    fn follow_disk(&mut self) -> bool {
+        self.panes.iter_mut().fold(false, |any, pane| pane.follow_disk() | any)
+    }
+
+    /// What a drop in pane `pane` on target `kind` number `index` means, for
+    /// what the active pane is dragging (a drag starts with a press, which
+    /// makes its pane the active one). Places belong to no pane.
+    fn drop_onto(&mut self, pane: usize, kind: &str, index: usize, paths: Vec<PathBuf>, how: Paste) -> Option<Transfer> {
+        let target = if kind == "place" { self.active } else { pane };
+        let landing = self.panes.get(target)?.landing(kind, index)?;
+        self.active_mut().drop_onto(paths, landing, how)
+    }
+
+    /// A copy or move started in pane `source` finished: `done` tells that
+    /// pane, and the other one reads its folder again, with what landed
+    /// selected if it landed there.
+    fn finished(&mut self, source: usize, result: Result<Pasted, String>, done: impl FnOnce(&mut Browser, Result<Pasted, String>)) {
+        let landed = result.as_ref().map(|pasted| pasted.landed.as_slice()).unwrap_or_default();
+        for (index, pane) in self.panes.iter_mut().enumerate() {
+            if index == source {
+                continue;
+            }
+            let here = !pane.in_trash && landed.first().and_then(|path| path.parent()) == Some(pane.dir.as_path());
+            pane.reload(here.then(|| landed.to_vec()));
+        }
+        if let Some(pane) = self.panes.get_mut(source) {
+            done(pane, result);
+        }
+    }
+
+    /// Pushes every pane to the window, then the rest of it from the active
+    /// one.
+    fn present(&mut self, app: &App) {
+        app.set_split(self.split());
+        app.set_active_pane(self.active as i32);
+        for (slot, pane) in self.panes.iter_mut().enumerate() {
+            pane.present_pane(app, slot);
+        }
+        if !self.split() {
+            app.set_second_rows(ModelRc::default());
+            app.set_second_crumbs(ModelRc::default());
+        }
+        self.active_mut().present_window(app);
+    }
+}
+
+/// The window and its panes, for the callbacks to share.
 #[derive(Clone)]
 struct Ctx {
     app: slint::Weak<App>,
-    browser: Rc<RefCell<Browser>>,
+    panes: Rc<RefCell<Panes>>,
 }
 
 impl Ctx {
-    /// Runs one action. The last note or error goes as it starts: the next
-    /// action is what supersedes a message.
-    fn act(&self, action: impl FnOnce(&mut Browser)) {
+    /// Runs one action on the panes. The last notes and errors go as it
+    /// starts: the next action is what supersedes a message.
+    fn with(&self, action: impl FnOnce(&mut Panes)) {
         let Some(app) = self.app.upgrade() else { return };
-        let mut browser = self.browser.borrow_mut();
-        browser.note.clear();
-        browser.error.clear();
-        action(&mut browser);
-        browser.present(&app);
+        let mut panes = self.panes.borrow_mut();
+        for pane in &mut panes.panes {
+            pane.note.clear();
+            pane.error.clear();
+        }
+        action(&mut panes);
+        panes.present(&app);
+        panes.remember();
     }
 
-    /// Pastes what's on the shared clipboard into the open folder.
+    /// Runs one action on the active pane.
+    fn act(&self, action: impl FnOnce(&mut Browser)) {
+        self.with(|panes| action(panes.active_mut()));
+    }
+
+    /// Pane `pane` was pressed: it becomes the active one. Not an action,
+    /// so messages stay; a name being typed in the prompt is kept with the
+    /// pane it's for.
+    fn focus(&self, pane: usize) {
+        let Some(app) = self.app.upgrade() else { return };
+        let mut panes = self.panes.borrow_mut();
+        if pane == panes.active || pane >= panes.panes.len() {
+            return;
+        }
+        let leaving = panes.active_mut();
+        if leaving.prompt != Prompt::Closed {
+            leaving.prompt_text = app.get_prompt_text().into();
+        }
+        panes.active = pane;
+        panes.present(&app);
+        panes.remember();
+    }
+
+    /// Pastes what's on the shared clipboard into the active pane's folder.
     fn paste(&self) {
         let mut job = None;
-        self.act(|b| {
+        self.with(|panes| {
+            let source = panes.active;
+            let b = panes.active_mut();
             if b.busy || b.in_trash {
                 return;
             }
@@ -1206,34 +1538,31 @@ impl Ctx {
                 b.busy = true;
                 let how = clip.how;
                 b.note = format!("{} {}…", if how == Paste::Copy { "copying" } else { "moving" }, count(clip.paths.len()));
-                job = Some((b.clipboard.clone(), clip, b.dir.clone()));
+                job = Some((source, b.clipboard.clone(), clip, b.dir.clone()));
             }
         });
-        let Some((board, clip, dest)) = job else { return };
+        let Some((source, board, clip, dest)) = job else { return };
         let how = clip.how;
-        self.off_thread(move || clipboard::paste(&board, &clip, &dest), move |b, result| b.pasted(result, how));
+        self.off_thread(source, move || clipboard::paste(&board, &clip, &dest), move |b, result| b.pasted(result, how));
     }
 
-    /// A drag let go on drop target `kind` number `index`, carrying `data`,
-    /// with Ctrl (`copy`) or not.
-    fn dropped(&self, kind: &str, index: usize, data: &DataTransfer, copy: bool) {
+    /// A drag let go in pane `pane` on drop target `kind` number `index`,
+    /// carrying `data`, with Ctrl (`copy`) or not.
+    fn dropped(&self, pane: usize, kind: &str, index: usize, data: &DataTransfer, copy: bool) {
         let paths: Vec<PathBuf> = data.file_paths().map(|paths| paths.map(Path::to_owned).collect()).unwrap_or_default();
         let how = if copy { Paste::Copy } else { Paste::Move };
         let mut job = None;
-        self.act(|b| {
-            if let Some(landing) = b.landing(kind, index) {
-                job = b.drop_onto(paths, landing, how);
-            }
-        });
-        let Some(transfer) = job else { return };
+        self.with(|panes| job = panes.drop_onto(pane, kind, index, paths, how).map(|transfer| (panes.active, transfer)));
+        let Some((source, transfer)) = job else { return };
         let dest = transfer.dest.clone();
-        self.off_thread(move || transfer.run(), move |b, result| b.transferred(result, how, &dest));
+        self.off_thread(source, move || transfer.run(), move |b, result| b.transferred(result, how, &dest));
     }
 
     /// Copying can take a while, so it runs on its own thread and reports
-    /// back to this one, as an action.
+    /// back to this one, as an action, to the pane it started in.
     fn off_thread(
         &self,
+        source: usize,
         work: impl FnOnce() -> Result<Pasted, String> + Send + 'static,
         done: impl FnOnce(&mut Browser, Result<Pasted, String>) + 'static,
     ) {
@@ -1244,10 +1573,10 @@ impl Ctx {
         let ctx = self.clone();
         let waiting = slint::spawn_local(async move {
             let result = receive.await.unwrap_or_else(|_| Err("the copy stopped partway".to_owned()));
-            ctx.act(|b| done(b, result));
+            ctx.with(|panes| panes.finished(source, result, done));
         });
         if let Err(err) = waiting {
-            self.act(|b| b.pasted(Err(err.to_string()), Paste::Copy));
+            self.with(|panes| panes.finished(source, Err(err.to_string()), |b, result| b.pasted(result, Paste::Copy)));
         }
     }
 }
@@ -1280,8 +1609,7 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
         options.picking.then(|| if options.folder { Pick::Folder } else { Pick::File(options.extensions.clone()) })
     };
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
-    let mut browser = Browser::new(picking, Thumbnailer::new(send));
-    app.set_rows(ModelRc::from(browser.rows.clone()));
+    let mut browser = Browser::new(picking, Thumbnailer::new(send.clone()));
     app.set_separator(std::path::MAIN_SEPARATOR_STR.into());
     if options.saving {
         app.set_picking(true);
@@ -1305,65 +1633,57 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
         }
     }
 
-    // The trash, when asked for. Where it can't be listed, the error shows
-    // over the home folder instead.
-    let in_trash = options.trash && !choosing && browser.open_trash(false);
-    if !in_trash {
-        // A file to start at opens its folder with it selected. A picker
-        // starts in Pictures, where scans and photos land.
-        let start = options.start.clone().or_else(|| if choosing { dirs::picture_dir() } else { None });
-        let start = start.filter(|path| path.exists()).or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("/"));
-        match (start.is_dir(), start.parent()) {
-            (false, Some(parent)) => {
-                browser.open_dir(parent, false);
-                browser.select_only(start.clone());
-            }
-            _ => {
-                browser.open_dir(&start, false);
-            }
-        }
-    }
-    browser.present(&app);
+    let mut panes = Panes::new(browser, send);
+    // The split is remembered only for browsing.
+    panes.settings = Settings::path().filter(|_| !choosing);
+    let remembered = panes.settings.as_deref().and_then(Settings::load);
+    panes.open(remembered.as_ref(), options.trash, options.start, choosing);
+    panes.saved = remembered;
+    panes.present(&app);
 
-    let ctx = Ctx { app: app.as_weak(), browser: Rc::new(RefCell::new(browser)) };
+    let ctx = Ctx { app: app.as_weak(), panes: Rc::new(RefCell::new(panes)) };
     wire(&app, &ctx);
 
-    // Thumbnails arrive from the workers here, on the UI thread. They update
-    // their rows directly: they aren't actions, so they leave messages be.
-    let browser = Rc::clone(&ctx.browser);
+    // Thumbnails arrive from the workers here, on the UI thread, for every
+    // pane (each takes those of files it has). They update their rows
+    // directly: they aren't actions, so they leave messages be.
+    let panes = Rc::clone(&ctx.panes);
     slint::spawn_local(async move {
         while let Some(done) = std::future::poll_fn(|cx| Pin::new(&mut thumbnails).poll_next(cx)).await {
-            browser.borrow_mut().thumbnail_done(done);
+            for pane in &mut panes.borrow_mut().panes {
+                pane.thumbnail_done(&done);
+            }
         }
     })
     .map_err(|err| slint::PlatformError::Other(err.to_string()))?;
 
     // Once a second: a cut or copy made in another Zyme process (Paste
-    // follows it), and the open folder changing on disk. Neither is an
+    // follows it), and each pane's folder changing on disk. Neither is an
     // action, so messages stay.
     let watch = Timer::default();
     let watching = ctx.clone();
     watch.start(TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
-        let (Some(app), Ok(mut browser)) = (watching.app.upgrade(), watching.browser.try_borrow_mut()) else { return };
+        let (Some(app), Ok(mut panes)) = (watching.app.upgrade(), watching.panes.try_borrow_mut()) else { return };
         // Not mid-drag: rebuilding the rows would drop the drag with them.
         if app.global::<Drops>().get_active() {
             return;
         }
-        if browser.follow_disk() {
+        if panes.follow_disk() {
             // A prompt's text lives in the window while it's typed: kept, so
             // presenting doesn't put back what it said when it opened.
-            if browser.prompt != Prompt::Closed {
-                browser.prompt_text = app.get_prompt_text().into();
+            let active = panes.active_mut();
+            if active.prompt != Prompt::Closed {
+                active.prompt_text = app.get_prompt_text().into();
             }
-            browser.present(&app);
+            panes.present(&app);
         } else {
-            app.set_can_paste(browser.can_paste());
+            app.set_can_paste(panes.active().can_paste());
         }
     });
 
     app.run()?;
 
-    let picked = ctx.browser.borrow_mut().picked.take();
+    let picked = ctx.panes.borrow_mut().active_mut().picked.take();
     if !choosing {
         return Ok(ExitCode::SUCCESS);
     }
@@ -1494,12 +1814,25 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_cancel_pick(|| {
         let _ = slint::quit_event_loop();
     });
+    let c = ctx.clone();
+    app.on_toggle_split(move || c.with(Panes::toggle_split));
+    let c = ctx.clone();
+    app.on_pane_touched(move |pane| {
+        if let Ok(pane) = usize::try_from(pane) {
+            c.focus(pane);
+        }
+    });
+    let c = ctx.clone();
+    app.on_switch_pane(move || {
+        let other = 1 - c.panes.borrow().active.min(1);
+        c.focus(other);
+    });
     let drops = app.global::<Drops>();
     drops.on_carries_files(|data| data.has_file_paths());
     let c = ctx.clone();
-    drops.on_dropped(move |kind, index, data, copy| {
-        if let Ok(index) = usize::try_from(index) {
-            c.dropped(&kind, index, &data, copy);
+    drops.on_dropped(move |pane, kind, index, data, copy| {
+        if let (Ok(pane), Ok(index)) = (usize::try_from(pane), usize::try_from(index)) {
+            c.dropped(pane, &kind, index, &data, copy);
         }
     });
 }
@@ -1826,9 +2159,9 @@ mod tests {
         assert!(browser.shown.is_empty());
     }
 
-    /// A drop the window asked for: onto target `kind` number `index`, these
-    /// paths, with Ctrl or not.
-    type Asked = (String, i32, Vec<PathBuf>, bool);
+    /// A drop the window asked for: in pane `pane` onto target `kind` number
+    /// `index`, these paths, with Ctrl or not.
+    type Asked = (i32, String, i32, Vec<PathBuf>, bool);
 
     /// The window, driven by the pointer: what each drag asks Rust for.
     struct Window {
@@ -1841,16 +2174,16 @@ mod tests {
         fn new(browser: Browser) -> Self {
             let app = App::new().expect("window");
             app.window().set_size(LogicalSize::new(980.0, 640.0));
-            app.set_rows(ModelRc::from(browser.rows.clone()));
-            let ctx = Ctx { app: app.as_weak(), browser: Rc::new(RefCell::new(browser)) };
-            ctx.browser.borrow_mut().present(&app);
+            let (send, _receive) = futures_channel::mpsc::unbounded();
+            let ctx = Ctx { app: app.as_weak(), panes: Rc::new(RefCell::new(Panes::new(browser, send))) };
+            ctx.panes.borrow_mut().present(&app);
             wire(&app, &ctx);
             // Drops are logged, not done: doing them needs an event loop.
             let drops = Rc::new(RefCell::new(Vec::new()));
             let log = Rc::clone(&drops);
-            app.global::<Drops>().on_dropped(move |kind, index, data, copy| {
+            app.global::<Drops>().on_dropped(move |pane, kind, index, data, copy| {
                 let paths = data.file_paths().map(|paths| paths.map(Path::to_owned).collect()).unwrap_or_default();
-                log.borrow_mut().push((kind.to_string(), index, paths, copy));
+                log.borrow_mut().push((pane, kind.to_string(), index, paths, copy));
             });
             Window { app, ctx, drops }
         }
@@ -1880,9 +2213,34 @@ mod tests {
             self.send(WindowEvent::KeyReleased { text: Key::Control.into() });
         }
 
+        /// A point near the bottom of the element labelled `label`, where a
+        /// pane's listing is empty.
+        fn low_in(&self, label: &str) -> (f32, f32) {
+            let element = ElementHandle::find_by_accessible_label(&self.app, label).next().expect(label);
+            let (at, size) = (element.absolute_position(), element.size());
+            (at.x + size.width / 2.0, at.y + size.height - 24.0)
+        }
+
+        fn key(&self, key: Key) {
+            self.send(WindowEvent::KeyPressed { text: key.into() });
+            self.send(WindowEvent::KeyReleased { text: key.into() });
+        }
+
+        fn key_with_ctrl(&self, text: &str) {
+            self.send(WindowEvent::KeyPressed { text: Key::Control.into() });
+            self.send(WindowEvent::KeyPressed { text: text.into() });
+            self.send(WindowEvent::KeyReleased { text: text.into() });
+            self.send(WindowEvent::KeyReleased { text: Key::Control.into() });
+        }
+
         /// From the press to over `label`, then let go there, Ctrl held if `ctrl`.
         fn drag_onto(&self, from: &str, label: &str, ctrl: bool) {
-            let (from, to) = (self.centre(from), self.centre(label));
+            self.drag_to(from, self.centre(label), ctrl);
+        }
+
+        /// From the press to `to`, then let go there, Ctrl held if `ctrl`.
+        fn drag_to(&self, from: &str, to: (f32, f32), ctrl: bool) {
+            let from = self.centre(from);
             for step in 1..=6u8 {
                 let t = f32::from(step) / 6.0;
                 if ctrl && step == 3 {
@@ -1902,7 +2260,7 @@ mod tests {
         }
 
         fn selected(&self) -> Vec<PathBuf> {
-            self.ctx.browser.borrow().selected()
+            self.ctx.panes.borrow().active().selected()
         }
     }
 
@@ -1927,21 +2285,21 @@ mod tests {
         ui.press("a.png");
         assert_eq!(ui.selected(), [work.join("a.png")]);
         ui.drag_onto("a.png", "sub", false);
-        assert_eq!(ui.take(), [("row".to_owned(), sub, vec![work.join("a.png")], false)]);
+        assert_eq!(ui.take(), [(0, "row".to_owned(), sub, vec![work.join("a.png")], false)]);
         assert!(!ui.app.global::<Drops>().get_active(), "the drag is over");
 
         // Onto the parent in the path, with Ctrl at the drop: a copy.
         ui.press("a.png");
         ui.drag_onto("a.png", &parent_name, true);
-        assert_eq!(ui.take(), [("crumb".to_owned(), parent, vec![work.join("a.png")], true)]);
+        assert_eq!(ui.take(), [(0, "crumb".to_owned(), parent, vec![work.join("a.png")], true)]);
 
         // Onto the Desktop place; onto the Trash, where Ctrl makes no difference.
         ui.press("a.png");
         ui.drag_onto("a.png", "Desktop", false);
-        assert_eq!(ui.take(), [("place".to_owned(), 0, vec![work.join("a.png")], false)]);
+        assert_eq!(ui.take(), [(0, "place".to_owned(), 0, vec![work.join("a.png")], false)]);
         ui.press("a.png");
         ui.drag_onto("a.png", "Trash", true);
-        assert_eq!(ui.take(), [("place".to_owned(), 1, vec![work.join("a.png")], false)]);
+        assert_eq!(ui.take(), [(0, "place".to_owned(), 1, vec![work.join("a.png")], false)]);
 
         // A multi-selection drags whole, by any of its items: a plain press on
         // one that's selected keeps the rest until the release.
@@ -1950,7 +2308,7 @@ mod tests {
         ui.press("b.png");
         assert_eq!(ui.selected().len(), 2, "kept for the drag");
         ui.drag_onto("b.png", "sub", false);
-        assert_eq!(ui.take(), [("row".to_owned(), sub, vec![work.join("a.png"), work.join("b.png")], false)]);
+        assert_eq!(ui.take(), [(0, "row".to_owned(), sub, vec![work.join("a.png"), work.join("b.png")], false)]);
 
         // A click without a drag still selects only what was clicked.
         ui.press("b.png");
@@ -1970,10 +2328,10 @@ mod tests {
         assert!(ui.take().is_empty());
 
         // The grid drags the same way.
-        ui.app.set_grid_view(true);
+        ui.app.invoke_view_changed(true);
         ui.press("a.png");
         ui.drag_onto("a.png", "sub", false);
-        assert_eq!(ui.take(), [("row".to_owned(), sub, vec![work.join("a.png")], false)]);
+        assert_eq!(ui.take(), [(0, "row".to_owned(), sub, vec![work.join("a.png")], false)]);
 
         // Picking: nothing drags.
         ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
@@ -1981,5 +2339,231 @@ mod tests {
         ui.press("a.png");
         ui.drag_onto("a.png", "Desktop", false);
         assert!(ui.take().is_empty());
+    }
+
+    /// A browser at `dir` with a scratch Pool and the one place given.
+    fn browser_at(dir: &Path, places: Vec<(String, Location)>) -> Browser {
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut browser = Browser::new(None, Thumbnailer::new(send));
+        browser.pool = scratch_pool;
+        browser.places = places;
+        assert!(browser.open_dir(dir, false));
+        browser
+    }
+
+    fn names(browser: &Browser) -> Vec<&str> {
+        browser.shown.iter().map(|&i| browser.entries[i].name.as_str()).collect()
+    }
+
+    #[test]
+    fn f3_splits_the_window_tab_switches_and_drags_cross_between_panes() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new("split-ui", &["left/a.png", "left/b.png", "right/c.png"], &["left/inner", "right/deep"]);
+        let (left, right) = (scratch.0.join("left"), scratch.0.join("right"));
+        let ui = Window::new(browser_at(&left, Vec::new()));
+        let pane = |index: usize| ui.ctx.panes.borrow().panes.get(index).map(|pane| (pane.dir.clone(), pane.back.clone()));
+        let active = || ui.ctx.panes.borrow().active;
+
+        // F3: a second pane, on the same folder, the first still active.
+        ui.key(Key::F3);
+        assert!(ui.app.get_split());
+        assert_eq!(pane(1), Some((left.clone(), Vec::new())));
+        assert_eq!(active(), 0);
+
+        // Tab: the second is active, and browses on its own, with its own
+        // history, sort and view.
+        ui.key(Key::Tab);
+        assert_eq!((active(), ui.app.get_active_pane()), (1, 1));
+        ui.ctx.act(|b| b.go(right.clone()));
+        ui.app.invoke_sort_by(2);
+        ui.app.invoke_view_changed(true);
+        assert_eq!(pane(0), Some((left.clone(), Vec::new())));
+        assert_eq!(pane(1), Some((right.clone(), vec![Location::Folder(left.clone())])));
+        {
+            let panes = ui.ctx.panes.borrow();
+            assert!(panes.panes[1].sort == Column::Modified && panes.panes[1].grid);
+            assert!(panes.panes[0].sort == Column::Name && !panes.panes[0].grid);
+        }
+        assert!(ui.app.get_second().grid && !ui.app.get_first().grid);
+        assert!(ui.app.get_grid_view(), "the toolbar shows the active pane's view");
+
+        // A press in the first pane makes it the active one, and selects there.
+        ui.press("a.png");
+        assert_eq!(active(), 0);
+        assert_eq!(ui.selected(), [left.join("a.png")]);
+        assert_eq!(ui.ctx.panes.borrow().panes[1].selection.len(), 0, "each pane has its own selection");
+
+        // Tab is the filter's while it has the keys.
+        ui.key_with_ctrl("f");
+        ui.key(Key::Tab);
+        assert_eq!(active(), 0);
+        ui.key(Key::Escape);
+        ui.press("a.png");
+
+        // Dragged onto the other pane's empty space: into its folder, moved;
+        // onto a folder in it with Ctrl, copied; onto its path's last step,
+        // its folder too.
+        ui.drag_to("a.png", ui.low_in("pane 2"), false);
+        assert_eq!(ui.take(), [(1, "pane".to_owned(), 0, vec![left.join("a.png")], false)]);
+        let deep = index_named(&ui.ctx.panes.borrow().panes[1], "deep") as i32;
+        ui.press("a.png");
+        ui.drag_onto("a.png", "deep", true);
+        assert_eq!(ui.take(), [(1, "row".to_owned(), deep, vec![left.join("a.png")], true)]);
+        let last = ui.ctx.panes.borrow().panes[1].crumbs().len() as i32 - 1;
+        ui.press("a.png");
+        ui.drag_onto("a.png", "right", false);
+        assert_eq!(ui.take(), [(1, "crumb".to_owned(), last, vec![left.join("a.png")], false)]);
+        // Its own pane's empty space isn't a target.
+        ui.press("a.png");
+        ui.drag_to("a.png", ui.low_in("pane 1"), false);
+        assert!(ui.take().is_empty());
+
+        // F3 again: back to one pane, the active one.
+        ui.key(Key::Tab);
+        ui.key(Key::F3);
+        assert!(!ui.app.get_split());
+        assert_eq!(pane(0), Some((right.clone(), vec![Location::Folder(left.clone())])));
+        assert_eq!(pane(1), None);
+        assert_eq!(active(), 0);
+
+        // Not while picking.
+        ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
+        ui.app.set_picking(true);
+        ui.key(Key::F3);
+        assert!(!ui.app.get_split());
+    }
+
+    #[test]
+    fn a_drop_in_the_other_pane_moves_there_and_ctrl_copies() {
+        let scratch = Scratch::new("split-drop", &["left/a.png", "left/b.png", "right/c.png"], &["left", "right/deep"]);
+        let (left, right) = (scratch.0.join("left"), scratch.0.join("right"));
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut panes = Panes::new(browser_at(&left, Vec::new()), send);
+        panes.toggle_split();
+        panes.panes[1].go(right.clone());
+        assert_eq!(panes.active, 0);
+
+        // Done the way the window does it, without the thread.
+        let drop_now = |panes: &mut Panes, pane: usize, kind: &str, index: usize, path: PathBuf, how: Paste| {
+            let source = panes.active;
+            let transfer = panes.drop_onto(pane, kind, index, vec![path], how).expect("a transfer");
+            let result = transfer.run();
+            panes.finished(source, result, |b, result| b.transferred(result, how, &transfer.dest));
+        };
+
+        // Onto the other pane: moved, and selected there.
+        drop_now(&mut panes, 1, "pane", 0, left.join("a.png"), Paste::Move);
+        assert!(right.join("a.png").is_file() && !left.join("a.png").exists());
+        assert_eq!(names(&panes.panes[0]), ["b.png"]);
+        assert_eq!(names(&panes.panes[1]), ["deep", "a.png", "c.png"]);
+        assert!(panes.panes[1].selection.contains(&right.join("a.png")));
+        assert_eq!(panes.panes[0].note, "moved 1 item to right");
+
+        // With Ctrl: copied.
+        drop_now(&mut panes, 1, "pane", 0, left.join("b.png"), Paste::Copy);
+        assert!(right.join("b.png").is_file() && left.join("b.png").is_file());
+
+        // Onto a folder in the other pane.
+        let deep = index_named(&panes.panes[1], "deep");
+        drop_now(&mut panes, 1, "row", deep, left.join("b.png"), Paste::Move);
+        assert!(right.join("deep/b.png").is_file() && !left.join("b.png").exists());
+
+        // From the second pane back into the first.
+        panes.active = 1;
+        drop_now(&mut panes, 0, "pane", 0, right.join("c.png"), Paste::Move);
+        assert!(left.join("c.png").is_file());
+        assert_eq!(names(&panes.panes[0]), ["c.png"]);
+
+        // Never into a pane in the trash.
+        panes.panes[0].in_trash = true;
+        assert!(panes.drop_onto(0, "pane", 0, vec![right.join("a.png")], Paste::Move).is_none());
+        panes.panes[0].in_trash = false;
+
+        // Back to one pane, the active one; picking never splits.
+        panes.toggle_split();
+        assert_eq!(panes.panes.len(), 1);
+        assert_eq!(panes.active().dir, right);
+        panes.active_mut().picking = Some(Pick::Folder);
+        panes.toggle_split();
+        assert!(!panes.split());
+    }
+
+    /// A scratch `XDG_CONFIG_HOME`, set once for this test process, so the
+    /// real settings are never touched.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn scratch_config() -> &'static Path {
+        static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        HOME.get_or_init(|| {
+            let home = std::env::temp_dir().join(format!("zyme-files-config-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&home);
+            fs::create_dir_all(&home).expect("scratch config home");
+            // SAFETY: set once, and only ever to this one value; nothing else
+            // in these tests reads the config folder.
+            unsafe { std::env::set_var("XDG_CONFIG_HOME", &home) };
+            home
+        })
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn the_split_and_both_folders_come_back_at_the_next_launch() {
+        let config = scratch_config();
+        let path = Settings::path().expect("a config folder");
+        assert_eq!(path, config.join("zyme/files.json"));
+        let scratch = Scratch::new("remember", &["three/x.png"], &["one", "two", "three"]);
+        let (one, two, three) = (scratch.0.join("one"), scratch.0.join("two"), scratch.0.join("three"));
+        let launch = |dir: &Path| {
+            let (send, _receive) = futures_channel::mpsc::unbounded();
+            let mut panes = Panes::new(browser_at(dir, Vec::new()), send);
+            panes.settings = Some(path.clone());
+            panes
+        };
+
+        // One pane remembers nothing but that.
+        let mut panes = launch(&one);
+        panes.remember();
+        assert_eq!(Settings::load(&path), Some(Settings::default()));
+
+        // Split, the second pane gone to another folder and active.
+        panes.toggle_split();
+        panes.active = 1;
+        panes.active_mut().go(two.clone());
+        panes.remember();
+        let saved = Settings::load(&path).expect("saved");
+        let both = vec![Remembered::Folder(one.clone()), Remembered::Folder(two.clone())];
+        assert_eq!(saved, Settings { split: true, panes: both, active: 1 });
+
+        // The next launch, without a path: both panes where they were.
+        let home = dirs::home_dir().expect("home");
+        let mut next = launch(&home);
+        next.open(Some(&saved), false, None, false);
+        assert!(next.split());
+        assert_eq!((next.panes[0].dir.as_path(), next.panes[1].dir.as_path(), next.active), (one.as_path(), two.as_path(), 1));
+
+        // With a path: it opens in the active pane, the other keeps its own.
+        let mut asked = launch(&home);
+        asked.open(Some(&saved), false, Some(three.join("x.png")), false);
+        assert_eq!((asked.panes[0].dir.as_path(), asked.active().dir.as_path()), (one.as_path(), three.as_path()));
+        assert!(asked.active().selection.contains(&three.join("x.png")));
+
+        // A folder that's gone opens at home instead.
+        let mut gone = saved.clone();
+        gone.panes[0] = Remembered::Folder(scratch.0.join("gone"));
+        let mut moved = launch(&home);
+        moved.open(Some(&gone), false, None, false);
+        assert_eq!(moved.panes[0].dir, home);
+
+        // Picking and saving don't split.
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut picker = Panes::new(Browser::new(Some(Pick::Folder), Thumbnailer::new(send.clone())), send);
+        picker.open(Some(&saved), false, Some(one.clone()), true);
+        assert!(!picker.split());
+        assert_eq!(picker.active().dir, one);
+
+        // Back to one pane: remembered as one.
+        panes.toggle_split();
+        panes.remember();
+        assert_eq!(Settings::load(&path).map(|settings| settings.split), Some(false));
+        let _ = fs::remove_dir_all(config.join("zyme"));
     }
 }

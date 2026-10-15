@@ -5,7 +5,9 @@
 // when it was deleted, and the actions are the trash's: put back, delete
 // forever, empty trash, the last two asked first in the bottom bar. Outside
 // the trash and the pickers, the selection drags onto folders, places and
-// steps of the path (see `Drops`).
+// steps of the path (see `Drops`). F3 (or the split button) shows two folders
+// side by side, each a `Pane` with its own path, history, selection, sort and
+// view; the last one clicked is the active one, and Tab switches.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem } from "@zyme/controls.slint";
 
@@ -34,6 +36,19 @@ export struct Place {
     trash: bool,
 }
 
+// What a pane shows besides its rows and its path, set as a whole by the
+// Rust side. `top` moves on when the pane should scroll back to the top.
+export struct PaneState {
+    cursor: int,
+    sort-column: int,
+    sort-descending: bool,
+    in-trash: bool,
+    can-drag: bool,
+    empty-text: string,
+    grid: bool,
+    top: int,
+}
+
 // A step of the path. `separator` draws the path separator before it.
 export struct Crumb {
     name: string,
@@ -46,8 +61,8 @@ export struct Crumb {
 // carries the selection as file paths; whatever it's let go on (a folder in
 // the listing, a place, a step of the path) says what it is and where, and
 // the Rust side decides what that means: these paths, into that folder,
-// moved, or copied with Ctrl. Anything else that takes drops later (a second
-// pane) calls `drop` the same way.
+// moved, or copied with Ctrl. In split view the other pane takes drops too:
+// anywhere in it that isn't a folder means its own folder.
 export global Drops {
     // The selection's paths, carried by a selected row's drag.
     in property <data-transfer> selection;
@@ -57,10 +72,12 @@ export global Drops {
     in property <data-transfer> idle;
     // A drag is under way: what it carries is drawn faded where it was.
     in-out property <bool> active;
+    // The pane the drag started in (0 or 1).
+    in-out property <int> from-pane;
     pure callback carries-files(data-transfer) -> bool;
-    // Let go on target `kind` ("row", "place", "crumb") number `index`,
-    // with Ctrl (copy).
-    callback dropped(string, int, data-transfer, bool);
+    // Let go in pane `pane` on target `kind` ("row", "place", "crumb",
+    // "pane") number `index`, with Ctrl (copy). Places belong to no pane.
+    callback dropped(int, string, int, data-transfer, bool);
 
     // What a target offers while a drag is over it: nothing for a drag with
     // no paths, a move for the trash, else move, or copy with Ctrl.
@@ -71,8 +88,8 @@ export global Drops {
         return into-trash ? DragAction.move : proposed;
     }
 
-    public function drop(kind: string, index: int, data: data-transfer, proposed: DragAction) -> DragAction {
-        root.dropped(kind, index, data, proposed == DragAction.copy);
+    public function drop(pane: int, kind: string, index: int, data: data-transfer, proposed: DragAction) -> DragAction {
+        root.dropped(pane, kind, index, data, proposed == DragAction.copy);
         return proposed;
     }
 }
@@ -122,6 +139,10 @@ component Selectable inherits Rectangle {
     in property <bool> into-trash;
     in property <string> kind;
     in property <int> index;
+    // The pane it's in.
+    in property <int> pane;
+    // Any press on it, before anything else: its pane becomes the active one.
+    callback touched();
     callback pressed(bool, bool);
     callback activated();
     // A right-click, at the pointer in window coordinates.
@@ -136,7 +157,7 @@ component Selectable inherits Rectangle {
     border-width: Theme.hairline;
     border-color: root.selected || root.target ? Theme.ink : touch.has-hover || root.cursor ? Theme.line : transparent;
     background: root.target ? Theme.line : transparent;
-    opacity: Drops.active && root.selected && root.draggable ? 0.5 : 1;
+    opacity: Drops.active && root.selected && root.draggable && Drops.from-pane == root.pane ? 0.5 : 1;
     animate border-color, background { duration: Theme.border-motion; }
 
     @children
@@ -144,7 +165,7 @@ component Selectable inherits Rectangle {
     dropper := DropArea {
         enabled: root.accepts;
         can-drop(event) => { return Drops.accept(root.into-trash, event.data, event.proposed-action); }
-        dropped(event) => { return Drops.drop(root.kind, root.index, event.data, event.proposed-action); }
+        dropped(event) => { return Drops.drop(root.pane, root.kind, root.index, event.data, event.proposed-action); }
     }
 
     DragArea {
@@ -153,6 +174,9 @@ component Selectable inherits Rectangle {
         allow-move: true;
         allow-copy: true;
         changed dragging => {
+            if self.dragging {
+                Drops.from-pane = root.pane;
+            }
             Drops.active = self.dragging;
             root.deferred = false;
         }
@@ -160,6 +184,9 @@ component Selectable inherits Rectangle {
 
         touch := TouchArea {
             pointer-event(event) => {
+                if event.kind == PointerEventKind.down && (event.button == PointerEventButton.left || event.button == PointerEventButton.right) {
+                    root.touched();
+                }
                 if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                     root.deferred = root.draggable && root.selected && !event.modifiers.control && !event.modifiers.shift;
                     if !root.deferred {
@@ -199,6 +226,9 @@ component PlaceRow inherits Selectable {
 component Crumbs inherits Rectangle {
     in property <[Crumb]> crumbs;
     in property <string> separator;
+    // The pane whose path it is, and whether that pane takes drops at all.
+    in property <int> pane;
+    in property <bool> can-drag;
     callback go(int);
 
     clip: true;
@@ -238,10 +268,11 @@ component Crumbs inherits Rectangle {
                     mouse-cursor: pointer;
                     clicked => { root.go(index); }
                 }
+                // Its own folder too, for a drag from the other pane.
                 dropper := DropArea {
-                    enabled: crumb.accepts;
+                    enabled: crumb.accepts || (index == root.crumbs.length - 1 && root.can-drag && Drops.active && Drops.from-pane != root.pane);
                     can-drop(event) => { return Drops.accept(false, event.data, event.proposed-action); }
-                    dropped(event) => { return Drops.drop("crumb", index, event.data, event.proposed-action); }
+                    dropped(event) => { return Drops.drop(root.pane, "crumb", index, event.data, event.proposed-action); }
                 }
             }
         }
@@ -429,23 +460,295 @@ component ScrollRule inherits Rectangle {
     }
 }
 
+// One folder, as a list or a grid: the window's only one, or one of two side
+// by side in split view, where its path goes along its top and the active
+// pane's path sits on the 8% wash. Everything it shows besides the rows and
+// the path is in `state`; anything pressed in it calls `touched` first, so
+// the window knows which pane is active before acting on it.
+component Pane inherits Rectangle {
+    in property <int> pane;
+    in property <PaneState> state;
+    in property <[Row]> rows;
+    in property <[Crumb]> crumbs;
+    in property <string> separator;
+    // Split view: the path is the pane's own, along its top.
+    in property <bool> header;
+    in property <bool> active;
+    // How many items a line holds, and how many a page: for the keys.
+    out property <int> per-line: root.state.grid ? root.columns : 1;
+    out property <int> page: root.per-line * max(1, floor(root.view-height / root.pitch));
+
+    callback touched();
+    callback press(int, bool, bool);
+    callback activate(int);
+    // A right-click on row `index`, saying whether it's selected, or on empty
+    // space (-1), at the pointer in window coordinates.
+    callback context(int, bool, length, length);
+    callback clear-selection();
+    callback sort-by(int);
+    callback go-crumb(int);
+
+    property <length> cell-width: 132px;
+    property <length> cell-height: 152px;
+    property <length> row-pitch: Theme.control + 2px;
+    property <int> columns: max(1, floor((body.width - 16px) / root.cell-width));
+    property <length> pitch: root.state.grid ? root.cell-height : root.row-pitch;
+    property <length> lead: root.state.grid ? 8px : 0px;
+    property <length> view-height: root.state.grid ? body.height : body.height - Theme.control - Theme.hairline;
+    // The folder's scroll position, back to 0 whenever `state.top` moves on.
+    property <length> scroll;
+    property <int> cursor: root.state.cursor;
+    property <bool> grid: root.state.grid;
+    property <int> top: root.state.top;
+
+    accessible-role: list;
+    accessible-label: "pane " + (root.pane + 1);
+
+    // Keeps the cursor on screen as the keyboard moves it.
+    function reveal(index: int) {
+        if index < 0 {
+            return;
+        }
+        let top = floor(index / root.per-line) * root.pitch + root.lead;
+        if top < -root.scroll {
+            root.scroll = -top;
+        } else if top + root.pitch > root.view-height - root.scroll {
+            root.scroll = -(top + root.pitch + root.lead - root.view-height);
+        }
+    }
+
+    changed cursor => { root.reveal(root.cursor); }
+    changed grid => {
+        root.scroll = 0;
+        root.reveal(root.cursor);
+    }
+    changed top => { root.scroll = 0; }
+
+    // Under everything: a drag from the other pane let go anywhere here that
+    // isn't a folder lands in this pane's folder.
+    dropper := DropArea {
+        enabled: root.state.can-drag && Drops.active && Drops.from-pane != root.pane;
+        can-drop(event) => { return Drops.accept(false, event.data, event.proposed-action); }
+        dropped(event) => { return Drops.drop(root.pane, "pane", 0, event.data, event.proposed-action); }
+    }
+
+    VerticalLayout {
+        if root.header: Rectangle {
+            height: 34px;
+            background: root.active ? Theme.wash : transparent;
+            animate background { duration: Theme.border-motion; }
+
+            TouchArea { clicked => { root.touched(); } }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                Crumbs {
+                    crumbs: root.crumbs;
+                    separator: root.separator;
+                    pane: root.pane;
+                    can-drag: root.state.can-drag;
+                    go(index) => {
+                        root.touched();
+                        root.go-crumb(index);
+                    }
+                }
+            }
+        }
+        if root.header: HRule { }
+
+        body := Rectangle {
+            vertical-stretch: 1;
+
+            if !root.state.grid: VerticalLayout {
+                Rectangle {
+                    height: Theme.control;
+                    HorizontalLayout {
+                        padding-left: Lanes.padding + Theme.hairline;
+                        padding-right: Lanes.padding + Theme.hairline;
+                        spacing: Lanes.spacing;
+
+                        Rectangle { width: Lanes.icon; }
+                        Head {
+                            horizontal-stretch: 1;
+                            text: "NAME";
+                            sorted: root.state.sort-column == 0;
+                            descending: root.state.sort-descending;
+                            clicked => { root.touched(); root.sort-by(0); }
+                        }
+                        Head {
+                            width: root.state.in-trash ? Lanes.from : Lanes.size;
+                            right: !root.state.in-trash;
+                            text: root.state.in-trash ? "FROM" : "SIZE";
+                            sorted: root.state.sort-column == 1;
+                            descending: root.state.sort-descending;
+                            clicked => { root.touched(); root.sort-by(1); }
+                        }
+                        Head {
+                            width: Lanes.modified;
+                            text: root.state.in-trash ? "DELETED" : "MODIFIED";
+                            sorted: root.state.sort-column == 2;
+                            descending: root.state.sort-descending;
+                            clicked => { root.touched(); root.sort-by(2); }
+                        }
+                        Head {
+                            width: Lanes.kind;
+                            text: "KIND";
+                            sorted: root.state.sort-column == 3;
+                            descending: root.state.sort-descending;
+                            clicked => { root.touched(); root.sort-by(3); }
+                        }
+                    }
+                }
+                HRule { }
+
+                Rectangle {
+                    vertical-stretch: 1;
+
+                    list := Flickable {
+                        // The wheel scrolls; a mouse drag drags files, not the view.
+                        mouse-drag-pan-enabled: false;
+                        content-width: self.width;
+                        content-height: max(self.height, root.rows.length * root.row-pitch);
+                        content-y <=> root.scroll;
+
+                        // Empty space: a click there selects nothing.
+                        TouchArea {
+                            width: list.width;
+                            height: list.content-height;
+                            clicked => { root.clear-selection(); }
+                            pointer-event(event) => {
+                                if event.kind == PointerEventKind.down {
+                                    root.touched();
+                                }
+                                if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                    root.context(-1, false, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                            }
+                        }
+
+                        for row[index] in root.rows: ListRow {
+                            x: 0;
+                            y: index * root.row-pitch;
+                            width: list.width;
+                            item: row;
+                            trash: root.state.in-trash;
+                            selected: row.selected;
+                            cursor: index == root.cursor;
+                            draggable: root.state.can-drag;
+                            drag-data: row.selected ? Drops.selection : Drops.idle;
+                            // A folder takes drops, unless it's being dragged.
+                            accepts: root.state.can-drag && row.dir && (!row.selected || Drops.from-pane != root.pane);
+                            kind: "row";
+                            index: index;
+                            pane: root.pane;
+                            touched => { root.touched(); }
+                            pressed(ctrl, shift) => { root.press(index, ctrl, shift); }
+                            activated => { root.activate(index); }
+                            context(x, y) => { root.context(index, row.selected, x, y); }
+                        }
+                    }
+                    ScrollRule {
+                        x: parent.width - self.width;
+                        height: parent.height;
+                        content: list.content-height;
+                        offset <=> root.scroll;
+                    }
+                }
+            }
+
+            if root.state.grid: Rectangle {
+                grid := Flickable {
+                    // The wheel scrolls; a mouse drag drags files, not the view.
+                    mouse-drag-pan-enabled: false;
+                    content-width: self.width;
+                    content-height: max(self.height, ceil(root.rows.length / root.columns) * root.cell-height + 16px);
+                    content-y <=> root.scroll;
+
+                    TouchArea {
+                        width: grid.width;
+                        height: grid.content-height;
+                        clicked => { root.clear-selection(); }
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.down {
+                                root.touched();
+                            }
+                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                root.context(-1, false, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
+                    }
+
+                    for row[index] in root.rows: GridCell {
+                        x: 8px + mod(index, root.columns) * root.cell-width;
+                        y: 8px + floor(index / root.columns) * root.cell-height;
+                        width: root.cell-width - 4px;
+                        height: root.cell-height - 4px;
+                        item: row;
+                        selected: row.selected;
+                        cursor: index == root.cursor;
+                        draggable: root.state.can-drag;
+                        drag-data: row.selected ? Drops.selection : Drops.idle;
+                        accepts: root.state.can-drag && row.dir && (!row.selected || Drops.from-pane != root.pane);
+                        kind: "row";
+                        index: index;
+                        pane: root.pane;
+                        touched => { root.touched(); }
+                        pressed(ctrl, shift) => { root.press(index, ctrl, shift); }
+                        activated => { root.activate(index); }
+                        context(x, y) => { root.context(index, row.selected, x, y); }
+                    }
+                }
+                ScrollRule {
+                    x: parent.width - self.width;
+                    height: parent.height;
+                    content: grid.content-height;
+                    offset <=> root.scroll;
+                }
+            }
+
+            if root.rows.length == 0: Text {
+                text: root.state.empty-text;
+                font-size: Theme.text-sm;
+                color: Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Under a drag from the other pane: boxed in ink, as a folder is.
+    Rectangle {
+        border-width: Theme.hairline;
+        border-color: dropper.has-drag ? Theme.ink : transparent;
+        animate border-color { duration: Theme.border-motion; }
+    }
+}
+
 export component App inherits AppWindow {
     in property <[Place]> places;
-    in property <[Crumb]> crumbs;
     in property <string> separator: "/";
-    in property <[Row]> rows;
+    // The panes: the first always, the second in split view. `active-pane`
+    // is the one the sidebar, toolbar, keys, menu and bottom bar act on.
+    in property <bool> split;
+    in property <int> active-pane;
+    in property <PaneState> first;
+    in property <[Row]> first-rows;
+    in property <[Crumb]> first-crumbs;
+    in property <PaneState> second;
+    in property <[Row]> second-rows;
+    in property <[Crumb]> second-crumbs;
+    // The active pane's cursor, how many rows it shows, and its view.
     in property <int> cursor: -1;
+    in property <int> row-count;
+    in property <bool> grid-view;
     in property <bool> can-back;
     in property <bool> can-forward;
     in property <bool> can-up;
     in property <bool> show-hidden;
-    in property <int> sort-column;
-    in property <bool> sort-descending;
     in property <int> selected-count;
     in property <bool> can-paste;
     in property <string> status;
     in property <string> error;
-    in property <string> empty-text;
     // Pick mode: `zyme-files --pick`, which is how apps choose a file.
     in property <bool> picking;
     in property <string> pick-kind;
@@ -478,7 +781,6 @@ export component App inherits AppWindow {
     in property <string> prompt;
     in-out property <string> prompt-text;
     in-out property <string> filter-text;
-    in-out property <bool> grid-view;
 
     callback go-place(int);
     callback go-crumb(int);
@@ -511,12 +813,16 @@ export component App inherits AppWindow {
     callback ask-empty();
     callback ask-confirmed();
     callback ask-cancelled();
-    // The grid shows thumbnails, so the Rust side makes them only while it's on.
+    // List or grid, for the active pane. The grid shows thumbnails, so the
+    // Rust side makes them only while it's on.
     callback view-changed(bool);
+    // Split view on or off (F3), a pane pressed (it becomes the active one),
+    // and Tab, which makes the other pane the active one.
+    callback toggle-split();
+    callback pane-touched(int);
+    callback switch-pane();
 
     in property <string> window-title: "Files";
-    // The folder's scroll position; the Rust side sets it to 0 on a new folder.
-    in-out property <length> scroll;
 
     title: root.window-title;
     preferred-width: 980px;
@@ -524,34 +830,9 @@ export component App inherits AppWindow {
     min-width: 640px;
     min-height: 360px;
 
-    property <length> cell-width: 132px;
-    property <length> cell-height: 152px;
-    property <length> row-pitch: Theme.control + 2px;
-    property <int> columns: max(1, floor((body.width - 16px) / root.cell-width));
-    property <length> pitch: root.grid-view ? root.cell-height : root.row-pitch;
-    property <int> per-line: root.grid-view ? root.columns : 1;
-    property <length> lead: root.grid-view ? 8px : 0px;
-    property <length> view-height: root.grid-view ? body.height : body.height - Theme.control - Theme.hairline;
+    property <int> per-line: root.active-pane == 1 ? second-pane.per-line : first-pane.per-line;
+    property <int> page: root.active-pane == 1 ? second-pane.page : first-pane.page;
 
-    // Keeps the cursor on screen as the keyboard moves it.
-    function reveal(index: int) {
-        if index < 0 {
-            return;
-        }
-        let top = floor(index / root.per-line) * root.pitch + root.lead;
-        if top < -root.scroll {
-            root.scroll = -top;
-        } else if top + root.pitch > root.view-height - root.scroll {
-            root.scroll = -(top + root.pitch + root.lead - root.view-height);
-        }
-    }
-
-    changed cursor => { root.reveal(root.cursor); }
-    changed grid-view => {
-        root.view-changed(root.grid-view);
-        root.scroll = 0;
-        root.reveal(root.cursor);
-    }
     // The name field goes while "Replace it?" is asked, so the keys come
     // here for Enter and Escape.
     changed replacing => {
@@ -588,13 +869,13 @@ export component App inherits AppWindow {
     // A right-click on row `index`, or on empty space (-1): an unselected row
     // becomes the selection first, as on every desktop, and empty space
     // clears it; then the menu acts on what's selected.
-    function context-at(index: int, x: length, y: length) {
+    function context-at(index: int, selected: bool, x: length, y: length) {
         if root.picking {
             return;
         }
         if index < 0 {
             root.clear-selection();
-        } else if !root.rows[index].selected {
+        } else if !selected {
             root.press(index, false, false);
         }
         menu.open(x, y);
@@ -624,13 +905,13 @@ export component App inherits AppWindow {
             } else if event.text == Key.RightArrow && root.grid-view {
                 root.step(1, event.modifiers.shift);
             } else if event.text == Key.PageUp {
-                root.step(-root.per-line * max(1, floor(root.view-height / root.pitch)), event.modifiers.shift);
+                root.step(-root.page, event.modifiers.shift);
             } else if event.text == Key.PageDown {
-                root.step(root.per-line * max(1, floor(root.view-height / root.pitch)), event.modifiers.shift);
+                root.step(root.page, event.modifiers.shift);
             } else if event.text == Key.Home {
-                root.step(-root.rows.length, event.modifiers.shift);
+                root.step(-root.row-count, event.modifiers.shift);
             } else if event.text == Key.End {
-                root.step(root.rows.length, event.modifiers.shift);
+                root.step(root.row-count, event.modifiers.shift);
             } else if event.text == Key.Return {
                 if root.asking != "" {
                     root.ask-confirmed();
@@ -649,6 +930,11 @@ export component App inherits AppWindow {
                 root.escape();
             } else if event.text == Key.F2 && !root.picking && !root.in-trash {
                 root.start-prompt("rename");
+            } else if event.text == Key.F3 && !root.picking {
+                root.toggle-split();
+            } else if (event.text == Key.Tab || event.text == Key.Backtab) && root.split && self.has-focus {
+                // Only while no field has the keys: there Tab is the field's.
+                root.switch-pane();
             } else if event.text == Key.F5 {
                 root.refresh();
             } else if event.text == Key.Delete && !root.picking {
@@ -660,9 +946,9 @@ export component App inherits AppWindow {
             } else if ctrl && (event.text == "f" || event.text == "l") {
                 filter.focus-input();
             } else if ctrl && event.text == "1" {
-                root.grid-view = false;
+                root.view-changed(false);
             } else if ctrl && event.text == "2" {
-                root.grid-view = true;
+                root.view-changed(true);
             } else if ctrl && event.modifiers.shift && (event.text == "N" || event.text == "n") && !root.picking && !root.in-trash {
                 root.start-prompt("new folder");
             } else if ctrl && event.text == "c" && !root.picking && !root.in-trash {
@@ -678,7 +964,7 @@ export component App inherits AppWindow {
         }
 
         VerticalLayout {
-            // Where you are.
+            // Where you are. In split view each pane shows its own path.
             Rectangle {
                 height: 44px;
 
@@ -701,12 +987,15 @@ export component App inherits AppWindow {
                         ZButton { width: Theme.control; text: "↑"; enabled: root.can-up; clicked => { root.up(); keys.focus(); } }
                     }
                     Rectangle { width: 6px; }
-                    Crumbs {
+                    if !root.split: Crumbs {
                         horizontal-stretch: 1;
-                        crumbs: root.crumbs;
+                        crumbs: root.first-crumbs;
                         separator: root.separator;
+                        pane: 0;
+                        can-drag: root.can-drag;
                         go(index) => { root.go-crumb(index); keys.focus(); }
                     }
+                    if root.split: Rectangle { horizontal-stretch: 1; }
                     VerticalLayout {
                         alignment: center;
                         filter := ZField {
@@ -720,15 +1009,19 @@ export component App inherits AppWindow {
                     Rectangle { width: 6px; }
                     VerticalLayout {
                         alignment: center;
-                        ZButton { text: "list"; active: !root.grid-view; clicked => { root.grid-view = false; keys.focus(); } }
+                        ZButton { text: "list"; active: !root.grid-view; clicked => { root.view-changed(false); keys.focus(); } }
                     }
                     VerticalLayout {
                         alignment: center;
-                        ZButton { text: "grid"; active: root.grid-view; clicked => { root.grid-view = true; keys.focus(); } }
+                        ZButton { text: "grid"; active: root.grid-view; clicked => { root.view-changed(true); keys.focus(); } }
                     }
                     VerticalLayout {
                         alignment: center;
                         ZButton { text: "hidden"; active: root.show-hidden; clicked => { root.toggle-hidden(); keys.focus(); } }
+                    }
+                    if !root.picking: VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "split"; active: root.split; clicked => { root.toggle-split(); keys.focus(); } }
                     }
                 }
             }
@@ -798,165 +1091,52 @@ export component App inherits AppWindow {
 
                 VRule { }
 
-                // The folder.
-                body := Rectangle {
+                // The folder, or two side by side, split down the middle.
+                Rectangle {
                     horizontal-stretch: 1;
 
-                    if !root.grid-view: VerticalLayout {
-                        Rectangle {
-                            height: Theme.control;
-                            HorizontalLayout {
-                                padding-left: Lanes.padding + Theme.hairline;
-                                padding-right: Lanes.padding + Theme.hairline;
-                                spacing: Lanes.spacing;
-
-                                Rectangle { width: Lanes.icon; }
-                                Head {
-                                    horizontal-stretch: 1;
-                                    text: "NAME";
-                                    sorted: root.sort-column == 0;
-                                    descending: root.sort-descending;
-                                    clicked => { root.sort-by(0); }
-                                }
-                                Head {
-                                    width: root.in-trash ? Lanes.from : Lanes.size;
-                                    right: !root.in-trash;
-                                    text: root.in-trash ? "FROM" : "SIZE";
-                                    sorted: root.sort-column == 1;
-                                    descending: root.sort-descending;
-                                    clicked => { root.sort-by(1); }
-                                }
-                                Head {
-                                    width: Lanes.modified;
-                                    text: root.in-trash ? "DELETED" : "MODIFIED";
-                                    sorted: root.sort-column == 2;
-                                    descending: root.sort-descending;
-                                    clicked => { root.sort-by(2); }
-                                }
-                                Head {
-                                    width: Lanes.kind;
-                                    text: "KIND";
-                                    sorted: root.sort-column == 3;
-                                    descending: root.sort-descending;
-                                    clicked => { root.sort-by(3); }
-                                }
-                            }
-                        }
-                        HRule { }
-
-                        Rectangle {
-                            vertical-stretch: 1;
-
-                            list := Flickable {
-                                // The wheel scrolls; a mouse drag drags files, not the view.
-                                mouse-drag-pan-enabled: false;
-                                content-width: self.width;
-                                content-height: max(self.height, root.rows.length * root.row-pitch);
-                                content-y <=> root.scroll;
-
-                                // Empty space: a click there selects nothing.
-                                TouchArea {
-                                    width: list.width;
-                                    height: list.content-height;
-                                    clicked => {
-                                        root.clear-selection();
-                                        keys.focus();
-                                    }
-                                    pointer-event(event) => {
-                                        if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                                            root.context-at(-1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                                        }
-                                    }
-                                }
-
-                                for row[index] in root.rows: ListRow {
-                                    x: 0;
-                                    y: index * root.row-pitch;
-                                    width: list.width;
-                                    item: row;
-                                    trash: root.in-trash;
-                                    selected: row.selected;
-                                    cursor: index == root.cursor;
-                                    draggable: root.can-drag;
-                                    drag-data: row.selected ? Drops.selection : Drops.idle;
-                                    // A folder takes drops, unless it's being dragged.
-                                    accepts: root.can-drag && row.dir && !row.selected;
-                                    kind: "row";
-                                    index: index;
-                                    pressed(ctrl, shift) => {
-                                        root.press(index, ctrl, shift);
-                                        keys.focus();
-                                    }
-                                    activated => { root.activate(index); }
-                                    context(x, y) => { root.context-at(index, x, y); }
-                                }
-                            }
-                            ScrollRule {
-                                x: parent.width - self.width;
-                                height: parent.height;
-                                content: list.content-height;
-                                offset <=> root.scroll;
-                            }
-                        }
+                    first-pane := Pane {
+                        x: 0;
+                        width: root.split ? (parent.width - Theme.hairline) / 2 : parent.width;
+                        height: parent.height;
+                        pane: 0;
+                        state: root.first;
+                        rows: root.first-rows;
+                        crumbs: root.first-crumbs;
+                        separator: root.separator;
+                        header: root.split;
+                        active: root.split && root.active-pane == 0;
+                        touched => { root.pane-touched(0); keys.focus(); }
+                        press(index, ctrl, shift) => { root.press(index, ctrl, shift); keys.focus(); }
+                        activate(index) => { root.activate(index); }
+                        context(index, selected, x, y) => { root.context-at(index, selected, x, y); }
+                        clear-selection => { root.clear-selection(); keys.focus(); }
+                        sort-by(column) => { root.sort-by(column); }
+                        go-crumb(index) => { root.go-crumb(index); keys.focus(); }
                     }
-
-                    if root.grid-view: Rectangle {
-                        grid := Flickable {
-                            // The wheel scrolls; a mouse drag drags files, not the view.
-                            mouse-drag-pan-enabled: false;
-                            content-width: self.width;
-                            content-height: max(self.height, ceil(root.rows.length / root.columns) * root.cell-height + 16px);
-                            content-y <=> root.scroll;
-
-                            TouchArea {
-                                width: grid.width;
-                                height: grid.content-height;
-                                clicked => {
-                                    root.clear-selection();
-                                    keys.focus();
-                                }
-                                pointer-event(event) => {
-                                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                                        root.context-at(-1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                                    }
-                                }
-                            }
-
-                            for row[index] in root.rows: GridCell {
-                                x: 8px + mod(index, root.columns) * root.cell-width;
-                                y: 8px + floor(index / root.columns) * root.cell-height;
-                                width: root.cell-width - 4px;
-                                height: root.cell-height - 4px;
-                                item: row;
-                                selected: row.selected;
-                                cursor: index == root.cursor;
-                                draggable: root.can-drag;
-                                drag-data: row.selected ? Drops.selection : Drops.idle;
-                                accepts: root.can-drag && row.dir && !row.selected;
-                                kind: "row";
-                                index: index;
-                                pressed(ctrl, shift) => {
-                                    root.press(index, ctrl, shift);
-                                    keys.focus();
-                                }
-                                activated => { root.activate(index); }
-                                context(x, y) => { root.context-at(index, x, y); }
-                            }
-                        }
-                        ScrollRule {
-                            x: parent.width - self.width;
-                            height: parent.height;
-                            content: grid.content-height;
-                            offset <=> root.scroll;
-                        }
+                    if root.split: VRule {
+                        x: first-pane.width;
+                        height: parent.height;
                     }
-
-                    if root.rows.length == 0: Text {
-                        text: root.empty-text;
-                        font-size: Theme.text-sm;
-                        color: Theme.muted;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    second-pane := Pane {
+                        visible: root.split;
+                        x: first-pane.width + Theme.hairline;
+                        width: max(0px, parent.width - self.x);
+                        height: parent.height;
+                        pane: 1;
+                        state: root.second;
+                        rows: root.second-rows;
+                        crumbs: root.second-crumbs;
+                        separator: root.separator;
+                        header: true;
+                        active: root.active-pane == 1;
+                        touched => { root.pane-touched(1); keys.focus(); }
+                        press(index, ctrl, shift) => { root.press(index, ctrl, shift); keys.focus(); }
+                        activate(index) => { root.activate(index); }
+                        context(index, selected, x, y) => { root.context-at(index, selected, x, y); }
+                        clear-selection => { root.clear-selection(); keys.focus(); }
+                        sort-by(column) => { root.sort-by(column); }
+                        go-crumb(index) => { root.go-crumb(index); keys.focus(); }
                     }
                 }
             }

@@ -125,6 +125,8 @@ From the same sources; no hardware needed and none used.
 
 When the winit backend implements `start_drag` (§7 step 2), these same `DragArea`s carry file paths out of the window, and the `DropArea`s take drags in, with no change in `zyme-files`.
 
+**Two panes (#33).** Until drags cross windows, `zyme-files`' split view (F3) puts two folders in one window, so the in-window path is enough to drag between them. A drag records the pane it started in (`Drops.from-pane`), and the other pane takes it: a `DropArea` beneath the whole pane (anything there that isn't a folder means the pane's own folder; `TouchArea` and `Flickable` ignore drag events, so it sees what the rows don't take), its folders, and every step of its path, its own folder included. A press anywhere in a pane makes it the active one before anything else happens, so the drag always carries the active pane's selection.
+
 ## 7. MVP
 
 The **[suggested]** plan, smallest and surest first:
