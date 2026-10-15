@@ -263,14 +263,76 @@ impl Shell {
     /// app (as zyme-files opens it).
     fn open_icon(&self, index: usize) {
         let opening = self.desktop.borrow().opening(index);
+        if let Some(opening) = opening {
+            self.open(opening);
+        }
+    }
+
+    /// Open (Enter, or the icon menu): each selected icon, as a double-click.
+    fn open_selected(&self) {
+        let openings = self.desktop.borrow().openings();
+        for opening in openings {
+            self.open(opening);
+        }
+    }
+
+    fn open(&self, opening: Open) {
         match opening {
-            Some(Open::Pool) => self.start(&SharedString::from(POOL_APP), &["--pool"]),
-            Some(Open::Folder(dir)) if self.registry.iter().any(|app| app.id == FILES_APP) => {
+            Open::Pool => self.start(&SharedString::from(POOL_APP), &["--pool"]),
+            Open::Folder(dir) if self.registry.iter().any(|app| app.id == FILES_APP) => {
                 self.start(&SharedString::from(FILES_APP), &[dir.as_os_str()]);
             }
-            Some(Open::Folder(path) | Open::File(path)) => open_path(&path),
-            None => {}
+            Open::Folder(path) | Open::File(path) => open_path(&path),
         }
+    }
+
+    /// Hands the desktop's selection and editing state to every surface, for
+    /// the icon menu and the desktop's keys. Called after anything that can
+    /// change them.
+    fn sync_desktop(&self) {
+        let summary = self.desktop.borrow().summary();
+        let selected = i32::try_from(summary.selected).unwrap_or(i32::MAX);
+        self.surfaces.each(|state| {
+            state.set_desktop_selected(selected);
+            state.set_desktop_pool_selected(summary.pool);
+            state.set_desktop_renaming(summary.renaming);
+        });
+    }
+
+    fn press_icon(&self, index: usize, toggle: bool, extend: bool) {
+        self.desktop.borrow_mut().press(index, toggle, extend);
+        self.sync_desktop();
+    }
+
+    fn clear_icons(&self) {
+        self.desktop.borrow_mut().clear();
+        self.sync_desktop();
+    }
+
+    /// Rename (F2, or the icon menu): the one selected entry's name opens
+    /// for editing, starting from the name it has.
+    fn start_rename(&self) {
+        let started = self.desktop.borrow_mut().start_rename();
+        if let Some(name) = started {
+            let name = SharedString::from(name);
+            self.surfaces.each(|state| state.set_desktop_rename_text(name.clone()));
+            self.sync_desktop();
+        }
+    }
+
+    fn cancel_rename(&self) {
+        self.desktop.borrow_mut().cancel_rename();
+        self.sync_desktop();
+    }
+
+    /// Move to trash (Delete, or the icon menu): the selected entries go to
+    /// the platform's trash. The Pool stays.
+    fn trash_icons(&self) {
+        let trashed = self.desktop.borrow_mut().trash();
+        if let Err(err) = trashed {
+            eprintln!("zyme-shell: {err}");
+        }
+        self.sync_desktop();
     }
 
     /// The wallpaper menu's "New folder": the folder appears selected, with
@@ -284,6 +346,7 @@ impl Shell {
             }
             Err(err) => eprintln!("zyme-shell: could not make a folder: {err}"),
         }
+        self.sync_desktop();
     }
 
     fn rename_icon(&self, name: &str) {
@@ -291,6 +354,7 @@ impl Shell {
         if let Err(err) = renamed {
             eprintln!("zyme-shell: could not rename: {err}");
         }
+        self.sync_desktop();
     }
 
     fn start<S: AsRef<OsStr>>(&self, id: &SharedString, extra: &[S]) {
@@ -330,6 +394,7 @@ impl Shell {
     /// apps that have exited.
     fn tick(&self) {
         self.desktop.borrow_mut().tick();
+        self.sync_desktop();
         let clock = clock_text();
         self.surfaces.each(|state| state.set_clock(clock.clone()));
         self.children.borrow_mut().retain_mut(|(id, child)| match child.try_wait() {
@@ -384,18 +449,24 @@ impl Shell {
             state.on_launch(move |id| with(&shell, |shell| shell.launch(&id)));
             let shell = Rc::downgrade(self);
             state.on_desktop_press(move |index, toggle, extend| {
-                with(&shell, |shell| shell.desktop.borrow_mut().press(index_of(index), toggle, extend));
+                with(&shell, |shell| shell.press_icon(index_of(index), toggle, extend));
             });
             let shell = Rc::downgrade(self);
-            state.on_desktop_clear(move || with(&shell, |shell| shell.desktop.borrow_mut().clear()));
+            state.on_desktop_clear(move || with(&shell, Shell::clear_icons));
             let shell = Rc::downgrade(self);
             state.on_desktop_open(move |index| with(&shell, |shell| shell.open_icon(index_of(index))));
+            let shell = Rc::downgrade(self);
+            state.on_desktop_open_selected(move || with(&shell, Shell::open_selected));
+            let shell = Rc::downgrade(self);
+            state.on_desktop_start_rename(move || with(&shell, Shell::start_rename));
+            let shell = Rc::downgrade(self);
+            state.on_desktop_trash(move || with(&shell, Shell::trash_icons));
             let shell = Rc::downgrade(self);
             state.on_desktop_new_folder(move || with(&shell, Shell::new_folder));
             let shell = Rc::downgrade(self);
             state.on_desktop_rename(move |name| with(&shell, |shell| shell.rename_icon(&name)));
             let shell = Rc::downgrade(self);
-            state.on_desktop_rename_cancel(move || with(&shell, |shell| shell.desktop.borrow_mut().cancel_rename()));
+            state.on_desktop_rename_cancel(move || with(&shell, Shell::cancel_rename));
             let shell = Rc::downgrade(self);
             state.on_activate(move |id| with(&shell, |shell| shell.activate(&id)));
             let shell = Rc::downgrade(self);

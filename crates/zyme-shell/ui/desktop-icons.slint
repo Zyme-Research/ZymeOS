@@ -2,11 +2,14 @@
 // (core/pool.md), pinned first, then whatever is in the Desktop folder. Rust
 // owns the list and the selection (src/desktop.rs); this lays them out and
 // reports presses. A press selects (Ctrl toggles, Shift selects a run), a
-// press on bare wallpaper clears, a double-click opens. A right-click on bare
-// wallpaper opens the shared menu (zyme-app's ZMenu): New folder.
+// press on bare wallpaper clears, a double-click opens. A right-click opens
+// the shared menu (zyme-app's ZMenu): on bare wallpaper, New folder; on an
+// icon (selecting it first if it wasn't), Open, Rename and Move to trash for
+// the selection, or only Open for the Pool. Enter, F2 and Delete do the same
+// while the desktop has the keyboard.
 import { Theme, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
-import { ZMenu } from "@zyme/controls.slint";
+import { ZMenu, ZMenuItem } from "@zyme/controls.slint";
 
 // An icon's name, edited in place: where the label was, boxed in ink, the
 // whole name selected so typing replaces it. Enter confirms, Escape keeps
@@ -82,6 +85,8 @@ component DesktopTile inherits Rectangle {
     in property <DesktopItem> item;
     callback pressed(bool, bool);
     callback activated();
+    // A right-click, at the pointer in window coordinates.
+    callback context(length, length);
 
     border-width: Theme.hairline;
     border-color: root.item.selected ? Theme.ink : touch.has-hover ? Theme.line : transparent;
@@ -130,6 +135,9 @@ component DesktopTile inherits Rectangle {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 root.pressed(event.modifiers.control, event.modifiers.shift);
             }
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
         }
         double-clicked => { root.activated(); }
     }
@@ -142,11 +150,62 @@ export component DesktopIcons inherits Rectangle {
     property <length> gap: 8px;
     property <int> per-column: max(1, floor((root.height - 2 * root.margin + root.gap) / root.pitch));
 
+    // What the menu offers: the bare desktop's, or the selection's.
+    property <bool> on-icon;
+    property <[ZMenuItem]> wallpaper-items: [
+        { id: "new-folder", label: "New folder", enabled: true },
+    ];
+    // Several selected can't share one name, so Rename waits for one.
+    property <[ZMenuItem]> icon-items: [
+        { id: "open", label: "Open", shortcut: "Enter", enabled: true },
+        { id: "rename", label: "Rename", shortcut: "F2", enabled: ShellState.desktop-selected == 1 },
+        { separator: true },
+        { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: true },
+    ];
+    // The Pool isn't a file here: it only opens.
+    property <[ZMenuItem]> pool-items: [
+        { id: "open", label: "Open", shortcut: "Enter", enabled: true },
+    ];
+
+    // When a name stops being edited, the keyboard comes back to the desktop.
+    property <bool> renaming: ShellState.desktop-renaming;
+    changed renaming => {
+        if !self.renaming {
+            keys.focus();
+        }
+    }
+
     // A press anywhere but the name being edited confirms what was typed;
     // a refused name is let go, and the folder keeps the name it had.
     function settle-rename() {
         ShellState.desktop-rename(ShellState.desktop-rename-text);
         ShellState.desktop-rename-cancel();
+    }
+
+    // The selection's keys, while the desktop has the keyboard and no name
+    // is being edited (the editor takes its own Enter and Delete). Anything
+    // else goes on up, to the window's own shortcuts.
+    keys := FocusScope {
+        width: 0;
+        height: 0;
+        key-pressed(event) => {
+            if ShellState.desktop-renaming || ShellState.desktop-selected == 0 {
+                return reject;
+            }
+            if event.text == Key.Return {
+                ShellState.desktop-open-selected();
+                return accept;
+            }
+            if event.text == Key.F2 {
+                ShellState.desktop-start-rename();
+                return accept;
+            }
+            if event.text == Key.Delete {
+                ShellState.desktop-trash();
+                return accept;
+            }
+            reject
+        }
     }
 
     // Under the icons: a press on bare wallpaper clears the selection, and a
@@ -156,8 +215,10 @@ export component DesktopIcons inherits Rectangle {
             if event.kind == PointerEventKind.down && (event.button == PointerEventButton.left || event.button == PointerEventButton.right) {
                 root.settle-rename();
                 ShellState.desktop-clear();
+                keys.focus();
             }
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.on-icon = false;
                 menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
@@ -172,23 +233,41 @@ export component DesktopIcons inherits Rectangle {
         pressed(ctrl, shift) => {
             root.settle-rename();
             ShellState.desktop-press(index, ctrl, shift);
+            keys.focus();
         }
         activated => { ShellState.desktop-open(index); }
+        // An unselected icon becomes the selection first, as on every
+        // desktop; a selected one keeps the selection it's part of.
+        context(x, y) => {
+            root.settle-rename();
+            if !item.selected {
+                ShellState.desktop-press(index, false, false);
+            }
+            keys.focus();
+            root.on-icon = true;
+            menu.open(x, y);
+        }
     }
 
-    // Last, so it draws over the icons. The items say what the bare desktop
-    // offers; ids are what `chosen` hands back.
+    // Last, so it draws over the icons. Ids are what `chosen` hands back.
     menu := ZMenu {
         x: 0;
         y: 0;
         width: parent.width;
         height: parent.height;
-        items: [
-            { id: "new-folder", label: "New folder", enabled: true },
-        ];
+        items: !root.on-icon ? root.wallpaper-items
+            : ShellState.desktop-selected == 1 && ShellState.desktop-pool-selected ? root.pool-items
+            : root.icon-items;
+        closed => { keys.focus(); }
         chosen(id) => {
             if id == "new-folder" {
                 ShellState.desktop-new-folder();
+            } else if id == "open" {
+                ShellState.desktop-open-selected();
+            } else if id == "rename" {
+                ShellState.desktop-start-rename();
+            } else if id == "trash" {
+                ShellState.desktop-trash();
             }
         }
     }

@@ -1,5 +1,5 @@
 //! What the browser does to files: new folders, renames, copy and move.
-//! Delete goes to the platform's trash (`trash`), never straight to nothing.
+//! Delete goes to the platform's trash ([`trash`]), never straight to nothing.
 //!
 //! None of it overwrites. A name that's taken is refused on rename and made
 //! unique on paste (`scan 2.png`), the way every file manager does it.
@@ -48,6 +48,13 @@ pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
     }
     fs::rename(path, &target).map_err(|e| describe(path, &e))?;
     Ok(target)
+}
+
+/// Moves each path to the platform's trash: the freedesktop trash on Linux,
+/// the Recycle Bin and the Bin on Windows and macOS. Nothing is deleted
+/// outright, so all of it can come back.
+pub fn trash(paths: &[PathBuf]) -> Result<(), String> {
+    trash::delete_all(paths).map_err(|err| format!("couldn't move to the trash: {err}"))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

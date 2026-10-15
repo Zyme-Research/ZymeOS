@@ -472,9 +472,9 @@ impl Browser {
             return;
         }
         let first = selected.first().and_then(|path| self.index_of(path));
-        match trash::delete_all(&selected) {
+        match ops::trash(&selected) {
             Ok(()) => self.note = format!("moved {} to the trash", count(selected.len())),
-            Err(err) => self.error = format!("couldn't move to the trash: {err}"),
+            Err(err) => self.error = err,
         }
         self.selection.clear();
         self.reload(None);

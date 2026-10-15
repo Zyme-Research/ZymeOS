@@ -607,6 +607,7 @@ fn key_text(event: &KeyEvent) -> Option<SharedString> {
         Keysym::End => Key::End,
         Keysym::Page_Up => Key::PageUp,
         Keysym::Page_Down => Key::PageDown,
+        Keysym::F2 => Key::F2,
         Keysym::Shift_L => Key::Shift,
         Keysym::Shift_R => Key::ShiftR,
         Keysym::Control_L => Key::Control,

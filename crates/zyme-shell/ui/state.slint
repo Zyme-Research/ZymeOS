@@ -35,6 +35,20 @@ export global ShellState {
     callback desktop-rename(string);
     // Escape: keep the name it has. Does nothing when nothing's being named.
     callback desktop-rename-cancel();
+    // How many icons are selected, whether the Pool is one of them, and
+    // whether a name is being edited: what the icon menu offers and when the
+    // desktop's keys apply. Rust keeps them current.
+    in property <int> desktop-selected;
+    in property <bool> desktop-pool-selected;
+    in property <bool> desktop-renaming;
+    // The icon menu and the desktop's keys, acting on the selection. Open
+    // (Enter) opens each selected icon as a double-click would. Rename (F2)
+    // puts the one selected entry into rename, setting `desktop-rename-text`
+    // to its name. Move to trash (Delete) sends the selected entries to the
+    // trash; the Pool is never renamed or trashed.
+    callback desktop-open-selected();
+    callback desktop-start-rename();
+    callback desktop-trash();
 
     // Rust to Rust: how the compositor's window list, read on its own
     // thread, reaches the shell's state on the UI thread.

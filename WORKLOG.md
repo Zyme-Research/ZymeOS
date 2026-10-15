@@ -10,6 +10,19 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [05] #5 — Desktop icon right-click: Open, Rename, Move to trash (2026-10-15)
+What: Right-clicking an icon selects it if it wasn't selected, then opens the shared `ZMenu` for the selection with Open, Rename (one icon only) and Move to trash. When the Pool is the only thing selected, the menu shows only Open, and the Pool is never trashed. Enter, F2 and Delete do the same while the desktop has the keyboard.
+Where: PR #14
+Choices:
+- No Copy/Cut/Paste. They are left to #10's shared clipboard.
+- Trash is the new `zyme_files::ops::trash`, which zyme-files now uses too.
+- The Pool-only menu appears only when the Pool is the whole selection. In a mixed selection, Rename is disabled and Move to trash skips the Pool.
+- Rust pushes `desktop-selected`, `desktop-pool-selected` and `desktop-renaming` to `ShellState` after every desktop change. The menu and the keys read them.
+- The keyboard returns to the desktop's FocusScope after a press, after the menu closes, and when a rename ends.
+- I added the F2 mapping to `panels.rs`.
+- The headless UI test was a throwaway and is not committed, same as #4.
+Files: crates/zyme-files/src/{ops.rs,main.rs,lib.rs}, crates/zyme-shell/src/{desktop.rs,main.rs,panels.rs}, crates/zyme-shell/ui/{desktop-icons.slint,state.slint}, components.md
+
 ## [04] #4 — Desktop right-click: New folder (2026-10-15)
 What: Right-click on bare wallpaper opens the shared `ZMenu` with New folder. It makes `untitled folder` (or `untitled folder 2`… if taken) in the Desktop folder, selects it in its sorted grid cell and opens an inline name editor with the name selected. Enter renames it on disk, Escape keeps the default name.
 Where: master

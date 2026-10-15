@@ -16,6 +16,12 @@
 //! `untitled folder 2`…) through `zyme_files::ops`, the file browser's own
 //! operations, and puts that icon into inline rename. Enter renames it,
 //! Escape keeps the name it has.
+//!
+//! An icon's own menu (and its keys) act on the selection: Open opens each
+//! selected icon as a double-click would, Rename puts the one selected entry
+//! into the same inline rename, and Move to trash sends the selected entries
+//! to the platform's trash through `zyme_files::ops::trash`. The Pool is
+//! never renamed or trashed from here: it only opens.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -44,6 +50,17 @@ pub enum Open {
     Pool,
     Folder(PathBuf),
     File(PathBuf),
+}
+
+/// What the UI needs to draw the icon menu and guard its keys.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Summary {
+    /// How many icons are selected, the Pool included.
+    pub selected: usize,
+    /// The Pool is one of them.
+    pub pool: bool,
+    /// An icon's name is being edited in place.
+    pub renaming: bool,
 }
 
 /// What "New folder" calls a folder before it's renamed.
@@ -190,6 +207,51 @@ impl Folder {
         Ok(renamed)
     }
 
+    pub fn selected_count(&self) -> usize {
+        self.selection.len()
+    }
+
+    pub fn pool_selected(&self) -> bool {
+        self.selection.contains(&Item::Pool)
+    }
+
+    /// The selected entries, in layout order. The Pool isn't an entry, so
+    /// it's never among them: it can't be renamed or trashed from here.
+    pub fn selected_paths(&self) -> Vec<PathBuf> {
+        self.entries
+            .iter()
+            .filter(|entry| self.selection.iter().any(|item| matches!(item, Item::Path(path) if *path == entry.path)))
+            .map(|entry| entry.path.clone())
+            .collect()
+    }
+
+    /// What Rename would name: the selected entry, when it's the only thing
+    /// selected.
+    pub fn renamable(&self) -> Option<&Path> {
+        match self.selection.iter().collect::<Vec<_>>().as_slice() {
+            [Item::Path(path)] => Some(path),
+            _ => None,
+        }
+    }
+
+    /// What Open opens: every selected icon, in layout order.
+    pub fn openings(&self) -> Vec<Open> {
+        (0..=self.entries.len()).filter(|&index| self.is_selected(index)).filter_map(|index| self.opening(index)).collect()
+    }
+
+    /// Moves the selected entries to the trash. A selected Pool stays where
+    /// it is. Returns how many went.
+    pub fn trash(&mut self) -> Result<usize, String> {
+        let paths = self.selected_paths();
+        if paths.is_empty() {
+            return Ok(0);
+        }
+        let done = ops::trash(&paths);
+        // Whatever did go, goes from the grid and the selection now.
+        self.refresh();
+        done.map(|()| paths.len())
+    }
+
     pub fn contains(&self, path: &Path) -> bool {
         self.entries.iter().any(|entry| entry.path == path)
     }
@@ -273,6 +335,43 @@ impl Icons {
         self.renaming = Some(path);
         self.rebuild();
         Ok(name)
+    }
+
+    /// Rename (F2, or the icon menu): the one selected entry's name opens for
+    /// editing. Returns the name the editor starts from, or `None` when
+    /// there's nothing to name (several selected, the Pool, or a name already
+    /// being edited, whose typing it would throw away).
+    pub fn start_rename(&mut self) -> Option<String> {
+        if self.renaming.is_some() {
+            return None;
+        }
+        let path = self.folder.renamable()?.to_path_buf();
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        self.renaming = Some(path);
+        self.mark();
+        Some(name)
+    }
+
+    /// Move to trash (Delete, or the icon menu). Returns how many went.
+    pub fn trash(&mut self) -> Result<usize, String> {
+        let done = self.folder.trash();
+        if self.renaming.as_deref().is_some_and(|path| !self.folder.contains(path)) {
+            self.renaming = None;
+        }
+        self.rebuild();
+        done
+    }
+
+    pub fn openings(&self) -> Vec<Open> {
+        self.folder.openings()
+    }
+
+    pub fn summary(&self) -> Summary {
+        Summary {
+            selected: self.folder.selected_count(),
+            pool: self.folder.pool_selected(),
+            renaming: self.renaming.is_some(),
+        }
     }
 
     /// Enter in the name editor: renames what's being named and closes the
@@ -448,6 +547,43 @@ mod tests {
         assert!(renamed.is_dir() && !second.exists());
         assert_eq!(names(&folder), ["Refs", "untitled folder"]);
         assert!(folder.is_selected(1), "the renamed folder stays selected");
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn icon_actions_follow_the_selection_and_spare_the_pool() {
+        let dir = scratch("actions");
+        fs::create_dir_all(dir.join("b")).expect("folder");
+        fs::write(dir.join("a.txt"), b"").expect("file");
+        fs::write(dir.join("c.png"), b"").expect("file");
+        let mut folder = Folder::new(Some(dir.clone()));
+        folder.refresh();
+
+        // The Pool alone: it opens, and there's nothing to rename or trash.
+        folder.press(0, false, false);
+        assert_eq!(folder.selected_count(), 1);
+        assert!(folder.pool_selected());
+        assert!(matches!(folder.openings().as_slice(), [Open::Pool]));
+        assert!(folder.renamable().is_none());
+        assert!(folder.selected_paths().is_empty());
+        assert_eq!(folder.trash(), Ok(0), "the Pool can't be trashed");
+
+        // One entry: it renames.
+        folder.press(2, false, false);
+        assert_eq!(folder.renamable(), Some(dir.join("b").as_path()));
+
+        // Several: they all open and all go to the trash, but none renames,
+        // and a selected Pool is left out of the trash.
+        folder.press(0, false, true);
+        folder.press(3, true, false);
+        assert_eq!(folder.selected_count(), 4);
+        assert!(folder.renamable().is_none());
+        assert!(matches!(
+            folder.openings().as_slice(),
+            [Open::Pool, Open::File(a), Open::Folder(b), Open::File(c)]
+                if a.ends_with("a.txt") && b.ends_with("b") && c.ends_with("c.png")
+        ));
+        assert_eq!(folder.selected_paths(), [dir.join("a.txt"), dir.join("b"), dir.join("c.png")]);
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 
