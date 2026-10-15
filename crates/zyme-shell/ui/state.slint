@@ -39,6 +39,13 @@ export global ShellState {
     // it; otherwise it snaps each to the nearest free cell. It saves the
     // layout either way.
     callback desktop-drop(int, int, int, int, int, bool);
+    // Files dragged over the wallpaper from another program: the icon
+    // they'd go into (a folder, the Pool or the Trash; -1 for none), or else
+    // the cell they'd land in (-1, -1 for none). Rust sets them while the
+    // drag hovers and clears them when it ends.
+    in property <int> desktop-drop-target: -1;
+    in property <int> desktop-drop-col: -1;
+    in property <int> desktop-drop-row: -1;
     // A band began on bare wallpaper (true: Ctrl, adding to the selection),
     // and now covers the cells from (column, row) to (column, row).
     callback desktop-band-begin(bool);

@@ -10,6 +10,21 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [22] #34 — The desktop accepts drops from other programs (2026-10-15)
+What: In `--panels` mode the wallpaper's layer surface takes `text/uri-list` drags through smithay-client-toolkit's data device, read off the event loop; hovering lights the folder/Pool/Trash under the pointer or boxes the landing cell; drops go into the folder, the Pool's top, the trash, or the Desktop folder at the nearest free cell, moved when the source allows it, else copied. Step zero passed: Wayfire 0.9 delivers drags to the background layer. zyme-shell 0.6.0.
+Where: PR #37
+Choices:
+- The bars take no drops: only a panel given a hook (`Panels::take_drops`, the wallpaper) accepts the file list; the others show no-drop. The taskbar idea in the doc's §5 can add one later.
+- The grid's measures come from the UI: `DesktopIcons`' margin/pitch/tile became `out` properties and `WallpaperPanel` exposes `grid-left/top/pitch/tile`, read into `desktop::Tiles` (the UI's `aim` test for "on a tile", floor for the nearest cell, the margin counting as the first cell), so there's one source for the geometry.
+- Hover: Rust decides (`Icons::aim` → `Aim::Into(index)` / `Aim::At(cell)`) and sets three new `ShellState` properties (`desktop-drop-target`, `desktop-drop-col`, `desktop-drop-row`). Over bare wallpaper the cell the drop would land in (the free cell nearest the pointer, via a new `Arrangement::free_near`) is boxed in ink over the wash, as a selection is; a target icon uses the existing drop-target look.
+- What lands on bare wallpaper becomes the selection (as Paste does). A file already in the Desktop folder dropped with move just changes cells (ops::paste leaves it, the layout moves it to the drop cell).
+- A failed read of the offer destroys it without `finish()`, so the source sees a cancel rather than a done move. An offer with no settled action is destroyed too.
+- `put_into` now takes source paths rather than desktop items, so the desktop's own drags and outside drops share it.
+- `file:` URIs: no host or `localhost` only; `file:/path` accepted; `%XX` unescaped; anything else (a browser's `https://`) dropped silently.
+- Ctrl doesn't copy with Thunar under Wayfire: Thunar offers copy|move whatever the modifiers, and wlroots 0.18 doesn't pick the action by modifier. Recorded as an [open] question in `core/drag-and-drop.md` §4 instead of a workaround; copy-only sources do copy (checked with a GTK3 test source in the VM). Not in `decisions-log.md` (the spec named the doc and `components.md`).
+- Tests use the existing scratch Pool/trash only through `aim` (no files dropped into them), so they don't race the existing Pool and Trash tests that empty those folders.
+Files: crates/zyme-shell/{src/panels.rs,src/desktop.rs,src/arrange.rs,src/main.rs,ui/desktop-icons.slint,ui/panels.slint,ui/state.slint,Cargo.toml}, core/drag-and-drop.md, components.md
+
 ## [21] #33 — Two-pane mode in zyme-files (2026-10-15)
 What: F3 (or a "split" toolbar button) splits zyme-files into two panes, each its own `Browser` (folder, path, history, selection, sort, view, 1 s disk check) held in a new `Panes` with an active index; Tab switches, a press activates. A drag let go in the other pane (empty space, a folder, a step of its path) goes through the same `drop_onto`, moved or Ctrl-copied. The split and both folders are remembered in `<config>/zyme/files.json`. zyme-files 0.5.0.
 Where: PR #36

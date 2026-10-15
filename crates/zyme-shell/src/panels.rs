@@ -10,8 +10,18 @@
 //! smithay-client-toolkit talks to the compositor, and Slint's FemtoVG renderer
 //! draws each surface through wgpu, the same renderer the windowed mode uses.
 //! Like `toplevels.rs`, it's part of the thin Linux platform layer (§4.2).
+//!
+//! A panel can also take files dragged onto it from other programs
+//! ([`Panels::take_drops`]; only the wallpaper does): the data device
+//! accepts `text/uri-list`, preferring move when the source offers it, and
+//! reads the list from the source's pipe as a calloop source, so the event
+//! loop never waits on another process (`core/drag-and-drop.md` §6.5).
 
 use std::cell::{Cell, RefCell};
+use std::ffi::OsString;
+use std::io::Read as _;
+use std::os::unix::ffi::OsStringExt as _;
+use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
@@ -24,8 +34,12 @@ use slint::platform::{
 use slint::wgpu_30::wgpu;
 use slint::{EventLoopError, LogicalPosition, LogicalSize, PhysicalSize, PlatformError, SharedString};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
+use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
+use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
+use smithay_client_toolkit::data_device_manager::data_source::DataSourceHandler;
+use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, WritePipe};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
-use smithay_client_toolkit::reexports::calloop::{EventLoop, LoopHandle, channel};
+use smithay_client_toolkit::reexports::calloop::{EventLoop, LoopHandle, PostAction, channel};
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers};
@@ -39,12 +53,16 @@ use smithay_client_toolkit::shell::wlr_layer::{
 };
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{
-    delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
+    delegate_compositor, delegate_data_device, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
     delegate_seat, delegate_shm, registry_handlers,
 };
 use wayland_client::globals::registry_queue_init;
+use wayland_client::protocol::wl_data_device::WlDataDevice;
+use wayland_client::protocol::wl_data_device_manager::DndAction;
+use wayland_client::protocol::wl_data_source::WlDataSource;
 use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface::WlSurface};
 use wayland_client::{Connection, Proxy, QueueHandle};
+use zyme_files::ops::Paste;
 
 /// Where a panel sits. Sizes are logical pixels.
 #[derive(Clone, Copy)]
@@ -130,6 +148,93 @@ impl Panels {
             panel.spec.set(Some(spec));
         }
     }
+
+    /// Lets files be dragged onto a panel from other programs: `hook` hears
+    /// where the drag is and what was dropped.
+    pub fn take_drops(&self, window: &slint::Window, hook: impl Fn(Drag) + 'static) {
+        let Some(panel) = self.shared.live_panels().into_iter().find(|panel| std::ptr::eq(&panel.window, window)) else {
+            return;
+        };
+        *panel.drops.borrow_mut() = Some(Box::new(hook));
+        if let Some(surface) = panel.surface() {
+            self.shared.wl.borrow_mut().drop_surfaces.push(surface);
+        }
+    }
+}
+
+/// A drag from another program over a panel that takes drops. Positions
+/// are logical pixels on the panel.
+pub enum Drag {
+    /// Over the panel here (it just came in, or moved).
+    Over(LogicalPosition),
+    /// Gone again without a drop.
+    Left,
+    /// Let go here: these local files, to be moved or copied.
+    Dropped { at: LogicalPosition, paths: Vec<PathBuf>, how: Paste },
+}
+
+type DropHook = Box<dyn Fn(Drag)>;
+
+/// The one kind of drag the panels take: a list of files.
+const URI_LIST: &str = "text/uri-list";
+
+/// What to do with a drop, from the action the compositor settled on. The
+/// panels offer move and copy and prefer move, so a source that allows
+/// move (a file manager without Ctrl) moves, and one that only copies (a
+/// file manager with Ctrl, a browser) copies.
+fn paste_for(action: DndAction) -> Option<Paste> {
+    if action.contains(DndAction::Move) {
+        Some(Paste::Move)
+    } else if action.contains(DndAction::Copy) {
+        Some(Paste::Copy)
+    } else {
+        None
+    }
+}
+
+/// `text/uri-list` (RFC 2483) to local paths: `#` lines are comments, and
+/// only `file:` URIs on this machine count (no host, or `localhost`), with
+/// `%XX` unescaped. A browser's `https://` links are left out.
+fn uri_list(text: &str) -> Vec<PathBuf> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(local_path)
+        .collect()
+}
+
+fn local_path(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file:")?;
+    let path = match rest.strip_prefix("//") {
+        Some(after) => {
+            let at = after.find('/')?;
+            let (host, path) = after.split_at(at);
+            if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) {
+                return None;
+            }
+            path
+        }
+        None => rest,
+    };
+    if !path.starts_with('/') {
+        return None;
+    }
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while let Some(&byte) = bytes.get(i) {
+        if byte == b'%'
+            && let Some(hex) = path.get(i + 1..i + 3)
+            && let Ok(decoded) = u8::from_str_radix(hex, 16)
+        {
+            out.push(decoded);
+            i += 3;
+        } else {
+            out.push(byte);
+            i += 1;
+        }
+    }
+    Some(PathBuf::from(OsString::from_vec(out)))
 }
 
 /// Connects to the compositor and makes this the Slint platform. Fails when
@@ -161,6 +266,10 @@ pub fn install() -> Result<Panels, PlatformError> {
     let layer_shell = LayerShell::bind(&globals, &qh)
         .map_err(|err| format!("the compositor has no layer shell (wlr-layer-shell): {err}"))?;
     let shm = Shm::bind(&globals, &qh).map_err(|err| format!("{err}"))?;
+    // Without it (no compositor lacks it in practice) nothing takes drops.
+    let data_devices = DataDeviceManagerState::bind(&globals, &qh)
+        .map_err(|err| eprintln!("zyme-shell: no drag and drop: {err}"))
+        .ok();
     let wl = Wl {
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
@@ -174,6 +283,10 @@ pub fn install() -> Result<Panels, PlatformError> {
         keyboard_focus: None,
         home: None,
         pending: Vec::new(),
+        data_devices,
+        data_device: None,
+        drop_surfaces: Vec::new(),
+        dragging: None,
     };
 
     let shared = Rc::new(Shared {
@@ -222,6 +335,7 @@ enum Pending {
     Closed(WlSurface),
     Scale(WlSurface, i32),
     Input(WlSurface, WindowEvent),
+    Drag(WlSurface, Drag),
     Call(Box<dyn FnOnce() + Send>),
     Quit,
 }
@@ -279,6 +393,13 @@ impl Shared {
                             eprintln!("zyme-shell: {err}");
                         }
                     }
+                    Pending::Drag(surface, drag) => {
+                        if let Some(panel) = self.panel_for(&surface)
+                            && let Some(hook) = panel.drops.borrow().as_ref()
+                        {
+                            hook(drag);
+                        }
+                    }
                     Pending::Call(call) => call(),
                     Pending::Quit => self.quit.set(true),
                 }
@@ -305,6 +426,7 @@ impl Platform for PanelPlatform {
             size: Cell::new((0, 0)),
             scale: Cell::new(1),
             dirty: Cell::new(true),
+            drops: RefCell::new(None),
         });
         self.shared.panels.borrow_mut().push(Rc::downgrade(&panel));
         Ok(panel)
@@ -378,6 +500,8 @@ struct Panel {
     size: Cell<(u32, u32)>,
     scale: Cell<i32>,
     dirty: Cell<bool>,
+    /// Hears drags from other programs, for a panel that takes them.
+    drops: RefCell<Option<DropHook>>,
 }
 
 impl Panel {
@@ -391,7 +515,7 @@ impl Panel {
         }
         let spec = self.spec.get().ok_or("a panel was shown before it was placed")?;
         let shared = &self.shared;
-        let wl = shared.wl.borrow();
+        let mut wl = shared.wl.borrow_mut();
         let surface = wl.compositor.create_surface(&shared.qh);
         let layer = wl
             .layer_shell
@@ -415,6 +539,10 @@ impl Panel {
         // configure that gives the size (`configure`).
         layer.commit();
         drop(region);
+        if self.drops.borrow().is_some() {
+            wl.drop_surfaces.push(layer.wl_surface().clone());
+        }
+        drop(wl);
 
         let display = NonNull::new(shared.connection.backend().display_ptr().cast())
             .ok_or("the Wayland display has no pointer")?;
@@ -435,7 +563,11 @@ impl Panel {
     }
 
     fn unmap(&self) {
-        self.mapped.take();
+        let Some(mapped) = self.mapped.take() else { return };
+        // A surface left behind would only take drags no panel hears.
+        if let Ok(mut wl) = self.shared.wl.try_borrow_mut() {
+            wl.drop_surfaces.retain(|surface| surface != mapped.layer.wl_surface());
+        }
     }
 
     fn configure(&self, width: u32, height: u32) {
@@ -568,6 +700,13 @@ struct Wl {
     /// open there too, not wherever focus happens to be. One output for now.
     home: Option<wl_output::WlOutput>,
     pending: Vec<Pending>,
+    data_devices: Option<DataDeviceManagerState>,
+    /// The seat's data device, made with its pointer.
+    data_device: Option<DataDevice>,
+    /// The surfaces of panels that take drops.
+    drop_surfaces: Vec<WlSurface>,
+    /// The surface a taken drag is over now.
+    dragging: Option<WlSurface>,
 }
 
 impl Wl {
@@ -706,6 +845,12 @@ impl SeatHandler for Wl {
                 Err(err) => eprintln!("zyme-shell: no keyboard: {err}"),
             }
         }
+        if capability == Capability::Pointer
+            && self.data_device.is_none()
+            && let Some(manager) = &self.data_devices
+        {
+            self.data_device = Some(manager.get_data_device(qh, &seat));
+        }
         if capability == Capability::Pointer && self.pointer.is_none() {
             let cursor_surface = self.compositor.create_surface(qh);
             match self.seats.get_pointer_with_theme(qh, &seat, self.shm.wl_shm(), cursor_surface, ThemeSpec::default())
@@ -815,6 +960,115 @@ impl PointerHandler for Wl {
     }
 }
 
+impl Wl {
+    fn drag_offer(&self) -> Option<DragOffer> {
+        self.data_device.as_ref().and_then(|device| device.data().drag_offer())
+    }
+}
+
+/// Drags from other programs. A panel that takes drops accepts a file list
+/// and says it can move or copy, preferring move; the rest accept nothing,
+/// so the source shows no-drop there.
+impl DataDeviceHandler for Wl {
+    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64, surface: &WlSurface) {
+        self.dragging = None;
+        let Some(offer) = self.drag_offer() else { return };
+        let files = self.drop_surfaces.contains(surface)
+            && offer.with_mime_types(|types| types.iter().any(|mime| mime == URI_LIST));
+        offer.accept_mime_type(offer.serial, files.then(|| URI_LIST.to_owned()));
+        if files {
+            offer.set_actions(DndAction::Copy | DndAction::Move, DndAction::Move);
+            self.dragging = Some(surface.clone());
+            self.pending.push(Pending::Drag(surface.clone(), Drag::Over(LogicalPosition::new(x as f32, y as f32))));
+        }
+    }
+
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
+        // After a drop the drag is already taken, and the drop reports itself.
+        if let Some(surface) = self.dragging.take() {
+            self.pending.push(Pending::Drag(surface, Drag::Left));
+        }
+    }
+
+    fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64) {
+        if let Some(surface) = &self.dragging {
+            self.pending.push(Pending::Drag(surface.clone(), Drag::Over(LogicalPosition::new(x as f32, y as f32))));
+        }
+    }
+
+    fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
+
+    fn drop_performed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
+        let Some(surface) = self.dragging.take() else { return };
+        let Some(offer) = self.drag_offer() else {
+            self.pending.push(Pending::Drag(surface, Drag::Left));
+            return;
+        };
+        let at = LogicalPosition::new(offer.x as f32, offer.y as f32);
+        // No action settled (the source allows neither): nothing to finish.
+        let (Some(how), Ok(pipe)) = (paste_for(offer.selected_action), offer.receive(URI_LIST.to_owned())) else {
+            offer.destroy();
+            self.pending.push(Pending::Drag(surface, Drag::Left));
+            return;
+        };
+        // The source writes from its own process, so the list is read as it
+        // comes, from the event loop, until the source closes the pipe.
+        let mut text = Vec::new();
+        let reading = surface.clone();
+        let inserted = self.loop_handle.insert_source(pipe, move |(), file, wl| {
+            let mut chunk = [0u8; 4096];
+            let (drag, finish) = match (&**file).read(&mut chunk) {
+                Ok(0) => {
+                    let paths = uri_list(&String::from_utf8_lossy(&text));
+                    (Drag::Dropped { at, paths, how }, true)
+                }
+                Ok(read) => {
+                    text.extend_from_slice(chunk.get(..read).unwrap_or_default());
+                    return PostAction::Continue;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => return PostAction::Continue,
+                Err(err) => {
+                    eprintln!("zyme-shell: could not read the drop: {err}");
+                    (Drag::Left, false)
+                }
+            };
+            // Finishing tells the source the move or copy is ours to do.
+            if finish {
+                offer.finish();
+            }
+            offer.destroy();
+            wl.pending.push(Pending::Drag(reading.clone(), drag));
+            PostAction::Remove
+        });
+        if let Err(err) = inserted {
+            eprintln!("zyme-shell: could not read the drop: {err}");
+            self.pending.push(Pending::Drag(surface, Drag::Left));
+        }
+    }
+}
+
+impl DataOfferHandler for Wl {
+    fn source_actions(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &mut DragOffer, _: DndAction) {}
+
+    fn selected_action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &mut DragOffer, _: DndAction) {}
+}
+
+// The shell starts no drags yet (`core/drag-and-drop.md` §5), but
+// delegate_data_device wants the source side too.
+impl DataSourceHandler for Wl {
+    fn accept_mime(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: Option<String>) {}
+
+    fn send_request(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: String, _: WritePipe) {}
+
+    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+
+    fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+
+    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+
+    fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
+}
+
 impl ShmHandler for Wl {
     fn shm_state(&mut self) -> &mut Shm {
         &mut self.shm
@@ -836,6 +1090,7 @@ delegate_keyboard!(Wl);
 delegate_pointer!(Wl);
 delegate_layer!(Wl);
 delegate_registry!(Wl);
+delegate_data_device!(Wl);
 
 #[cfg(test)]
 mod tests {
@@ -843,6 +1098,32 @@ mod tests {
 
     fn typed(keysym: Keysym, utf8: Option<&str>) -> Option<SharedString> {
         key_text(&KeyEvent { time: 0, raw_code: 0, keysym, utf8: utf8.map(str::to_owned) })
+    }
+
+    #[test]
+    fn uri_lists_become_local_paths() {
+        let list = "# from a file manager\r\nfile:///home/a/b%20c.png\r\nfile://localhost/tmp/x\r\n\
+                    https://example.com/y.png\r\nfile://elsewhere/tmp/z\r\nfile:/tmp/short\r\n\r\n\
+                    file:///tmp/%E2%9C%93%zz\r\nfile:relative\r\n";
+        assert_eq!(
+            uri_list(list),
+            [
+                PathBuf::from("/home/a/b c.png"),
+                PathBuf::from("/tmp/x"),
+                PathBuf::from("/tmp/short"),
+                PathBuf::from("/tmp/\u{2713}%zz"),
+            ]
+        );
+        assert_eq!(uri_list(""), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn drops_move_when_they_can_and_copy_otherwise() {
+        assert_eq!(paste_for(DndAction::Move), Some(Paste::Move));
+        assert_eq!(paste_for(DndAction::Copy | DndAction::Move), Some(Paste::Move));
+        assert_eq!(paste_for(DndAction::Copy), Some(Paste::Copy));
+        assert_eq!(paste_for(DndAction::Ask), None);
+        assert_eq!(paste_for(DndAction::empty()), None);
     }
 
     #[test]

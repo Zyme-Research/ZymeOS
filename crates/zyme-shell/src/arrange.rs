@@ -247,6 +247,13 @@ impl Arrangement {
         self.place();
     }
 
+    /// The free cell nearest `near`: where something put down there would
+    /// land, as [`put_at`](Self::put_at) places it.
+    pub fn free_near(&self, near: Cell) -> Cell {
+        let taken: HashSet<Cell> = self.cells.values().copied().collect();
+        self.grid.nearest_free(self.grid.clamp(near), &taken)
+    }
+
     /// Puts `item` (just made) at the free cell nearest `near`.
     pub fn put(&mut self, item: Item, near: Cell) {
         self.put_at(item, Some(near));

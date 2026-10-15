@@ -50,6 +50,15 @@
 //! cleared, paths that have gone are skipped and said. What lands takes the
 //! free cell nearest where the menu was opened, or the first free cells for
 //! Ctrl+V, and is selected. The Pool is never cut or copied.
+//!
+//! Files dragged onto the wallpaper from another program (`--panels` only,
+//! through `panels.rs`) follow the same paths: over a folder, the Pool or
+//! the Trash ([`drop_target`], with nothing of the desktop's own being
+//! dragged) they go into it; over bare wallpaper they go into the Desktop
+//! folder through `ops::paste` and land at the free cell nearest the drop,
+//! selected. Where the pointer is maps to a cell with the grid's own
+//! measures ([`Tiles`], read from the UI), and while the drag hovers the
+//! target, or the cell it would land in, is lit ([`Aim`]).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -379,6 +388,50 @@ pub fn drop_target(folder: &Folder, movers: &[Item], under: &[Item]) -> Option<I
     under.iter().find(|item| !movers.contains(item) && folder.takes_drops(item)).cloned()
 }
 
+/// The icons' grid on screen, as the UI lays it out (`DesktopIcons`):
+/// where the first tile's top left corner is, the distance from one cell to
+/// the next, and a tile's size (the rest of the pitch is the gap). Logical
+/// pixels, on the surface the drag is over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tiles {
+    pub left: f32,
+    pub top: f32,
+    pub pitch: f32,
+    pub tile: f32,
+}
+
+impl Tiles {
+    /// The cell whose tile `(x, y)` is on, or `None` in the margin or a gap:
+    /// the same test as the UI's `aim` for the desktop's own drags.
+    pub fn under(&self, x: f32, y: f32) -> Option<(i32, i32)> {
+        let (x, y) = (x - self.left, y - self.top);
+        if x < 0.0 || y < 0.0 || self.pitch <= 0.0 {
+            return None;
+        }
+        let (col, row) = ((x / self.pitch).floor(), (y / self.pitch).floor());
+        let on_tile = x - col * self.pitch < self.tile && y - row * self.pitch < self.tile;
+        on_tile.then_some((col as i32, row as i32))
+    }
+
+    /// The cell `(x, y)` is in, gaps included and the margin counting as
+    /// the nearest cell, as for the wallpaper menu's New folder.
+    pub fn nearest(&self, x: f32, y: f32) -> Cell {
+        let cell = |at: f32| if self.pitch > 0.0 { (at / self.pitch).floor().max(0.0) as u32 } else { 0 };
+        Cell::new(cell(x - self.left), cell(y - self.top))
+    }
+}
+
+/// Where a drag from another program would go if let go now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aim {
+    /// Into the icon at this index (a folder, the Pool or the Trash).
+    Into(usize),
+    /// Onto the desktop, landing at this cell.
+    At(Cell),
+    /// Nowhere: there's no Desktop folder.
+    Nowhere,
+}
+
 /// Where the Pool's folder is, asked for at each drop onto the Pool.
 pub type PoolDir = fn() -> io::Result<PathBuf>;
 
@@ -451,7 +504,14 @@ impl Icons {
         }
         let under = over.map(|cell| self.arrangement.within(cell, cell)).unwrap_or_default();
         if let Some(target) = drop_target(&self.folder, &movers, &under) {
-            return self.put_into(&target, &movers, how);
+            let sources: Vec<PathBuf> = movers
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Path(path) => Some(path.clone()),
+                    Item::Pool | Item::Trash => None,
+                })
+                .collect();
+            return self.put_into(&target, &sources, how);
         }
         self.arrangement.move_items(&anchor, by, &movers);
         self.arrangement.save();
@@ -459,28 +519,68 @@ impl Icons {
         Ok(())
     }
 
-    /// Puts the dragged entries into `target`, a folder or the Pool, or
-    /// sends them to the trash for the Trash (Ctrl or not: nothing is copied
-    /// into the trash). What stays keeps its cell; what went leaves the
-    /// layout.
-    fn put_into(&mut self, target: &Item, movers: &[Item], how: Paste) -> Result<(), String> {
+    /// Where files dragged from another program would go if let go with
+    /// the pointer on the tile in cell `over` (if on one) and in cell
+    /// `near`: into the folder, Pool or Trash drawn there, or else onto the
+    /// free cell nearest `near`.
+    pub fn aim(&self, over: Option<(i32, i32)>, near: Cell) -> Aim {
+        let under = over.map(|cell| self.arrangement.within(cell, cell)).unwrap_or_default();
+        if let Some(target) = drop_target(&self.folder, &[], &under) {
+            return self.folder.items().position(|item| item == target).map_or(Aim::Nowhere, Aim::Into);
+        }
+        if self.folder.dir().is_none() {
+            return Aim::Nowhere;
+        }
+        Aim::At(self.arrangement.free_near(near))
+    }
+
+    /// Files dragged from another program, let go as for [`aim`](Self::aim):
+    /// moved or copied (`how`) into the folder or the Pool, or to the trash,
+    /// or into the Desktop folder, where each lands at the free cell nearest
+    /// `near` and what landed becomes the selection. One already in the
+    /// Desktop folder and moved just changes cells.
+    pub fn drop_paths(&mut self, paths: &[PathBuf], over: Option<(i32, i32)>, near: Cell, how: Paste) -> Result<(), String> {
+        let under = over.map(|cell| self.arrangement.within(cell, cell)).unwrap_or_default();
+        if let Some(target) = drop_target(&self.folder, &[], &under) {
+            return self.put_into(&target, paths, how);
+        }
+        let dir = self.folder.dir().ok_or("there's no desktop folder")?.to_path_buf();
+        // Everything else stays where it's drawn now.
+        self.arrangement.pin();
+        let done = self.folder.put_into(paths, &dir, how);
+        self.arrangement.sync(self.folder.items());
+        let landed: Vec<Item> = match &done {
+            Ok(landed) => landed.iter().filter(|path| self.folder.contains(path)).map(|path| Item::Path(path.clone())).collect(),
+            Err(_) => Vec::new(),
+        };
+        for item in &landed {
+            self.arrangement.put_at(item.clone(), Some(near));
+        }
+        self.arrangement.save();
+        if !landed.is_empty() {
+            self.folder.select_all(landed);
+        }
+        if self.renaming.as_deref().is_some_and(|path| !self.folder.contains(path)) {
+            self.renaming = None;
+        }
+        self.rebuild();
+        done.map(drop)
+    }
+
+    /// Puts `sources` into `target`, a folder or the Pool, or sends them to
+    /// the trash for the Trash (Ctrl or not: nothing is copied into the
+    /// trash). What stays keeps its cell; what went leaves the layout.
+    fn put_into(&mut self, target: &Item, sources: &[PathBuf], how: Paste) -> Result<(), String> {
         let dest = match target {
             Item::Pool => Some((self.pool)().map_err(|err| format!("no Pool folder: {err}"))?),
             Item::Trash => None,
             Item::Path(path) => Some(path.clone()),
         };
-        let sources: Vec<PathBuf> = movers
-            .iter()
-            .filter_map(|item| match item {
-                Item::Path(path) => Some(path.clone()),
-                Item::Pool | Item::Trash => None,
-            })
-            .collect();
         self.arrangement.pin();
         let done = match dest {
-            Some(dest) => self.folder.put_into(&sources, &dest, how).map(drop),
+            Some(dest) => self.folder.put_into(sources, &dest, how).map(drop),
             None => {
-                let done = ops::trash(&sources);
+                let done = ops::trash(sources);
                 self.folder.refresh();
                 self.check_trash();
                 done
@@ -1016,6 +1116,12 @@ mod tests {
         Some(icons.at(item))
     }
 
+    /// The cell `item` is drawn in.
+    fn cell(icons: &Icons, item: &Item) -> Cell {
+        let (col, row) = icons.at(item);
+        Cell::new(u32::try_from(col).expect("on the grid"), u32::try_from(row).expect("on the grid"))
+    }
+
     fn index(icons: &Icons, path: &Path) -> usize {
         icons.folder.items().position(|item| item == Item::Path(path.to_path_buf())).expect("on the desktop")
     }
@@ -1197,6 +1303,91 @@ mod tests {
         assert!(!icons.trash_full() && !row(&icons).full);
         fs::remove_dir_all(&dir).expect("cleanup");
         let _ = fs::remove_dir_all(scratch_trash());
+    }
+
+    #[test]
+    fn tiles_find_the_cell_under_the_pointer_as_the_ui_does() {
+        // The panels' wallpaper: the icons below the 44px bar, a 24px margin,
+        // 104px from cell to cell, 96px tiles.
+        let tiles = Tiles { left: 24.0, top: 68.0, pitch: 104.0, tile: 96.0 };
+        assert_eq!(tiles.under(30.0, 70.0), Some((0, 0)));
+        assert_eq!(tiles.under(24.0 + 104.0 * 2.0 + 95.0, 68.0 + 104.0 + 1.0), Some((2, 1)));
+        assert_eq!(tiles.under(24.0 + 97.0, 70.0), None, "in the gap between tiles");
+        assert_eq!(tiles.under(10.0, 70.0), None, "in the margin");
+        assert_eq!(tiles.under(30.0, 20.0), None, "over the bar");
+
+        assert_eq!(tiles.nearest(24.0 + 97.0, 70.0), Cell::new(0, 0), "a gap belongs to the cell before it");
+        assert_eq!(tiles.nearest(5.0, 5.0), Cell::new(0, 0), "the margin counts as the first cell");
+        assert_eq!(tiles.nearest(24.0 + 104.0 * 5.0 + 40.0, 68.0 + 104.0 * 3.0 + 10.0), Cell::new(5, 3));
+    }
+
+    #[test]
+    fn drags_from_other_programs_aim_at_folders_the_pool_the_trash_or_a_free_cell() {
+        let dir = scratch("aim");
+        fs::create_dir_all(dir.join("f")).expect("folder");
+        fs::write(dir.join("a.txt"), b"").expect("file");
+        let icons = icons(&dir);
+        let f = Item::Path(dir.join("f"));
+        let a = Item::Path(dir.join("a.txt"));
+        let cell_of = |item: &Item| cell(&icons, item);
+        assert_eq!(icons.aim(over(&icons, &f), cell_of(&f)), Aim::Into(index(&icons, &dir.join("f"))));
+        assert_eq!(icons.aim(over(&icons, &Item::Pool), Cell::default()), Aim::Into(0));
+        assert_eq!(icons.aim(over(&icons, &Item::Trash), cell_of(&Item::Trash)), Aim::Into(1));
+        // A file isn't a target: the drop lands at the free cell nearest it.
+        let taken = cell_of(&a);
+        let Aim::At(landing) = icons.aim(over(&icons, &a), taken) else { panic!("lands on the desktop") };
+        assert_ne!(landing, taken);
+        assert_eq!(icons.aim(None, Cell::new(5, 4)), Aim::At(Cell::new(5, 4)), "a free cell is where it lands");
+        assert_eq!(icons.aim(None, Cell::new(50, 40)), Aim::At(Cell::new(7, 5)), "kept on the grid");
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn drops_from_other_programs_land_where_they_were_let_go() {
+        let dir = scratch("outside");
+        let elsewhere = scratch("outside-src");
+        fs::create_dir_all(dir.join("f")).expect("folder");
+        fs::create_dir_all(&elsewhere).expect("source folder");
+        for name in ["a.txt", "b.png", "c.txt", "d.txt"] {
+            fs::write(elsewhere.join(name), name).expect("file");
+        }
+        let mut icons = icons(&dir);
+
+        // Onto bare wallpaper, moved: into the Desktop folder, at that cell
+        // and the free ones nearest it, selected.
+        let paths = [elsewhere.join("a.txt"), elsewhere.join("b.png")];
+        icons.drop_paths(&paths, None, Cell::new(4, 2), Paste::Move).expect("move");
+        assert!(dir.join("a.txt").is_file() && dir.join("b.png").is_file());
+        assert!(!elsewhere.join("a.txt").exists(), "moved, not copied");
+        assert_eq!(icons.at(&Item::Path(dir.join("a.txt"))), (4, 2));
+        let b = icons.at(&Item::Path(dir.join("b.png")));
+        assert!(b.0.abs_diff(4) + b.1.abs_diff(2) == 1, "next to it: {b:?}");
+        assert_eq!(icons.folder.selected_paths(), [dir.join("a.txt"), dir.join("b.png")]);
+        let saved = fs::read_to_string(dir.join(crate::arrange::FILE)).expect("layout saved");
+        assert!(saved.contains("a.txt"));
+
+        // Copied (Ctrl): the source stays.
+        icons.drop_paths(&[elsewhere.join("c.txt")], None, Cell::new(6, 0), Paste::Copy).expect("copy");
+        assert!(dir.join("c.txt").is_file() && elsewhere.join("c.txt").is_file());
+        assert_eq!(icons.at(&Item::Path(dir.join("c.txt"))), (6, 0));
+
+        // Onto a folder: into it, and not onto the desktop.
+        let f = Item::Path(dir.join("f"));
+        let near = cell(&icons, &f);
+        icons.drop_paths(&[elsewhere.join("d.txt")], over(&icons, &f), near, Paste::Move).expect("into the folder");
+        assert!(dir.join("f/d.txt").is_file() && !dir.join("d.txt").exists());
+
+        // (The Pool and the Trash take drops through the same `put_into` as
+        // the desktop's own drags, tested above; their scratch folders are
+        // emptied by those tests, so they're not raced here.)
+
+        // One already on the desktop, moved: it only changes cells.
+        icons.drop_paths(&[dir.join("c.txt")], None, Cell::new(7, 5), Paste::Move).expect("cells");
+        assert!(dir.join("c.txt").is_file() && !dir.join("c 2.txt").exists());
+        assert_eq!(icons.at(&Item::Path(dir.join("c.txt"))), (7, 5));
+
+        fs::remove_dir_all(&dir).expect("cleanup");
+        fs::remove_dir_all(&elsewhere).expect("cleanup");
     }
 
     #[cfg(unix)]

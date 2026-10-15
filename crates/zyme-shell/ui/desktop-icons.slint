@@ -22,6 +22,11 @@
 // drop target (unless it's being dragged, or the Pool is): let go there and
 // Rust moves what's dragged into it, or copies it with Ctrl held. The Trash
 // lights up the same way, and what's let go over it goes to the trash.
+//
+// Files dragged here from another program (the panels' wallpaper only) are
+// tracked by Rust, which says what they'd go into
+// (`ShellState.desktop-drop-target`), lit as a drop target, or the cell
+// they'd land in (`desktop-drop-col`, `desktop-drop-row`), boxed in ink.
 import { Theme, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
 import { ZMenu, ZMenuItem } from "@zyme/controls.slint";
@@ -294,10 +299,11 @@ component DesktopTile inherits Rectangle {
 
 export component DesktopIcons inherits Rectangle {
     // Column-first from the top left: down a column, then the next one over.
-    property <length> margin: 24px;
-    property <length> pitch: 104px;
+    // Rust reads the measures to place drags from other programs.
+    out property <length> margin: 24px;
+    out property <length> pitch: 104px;
     property <length> gap: 8px;
-    property <length> tile: root.pitch - root.gap;
+    out property <length> tile: root.pitch - root.gap;
     property <int> per-column: max(1, floor((root.height - 2 * root.margin + root.gap) / root.pitch));
     property <int> columns: max(1, floor((root.width - 2 * root.margin + root.gap) / root.pitch));
 
@@ -526,9 +532,11 @@ export component DesktopIcons inherits Rectangle {
         // The dragged selection follows the pointer, over the other icons.
         property <bool> lifted: root.drag-index >= 0 && item.selected;
         // The same rule Rust applies at the drop (desktop::drop_target).
-        target: root.drag-index >= 0 && !item.selected && (item.folder || item.trash)
+        // Or Rust's, for files dragged from another program.
+        target: (root.drag-index >= 0 && !item.selected && (item.folder || item.trash)
             && !ShellState.desktop-pool-selected && !ShellState.desktop-trash-selected
-            && item.col == root.over-col && item.row == root.over-row;
+            && item.col == root.over-col && item.row == root.over-row)
+            || index == ShellState.desktop-drop-target;
         x: root.margin + item.col * root.pitch + (self.lifted ? root.drag-dx : 0);
         y: root.margin + item.row * root.pitch + (self.lifted ? root.drag-dy : 0);
         z: self.lifted ? 1 : 0;
@@ -561,6 +569,18 @@ export component DesktopIcons inherits Rectangle {
             root.on-icon = true;
             root.open-menu(x, y);
         }
+    }
+
+    // Where files dragged from another program would land: the cell boxed
+    // in ink over the wash, as a selection is.
+    if ShellState.desktop-drop-col >= 0 && ShellState.desktop-drop-row >= 0: Rectangle {
+        x: root.margin + ShellState.desktop-drop-col * root.pitch;
+        y: root.margin + ShellState.desktop-drop-row * root.pitch;
+        width: root.tile;
+        height: root.tile;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+        background: Theme.wash;
     }
 
     // The band, boxed in ink over the wash, as a selection is.

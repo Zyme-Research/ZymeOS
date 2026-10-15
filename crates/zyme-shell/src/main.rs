@@ -124,6 +124,7 @@ enum Surfaces {
     Window(Desktop),
     #[cfg(target_os = "linux")]
     Panels {
+        placer: panels::Panels,
         wallpaper: WallpaperPanel,
         bar: BarPanel,
         taskbar: TaskbarPanel,
@@ -157,14 +158,37 @@ impl Surfaces {
             Spec::taskbar(px(taskbar.get_surface_height()), px(taskbar.get_reserved())),
         );
         placer.place(menu.window(), Spec::menu());
-        Ok(Self::Panels { wallpaper, bar, taskbar, menu })
+        Ok(Self::Panels { placer, wallpaper, bar, taskbar, menu })
+    }
+
+    /// The wallpaper takes files dragged from other programs; `hook` hears
+    /// them. The window shape takes none: winit gives no drops on Wayland.
+    #[cfg(target_os = "linux")]
+    fn take_drops(&self, hook: impl Fn(panels::Drag) + 'static) {
+        if let Self::Panels { placer, wallpaper, .. } = self {
+            placer.take_drops(wallpaper.window(), hook);
+        }
+    }
+
+    /// The icons' grid as the wallpaper lays it out, for placing drags.
+    #[cfg(target_os = "linux")]
+    fn tiles(&self) -> Option<desktop::Tiles> {
+        match self {
+            Self::Window(_) => None,
+            Self::Panels { wallpaper, .. } => Some(desktop::Tiles {
+                left: wallpaper.get_grid_left(),
+                top: wallpaper.get_grid_top(),
+                pitch: wallpaper.get_grid_pitch(),
+                tile: wallpaper.get_grid_tile(),
+            }),
+        }
     }
 
     fn each(&self, apply: impl Fn(ShellState<'_>)) {
         match self {
             Self::Window(desktop) => apply(desktop.global()),
             #[cfg(target_os = "linux")]
-            Self::Panels { wallpaper, bar, taskbar, menu } => {
+            Self::Panels { wallpaper, bar, taskbar, menu, .. } => {
                 apply(wallpaper.global());
                 apply(bar.global());
                 apply(taskbar.global());
@@ -394,6 +418,50 @@ impl Shell {
             eprintln!("zyme-shell: could not {verb}: {err}");
         }
         self.sync_desktop();
+    }
+
+    /// Files dragged over the wallpaper from another program: while they
+    /// hover, what they'd go into (or the cell they'd land in) is lit; let
+    /// go, they go there, moved or copied as the drag settled.
+    #[cfg(target_os = "linux")]
+    fn drag_from_outside(&self, drag: panels::Drag) {
+        let Some(tiles) = self.surfaces.tiles() else { return };
+        let place = |at: slint::LogicalPosition| (tiles.under(at.x, at.y), tiles.nearest(at.x, at.y));
+        match drag {
+            panels::Drag::Over(at) => {
+                let (over, near) = place(at);
+                let aim = self.desktop.borrow().aim(over, near);
+                self.show_aim(aim);
+            }
+            panels::Drag::Left => self.show_aim(desktop::Aim::Nowhere),
+            panels::Drag::Dropped { at, paths, how } => {
+                self.show_aim(desktop::Aim::Nowhere);
+                let (over, near) = place(at);
+                let dropped = self.desktop.borrow_mut().drop_paths(&paths, over, near, how);
+                if let Err(err) = dropped {
+                    let verb = if how == Paste::Copy { "copy" } else { "move" };
+                    eprintln!("zyme-shell: could not {verb} what was dropped: {err}");
+                }
+                self.sync_desktop();
+            }
+        }
+    }
+
+    /// Lights what a drag from another program would go into, or the cell
+    /// it would land in, or nothing.
+    #[cfg(target_os = "linux")]
+    fn show_aim(&self, aim: desktop::Aim) {
+        let none = (-1, -1, -1);
+        let (target, col, row) = match aim {
+            desktop::Aim::Into(index) => (i32::try_from(index).unwrap_or(-1), -1, -1),
+            desktop::Aim::At(cell) => (-1, i32::try_from(cell.col).unwrap_or(-1), i32::try_from(cell.row).unwrap_or(-1)),
+            desktop::Aim::Nowhere => none,
+        };
+        self.surfaces.each(|state| {
+            state.set_desktop_drop_target(target);
+            state.set_desktop_drop_col(col);
+            state.set_desktop_drop_row(row);
+        });
     }
 
     /// Copy or Cut (Ctrl+C, Ctrl+X, or the icon menu): the selected entries
@@ -664,6 +732,11 @@ fn main() -> Result<(), PlatformError> {
         desktop: RefCell::new(icons),
     });
     shell.connect();
+    #[cfg(target_os = "linux")]
+    {
+        let dropping = Rc::downgrade(&shell);
+        shell.surfaces.take_drops(move |drag| with(&dropping, |shell| shell.drag_from_outside(drag)));
+    }
 
     let receiving = Rc::downgrade(&shell);
     let thumbs = slint::spawn_local(async move {

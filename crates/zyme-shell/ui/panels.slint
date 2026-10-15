@@ -23,8 +23,15 @@ export component WallpaperPanel inherits Window {
         image-fit: cover;
     }
 
+    // Where the icons' first tile sits, and the grid's measures, so Rust can
+    // tell which cell a drag from another program is over.
+    out property <length> grid-left: icons.x + icons.margin;
+    out property <length> grid-top: icons.y + icons.margin;
+    out property <length> grid-pitch: icons.pitch;
+    out property <length> grid-tile: icons.tile;
+
     // Clear of the bars, which are their own surfaces over this one.
-    DesktopIcons {
+    icons := DesktopIcons {
         y: Metrics.bar;
         width: parent.width;
         height: parent.height - Metrics.bar - Metrics.taskbar;
