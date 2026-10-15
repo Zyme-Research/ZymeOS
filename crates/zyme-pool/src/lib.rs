@@ -40,6 +40,13 @@ pub const KINDS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 /// The manager's cache, the one hidden folder that's part of the Pool.
 pub const SOURCES: &str = ".sources";
 
+/// Folders that are one file to the rest of the desktop: a `.zyme` picture
+/// and a `.zb` brush hold PNG chunks and a manifest. The walk never goes
+/// inside one, so its chunks aren't counted or pulled as pictures. Kept here
+/// rather than borrowed from `zyme-thumbs` so the Pool stays light; it matches
+/// `zyme_format::EXTENSION` and `zyme_brush::EXTENSION`.
+const BUNDLES: [&str; 2] = ["zyme", "zb"];
+
 /// Where the Pool is when it hasn't been moved, and where it falls back to
 /// when its folder has gone: `~/Pool`.
 pub fn home_pool() -> Option<PathBuf> {
@@ -142,12 +149,19 @@ fn walk(dir: &Path, top: bool, found: &mut Vec<PathBuf>) -> io::Result<()> {
         // A symlinked folder isn't followed, so a link can't loop the walk;
         // a symlinked file counts if it points at an image.
         if entry.file_type()?.is_dir() {
-            walk(&path, false, found)?;
+            if !is_bundle(&path) {
+                walk(&path, false, found)?;
+            }
         } else if is_image(&path) && path.is_file() {
             found.push(path);
         }
     }
     Ok(())
+}
+
+/// By name alone, so a bundle missing its manifest is still skipped.
+fn is_bundle(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| BUNDLES.iter().any(|bundle| ext.eq_ignore_ascii_case(bundle)))
 }
 
 fn is_image(path: &Path) -> bool {
@@ -257,6 +271,27 @@ mod tests {
             .map(|path| path.strip_prefix(&root).expect("inside").to_string_lossy().into_owned())
             .collect();
         assert_eq!(found, [".sources/server/f.png", "B.JPG", "a.png", "c.webp", "mine/d.jpeg"]);
+    }
+
+    #[test]
+    fn never_looks_inside_a_bundle() {
+        let root = scratch("bundle");
+        for name in [
+            "a.png",
+            "art.zyme/manifest.json",
+            "art.zyme/layer-0.png",
+            "art.zyme/chunks/0-0.png",
+            "mine/deep/Old.ZYME/layer-1.png",
+            "ink.zb/tip.png",
+            "Brush.ZB/grain.webp",
+        ] {
+            touch(&root.join(name));
+        }
+        assert_eq!(images(&root).expect("images"), [root.join("a.png")]);
+        let mut pool = Pool::seeded(root.clone(), 3);
+        for _ in 0..4 {
+            assert_eq!(pool.pull().expect("pull").map(|pull| pull.path), Some(root.join("a.png")));
+        }
     }
 
     #[test]

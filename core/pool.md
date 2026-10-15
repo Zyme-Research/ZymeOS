@@ -36,7 +36,7 @@ Each **[suggested]** below is a default to accept, reject or argue with.
 **Where and what shape**
 
 - **[suggested] Files only: PNG, JPEG and WebP** for the MVP. `.zyme` and `.zb` can join later.
-- **Everything in `~/Pool` counts for now**, subfolders included, and the cache with it; other hidden files and folders are skipped. *The simplest rule until there's a reason to turn parts off (§4).*
+- **Everything in `~/Pool` counts for now**, subfolders included, and the cache with it; other hidden files and folders are skipped, and so is the inside of a `.zyme` or `.zb` bundle (its chunks aren't separate pictures). *The simplest rule until there's a reason to turn parts off (§4).*
 
 **Pulling**
 

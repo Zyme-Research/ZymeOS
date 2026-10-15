@@ -10,6 +10,12 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [12] #19 — The Pool skips what's inside .zyme and .zb bundles (2026-10-15)
+What: zyme-pool's walk no longer enters a folder named *.zyme or *.zb (any case, any depth), so bundle chunks stop counting in the library's views and stop coming up in pulls; zyme-pool 0.4.1.
+Where: master
+Choices: a small local name-only bundle check in zyme-pool (no zyme-thumbs/zyme-format dependency, no manifest requirement, so a half-written bundle is skipped too); library views and Pool::pull already go through images(), so nothing else changed; noted the rule in core/pool.md §3.
+Files: crates/zyme-pool/src/lib.rs, crates/zyme-pool/Cargo.toml, core/pool.md.
+
 ## [13] #20 — What the Pool's everything / yours / server views mean (2026-10-15)
 What: Rumination. Keep the three views but rename yours to kept; views are for looking (apps pull from everything); .zyme isn't Pool material yet; a former Pool folder still shows its frozen cache.
 Where: spawned #25, #26.

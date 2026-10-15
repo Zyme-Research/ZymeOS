@@ -1,6 +1,6 @@
 [package]
 name = "zyme-pool"
-version = "0.4.0"
+version = "0.4.1"
 description = "Zyme OS Pool: the folder every random pull comes from, and the sync that fills it from servers"
 edition.workspace = true
 license.workspace = true
