@@ -112,19 +112,32 @@ From the same sources; no hardware needed and none used.
 4. **Q2:** drag a file from Thunar onto the probe's bottom half. *Expected: no `DropArea` or `winit:` lines, and a no-drop cursor.*
 5. **Q3:** `pkill -x zyme-shell; /mnt/target/debian/release/zyme-shell --panels &` from foot, then drag a file from Thunar onto bare wallpaper. *Expected: `zyme-shell: SPIKE drop at …` on stderr and the file in `~/Desktop`, showing as an icon within a second.* Nothing at all means Wayfire doesn't send drags to the background layer (§4). Log out and back in to get the packaged shell back.
 
+### 6.7 In-window drag, as built in `zyme-files` (#32)
+
+`zyme-files` drags inside its own window with Slint's `DragArea` and `DropArea`, the in-window path of §6.1. What using them taught:
+
+- **The payload comes from Rust.** `slint::DataTransfer` is public: the window sets the selection's file paths on a global (`Drops.selection`) whenever it presents, and a selected row's `DragArea` carries it. A `DragArea` whose `data` is empty at the press never arms, so an unselected row carries a marker with no paths (`Drops.idle`): the press selects it, and the drag that follows carries the paths. A row a Ctrl-press just deselected drags the marker, which no target accepts.
+- **Ctrl comes free.** `DropEvent.proposed-action` is move, or copy while Ctrl is held, recomputed on every move; the target's `can-drop` returns it (the Trash always returns move) and `dropped` reads it.
+- **`Flickable` pans with the mouse by default** (`mouse-drag-pan-enabled: true`), which fights a `DragArea` inside it. The listing turns it off; the wheel and touch still scroll.
+- **A drag can't outlive its row.** Rebuilding the rows' model mid-drag destroys the `DragArea` and the hovered `DropArea`, so the one-second disk check waits while `Drops.active`.
+- **The testing backend runs the in-window path** unless `set_simulate_native_drag(true)`, so the drag is tested headless with real pointer events (`ElementHandle` finds the rows by accessible label, which needs `with_debug_info` in debug builds).
+- No drag image is drawn (none can be made from Slint markup); the carried items fade where they were, the cursor shows move, copy or no-drop, and the target is boxed in ink over the 22% line.
+
+When the winit backend implements `start_drag` (§7 step 2), these same `DragArea`s carry file paths out of the window, and the `DropArea`s take drags in, with no change in `zyme-files`.
+
 ## 7. MVP
 
 The **[suggested]** plan, smallest and surest first:
 
 1. **The wallpaper takes drops from other programs** (§6.5). `panels.rs` gets the data device; the desktop gets "these paths, dropped at this point" through `drop_target` and `put_into`. One `large` issue, about a day. *It's the only piece that works today without touching Slint, and every later step needs it. Its sources for now are non-Zyme programs (a file manager, a browser).*
-2. **Wait for Slint for the apps** (questions 1 and 2). Check each Slint release; when the winit backend implements `start_drag` and `process_drag_event`, `zyme-files` gets a `DragArea` with file paths and Promise and the library get `DropArea`s, and step 1 already receives them. Until then the shared file clipboard (#10) carries files between Zyme windows. *No cost now, and no platform code in apps.*
+2. **Wait for Slint for the apps** (questions 1 and 2). Check each Slint release; when the winit backend implements `start_drag` and `process_drag_event`, `zyme-files`' `DragArea`s (already carrying file paths, §6.7) drag out of its window, and Promise and the library get `DropArea`s, and step 1 already receives them. Until then the shared file clipboard (#10) carries files between Zyme windows. *No cost now, and no platform code in apps.*
 3. **Only if waiting is too slow:** a drag-and-drop module in `zyme-app` with a portable API (`drop target for this window`, `start a drag of these paths`). Linux: the second Wayland connection of §6.3, about 500–700 lines with drag-out. macOS and Windows drops: winit's `DroppedFile` through `on_winit_window_event`, about 50 lines each, no position. macOS and Windows drag-out: native, about 200–300 lines each. **Several days, and it needs the portability-rule call in §4 first.**
 4. **Later, with step 2 or 3:** the desktop as a drag source (§5), so icons can be dropped into apps.
 
 ## 8. Connects to
 
 - `crates/zyme-shell/src/panels.rs` (the layer-shell platform: where step 1 lives) and `crates/zyme-shell/src/desktop.rs` (`drop_target`, `put_into`).
-- `crates/zyme-files/` (`zyme_files::ops::paste`; the clipboard that stands in for drag and drop meanwhile).
+- `crates/zyme-files/` (`zyme_files::ops::paste`; the clipboard that stands in for drag and drop between windows meanwhile; the in-window drag of §6.7).
 - `crates/zyme-app/` (where step 3 would live).
 - `CONTEXT.md` §2.4 and §4 (the portability rule), §4.6 (the contained world).
-- Issues #11 (the rumination) and #24 (this spike).
+- Issues #11 (the rumination), #24 (this spike) and #32 (the in-window drag in `zyme-files`).

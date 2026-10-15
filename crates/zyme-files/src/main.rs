@@ -37,18 +37,28 @@
 //! bottom bar, as "Replace?" is. Pasting, renaming and new folders aren't
 //! offered there. The trash is followed on the same one-second timer, by
 //! what it holds.
+//!
+//! Things are dragged within the window with Slint's `DragArea` and
+//! `DropArea`: a drag carries the selection's paths, and can be let go on a
+//! folder in the listing, a place in the sidebar or a step of the path. A
+//! drop moves (Ctrl copies) through `zyme_files::ops::paste`, off the UI
+//! thread as a paste is; the Trash place throws away, and the Pool place
+//! puts things at the top of the Pool's folder (`zyme_pool::ensure`). Each
+//! target is reduced to a [`Landing`] and [`Browser::drop_onto`] does the
+//! rest, so anything that later takes drops (a second pane) is just one
+//! more landing. Nothing is dragged in the trash, or while picking or saving.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{self, Write};
 use std::pin::Pin;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 
 use futures_core::Stream;
-use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, DataTransfer, Image, Model, ModelRc, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 
 use zyme_files::clipboard::{self, Clip, Clipboard, Pasted};
 use zyme_files::listing::{self, Column, Entry, Stamp};
@@ -104,11 +114,45 @@ fn options() -> Result<Options, String> {
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Location {
     Folder(PathBuf),
+    /// The Pool's folder, asked for each time it's gone to (its label can
+    /// move). Only a place: the history holds the folder it was.
+    Pool,
     Trash,
 }
 
-/// The sidebar: the usual folders that exist here, then the top of the
-/// tree, then the trash when it's offered (browsing, where it can be listed).
+/// Where the Pool's folder is, made if it's missing: `zyme_pool::ensure`,
+/// or a scratch folder in tests.
+type PoolDir = fn() -> io::Result<PathBuf>;
+
+/// Where dragged things can be let go: a folder (one in the listing, a
+/// place, a step of the path; a second pane would be one more), the Pool's
+/// folder, or the trash.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Landing {
+    Folder(PathBuf),
+    Pool,
+    Trash,
+}
+
+/// A copy or move to run off the UI thread: a paste, or a drop.
+#[derive(Debug, PartialEq, Eq)]
+struct Transfer {
+    paths: Vec<PathBuf>,
+    dest: PathBuf,
+    how: Paste,
+}
+
+impl Transfer {
+    /// Does it, by `ops::paste`'s rules: nothing overwritten, a folder never
+    /// into itself, across disks copied then deleted.
+    fn run(&self) -> Result<Pasted, String> {
+        ops::paste(&self.paths, &self.dest, self.how).map(|landed| Pasted { landed, gone: 0 })
+    }
+}
+
+/// The sidebar: the usual folders that exist here, then the Pool and the
+/// top of the tree, then the trash when it's offered (browsing, where it
+/// can be listed).
 fn places(trash: bool) -> Vec<(String, Location)> {
     let home = dirs::home_dir();
     let mut places: Vec<(String, Location)> =
@@ -126,6 +170,7 @@ fn places(trash: bool) -> Vec<(String, Location)> {
             places.push((name.to_owned(), Location::Folder(dir)));
         }
     }
+    places.push(("Pool".to_owned(), Location::Pool));
     // `/`, or the drive home is on.
     let top = home.as_deref().and_then(|home| home.ancestors().last()).unwrap_or(Path::new("/"));
     places.push(("Computer".to_owned(), Location::Folder(top.to_owned())));
@@ -230,6 +275,8 @@ struct Browser {
     replacing: Option<PathBuf>,
     /// The grid is showing, so this folder's images want thumbnails.
     grid: bool,
+    /// Where the Pool place leads, and what's dropped on it lands.
+    pool: PoolDir,
     thumbnailer: Thumbnailer,
     /// This folder's thumbnails so far, and the files that had none to give.
     thumbs: HashMap<PathBuf, Image>,
@@ -290,6 +337,7 @@ impl Browser {
             suggested: String::new(),
             replacing: None,
             grid: false,
+            pool: zyme_pool::ensure,
             thumbnailer,
             thumbs: HashMap::new(),
             unthumbable: HashSet::new(),
@@ -374,6 +422,13 @@ impl Browser {
     fn go_to(&mut self, to: &Location, remember: bool) -> bool {
         match to {
             Location::Folder(dir) => self.open_dir(dir, remember),
+            Location::Pool => match (self.pool)() {
+                Ok(dir) => self.open_dir(&dir, remember),
+                Err(err) => {
+                    self.error = format!("can't find the Pool: {err}");
+                    false
+                }
+            },
             Location::Trash => self.open_trash(remember),
         }
     }
@@ -741,9 +796,14 @@ impl Browser {
             self.asking = Some(Ask::DeleteForever(selected));
             return;
         }
-        let first = selected.first().and_then(|path| self.index_of(path));
-        match ops::trash(&selected) {
-            Ok(()) => self.note = format!("moved {} to the trash", count(selected.len())),
+        self.trash_paths(&selected);
+    }
+
+    /// Moves `paths` to the trash, then reads the folder again.
+    fn trash_paths(&mut self, paths: &[PathBuf]) {
+        let first = paths.first().and_then(|path| self.index_of(path));
+        match ops::trash(paths) {
+            Ok(()) => self.note = format!("moved {} to the trash", count(paths.len())),
             Err(err) => self.error = err,
         }
         self.selection.clear();
@@ -770,6 +830,69 @@ impl Browser {
     /// paste is running.
     fn can_paste(&self) -> bool {
         !self.busy && !self.in_trash && self.clipboard.has_paths()
+    }
+
+    /// Rows and cells can be dragged: not in the trash, nor while picking.
+    fn can_drag(&self) -> bool {
+        !self.in_trash && self.picking.is_none()
+    }
+
+    /// What a drop target in the window stands for: `kind` "row" (a folder
+    /// in the listing), "place" (the sidebar) or "crumb" (the path).
+    fn landing(&self, kind: &str, index: usize) -> Option<Landing> {
+        match kind {
+            "row" => {
+                let entry = self.shown.get(index).map(|&i| &self.entries[i]).filter(|entry| entry.dir)?;
+                Some(Landing::Folder(entry.path.clone()))
+            }
+            "place" => self.places.get(index).map(|(_, place)| match place {
+                Location::Folder(dir) => Landing::Folder(dir.clone()),
+                Location::Pool => Landing::Pool,
+                Location::Trash => Landing::Trash,
+            }),
+            "crumb" if !self.in_trash => self.crumbs().into_iter().nth(index).map(|(_, dir)| Landing::Folder(dir)),
+            _ => None,
+        }
+    }
+
+    /// `paths` let go on `landing`, moved or (with Ctrl) copied. The trash
+    /// takes them at once, whatever the modifiers; a copy or move is handed
+    /// back to run off this thread, with the browser marked busy until
+    /// [`Browser::transferred`]. A move to where everything already is does
+    /// nothing.
+    fn drop_onto(&mut self, paths: Vec<PathBuf>, landing: Landing, how: Paste) -> Option<Transfer> {
+        if paths.is_empty() || self.busy || !self.can_drag() {
+            return None;
+        }
+        let dest = match landing {
+            Landing::Trash => {
+                self.trash_paths(&paths);
+                return None;
+            }
+            Landing::Pool => match (self.pool)() {
+                Ok(dir) => dir,
+                Err(err) => {
+                    self.error = format!("can't find the Pool: {err}");
+                    return None;
+                }
+            },
+            Landing::Folder(dir) => dir,
+        };
+        if how == Paste::Move && paths.iter().all(|path| path.parent() == Some(dest.as_path())) {
+            return None;
+        }
+        self.busy = true;
+        self.note = format!("{} {}…", if how == Paste::Copy { "copying" } else { "moving" }, count(paths.len()));
+        Some(Transfer { paths, dest, how })
+    }
+
+    /// A dropped copy or move finished: as a paste, saying where it went.
+    fn transferred(&mut self, result: Result<Pasted, String>, how: Paste, dest: &Path) {
+        let ok = result.is_ok();
+        self.pasted(result, how);
+        if ok && let Some(name) = dest.file_name() {
+            self.note = format!("{} to {}", self.note, name.to_string_lossy());
+        }
     }
 
     /// The selected trash items, in the order they're shown.
@@ -868,20 +991,23 @@ impl Browser {
 
     fn crumbs(&self) -> Vec<(Crumb, PathBuf)> {
         if self.in_trash {
-            return vec![(Crumb { name: "Trash".into(), separator: false }, PathBuf::new())];
+            return vec![(Crumb { name: "Trash".into(), separator: false, accepts: false }, PathBuf::new())];
         }
         let mut steps: Vec<&Path> = self.dir.ancestors().collect();
         steps.reverse();
         let root_ends_in_separator = steps.first().is_some_and(|root| {
             root.as_os_str().to_string_lossy().ends_with(std::path::MAIN_SEPARATOR)
         });
+        let here = steps.len().saturating_sub(1);
         steps
             .into_iter()
             .enumerate()
             .map(|(index, step)| {
                 let name = step.file_name().map_or_else(|| step.display().to_string(), |n| n.to_string_lossy().into_owned());
                 let separator = index >= 2 || (index == 1 && !root_ends_in_separator);
-                (Crumb { name: name.into(), separator }, step.to_owned())
+                // A folder above this one takes drops; this one is where they are.
+                let accepts = index < here && self.can_drag();
+                (Crumb { name: name.into(), separator, accepts }, step.to_owned())
             })
             .collect()
     }
@@ -954,8 +1080,11 @@ impl Browser {
                     name: name.as_str().into(),
                     current: match place {
                         Location::Folder(dir) => !self.in_trash && *dir == self.dir,
+                        Location::Pool => !self.in_trash && (self.pool)().is_ok_and(|pool| pool == self.dir),
                         Location::Trash => self.in_trash,
                     },
+                    accepts: self.can_drag(),
+                    trash: *place == Location::Trash,
                 })
                 .collect();
             app.set_places(ModelRc::new(VecModel::from(places)));
@@ -984,6 +1113,13 @@ impl Browser {
         app.set_can_forward(!self.forward.is_empty());
         app.set_can_up(!self.in_trash && self.dir.parent().is_some());
         app.set_in_trash(self.in_trash);
+        app.set_can_drag(self.can_drag());
+        let drops = app.global::<Drops>();
+        let mut carried = DataTransfer::default();
+        carried.set_plain_text(DRAG_MARK.into());
+        drops.set_idle(carried.clone());
+        carried.set_file_paths(self.selected());
+        drops.set_selection(carried);
         app.set_can_empty(self.in_trash && !self.entries.is_empty());
         let (question, answer) = self.question();
         app.set_asking(question.into());
@@ -1032,6 +1168,10 @@ fn home_relative(dir: &Path) -> String {
     }
 }
 
+/// What every drag from this window carries besides its paths, so even a
+/// drag with none (an unselected row) is a drag Slint will start.
+const DRAG_MARK: &str = "zyme-files";
+
 fn count(n: usize) -> String {
     if n == 1 { "1 item".to_owned() } else { format!("{n} items") }
 }
@@ -1055,8 +1195,7 @@ impl Ctx {
         browser.present(&app);
     }
 
-    /// Copying can take a while, so it runs on its own thread and reports
-    /// back to this one.
+    /// Pastes what's on the shared clipboard into the open folder.
     fn paste(&self) {
         let mut job = None;
         self.act(|b| {
@@ -1072,17 +1211,43 @@ impl Ctx {
         });
         let Some((board, clip, dest)) = job else { return };
         let how = clip.how;
+        self.off_thread(move || clipboard::paste(&board, &clip, &dest), move |b, result| b.pasted(result, how));
+    }
+
+    /// A drag let go on drop target `kind` number `index`, carrying `data`,
+    /// with Ctrl (`copy`) or not.
+    fn dropped(&self, kind: &str, index: usize, data: &DataTransfer, copy: bool) {
+        let paths: Vec<PathBuf> = data.file_paths().map(|paths| paths.map(Path::to_owned).collect()).unwrap_or_default();
+        let how = if copy { Paste::Copy } else { Paste::Move };
+        let mut job = None;
+        self.act(|b| {
+            if let Some(landing) = b.landing(kind, index) {
+                job = b.drop_onto(paths, landing, how);
+            }
+        });
+        let Some(transfer) = job else { return };
+        let dest = transfer.dest.clone();
+        self.off_thread(move || transfer.run(), move |b, result| b.transferred(result, how, &dest));
+    }
+
+    /// Copying can take a while, so it runs on its own thread and reports
+    /// back to this one, as an action.
+    fn off_thread(
+        &self,
+        work: impl FnOnce() -> Result<Pasted, String> + Send + 'static,
+        done: impl FnOnce(&mut Browser, Result<Pasted, String>) + 'static,
+    ) {
         let (send, receive) = futures_channel::oneshot::channel();
         std::thread::spawn(move || {
-            let _ = send.send(clipboard::paste(&board, &clip, &dest));
+            let _ = send.send(work());
         });
         let ctx = self.clone();
         let waiting = slint::spawn_local(async move {
             let result = receive.await.unwrap_or_else(|_| Err("the copy stopped partway".to_owned()));
-            ctx.act(|b| b.pasted(result, how));
+            ctx.act(|b| done(b, result));
         });
         if let Err(err) = waiting {
-            self.act(|b| b.pasted(Err(err.to_string()), how));
+            self.act(|b| b.pasted(Err(err.to_string()), Paste::Copy));
         }
     }
 }
@@ -1180,6 +1345,10 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     let watching = ctx.clone();
     watch.start(TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
         let (Some(app), Ok(mut browser)) = (watching.app.upgrade(), watching.browser.try_borrow_mut()) else { return };
+        // Not mid-drag: rebuilding the rows would drop the drag with them.
+        if app.global::<Drops>().get_active() {
+            return;
+        }
         if browser.follow_disk() {
             // A prompt's text lives in the window while it's typed: kept, so
             // presenting doesn't put back what it said when it opened.
@@ -1325,12 +1494,31 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_cancel_pick(|| {
         let _ = slint::quit_event_loop();
     });
+    let drops = app.global::<Drops>();
+    drops.on_carries_files(|data| data.has_file_paths());
+    let c = ctx.clone();
+    drops.on_dropped(move |kind, index, data, copy| {
+        if let Ok(index) = usize::try_from(index) {
+            c.dropped(&kind, index, &data, copy);
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    use slint::{LogicalPosition, LogicalSize};
+
+    /// The Pool the tests use, never the real one.
+    fn scratch_pool() -> io::Result<PathBuf> {
+        let dir = std::env::temp_dir().join(format!("zyme-files-pool-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
 
     #[test]
     fn the_save_dialog_names_replaces_and_keeps_what_is_typed() {
@@ -1346,6 +1534,7 @@ mod tests {
         app.set_saving(true);
         let (send, _receive) = futures_channel::mpsc::unbounded();
         let mut browser = Browser::new(Some(Pick::Save(Some("zyme".to_owned()))), Thumbnailer::new(send));
+        browser.pool = scratch_pool;
         browser.suggested = "untitled.zyme".to_owned();
         browser.fill = Some(browser.suggested.clone());
         assert!(browser.open_dir(&dir, false));
@@ -1395,6 +1584,7 @@ mod tests {
         fs::write(dir.join("a.png"), "x").expect("file");
         let (send, _receive) = futures_channel::mpsc::unbounded();
         let mut browser = Browser::new(None, Thumbnailer::new(send));
+        browser.pool = scratch_pool;
         assert!(browser.open_dir(&dir, false));
         assert!(!browser.follow_disk(), "nothing changed");
         browser.select_only(dir.join("a.png"));
@@ -1451,6 +1641,7 @@ mod tests {
         let app = App::new().expect("window");
         let (send, _receive) = futures_channel::mpsc::unbounded();
         let mut browser = Browser::new(None, Thumbnailer::new(send));
+        browser.pool = scratch_pool;
         assert!(browser.places.iter().any(|(name, place)| name == "Trash" && *place == Location::Trash));
         assert!(browser.open_dir(&dir, false));
         assert!(browser.open_trash(true));
@@ -1511,5 +1702,284 @@ mod tests {
         assert!(!browser.in_trash && browser.dir == dir);
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(data);
+    }
+
+    /// A folder of scratch files under the temp dir, removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(test: &str, files: &[&str], folders: &[&str]) -> Self {
+            let dir = std::env::temp_dir().join(format!("zyme-files-{test}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("scratch");
+            for folder in folders {
+                fs::create_dir_all(dir.join(folder)).expect("folder");
+            }
+            for file in files {
+                fs::write(dir.join(file), *file).expect("file");
+            }
+            Scratch(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn index_named(browser: &Browser, name: &str) -> usize {
+        browser.shown.iter().position(|&i| browser.entries[i].name == name).expect("shown")
+    }
+
+    /// A drop is done the way the window does it, without the thread.
+    fn drop_now(browser: &mut Browser, paths: Vec<PathBuf>, landing: Landing, how: Paste) -> bool {
+        let Some(transfer) = browser.drop_onto(paths, landing, how) else { return false };
+        assert!(browser.busy, "busy while it runs");
+        let result = transfer.run();
+        browser.transferred(result, how, &transfer.dest);
+        true
+    }
+
+    #[test]
+    fn drops_move_into_folders_places_and_the_path_and_ctrl_copies() {
+        let scratch = Scratch::new("drops", &["pics/a.png", "pics/b.png", "pics/c.png", "pics/d.png", "pics/sub/a.png"], &["pics/sub", "desk"]);
+        let (root, pics, desk) = (scratch.0.clone(), scratch.0.join("pics"), scratch.0.join("desk"));
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut browser = Browser::new(None, Thumbnailer::new(send));
+        browser.pool = scratch_pool;
+        browser.places = vec![
+            ("Desktop".to_owned(), Location::Folder(desk.clone())),
+            ("Pool".to_owned(), Location::Pool),
+            ("Trash".to_owned(), Location::Trash),
+        ];
+        assert!(browser.open_dir(&pics, false));
+
+        // What each target stands for: a folder row (not a file), a place, a
+        // step of the path above this one.
+        let sub = index_named(&browser, "sub");
+        assert_eq!(browser.landing("row", sub), Some(Landing::Folder(pics.join("sub"))));
+        assert_eq!(browser.landing("row", index_named(&browser, "a.png")), None);
+        assert_eq!(browser.landing("place", 0), Some(Landing::Folder(desk.clone())));
+        assert_eq!(browser.landing("place", 1), Some(Landing::Pool));
+        assert_eq!(browser.landing("place", 2), Some(Landing::Trash));
+        let crumbs = browser.crumbs();
+        let parent = crumbs.len() - 2;
+        assert_eq!(browser.landing("crumb", parent), Some(Landing::Folder(root.clone())));
+        assert!(crumbs[parent].0.accepts && !crumbs[parent + 1].0.accepts, "only folders above this one take drops");
+
+        // Onto a subfolder: moved, under a free name, never over what's there.
+        assert!(drop_now(&mut browser, vec![pics.join("a.png")], Landing::Folder(pics.join("sub")), Paste::Move));
+        assert!(!pics.join("a.png").exists());
+        assert_eq!(fs::read_to_string(pics.join("sub/a 2.png")).expect("moved"), "pics/a.png");
+        assert_eq!(fs::read_to_string(pics.join("sub/a.png")).expect("kept"), "pics/sub/a.png");
+        assert_eq!(browser.note, "moved 1 item to sub");
+        assert!(!browser.busy);
+        assert_eq!(browser.shown.len(), 4, "the listing follows");
+
+        // Onto the parent in the path, with Ctrl: copied.
+        assert!(drop_now(&mut browser, vec![pics.join("b.png")], Landing::Folder(root.clone()), Paste::Copy));
+        assert!(pics.join("b.png").exists() && root.join("b.png").exists());
+        assert!(browser.note.starts_with("copied 1 item"));
+
+        // Onto the Desktop place, and onto the Pool (its top, never `.sources/`).
+        assert!(drop_now(&mut browser, vec![pics.join("c.png")], Landing::Folder(desk.clone()), Paste::Move));
+        assert!(desk.join("c.png").is_file() && !pics.join("c.png").exists());
+        let pool = scratch_pool().expect("pool");
+        let _ = fs::remove_file(pool.join("d.png"));
+        assert!(drop_now(&mut browser, vec![pics.join("d.png")], Landing::Pool, Paste::Move));
+        assert!(pool.join("d.png").is_file() && !pics.join("d.png").exists());
+        let _ = fs::remove_dir_all(&pool);
+
+        // A folder into itself is refused, and said.
+        assert!(drop_now(&mut browser, vec![pics.join("sub")], Landing::Folder(pics.join("sub")), Paste::Move));
+        assert!(browser.error.contains("inside itself"));
+        browser.error.clear();
+
+        // A move to where it already is does nothing; nor does anything while
+        // a copy runs, or in the trash, or while picking.
+        assert!(browser.drop_onto(vec![pics.join("b.png")], Landing::Folder(pics.clone()), Paste::Move).is_none());
+        browser.busy = true;
+        assert!(browser.drop_onto(vec![pics.join("b.png")], Landing::Folder(desk.clone()), Paste::Move).is_none());
+        browser.busy = false;
+        browser.in_trash = true;
+        assert!(browser.drop_onto(vec![pics.join("b.png")], Landing::Folder(desk.clone()), Paste::Move).is_none());
+        assert!(browser.crumbs().iter().all(|(crumb, _)| !crumb.accepts));
+        browser.in_trash = false;
+        browser.picking = Some(Pick::File(Vec::new()));
+        assert!(browser.drop_onto(vec![pics.join("b.png")], Landing::Folder(desk.clone()), Paste::Move).is_none());
+        assert!(pics.join("b.png").exists());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_drop_on_the_trash_throws_away_even_with_ctrl() {
+        scratch_trash();
+        let scratch = Scratch::new("drop-trash", &["e.png"], &[]);
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut browser = Browser::new(None, Thumbnailer::new(send));
+        browser.pool = scratch_pool;
+        assert!(browser.open_dir(&scratch.0, false));
+        assert!(browser.drop_onto(vec![scratch.0.join("e.png")], Landing::Trash, Paste::Copy).is_none(), "done at once");
+        assert!(!scratch.0.join("e.png").exists());
+        assert_eq!(browser.note, "moved 1 item to the trash");
+        assert!(browser.shown.is_empty());
+    }
+
+    /// A drop the window asked for: onto target `kind` number `index`, these
+    /// paths, with Ctrl or not.
+    type Asked = (String, i32, Vec<PathBuf>, bool);
+
+    /// The window, driven by the pointer: what each drag asks Rust for.
+    struct Window {
+        app: App,
+        ctx: Ctx,
+        drops: Rc<RefCell<Vec<Asked>>>,
+    }
+
+    impl Window {
+        fn new(browser: Browser) -> Self {
+            let app = App::new().expect("window");
+            app.window().set_size(LogicalSize::new(980.0, 640.0));
+            app.set_rows(ModelRc::from(browser.rows.clone()));
+            let ctx = Ctx { app: app.as_weak(), browser: Rc::new(RefCell::new(browser)) };
+            ctx.browser.borrow_mut().present(&app);
+            wire(&app, &ctx);
+            // Drops are logged, not done: doing them needs an event loop.
+            let drops = Rc::new(RefCell::new(Vec::new()));
+            let log = Rc::clone(&drops);
+            app.global::<Drops>().on_dropped(move |kind, index, data, copy| {
+                let paths = data.file_paths().map(|paths| paths.map(Path::to_owned).collect()).unwrap_or_default();
+                log.borrow_mut().push((kind.to_string(), index, paths, copy));
+            });
+            Window { app, ctx, drops }
+        }
+
+        fn centre(&self, label: &str) -> (f32, f32) {
+            let element = ElementHandle::find_by_accessible_label(&self.app, label).next().expect(label);
+            let (at, size) = (element.absolute_position(), element.size());
+            (at.x + size.width / 2.0, at.y + size.height / 2.0)
+        }
+
+        fn send(&self, event: WindowEvent) {
+            self.app.window().dispatch_event(event);
+        }
+
+        fn press(&self, label: &str) {
+            let (x, y) = self.centre(label);
+            let position = LogicalPosition::new(x, y);
+            self.send(WindowEvent::PointerMoved { position });
+            self.send(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+        }
+
+        fn click_with_ctrl(&self, label: &str) {
+            self.send(WindowEvent::KeyPressed { text: Key::Control.into() });
+            self.press(label);
+            let (x, y) = self.centre(label);
+            self.send(WindowEvent::PointerReleased { position: LogicalPosition::new(x, y), button: PointerEventButton::Left });
+            self.send(WindowEvent::KeyReleased { text: Key::Control.into() });
+        }
+
+        /// From the press to over `label`, then let go there, Ctrl held if `ctrl`.
+        fn drag_onto(&self, from: &str, label: &str, ctrl: bool) {
+            let (from, to) = (self.centre(from), self.centre(label));
+            for step in 1..=6u8 {
+                let t = f32::from(step) / 6.0;
+                if ctrl && step == 3 {
+                    self.send(WindowEvent::KeyPressed { text: Key::Control.into() });
+                }
+                let position = LogicalPosition::new(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+                self.send(WindowEvent::PointerMoved { position });
+            }
+            self.send(WindowEvent::PointerReleased { position: LogicalPosition::new(to.0, to.1), button: PointerEventButton::Left });
+            if ctrl {
+                self.send(WindowEvent::KeyReleased { text: Key::Control.into() });
+            }
+        }
+
+        fn take(&self) -> Vec<Asked> {
+            std::mem::take(&mut *self.drops.borrow_mut())
+        }
+
+        fn selected(&self) -> Vec<PathBuf> {
+            self.ctx.browser.borrow().selected()
+        }
+    }
+
+    #[test]
+    fn drags_in_the_window_land_on_folders_places_and_the_path() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new("drag-ui", &["work/a.png", "work/b.png"], &["work/sub", "desk"]);
+        let work = scratch.0.join("work");
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut browser = Browser::new(None, Thumbnailer::new(send));
+        browser.pool = scratch_pool;
+        browser.places = vec![("Desktop".to_owned(), Location::Folder(scratch.0.join("desk"))), ("Trash".to_owned(), Location::Trash)];
+        assert!(browser.open_dir(&work, false));
+        let sub = index_named(&browser, "sub") as i32;
+        let parent = browser.crumbs().len() as i32 - 2;
+        let parent_name = scratch.0.file_name().expect("name").to_string_lossy().into_owned();
+        let ui = Window::new(browser);
+        assert!(ui.app.get_can_drag());
+
+        // A press on an unselected file selects it, and dragging it onto a
+        // folder in the listing moves it there.
+        ui.press("a.png");
+        assert_eq!(ui.selected(), [work.join("a.png")]);
+        ui.drag_onto("a.png", "sub", false);
+        assert_eq!(ui.take(), [("row".to_owned(), sub, vec![work.join("a.png")], false)]);
+        assert!(!ui.app.global::<Drops>().get_active(), "the drag is over");
+
+        // Onto the parent in the path, with Ctrl at the drop: a copy.
+        ui.press("a.png");
+        ui.drag_onto("a.png", &parent_name, true);
+        assert_eq!(ui.take(), [("crumb".to_owned(), parent, vec![work.join("a.png")], true)]);
+
+        // Onto the Desktop place; onto the Trash, where Ctrl makes no difference.
+        ui.press("a.png");
+        ui.drag_onto("a.png", "Desktop", false);
+        assert_eq!(ui.take(), [("place".to_owned(), 0, vec![work.join("a.png")], false)]);
+        ui.press("a.png");
+        ui.drag_onto("a.png", "Trash", true);
+        assert_eq!(ui.take(), [("place".to_owned(), 1, vec![work.join("a.png")], false)]);
+
+        // A multi-selection drags whole, by any of its items: a plain press on
+        // one that's selected keeps the rest until the release.
+        ui.click_with_ctrl("b.png");
+        assert_eq!(ui.selected().len(), 2);
+        ui.press("b.png");
+        assert_eq!(ui.selected().len(), 2, "kept for the drag");
+        ui.drag_onto("b.png", "sub", false);
+        assert_eq!(ui.take(), [("row".to_owned(), sub, vec![work.join("a.png"), work.join("b.png")], false)]);
+
+        // A click without a drag still selects only what was clicked.
+        ui.press("b.png");
+        let (x, y) = ui.centre("b.png");
+        ui.send(WindowEvent::PointerReleased { position: LogicalPosition::new(x, y), button: PointerEventButton::Left });
+        assert_eq!(ui.selected(), [work.join("b.png")]);
+
+        // A selected folder isn't a target, nor is a file, nor where you are.
+        ui.click_with_ctrl("sub");
+        ui.press("b.png");
+        ui.drag_onto("b.png", "sub", false);
+        ui.press("b.png");
+        ui.drag_onto("b.png", "a.png", false);
+        let here = work.file_name().expect("name").to_string_lossy().into_owned();
+        ui.press("b.png");
+        ui.drag_onto("b.png", &here, false);
+        assert!(ui.take().is_empty());
+
+        // The grid drags the same way.
+        ui.app.set_grid_view(true);
+        ui.press("a.png");
+        ui.drag_onto("a.png", "sub", false);
+        assert_eq!(ui.take(), [("row".to_owned(), sub, vec![work.join("a.png")], false)]);
+
+        // Picking: nothing drags.
+        ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
+        assert!(!ui.app.get_can_drag());
+        ui.press("a.png");
+        ui.drag_onto("a.png", "Desktop", false);
+        assert!(ui.take().is_empty());
     }
 }

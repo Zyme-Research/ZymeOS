@@ -3,7 +3,9 @@
 // the bottom. In pick mode the bottom bar asks for a file instead, and in save
 // mode for a name. In the trash the list shows where each thing came from and
 // when it was deleted, and the actions are the trash's: put back, delete
-// forever, empty trash, the last two asked first in the bottom bar.
+// forever, empty trash, the last two asked first in the bottom bar. Outside
+// the trash and the pickers, the selection drags onto folders, places and
+// steps of the path (see `Drops`).
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem } from "@zyme/controls.slint";
 
@@ -26,12 +28,53 @@ export struct Row {
 export struct Place {
     name: string,
     current: bool,
+    // Dragged things can be let go here.
+    accepts: bool,
+    // The trash: what lands here is thrown away, so it's always a move.
+    trash: bool,
 }
 
 // A step of the path. `separator` draws the path separator before it.
 export struct Crumb {
     name: string,
     separator: bool,
+    // Dragged things can be let go here (a folder above this one).
+    accepts: bool,
+}
+
+// Dragging inside the window, with Slint's DragArea and DropArea. A drag
+// carries the selection as file paths; whatever it's let go on (a folder in
+// the listing, a place, a step of the path) says what it is and where, and
+// the Rust side decides what that means: these paths, into that folder,
+// moved, or copied with Ctrl. Anything else that takes drops later (a second
+// pane) calls `drop` the same way.
+export global Drops {
+    // The selection's paths, carried by a selected row's drag.
+    in property <data-transfer> selection;
+    // What an unselected row carries: a marker with no paths, so a press
+    // there still arms a drag (the press selects it first), but a row a
+    // Ctrl-press just let go of drags nothing.
+    in property <data-transfer> idle;
+    // A drag is under way: what it carries is drawn faded where it was.
+    in-out property <bool> active;
+    pure callback carries-files(data-transfer) -> bool;
+    // Let go on target `kind` ("row", "place", "crumb") number `index`,
+    // with Ctrl (copy).
+    callback dropped(string, int, data-transfer, bool);
+
+    // What a target offers while a drag is over it: nothing for a drag with
+    // no paths, a move for the trash, else move, or copy with Ctrl.
+    public pure function accept(into-trash: bool, data: data-transfer, proposed: DragAction) -> DragAction {
+        if !root.carries-files(data) {
+            return DragAction.none;
+        }
+        return into-trash ? DragAction.move : proposed;
+    }
+
+    public function drop(kind: string, index: int, data: data-transfer, proposed: DragAction) -> DragAction {
+        root.dropped(kind, index, data, proposed == DragAction.copy);
+        return proposed;
+    }
 }
 
 component Label inherits Text {
@@ -64,36 +107,83 @@ component FolderIcon inherits Path {
 }
 
 // A place, a list row and a grid cell share one rule: the selection is boxed
-// at 100%, hover is the 22% line.
+// at 100%, hover is the 22% line. A drop target under a drag is boxed in ink
+// over the 22% line, as on the desktop, so it reads as "into here".
 component Selectable inherits Rectangle {
     in property <bool> selected;
     in property <bool> cursor;
+    // A row or cell that can be dragged, carrying `drag-data`. Past Slint's
+    // drag threshold (8px) a press becomes a drag.
+    in property <bool> draggable;
+    in property <data-transfer> drag-data;
+    // Things dragged here land in it: `Drops.drop` is told `kind` and
+    // `index`. `into-trash` makes it a move whatever the modifiers.
+    in property <bool> accepts;
+    in property <bool> into-trash;
+    in property <string> kind;
+    in property <int> index;
     callback pressed(bool, bool);
     callback activated();
     // A right-click, at the pointer in window coordinates.
     callback context(length, length);
 
+    out property <bool> target: dropper.has-drag;
+    // A plain press on something already selected selects only it on
+    // release, not at once, so a selection can be dragged by any of its
+    // items. A drag that starts calls it off.
+    property <bool> deferred;
+
     border-width: Theme.hairline;
-    border-color: root.selected ? Theme.ink : touch.has-hover || root.cursor ? Theme.line : transparent;
-    animate border-color { duration: Theme.border-motion; }
+    border-color: root.selected || root.target ? Theme.ink : touch.has-hover || root.cursor ? Theme.line : transparent;
+    background: root.target ? Theme.line : transparent;
+    opacity: Drops.active && root.selected && root.draggable ? 0.5 : 1;
+    animate border-color, background { duration: Theme.border-motion; }
 
     @children
 
-    touch := TouchArea {
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                root.pressed(event.modifiers.control, event.modifiers.shift);
-            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
+    dropper := DropArea {
+        enabled: root.accepts;
+        can-drop(event) => { return Drops.accept(root.into-trash, event.data, event.proposed-action); }
+        dropped(event) => { return Drops.drop(root.kind, root.index, event.data, event.proposed-action); }
+    }
+
+    DragArea {
+        enabled: root.draggable;
+        data: root.drag-data;
+        allow-move: true;
+        allow-copy: true;
+        changed dragging => {
+            Drops.active = self.dragging;
+            root.deferred = false;
         }
-        double-clicked => { root.activated(); }
+        drag-finished => { Drops.active = false; }
+
+        touch := TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                    root.deferred = root.draggable && root.selected && !event.modifiers.control && !event.modifiers.shift;
+                    if !root.deferred {
+                        root.pressed(event.modifiers.control, event.modifiers.shift);
+                    }
+                } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.deferred {
+                    root.deferred = false;
+                    root.pressed(false, false);
+                } else if event.kind == PointerEventKind.cancel {
+                    root.deferred = false;
+                } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                    root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            double-clicked => { root.activated(); }
+        }
     }
 }
 
 component PlaceRow inherits Selectable {
     in property <string> name;
     height: Theme.control;
+    accessible-role: list-item;
+    accessible-label: root.name;
 
     Text {
         x: 8px;
@@ -128,17 +218,30 @@ component Crumbs inherits Rectangle {
             }
             Rectangle {
                 width: label.preferred-width + 8px;
+                accessible-role: button;
+                accessible-label: crumb.name;
+                // A drop target, boxed as a row is: drop on a folder above
+                // this one to move things up into it.
+                border-width: Theme.hairline;
+                border-color: dropper.has-drag ? Theme.ink : transparent;
+                background: dropper.has-drag ? Theme.line : transparent;
+                animate border-color, background { duration: Theme.border-motion; }
                 label := Text {
                     horizontal-alignment: center;
                     text: crumb.name;
                     font-family: Theme.mono;
                     font-size: Theme.text-sm;
-                    color: index == root.crumbs.length - 1 || touch.has-hover ? Theme.ink : Theme.muted;
+                    color: index == root.crumbs.length - 1 || touch.has-hover || dropper.has-drag ? Theme.ink : Theme.muted;
                     vertical-alignment: center;
                 }
                 touch := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.go(index); }
+                }
+                dropper := DropArea {
+                    enabled: crumb.accepts;
+                    can-drop(event) => { return Drops.accept(false, event.data, event.proposed-action); }
+                    dropped(event) => { return Drops.drop("crumb", index, event.data, event.proposed-action); }
                 }
             }
         }
@@ -191,6 +294,8 @@ component ListRow inherits Selectable {
     in property <Row> item;
     in property <bool> trash;
     height: Theme.control;
+    accessible-role: list-item;
+    accessible-label: root.item.name;
 
     HorizontalLayout {
         padding-left: Lanes.padding;
@@ -254,6 +359,8 @@ component ListRow inherits Selectable {
 
 component GridCell inherits Selectable {
     in property <Row> item;
+    accessible-role: list-item;
+    accessible-label: root.item.name;
 
     VerticalLayout {
         padding: 8px;
@@ -356,6 +463,9 @@ export component App inherits AppWindow {
     in property <int> name-select-end;
     // A taken name, while "Replace it?" is asked; "" otherwise.
     in property <string> replacing;
+    // Rows and cells can be dragged: not in the trash, and not while picking
+    // or saving.
+    in property <bool> can-drag;
     // The trash is showing, and has something to empty.
     in property <bool> in-trash;
     in property <bool> can-empty;
@@ -675,6 +785,10 @@ export component App inherits AppWindow {
                     for place[index] in root.places: PlaceRow {
                         name: place.name;
                         selected: place.current;
+                        accepts: place.accepts;
+                        into-trash: place.trash;
+                        kind: "place";
+                        index: index;
                         pressed => {
                             root.go-place(index);
                             keys.focus();
@@ -734,6 +848,8 @@ export component App inherits AppWindow {
                             vertical-stretch: 1;
 
                             list := Flickable {
+                                // The wheel scrolls; a mouse drag drags files, not the view.
+                                mouse-drag-pan-enabled: false;
                                 content-width: self.width;
                                 content-height: max(self.height, root.rows.length * root.row-pitch);
                                 content-y <=> root.scroll;
@@ -761,6 +877,12 @@ export component App inherits AppWindow {
                                     trash: root.in-trash;
                                     selected: row.selected;
                                     cursor: index == root.cursor;
+                                    draggable: root.can-drag;
+                                    drag-data: row.selected ? Drops.selection : Drops.idle;
+                                    // A folder takes drops, unless it's being dragged.
+                                    accepts: root.can-drag && row.dir && !row.selected;
+                                    kind: "row";
+                                    index: index;
                                     pressed(ctrl, shift) => {
                                         root.press(index, ctrl, shift);
                                         keys.focus();
@@ -780,6 +902,8 @@ export component App inherits AppWindow {
 
                     if root.grid-view: Rectangle {
                         grid := Flickable {
+                            // The wheel scrolls; a mouse drag drags files, not the view.
+                            mouse-drag-pan-enabled: false;
                             content-width: self.width;
                             content-height: max(self.height, ceil(root.rows.length / root.columns) * root.cell-height + 16px);
                             content-y <=> root.scroll;
@@ -806,6 +930,11 @@ export component App inherits AppWindow {
                                 item: row;
                                 selected: row.selected;
                                 cursor: index == root.cursor;
+                                draggable: root.can-drag;
+                                drag-data: row.selected ? Drops.selection : Drops.idle;
+                                accepts: root.can-drag && row.dir && !row.selected;
+                                kind: "row";
+                                index: index;
                                 pressed(ctrl, shift) => {
                                     root.press(index, ctrl, shift);
                                     keys.focus();

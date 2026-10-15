@@ -10,6 +10,19 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [20] #32 — Drag within a zyme-files window: onto folders, sidebar places and breadcrumbs (2026-10-15)
+What: In list and grid, a selected item or the whole selection drags (Slint's in-window `DragArea`/`DropArea`) onto a folder row, a sidebar place or a breadcrumb above, boxed in ink over the 22% line while hovered. Drops move (Ctrl copies) through `ops::paste` off the UI thread; Trash throws away; a new Pool place (`zyme_pool::ensure`) takes things at its top. Every target reduces to a `Landing` and `Browser::drop_onto(paths, landing, how)`, so #33's other pane is one more landing. zyme-files 0.4.0.
+Where: PR #35
+Choices:
+- Slint's `DragArea`/`DropArea` over a TouchArea drag like the desktop's: no geometry hit-testing (breadcrumbs vary in width), Ctrl comes as `proposed-action`, targets light up from `has-drag`, and the same areas will carry drags out of the window when Slint's winit backend does. The selection's paths ride in a `slint::DataTransfer` on an exported `Drops` global; an unselected row carries a path-less marker so its press still arms a drag.
+- Threshold: Slint's own 8px. No drag image (none can be drawn from markup): the carried items fade to 50% where they were, and the cursor shows move/copy/no-drop. No spring-open on hover.
+- A plain press on an already-selected item selects only it on release (as the desktop does), so a multi-selection drags by any item; a Ctrl-press still toggles at once.
+- The listing's Flickables get `mouse-drag-pan-enabled: false` (Slint's default pans with the mouse, which fights the drag); wheel and touch still scroll. The one-second disk check pauses while a drag is active, so rebuilt rows can't drop it.
+- Targets: folder rows that aren't selected (bundles are files), every place (Computer and the current folder included), breadcrumbs above the current folder. A move onto the folder everything is already in does nothing. Drops onto a folder say "moved N items to <folder>".
+- The Pool place sits between Pictures and Computer, in pick and save modes too; it's resolved through an injected `PoolDir` (`zyme_pool::ensure`), so it's created if missing when the sidebar is drawn. Tests use a scratch Pool.
+- Debug builds compile the .slint with debug info so the headless test finds rows, places and crumbs by accessible label (now set on them); release builds don't.
+Files: crates/zyme-files/{src/main.rs,ui/app.slint,build.rs,Cargo.toml}, core/drag-and-drop.md (§6.7), components.md
+
 ## [19] #26 — The library shows a former Pool folder's frozen server cache (2026-10-15)
 What: A listed folder with a `.sources/` cache shows "from <server>" sub-entries (with counts) beneath it in the sidebar. Each one opens the frozen cache as a grid with the large view, lineage, Keep (to the folder's top level, with provenance and tags) and Reject, and follows the disk on the 1 s check. zyme-library 0.4.0.
 Where: PR #31
