@@ -10,6 +10,19 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [16] #23 — Trash on the desktop: an icon, viewing the trash, putting things back (2026-10-15)
+What: A Trash icon on the desktop, pinned after the Pool. It is movable (cell under `"trash"` in `.zyme-desktop.json`), takes drops, shows an empty/full glyph on the 1 s tick, and has Open / Empty trash (asked first). zyme-files gets a Trash place and `--trash`: original names, FROM, DELETED, and Put back / Delete forever / Empty trash, with the deletes asked first in the bottom bar. The ops are in `zyme_files::ops`. zyme-files 0.3.0, zyme-shell 0.5.0.
+Where: PR #29
+Choices:
+- The trash is opened with `zyme-files --trash`, a flag rather than a path, because the trash isn't one folder. It isn't offered in pick or save modes.
+- macOS (the `trash` crate can't list, restore or purge there; `ops::TRASH_LISTS` is false): no Trash place, `--trash` shows the error over home, the ops return errors, and the glyph reads `~/.Trash` if it's allowed and shows empty otherwise. Windows: restore only goes back to the original name, so a taken name is refused instead of getting ` 2`. Linux restores by hand (move, copy+remove across disks, drop the `.trashinfo`) so it can use a free name.
+- The desktop asks with a second ZMenu opened where the first one was ("Delete everything in the trash forever?" as a disabled line, then Empty trash and Cancel). zyme-files asks in the bottom bar, the way "Replace?" does. Delete in the trash view means delete forever and is asked too.
+- Listing and emptying cover every trash the crate sees (home and per-disk). In the trash view, double-click opens nothing ("put it back to open it"), copy and cut are hidden too, FROM is `~`-relative and sorts by folder, and DELETED reuses the modified column.
+- Ctrl-dropping onto the Trash still trashes. A dragged Pool or Trash only moves cells. When only the Pool and Trash are selected, the menu shows just Open. On an existing arranged desktop the Trash takes the first free cell if (0,1) is taken.
+- Glyph: a hairline bin (lid, handle, two ribs). Full, the lid is raised on two sheets. Fullness is injected into `Icons` as `TrashEmpty` (like `PoolDir`) so tests don't read the real trash.
+- Tests set a scratch `XDG_DATA_HOME` once per test process (OnceLock + `set_var`) under the temp dir, never call `empty_trash`, and purge only their own items.
+Files: crates/zyme-files/{src/ops.rs,src/listing.rs,src/main.rs,ui/app.slint}, crates/zyme-shell/{src/desktop.rs,src/arrange.rs,src/main.rs,src/ui_tests.rs,ui/desktop-icons.slint,ui/state.slint,ui/theme.slint}, Cargo.tomls, components.md
+
 ## [15] #22 — Save dialog with a name field, and Save As in Promise (2026-10-15)
 What: `zyme_app::save_file(title, suggested)` opens `zyme-files --save`: the browser with a name field (stem selected), Save/Cancel, Enter/Escape, "Replace <name>?" for a taken name, platform dialog as fallback. Promise gets Save (asks once, `untitled.zyme`) and Save As (Ctrl+Shift+S + button); new bundles are written beside and swapped in by `zyme_format::save_as`. zyme-files 0.2.0, zyme-promise 0.2.0, zyme-app 0.2.0, zyme-format 0.2.0.
 Where: PR #28

@@ -1,6 +1,6 @@
-//! The desktop: the Pool, pinned first, then the contents of the platform's
-//! Desktop folder (`~/Desktop`, or the XDG user dir when one is set; the
-//! Desktop folder on macOS and Windows).
+//! The desktop: the Pool, pinned first, the Trash after it, then the
+//! contents of the platform's Desktop folder (`~/Desktop`, or the XDG user dir
+//! when one is set; the Desktop folder on macOS and Windows).
 //!
 //! [`Folder`] is the state with no UI in it: what's in the folder, in order,
 //! and what's selected, so both are tested without a window. [`Desktop`]
@@ -23,6 +23,12 @@
 //! into the same inline rename, and Move to trash sends the selected entries
 //! to the platform's trash through `zyme_files::ops::trash`. The Pool is
 //! never renamed or trashed from here: it only opens.
+//!
+//! The Trash is pinned like the Pool and moved like any icon. It opens
+//! `zyme-files --trash`, its menu adds Empty trash (asked first, by the
+//! UI), and it's never renamed, copied or trashed. Things dragged onto it go
+//! to the trash. Whether it's full is read on the one-second tick, for its
+//! glyph.
 //!
 //! Where each icon sits is [`Arrangement`]'s: a snapping grid, remembered in
 //! the folder's hidden `.zyme-desktop.json`. Icons are dragged (the whole
@@ -66,12 +72,17 @@ use crate::arrange::{Arrangement, Cell, Grid};
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
     Pool,
+    Trash,
     Path(PathBuf),
 }
+
+/// The icons pinned ahead of the folder's entries: the Pool, then the Trash.
+pub const PINNED: usize = 2;
 
 /// What a double-click on an icon does.
 pub enum Open {
     Pool,
+    Trash,
     Folder(PathBuf),
     File(PathBuf),
 }
@@ -83,6 +94,8 @@ pub struct Summary {
     pub selected: usize,
     /// The Pool is one of them.
     pub pool: bool,
+    /// The Trash is one of them.
+    pub trash: bool,
     /// An icon's name is being edited in place.
     pub renaming: bool,
 }
@@ -149,22 +162,24 @@ impl Folder {
         true
     }
 
-    /// Every icon in layout order: the Pool, then the entries.
+    /// Every icon in layout order: the Pool, the Trash, then the entries.
     pub fn items(&self) -> impl Iterator<Item = Item> + '_ {
-        std::iter::once(Item::Pool).chain(self.entries.iter().map(|entry| Item::Path(entry.path.clone())))
+        [Item::Pool, Item::Trash].into_iter().chain(self.entries.iter().map(|entry| Item::Path(entry.path.clone())))
     }
 
     pub fn item(&self, index: usize) -> Option<Item> {
         match index {
             0 => Some(Item::Pool),
-            _ => self.entries.get(index - 1).map(|entry| Item::Path(entry.path.clone())),
+            1 => Some(Item::Trash),
+            _ => self.entries.get(index - PINNED).map(|entry| Item::Path(entry.path.clone())),
         }
     }
 
     fn index_of(&self, item: &Item) -> Option<usize> {
         match item {
             Item::Pool => Some(0),
-            Item::Path(path) => self.entries.iter().position(|entry| entry.path == *path).map(|i| i + 1),
+            Item::Trash => Some(1),
+            Item::Path(path) => self.entries.iter().position(|entry| entry.path == *path).map(|i| i + PINNED),
         }
     }
 
@@ -264,8 +279,13 @@ impl Folder {
         self.selection.contains(&Item::Pool)
     }
 
-    /// The selected entries, in layout order. The Pool isn't an entry, so
-    /// it's never among them: it can't be renamed or trashed from here.
+    pub fn trash_selected(&self) -> bool {
+        self.selection.contains(&Item::Trash)
+    }
+
+    /// The selected entries, in layout order. The Pool and the Trash aren't
+    /// entries, so they're never among them: they can't be renamed or
+    /// trashed from here.
     pub fn selected_paths(&self) -> Vec<PathBuf> {
         self.entries
             .iter()
@@ -285,11 +305,14 @@ impl Folder {
 
     /// What Open opens: every selected icon, in layout order.
     pub fn openings(&self) -> Vec<Open> {
-        (0..=self.entries.len()).filter(|&index| self.is_selected(index)).filter_map(|index| self.opening(index)).collect()
+        (0..self.entries.len() + PINNED)
+            .filter(|&index| self.is_selected(index))
+            .filter_map(|index| self.opening(index))
+            .collect()
     }
 
-    /// Moves the selected entries to the trash. A selected Pool stays where
-    /// it is. Returns how many went.
+    /// Moves the selected entries to the trash. A selected Pool or Trash
+    /// stays where it is. Returns how many went.
     pub fn trash(&mut self) -> Result<usize, String> {
         let paths = self.selected_paths();
         if paths.is_empty() {
@@ -306,8 +329,14 @@ impl Folder {
     pub fn is_folder(&self, item: &Item) -> bool {
         match item {
             Item::Pool => true,
+            Item::Trash => false,
             Item::Path(path) => self.entries.iter().any(|entry| entry.path == *path && entry.dir),
         }
+    }
+
+    /// Whether things can be dropped on `item`: a folder, or the Trash.
+    pub fn takes_drops(&self, item: &Item) -> bool {
+        *item == Item::Trash || self.is_folder(item)
     }
 
     /// Moves (or copies) `sources` into `dest`, each under a free name. What
@@ -329,8 +358,9 @@ impl Folder {
     pub fn opening(&self, index: usize) -> Option<Open> {
         match index {
             0 => Some(Open::Pool),
+            1 => Some(Open::Trash),
             _ => {
-                let entry = self.entries.get(index - 1)?;
+                let entry = self.entries.get(index - PINNED)?;
                 let path = entry.path.clone();
                 Some(if entry.dir { Open::Folder(path) } else { Open::File(path) })
             }
@@ -339,18 +369,21 @@ impl Folder {
 }
 
 /// What a drop puts the dragged icons (`movers`) into, given what's drawn in
-/// the cell under the pointer (`under`): a folder or the Pool that isn't
-/// itself being dragged. A dragged Pool goes into nothing, so then nothing
-/// is a target and the drop only moves cells.
+/// the cell under the pointer (`under`): a folder, the Pool or the Trash
+/// that isn't itself being dragged. A dragged Pool or Trash goes into
+/// nothing, so then nothing is a target and the drop only moves cells.
 pub fn drop_target(folder: &Folder, movers: &[Item], under: &[Item]) -> Option<Item> {
-    if movers.contains(&Item::Pool) {
+    if movers.contains(&Item::Pool) || movers.contains(&Item::Trash) {
         return None;
     }
-    under.iter().find(|item| !movers.contains(item) && folder.is_folder(item)).cloned()
+    under.iter().find(|item| !movers.contains(item) && folder.takes_drops(item)).cloned()
 }
 
 /// Where the Pool's folder is, asked for at each drop onto the Pool.
 pub type PoolDir = fn() -> io::Result<PathBuf>;
+
+/// Whether the trash is empty, asked once a second for the Trash's glyph.
+pub type TrashEmpty = fn() -> bool;
 
 /// A thumbnail and the modification time of the file it was made from.
 struct Thumb {
@@ -371,12 +404,15 @@ pub struct Icons {
     arrangement: Arrangement,
     /// Where a drop onto the Pool goes.
     pool: PoolDir,
+    /// Whether the trash is empty, and what it was last time it was asked.
+    trash_empty: TrashEmpty,
+    trash_full: bool,
     /// The file clipboard shared with zyme-files and the rest.
     clipboard: Clipboard,
 }
 
 impl Icons {
-    pub fn new(dir: Option<PathBuf>, pool: PoolDir, clipboard: Clipboard, thumbnailer: Thumbnailer) -> Self {
+    pub fn new(dir: Option<PathBuf>, pool: PoolDir, trash_empty: TrashEmpty, clipboard: Clipboard, thumbnailer: Thumbnailer) -> Self {
         let arrangement = Arrangement::load(dir.clone());
         let mut desktop = Icons {
             folder: Folder::new(dir),
@@ -386,6 +422,8 @@ impl Icons {
             renaming: None,
             arrangement,
             pool,
+            trash_empty,
+            trash_full: !trash_empty(),
             clipboard,
         };
         desktop.folder.refresh();
@@ -421,29 +459,40 @@ impl Icons {
         Ok(())
     }
 
-    /// Puts the dragged entries into `target`, a folder or the Pool. What
-    /// stays keeps its cell; what went leaves the layout.
+    /// Puts the dragged entries into `target`, a folder or the Pool, or
+    /// sends them to the trash for the Trash (Ctrl or not: nothing is copied
+    /// into the trash). What stays keeps its cell; what went leaves the
+    /// layout.
     fn put_into(&mut self, target: &Item, movers: &[Item], how: Paste) -> Result<(), String> {
         let dest = match target {
-            Item::Pool => (self.pool)().map_err(|err| format!("no Pool folder: {err}"))?,
-            Item::Path(path) => path.clone(),
+            Item::Pool => Some((self.pool)().map_err(|err| format!("no Pool folder: {err}"))?),
+            Item::Trash => None,
+            Item::Path(path) => Some(path.clone()),
         };
         let sources: Vec<PathBuf> = movers
             .iter()
             .filter_map(|item| match item {
                 Item::Path(path) => Some(path.clone()),
-                Item::Pool => None,
+                Item::Pool | Item::Trash => None,
             })
             .collect();
         self.arrangement.pin();
-        let done = self.folder.put_into(&sources, &dest, how);
+        let done = match dest {
+            Some(dest) => self.folder.put_into(&sources, &dest, how).map(drop),
+            None => {
+                let done = ops::trash(&sources);
+                self.folder.refresh();
+                self.check_trash();
+                done
+            }
+        };
         self.arrangement.sync(self.folder.items());
         self.arrangement.save();
         if self.renaming.as_deref().is_some_and(|path| !self.folder.contains(path)) {
             self.renaming = None;
         }
         self.rebuild();
-        done.map(drop)
+        done
     }
 
     /// A band begins on bare wallpaper (Ctrl keeps the selection).
@@ -471,6 +520,34 @@ impl Icons {
             }
             self.rebuild();
         }
+        self.check_trash();
+    }
+
+    /// Asks whether the trash is full and, when that changed, redraws the
+    /// Trash's glyph.
+    fn check_trash(&mut self) {
+        let full = !(self.trash_empty)();
+        if full == self.trash_full {
+            return;
+        }
+        self.trash_full = full;
+        if let Some(mut row) = self.rows.row_data(1) {
+            row.full = full;
+            self.rows.set_row_data(1, row);
+        }
+    }
+
+    /// Whether the trash holds anything, as of the last check.
+    pub fn trash_full(&self) -> bool {
+        self.trash_full
+    }
+
+    /// Empty trash (the Trash's menu, once confirmed): everything in it is
+    /// deleted for good. Returns how many things went.
+    pub fn empty_trash(&mut self) -> Result<usize, String> {
+        let done = ops::empty_trash();
+        self.check_trash();
+        done
     }
 
     /// "New folder": makes it at the free cell nearest `near` (where the
@@ -509,6 +586,7 @@ impl Icons {
         // What stays, stays where it is; what went leaves the layout.
         self.arrangement.pin();
         let done = self.folder.trash();
+        self.check_trash();
         self.arrangement.sync(self.folder.items());
         self.arrangement.save();
         if self.renaming.as_deref().is_some_and(|path| !self.folder.contains(path)) {
@@ -576,6 +654,7 @@ impl Icons {
         Summary {
             selected: self.folder.selected_count(),
             pool: self.folder.pool_selected(),
+            trash: self.folder.trash_selected(),
             renaming: self.renaming.is_some(),
         }
     }
@@ -627,6 +706,19 @@ impl Icons {
         DesktopItem { name: "Pool".into(), folder: true, selected: self.folder.is_selected(0), col, row, ..Default::default() }
     }
 
+    fn trash_row(&self) -> DesktopItem {
+        let (col, row) = self.at(&Item::Trash);
+        DesktopItem {
+            name: "Trash".into(),
+            trash: true,
+            full: self.trash_full,
+            selected: self.folder.is_selected(1),
+            col,
+            row,
+            ..Default::default()
+        }
+    }
+
     fn row(&self, index: usize, entry: &Entry) -> DesktopItem {
         let thumb = self.thumbs.get(&entry.path).and_then(|thumb| thumb.image.clone());
         let (col, row) = self.at(&Item::Path(entry.path.clone()));
@@ -635,6 +727,8 @@ impl Icons {
             row,
             name: entry.name.as_str().into(),
             folder: entry.dir,
+            trash: false,
+            full: false,
             glyph: SharedString::from(entry.glyph()),
             has_thumb: thumb.is_some(),
             thumb: thumb.unwrap_or_default(),
@@ -648,8 +742,9 @@ impl Icons {
         self.arrangement.sync(self.folder.items());
         let entries = self.folder.entries();
         self.thumbs.retain(|path, _| entries.iter().any(|entry| entry.path == *path));
-        let rows: Vec<DesktopItem> = std::iter::once(self.pool_row())
-            .chain(entries.iter().enumerate().map(|(i, entry)| self.row(i + 1, entry)))
+        let rows: Vec<DesktopItem> = [self.pool_row(), self.trash_row()]
+            .into_iter()
+            .chain(entries.iter().enumerate().map(|(i, entry)| self.row(i + PINNED, entry)))
             .collect();
         self.rows.set_vec(rows);
 
@@ -682,9 +777,9 @@ impl Icons {
     fn mark(&self) {
         for index in 0..self.rows.row_count() {
             let selected = self.folder.is_selected(index);
-            let renaming = index > 0
+            let renaming = index >= PINNED
                 && self.renaming.as_ref().is_some_and(|path| {
-                    self.folder.entries().get(index - 1).is_some_and(|entry| entry.path == *path)
+                    self.folder.entries().get(index - PINNED).is_some_and(|entry| entry.path == *path)
                 });
             if let Some(mut row) = self.rows.row_data(index)
                 && (row.selected != selected || row.renaming != renaming)
@@ -705,11 +800,11 @@ impl Icons {
             .pixels
             .map(|pixels| Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height())));
         if let Some(image) = &image
-            && let Some(mut row) = self.rows.row_data(position + 1)
+            && let Some(mut row) = self.rows.row_data(position + PINNED)
         {
             row.thumb = image.clone();
             row.has_thumb = true;
-            self.rows.set_row_data(position + 1, row);
+            self.rows.set_row_data(position + PINNED, row);
         }
         self.thumbs.insert(done.path, Thumb { modified, image });
     }
@@ -760,9 +855,10 @@ mod tests {
         let mut folder = Folder::new(Some(dir.clone()));
         folder.refresh();
         assert!(matches!(folder.opening(0), Some(Open::Pool)));
-        assert!(matches!(folder.opening(1), Some(Open::File(path)) if path.ends_with("a.txt")));
-        assert!(matches!(folder.opening(2), Some(Open::Folder(path)) if path.ends_with("b")));
-        assert!(folder.opening(3).is_none());
+        assert!(matches!(folder.opening(1), Some(Open::Trash)));
+        assert!(matches!(folder.opening(2), Some(Open::File(path)) if path.ends_with("a.txt")));
+        assert!(matches!(folder.opening(3), Some(Open::Folder(path)) if path.ends_with("b")));
+        assert!(folder.opening(4).is_none());
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 
@@ -777,13 +873,13 @@ mod tests {
         assert_eq!(second, dir.join("untitled folder 2"));
         assert!(second.is_dir());
         assert_eq!(names(&folder), ["untitled folder", "untitled folder 2"], "listed at once");
-        assert!(folder.is_selected(2) && !folder.is_selected(1), "the new one is selected");
+        assert!(folder.is_selected(3) && !folder.is_selected(2), "the new one is selected");
 
         assert!(folder.rename(&second, UNTITLED).is_err(), "a taken name is refused");
         let renamed = folder.rename(&second, "Refs").expect("rename");
         assert!(renamed.is_dir() && !second.exists());
         assert_eq!(names(&folder), ["Refs", "untitled folder"]);
-        assert!(folder.is_selected(1), "the renamed folder stays selected");
+        assert!(folder.is_selected(2), "the renamed folder stays selected");
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 
@@ -805,19 +901,27 @@ mod tests {
         assert!(folder.selected_paths().is_empty());
         assert_eq!(folder.trash(), Ok(0), "the Pool can't be trashed");
 
+        // The Trash alone: the same, and it opens the trash.
+        folder.press(1, false, false);
+        assert!(folder.trash_selected() && !folder.pool_selected());
+        assert!(matches!(folder.openings().as_slice(), [Open::Trash]));
+        assert!(folder.renamable().is_none());
+        assert!(folder.selected_paths().is_empty());
+        assert_eq!(folder.trash(), Ok(0), "the Trash can't be trashed");
+
         // One entry: it renames.
-        folder.press(2, false, false);
+        folder.press(3, false, false);
         assert_eq!(folder.renamable(), Some(dir.join("b").as_path()));
 
         // Several: they all open and all go to the trash, but none renames,
-        // and a selected Pool is left out of the trash.
+        // and a selected Pool or Trash is left out of the trash.
         folder.press(0, false, true);
-        folder.press(3, true, false);
-        assert_eq!(folder.selected_count(), 4);
+        folder.press(4, true, false);
+        assert_eq!(folder.selected_count(), 5);
         assert!(folder.renamable().is_none());
         assert!(matches!(
             folder.openings().as_slice(),
-            [Open::Pool, Open::File(a), Open::Folder(b), Open::File(c)]
+            [Open::Pool, Open::Trash, Open::File(a), Open::Folder(b), Open::File(c)]
                 if a.ends_with("a.txt") && b.ends_with("b") && c.ends_with("c.png")
         ));
         assert_eq!(folder.selected_paths(), [dir.join("a.txt"), dir.join("b"), dir.join("c.png")]);
@@ -833,35 +937,35 @@ mod tests {
         }
         let mut folder = Folder::new(Some(dir.clone()));
         folder.refresh();
-        let selected = |folder: &Folder| (0..5).filter(|&i| folder.is_selected(i)).collect::<Vec<_>>();
+        let selected = |folder: &Folder| (0..6).filter(|&i| folder.is_selected(i)).collect::<Vec<_>>();
 
-        folder.press(1, false, false);
-        assert_eq!(selected(&folder), [1]);
-        folder.press(3, true, false);
-        assert_eq!(selected(&folder), [1, 3]);
-        folder.press(1, true, false);
-        assert_eq!(selected(&folder), [3]);
+        folder.press(2, false, false);
+        assert_eq!(selected(&folder), [2]);
+        folder.press(4, true, false);
+        assert_eq!(selected(&folder), [2, 4]);
+        folder.press(2, true, false);
+        assert_eq!(selected(&folder), [4]);
         folder.press(0, false, true);
-        assert_eq!(selected(&folder), [0, 1], "a run from the anchor, the Pool included");
-        folder.press(3, true, true);
-        assert_eq!(selected(&folder), [0, 1, 2, 3], "Ctrl+Shift adds a run");
+        assert_eq!(selected(&folder), [0, 1, 2], "a run from the anchor, the Pool and Trash included");
+        folder.press(4, true, true);
+        assert_eq!(selected(&folder), [0, 1, 2, 3, 4], "Ctrl+Shift adds a run");
         folder.clear();
         assert!(selected(&folder).is_empty());
 
         // A band replaces the selection, or with Ctrl adds to it.
-        folder.press(1, false, false);
+        folder.press(2, false, false);
         folder.begin_band(false);
         folder.band([Item::Path(dir.join("b")), Item::Path(dir.join("c"))]);
-        assert_eq!(selected(&folder), [2, 3]);
+        assert_eq!(selected(&folder), [3, 4]);
         folder.band([Item::Path(dir.join("c"))]);
-        assert_eq!(selected(&folder), [3], "what the band leaves is let go");
+        assert_eq!(selected(&folder), [4], "what the band leaves is let go");
         folder.begin_band(true);
         folder.band([Item::Pool]);
-        assert_eq!(selected(&folder), [0, 3]);
+        assert_eq!(selected(&folder), [0, 4]);
         assert_eq!(folder.selected(), [Item::Pool, Item::Path(dir.join("c"))]);
 
         // A selected file that goes away stops being selected.
-        folder.press(4, false, false);
+        folder.press(5, false, false);
         fs::remove_file(dir.join("d")).expect("remove");
         folder.refresh();
         assert!(selected(&folder).is_empty());
@@ -875,10 +979,34 @@ mod tests {
         Ok(dir)
     }
 
+    /// The test trash: a scratch `XDG_DATA_HOME`, set once for the whole
+    /// test process before anything is trashed, so the real trash is never
+    /// touched. Desktops under the same temp folder trash into it.
+    fn scratch_trash() -> &'static Path {
+        static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        HOME.get_or_init(|| {
+            let home = std::env::temp_dir().join(format!("zyme-shell-desktop-data-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&home);
+            fs::create_dir_all(&home).expect("scratch data home");
+            // SAFETY: set once, before any test trashes anything, and only
+            // ever to this one value.
+            unsafe { std::env::set_var("XDG_DATA_HOME", &home) };
+            home
+        })
+    }
+
+    /// Whether the scratch trash is empty (the machine's other trash
+    /// folders don't count here).
+    fn scratch_trash_empty() -> bool {
+        fs::read_dir(scratch_trash().join("Trash/files")).map_or(true, |mut items| items.next().is_none())
+    }
+
     fn icons(dir: &Path) -> Icons {
+        scratch_trash();
         let (send, _) = futures_channel::mpsc::unbounded();
         let board = Clipboard::at(&dir.with_extension("run"));
-        let mut icons = Icons::new(Some(dir.to_path_buf()), scratch_pool, board, Thumbnailer::new(send));
+        let mut icons =
+            Icons::new(Some(dir.to_path_buf()), scratch_pool, scratch_trash_empty, board, Thumbnailer::new(send));
         icons.set_grid(8, 6);
         icons
     }
@@ -910,6 +1038,9 @@ mod tests {
         assert_eq!(drop_target(&folder, std::slice::from_ref(&a), std::slice::from_ref(&bundle)), None, "nor is a bundle");
         assert_eq!(drop_target(&folder, &[Item::Pool, a.clone()], std::slice::from_ref(&f)), None, "a dragged Pool goes nowhere");
         assert_eq!(drop_target(&folder, std::slice::from_ref(&a), &[]), None);
+        assert_eq!(drop_target(&folder, std::slice::from_ref(&a), &[Item::Trash]), Some(Item::Trash));
+        assert_eq!(drop_target(&folder, &[Item::Pool], &[Item::Trash]), None, "the Pool can't be trashed");
+        assert_eq!(drop_target(&folder, &[Item::Trash, a.clone()], std::slice::from_ref(&f)), None, "a dragged Trash goes nowhere");
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 
@@ -1003,7 +1134,7 @@ mod tests {
         cells.sort_unstable();
         assert_eq!(cells, [(3, 3), (4, 3)], "the free cells nearest the menu (ties go column-first)");
         assert_eq!(icons.folder.selected(), [a2.clone(), b.clone()]);
-        assert_eq!(icons.at(&Item::Path(dir.join("a.txt"))), (0, 1), "the rest stay put");
+        assert_eq!(icons.at(&Item::Path(dir.join("a.txt"))), (0, 2), "the rest stay put");
 
         // The reverse: Cut here (the Pool isn't put on it), paste elsewhere.
         icons.press(0, true, false);
@@ -1021,12 +1152,51 @@ mod tests {
         board.write(&Clip { paths: vec![elsewhere.join("b.png")], how: Paste::Copy }).expect("copy");
         icons.paste(None).expect("paste");
         assert!(elsewhere.join("b.png").is_file() && dir.join("b.png").is_file());
-        assert_eq!(icons.at(&b), (0, 2));
+        assert_eq!(icons.at(&b), (0, 3));
         assert!(icons.can_paste(), "a copy stays on the clipboard");
 
         fs::remove_dir_all(&dir).expect("cleanup");
         fs::remove_dir_all(&elsewhere).expect("cleanup");
         let _ = fs::remove_dir_all(&run);
+    }
+
+    #[test]
+    fn drops_on_the_trash_trash_and_its_glyph_follows() {
+        let dir = scratch("trash");
+        fs::create_dir_all(&dir).expect("desktop");
+        fs::write(dir.join("a.txt"), b"a").expect("file");
+        fs::write(dir.join("b.txt"), b"b").expect("file");
+        let mut icons = icons(&dir);
+        // Pinned after the Pool, by default.
+        assert_eq!(icons.at(&Item::Trash), (0, 1));
+        let row = |icons: &Icons| icons.rows.row_data(1).expect("the Trash's row");
+        assert!(row(&icons).trash && row(&icons).name == "Trash");
+        let was_full = icons.trash_full();
+        assert_eq!(row(&icons).full, was_full);
+
+        // Dropped onto the Trash, with Ctrl or not: trashed, not copied.
+        let a = index(&icons, &dir.join("a.txt"));
+        icons.press(a, false, false);
+        icons.drop_selection(a, (0, -1), over(&icons, &Item::Trash), Paste::Copy).expect("trash");
+        assert!(!dir.join("a.txt").exists());
+        assert!(!icons.folder.contains(&dir.join("a.txt")));
+        assert!(scratch_trash().join("Trash/files/a.txt").is_file(), "in the scratch trash");
+        assert!(icons.trash_full() && row(&icons).full, "the glyph shows it full at once");
+
+        // A dragged Trash only moves cells, and its cell is saved.
+        icons.press(1, false, false);
+        icons.drop_selection(1, (3, 0), over(&icons, &Item::Path(dir.join("b.txt"))), Paste::Move).expect("cells");
+        assert!(dir.join("b.txt").is_file());
+        assert_eq!(icons.at(&Item::Trash), (3, 1));
+        let layout = fs::read_to_string(dir.join(crate::arrange::FILE)).expect("layout");
+        assert!(layout.contains("\"trash\""), "{layout}");
+
+        // Emptied elsewhere: the next tick shows it empty.
+        fs::remove_dir_all(scratch_trash().join("Trash")).expect("emptied");
+        icons.tick();
+        assert!(!icons.trash_full() && !row(&icons).full);
+        fs::remove_dir_all(&dir).expect("cleanup");
+        let _ = fs::remove_dir_all(scratch_trash());
     }
 
     #[cfg(unix)]

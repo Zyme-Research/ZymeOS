@@ -28,9 +28,19 @@
 //! any rename or new-folder prompt stay as they are, as does a name being
 //! typed in the save dialog; a file whose time changed gets a fresh
 //! thumbnail.
+//!
+//! `zyme-files --trash` opens on the trash, which is also a place in the
+//! sidebar (never while picking or saving). There the items are listed by
+//! their original names, with the folder each came from and when it was
+//! deleted, and the actions are the trash's own (`zyme_files::ops`): Put
+//! back, Delete forever and Empty trash, the last two asked first in the
+//! bottom bar, as "Replace?" is. Pasting, renaming and new folders aren't
+//! offered there. The trash is followed on the same one-second timer, by
+//! what it holds.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::io::Write;
 use std::pin::Pin;
 use std::path::{Path, PathBuf};
@@ -42,16 +52,17 @@ use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, Timer, Timer
 
 use zyme_files::clipboard::{self, Clip, Clipboard, Pasted};
 use zyme_files::listing::{self, Column, Entry, Stamp};
-use zyme_files::ops::{self, Paste};
+use zyme_files::ops::{self, Paste, TrashItem};
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 slint::include_modules!();
 
-const USAGE: &str = "usage: zyme-files [PATH]\n       zyme-files --pick [--title TITLE] [--kind KIND] [--ext png,jpg] [PATH]\n       zyme-files --pick --folder [--title TITLE] [PATH]\n       zyme-files --save [--title TITLE] [--name NAME] [--ext zyme] [FOLDER]";
+const USAGE: &str = "usage: zyme-files [PATH]\n       zyme-files --trash\n       zyme-files --pick [--title TITLE] [--kind KIND] [--ext png,jpg] [PATH]\n       zyme-files --pick --folder [--title TITLE] [PATH]\n       zyme-files --save [--title TITLE] [--name NAME] [--ext zyme] [FOLDER]";
 
 #[derive(Default)]
 struct Options {
     start: Option<PathBuf>,
+    trash: bool,
     picking: bool,
     saving: bool,
     name: Option<String>,
@@ -69,6 +80,7 @@ fn options() -> Result<Options, String> {
             args.next().and_then(|v| v.into_string().ok()).ok_or_else(|| format!("{flag} needs a value"))
         };
         match arg.to_str() {
+            Some("--trash") => options.trash = true,
             Some("--pick") => options.picking = true,
             Some("--save") => options.saving = true,
             Some("--name") => options.name = Some(value("--name")?),
@@ -88,10 +100,19 @@ fn options() -> Result<Options, String> {
     Ok(options)
 }
 
-/// The sidebar: the usual folders that exist here, then the top of the tree.
-fn places() -> Vec<(String, PathBuf)> {
+/// Where the browser can be: a folder, or the trash, which isn't one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Location {
+    Folder(PathBuf),
+    Trash,
+}
+
+/// The sidebar: the usual folders that exist here, then the top of the
+/// tree, then the trash when it's offered (browsing, where it can be listed).
+fn places(trash: bool) -> Vec<(String, Location)> {
     let home = dirs::home_dir();
-    let mut places: Vec<(String, PathBuf)> = home.iter().map(|home| ("Home".to_owned(), home.clone())).collect();
+    let mut places: Vec<(String, Location)> =
+        home.iter().map(|home| ("Home".to_owned(), Location::Folder(home.clone()))).collect();
     for (name, dir) in [
         ("Desktop", dirs::desktop_dir()),
         ("Documents", dirs::document_dir()),
@@ -102,13 +123,50 @@ fn places() -> Vec<(String, PathBuf)> {
             && dir.is_dir()
             && home.as_ref() != Some(&dir)
         {
-            places.push((name.to_owned(), dir));
+            places.push((name.to_owned(), Location::Folder(dir)));
         }
     }
     // `/`, or the drive home is on.
     let top = home.as_deref().and_then(|home| home.ancestors().last()).unwrap_or(Path::new("/"));
-    places.push(("Computer".to_owned(), top.to_owned()));
+    places.push(("Computer".to_owned(), Location::Folder(top.to_owned())));
+    if trash {
+        places.push(("Trash".to_owned(), Location::Trash));
+    }
     places
+}
+
+/// What the trash holds, as entries listed by their original names and
+/// dated when they were deleted, and the items behind them by where each
+/// is now (the entry's path).
+fn read_trash() -> Result<(Vec<Entry>, HashMap<PathBuf, TrashItem>), String> {
+    let mut entries = Vec::new();
+    let mut items = HashMap::new();
+    for item in ops::trashed()? {
+        let path = ops::trashed_file(&item);
+        let Some(mut entry) = listing::entry(path.clone(), item.name.to_string_lossy().into_owned()) else { continue };
+        entry.modified = u64::try_from(item.time_deleted)
+            .ok()
+            .map(|secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        items.insert(path, item);
+        entries.push(entry);
+    }
+    Ok((entries, items))
+}
+
+/// What the poll compares in the trash: which items are in it.
+fn trash_stamp(items: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
+    let mut ids: Vec<OsString> = items.into_iter().collect();
+    ids.sort();
+    ids
+}
+
+/// A question asked in the bottom bar before something can't be undone.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Ask {
+    /// Delete these trashed things for good.
+    DeleteForever(Vec<PathBuf>),
+    /// Delete everything in the trash for good.
+    Empty,
 }
 
 /// What a picker is choosing.
@@ -123,7 +181,16 @@ enum Pick {
 }
 
 struct Browser {
+    /// The folder that's open. In the trash, the last folder there was.
     dir: PathBuf,
+    /// The trash is showing instead of `dir`.
+    in_trash: bool,
+    /// In the trash: what each entry is, by its path.
+    trashed: HashMap<PathBuf, TrashItem>,
+    /// In the trash: what it held when last read, for the poll.
+    trash_stamp: Vec<OsString>,
+    /// Waiting on "Delete … forever?" or "Empty the trash?".
+    asking: Option<Ask>,
     /// Everything in `dir`, sorted.
     entries: Vec<Entry>,
     /// What `dir` looked like when it was last read, for the poll.
@@ -135,9 +202,9 @@ struct Browser {
     /// Where the keyboard is, and where a shift-selection starts from.
     cursor: Option<PathBuf>,
     anchor: Option<PathBuf>,
-    back: Vec<PathBuf>,
-    forward: Vec<PathBuf>,
-    places: Vec<(String, PathBuf)>,
+    back: Vec<Location>,
+    forward: Vec<Location>,
+    places: Vec<(String, Location)>,
     show_hidden: bool,
     filter: String,
     sort: Column,
@@ -194,6 +261,10 @@ impl Browser {
     fn new(picking: Option<Pick>, thumbnailer: Thumbnailer) -> Self {
         Browser {
             dir: PathBuf::new(),
+            in_trash: false,
+            trashed: HashMap::new(),
+            trash_stamp: Vec::new(),
+            asking: None,
             entries: Vec::new(),
             stamp: Stamp::default(),
             shown: Vec::new(),
@@ -202,7 +273,7 @@ impl Browser {
             anchor: None,
             back: Vec::new(),
             forward: Vec::new(),
-            places: places(),
+            places: places(picking.is_none() && ops::TRASH_LISTS),
             show_hidden: false,
             filter: String::new(),
             sort: Column::Name,
@@ -260,13 +331,55 @@ impl Browser {
                 return false;
             }
         };
-        if remember && !self.dir.as_os_str().is_empty() && self.dir != dir {
-            self.back.push(self.dir.clone());
+        if remember && (self.in_trash || (!self.dir.as_os_str().is_empty() && self.dir != dir)) {
+            self.back.push(self.here());
             self.forward.clear();
         }
         self.dir = dir.to_owned();
+        self.in_trash = false;
+        self.trashed.clear();
         self.entries = entries;
         self.stamp = stamp;
+        self.opened();
+        true
+    }
+
+    /// Goes to the trash. On failure (it can't be read, or listed at all
+    /// on this platform) nothing changes but the error.
+    fn open_trash(&mut self, remember: bool) -> bool {
+        let (entries, trashed) = match read_trash() {
+            Ok(read) => read,
+            Err(err) => {
+                self.error = err;
+                return false;
+            }
+        };
+        if remember && !self.in_trash && !self.dir.as_os_str().is_empty() {
+            self.back.push(self.here());
+            self.forward.clear();
+        }
+        self.in_trash = true;
+        self.trash_stamp = trash_stamp(trashed.values().map(|item| item.id.clone()));
+        self.trashed = trashed;
+        self.entries = entries;
+        self.opened();
+        true
+    }
+
+    /// Where the browser is now.
+    fn here(&self) -> Location {
+        if self.in_trash { Location::Trash } else { Location::Folder(self.dir.clone()) }
+    }
+
+    fn go_to(&mut self, to: &Location, remember: bool) -> bool {
+        match to {
+            Location::Folder(dir) => self.open_dir(dir, remember),
+            Location::Trash => self.open_trash(remember),
+        }
+    }
+
+    /// A new listing is showing: nothing from the last one carries over.
+    fn opened(&mut self) {
         self.thumbs.clear();
         self.unthumbable.clear();
         self.filter.clear();
@@ -275,18 +388,29 @@ impl Browser {
         self.anchor = None;
         self.prompt = Prompt::Closed;
         self.replacing = None;
+        self.asking = None;
         self.scroll_to_top = true;
         self.arrange();
-        true
     }
 
     /// Reads the folder again, keeping the selection where it still exists,
     /// or selecting `select` instead when given.
     fn reload(&mut self, select: Option<Vec<PathBuf>>) {
-        self.stamp = Stamp::of(&self.dir, self.show_hidden);
-        match listing::read(&self.dir) {
-            Ok(entries) => self.entries = entries,
-            Err(err) => self.error = ops::describe(&self.dir, &err),
+        if self.in_trash {
+            match read_trash() {
+                Ok((entries, trashed)) => {
+                    self.trash_stamp = trash_stamp(trashed.values().map(|item| item.id.clone()));
+                    self.entries = entries;
+                    self.trashed = trashed;
+                }
+                Err(err) => self.error = err,
+            }
+        } else {
+            self.stamp = Stamp::of(&self.dir, self.show_hidden);
+            match listing::read(&self.dir) {
+                Ok(entries) => self.entries = entries,
+                Err(err) => self.error = ops::describe(&self.dir, &err),
+            }
         }
         if let Some(select) = select {
             self.cursor = select.first().cloned();
@@ -300,6 +424,14 @@ impl Browser {
     /// keeping the selection, and drops the thumbnails of files whose time
     /// changed so they're made again. True when it did.
     fn follow_disk(&mut self) -> bool {
+        if self.in_trash {
+            let now = trash_stamp(ops::trashed().unwrap_or_default().into_iter().map(|item| item.id));
+            if now == self.trash_stamp {
+                return false;
+            }
+            self.reload(None);
+            return true;
+        }
         let stamp = Stamp::of(&self.dir, self.show_hidden);
         if stamp == self.stamp {
             return false;
@@ -316,7 +448,18 @@ impl Browser {
     /// Sorts and filters, then drops selection and cursor from anything
     /// that's no longer shown.
     fn arrange(&mut self) {
-        listing::sort(&mut self.entries, self.sort, self.descending);
+        if self.in_trash && self.sort == Column::Size {
+            // In the trash that column is where each came from.
+            let trashed = &self.trashed;
+            let from = |entry: &Entry| trashed.get(&entry.path).map(|item| item.original_parent.as_path());
+            let descending = self.descending;
+            self.entries.sort_by(|a, b| {
+                let order = from(a).cmp(&from(b)).then_with(|| listing::natural(&a.name, &b.name));
+                b.dir.cmp(&a.dir).then(if descending { order.reverse() } else { order })
+            });
+        } else {
+            listing::sort(&mut self.entries, self.sort, self.descending);
+        }
         let filter = self.filter.to_lowercase();
         self.shown = (0..self.entries.len())
             .filter(|&i| {
@@ -341,29 +484,33 @@ impl Browser {
     }
 
     fn back(&mut self) {
-        if let Some(dir) = self.back.pop() {
-            let from = self.dir.clone();
-            if self.open_dir(&dir, false) {
+        if let Some(to) = self.back.pop() {
+            let from = self.here();
+            if self.go_to(&to, false) {
                 self.forward.push(from);
             } else {
-                self.back.push(dir);
+                self.back.push(to);
             }
         }
     }
 
     fn forward(&mut self) {
-        if let Some(dir) = self.forward.pop() {
-            let from = self.dir.clone();
-            if self.open_dir(&dir, false) {
+        if let Some(to) = self.forward.pop() {
+            let from = self.here();
+            if self.go_to(&to, false) {
                 self.back.push(from);
             } else {
-                self.forward.push(dir);
+                self.forward.push(to);
             }
         }
     }
 
-    /// Up a level, with the folder you came out of selected.
+    /// Up a level, with the folder you came out of selected. The trash has
+    /// no level above it.
     fn up(&mut self) {
+        if self.in_trash {
+            return;
+        }
         let from = self.dir.clone();
         if let Some(parent) = from.parent()
             && self.open_dir(parent, true)
@@ -447,7 +594,10 @@ impl Browser {
     fn activate(&mut self, index: usize) {
         let Some(&i) = self.shown.get(index) else { return };
         let entry = &self.entries[i];
-        if entry.dir {
+        if self.in_trash {
+            // What's in the trash isn't opened or gone into from there.
+            self.note = "put it back to open it".to_owned();
+        } else if entry.dir {
             self.go(entry.path.clone());
         } else if matches!(self.picking, Some(Pick::Save(_))) {
             let name = entry.name.clone();
@@ -541,6 +691,9 @@ impl Browser {
     }
 
     fn start_prompt(&mut self, prompt: Prompt) {
+        if self.in_trash {
+            return;
+        }
         let text = match prompt {
             Prompt::Closed => String::new(),
             Prompt::Rename => match self.single_selection().and_then(|path| self.entry(&path).map(|e| e.name.clone())) {
@@ -583,6 +736,11 @@ impl Browser {
         if selected.is_empty() {
             return;
         }
+        // Already in the trash: Delete means for good, so it's asked first.
+        if self.in_trash {
+            self.asking = Some(Ask::DeleteForever(selected));
+            return;
+        }
         let first = selected.first().and_then(|path| self.index_of(path));
         match ops::trash(&selected) {
             Ok(()) => self.note = format!("moved {} to the trash", count(selected.len())),
@@ -598,7 +756,7 @@ impl Browser {
 
     fn clip(&mut self, how: Paste) {
         let selected = self.selected();
-        if selected.is_empty() {
+        if selected.is_empty() || self.in_trash {
             return;
         }
         let n = selected.len();
@@ -611,7 +769,71 @@ impl Browser {
     /// Something can be pasted here: the shared clipboard holds paths and no
     /// paste is running.
     fn can_paste(&self) -> bool {
-        !self.busy && self.clipboard.has_paths()
+        !self.busy && !self.in_trash && self.clipboard.has_paths()
+    }
+
+    /// The selected trash items, in the order they're shown.
+    fn selected_trashed(&self, paths: &[PathBuf]) -> Vec<TrashItem> {
+        paths.iter().filter_map(|path| self.trashed.get(path).cloned()).collect()
+    }
+
+    /// Put back: each selected item goes back where it came from, under a
+    /// free name, its folder made again if it's gone.
+    fn put_back(&mut self) {
+        let items = self.selected_trashed(&self.selected());
+        if items.is_empty() {
+            return;
+        }
+        let n = items.len();
+        match ops::put_back(items) {
+            Ok(_) => self.note = format!("put back {}", count(n)),
+            Err(err) => self.error = err,
+        }
+        self.selection.clear();
+        self.reload(None);
+    }
+
+    /// Empty trash, asked first. Nothing to ask with nothing in it.
+    fn ask_empty(&mut self) {
+        if self.in_trash && !self.entries.is_empty() {
+            self.asking = Some(Ask::Empty);
+        }
+    }
+
+    /// The question in the bottom bar, and the word on its button.
+    fn question(&self) -> (String, &'static str) {
+        match &self.asking {
+            None => (String::new(), ""),
+            Some(Ask::Empty) => ("Delete everything in the trash forever?".to_owned(), "empty trash"),
+            Some(Ask::DeleteForever(paths)) => {
+                let what = match paths.as_slice() {
+                    [one] => self.entry(one).map_or_else(|| count(1), |entry| entry.name.clone()),
+                    _ => count(paths.len()),
+                };
+                (format!("Delete {what} forever?"), "delete")
+            }
+        }
+    }
+
+    /// Yes to the question: it's done, and can't be undone.
+    fn confirmed(&mut self) {
+        match self.asking.take() {
+            None => return,
+            Some(Ask::DeleteForever(paths)) => {
+                let items = self.selected_trashed(&paths);
+                let n = items.len();
+                match ops::delete_forever(items) {
+                    Ok(()) => self.note = format!("deleted {} forever", count(n)),
+                    Err(err) => self.error = err,
+                }
+            }
+            Some(Ask::Empty) => match ops::empty_trash() {
+                Ok(n) => self.note = format!("emptied the trash, {}", count(n)),
+                Err(err) => self.error = err,
+            },
+        }
+        self.selection.clear();
+        self.reload(None);
     }
 
     fn pasted(&mut self, result: Result<Pasted, String>, how: Paste) {
@@ -645,6 +867,9 @@ impl Browser {
     }
 
     fn crumbs(&self) -> Vec<(Crumb, PathBuf)> {
+        if self.in_trash {
+            return vec![(Crumb { name: "Trash".into(), separator: false }, PathBuf::new())];
+        }
         let mut steps: Vec<&Path> = self.dir.ancestors().collect();
         steps.reverse();
         let root_ends_in_separator = steps.first().is_some_and(|root| {
@@ -672,6 +897,7 @@ impl Browser {
             selected: self.selection.contains(&entry.path),
             thumb: self.thumbs.get(&entry.path).cloned().unwrap_or_default(),
             has_thumb: self.thumbs.contains_key(&entry.path),
+            from: self.trashed.get(&entry.path).map(|item| home_relative(&item.original_parent)).unwrap_or_default().into(),
         }
     }
 
@@ -724,7 +950,13 @@ impl Browser {
             let places: Vec<Place> = self
                 .places
                 .iter()
-                .map(|(name, path)| Place { name: name.as_str().into(), current: *path == self.dir })
+                .map(|(name, place)| Place {
+                    name: name.as_str().into(),
+                    current: match place {
+                        Location::Folder(dir) => !self.in_trash && *dir == self.dir,
+                        Location::Trash => self.in_trash,
+                    },
+                })
                 .collect();
             app.set_places(ModelRc::new(VecModel::from(places)));
             let crumbs: Vec<Crumb> = self.crumbs().into_iter().map(|(crumb, _)| crumb).collect();
@@ -750,7 +982,12 @@ impl Browser {
 
         app.set_can_back(!self.back.is_empty());
         app.set_can_forward(!self.forward.is_empty());
-        app.set_can_up(self.dir.parent().is_some());
+        app.set_can_up(!self.in_trash && self.dir.parent().is_some());
+        app.set_in_trash(self.in_trash);
+        app.set_can_empty(self.in_trash && !self.entries.is_empty());
+        let (question, answer) = self.question();
+        app.set_asking(question.into());
+        app.set_ask_label(answer.into());
         app.set_show_hidden(self.show_hidden);
         app.set_sort_column(Column::ALL.iter().position(|c| *c == self.sort).unwrap_or(0) as i32);
         app.set_sort_descending(self.descending);
@@ -758,7 +995,12 @@ impl Browser {
         app.set_can_paste(self.can_paste());
         app.set_status(self.summary().into());
         app.set_error(self.error.as_str().into());
-        app.set_empty_text(if self.filter.is_empty() { "Empty." } else { "Nothing matches." }.into());
+        let empty = match (self.filter.is_empty(), self.in_trash) {
+            (false, _) => "Nothing matches.",
+            (true, true) => "The trash is empty.",
+            (true, false) => "Empty.",
+        };
+        app.set_empty_text(empty.into());
         app.set_can_pick(
             matches!(self.picking, Some(Pick::Folder))
                 || self.single_selection().and_then(|path| self.entry(&path)).is_some_and(|e| self.pickable(e)),
@@ -778,6 +1020,15 @@ impl Browser {
         app.set_name_select_end(ops::stem_end(&app.get_save_name()) as i32);
         let replacing = self.replacing.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy());
         app.set_replacing(replacing.unwrap_or_default().as_ref().into());
+    }
+}
+
+/// A folder as people say it: under home, `~/Pictures`.
+fn home_relative(dir: &Path) -> String {
+    match dirs::home_dir().and_then(|home| dir.strip_prefix(home).ok().map(Path::to_owned)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
+        None => dir.display().to_string(),
     }
 }
 
@@ -809,7 +1060,7 @@ impl Ctx {
     fn paste(&self) {
         let mut job = None;
         self.act(|b| {
-            if b.busy {
+            if b.busy || b.in_trash {
                 return;
             }
             if let Some(clip) = b.clipboard.read() {
@@ -889,17 +1140,22 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
         }
     }
 
-    // A file to start at opens its folder with it selected. A picker starts
-    // in Pictures, where scans and photos land.
-    let start = options.start.clone().or_else(|| if choosing { dirs::picture_dir() } else { None });
-    let start = start.filter(|path| path.exists()).or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("/"));
-    match (start.is_dir(), start.parent()) {
-        (false, Some(parent)) => {
-            browser.open_dir(parent, false);
-            browser.select_only(start.clone());
-        }
-        _ => {
-            browser.open_dir(&start, false);
+    // The trash, when asked for. Where it can't be listed, the error shows
+    // over the home folder instead.
+    let in_trash = options.trash && !choosing && browser.open_trash(false);
+    if !in_trash {
+        // A file to start at opens its folder with it selected. A picker
+        // starts in Pictures, where scans and photos land.
+        let start = options.start.clone().or_else(|| if choosing { dirs::picture_dir() } else { None });
+        let start = start.filter(|path| path.exists()).or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("/"));
+        match (start.is_dir(), start.parent()) {
+            (false, Some(parent)) => {
+                browser.open_dir(parent, false);
+                browser.select_only(start.clone());
+            }
+            _ => {
+                browser.open_dir(&start, false);
+            }
         }
     }
     browser.present(&app);
@@ -963,14 +1219,17 @@ fn wire(app: &App, ctx: &Ctx) {
     let c = ctx.clone();
     app.on_go_place(move |index| {
         c.act(|b| {
-            if let Some((_, path)) = b.places.get(index as usize) {
-                b.go(path.clone());
+            if let Some((_, place)) = b.places.get(index as usize).cloned() {
+                b.go_to(&place, true);
             }
         });
     });
     let c = ctx.clone();
     app.on_go_crumb(move |index| {
         c.act(|b| {
+            if b.in_trash {
+                return;
+            }
             if let Some((_, path)) = b.crumbs().into_iter().nth(index as usize) {
                 b.go(path);
             }
@@ -1034,6 +1293,14 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_prompt_cancelled(move || c.act(|b| b.prompt = Prompt::Closed));
     let c = ctx.clone();
     app.on_trash(move || c.act(Browser::trash));
+    let c = ctx.clone();
+    app.on_put_back(move || c.act(Browser::put_back));
+    let c = ctx.clone();
+    app.on_ask_empty(move || c.act(Browser::ask_empty));
+    let c = ctx.clone();
+    app.on_ask_confirmed(move || c.act(Browser::confirmed));
+    let c = ctx.clone();
+    app.on_ask_cancelled(move || c.act(|b| b.asking = None));
     let c = ctx.clone();
     app.on_copy(move || c.act(|b| b.clip(Paste::Copy)));
     let c = ctx.clone();
@@ -1151,5 +1418,98 @@ mod tests {
         assert!(browser.follow_disk());
         assert_eq!(browser.shown.len(), 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A scratch `XDG_DATA_HOME`, set once for this test process before
+    /// anything is trashed, so the real trash is never touched.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn scratch_trash() -> &'static Path {
+        static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        HOME.get_or_init(|| {
+            let home = std::env::temp_dir().join(format!("zyme-files-data-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&home);
+            fs::create_dir_all(&home).expect("scratch data home");
+            // SAFETY: set once, before any test trashes anything, and only
+            // ever to this one value.
+            unsafe { std::env::set_var("XDG_DATA_HOME", &home) };
+            home
+        })
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn the_trash_lists_puts_back_and_deletes_forever_after_asking() {
+        i_slint_backend_testing::init_no_event_loop();
+        let data = scratch_trash();
+        let dir = std::env::temp_dir().join(format!("zyme-files-trash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("folder");
+        fs::write(dir.join("a.png"), "a").expect("file");
+        fs::write(dir.join("b.txt"), "b").expect("file");
+        ops::trash(&[dir.join("a.png"), dir.join("b.txt")]).expect("trash");
+
+        let app = App::new().expect("window");
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut browser = Browser::new(None, Thumbnailer::new(send));
+        assert!(browser.places.iter().any(|(name, place)| name == "Trash" && *place == Location::Trash));
+        assert!(browser.open_dir(&dir, false));
+        assert!(browser.open_trash(true));
+        browser.present(&app);
+        assert!(app.get_in_trash() && !app.get_can_up() && !app.get_can_paste());
+        assert_eq!(browser.back, [Location::Folder(dir.clone())], "Back leads out of the trash");
+
+        // Listed by original name, with where each came from (other trash
+        // folders on this machine may hold more: only ours are looked at).
+        let row = |browser: &Browser, name: &str| {
+            let index = browser.shown.iter().position(|&i| browser.entries[i].name == name && browser.trashed[&browser.entries[i].path].original_parent == dir);
+            index.and_then(|index| browser.rows.row_data(index).map(|row| (index, row)))
+        };
+        let (a, a_row) = row(&browser, "a.png").expect("a listed");
+        assert_eq!(a_row.from, dir.display().to_string());
+        assert!(!a_row.modified.is_empty(), "when it was deleted");
+        assert!(row(&browser, "b.txt").is_some());
+
+        // Rename, new folder, copy and cut aren't there.
+        browser.select_only(browser.entries[browser.shown[a]].path.clone());
+        browser.start_prompt(Prompt::Rename);
+        assert!(browser.prompt == Prompt::Closed);
+
+        // Put back, beside a newer a.png: it takes ` 2`.
+        fs::write(dir.join("a.png"), "newer").expect("file");
+        browser.put_back();
+        assert_eq!(fs::read_to_string(dir.join("a 2.png")).expect("back"), "a");
+        browser.present(&app);
+        assert!(row(&browser, "a.png").is_none());
+
+        // Delete forever is asked first; cancelled, nothing happens.
+        let (b, _) = row(&browser, "b.txt").expect("b listed");
+        let b_path = browser.entries[browser.shown[b]].path.clone();
+        browser.select_only(b_path.clone());
+        browser.trash();
+        browser.present(&app);
+        assert_eq!(app.get_asking(), "Delete b.txt forever?");
+        browser.asking = None;
+        assert!(b_path.exists());
+        browser.trash();
+        browser.confirmed();
+        assert!(!b_path.exists() && row(&browser, "b.txt").is_none());
+        assert!(!data.join("Trash/files/b.txt").exists());
+
+        // Something trashed elsewhere shows at the next poll.
+        fs::write(dir.join("c.txt"), "c").expect("file");
+        ops::trash(&[dir.join("c.txt")]).expect("trash");
+        assert!(browser.follow_disk());
+        assert!(row(&browser, "c.txt").is_some());
+        browser.ask_empty();
+        assert_eq!(browser.asking, Some(Ask::Empty));
+        browser.present(&app);
+        assert_eq!(app.get_ask_label(), "empty trash");
+
+        // Back to the folder: its files, and the trash's actions gone.
+        browser.asking = None;
+        browser.back();
+        assert!(!browser.in_trash && browser.dir == dir);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(data);
     }
 }

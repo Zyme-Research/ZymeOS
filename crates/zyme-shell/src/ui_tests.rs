@@ -205,3 +205,61 @@ fn ctrl_c_x_v_reach_the_shared_clipboard() {
     ctrl("v");
     assert_eq!(asked.borrow().len(), 3);
 }
+
+#[test]
+fn the_trash_menu_empties_only_once_asked() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let trash = DesktopItem { trash: true, full: true, ..icon("Trash", 0, 1, true) };
+    let rows = VecModel::from(vec![folder("Pool", 0, 0), trash]);
+    let state = ui.global::<ShellState>();
+    state.set_desktop(ModelRc::new(rows));
+    state.set_desktop_selected(1);
+    state.set_desktop_trash_selected(true);
+    state.set_desktop_trash_full(true);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&asked);
+    state.on_desktop_empty_trash(move || log.borrow_mut().push("empty"));
+    let log = Rc::clone(&asked);
+    state.on_desktop_open_selected(move || log.borrow_mut().push("open"));
+    let key = |key: Key| {
+        send(&ui, WindowEvent::KeyPressed { text: key.into() });
+        send(&ui, WindowEvent::KeyReleased { text: key.into() });
+    };
+    let right_click = |(x, y): (f32, f32)| {
+        let position = LogicalPosition::new(x, y);
+        send(&ui, WindowEvent::PointerMoved { position });
+        send(&ui, WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+        send(&ui, WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+    };
+
+    // The Trash's menu: Open, then Empty trash, which only asks.
+    right_click(cell_centre(0, 1));
+    key(Key::DownArrow);
+    key(Key::DownArrow);
+    key(Key::Return);
+    assert!(asked.borrow().is_empty(), "asked first");
+    // The question's menu: Cancel lets it be.
+    key(Key::DownArrow);
+    key(Key::DownArrow);
+    key(Key::Return);
+    assert!(asked.borrow().is_empty(), "cancelled");
+
+    // Asked again and confirmed: emptied.
+    right_click(cell_centre(0, 1));
+    key(Key::DownArrow);
+    key(Key::DownArrow);
+    key(Key::Return);
+    key(Key::DownArrow);
+    key(Key::Return);
+    assert_eq!(*asked.borrow(), ["empty"]);
+
+    // Nothing in it: Empty trash can't be chosen, so Down stays on Open.
+    state.set_desktop_trash_full(false);
+    right_click(cell_centre(0, 1));
+    key(Key::DownArrow);
+    key(Key::DownArrow);
+    key(Key::Return);
+    assert_eq!(*asked.borrow(), ["empty", "open"]);
+}

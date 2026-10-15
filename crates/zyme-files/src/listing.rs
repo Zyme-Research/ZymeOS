@@ -52,16 +52,20 @@ impl Entry {
 pub fn read(dir: &Path) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for item in fs::read_dir(dir)?.filter_map(Result::ok) {
-        let path = item.path();
-        let Ok(meta) = fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path)) else { continue };
-        let name = item.file_name().to_string_lossy().into_owned();
-        let bundle = meta.is_dir() && is_bundle(&path);
-        let dir = meta.is_dir() && !bundle;
-        let size = if bundle { tree_size(&path) } else { meta.len() };
-        let kind = kind(&name, dir);
-        entries.push(Entry { name, path, dir, size, modified: meta.modified().ok(), kind });
+        entries.extend(entry(item.path(), item.file_name().to_string_lossy().into_owned()));
     }
     Ok(entries)
+}
+
+/// The thing at `path`, listed as `name`: its own file name in a folder, its
+/// original name in the trash. `None` when it can't be read.
+pub fn entry(path: PathBuf, name: String) -> Option<Entry> {
+    let meta = fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path)).ok()?;
+    let bundle = meta.is_dir() && is_bundle(&path);
+    let dir = meta.is_dir() && !bundle;
+    let size = if bundle { tree_size(&path) } else { meta.len() };
+    let kind = kind(&name, dir);
+    Some(Entry { name, path, dir, size, modified: meta.modified().ok(), kind })
 }
 
 /// A `.zyme` or `.zb`, listed as one file and never gone into.

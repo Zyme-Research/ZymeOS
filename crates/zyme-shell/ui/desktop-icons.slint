@@ -1,11 +1,14 @@
 // What sits on the desktop itself, over the wallpaper: the Pool
-// (core/pool.md), pinned first, then whatever is in the Desktop folder. Rust
+// (core/pool.md), pinned first, the Trash after it, then whatever is in the
+// Desktop folder. Rust
 // owns the list and the selection (src/desktop.rs); this lays them out and
 // reports presses. A press selects (Ctrl toggles, Shift selects a run), a
 // press on bare wallpaper clears, a double-click opens. A right-click opens
 // the shared menu (zyme-app's ZMenu): on bare wallpaper, New folder and
 // Paste; on an icon (selecting it first if it wasn't), Open, Copy, Cut,
-// Rename and Move to trash for the selection, or only Open for the Pool.
+// Rename and Move to trash for the selection, or only Open for the Pool, or
+// Open and Empty trash for the Trash (asked first, in a second menu standing
+// where the first one was: "Empty trash" or Cancel).
 // Enter, Ctrl+C, Ctrl+X, Ctrl+V, F2 and Delete do the same while the desktop
 // has the keyboard. The clipboard is the one every Zyme process shares, so
 // a cut in a zyme-files window pastes here.
@@ -17,7 +20,8 @@
 //
 // A folder, or the Pool, under the pointer during a drag lights up as a
 // drop target (unless it's being dragged, or the Pool is): let go there and
-// Rust moves what's dragged into it, or copies it with Ctrl held.
+// Rust moves what's dragged into it, or copies it with Ctrl held. The Trash
+// lights up the same way, and what's let go over it goes to the trash.
 import { Theme, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
 import { ZMenu, ZMenuItem } from "@zyme/controls.slint";
@@ -89,6 +93,78 @@ component FolderGlyph inherits Rectangle {
     }
 }
 
+// The Trash, drawn in hairlines as the folder is: a bin with a lid. Full, the
+// lid sits lifted on what's inside, which shows under it.
+component TrashGlyph inherits Rectangle {
+    in property <bool> full;
+    width: 44px;
+    height: 48px;
+
+    // What's inside, poking up under the lifted lid.
+    if root.full: Rectangle {
+        x: 10px;
+        y: 7px;
+        width: 12px;
+        height: 10px;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+        background: Theme.ground;
+    }
+    if root.full: Rectangle {
+        x: 20px;
+        y: 5px;
+        width: 14px;
+        height: 12px;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+        background: Theme.ground;
+    }
+    // The handle and the lid.
+    Rectangle {
+        x: 16px;
+        y: root.full ? 0 : 6px;
+        width: 12px;
+        height: 4px;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+        background: Theme.ground;
+    }
+    Rectangle {
+        x: 0;
+        y: root.full ? 3px : 9px;
+        width: parent.width;
+        height: 5px;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+        background: Theme.ground;
+    }
+    // The body, with two ribs.
+    Rectangle {
+        x: 4px;
+        y: 14px;
+        width: parent.width - 8px;
+        height: parent.height - 14px;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+        background: Theme.ground;
+
+        Rectangle {
+            x: parent.width / 3;
+            y: 6px;
+            width: Theme.hairline;
+            height: parent.height - 12px;
+            background: Theme.ink;
+        }
+        Rectangle {
+            x: parent.width * 2 / 3;
+            y: 6px;
+            width: Theme.hairline;
+            height: parent.height - 12px;
+            background: Theme.ink;
+        }
+    }
+}
+
 // One icon. The selection is boxed in ink over a scrim, hover is the 22%
 // line: the same rule as a zyme-files grid cell, plus the scrim the
 // wallpaper needs under a label.
@@ -131,6 +207,7 @@ component DesktopTile inherits Rectangle {
         Rectangle {
             vertical-stretch: 1;
             if root.item.folder: FolderGlyph { }
+            if root.item.trash: TrashGlyph { full: root.item.full; }
             // An image shows itself: the work carries the colour.
             if root.item.has-thumb: Image {
                 width: parent.width;
@@ -139,7 +216,7 @@ component DesktopTile inherits Rectangle {
                 image-fit: contain;
             }
             // Other files show their kind as type, the way apps show a glyph.
-            if !root.item.folder && !root.item.has-thumb: Text {
+            if !root.item.folder && !root.item.trash && !root.item.has-thumb: Text {
                 text: root.item.glyph == "" ? "—" : root.item.glyph;
                 font-family: Theme.mono;
                 font-size: Theme.text-md;
@@ -318,10 +395,36 @@ export component DesktopIcons inherits Rectangle {
         { separator: true },
         { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: true },
     ];
-    // The Pool isn't a file here: it only opens.
+    // The Pool isn't a file here: it only opens. Nor is the Trash, which
+    // also empties, once there's something in it.
     property <[ZMenuItem]> pool-items: [
         { id: "open", label: "Open", shortcut: "Enter", enabled: true },
     ];
+    property <[ZMenuItem]> trash-items: [
+        { id: "open", label: "Open", shortcut: "Enter", enabled: true },
+        { separator: true },
+        { id: "empty-trash", label: "Empty trash", enabled: ShellState.desktop-trash-full },
+    ];
+    // Empty trash can't be undone, so it's asked, in a menu of its own
+    // where the first one stood.
+    property <[ZMenuItem]> confirm-items: [
+        { id: "", label: "Delete everything in the trash forever?", enabled: false },
+        { separator: true },
+        { id: "empty-trash", label: "Empty trash", enabled: true },
+        { id: "cancel", label: "Cancel", enabled: true },
+    ];
+    // Where the menu was opened, in window coordinates: where the question
+    // stands.
+    property <length> menu-x;
+    property <length> menu-y;
+    function open-menu(x: length, y: length) {
+        root.menu-x = x;
+        root.menu-y = y;
+        menu.open(x, y);
+    }
+    // Only the pinned icons are selected: the menu is theirs alone.
+    property <bool> pinned-only: ShellState.desktop-selected
+        == (ShellState.desktop-pool-selected ? 1 : 0) + (ShellState.desktop-trash-selected ? 1 : 0);
 
     // When a name stops being edited, the keyboard comes back to the desktop.
     property <bool> renaming: ShellState.desktop-renaming;
@@ -407,7 +510,7 @@ export component DesktopIcons inherits Rectangle {
                 root.on-icon = false;
                 root.menu-col = floor((self.mouse-x - root.margin) / root.pitch);
                 root.menu-row = floor((self.mouse-y - root.margin) / root.pitch);
-                menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                root.open-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
         moved => {
@@ -423,7 +526,8 @@ export component DesktopIcons inherits Rectangle {
         // The dragged selection follows the pointer, over the other icons.
         property <bool> lifted: root.drag-index >= 0 && item.selected;
         // The same rule Rust applies at the drop (desktop::drop_target).
-        target: root.drag-index >= 0 && !item.selected && item.folder && !ShellState.desktop-pool-selected
+        target: root.drag-index >= 0 && !item.selected && (item.folder || item.trash)
+            && !ShellState.desktop-pool-selected && !ShellState.desktop-trash-selected
             && item.col == root.over-col && item.row == root.over-row;
         x: root.margin + item.col * root.pitch + (self.lifted ? root.drag-dx : 0);
         y: root.margin + item.row * root.pitch + (self.lifted ? root.drag-dy : 0);
@@ -455,7 +559,7 @@ export component DesktopIcons inherits Rectangle {
             }
             keys.focus();
             root.on-icon = true;
-            menu.open(x, y);
+            root.open-menu(x, y);
         }
     }
 
@@ -479,7 +583,8 @@ export component DesktopIcons inherits Rectangle {
         width: parent.width;
         height: parent.height;
         items: !root.on-icon ? root.wallpaper-items
-            : ShellState.desktop-selected == 1 && ShellState.desktop-pool-selected ? root.pool-items
+            : root.pinned-only && !ShellState.desktop-pool-selected ? root.trash-items
+            : root.pinned-only ? root.pool-items
             : root.icon-items;
         closed => { keys.focus(); }
         chosen(id) => {
@@ -498,6 +603,23 @@ export component DesktopIcons inherits Rectangle {
                 ShellState.desktop-start-rename();
             } else if id == "trash" {
                 ShellState.desktop-trash();
+            } else if id == "empty-trash" {
+                confirm.open(root.menu-x, root.menu-y);
+            }
+        }
+    }
+
+    confirm := ZMenu {
+        x: 0;
+        y: 0;
+        z: 3;
+        width: parent.width;
+        height: parent.height;
+        items: root.confirm-items;
+        closed => { keys.focus(); }
+        chosen(id) => {
+            if id == "empty-trash" {
+                ShellState.desktop-empty-trash();
             }
         }
     }

@@ -3,6 +3,15 @@
 //!
 //! None of it overwrites. A name that's taken is refused on rename and made
 //! unique on paste (`scan 2.png`), the way every file manager does it.
+//!
+//! What's in the trash ([`trashed`]) can be put back where it came from
+//! ([`put_back`], under a free name, the folder made again if it's gone),
+//! deleted for good ([`delete_forever`]) or all emptied ([`empty_trash`]).
+//! That goes through the `trash` crate's `os_limited` API: the freedesktop
+//! trash (`$XDG_DATA_HOME/Trash`, and the per-disk `.Trash-$UID` folders) on
+//! Linux, the Recycle Bin on Windows. The crate can't list or restore the
+//! macOS Bin, so there ([`TRASH_LISTS`] false) these say so and do nothing;
+//! things can still be moved to it.
 
 use std::ffi::OsString;
 use std::fs;
@@ -78,6 +87,149 @@ pub fn trash(paths: &[PathBuf]) -> Result<(), String> {
     trash::delete_all(paths).map_err(|err| format!("couldn't move to the trash: {err}"))
 }
 
+/// One thing in the trash: its original name, the folder it came from and
+/// when it was deleted (seconds since the epoch).
+pub use trash::TrashItem;
+
+/// The trash can be looked into here: listed, put back from, emptied. False
+/// on macOS, whose Bin the `trash` crate can only put things in.
+pub const TRASH_LISTS: bool = cfg!(not(any(target_os = "macos", target_os = "ios", target_os = "android")));
+
+/// Everything in the trash, in no order.
+pub fn trashed() -> Result<Vec<TrashItem>, String> {
+    bin::list().map_err(|err| format!("couldn't read the trash: {err}"))
+}
+
+/// Whether the trash holds nothing. A trash that can't be read counts as
+/// empty: this only chooses a glyph.
+pub fn trash_is_empty() -> bool {
+    bin::is_empty()
+}
+
+/// Where a trashed thing is now, inside the trash: what a thumbnail is made
+/// from, and what a listing of the trash calls it.
+pub fn trashed_file(item: &TrashItem) -> PathBuf {
+    bin::file(item)
+}
+
+/// Puts each item back where it came from. A name that's been taken there
+/// since gets ` 2` (` 3`…), and a folder that's gone is made again. Returns
+/// where each landed, or the first failure; what went before it stays put.
+pub fn put_back(items: Vec<TrashItem>) -> Result<Vec<PathBuf>, String> {
+    let mut landed = Vec::new();
+    for item in items {
+        let parent = item.original_parent.clone();
+        fs::create_dir_all(&parent).map_err(|e| describe(&parent, &e))?;
+        let target = free_name(&parent, &item.name);
+        bin::restore(item, &target)?;
+        landed.push(target);
+    }
+    Ok(landed)
+}
+
+/// Deletes each item for good. There's no getting it back.
+pub fn delete_forever(items: Vec<TrashItem>) -> Result<(), String> {
+    bin::purge(items).map_err(|err| format!("couldn't delete: {err}"))
+}
+
+/// Deletes everything in the trash for good. Returns how many things went.
+pub fn empty_trash() -> Result<usize, String> {
+    let items = trashed()?;
+    let n = items.len();
+    delete_forever(items).map(|()| n)
+}
+
+/// Linux and Windows: what the `trash` crate can do there.
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+mod bin {
+    use std::path::{Path, PathBuf};
+
+    use trash::TrashItem;
+    use trash::os_limited;
+
+    pub fn list() -> Result<Vec<TrashItem>, trash::Error> {
+        os_limited::list()
+    }
+
+    pub fn is_empty() -> bool {
+        os_limited::is_empty().unwrap_or(true)
+    }
+
+    pub fn purge(items: Vec<TrashItem>) -> Result<(), trash::Error> {
+        os_limited::purge_all(items)
+    }
+
+    /// The freedesktop spec: the item's id is its `info/NAME.trashinfo`,
+    /// and the thing itself is `files/NAME` beside it.
+    #[cfg(not(windows))]
+    pub fn file(item: &TrashItem) -> PathBuf {
+        let info = Path::new(&item.id);
+        let trash = info.parent().and_then(Path::parent).unwrap_or(Path::new(""));
+        trash.join("files").join(info.file_stem().unwrap_or_default())
+    }
+
+    /// The Recycle Bin: the item's id is where it is now.
+    #[cfg(windows)]
+    pub fn file(item: &TrashItem) -> PathBuf {
+        PathBuf::from(&item.id)
+    }
+
+    /// Moved out by hand, so it can land under another name, then its
+    /// `.trashinfo` goes. Across disks (a per-disk trash that fell back to
+    /// the home one) it's copied, then removed.
+    #[cfg(not(windows))]
+    pub fn restore(item: TrashItem, target: &Path) -> Result<(), String> {
+        let file = file(&item);
+        super::move_path(&file, target).map_err(|e| super::describe(&file, &e))?;
+        let info = Path::new(&item.id);
+        std::fs::remove_file(info).map_err(|e| super::describe(info, &e))
+    }
+
+    /// The Recycle Bin restores only to the original name, so a name that's
+    /// been taken since is refused rather than numbered.
+    #[cfg(windows)]
+    pub fn restore(item: TrashItem, target: &Path) -> Result<(), String> {
+        if target != item.original_path() {
+            return Err(format!("{} already exists there", item.name.to_string_lossy()));
+        }
+        os_limited::restore_all([item]).map_err(|err| format!("couldn't put it back: {err}"))
+    }
+}
+
+/// macOS: the Bin can be put into, not looked into.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+mod bin {
+    use std::path::{Path, PathBuf};
+
+    use trash::TrashItem;
+
+    const UNSUPPORTED: &str = "this platform's trash can't be looked into here";
+
+    pub fn list() -> Result<Vec<TrashItem>, String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+
+    /// Read straight from `~/.Trash` where that's allowed; else empty.
+    pub fn is_empty() -> bool {
+        let Some(bin) = dirs::home_dir().map(|home| home.join(".Trash")) else { return true };
+        std::fs::read_dir(bin)
+            .map(|items| items.filter_map(Result::ok).all(|item| item.file_name().to_string_lossy().starts_with('.')))
+            .unwrap_or(true)
+    }
+
+    pub fn purge(_items: Vec<TrashItem>) -> Result<(), String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+
+    pub fn file(item: &TrashItem) -> PathBuf {
+        PathBuf::from(&item.id)
+    }
+
+    pub fn restore(_item: TrashItem, _target: &Path) -> Result<(), String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Paste {
     Copy,
@@ -101,19 +253,24 @@ pub fn paste(sources: &[PathBuf], dest: &Path, how: Paste) -> Result<Vec<PathBuf
         let target = free_name(dest, name);
         let done = match how {
             Paste::Copy => copy(source, &target),
-            Paste::Move => fs::rename(source, &target).or_else(|err| {
-                // Across disks a rename can't work: copy, then remove.
-                if err.kind() != io::ErrorKind::CrossesDevices {
-                    return Err(err);
-                }
-                copy(source, &target)?;
-                if source.is_dir() { fs::remove_dir_all(source) } else { fs::remove_file(source) }
-            }),
+            Paste::Move => move_path(source, &target),
         };
         done.map_err(|e| describe(source, &e))?;
         landed.push(target);
     }
     Ok(landed)
+}
+
+/// Renames `source` to `target`. Across disks a rename can't work: it's
+/// copied, then removed.
+fn move_path(source: &Path, target: &Path) -> io::Result<()> {
+    fs::rename(source, target).or_else(|err| {
+        if err.kind() != io::ErrorKind::CrossesDevices {
+            return Err(err);
+        }
+        copy(source, target)?;
+        if source.is_dir() { fs::remove_dir_all(source) } else { fs::remove_file(source) }
+    })
 }
 
 /// `name` in `dir`, or `stem 2.ext`, `stem 3.ext`… for the first that's free.
@@ -271,5 +428,78 @@ mod tests {
         assert!(new_folder(&scratch.0, "new").is_err());
         assert_eq!(new_free_folder(&scratch.0, "new"), Ok(scratch.0.join("new 2")));
         assert_eq!(new_free_folder(&scratch.0, "fresh"), Ok(scratch.0.join("fresh")));
+    }
+
+    /// The trash the tests use: a scratch `XDG_DATA_HOME`, set once for the
+    /// whole test process before anything is trashed, so the real trash is
+    /// never touched. Scratch files live under the same temp folder, so the
+    /// `trash` crate puts them in this trash, not a per-disk one.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn scratch_trash() -> &'static Path {
+        static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        HOME.get_or_init(|| {
+            let home = std::env::temp_dir().join(format!("zyme-files-ops-data-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&home);
+            fs::create_dir_all(&home).expect("scratch data home");
+            // SAFETY: set once, before any test reads it, and only ever to
+            // this one value; nothing else in these tests reads the variable.
+            unsafe { std::env::set_var("XDG_DATA_HOME", &home) };
+            home
+        })
+    }
+
+    /// Only what these tests trashed: other trash folders (per-disk ones)
+    /// are listed too, and are left alone.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn ours(under: &Path) -> Vec<TrashItem> {
+        let mut items: Vec<TrashItem> = trashed().expect("list").into_iter().filter(|item| item.original_parent.starts_with(under)).collect();
+        items.sort_by(|a, b| a.name.cmp(&b.name));
+        items
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn trashed_things_come_back_under_a_free_name_or_go_for_good() {
+        let data = scratch_trash();
+        let scratch = Scratch::new("trash");
+        let dir = scratch.0.join("pics");
+        fs::create_dir_all(dir.join("sub")).expect("dirs");
+        fs::write(dir.join("a.png"), "a").expect("file");
+        fs::write(dir.join("b.png"), "b").expect("file");
+        fs::write(dir.join("sub/c.txt"), "c").expect("file");
+        trash(&[dir.join("a.png"), dir.join("b.png"), dir.join("sub")]).expect("trash");
+        assert!(!dir.join("a.png").exists());
+        assert!(data.join("Trash/files/a.png").is_file(), "in the scratch trash");
+        assert!(!trash_is_empty());
+
+        let items = ours(&scratch.0);
+        let names: Vec<_> = items.iter().map(|item| item.name.to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["a.png", "b.png", "sub"]);
+        assert_eq!(items[0].original_parent, dir);
+        assert!(items[0].time_deleted > 0, "when it was deleted");
+        assert_eq!(trashed_file(&items[0]), data.join("Trash/files/a.png"));
+
+        // A taken name takes ` 2`; a folder that's gone is made again.
+        fs::write(dir.join("a.png"), "new").expect("file");
+        fs::remove_dir_all(&dir).expect("gone");
+        fs::create_dir_all(&dir).expect("back");
+        fs::write(dir.join("a.png"), "new").expect("file");
+        let mut items = ours(&scratch.0).into_iter();
+        let (a, b, sub) = (items.next().expect("a"), items.next().expect("b"), items.next().expect("sub"));
+        assert_eq!(put_back(vec![a, sub]), Ok(vec![dir.join("a 2.png"), dir.join("sub")]));
+        assert_eq!(fs::read_to_string(dir.join("a 2.png")).expect("read"), "a");
+        assert_eq!(fs::read_to_string(dir.join("a.png")).expect("read"), "new");
+        assert_eq!(fs::read_to_string(dir.join("sub/c.txt")).expect("read"), "c");
+        assert!(!data.join("Trash/info/a.png.trashinfo").exists(), "its record goes too");
+
+        fs::remove_dir_all(&dir).expect("gone again");
+        assert_eq!(put_back(vec![b]), Ok(vec![dir.join("b.png")]), "the folder is made again");
+
+        // Delete forever: gone from the trash and the disk.
+        trash(&[dir.join("b.png")]).expect("trash");
+        delete_forever(ours(&scratch.0)).expect("delete");
+        assert!(ours(&scratch.0).is_empty());
+        assert!(!data.join("Trash/files/b.png").exists());
+        let _ = fs::remove_dir_all(data);
     }
 }

@@ -1,7 +1,9 @@
 // Files: places on the left; the folder in the middle as a list or a grid;
 // where you are along the top; what's selected, and what to do with it, along
 // the bottom. In pick mode the bottom bar asks for a file instead, and in save
-// mode for a name.
+// mode for a name. In the trash the list shows where each thing came from and
+// when it was deleted, and the actions are the trash's: put back, delete
+// forever, empty trash, the last two asked first in the bottom bar.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem } from "@zyme/controls.slint";
 
@@ -17,6 +19,8 @@ export struct Row {
     // The grid's thumbnail, once a worker has made it.
     thumb: image,
     has-thumb: bool,
+    // In the trash: the folder it came from. `modified` is when it was deleted.
+    from: string,
 }
 
 export struct Place {
@@ -175,6 +179,8 @@ component Head inherits Rectangle {
 global Lanes {
     out property <length> icon: 24px;
     out property <length> size: 72px;
+    // The trash's "came from" lane, where the size lane is elsewhere.
+    out property <length> from: 220px;
     out property <length> modified: 128px;
     out property <length> kind: 56px;
     out property <length> spacing: 8px;
@@ -183,6 +189,7 @@ global Lanes {
 
 component ListRow inherits Selectable {
     in property <Row> item;
+    in property <bool> trash;
     height: Theme.control;
 
     HorizontalLayout {
@@ -216,13 +223,14 @@ component ListRow inherits Selectable {
             overflow: elide;
         }
         Text {
-            width: Lanes.size;
-            text: root.item.size;
+            width: root.trash ? Lanes.from : Lanes.size;
+            text: root.trash ? root.item.from : root.item.size;
             font-family: Theme.mono;
             font-size: Theme.text-xs;
             color: Theme.muted;
-            horizontal-alignment: right;
+            horizontal-alignment: root.trash ? left : right;
             vertical-alignment: center;
+            overflow: elide;
         }
         Text {
             width: Lanes.modified;
@@ -348,6 +356,13 @@ export component App inherits AppWindow {
     in property <int> name-select-end;
     // A taken name, while "Replace it?" is asked; "" otherwise.
     in property <string> replacing;
+    // The trash is showing, and has something to empty.
+    in property <bool> in-trash;
+    in property <bool> can-empty;
+    // A question asked before something can't be undone ("Delete scan.png
+    // forever?"), and the word on the button that says yes; "" otherwise.
+    in property <string> asking;
+    in property <string> ask-label;
     // "" when closed, "rename" or "new folder" when the strip under the
     // toolbar is asking for a name.
     in property <string> prompt;
@@ -381,6 +396,11 @@ export component App inherits AppWindow {
     callback save-named(string);
     callback replace-confirmed();
     callback replace-cancelled();
+    // The trash's own actions. Delete forever is `trash` there, asked first.
+    callback put-back();
+    callback ask-empty();
+    callback ask-confirmed();
+    callback ask-cancelled();
     // The grid shows thumbnails, so the Rust side makes them only while it's on.
     callback view-changed(bool);
 
@@ -429,6 +449,7 @@ export component App inherits AppWindow {
             keys.focus();
         }
     }
+    changed asking => { keys.focus(); }
     changed prompt => {
         if root.prompt == "" {
             keys.focus();
@@ -436,7 +457,9 @@ export component App inherits AppWindow {
     }
 
     function escape() {
-        if root.replacing != "" {
+        if root.asking != "" {
+            root.ask-cancelled();
+        } else if root.replacing != "" {
             root.replace-cancelled();
         } else if root.prompt != "" {
             root.prompt-cancelled();
@@ -499,7 +522,9 @@ export component App inherits AppWindow {
             } else if event.text == Key.End {
                 root.step(root.rows.length, event.modifiers.shift);
             } else if event.text == Key.Return {
-                if root.replacing != "" {
+                if root.asking != "" {
+                    root.ask-confirmed();
+                } else if root.replacing != "" {
                     root.replace-confirmed();
                 } else if root.saving {
                     root.save-named(root.save-name);
@@ -512,7 +537,7 @@ export component App inherits AppWindow {
                 root.up();
             } else if event.text == Key.Escape {
                 root.escape();
-            } else if event.text == Key.F2 && !root.picking {
+            } else if event.text == Key.F2 && !root.picking && !root.in-trash {
                 root.start-prompt("rename");
             } else if event.text == Key.F5 {
                 root.refresh();
@@ -528,13 +553,13 @@ export component App inherits AppWindow {
                 root.grid-view = false;
             } else if ctrl && event.text == "2" {
                 root.grid-view = true;
-            } else if ctrl && event.modifiers.shift && (event.text == "N" || event.text == "n") && !root.picking {
+            } else if ctrl && event.modifiers.shift && (event.text == "N" || event.text == "n") && !root.picking && !root.in-trash {
                 root.start-prompt("new folder");
-            } else if ctrl && event.text == "c" && !root.picking {
+            } else if ctrl && event.text == "c" && !root.picking && !root.in-trash {
                 root.copy();
-            } else if ctrl && event.text == "x" && !root.picking {
+            } else if ctrl && event.text == "x" && !root.picking && !root.in-trash {
                 root.cut();
-            } else if ctrl && event.text == "v" && !root.picking {
+            } else if ctrl && event.text == "v" && !root.picking && !root.in-trash {
                 root.paste();
             } else {
                 return reject;
@@ -680,16 +705,16 @@ export component App inherits AppWindow {
                                     clicked => { root.sort-by(0); }
                                 }
                                 Head {
-                                    width: Lanes.size;
-                                    right: true;
-                                    text: "SIZE";
+                                    width: root.in-trash ? Lanes.from : Lanes.size;
+                                    right: !root.in-trash;
+                                    text: root.in-trash ? "FROM" : "SIZE";
                                     sorted: root.sort-column == 1;
                                     descending: root.sort-descending;
                                     clicked => { root.sort-by(1); }
                                 }
                                 Head {
                                     width: Lanes.modified;
-                                    text: "MODIFIED";
+                                    text: root.in-trash ? "DELETED" : "MODIFIED";
                                     sorted: root.sort-column == 2;
                                     descending: root.sort-descending;
                                     clicked => { root.sort-by(2); }
@@ -733,6 +758,7 @@ export component App inherits AppWindow {
                                     y: index * root.row-pitch;
                                     width: list.width;
                                     item: row;
+                                    trash: root.in-trash;
                                     selected: row.selected;
                                     cursor: index == root.cursor;
                                     pressed(ctrl, shift) => {
@@ -831,6 +857,14 @@ export component App inherits AppWindow {
                         }
                     }
                     if root.saving && root.replacing == "": Rectangle { width: 6px; }
+                    // Deleting for good is asked first, in the same place.
+                    if root.asking != "": Text {
+                        text: root.asking;
+                        font-size: Theme.text-sm;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                     // Saving over something is asked first, in the same place.
                     if root.replacing != "": Text {
                         text: "Replace " + root.replacing + "?";
@@ -844,7 +878,7 @@ export component App inherits AppWindow {
                     // until the next action replaces it.
                     Text {
                         horizontal-stretch: 1;
-                        text: root.error != "" ? root.error : root.replacing != "" ? "" : root.status;
+                        text: root.error != "" ? root.error : root.replacing != "" || root.asking != "" ? "" : root.status;
                         font-family: Theme.mono;
                         font-size: Theme.text-xs;
                         color: root.error != "" ? Theme.alarm : Theme.muted;
@@ -852,29 +886,50 @@ export component App inherits AppWindow {
                         overflow: elide;
                     }
 
-                    if !root.picking: VerticalLayout {
+                    if !root.picking && !root.in-trash: VerticalLayout {
                         alignment: center;
                         ZButton { text: "new folder"; clicked => { root.start-prompt("new folder"); } }
                     }
-                    if !root.picking: VerticalLayout {
+                    if !root.picking && !root.in-trash: VerticalLayout {
                         alignment: center;
                         ZButton { text: "rename"; enabled: root.selected-count == 1; clicked => { root.start-prompt("rename"); } }
                     }
-                    if !root.picking: VerticalLayout {
+                    if !root.picking && !root.in-trash: VerticalLayout {
                         alignment: center;
                         ZButton { text: "copy"; enabled: root.selected-count > 0; clicked => { root.copy(); keys.focus(); } }
                     }
-                    if !root.picking: VerticalLayout {
+                    if !root.picking && !root.in-trash: VerticalLayout {
                         alignment: center;
                         ZButton { text: "cut"; enabled: root.selected-count > 0; clicked => { root.cut(); keys.focus(); } }
                     }
-                    if !root.picking: VerticalLayout {
+                    if !root.picking && !root.in-trash: VerticalLayout {
                         alignment: center;
                         ZButton { text: "paste"; enabled: root.can-paste; clicked => { root.paste(); keys.focus(); } }
                     }
-                    if !root.picking: VerticalLayout {
+                    if !root.picking && !root.in-trash: VerticalLayout {
                         alignment: center;
                         ZButton { text: "trash"; enabled: root.selected-count > 0; clicked => { root.trash(); keys.focus(); } }
+                    }
+
+                    if root.in-trash && root.asking == "": VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "put back"; enabled: root.selected-count > 0; clicked => { root.put-back(); keys.focus(); } }
+                    }
+                    if root.in-trash && root.asking == "": VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "delete forever"; enabled: root.selected-count > 0; clicked => { root.trash(); } }
+                    }
+                    if root.in-trash && root.asking == "": VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "empty trash"; enabled: root.can-empty; clicked => { root.ask-empty(); } }
+                    }
+                    if root.asking != "": VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "cancel"; clicked => { root.ask-cancelled(); } }
+                    }
+                    if root.asking != "": VerticalLayout {
+                        alignment: center;
+                        ZButton { text: root.ask-label; active: true; clicked => { root.ask-confirmed(); } }
                     }
 
                     if root.picking && !root.saving: Label { text: root.pick-kind; letter-spacing: 0; }
@@ -910,17 +965,7 @@ export component App inherits AppWindow {
         y: 0;
         width: parent.width;
         height: parent.height;
-        items: [
-            { id: "new-folder", label: "New folder", shortcut: "Ctrl+Shift+N", enabled: true },
-            { separator: true },
-            { id: "rename", label: "Rename", shortcut: "F2", enabled: root.selected-count == 1 },
-            { separator: true },
-            { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: root.selected-count > 0 },
-            { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: root.selected-count > 0 },
-            { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: root.can-paste },
-            { separator: true },
-            { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: root.selected-count > 0 },
-        ];
+        items: root.in-trash ? root.trash-items : root.folder-items;
         closed => { keys.focus(); }
         chosen(id) => {
             if id == "new-folder" {
@@ -933,9 +978,32 @@ export component App inherits AppWindow {
                 root.cut();
             } else if id == "paste" {
                 root.paste();
-            } else if id == "trash" {
+            } else if id == "trash" || id == "delete-forever" {
                 root.trash();
+            } else if id == "put-back" {
+                root.put-back();
+            } else if id == "empty" {
+                root.ask-empty();
             }
         }
     }
+
+    property <[ZMenuItem]> folder-items: [
+        { id: "new-folder", label: "New folder", shortcut: "Ctrl+Shift+N", enabled: true },
+        { separator: true },
+        { id: "rename", label: "Rename", shortcut: "F2", enabled: root.selected-count == 1 },
+        { separator: true },
+        { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: root.selected-count > 0 },
+        { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: root.selected-count > 0 },
+        { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: root.can-paste },
+        { separator: true },
+        { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: root.selected-count > 0 },
+    ];
+    // In the trash: nothing new is made there, and nothing pasted or renamed.
+    property <[ZMenuItem]> trash-items: [
+        { id: "put-back", label: "Put back", enabled: root.selected-count > 0 },
+        { id: "delete-forever", label: "Delete forever", shortcut: "Delete", enabled: root.selected-count > 0 },
+        { separator: true },
+        { id: "empty", label: "Empty trash", enabled: root.can-empty },
+    ];
 }

@@ -264,7 +264,8 @@ impl Shell {
     }
 
     /// A double-click on the desktop. The Pool's folder opens the library on
-    /// the Pool, a folder opens in Files, a file in the platform's default
+    /// the Pool, the Trash opens Files on the trash, a folder opens in
+    /// Files, a file in the platform's default
     /// app (as zyme-files opens it).
     fn open_icon(&self, index: usize) {
         let opening = self.desktop.borrow().opening(index);
@@ -284,6 +285,8 @@ impl Shell {
     fn open(&self, opening: Open) {
         match opening {
             Open::Pool => self.start(&SharedString::from(POOL_APP), &["--pool"]),
+            // The trash isn't a folder anything else can open: only Files.
+            Open::Trash => self.start(&SharedString::from(FILES_APP), &["--trash"]),
             Open::Folder(dir) if self.registry.iter().any(|app| app.id == FILES_APP) => {
                 self.start(&SharedString::from(FILES_APP), &[dir.as_os_str()]);
             }
@@ -300,9 +303,12 @@ impl Shell {
         // Read from the shared clipboard each time (it's one small file), so
         // a cut or copy in a zyme-files window enables Paste here.
         let can_paste = self.desktop.borrow().can_paste();
+        let trash_full = self.desktop.borrow().trash_full();
         self.surfaces.each(|state| {
             state.set_desktop_selected(selected);
             state.set_desktop_pool_selected(summary.pool);
+            state.set_desktop_trash_selected(summary.trash);
+            state.set_desktop_trash_full(trash_full);
             state.set_desktop_renaming(summary.renaming);
             state.set_desktop_can_paste(can_paste);
         });
@@ -345,11 +351,21 @@ impl Shell {
     }
 
     /// Move to trash (Delete, or the icon menu): the selected entries go to
-    /// the platform's trash. The Pool stays.
+    /// the platform's trash. The Pool and the Trash stay.
     fn trash_icons(&self) {
         let trashed = self.desktop.borrow_mut().trash();
         if let Err(err) = trashed {
             eprintln!("zyme-shell: {err}");
+        }
+        self.sync_desktop();
+    }
+
+    /// Empty trash (the Trash's menu, confirmed): everything in the trash
+    /// is deleted for good.
+    fn empty_trash(&self) {
+        let emptied = self.desktop.borrow_mut().empty_trash();
+        if let Err(err) = emptied {
+            eprintln!("zyme-shell: could not empty the trash: {err}");
         }
         self.sync_desktop();
     }
@@ -516,6 +532,8 @@ impl Shell {
             let shell = Rc::downgrade(self);
             state.on_desktop_trash(move || with(&shell, Shell::trash_icons));
             let shell = Rc::downgrade(self);
+            state.on_desktop_empty_trash(move || with(&shell, Shell::empty_trash));
+            let shell = Rc::downgrade(self);
             state.on_desktop_copy(move || with(&shell, |shell| shell.clip_icons(Paste::Copy)));
             let shell = Rc::downgrade(self);
             state.on_desktop_cut(move || with(&shell, |shell| shell.clip_icons(Paste::Move)));
@@ -627,7 +645,13 @@ fn main() -> Result<(), PlatformError> {
 
     // Thumbnails are made on worker threads and come back here.
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
-    let icons = Icons::new(desktop::location(), zyme_pool::ensure, Clipboard::user(), Thumbnailer::new(send));
+    let icons = Icons::new(
+        desktop::location(),
+        zyme_pool::ensure,
+        zyme_files::ops::trash_is_empty,
+        Clipboard::user(),
+        Thumbnailer::new(send),
+    );
 
     let shell = Rc::new(Shell {
         surfaces,

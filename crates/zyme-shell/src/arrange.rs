@@ -2,8 +2,9 @@
 //!
 //! The files are the truth; the layout lives beside them, in a hidden
 //! `.zyme-desktop.json` in the Desktop folder, mapping file names to cells,
-//! like the library's `.zyme-library.json`. The Pool isn't a file there, so
-//! it has a field of its own rather than a name a file could also have.
+//! like the library's `.zyme-library.json`. The Pool and the Trash aren't
+//! files there, so each has a field of its own rather than a name a file
+//! could also have.
 //!
 //! Placing is a pure function of three things: the cells the layout holds,
 //! the order icons arrived in, and the grid the screen has room for.
@@ -121,6 +122,8 @@ struct File {
     zyme_desktop: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pool: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trash: Option<[u32; 2]>,
     #[serde(default)]
     cells: BTreeMap<String, [u32; 2]>,
 }
@@ -156,6 +159,9 @@ impl Arrangement {
                     }
                     if let Some([col, row]) = file.pool {
                         saved.insert(Item::Pool, Cell::new(col, row));
+                    }
+                    if let Some([col, row]) = file.trash {
+                        saved.insert(Item::Trash, Cell::new(col, row));
                     }
                     for (name, [col, row]) in file.cells {
                         // A name, never a path: nothing outside the folder.
@@ -299,6 +305,7 @@ impl Arrangement {
         for (item, cell) in &self.saved {
             match item {
                 Item::Pool => file.pool = Some([cell.col, cell.row]),
+                Item::Trash => file.trash = Some([cell.col, cell.row]),
                 Item::Path(path) => {
                     if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
                         file.cells.insert(name.to_owned(), [cell.col, cell.row]);
@@ -483,11 +490,17 @@ mod tests {
         layout.rename(&b, renamed.clone());
         assert_eq!(at(&layout, &renamed), (4, 3));
 
-        layout.sync(vec![Item::Pool, renamed.clone()]);
+        layout.sync(vec![Item::Pool, Item::Trash, renamed.clone()]);
+        layout.move_items(&Item::Trash, (2, 0), &[Item::Trash]);
         layout.save();
         let file = read(&dir).expect("readable").expect("written");
         assert_eq!(file.zyme_desktop, VERSION);
         assert_eq!(file.pool, Some([0, 0]));
+        assert_eq!(file.trash, Some([2, 1]), "the Trash's cell, under its own key");
+        let mut again = Arrangement::load(Some(dir.clone()));
+        again.set_grid(Grid::new(6, 4));
+        again.sync(vec![Item::Pool, Item::Trash, renamed.clone()]);
+        assert_eq!(at(&again, &Item::Trash), (2, 1));
         assert_eq!(file.cells.keys().collect::<Vec<_>>(), ["z"], "a has gone, b is z now");
         assert_eq!(file.cells.get("z"), Some(&[4, 3]));
         assert!(!dir.join(format!("{FILE}.tmp")).exists());

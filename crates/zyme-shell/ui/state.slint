@@ -17,7 +17,7 @@ export global ShellState {
     callback launch(string);
     callback activate(string);
     callback query-changed(string);
-    // The desktop's icons: the Pool, then the Desktop folder's entries.
+    // The desktop's icons: the Pool, the Trash, then the Desktop folder's entries.
     in property <[DesktopItem]> desktop;
     // A press on icon `index`, with Ctrl (toggle) and Shift (run).
     callback desktop-press(int, bool, bool);
@@ -54,6 +54,7 @@ export global ShellState {
     // desktop's keys apply. Rust keeps them current.
     in property <int> desktop-selected;
     in property <bool> desktop-pool-selected;
+    in property <bool> desktop-trash-selected;
     in property <bool> desktop-renaming;
     // The icon menu and the desktop's keys, acting on the selection. Open
     // (Enter) opens each selected icon as a double-click would. Rename (F2)
@@ -74,6 +75,11 @@ export global ShellState {
     callback desktop-copy();
     callback desktop-cut();
     callback desktop-paste(int, int);
+    // Whether the trash holds anything (read by Rust once a second), for the
+    // Trash's menu. Empty trash deletes everything in it for good; the
+    // desktop asks first.
+    in property <bool> desktop-trash-full;
+    callback desktop-empty-trash();
 
     // Rust to Rust: how the compositor's window list, read on its own
     // thread, reaches the shell's state on the UI thread.
