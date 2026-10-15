@@ -464,6 +464,18 @@ Keep the catalogue in sync whenever status or priority changes.
 - Mark every item decided, leaning or open.
 - At the start of a session, briefly surface the open questions in the area being discussed.
 
+### Issues
+
+**[decided]** *15 October 2026:* The work queue lives in GitHub issues. *The many small pieces can then be stacked and worked through in order, by the author or by an agent, without a session having to rebuild the queue from the docs.*
+
+- **Labels.** Every issue carries three: a **scope** (`small`, `large`, `rumination`), a **priority** (`p1`–`p5`) and a **status** (`proposed`, `approved`, `experiment`). The labels already exist on the repo; don't recreate them.
+- **Priority.** `p1` means other work depends on it; `p5` is nice to have and may not make it.
+- **Scope decides the route.** `small` is committed straight to `master`. `large` gets a branch and a PR. `rumination` is a conversation, and what it produces is new issues rather than code.
+- **Status.** Only the author promotes `proposed` to `approved` or `experiment`. *Agents may propose work, but never sign it off.*
+- **Order and dependencies.** Titles carry an order prefix, as in `[03] Short title`. Dependencies go in the body as `Depends on: [02], [05]`.
+- **The work log.** Each completed issue gets an entry at the top of `WORKLOG.md`, in the same commit or PR as the work. *It's the compact history a fresh session reads instead of `git log`.*
+- **Issues and `components.md`.** The registry still records what each component *is* and its status; issues hold the *work*. When an issue changes a component's status, the same commit updates `components.md`. *Otherwise the registry drifts from the queue.*
+
 ### Git-specific conventions — **[open]**, with suggestions
 
 - **Keep the decisions log.** **[suggested]** *Commits record what changed; the log records why, and at what confidence.* Commit messages that change a Decided item should reference the log entry date.

@@ -10,6 +10,12 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [01] #1 — Write down the issue workflow in CONTEXT.md and CLAUDE.md (2026-10-15)
+What: Added an "Issues" subsection to CONTEXT.md §10 (labels, priority, routing by scope, author-only promotion, order prefix and dependencies, WORKLOG, relation to components.md) and a matching rule in CLAUDE.md.
+Where: master
+Choices: placed "Issues" after "Session behaviour" and before "Git-specific conventions", tagged [decided] 15 October 2026 with italic *why* lines; the CLAUDE.md rule is one bullet under "Rules that matter most" pointing at §10; the existing [suggested] "Open questions versus GitHub issues" line is left as is, since it agrees.
+Files: CONTEXT.md, CLAUDE.md, WORKLOG.md
+
 ## [09] #9 — Drag files between windows and the desktop (2026-10-15)
 What: Rumination. Slint 1.18/winit only do drag and drop inside one window; real dragging between windows needs a platform layer in zyme-app.
 Where: spawned #10 (shared cut/copy/paste clipboard, desktop and zyme-files), #11 (drag-and-drop layer, deferred).
