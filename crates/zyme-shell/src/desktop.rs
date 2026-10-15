@@ -11,6 +11,11 @@
 //! stamp of names, kinds and modification times, and a full read only when
 //! that changes. *No new dependency or platform watcher, the same on every
 //! platform, and a Desktop folder is small.*
+//!
+//! "New folder" names first and asks after: it makes `untitled folder` (or
+//! `untitled folder 2`…) through `zyme_files::ops`, the file browser's own
+//! operations, and puts that icon into inline rename. Enter renames it,
+//! Escape keeps the name it has.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -21,6 +26,7 @@ use std::time::SystemTime;
 
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 use zyme_files::listing::{self, Entry};
+use zyme_files::ops;
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 use crate::DesktopItem;
@@ -39,6 +45,9 @@ pub enum Open {
     Folder(PathBuf),
     File(PathBuf),
 }
+
+/// What "New folder" calls a folder before it's renamed.
+pub const UNTITLED: &str = "untitled folder";
 
 /// One entry's name, whether it's a directory and when it last changed: what
 /// the poll compares.
@@ -156,6 +165,35 @@ impl Folder {
         self.anchor = None;
     }
 
+    /// Selects only `item`.
+    fn select(&mut self, item: Item) {
+        self.selection.clear();
+        self.selection.insert(item.clone());
+        self.anchor = Some(item);
+    }
+
+    /// Makes a free `untitled folder` here and selects it. It lands in the
+    /// grid's order straight away, not on the next poll.
+    pub fn new_folder(&mut self) -> Result<PathBuf, String> {
+        let dir = self.dir.as_deref().ok_or("there's no desktop folder")?;
+        let path = ops::new_free_folder(dir, UNTITLED)?;
+        self.refresh();
+        self.select(Item::Path(path.clone()));
+        Ok(path)
+    }
+
+    /// Renames `path` to `name`, refusing a taken one, and keeps it selected.
+    pub fn rename(&mut self, path: &Path, name: &str) -> Result<PathBuf, String> {
+        let renamed = ops::rename(path, name)?;
+        self.refresh();
+        self.select(Item::Path(renamed.clone()));
+        Ok(renamed)
+    }
+
+    pub fn contains(&self, path: &Path) -> bool {
+        self.entries.iter().any(|entry| entry.path == path)
+    }
+
     pub fn opening(&self, index: usize) -> Option<Open> {
         match index {
             0 => Some(Open::Pool),
@@ -199,12 +237,14 @@ pub struct Icons {
     thumbnailer: Thumbnailer,
     /// Made or failed, per file; `image: None` is a file with none to give.
     thumbs: HashMap<PathBuf, Thumb>,
+    /// The entry being named in place, if any.
+    renaming: Option<PathBuf>,
 }
 
 impl Icons {
     pub fn new(dir: Option<PathBuf>, thumbnailer: Thumbnailer) -> Self {
         let mut desktop =
-            Icons { folder: Folder::new(dir), rows: Rc::default(), thumbnailer, thumbs: HashMap::new() };
+            Icons { folder: Folder::new(dir), rows: Rc::default(), thumbnailer, thumbs: HashMap::new(), renaming: None };
         desktop.folder.refresh();
         desktop.rebuild();
         desktop
@@ -217,7 +257,38 @@ impl Icons {
     /// The watch: called once a second.
     pub fn tick(&mut self) {
         if self.folder.refresh() {
+            // A folder deleted while it was being named isn't named any more.
+            if self.renaming.as_deref().is_some_and(|path| !self.folder.contains(path)) {
+                self.renaming = None;
+            }
             self.rebuild();
+        }
+    }
+
+    /// "New folder": makes it, selects it and opens its name for editing.
+    /// Returns the name it got, which the editor starts from.
+    pub fn new_folder(&mut self) -> Result<String, String> {
+        let path = self.folder.new_folder()?;
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        self.renaming = Some(path);
+        self.rebuild();
+        Ok(name)
+    }
+
+    /// Enter in the name editor: renames what's being named and closes the
+    /// editor. A refused name leaves the editor open, so it can be fixed.
+    pub fn rename(&mut self, name: &str) -> Result<(), String> {
+        let Some(path) = self.renaming.as_deref() else { return Ok(()) };
+        self.folder.rename(path, name)?;
+        self.renaming = None;
+        self.rebuild();
+        Ok(())
+    }
+
+    /// Escape, or a press elsewhere after a refused name: the name stays.
+    pub fn cancel_rename(&mut self) {
+        if self.renaming.take().is_some() {
+            self.mark();
         }
     }
 
@@ -248,6 +319,7 @@ impl Icons {
             has_thumb: thumb.is_some(),
             thumb: thumb.unwrap_or_default(),
             selected: self.folder.is_selected(index),
+            renaming: self.renaming.as_ref() == Some(&entry.path),
         }
     }
 
@@ -270,14 +342,19 @@ impl Icons {
         self.thumbnailer.request(wanted, thumbs::Size::Normal);
     }
 
-    /// Touches only the rows whose selection changed.
+    /// Touches only the rows whose selection or editing changed.
     fn mark(&self) {
         for index in 0..self.rows.row_count() {
             let selected = self.folder.is_selected(index);
+            let renaming = index > 0
+                && self.renaming.as_ref().is_some_and(|path| {
+                    self.folder.entries().get(index - 1).is_some_and(|entry| entry.path == *path)
+                });
             if let Some(mut row) = self.rows.row_data(index)
-                && row.selected != selected
+                && (row.selected != selected || row.renaming != renaming)
             {
                 row.selected = selected;
+                row.renaming = renaming;
                 self.rows.set_row_data(index, row);
             }
         }
@@ -350,6 +427,27 @@ mod tests {
         assert!(matches!(folder.opening(1), Some(Open::File(path)) if path.ends_with("a.txt")));
         assert!(matches!(folder.opening(2), Some(Open::Folder(path)) if path.ends_with("b")));
         assert!(folder.opening(3).is_none());
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn new_folders_take_a_free_name_and_rename() {
+        let dir = scratch("new");
+        let mut folder = Folder::new(Some(dir.clone()));
+        folder.refresh();
+        let first = folder.new_folder().expect("new folder");
+        assert_eq!(first, dir.join(UNTITLED));
+        let second = folder.new_folder().expect("another");
+        assert_eq!(second, dir.join("untitled folder 2"));
+        assert!(second.is_dir());
+        assert_eq!(names(&folder), ["untitled folder", "untitled folder 2"], "listed at once");
+        assert!(folder.is_selected(2) && !folder.is_selected(1), "the new one is selected");
+
+        assert!(folder.rename(&second, UNTITLED).is_err(), "a taken name is refused");
+        let renamed = folder.rename(&second, "Refs").expect("rename");
+        assert!(renamed.is_dir() && !second.exists());
+        assert_eq!(names(&folder), ["Refs", "untitled folder"]);
+        assert!(folder.is_selected(1), "the renamed folder stays selected");
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 

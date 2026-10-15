@@ -27,6 +27,14 @@ pub fn new_folder(dir: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// A new folder called `name`, or `name 2`, `name 3`… when that's taken: the
+/// desktop's "New folder", which names first and asks after.
+pub fn new_free_folder(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let path = free_name(dir, check_name(name)?.as_ref());
+    fs::create_dir(&path).map_err(|e| describe(&path, &e))?;
+    Ok(path)
+}
+
 pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
     let name = check_name(name)?;
     let target = path.with_file_name(name);
@@ -90,7 +98,7 @@ pub fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
     // A folder's dot isn't an extension: `photos.old` becomes `photos.old 2`.
     // A bundle's is: `collage.zyme` becomes `collage 2.zyme`.
     let (stem, ext) = match (path.file_stem(), path.extension()) {
-        (Some(stem), Some(ext)) if !first.is_dir() || zyme_files::listing::is_bundle(&first) => (stem, Some(ext)),
+        (Some(stem), Some(ext)) if !first.is_dir() || crate::listing::is_bundle(&first) => (stem, Some(ext)),
         _ => (name, None),
     };
     (2..)
@@ -218,5 +226,7 @@ mod tests {
         assert_eq!(rename(&scratch.0.join("one"), "three"), Ok(scratch.0.join("three")));
         assert_eq!(new_folder(&scratch.0, "new"), Ok(scratch.0.join("new")));
         assert!(new_folder(&scratch.0, "new").is_err());
+        assert_eq!(new_free_folder(&scratch.0, "new"), Ok(scratch.0.join("new 2")));
+        assert_eq!(new_free_folder(&scratch.0, "fresh"), Ok(scratch.0.join("fresh")));
     }
 }

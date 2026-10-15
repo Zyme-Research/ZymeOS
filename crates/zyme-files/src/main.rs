@@ -10,8 +10,6 @@
 //! what was pressed. Every action goes through [`Ctx::act`], which then pushes
 //! the new state to the window.
 
-mod ops;
-
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -24,7 +22,7 @@ use futures_core::Stream;
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 
 use zyme_files::listing::{self, Column, Entry};
-use ops::Paste;
+use zyme_files::ops::{self, Paste};
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 slint::include_modules!();

@@ -2,9 +2,53 @@
 // (core/pool.md), pinned first, then whatever is in the Desktop folder. Rust
 // owns the list and the selection (src/desktop.rs); this lays them out and
 // reports presses. A press selects (Ctrl toggles, Shift selects a run), a
-// press on bare wallpaper clears, a double-click opens.
+// press on bare wallpaper clears, a double-click opens. A right-click on bare
+// wallpaper opens the shared menu (zyme-app's ZMenu): New folder.
 import { Theme, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
+import { ZMenu } from "@zyme/controls.slint";
+
+// An icon's name, edited in place: where the label was, boxed in ink, the
+// whole name selected so typing replaces it. Enter confirms, Escape keeps
+// the old name. It writes what's typed to `ShellState.desktop-rename-text`,
+// so a press elsewhere can confirm it, and it starts from there too, so the
+// text survives the grid being rebuilt under it.
+component NameEditor inherits Rectangle {
+    height: input.preferred-height + 4px;
+    border-width: Theme.hairline;
+    border-color: Theme.ink;
+    background: Theme.ground;
+
+    keys := FocusScope {
+        // TextInput doesn't take Escape; it comes up to here.
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                ShellState.desktop-rename-cancel();
+                return accept;
+            }
+            reject
+        }
+
+        input := TextInput {
+            x: 4px;
+            width: parent.width - 8px;
+            text: ShellState.desktop-rename-text;
+            font-size: Theme.text-xs;
+            color: Theme.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            single-line: true;
+            selection-background-color: Theme.ink;
+            selection-foreground-color: Theme.ground;
+            init => {
+                self.focus();
+                self.select-all();
+            }
+            edited => { ShellState.desktop-rename-text = self.text; }
+            accepted => { ShellState.desktop-rename(self.text); }
+        }
+    }
+}
 
 // A folder drawn in hairlines: a tab over a body, ink on the ground.
 component FolderGlyph inherits Rectangle {
@@ -68,16 +112,19 @@ component DesktopTile inherits Rectangle {
             }
         }
         // One line, cut short at the end, as in zyme-files' grid.
-        Text {
+        if !root.item.renaming: Text {
             text: root.item.name;
             font-size: Theme.text-xs;
             color: Theme.ink;
             horizontal-alignment: center;
             overflow: elide;
         }
+        if root.item.renaming: NameEditor { }
     }
 
+    // Off while naming, so presses reach the editor's text.
     touch := TouchArea {
+        enabled: !root.item.renaming;
         mouse-cursor: pointer;
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
@@ -95,11 +142,23 @@ export component DesktopIcons inherits Rectangle {
     property <length> gap: 8px;
     property <int> per-column: max(1, floor((root.height - 2 * root.margin + root.gap) / root.pitch));
 
-    // Under the icons: a press on bare wallpaper clears the selection.
+    // A press anywhere but the name being edited confirms what was typed;
+    // a refused name is let go, and the folder keeps the name it had.
+    function settle-rename() {
+        ShellState.desktop-rename(ShellState.desktop-rename-text);
+        ShellState.desktop-rename-cancel();
+    }
+
+    // Under the icons: a press on bare wallpaper clears the selection, and a
+    // right-click there opens the desktop's menu.
     TouchArea {
         pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+            if event.kind == PointerEventKind.down && (event.button == PointerEventButton.left || event.button == PointerEventButton.right) {
+                root.settle-rename();
                 ShellState.desktop-clear();
+            }
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
     }
@@ -110,7 +169,27 @@ export component DesktopIcons inherits Rectangle {
         width: root.pitch - root.gap;
         height: root.pitch - root.gap;
         item: item;
-        pressed(ctrl, shift) => { ShellState.desktop-press(index, ctrl, shift); }
+        pressed(ctrl, shift) => {
+            root.settle-rename();
+            ShellState.desktop-press(index, ctrl, shift);
+        }
         activated => { ShellState.desktop-open(index); }
+    }
+
+    // Last, so it draws over the icons. The items say what the bare desktop
+    // offers; ids are what `chosen` hands back.
+    menu := ZMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: [
+            { id: "new-folder", label: "New folder", enabled: true },
+        ];
+        chosen(id) => {
+            if id == "new-folder" {
+                ShellState.desktop-new-folder();
+            }
+        }
     }
 }

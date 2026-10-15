@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [04] #4 — Desktop right-click: New folder (2026-10-15)
+What: Right-click on bare wallpaper opens the shared `ZMenu` with New folder. It makes `untitled folder` (or `untitled folder 2`… if taken) in the Desktop folder, selects it in its sorted grid cell and opens an inline name editor with the name selected. Enter renames it on disk, Escape keeps the default name.
+Where: master
+Choices:
+- The shared file ops live in zyme-files' existing lib target (`zyme_files::ops`, moved from the binary, which now imports it) rather than a new crate, next to `listing`. I added `ops::new_free_folder(dir, name)` (create at the first free name) for "name first, ask after".
+- The inline rename is `NameEditor` in desktop-icons.slint, driven by a `renaming` flag on `DesktopItem` plus the `ShellState` members `desktop-rename-text`, `desktop-rename(string)` and `desktop-rename-cancel()`. Rust tracks the item being renamed by path, so a poll rebuild doesn't lose it, and the typed text lives in the global, so it survives the rows being rebuilt. #5 can reuse it for icon Rename by setting `renaming` on an existing path.
+- A refused name on Enter (taken or invalid) keeps the editor open and logs to stderr. A press anywhere else on the desktop confirms what was typed, and lets go if the name is refused.
+- A right-click on bare wallpaper also clears the selection, as in zyme-files. The menu sits inside `DesktopIcons` (last child, filling it), so it works in both shapes and flips at the area between the bars. The only item for now is "New folder" (no shortcut hint). #10 adds Paste to the same `items` list.
+- Placement: its sorted position in the existing column-first grid (free placement is #6).
+- Verified live in window shape on Hyprland: the menu opens at the pointer, New folder made `untitled folder 2` on disk and showed it at once in rename mode with the caret. Enter and Escape were checked with a throwaway headless test (Slint's testing backend; not committed, because it needs an exact-version dev-dependency). Typing replaced the selected name, Enter reported the new name and Escape cancelled. The Enter-to-disk path is covered by the `Folder` unit test. I stopped live input injection early because the machine was in active use.
+Files: crates/zyme-files/src/{lib.rs,ops.rs,main.rs}, crates/zyme-shell/src/{desktop.rs,main.rs}, crates/zyme-shell/ui/{desktop-icons.slint,state.slint,theme.slint}, components.md
+
 ## [03] #3 — Shared right-click menu control in zyme-app (2026-10-15)
 What: Added `ZMenu`/`ZMenuItem` to `@zyme/controls.slint`. It is an in-window overlay menu with labels, shortcut hints, disabled items and separators. It opens at the pointer, flips at the window edges and closes on a choice, Escape or a press outside, with Up/Down/Home/End/Enter. zyme-files opens it on right-click for new folder, rename, copy/cut/paste and trash.
 Where: PR #13

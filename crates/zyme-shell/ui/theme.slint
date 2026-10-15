@@ -32,4 +32,7 @@ export struct DesktopItem {
     thumb: image,
     has-thumb: bool,
     selected: bool,
+    // Its name is being edited in place (a new folder, straight after "New
+    // folder").
+    renaming: bool,
 }

@@ -26,6 +26,15 @@ export global ShellState {
     // A double-click: the Pool opens the library, a folder opens in Files,
     // a file in the platform's default app.
     callback desktop-open(int);
+    // The wallpaper's right-click menu chose "New folder": Rust makes it and
+    // puts it into rename, setting `desktop-rename-text` to its name.
+    callback desktop-new-folder();
+    // The name being typed in the icon that is `renaming`.
+    in-out property <string> desktop-rename-text;
+    // Enter: rename to this. A refused name leaves the editor open.
+    callback desktop-rename(string);
+    // Escape: keep the name it has. Does nothing when nothing's being named.
+    callback desktop-rename-cancel();
 
     // Rust to Rust: how the compositor's window list, read on its own
     // thread, reaches the shell's state on the UI thread.

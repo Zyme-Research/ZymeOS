@@ -273,6 +273,26 @@ impl Shell {
         }
     }
 
+    /// The wallpaper menu's "New folder": the folder appears selected, with
+    /// its name open for editing.
+    fn new_folder(&self) {
+        let made = self.desktop.borrow_mut().new_folder();
+        match made {
+            Ok(name) => {
+                let name = SharedString::from(name);
+                self.surfaces.each(|state| state.set_desktop_rename_text(name.clone()));
+            }
+            Err(err) => eprintln!("zyme-shell: could not make a folder: {err}"),
+        }
+    }
+
+    fn rename_icon(&self, name: &str) {
+        let renamed = self.desktop.borrow_mut().rename(name);
+        if let Err(err) = renamed {
+            eprintln!("zyme-shell: could not rename: {err}");
+        }
+    }
+
     fn start<S: AsRef<OsStr>>(&self, id: &SharedString, extra: &[S]) {
         self.set_start_open(false);
         let Some(app) = self.registry.iter().find(|app| *id == app.id.as_str()) else {
@@ -370,6 +390,12 @@ impl Shell {
             state.on_desktop_clear(move || with(&shell, |shell| shell.desktop.borrow_mut().clear()));
             let shell = Rc::downgrade(self);
             state.on_desktop_open(move |index| with(&shell, |shell| shell.open_icon(index_of(index))));
+            let shell = Rc::downgrade(self);
+            state.on_desktop_new_folder(move || with(&shell, Shell::new_folder));
+            let shell = Rc::downgrade(self);
+            state.on_desktop_rename(move |name| with(&shell, |shell| shell.rename_icon(&name)));
+            let shell = Rc::downgrade(self);
+            state.on_desktop_rename_cancel(move || with(&shell, |shell| shell.desktop.borrow_mut().cancel_rename()));
             let shell = Rc::downgrade(self);
             state.on_activate(move |id| with(&shell, |shell| shell.activate(&id)));
             let shell = Rc::downgrade(self);
