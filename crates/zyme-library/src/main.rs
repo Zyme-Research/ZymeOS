@@ -11,8 +11,10 @@
 //! on a folder: right-click a folder for "Use as Pool" and the label moves
 //! there, so the next sync fills that folder's cache. The folder it left
 //! joins the list as an ordinary folder, and a move made elsewhere
-//! (`zyme-pool use`) is followed within a second. Pictures from a
-//! server are kept or rejected here. With nothing selected, the Pool's
+//! (`zyme-pool use`) is followed within a second. Its server cache stays in
+//! its `.sources/`, frozen: the folder shows one "from <server>" entry per
+//! cache beneath it, so nothing you had goes out of sight. Pictures from a
+//! server, in the Pool or a frozen cache, are kept or rejected here. With nothing selected, the Pool's
 //! options take the right-hand panel: how full it is, the last sync and
 //! "sync now", its servers, its cap. A sync is the `zyme-pool sync` command,
 //! so the library never links the HTTP client. `zyme-library --pool` opens on
@@ -23,7 +25,8 @@
 //! (`zyme_files::listing::Stamp`, the desktop's and `zyme-files`' too) is
 //! compared, and the view is read again only when it changed. The Pool's
 //! stamp covers its whole tree, server caches included, so a sync's
-//! pictures arrive as they land. A tag view isn't watched.
+//! pictures arrive as they land. A frozen cache's view is watched as a
+//! folder is. A tag view isn't watched.
 //!
 //! The state lives here, in [`Library`]; the window only shows it and reports
 //! what was pressed. Every action goes through [`Ctx::act`], which then pushes
@@ -66,6 +69,9 @@ enum Showing {
     Tag(String),
     /// Part of the Pool.
     Pool(PoolView),
+    /// A server's frozen cache in one of `settings.folders`: the cache the
+    /// folder kept when the Pool's label left it.
+    Cache { folder: usize, source: String },
 }
 
 /// The ways into the Pool, in the sidebar's order.
@@ -120,6 +126,9 @@ struct Library {
     pool: Option<PathBuf>,
     /// The Pool's rows in the sidebar, with how many pictures each holds.
     pool_rows: Vec<(PoolView, usize)>,
+    /// Each listed folder's frozen server caches, by server, with their
+    /// counts; in the folder list's order.
+    frozen: Vec<Vec<(String, usize)>>,
     /// The Pool's folder, servers and cap, from `~/.config/zyme/pool.json`.
     pool_config: Config,
     /// A "sync now" this library started, until it exits.
@@ -167,6 +176,7 @@ impl Library {
             settings,
             pool,
             pool_rows: Vec::new(),
+            frozen: Vec::new(),
             pool_config: Config::default(),
             sync_child: None,
             syncing: false,
@@ -193,6 +203,7 @@ impl Library {
             library.reload_tags(&dir);
         }
         library.refresh_pool();
+        library.refresh_frozen();
         match Config::load() {
             Ok(config) => library.pool_config = config,
             Err(err) => library.error = format!("can't read the Pool's settings: {err}"),
@@ -366,17 +377,17 @@ impl Library {
         }
     }
 
-    /// Keeps or rejects the selected pictures that came from a server. Kept,
-    /// a picture moves to the top of the Pool with its tags; rejected, it's
-    /// deleted and never fetched again.
+    /// Keeps or rejects the selected pictures that came from a server, from
+    /// the Pool's cache or a frozen one. Kept, a picture moves to the top of
+    /// the folder whose cache it's in, with its provenance and tags; rejected,
+    /// it's deleted and never fetched again (a frozen cache remembers that
+    /// too, for when the Pool's label comes back).
     fn curate(&mut self, keep: bool) {
-        let Some(root) = self.pool.clone() else { return };
-        let chosen: Vec<PathBuf> = self
+        let chosen: Vec<(PathBuf, PathBuf)> = self
             .selected()
-            .map(|item| item.path.clone())
-            .filter(|path| zyme_pool::curate::source_of(&root, path).is_some())
+            .filter_map(|item| Some((folders::cache_root(&item.path)?.to_owned(), item.path.clone())))
             .collect();
-        for path in chosen {
+        for (root, path) in chosen {
             let done = if keep {
                 zyme_pool::curate::keep(&root, &path).map(Some)
             } else {
@@ -442,6 +453,53 @@ impl Library {
         self.watched = Some(watched);
     }
 
+    /// Counts each listed folder's frozen server caches again, and reads
+    /// their tags. The Pool's own folder is never listed, so its cache is
+    /// its server views instead.
+    fn refresh_frozen(&mut self) {
+        let pool = self.pool.as_deref();
+        self.frozen = self
+            .settings
+            .folders
+            .iter()
+            .map(|dir| if pool.is_some_and(|root| folders::same(dir, root)) { Vec::new() } else { folders::caches(dir) })
+            .collect();
+        let dirs: Vec<PathBuf> = self
+            .settings
+            .folders
+            .iter()
+            .zip(&self.frozen)
+            .flat_map(|(dir, caches)| caches.iter().map(|(source, _)| folders::cache_dir(dir, source)))
+            .collect();
+        for dir in dirs {
+            self.reload_tags(&dir);
+        }
+    }
+
+    fn open_cache_row(&mut self, folder: usize, row: usize) {
+        if let Some((source, _)) = self.frozen.get(folder).and_then(|caches| caches.get(row)).cloned() {
+            self.open_cache(folder, source);
+        }
+    }
+
+    /// Shows a frozen cache: the pictures one server left in a folder the
+    /// Pool's label has moved away from. Once all of it is kept or gone,
+    /// it's an empty view, and its entry goes from the sidebar.
+    fn open_cache(&mut self, folder: usize, source: String) {
+        let Some(dir) = self.settings.folders.get(folder).map(|dir| folders::cache_dir(dir, &source)) else { return };
+        let showing = Showing::Cache { folder, source };
+        let watched = Watched::new(showing.clone(), dir.clone(), false);
+        self.reload_tags(&dir);
+        let items = folders::scan(&dir).unwrap_or_else(|err| {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                self.error = format!("can't read {}: {err}", dir.display());
+            }
+            Vec::new()
+        });
+        self.show(showing, items);
+        self.watched = Some(watched);
+    }
+
     /// The poll: shows the folder or Pool view again if anything in it
     /// changed on disk, and drops the thumbnails of pictures whose time
     /// changed so they're made again. The selection keeps what's still
@@ -478,6 +536,7 @@ impl Library {
         }
         self.showing = Some(showing);
         self.items = items;
+        self.refresh_frozen();
         let shown: HashSet<&PathBuf> = self.items.iter().map(|item| &item.path).collect();
         self.selection.retain(|path| shown.contains(path));
         // Thumbnails for pictures no longer shown won't be wanted again soon.
@@ -499,6 +558,7 @@ impl Library {
             Some(Showing::Tag(tag)) => self.open_tag(tag),
             Some(Showing::Folder(index)) => self.open_folder(index),
             Some(Showing::Pool(view)) => self.open_pool_view(view),
+            Some(Showing::Cache { folder, source }) => self.open_cache(folder, source),
             None => {}
         }
     }
@@ -514,9 +574,11 @@ impl Library {
     fn remove_folder(&mut self) {
         let Some(Showing::Folder(index)) = self.showing else { return };
         let dir = self.settings.folders.remove(index);
-        self.tags.folders.remove(&dir);
+        let sources = dir.join(zyme_pool::SOURCES);
+        self.tags.folders.retain(|tagged, _| *tagged != dir && !tagged.starts_with(&sources));
         self.save_settings();
         if self.settings.folders.is_empty() {
+            self.frozen.clear();
             self.showing = None;
             self.items.clear();
             self.selection.clear();
@@ -738,9 +800,13 @@ impl Library {
                 _ => None,
             }
         };
+        // A server's URL leads into the Pool first, then into any listed
+        // folder: a frozen cache, or what was kept there while it was the Pool.
+        let roots: Vec<&Path> = self.pool.iter().chain(&self.settings.folders).map(PathBuf::as_path).collect();
+        let strips = only.map(|path| lineage::lineage(&path, &roots)).unwrap_or_default();
         let mut rows = Vec::new();
         self.step_paths.clear();
-        for strip in only.map(|path| lineage::lineage(&path, self.pool.as_deref())).unwrap_or_default() {
+        for strip in strips {
             for (index, step) in strip.steps.into_iter().enumerate() {
                 let thumb = step.path.as_ref().and_then(|path| self.thumbs.get(path)).map(|(_, image)| image.clone());
                 rows.push(LineStep {
@@ -800,6 +866,7 @@ impl Library {
                 name: folders::label(dir).into(),
                 current: current_folder == Some(index),
                 missing: !dir.is_dir(),
+                caches: ModelRc::from(Rc::new(VecModel::from(self.cache_rows(index)))),
             })
             .collect();
         app.set_folders(ModelRc::from(Rc::new(VecModel::from(folders))));
@@ -840,6 +907,10 @@ impl Library {
                 format!("Pool · {}", view.label()),
                 self.pool.as_deref().map(|root| root.display().to_string()).unwrap_or_default(),
             ),
+            Some(Showing::Cache { folder, source }) => {
+                let dir = &self.settings.folders[*folder];
+                (format!("{} · from {source}", folders::label(dir)), folders::cache_dir(dir, source).display().to_string())
+            }
             None => (String::new(), String::new()),
         };
         app.set_title_text(title.into());
@@ -862,9 +933,7 @@ impl Library {
         app.set_selected_has_thumb(thumb.is_some());
         app.set_selected_thumb(thumb.unwrap_or_default());
         app.set_selected_tags(ModelRc::from(Rc::new(VecModel::from(self.selection_tags()))));
-        let from_servers = self.pool.as_deref().map_or(0, |root| {
-            self.selected().filter(|item| zyme_pool::curate::source_of(root, &item.path).is_some()).count()
-        });
+        let from_servers = self.selected().filter(|item| folders::cache_root(&item.path).is_some()).count();
         app.set_from_servers(from_servers as i32);
         self.present_pool(app);
 
@@ -883,6 +952,24 @@ impl Library {
 }
 
 impl Library {
+    /// A folder's frozen caches as sidebar rows, "from <server>".
+    fn cache_rows(&self, folder: usize) -> Vec<TagRow> {
+        let current = match &self.showing {
+            Some(Showing::Cache { folder: open, source }) if *open == folder => Some(source.as_str()),
+            _ => None,
+        };
+        self.frozen
+            .get(folder)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|(source, count)| TagRow {
+                name: format!("from {source}").into(),
+                count: count.to_string().into(),
+                current: current == Some(source.as_str()),
+            })
+            .collect()
+    }
+
     /// The Pool's options, shown when the Pool is open and nothing is selected.
     fn present_pool(&self, app: &App) {
         let Some(root) = self.pool.as_deref() else { return };
@@ -1056,6 +1143,8 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_open_folder(move |index| c.act(|library| library.open_folder(index as usize)));
     let c = ctx.clone();
     app.on_open_pool(move |row| c.act(|library| library.open_pool(row as usize)));
+    let c = ctx.clone();
+    app.on_open_cache(move |folder, row| c.act(|library| library.open_cache_row(folder as usize, row as usize)));
     let c = ctx.clone();
     app.on_use_as_pool(move |index| c.act(|library| library.use_as_pool(index as usize)));
     let c = ctx.clone();
@@ -1237,6 +1326,81 @@ mod tests {
         fs::remove_file(dir.join("a.png")).expect("delete");
         assert!(!library.follow_disk(), "a tag view isn't watched");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The Pool moves from the scratch Pool to a scratch folder beside it,
+    /// so the old Pool is listed (index 0) with its cache frozen.
+    fn moved_away(name: &str) -> (Library, PathBuf, PathBuf) {
+        let (mut library, old) = library(name);
+        library.settings.pool = Some(old.clone());
+        let new = old.with_file_name(format!("{}-new", old.file_name().and_then(|n| n.to_str()).unwrap_or("x")));
+        let _ = fs::remove_dir_all(&new);
+        fs::create_dir_all(&new).expect("new pool");
+        library.moved_pool(new.clone());
+        library.refresh_frozen();
+        (library, old, new)
+    }
+
+    fn names(library: &Library) -> Vec<&str> {
+        library.items.iter().map(|item| item.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_folder_the_pool_left_shows_its_frozen_cache_and_keeps_from_it() {
+        let (mut library, old, _) = moved_away("frozen");
+        assert_eq!(library.settings.folders, std::slice::from_ref(&old));
+        assert_eq!(library.frozen, [vec![("box".to_owned(), 2)]]);
+        assert_eq!(library.cache_rows(0)[0].name, "from box");
+
+        library.open_folder(0);
+        assert_eq!(names(&library), ["mine.png"], "the folder's own entry is its top level only");
+
+        library.open_cache_row(0, 0);
+        assert_eq!(names(&library), ["a.jpg", "b.jpg"]);
+        assert!(library.cache_rows(0)[0].current);
+        select(&mut library, "a.jpg");
+        assert_eq!(library.steps.row_count(), 1, "a cached picture shows where it was fetched from");
+        library.add_tag("torn paper");
+        library.curate(true);
+        assert!(old.join("a.jpg").is_file(), "kept into the folder's top level");
+        assert_eq!(names(&library), ["b.jpg"]);
+        assert_eq!(library.frozen, [vec![("box".to_owned(), 1)]]);
+        assert_eq!(library.tags.tagged("torn paper"), [old.join("a.jpg")], "its tags go with it");
+        assert_eq!(
+            zyme_pool::curate::origin_of(&old, &old.join("a.jpg")).map(|origin| origin.url),
+            Some("https://box/a.jpg".to_owned()),
+            "and its provenance"
+        );
+        library.open_folder(0);
+        assert_eq!(names(&library), ["a.jpg", "mine.png"]);
+        select(&mut library, "a.jpg");
+        assert_eq!(library.steps.row_count(), 1, "a kept picture still knows its server");
+    }
+
+    #[test]
+    fn a_frozen_cache_follows_the_disk_and_rejects() {
+        let (mut library, old, _) = moved_away("frozen-disk");
+        library.open_cache(0, "box".to_owned());
+        assert!(!library.follow_disk(), "nothing changed");
+        fs::write(old.join(zyme_pool::SOURCES).join("box/c.jpg"), "x").expect("dropped in");
+        assert!(library.follow_disk());
+        assert_eq!(names(&library), ["a.jpg", "b.jpg", "c.jpg"]);
+
+        select(&mut library, "b.jpg");
+        library.curate(false);
+        assert!(!old.join(zyme_pool::SOURCES).join("box/b.jpg").exists());
+        assert_eq!(names(&library), ["a.jpg", "c.jpg"]);
+    }
+
+    #[test]
+    fn the_frozen_cache_is_the_pool_again_when_the_label_comes_back() {
+        let (mut library, old, new) = moved_away("frozen-back");
+        library.open_cache(0, "box".to_owned());
+        library.moved_pool(old.clone());
+        library.open_pool_view(PoolView::All);
+        assert_eq!(library.settings.folders, [new]);
+        assert_eq!(library.frozen, [Vec::new()], "the new folder never had a cache");
+        assert_eq!(counts(&library)[2], ("box".to_owned(), 2), "the cache is a server view again");
     }
 
     #[test]

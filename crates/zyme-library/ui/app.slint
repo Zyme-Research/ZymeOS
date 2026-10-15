@@ -3,21 +3,24 @@
 // control at the bottom right; the selection, its tags and where it came from
 // on the right, or the Pool's options when it's open and nothing is selected.
 // A double-click shows a picture large, over the grid. Right-click a folder
-// to use it as the Pool.
+// to use it as the Pool. A folder the Pool's label left lists its frozen
+// server caches beneath it, indented: "from <server>".
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZSlider } from "@zyme/controls.slint";
+
+export struct TagRow {
+    name: string,
+    count: string,
+    current: bool,
+}
 
 export struct Folder {
     name: string,
     current: bool,
     // Unmounted, moved or deleted: listed still, in the muted ink.
     missing: bool,
-}
-
-export struct TagRow {
-    name: string,
-    count: string,
-    current: bool,
+    // The server caches it kept when the Pool's label left it.
+    caches: [TagRow],
 }
 
 // A server the Pool fills from.
@@ -100,10 +103,12 @@ component SideRow inherits Selectable {
     in property <string> text;
     in property <string> value;
     in property <bool> dim;
+    // A row beneath another, such as a folder's frozen cache.
+    in property <length> indent;
     height: Theme.control;
 
     HorizontalLayout {
-        padding-left: 8px;
+        padding-left: 8px + root.indent;
         padding-right: 8px;
         spacing: 8px;
         Text {
@@ -325,6 +330,8 @@ export component App inherits AppWindow {
     callback open-folder(int);
     callback open-tag(string);
     callback open-pool(int);
+    // A folder's frozen cache: the folder, then the cache's row beneath it.
+    callback open-cache(int, int);
     // Moves the Pool's label to folder `index`.
     callback use-as-pool(int);
     callback sync-now();
@@ -412,17 +419,30 @@ export component App inherits AppWindow {
 
                             Rectangle { height: 14px; }
                             Label { text: "FOLDERS"; height: 28px; }
-                            for folder[index] in root.folders: SideRow {
-                                text: folder.name;
-                                dim: folder.missing;
-                                selected: folder.current;
-                                pressed => {
-                                    root.open-folder(index);
-                                    keys.focus();
+                            for folder[index] in root.folders: VerticalLayout {
+                                spacing: 2px;
+                                SideRow {
+                                    text: folder.name;
+                                    dim: folder.missing;
+                                    selected: folder.current;
+                                    pressed => {
+                                        root.open-folder(index);
+                                        keys.focus();
+                                    }
+                                    context(x, y) => {
+                                        root.menu-folder = index;
+                                        menu.open(x, y);
+                                    }
                                 }
-                                context(x, y) => {
-                                    root.menu-folder = index;
-                                    menu.open(x, y);
+                                for cache[row] in folder.caches: SideRow {
+                                    text: cache.name;
+                                    value: cache.count;
+                                    selected: cache.current;
+                                    indent: 12px;
+                                    pressed => {
+                                        root.open-cache(index, row);
+                                        keys.focus();
+                                    }
                                 }
                             }
 
@@ -696,8 +716,9 @@ export component App inherits AppWindow {
                         }
                     }
 
-                    // Pictures from a server: keep them (they move to the top
-                    // of the Pool) or reject them (deleted, never fetched again).
+                    // Pictures from a server, in the Pool or a frozen cache: keep
+                    // them (they move to the top of the folder) or reject them
+                    // (deleted, never fetched again).
                     if root.from-servers > 0: HRule { }
                     if root.from-servers > 0: Label {
                         text: root.from-servers == root.selected-count ? "FROM A SERVER" : root.from-servers + " FROM A SERVER";

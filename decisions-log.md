@@ -11,7 +11,7 @@
 - **[decided]** **The views are for looking, not for choosing what's pulled.** The Pool stays three views in the library: everything, one for your own material, one per server. Apps always pull from everything; turning a server off in the Pool's options is how you stop it supplying pictures. *One switch for what's pulled, in one place.* Answers "does an app choose a part of the Pool?". → `core/pool.md` §2, §4, `apps/library.md` §2
 - **[decided]** **"Yours" is renamed "kept".** *It describes what's there whether you dropped a picture in or kept it from a server, and it reads as the opposite of the server views, which turn over.* → `core/pool.md` §2, `apps/library.md` §2
 - **[decided]** **`.zyme` pieces aren't Pool material yet.** The Pool stays PNG, JPEG and WebP, and never goes inside bundles (#19). Revisit once pieces can be flattened for pulls. This settles the [suggested] "files only" (14 October). → `core/pool.md` §2, §3
-- **[decided]** **A folder the Pool label has left still shows its frozen server cache** in the library. To be built in #26. → `core/pool.md` §2, `apps/library.md` §2
+- **[decided]** **A folder the Pool label has left still shows its frozen server cache** in the library. Built in #26 (zyme-library 0.4.0). → `core/pool.md` §2, `apps/library.md` §2
 - **Built:** zyme-library 0.3.2 (the sidebar reads everything / kept / <server>; the empty SERVERS line reads "None: everything in the Pool is kept."), zyme-pool 0.4.2 (`zyme-pool status` says "kept"). From #20, in #25.
 
 ## 2026-10-15 — the Pool is a label you can move

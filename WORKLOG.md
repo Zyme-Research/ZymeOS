@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [19] #26 — The library shows a former Pool folder's frozen server cache (2026-10-15)
+What: A listed folder with a `.sources/` cache shows "from <server>" sub-entries (with counts) beneath it in the sidebar. Each one opens the frozen cache as a grid with the large view, lineage, Keep (to the folder's top level, with provenance and tags) and Reject, and follows the disk on the 1 s check. zyme-library 0.4.0.
+Where: PR #31
+Choices:
+- Reject is offered in a frozen cache. It deletes the file and marks it gone in the cache's record, so it isn't refetched if the label comes back.
+- Sub-entries are the existing `SideRow` with a new `indent` (12px) and the count on the right, directly under their folder, with no right-click menu.
+- Lineage takes a list of roots: a server URL resolves in the Pool first, then in each listed folder (frozen cache or kept top). "Fetched from" for a flat picture is read from the provenance beside it, so it works anywhere.
+- Curation finds a picture's cache folder from its path (`folders::cache_root`) rather than assuming the current Pool. No zyme-pool change: the cache scan lives in the library.
+- Frozen counts are recounted on every view show or reshow, not on every tick. The caches' tags are loaded, so they appear in tag views. Removing a folder drops its caches' tags from the index.
+Files: crates/zyme-library/{src/main.rs,src/folders.rs,src/lineage.rs,ui/app.slint,Cargo.toml}, core/pool.md, apps/library.md, components.md, decisions-log.md
+
 ## [18] #25 — Rename the Pool's 'yours' view to 'kept', and record the views decisions (2026-10-15)
 What: The library's Pool sidebar now reads everything / kept / <server> (`PoolView::Kept`, tests follow). The four #20 decisions (views are for looking; yours→kept; no `.zyme` in the Pool yet; a left folder shows its frozen cache) are in `core/pool.md` §2, `apps/library.md` §2 and `decisions-log.md`. zyme-library 0.3.2, zyme-pool 0.4.2.
 Where: master

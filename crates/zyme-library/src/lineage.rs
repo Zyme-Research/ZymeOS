@@ -9,7 +9,9 @@
 //!
 //! The Pool (`core/pool.md`) adds one more way back: a server's URL, which a
 //! layer pulled from the Pool records, links to the Pool's copy while it's
-//! still there, and a picture from a server shows where it was fetched from.
+//! still there, or to a copy in a folder the Pool's label left (its frozen
+//! cache, or what was kept there). A picture from a server, wherever its
+//! provenance record sits beside it, shows where it was fetched from.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -36,11 +38,13 @@ pub struct Strip {
 }
 
 /// The piece's own chain first, then one per layer that records a source.
-/// For a picture from a server, in the Pool at `pool`, where it was fetched
-/// from. Empty when nothing is recorded.
-pub fn lineage(item: &Path, pool: Option<&Path>) -> Vec<Strip> {
+/// For a picture from a server, where it was fetched from. Empty when nothing
+/// is recorded. A server's URL is looked for in each of `roots` in turn: the
+/// Pool first, then the folders that may hold a copy.
+pub fn lineage(item: &Path, roots: &[&Path]) -> Vec<Strip> {
     let Some(manifest) = read_manifest(item) else {
-        return pool.and_then(|root| zyme_pool::curate::origin_of(root, item)).map_or_else(Vec::new, |origin| {
+        let origin = item.parent().and_then(|dir| zyme_pool::curate::origin_of(dir, item));
+        return origin.map_or_else(Vec::new, |origin| {
             let name = origin.source.unwrap_or_else(|| last_part(&origin.url));
             vec![Strip { title: "fetched from".to_owned(), steps: vec![Step { name, path: None, note: origin.url }] }]
         });
@@ -48,18 +52,18 @@ pub fn lineage(item: &Path, pool: Option<&Path>) -> Vec<Strip> {
     let base = item.parent().unwrap_or(Path::new("."));
     let mut strips = Vec::new();
     if let Some(origin) = &manifest.derived_from {
-        strips.push(Strip { title: "made from".to_owned(), steps: walk(item, origin, base, pool) });
+        strips.push(Strip { title: "made from".to_owned(), steps: walk(item, origin, base, roots) });
     }
     for layer in manifest.layers.iter().rev() {
         if let Some(origin) = &layer.props.derived_from {
-            strips.push(Strip { title: layer.props.name.clone(), steps: walk(item, origin, base, pool) });
+            strips.push(Strip { title: layer.props.name.clone(), steps: walk(item, origin, base, roots) });
         }
     }
     strips
 }
 
 /// Follows `origin` back as far as it resolves.
-fn walk(item: &Path, origin: &str, base: &Path, pool: Option<&Path>) -> Vec<Step> {
+fn walk(item: &Path, origin: &str, base: &Path, roots: &[&Path]) -> Vec<Step> {
     let mut seen: HashSet<PathBuf> = item.canonicalize().into_iter().collect();
     let mut steps = Vec::new();
     let mut next = Some((origin.to_owned(), base.to_owned()));
@@ -68,7 +72,7 @@ fn walk(item: &Path, origin: &str, base: &Path, pool: Option<&Path>) -> Vec<Step
             steps.push(Step { name: "…".to_owned(), path: None, note: "further back".to_owned() });
             break;
         }
-        let Some(path) = resolve(&reference, &base, pool) else {
+        let Some(path) = resolve(&reference, &base, roots) else {
             let note = if is_url(&reference) { "on the server, not in the Pool" } else { "not found" };
             let name = if is_url(&reference) { last_part(&reference) } else { reference };
             steps.push(Step { name, path: None, note: note.to_owned() });
@@ -88,13 +92,13 @@ fn walk(item: &Path, origin: &str, base: &Path, pool: Option<&Path>) -> Vec<Step
 }
 
 /// `reference` as an existing path: absolute, or relative to `base`. A
-/// server's URL resolves to the Pool's copy, kept or cached, if there is one.
-fn resolve(reference: &str, base: &Path, pool: Option<&Path>) -> Option<PathBuf> {
+/// server's URL resolves to the first copy, kept or cached, in `roots`.
+fn resolve(reference: &str, base: &Path, roots: &[&Path]) -> Option<PathBuf> {
     if reference.is_empty() {
         return None;
     }
     if is_url(reference) {
-        return pool.and_then(|root| zyme_pool::curate::find(root, reference)).and_then(|path| path.canonicalize().ok());
+        return roots.iter().find_map(|root| zyme_pool::curate::find(root, reference)).and_then(|path| path.canonicalize().ok());
     }
     let path = Path::new(reference);
     let path = if path.is_absolute() { path.to_owned() } else { base.join(path) };
@@ -150,7 +154,7 @@ mod tests {
     }
 
     fn lineage_of(item: &Path) -> Vec<Strip> {
-        lineage(item, None)
+        lineage(item, &[])
     }
 
     fn names(strip: &Strip) -> Vec<(&str, bool, &str)> {
@@ -217,13 +221,21 @@ mod tests {
 
         let piece_path = scratch.0.join("collage.zyme");
         piece(&piece_path, None, &[("a", Some("https://box/a.jpg")), ("b", Some("https://box/b.jpg"))]);
-        let strips = lineage(&piece_path, Some(&root));
+        let strips = lineage(&piece_path, &[&root]);
         assert_eq!(names(&strips[0]), [("b.jpg", false, "on the server, not in the Pool")]);
         assert_eq!(names(&strips[1]), [("a.jpg", true, "")]);
 
-        let fetched = lineage(&cache.join("a.jpg"), Some(&root));
+        let fetched = lineage(&cache.join("a.jpg"), &[&root]);
         assert_eq!(fetched[0].title, "fetched from");
         assert_eq!(names(&fetched[0]), [("may/a.jpg", false, "https://box/a.jpg")]);
+
+        // The Pool's label moves on: the old folder's frozen cache is still
+        // found, after the new Pool, and its pictures still know their server.
+        let moved = scratch.0.join("Moved");
+        fs::create_dir_all(&moved).expect("new pool");
+        let strips = lineage(&piece_path, &[&moved, &root]);
+        assert_eq!(names(&strips[1]), [("a.jpg", true, "")]);
+        assert_eq!(lineage(&cache.join("a.jpg"), &[&moved])[0].title, "fetched from");
     }
 
     #[test]
