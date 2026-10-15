@@ -22,6 +22,11 @@
 //! into the same inline rename, and Move to trash sends the selected entries
 //! to the platform's trash through `zyme_files::ops::trash`. The Pool is
 //! never renamed or trashed from here: it only opens.
+//!
+//! Where each icon sits is [`Arrangement`]'s: a snapping grid, remembered in
+//! the folder's hidden `.zyme-desktop.json`. Icons are dragged (the whole
+//! selection, keeping its shape) and dropped onto free cells, and a band
+//! dragged over bare wallpaper selects what it covers.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -36,6 +41,7 @@ use zyme_files::ops;
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 use crate::DesktopItem;
+use crate::arrange::{Arrangement, Cell, Grid};
 
 /// What an icon stands for. Selection is kept by item, not by position, so
 /// it survives the folder changing under it.
@@ -84,11 +90,13 @@ pub struct Folder {
     selection: HashSet<Item>,
     /// Where a Shift-press's run starts.
     anchor: Option<Item>,
+    /// What was selected when a band began, which the band adds to.
+    band_base: HashSet<Item>,
 }
 
 impl Folder {
     pub fn new(dir: Option<PathBuf>) -> Self {
-        Folder { dir, entries: Vec::new(), stamp: None, selection: HashSet::new(), anchor: None }
+        Folder { dir, entries: Vec::new(), stamp: None, selection: HashSet::new(), anchor: None, band_base: HashSet::new() }
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -131,7 +139,7 @@ impl Folder {
         std::iter::once(Item::Pool).chain(self.entries.iter().map(|entry| Item::Path(entry.path.clone())))
     }
 
-    fn item(&self, index: usize) -> Option<Item> {
+    pub fn item(&self, index: usize) -> Option<Item> {
         match index {
             0 => Some(Item::Pool),
             _ => self.entries.get(index - 1).map(|entry| Item::Path(entry.path.clone())),
@@ -180,6 +188,26 @@ impl Folder {
     pub fn clear(&mut self) {
         self.selection.clear();
         self.anchor = None;
+    }
+
+    /// A band begins on bare wallpaper: it replaces the selection, or with
+    /// Ctrl (`keep`) adds to it.
+    pub fn begin_band(&mut self, keep: bool) {
+        if !keep {
+            self.clear();
+        }
+        self.band_base = self.selection.clone();
+    }
+
+    /// The band now covers `items`: they're selected, with what was before
+    /// it began.
+    pub fn band(&mut self, items: impl IntoIterator<Item = Item>) {
+        self.selection = self.band_base.iter().cloned().chain(items).collect();
+    }
+
+    /// The selected icons, in layout order.
+    pub fn selected(&self) -> Vec<Item> {
+        self.items().filter(|item| self.selection.contains(item)).collect()
     }
 
     /// Selects only `item`.
@@ -301,15 +329,57 @@ pub struct Icons {
     thumbs: HashMap<PathBuf, Thumb>,
     /// The entry being named in place, if any.
     renaming: Option<PathBuf>,
+    /// Where each icon sits.
+    arrangement: Arrangement,
 }
 
 impl Icons {
     pub fn new(dir: Option<PathBuf>, thumbnailer: Thumbnailer) -> Self {
-        let mut desktop =
-            Icons { folder: Folder::new(dir), rows: Rc::default(), thumbnailer, thumbs: HashMap::new(), renaming: None };
+        let arrangement = Arrangement::load(dir.clone());
+        let mut desktop = Icons {
+            folder: Folder::new(dir),
+            rows: Rc::default(),
+            thumbnailer,
+            thumbs: HashMap::new(),
+            renaming: None,
+            arrangement,
+        };
         desktop.folder.refresh();
         desktop.rebuild();
         desktop
+    }
+
+    /// The icons' area has room for `cols` by `rows` cells.
+    pub fn set_grid(&mut self, cols: u32, rows: u32) {
+        if self.arrangement.set_grid(Grid::new(cols, rows)) {
+            self.place();
+        }
+    }
+
+    /// A drop: icon `index` was dragged `by` cells (columns, rows), and the
+    /// rest of the selection with it. Each lands on the nearest free cell
+    /// and the layout is saved.
+    pub fn drop_selection(&mut self, index: usize, by: (i32, i32)) {
+        let Some(anchor) = self.folder.item(index) else { return };
+        let mut movers = self.folder.selected();
+        if !movers.contains(&anchor) {
+            movers = vec![anchor.clone()];
+        }
+        self.arrangement.move_items(&anchor, by, &movers);
+        self.arrangement.save();
+        self.place();
+    }
+
+    /// A band begins on bare wallpaper (Ctrl keeps the selection).
+    pub fn begin_band(&mut self, keep: bool) {
+        self.folder.begin_band(keep);
+        self.mark();
+    }
+
+    /// The band covers the cells from `from` to `to`.
+    pub fn band(&mut self, from: (i32, i32), to: (i32, i32)) {
+        self.folder.band(self.arrangement.within(from, to));
+        self.mark();
     }
 
     pub fn rows(&self) -> ModelRc<DesktopItem> {
@@ -327,11 +397,17 @@ impl Icons {
         }
     }
 
-    /// "New folder": makes it, selects it and opens its name for editing.
+    /// "New folder": makes it at the free cell nearest `near` (where the
+    /// menu was opened), selects it and opens its name for editing.
     /// Returns the name it got, which the editor starts from.
-    pub fn new_folder(&mut self) -> Result<String, String> {
+    pub fn new_folder(&mut self, near: Cell) -> Result<String, String> {
+        // Everything else stays where it's drawn now.
+        self.arrangement.pin();
         let path = self.folder.new_folder()?;
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        self.arrangement.sync(self.folder.items());
+        self.arrangement.put(Item::Path(path.clone()), near);
+        self.arrangement.save();
         self.renaming = Some(path);
         self.rebuild();
         Ok(name)
@@ -354,7 +430,11 @@ impl Icons {
 
     /// Move to trash (Delete, or the icon menu). Returns how many went.
     pub fn trash(&mut self) -> Result<usize, String> {
+        // What stays, stays where it is; what went leaves the layout.
+        self.arrangement.pin();
         let done = self.folder.trash();
+        self.arrangement.sync(self.folder.items());
+        self.arrangement.save();
         if self.renaming.as_deref().is_some_and(|path| !self.folder.contains(path)) {
             self.renaming = None;
         }
@@ -378,7 +458,12 @@ impl Icons {
     /// editor. A refused name leaves the editor open, so it can be fixed.
     pub fn rename(&mut self, name: &str) -> Result<(), String> {
         let Some(path) = self.renaming.as_deref() else { return Ok(()) };
-        self.folder.rename(path, name)?;
+        let from = Item::Path(path.to_path_buf());
+        let renamed = self.folder.rename(path, name)?;
+        // Renamed here, it keeps its cell.
+        self.arrangement.rename(&from, Item::Path(renamed));
+        self.arrangement.sync(self.folder.items());
+        self.arrangement.save();
         self.renaming = None;
         self.rebuild();
         Ok(())
@@ -405,13 +490,23 @@ impl Icons {
         self.folder.opening(index)
     }
 
+    /// Where `item` is drawn, for its row.
+    fn at(&self, item: &Item) -> (i32, i32) {
+        let cell = self.arrangement.cell(item).unwrap_or_default();
+        (i32::try_from(cell.col).unwrap_or(i32::MAX), i32::try_from(cell.row).unwrap_or(i32::MAX))
+    }
+
     fn pool_row(&self) -> DesktopItem {
-        DesktopItem { name: "Pool".into(), folder: true, selected: self.folder.is_selected(0), ..Default::default() }
+        let (col, row) = self.at(&Item::Pool);
+        DesktopItem { name: "Pool".into(), folder: true, selected: self.folder.is_selected(0), col, row, ..Default::default() }
     }
 
     fn row(&self, index: usize, entry: &Entry) -> DesktopItem {
         let thumb = self.thumbs.get(&entry.path).and_then(|thumb| thumb.image.clone());
+        let (col, row) = self.at(&Item::Path(entry.path.clone()));
         DesktopItem {
+            col,
+            row,
             name: entry.name.as_str().into(),
             folder: entry.dir,
             glyph: SharedString::from(entry.glyph()),
@@ -424,6 +519,7 @@ impl Icons {
 
     /// New rows for a changed folder, and thumbnails for what needs one.
     fn rebuild(&mut self) {
+        self.arrangement.sync(self.folder.items());
         let entries = self.folder.entries();
         self.thumbs.retain(|path, _| entries.iter().any(|entry| entry.path == *path));
         let rows: Vec<DesktopItem> = std::iter::once(self.pool_row())
@@ -439,6 +535,21 @@ impl Icons {
             .map(|entry| entry.path.clone())
             .collect();
         self.thumbnailer.request(wanted, thumbs::Size::Normal);
+    }
+
+    /// Touches only the rows whose cell changed.
+    fn place(&self) {
+        for index in 0..self.rows.row_count() {
+            let Some(item) = self.folder.item(index) else { continue };
+            let (col, row) = self.at(&item);
+            if let Some(mut data) = self.rows.row_data(index)
+                && (data.col != col || data.row != row)
+            {
+                data.col = col;
+                data.row = row;
+                self.rows.set_row_data(index, data);
+            }
+        }
     }
 
     /// Touches only the rows whose selection or editing changed.
@@ -610,6 +721,18 @@ mod tests {
         assert_eq!(selected(&folder), [0, 1, 2, 3], "Ctrl+Shift adds a run");
         folder.clear();
         assert!(selected(&folder).is_empty());
+
+        // A band replaces the selection, or with Ctrl adds to it.
+        folder.press(1, false, false);
+        folder.begin_band(false);
+        folder.band([Item::Path(dir.join("b")), Item::Path(dir.join("c"))]);
+        assert_eq!(selected(&folder), [2, 3]);
+        folder.band([Item::Path(dir.join("c"))]);
+        assert_eq!(selected(&folder), [3], "what the band leaves is let go");
+        folder.begin_band(true);
+        folder.band([Item::Pool]);
+        assert_eq!(selected(&folder), [0, 3]);
+        assert_eq!(folder.selected(), [Item::Pool, Item::Path(dir.join("c"))]);
 
         // A selected file that goes away stops being selected.
         folder.press(4, false, false);

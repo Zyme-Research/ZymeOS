@@ -9,11 +9,14 @@
 //!   Zyme session runs on its compositor (`panels.rs`).
 
 mod apps;
+mod arrange;
 mod desktop;
 #[cfg(target_os = "linux")]
 mod panels;
 #[cfg(target_os = "linux")]
 mod toplevels;
+#[cfg(test)]
+mod ui_tests;
 
 use std::cell::RefCell;
 use std::ffi::OsStr;
@@ -309,6 +312,16 @@ impl Shell {
         self.sync_desktop();
     }
 
+    fn begin_band(&self, keep: bool) {
+        self.desktop.borrow_mut().begin_band(keep);
+        self.sync_desktop();
+    }
+
+    fn band(&self, from: (i32, i32), to: (i32, i32)) {
+        self.desktop.borrow_mut().band(from, to);
+        self.sync_desktop();
+    }
+
     /// Rename (F2, or the icon menu): the one selected entry's name opens
     /// for editing, starting from the name it has.
     fn start_rename(&self) {
@@ -337,8 +350,8 @@ impl Shell {
 
     /// The wallpaper menu's "New folder": the folder appears selected, with
     /// its name open for editing.
-    fn new_folder(&self) {
-        let made = self.desktop.borrow_mut().new_folder();
+    fn new_folder(&self, near: arrange::Cell) {
+        let made = self.desktop.borrow_mut().new_folder(near);
         match made {
             Ok(name) => {
                 let name = SharedString::from(name);
@@ -462,7 +475,23 @@ impl Shell {
             let shell = Rc::downgrade(self);
             state.on_desktop_trash(move || with(&shell, Shell::trash_icons));
             let shell = Rc::downgrade(self);
-            state.on_desktop_new_folder(move || with(&shell, Shell::new_folder));
+            state.on_desktop_new_folder(move |col, row| {
+                with(&shell, |shell| shell.new_folder(arrange::Cell::new(cell_of(col), cell_of(row))));
+            });
+            let shell = Rc::downgrade(self);
+            state.on_desktop_grid(move |cols, rows| {
+                with(&shell, |shell| shell.desktop.borrow_mut().set_grid(cell_of(cols), cell_of(rows)));
+            });
+            let shell = Rc::downgrade(self);
+            state.on_desktop_drop(move |index, cols, rows| {
+                with(&shell, |shell| shell.desktop.borrow_mut().drop_selection(index_of(index), (cols, rows)));
+            });
+            let shell = Rc::downgrade(self);
+            state.on_desktop_band_begin(move |keep| with(&shell, |shell| shell.begin_band(keep)));
+            let shell = Rc::downgrade(self);
+            state.on_desktop_band(move |col0, row0, col1, row1| {
+                with(&shell, |shell| shell.band((col0, row0), (col1, row1)));
+            });
             let shell = Rc::downgrade(self);
             state.on_desktop_rename(move |name| with(&shell, |shell| shell.rename_icon(&name)));
             let shell = Rc::downgrade(self);
@@ -484,6 +513,11 @@ impl Shell {
 /// Slint counts in `i32`; a negative index matches no icon.
 fn index_of(index: i32) -> usize {
     usize::try_from(index).unwrap_or(usize::MAX)
+}
+
+/// A grid count or cell from the UI; nothing is left of the first.
+fn cell_of(value: i32) -> u32 {
+    u32::try_from(value).unwrap_or(0)
 }
 
 fn open_path(path: &Path) {

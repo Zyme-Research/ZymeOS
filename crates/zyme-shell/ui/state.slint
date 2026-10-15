@@ -26,9 +26,20 @@ export global ShellState {
     // A double-click: the Pool opens the library, a folder opens in Files,
     // a file in the platform's default app.
     callback desktop-open(int);
-    // The wallpaper's right-click menu chose "New folder": Rust makes it and
+    // The wallpaper's right-click menu chose "New folder": Rust makes it at
+    // the free cell nearest (column, row), where the menu was opened, and
     // puts it into rename, setting `desktop-rename-text` to its name.
-    callback desktop-new-folder();
+    callback desktop-new-folder(int, int);
+    // The icons' area has room for this many columns and rows of cells.
+    callback desktop-grid(int, int);
+    // A drag ended: icon `index` (and the rest of the selection with it)
+    // moved this many columns and rows. Rust snaps each to the nearest free
+    // cell and saves the layout.
+    callback desktop-drop(int, int, int);
+    // A band began on bare wallpaper (true: Ctrl, adding to the selection),
+    // and now covers the cells from (column, row) to (column, row).
+    callback desktop-band-begin(bool);
+    callback desktop-band(int, int, int, int);
     // The name being typed in the icon that is `renaming`.
     in-out property <string> desktop-rename-text;
     // Enter: rename to this. A refused name leaves the editor open.

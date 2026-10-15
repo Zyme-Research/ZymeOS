@@ -7,6 +7,11 @@
 // icon (selecting it first if it wasn't), Open, Rename and Move to trash for
 // the selection, or only Open for the Pool. Enter, F2 and Delete do the same
 // while the desktop has the keyboard.
+//
+// Icons sit on a grid of cells Rust places them in (src/arrange.rs). An icon
+// dragged carries the whole selection with it, and on release Rust snaps
+// each to the nearest free cell. A drag on bare wallpaper draws a band that
+// selects the icons it touches (with Ctrl, adding to the selection).
 import { Theme, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
 import { ZMenu, ZMenuItem } from "@zyme/controls.slint";
@@ -87,6 +92,21 @@ component DesktopTile inherits Rectangle {
     callback activated();
     // A right-click, at the pointer in window coordinates.
     callback context(length, length);
+    // A left drag of a selected icon: how far the pointer has gone, then
+    // where it was let go, or that it was called off.
+    callback drag(length, length);
+    callback dropped(length, length);
+    callback cancelled();
+
+    // Where the left press began, in window coordinates (the tile itself
+    // moves with the drag, so its own coordinates won't do).
+    property <length> start-x;
+    property <length> start-y;
+    property <bool> held;
+    property <bool> dragging;
+    // A plain press on an icon that's already selected selects only it on
+    // release, not at once, so a selection can be dragged by any of its icons.
+    property <bool> deferred;
 
     border-width: Theme.hairline;
     border-color: root.item.selected ? Theme.ink : touch.has-hover ? Theme.line : transparent;
@@ -130,13 +150,50 @@ component DesktopTile inherits Rectangle {
     // Off while naming, so presses reach the editor's text.
     touch := TouchArea {
         enabled: !root.item.renaming;
-        mouse-cursor: pointer;
+        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                root.pressed(event.modifiers.control, event.modifiers.shift);
+                root.held = true;
+                root.dragging = false;
+                root.start-x = self.absolute-position.x + self.mouse-x;
+                root.start-y = self.absolute-position.y + self.mouse-y;
+                root.deferred = root.item.selected && !event.modifiers.control && !event.modifiers.shift;
+                if !root.deferred {
+                    root.pressed(event.modifiers.control, event.modifiers.shift);
+                }
+            }
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.held {
+                if root.dragging {
+                    root.dropped(self.absolute-position.x + self.mouse-x - root.start-x, self.absolute-position.y + self.mouse-y - root.start-y);
+                } else if root.deferred {
+                    root.pressed(false, false);
+                }
+                root.held = false;
+                root.dragging = false;
+                root.deferred = false;
+            }
+            if event.kind == PointerEventKind.cancel && root.held {
+                if root.dragging {
+                    root.cancelled();
+                }
+                root.held = false;
+                root.dragging = false;
+                root.deferred = false;
             }
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
                 root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        // Past a few pixels a press becomes a drag. Only a selected icon
+        // drags: a Ctrl-press that just let go of this one doesn't.
+        moved => {
+            if root.held && root.item.selected {
+                let dx = self.absolute-position.x + self.mouse-x - root.start-x;
+                let dy = self.absolute-position.y + self.mouse-y - root.start-y;
+                if root.dragging || abs(dx) > 4px || abs(dy) > 4px {
+                    root.dragging = true;
+                    root.drag(dx, dy);
+                }
             }
         }
         double-clicked => { root.activated(); }
@@ -148,7 +205,60 @@ export component DesktopIcons inherits Rectangle {
     property <length> margin: 24px;
     property <length> pitch: 104px;
     property <length> gap: 8px;
+    property <length> tile: root.pitch - root.gap;
     property <int> per-column: max(1, floor((root.height - 2 * root.margin + root.gap) / root.pitch));
+    property <int> columns: max(1, floor((root.width - 2 * root.margin + root.gap) / root.pitch));
+
+    // Rust places the icons on the cells there's room for.
+    function report-grid() {
+        ShellState.desktop-grid(root.columns, root.per-column);
+    }
+    init => { root.report-grid(); }
+    changed columns => { root.report-grid(); }
+    changed per-column => { root.report-grid(); }
+
+    // The selection being dragged: which icon has the pointer, and how far
+    // it has gone. -1 when nothing is.
+    property <int> drag-index: -1;
+    property <length> drag-dx;
+    property <length> drag-dy;
+
+    // A drag let go. Each dragged icon moves by the same whole number of
+    // cells as the one under the pointer, so the selection keeps its shape;
+    // Rust moves any that would land on another icon or off the grid to the
+    // nearest free cell. (The pointer is at the dragged tile's start plus
+    // this offset, which is where a drop onto a folder would be found.)
+    function drop(index: int, dx: length, dy: length) {
+        root.drag-index = -1;
+        root.drag-dx = 0;
+        root.drag-dy = 0;
+        ShellState.desktop-drop(index, round(dx / root.pitch), round(dy / root.pitch));
+    }
+
+    // The band, in this area's coordinates: where it began and where the
+    // pointer is now.
+    property <bool> banding;
+    property <bool> band-shown;
+    property <length> band-x0;
+    property <length> band-y0;
+    property <length> band-x1;
+    property <length> band-y1;
+    // The cells whose tiles the band touches.
+    function report-band() {
+        root.band-shown = abs(root.band-x1 - root.band-x0) > 2px || abs(root.band-y1 - root.band-y0) > 2px;
+        if !root.band-shown {
+            return;
+        }
+        ShellState.desktop-band(
+            ceil((min(root.band-x0, root.band-x1) - root.margin - root.tile) / root.pitch),
+            ceil((min(root.band-y0, root.band-y1) - root.margin - root.tile) / root.pitch),
+            floor((max(root.band-x0, root.band-x1) - root.margin) / root.pitch),
+            floor((max(root.band-y0, root.band-y1) - root.margin) / root.pitch));
+    }
+
+    // The cell the wallpaper menu was opened over: where New folder goes.
+    property <int> menu-col;
+    property <int> menu-row;
 
     // What the menu offers: the bare desktop's, or the selection's.
     property <bool> on-icon;
@@ -210,26 +320,64 @@ export component DesktopIcons inherits Rectangle {
 
     // Under the icons: a press on bare wallpaper clears the selection, and a
     // right-click there opens the desktop's menu.
+    // A left drag there draws the band.
     TouchArea {
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && (event.button == PointerEventButton.left || event.button == PointerEventButton.right) {
                 root.settle-rename();
-                ShellState.desktop-clear();
                 keys.focus();
             }
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                ShellState.desktop-band-begin(event.modifiers.control);
+                root.banding = true;
+                root.band-shown = false;
+                root.band-x0 = self.mouse-x;
+                root.band-y0 = self.mouse-y;
+                root.band-x1 = self.mouse-x;
+                root.band-y1 = self.mouse-y;
+            }
+            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) || event.kind == PointerEventKind.cancel {
+                root.banding = false;
+                root.band-shown = false;
+            }
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                ShellState.desktop-clear();
                 root.on-icon = false;
+                root.menu-col = floor((self.mouse-x - root.margin) / root.pitch);
+                root.menu-row = floor((self.mouse-y - root.margin) / root.pitch);
                 menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        moved => {
+            if root.banding {
+                root.band-x1 = self.mouse-x;
+                root.band-y1 = self.mouse-y;
+                root.report-band();
             }
         }
     }
 
     for item[index] in ShellState.desktop: DesktopTile {
-        x: root.margin + floor(index / root.per-column) * root.pitch;
-        y: root.margin + mod(index, root.per-column) * root.pitch;
-        width: root.pitch - root.gap;
-        height: root.pitch - root.gap;
+        // The dragged selection follows the pointer, over the other icons.
+        property <bool> lifted: root.drag-index >= 0 && item.selected;
+        x: root.margin + item.col * root.pitch + (self.lifted ? root.drag-dx : 0);
+        y: root.margin + item.row * root.pitch + (self.lifted ? root.drag-dy : 0);
+        z: self.lifted ? 1 : 0;
+        opacity: self.lifted ? 0.8 : 1;
+        width: root.tile;
+        height: root.tile;
         item: item;
+        drag(dx, dy) => {
+            root.drag-index = index;
+            root.drag-dx = dx;
+            root.drag-dy = dy;
+        }
+        dropped(dx, dy) => { root.drop(index, dx, dy); }
+        cancelled => {
+            root.drag-index = -1;
+            root.drag-dx = 0;
+            root.drag-dy = 0;
+        }
         pressed(ctrl, shift) => {
             root.settle-rename();
             ShellState.desktop-press(index, ctrl, shift);
@@ -249,10 +397,23 @@ export component DesktopIcons inherits Rectangle {
         }
     }
 
+    // The band, boxed in ink over the wash, as a selection is.
+    if root.band-shown: Rectangle {
+        x: min(root.band-x0, root.band-x1);
+        y: min(root.band-y0, root.band-y1);
+        width: abs(root.band-x1 - root.band-x0);
+        height: abs(root.band-y1 - root.band-y0);
+        z: 2;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+        background: Theme.wash;
+    }
+
     // Last, so it draws over the icons. Ids are what `chosen` hands back.
     menu := ZMenu {
         x: 0;
         y: 0;
+        z: 3;
         width: parent.width;
         height: parent.height;
         items: !root.on-icon ? root.wallpaper-items
@@ -261,7 +422,7 @@ export component DesktopIcons inherits Rectangle {
         closed => { keys.focus(); }
         chosen(id) => {
             if id == "new-folder" {
-                ShellState.desktop-new-folder();
+                ShellState.desktop-new-folder(root.menu-col, root.menu-row);
             } else if id == "open" {
                 ShellState.desktop-open-selected();
             } else if id == "rename" {

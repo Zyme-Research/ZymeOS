@@ -10,6 +10,22 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [06] #6 — Arrange desktop icons on a snapping grid, positions remembered (2026-10-15)
+What: Desktop icons (the Pool too) can be dragged, alone or as a selection, and snap to the nearest free cell on drop. Their cells are saved in `~/Desktop/.zyme-desktop.json` and read back at start. A drag on bare wallpaper draws a rubber band that selects what it touches.
+Where: PR #15
+Choices:
+- Grid cell: the existing 104px pitch (96px tile, 8px gap, 24px margin). Slint reports how many columns and rows fit, and Rust places icons (UI-free `arrange::Arrangement`, unit-tested).
+- Multi-selection: every dragged icon moves by the same whole number of cells as the one under the pointer, so the group keeps its shape. That icon is placed first. The others follow in layout order, and any that would land on another icon or off the grid take the nearest free cell (ties go column-first).
+- File: `{"zyme_desktop": 1, "pool": [c, r], "cells": {"name": [c, r]}}`. The Pool has its own field, so no file name can collide with it. Names with a path in them are ignored on load. A file from a newer version is used but never overwritten. It's written atomically (tmp + rename).
+- Nothing is written until the shell changes the layout (a drop, New folder, a rename, a trash). Each change first pins every icon to the cell it's drawn in, so nothing else shifts. Before that, icons without a cell fill column-first in arrival order (name order at start, new files after), so a new file never pushes the others along.
+- Smaller screen: a saved cell off the grid is drawn at the nearest free cell that fits, and its saved cell is kept for when the room comes back. Only when there are more icons than cells do columns run past the right edge.
+- New folder goes to the free cell nearest the right-click point (#4's "at the click point once free arrangement exists").
+- A plain press on an already-selected icon selects only it on release (not on press), so a selection can be dragged by any of its icons. Drags start past 4px. Dragged tiles are drawn at 80% opacity above the others.
+- The drop goes through one function, `drop()` in desktop-icons.slint, and the pointer position is known there. #7 can hit-test a folder or the Pool there.
+- The band selects the tiles it touches (not only the ones it fully contains). Ctrl keeps the existing selection. The band is drawn with an ink hairline over the wash.
+- I committed a headless UI test (`src/ui_tests.rs`, dev-dependency `i-slint-backend-testing = "=1.18.1"`). It covers click vs. drag, the cell delta of a drop and the band's cell range.
+Files: crates/zyme-shell/src/{arrange.rs,desktop.rs,main.rs,ui_tests.rs}, crates/zyme-shell/ui/{desktop-icons.slint,state.slint,theme.slint}, crates/zyme-shell/Cargo.toml, components.md
+
 ## [05] #5 — Desktop icon right-click: Open, Rename, Move to trash (2026-10-15)
 What: Right-clicking an icon selects it if it wasn't selected, then opens the shared `ZMenu` for the selection with Open, Rename (one icon only) and Move to trash. When the Pool is the only thing selected, the menu shows only Open, and the Pool is never trashed. Enter, F2 and Delete do the same while the desktop has the keyboard.
 Where: PR #14

@@ -19,6 +19,9 @@ dirs = "7"
 open = "5"
 zyme-files = { path = "../zyme-files" }
 zyme-thumbs = { path = "../zyme-thumbs" }
+# Where the icons sit, saved beside them as `.zyme-desktop.json`.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 # Finished thumbnails report back to the UI thread.
 futures-channel = "0.3"
 futures-core = "0.3"
@@ -35,6 +38,11 @@ pollster = "1"
 # SIGUSR1 toggles the start menu: the compositor owns global shortcuts.
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
+
+# Drives the desktop's UI headless in tests: presses, drags and bands
+# without a window. Pinned to the exact Slint it tests.
+[dev-dependencies]
+i-slint-backend-testing = "=1.18.1"
 
 [build-dependencies]
 slint-build.workspace = true
