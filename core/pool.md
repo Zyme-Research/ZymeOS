@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [promise, library, recursion-server, file-format, file-browser]
-updated: 2026-10-14
+updated: 2026-10-15
 ---
 
 # The Pool
@@ -17,12 +17,13 @@ One folder, always present, that every random pull in Zyme comes from. Apps neve
 
 *14 October 2026.*
 
-- **The Pool is a key folder that always exists.** It's part of the OS, not of any one app.
+- ~~**The Pool is a key folder that always exists.**~~ *Revised 15 October 2026:* **The Pool is a label that always sits on one folder**, and you can move it to any folder. It's part of the OS, not of any one app. *If you've curated a folder and want to try it as the Pool, you move the label instead of dragging images in and out.*
+- **The server cache is a spout attached to the label.** *15 October 2026.* A sync fills, and evicts from, only the `.sources/` of the folder the label is on, and the cap applies only there. A folder the label leaves keeps its images and its cache exactly as they were, frozen: the manager never touches it again unless the label comes back. *A move is then free to try and free to undo.*
 - **Every app's random pull comes from the Pool by default**, never straight from a server. *Pulls are instant and offline; network trouble is the manager's problem, never the app's.*
 - **Servers fill it in batches, as a cache whose size you set.**
 - **You can add your own material by hand, and choose not to pull from any server.** A Pool with no servers is a plain folder of your things.
 - **There's a manager**, and routing and curation are its job.
-- **`~/Pool`, visible in the home folder.** `~/Pool/` itself and any folders you make in it are **yours**: the manager never deletes or moves anything there. Server images live in **`~/Pool/.sources/<source>/`**, the cache, which only the manager fills and empties. *You're meant to drop things into it, so it sits where you'd look. And the one rule that makes a cache safe beside your own files: eviction can only touch what the manager fetched.*
+- **`~/Pool`, visible in the home folder, unless the label has been moved.** *Revised 15 October 2026:* the Pool's folder is a machine setting, `"root"` in `<config>/zyme/pool.json`; absent, it's `~/Pool`. If the folder it names is gone (unmounted, moved, deleted), the Pool falls back to `~/Pool`, made if missing, and `zyme-pool status` says so; the setting is kept, so the label goes back when the folder does. The Pool's folder itself and any folders you make in it are **yours**: the manager never deletes or moves anything there. Server images live in **`<Pool>/.sources/<source>/`**, the cache, which only the manager fills and empties. *You're meant to drop things into it, so it sits where you'd look. And the one rule that makes a cache safe beside your own files: eviction can only touch what the manager fetched.*
 - **A layer pulled from the cache points at the server, not the Pool.** Its `derived_from` is the image's server URL or ID; a path is used only for your own material. *Lineage then survives the cache turning over.*
 - **Pulling uses nothing up.** An image stays in the Pool after it's pulled, and a session gets no repeats until it has seen everything once.
 - **Browsing and curating happen in the library**, where the Pool is always in the sidebar. *One tool per job: the library already shows a folder as a grid.*
@@ -51,7 +52,7 @@ Each **[suggested]** below is a default to accept, reject or argue with.
 - **[leaning] Each sync fetches a random batch** (50 by default) of images not yet seen from each source. *Random, so a big server fills the Pool with a sample, not its first files in name order.*
 - **[leaning] When over the cap, the oldest fetched image goes first**, and it's forgotten, so a later sync may bring it back. *The Pool keeps turning over, which answers the "firehose" caution (`CONTEXT.md` §4.7) with a fixed size, and the "recursion converges" one by bringing in fresh material.*
 - **[leaning] A sync runs at login and on demand.** The session starts `zyme-pool sync --wait` once; `zyme-pool sync` runs it any time. *`--wait` tries an unreachable server again for up to 90 s, because the login sync starts in the same instant as the network. "Sync now" doesn't wait: it reports at once.* *A timer can come later; one batch per login is a pace you can feel.*
-- **The sources and the cap are a machine setting,** in `<config>/zyme/pool.json`, not in the Pool and not in this repo. *A server's address is yours, not the OS's.*
+- **The Pool's folder, the sources and the cap are a machine setting,** in `<config>/zyme/pool.json`, not in the Pool and not in this repo. *A server's address is yours, not the OS's.*
 - **[leaning] One sync at a time, and each leaves a record.** A running sync holds `.sources/.sync.lock` (broken after 30 minutes, as a sync that died). The last one leaves `.sources/.zyme-sync.json`: when it finished, how many it fetched and let go, and what went wrong. *The sync at login and a "sync now" can't fetch into the same cache at once, and any app can show how the sync is doing without talking to it.*
 - **The favourites funnel is a stand-in.** The recursion server's favourites folder is the one server for now; a different server infrastructure comes later. *So the Pool treats a server as one HTTP folder and nothing more: no discovering folders, no accounts.*
 
@@ -68,7 +69,7 @@ Each **[suggested]** below is a default to accept, reject or argue with.
 - **Does an app choose a part of the Pool?** For example, Promise pulling only from your own material for one piece.
 - **Subfolders of yours:** they all count for now (§3). Should you be able to turn some off?
 - **Private pairing** with the recursion server over Tailscale: a source with credentials. Where those live.
-- **macOS and Windows:** where `~/Pool` lives, and who runs the sync when the contained world isn't open.
+- **macOS and Windows:** where `~/Pool` lives by default, and who runs the sync when the contained world isn't open.
 
 ## 5. Ideas
 
@@ -135,6 +136,15 @@ Stage 1 is a day; stages 2 and 3 come before Promise ships; 4 and 5 can wait.
   - "Sync now" wasn't clicked by hand. The sliders were moved on the host, and the ISO carried the result.
   - Adding or removing a server is still only `zyme-pool add` and `remove`.
   - Lowering the cap lets pictures go only at the next sync.
+
+**The movable Pool, 15 October 2026** (zyme-pool 0.4.0, zyme-library 0.3.0, zyme-promise 0.1.2; #8):
+- **The label.** `zyme_pool::dir()` and `ensure()` read `"root"` from the settings each time they're called, falling back to `~/Pool`. `zyme_pool::locate()` also says when the named folder is missing. `zyme_pool::assign(dir)` moves the label: it resolves `dir` to an absolute path (links and `..` too), refuses one that doesn't exist, isn't a folder or is inside any `.sources/`, and stores `~/Pool` as no setting at all.
+- **A move during a sync is refused** ("a sync is filling …: move the Pool once it's done"), so a batch never lands in a folder the label has already left. Each folder keeps its own `.sources/.sync.lock`, so nothing else changes.
+- **The command:** `zyme-pool use DIR` moves the label; `zyme-pool status` starts with where the Pool is, and with the fallback when there is one.
+- **Apps follow the label on their next pull.** `Pool::open()` looks the label up again on every `pull()`, and a move starts a fresh round. The library looks once a second, alongside its sync check. Everything else (the session at login, the desktop's drops, `zyme-library --pool`, `zyme-pool sync`) resolves through `ensure()` when it acts.
+- **In the library:** right-click a folder in the sidebar for the shared menu's **Use as Pool**. The POOL section stays at the top, with the name of the folder it's on beneath it. That folder leaves FOLDERS, and the one the label left joins it as an ordinary folder. The library remembers the last folder it saw the Pool on (`"pool"` in `library.json`), so this works for a move made while it was closed too. Keep moves into the current Pool.
+- **Tested:** the fallback, the checks on a new folder, the setting's absence round-tripping (3 tests in `zyme-pool`); the library swapping the folder lists and leaving the old cache alone (1 test). With scratch `HOME` and `XDG_CONFIG_HOME`: a sync into `~/Pool` from a local HTTP folder, then `zyme-pool use ~/Pictures/curated` (relative, with `..`), then a sync. It filled `curated/.sources/box/` and left every file in `~/Pool` byte-identical. A program holding `Pool::open()` pulled from the new folder on the pull after the move. A running library followed a `zyme-pool use` within a second (seen in a screenshot).
+- **Gaps:** "Use as Pool" wasn't clicked by hand, because input can't be sent to the machine's session. The Desktop's Pool icon still reads "Pool", not the folder's name. Pictures fetched into an earlier Pool's cache are fetched again into the new one: each cache keeps its own record.
 
 ## 8. Connects to
 

@@ -1,7 +1,7 @@
 //! How the sync is doing, read from the cache so any app can show it: whether
 //! one is running, how the last one went, and how full the cache is.
 //!
-//! A running sync holds `~/Pool/.sources/.sync.lock`; the last one leaves
+//! A running sync holds `<Pool>/.sources/.sync.lock`; the last one leaves
 //! `.sources/.zyme-sync.json`. Both are hidden, so neither is ever pulled.
 
 use std::fs::{self, OpenOptions};

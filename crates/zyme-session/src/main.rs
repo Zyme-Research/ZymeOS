@@ -3,7 +3,7 @@
 //!
 //! It names the desktop for the apps that ask (portals, `OnlyShowIn=`), lets
 //! Slint apps draw without a Vulkan GPU, sends the session's output to a log
-//! file instead of the console, makes sure the Pool (`~/Pool`) exists, and
+//! file instead of the console, makes sure the Pool's folder exists, and
 //! then becomes Wayfire. Everything else about the session lives in `wayfire.ini`.
 
 use std::fs::{self, File, OpenOptions};

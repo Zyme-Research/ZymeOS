@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-10-15 — the Pool is a label you can move
+
+- **[decided]** **The Pool is a label on a folder, and you can move it to any folder.** This revises the [decided] "`~/Pool` is a key folder that always exists" (14 October). *If you curate a folder and want to try it as the Pool, you move the label instead of dragging images in and out.* The folder is `"root"` in `<config>/zyme/pool.json`; absent, it's `~/Pool`; a named folder that's gone falls back to `~/Pool`, and `zyme-pool status` says so. → `core/pool.md` §2, `CONTEXT.md` §4
+- **[decided]** **The server cache is a spout on the label.** Sync and eviction only touch the current Pool's `.sources/`, and the cap applies only there. A folder the label leaves keeps its images and cache, frozen. → `core/pool.md` §2
+- **[leaning]** **Moving the label is refused while a sync is filling the Pool**, so no batch lands in a folder the label has left. A folder inside any `.sources/` can't be the Pool. → `core/pool.md` §7
+- **[leaning]** **Apps follow the label on their next pull**, not live: the setting is read on each pull, and the library looks once a second. *The simplest thing that's never stale when it matters.* → `core/pool.md` §7
+- **Built:** zyme-pool 0.4.0 (`locate`, `assign`, `zyme-pool use`, `status` shows where), zyme-library 0.3.0 ("Use as Pool" in a folder's right-click menu; the Pool's folder named under POOL; the folder it left joins FOLDERS), zyme-promise 0.1.2 (the empty-Pool message names the folder). 4 new tests. Clippy clean. A real sync into a moved Pool from a local HTTP folder left `~/Pool` byte-identical. "Use as Pool" wasn't clicked by hand. → `core/pool.md` §7
+
 ## 2026-10-14 — the Pool, stage 4: its options, on the Pool
 
 - **[decided]** **The Pool's options live on the Pool, in the library**, not in a separate manager app: when nothing is selected, the right panel shows how full it is, the last sync, "sync now", its servers and its limits. *The Pool is like a smart folder, with options of its own; they belong beside it.* This replaces the [decided] "the manager app is settings only" (same day). → `core/pool.md` §2, `apps/library.md` §2

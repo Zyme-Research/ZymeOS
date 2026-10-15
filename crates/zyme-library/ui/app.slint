@@ -2,9 +2,10 @@
 // or a tag's pictures in the middle, as a grid you scale with the size
 // control at the bottom right; the selection, its tags and where it came from
 // on the right, or the Pool's options when it's open and nothing is selected.
-// A double-click shows a picture large, over the grid.
+// A double-click shows a picture large, over the grid. Right-click a folder
+// to use it as the Pool.
 import { Theme, AppWindow } from "@zyme/theme.slint";
-import { ZButton, ZField, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZField, ZMenu, ZSlider } from "@zyme/controls.slint";
 
 export struct Folder {
     name: string,
@@ -74,6 +75,8 @@ component Selectable inherits Rectangle {
     in property <bool> selected;
     callback pressed(bool, bool);
     callback activated();
+    // A right-click, with the pointer in window coordinates for a ZMenu.
+    callback context(length, length);
 
     border-width: Theme.hairline;
     border-color: root.selected ? Theme.ink : touch.has-hover ? Theme.line : transparent;
@@ -85,6 +88,8 @@ component Selectable inherits Rectangle {
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 root.pressed(event.modifiers.control, event.modifiers.shift);
+            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
         double-clicked => { root.activated(); }
@@ -275,6 +280,8 @@ component StepRow inherits HorizontalLayout {
 export component App inherits AppWindow {
     // The Pool's rows: everything, yours, then each server's cache.
     in property <[TagRow]> pool-rows;
+    // The folder the Pool's label is on, by name.
+    in property <string> pool-name;
     in property <[Folder]> folders;
     in property <[TagRow]> tags;
     in property <[Cell]> cells;
@@ -318,6 +325,8 @@ export component App inherits AppWindow {
     callback open-folder(int);
     callback open-tag(string);
     callback open-pool(int);
+    // Moves the Pool's label to folder `index`.
+    callback use-as-pool(int);
     callback sync-now();
     callback toggle-source(int);
     callback cap-changed(float);
@@ -342,8 +351,12 @@ export component App inherits AppWindow {
     property <length> cell-width: root.size * 1px + 12px;
     property <length> cell-height: root.size * 1px + 34px;
     property <int> columns: max(1, floor((body.width - 16px) / root.cell-width));
+    // The folder a right-click opened the menu on.
+    property <int> menu-folder: -1;
 
     keys := FocusScope {
+        width: parent.width;
+        height: parent.height;
         key-pressed(event) => {
             if root.viewing && (event.text == Key.Escape || event.text == " ") {
                 root.close-view();
@@ -376,7 +389,17 @@ export component App inherits AppWindow {
                             alignment: start;
                             spacing: 2px;
 
-                            Label { text: "POOL"; height: 28px; }
+                            Label { text: "POOL"; height: 20px; }
+                            // The folder the Pool's label is on.
+                            Text {
+                                height: 20px;
+                                text: root.pool-name;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
                             for row[index] in root.pool-rows: SideRow {
                                 text: row.name;
                                 value: row.count;
@@ -396,6 +419,10 @@ export component App inherits AppWindow {
                                 pressed => {
                                     root.open-folder(index);
                                     keys.focus();
+                                }
+                                context(x, y) => {
+                                    root.menu-folder = index;
+                                    menu.open(x, y);
                                 }
                             }
 
@@ -745,6 +772,23 @@ export component App inherits AppWindow {
                         changed(value) => { root.size-changed(value); }
                     }
                 }
+            }
+        }
+    }
+
+    // Last, so it draws over everything: a folder's right-click menu.
+    menu := ZMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: [
+            { id: "use-as-pool", label: "Use as Pool", enabled: root.menu-folder >= 0 && !root.folders[root.menu-folder].missing },
+        ];
+        closed => { keys.focus(); }
+        chosen(id) => {
+            if id == "use-as-pool" {
+                root.use-as-pool(root.menu-folder);
             }
         }
     }

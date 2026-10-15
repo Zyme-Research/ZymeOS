@@ -6459,7 +6459,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-library"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "futures-channel",
@@ -6476,7 +6476,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-pool"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "dirs",
  "fastrand",
@@ -6487,7 +6487,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fastrand",
  "futures-channel",

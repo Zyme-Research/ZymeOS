@@ -10,6 +10,20 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [08] #8 — Make the Pool a label you can move to any folder (2026-10-15)
+What: The Pool's folder is now `"root"` in `pool.json` (absent → `~/Pool`, a gone folder falls back to `~/Pool`). `zyme-pool use DIR` and the library's "Use as Pool" (a folder's right-click `ZMenu`) move it. Sync and eviction touch only the current folder's `.sources/`, so the folder it left stays frozen. Docs revised (pool.md §2, CONTEXT §4, decisions log).
+Where: PR #17
+Choices:
+- Apps follow the label on their next pull: `dir()`/`ensure()` read the setting every call, and `Pool::open()` re-resolves on each `pull()` (a move starts a fresh round). The library checks once a second, in the timer that already watches the sync.
+- `assign` canonicalises (relative paths, `..`, symlinks). It refuses a missing path, a file, or anything with a `.sources` component, and stores `~/Pool` as no `root` at all.
+- A move is refused while a sync is running on the current Pool. Each folder keeps its own `.sync.lock`, so a batch never lands in a folder the label has left.
+- The fallback doesn't rewrite the setting, so the label returns when the folder comes back (e.g. a remounted drive). `status` prints the fallback.
+- The library remembers the last Pool folder it saw (`"pool"` in `library.json`). The new Pool folder leaves FOLDERS and the one it left joins. This works for a CLI move made while the library was closed too. After a move the library shows the Pool, unless a tag is showing.
+- Library saves of `pool.json` (cap, batch, toggles) re-read `root` from disk first, so a stale in-memory copy never moves the label back.
+- The Pool's folder name sits under the POOL label as a mono muted line. The right-click doesn't open the folder; the menu acts on the folder clicked, disabled when it's missing.
+- Promise's empty-Pool message names the actual folder. Versions: zyme-pool 0.4.0, zyme-library 0.3.0, zyme-promise 0.1.2. The session's comments only changed (no bump).
+Files: crates/zyme-pool/src/{lib.rs,config.rs,main.rs}, crates/zyme-library/src/{main.rs,folders.rs}, crates/zyme-library/ui/app.slint, crates/zyme-promise/src/main.rs, core/pool.md, CONTEXT.md, decisions-log.md, components.md, apps/library.md
+
 ## [07] #7 — Drop icons onto desktop folders and the Pool icon (2026-10-15)
 What: A drag over a desktop folder or the Pool icon lights it up; letting go moves the dragged entries into it (Ctrl at the drop copies) through `zyme_files::ops::paste`. Pool drops land at the top of the folder `zyme_pool::ensure()` returns, never in `.sources/`.
 Where: PR #16

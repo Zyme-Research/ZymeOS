@@ -1,4 +1,4 @@
-//! The Pool's settings: its sources and its limits, kept in
+//! The Pool's settings: its folder, its sources and its limits, kept in
 //! `<config>/zyme/pool.json` (`core/pool.md` §3). A machine setting, not Pool
 //! data: the Pool folder holds only images and their provenance.
 //!
@@ -14,6 +14,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     pub zyme_pool: u32,
+    /// The folder the Pool's label is on, absolute; none means `~/Pool`.
+    /// Set through [`crate::assign`], which checks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<PathBuf>,
     /// The cache's size on disk across every source, in megabytes. Your own
     /// images don't count and are never touched.
     #[serde(default = "default_cap")]
@@ -49,7 +53,7 @@ fn enabled() -> bool {
 
 impl Default for Config {
     fn default() -> Config {
-        Config { zyme_pool: crate::provenance::VERSION, cap_mb: default_cap(), batch: default_batch(), sources: Vec::new() }
+        Config { zyme_pool: crate::provenance::VERSION, root: None, cap_mb: default_cap(), batch: default_batch(), sources: Vec::new() }
     }
 }
 
@@ -120,5 +124,14 @@ mod tests {
         assert!(config.add("ftp://box/", None).is_err());
         config.add("https://other/favorites/", None).expect("re-add");
         assert_eq!(config.sources.len(), 2, "same name updates");
+    }
+
+    #[test]
+    fn the_pool_folder_is_optional() {
+        let config: Config = serde_json::from_str(r#"{"zyme_pool": 1, "sources": []}"#).expect("old file");
+        assert_eq!(config.root, None);
+        assert!(!serde_json::to_string(&config).expect("json").contains("root"), "absent stays absent");
+        let config: Config = serde_json::from_str(r#"{"zyme_pool": 1, "root": "/home/me/Pictures/curated"}"#).expect("moved");
+        assert_eq!(config.root, Some(PathBuf::from("/home/me/Pictures/curated")));
     }
 }

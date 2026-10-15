@@ -3,8 +3,9 @@
 //! A source is an HTTP folder of images, listed by an `index.json` beside
 //! them or, failing that, by the server's own directory listing. Each sync
 //! fetches a random batch of images not yet seen into the source's cache,
-//! `~/Pool/.sources/<source>/`, then evicts the oldest fetched until the
-//! cache is under its cap. So the Pool keeps turning over, and a big server
+//! `<Pool>/.sources/<source>/`, then evicts the oldest fetched until the
+//! cache is under its cap. Only the cache of the folder the Pool's label is
+//! on is filled and evicted: a folder the label left keeps its cache as is. So the Pool keeps turning over, and a big server
 //! fills it with a sample, not its first few hundred files in name order.
 
 use std::collections::HashSet;

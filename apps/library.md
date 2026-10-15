@@ -5,7 +5,7 @@ priority: P1
 constraint: depth
 platforms: linux, mac, windows
 connects: [file-format, file-browser, brush-format, recursion-server]
-updated: 2026-10-14
+updated: 2026-10-15
 ---
 
 # Library
@@ -29,6 +29,7 @@ An image viewer and organiser in the spirit of Eagle (eagle.cool), for the thing
 - **Tags apply to the selection.** Ctrl- and Shift-click select several, as in Files; adding a tag adds it to all of them, × takes it off all of them, and a tag only some have shows as "2 of 5".
 - **The tag file:** `{"zyme_library": 1, "tags": {"<file name>": ["<tag>", …]}}`, sorted by file name so it diffs cleanly. It's removed once nothing in the folder is tagged, so a folder you stop tagging is left as it was. A file from a newer library is never written over: that folder's tags are read-only until the app catches up.
 - **The Pool is always in the sidebar**, above the folders, as everything, yours, and each server's cache (`core/pool.md`). *Browsing and curating the Pool happens here, not in a separate manager.*
+- **Any folder can be the Pool** (`core/pool.md` §2, 15 October 2026). Right-click a folder for **Use as Pool**: the label moves there, the POOL section stays at the top with that folder's name beneath it, and the folder it left joins FOLDERS as an ordinary folder. A move made with `zyme-pool use` is followed within a second.
 - **The Pool's options are here too** (`core/pool.md` §2): on the Pool with nothing selected, the right panel shows how full it is, the last sync, "sync now", its servers and its limits.
 - **Pictures from a server are kept or rejected here.** Keep moves a picture to the Pool's top folder with its provenance and tags. Reject deletes it, and it's never fetched again.
 - **A server URL in `derived_from` leads into the Pool**: to the Pool's copy while one exists, and otherwise it's shown as "on the server". A picture from a server shows where it was fetched from.

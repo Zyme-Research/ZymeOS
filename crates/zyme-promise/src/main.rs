@@ -298,7 +298,8 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
                 pull
             }
             Ok(None) => {
-                s.status = "The Pool is empty: put pictures in ~/Pool.".to_owned();
+                let place = s.pool.as_ref().map(|pool| pool.root().display().to_string()).unwrap_or_default();
+                s.status = format!("The Pool is empty: put pictures in {place}.");
                 show(app, &s);
                 return;
             }

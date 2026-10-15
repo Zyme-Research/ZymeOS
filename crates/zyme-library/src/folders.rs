@@ -21,6 +21,11 @@ pub struct Settings {
     /// The grid's cell size.
     #[serde(default = "default_size")]
     pub size: u32,
+    /// The folder the Pool was on when the library last looked, so a folder
+    /// the Pool's label left joins the list even when it moved while the
+    /// library was closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<PathBuf>,
 }
 
 fn default_size() -> u32 {
@@ -29,7 +34,7 @@ fn default_size() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { folders: Vec::new(), size: DEFAULT_SIZE }
+        Settings { folders: Vec::new(), size: DEFAULT_SIZE, pool: None }
     }
 }
 
@@ -116,6 +121,11 @@ pub fn sort(items: &mut [Item]) {
 /// whole path for a root like `/`.
 pub fn label(folder: &Path) -> String {
     folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned())
+}
+
+/// Whether two paths are the same folder, links and `..` aside.
+pub fn same(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 #[cfg(test)]

@@ -7,7 +7,11 @@
 //! folder is read when it's opened.
 //!
 //! The Pool (`core/pool.md`) is always in the sidebar, above the folders:
-//! everything in it, your own, and each server's cache. Pictures from a
+//! everything in it, your own, and each server's cache. The Pool is a label
+//! on a folder: right-click a folder for "Use as Pool" and the label moves
+//! there, so the next sync fills that folder's cache. The folder it left
+//! joins the list as an ordinary folder, and a move made elsewhere
+//! (`zyme-pool use`) is followed within a second. Pictures from a
 //! server are kept or rejected here. With nothing selected, the Pool's
 //! options take the right-hand panel: how full it is, the last sync and
 //! "sync now", its servers, its cap. A sync is the `zyme-pool sync` command,
@@ -88,11 +92,11 @@ impl PoolView {
 
 struct Library {
     settings: Settings,
-    /// `~/Pool`, or `None` if it can't be made.
+    /// The Pool's folder, wherever its label is, or `None` if it can't be made.
     pool: Option<PathBuf>,
     /// The Pool's rows in the sidebar, with how many pictures each holds.
     pool_rows: Vec<(PoolView, usize)>,
-    /// The Pool's servers and cap, from `~/.config/zyme/pool.json`.
+    /// The Pool's folder, servers and cap, from `~/.config/zyme/pool.json`.
     pool_config: Config,
     /// A "sync now" this library started, until it exits.
     sync_child: Option<Child>,
@@ -167,6 +171,62 @@ impl Library {
             Err(err) => library.error = format!("can't read the Pool's settings: {err}"),
         }
         library
+    }
+
+    /// Puts the Pool on `root`. It leaves the folder list, shown as the Pool
+    /// instead; the folder it left (the one in the settings) joins the list,
+    /// an ordinary folder now. Returns whether the settings changed.
+    fn moved_pool(&mut self, root: PathBuf) -> bool {
+        let left = self.settings.pool.replace(root.clone());
+        self.pool = Some(root.clone());
+        let listed = self.settings.folders.len();
+        self.settings.folders.retain(|dir| !folders::same(dir, &root));
+        let changed = listed != self.settings.folders.len() || left.as_ref() != Some(&root);
+        if let Some(left) = left.filter(|left| !folders::same(left, &root)) {
+            self.reload_tags(&left);
+            self.settings.add(left);
+        }
+        self.refresh_pool();
+        changed
+    }
+
+    /// "Use as Pool" on a folder: moves the Pool's label there and shows it.
+    fn use_as_pool(&mut self, index: usize) {
+        let Some(dir) = self.settings.folders.get(index).cloned() else { return };
+        match zyme_pool::assign(&dir) {
+            Ok(root) => {
+                self.reload_pool_config();
+                self.moved_pool(root);
+                self.save_settings();
+                self.open_pool_view(PoolView::All);
+            }
+            Err(err) => self.error = format!("can't move the Pool: {err}"),
+        }
+    }
+
+    /// Follows the Pool's label when it moved elsewhere (`zyme-pool use`, or
+    /// its folder went and it fell back to `~/Pool`). Returns whether it did.
+    fn follow_pool(&mut self) -> bool {
+        let Ok(root) = zyme_pool::ensure() else { return false };
+        if self.pool.as_ref() == Some(&root) {
+            return false;
+        }
+        self.reload_pool_config();
+        if self.moved_pool(root) {
+            self.save_settings();
+        }
+        match self.showing {
+            Some(Showing::Tag(_)) => self.reshow(),
+            _ => self.open_pool_view(PoolView::All),
+        }
+        true
+    }
+
+    fn reload_pool_config(&mut self) {
+        match Config::load() {
+            Ok(config) => self.pool_config = config,
+            Err(err) => self.error = format!("can't read the Pool's settings: {err}"),
+        }
     }
 
     /// Counts the Pool again, and reads the tags in every folder of it.
@@ -267,6 +327,10 @@ impl Library {
     }
 
     fn save_pool_config(&mut self) {
+        // The label may have moved elsewhere since this was read: it stays put.
+        if let Ok(disk) = Config::load() {
+            self.pool_config.root = disk.root;
+        }
         if let Err(err) = self.pool_config.save() {
             self.error = format!("can't save the Pool's settings: {err}");
         }
@@ -711,6 +775,7 @@ impl Library {
             })
             .collect();
         app.set_pool_rows(ModelRc::from(Rc::new(VecModel::from(pool_rows))));
+        app.set_pool_name(self.pool.as_deref().map(folders::label).unwrap_or_default().into());
 
         let (title, subtitle) = match &self.showing {
             Some(Showing::Folder(index)) => {
@@ -877,7 +942,12 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let (thumbs, thumb_results) = futures_channel::mpsc::unbounded();
     let (views, view_results) = futures_channel::mpsc::unbounded();
-    let mut library = Library::new(Settings::load(), zyme_pool::ensure().ok(), &thumbs, views);
+    let mut library = Library::new(Settings::load(), None, &thumbs, views);
+    if let Ok(root) = zyme_pool::ensure()
+        && library.moved_pool(root)
+    {
+        library.save_settings();
+    }
     library.scale = app.window().scale_factor();
     app.set_cells(ModelRc::from(Rc::clone(&library.cells)));
     app.set_steps(ModelRc::from(Rc::clone(&library.steps)));
@@ -893,13 +963,15 @@ fn main() -> Result<(), slint::PlatformError> {
     ctx.receive(view_results, Library::view_done)?;
     wire(&app, &ctx);
 
-    // Watches for a sync, ours or the one at login, once a second.
+    // Watches for a sync, ours or the one at login, and for the Pool's label
+    // moving, once a second.
     let sync_timer = slint::Timer::default();
     let c = ctx.clone();
     sync_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
         let Some(app) = c.app.upgrade() else { return };
         let mut library = c.library.borrow_mut();
-        if library.poll_sync() {
+        let moved = library.follow_pool();
+        if library.poll_sync() || moved {
             library.present(&app);
         }
     });
@@ -930,6 +1002,8 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_open_folder(move |index| c.act(|library| library.open_folder(index as usize)));
     let c = ctx.clone();
     app.on_open_pool(move |row| c.act(|library| library.open_pool(row as usize)));
+    let c = ctx.clone();
+    app.on_use_as_pool(move |index| c.act(|library| library.use_as_pool(index as usize)));
     let c = ctx.clone();
     app.on_keep_selected(move || c.act(|library| library.curate(true)));
     let c = ctx.clone();
@@ -1043,6 +1117,30 @@ mod tests {
         drop(lock);
         assert!(library.poll_sync() && !library.syncing);
         assert_eq!(library.items.len(), 4, "the grid shows what came");
+    }
+
+    #[test]
+    fn the_pool_moves_to_a_folder_and_the_one_it_left_is_listed() {
+        let (mut library, home) = library("move");
+        library.settings.pool = Some(home.clone());
+        let scratch = home.with_file_name(format!("{}-folders", home.file_name().and_then(|n| n.to_str()).unwrap_or("x")));
+        let _ = fs::remove_dir_all(&scratch);
+        let curated = scratch.join("curated");
+        let other = scratch.join("other");
+        fs::create_dir_all(&curated).expect("curated");
+        fs::create_dir_all(&other).expect("other");
+        fs::write(curated.join("c.png"), "x").expect("curated picture");
+        library.settings.folders = vec![curated.join("../curated"), other.clone()];
+
+        assert!(library.moved_pool(curated.clone()));
+        assert_eq!(library.pool.as_ref(), Some(&curated));
+        assert_eq!(library.settings.folders, [other, home.clone()], "the Pool's folder leaves the list, the old one joins");
+        assert_eq!(counts(&library), [("everything".to_owned(), 1), ("yours".to_owned(), 1)]);
+        assert!(home.join(zyme_pool::SOURCES).join("box/a.jpg").is_file(), "the old cache is left as it was");
+
+        library.open_pool_view(PoolView::All);
+        assert_eq!(library.items.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["c.png"]);
+        assert!(!library.moved_pool(curated), "moving onto itself changes nothing");
     }
 
     #[test]
