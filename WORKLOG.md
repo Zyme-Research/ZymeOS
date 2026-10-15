@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [13] #20 — What the Pool's everything / yours / server views mean (2026-10-15)
+What: Rumination. Keep the three views but rename yours to kept; views are for looking (apps pull from everything); .zyme isn't Pool material yet; a former Pool folder still shows its frozen cache.
+Where: spawned #25, #26.
+Choices: the author's, via interview.
+Files: none.
+
+## [11] #11 — Drag and drop between windows (2026-10-15)
+What: Rumination. Slint 1.17+ has DragArea/DropArea, but which platforms take drops from other apps is undocumented; winit can't start drags.
+Where: spawned #24 (spike, findings only).
+Choices: the author chose spike first, then decide.
+Files: none.
+
 ## [10] #10 — One file clipboard shared by the desktop and zyme-files (2026-10-15)
 What: A shared file clipboard (`zyme_files::clipboard`, a JSON file at `$XDG_RUNTIME_DIR/zyme/clipboard.json`) replaces zyme-files' in-process one. The desktop gains Copy/Cut on the icon menu, Paste on the wallpaper menu (disabled when empty) and Ctrl+C/X/V, so a file cut in one pastes in the other.
 Where: PR #18
