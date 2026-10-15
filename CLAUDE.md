@@ -26,3 +26,5 @@ An opinionated Debian-derived Linux distribution for making images, which also s
 
 - Rust, edition 2024, with the toolchain pinned in `rust-toolchain.toml`.
 - Keep Clippy clean. Avoid the escape hatches: scattered `clone`, `unwrap`, bloated types.
+
+- `WORKLOG.md` contains a compact history of completed issues — read the top entries if you need recent context.
