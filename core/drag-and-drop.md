@@ -1,0 +1,130 @@
+---
+type: core
+status: exploring
+priority: unranked
+platforms: linux, mac, windows
+connects: [shell, file-browser, design-system, promise, library]
+updated: 2026-10-15
+---
+
+# Drag and drop between windows
+
+## 1. Purpose
+
+What it takes to drag files from one window to another: from `zyme-files` onto the desktop, from a stock file manager into Promise, from the desktop into an app. This file holds the findings of the spike (#24, spawned from #11) and the plan that follows from them. *Before building anything, find out what Slint, winit and the compositor already do, because the answer decides where the code has to live.*
+
+The short answers, for Slint 1.18.1 on winit 0.30.13:
+
+| | Question | Answer |
+|---|---|---|
+| 1 | Can a Slint app (winit) start a drag another client receives? | **No**, on every platform. A `DragArea` only drags inside its own window. |
+| 2 | Does a `DropArea` (winit) take files dropped from another client? | **No**, on every platform. Nothing arrives; `can-drop` and `dropped` never run. |
+| 3 | How much is a drop target on the shell's wallpaper? | **Small.** About 200 lines in `panels.rs` with smithay-client-toolkit, proven by a hack that compiles. |
+| 4 | macOS and Windows? | Same as 1 and 2 in Slint. winit itself does deliver dropped file paths there (no position), which an app could catch; it can't start drags anywhere. |
+
+## 2. Decided
+
+Nothing yet. The plan in §7 is **[suggested]**, for the author to accept or reject.
+
+## 3. Leaning
+
+- **[leaning]** Build the shell's drop target first, and leave the apps' drag and drop to Slint for now. *The shell already speaks Wayland, so its part is small and needed in every version of the plan. The apps' part is Slint's job: its core already has the hooks (§6.1), and doing it ourselves means platform code in every app.*
+
+## 4. Open questions
+
+- **Does Wayfire 0.9 send drags to a background-layer surface?** **[open]** wlroots routes a drag to whatever surface is under the pointer, layer surfaces included, but nothing here has run it. The VM script in §6.6 answers it in five minutes.
+- **Copy or move for a drop from another program?** **[open]** **[suggested]** Prefer move, as the desktop's own drags do, and take copy when that's all the source offers. *GTK sources offer only copy while Ctrl is held and only move with Shift, so "prefer move" gives the desktop's rule (move, Ctrl copies) for free. `zyme_files::ops::paste` already copies then deletes across disks.* The throwaway hack preferred copy.
+- **How long to wait for Slint?** **[open]** **[suggested]** Re-check at every Slint bump (search `fn start_drag` and `process_drag_event` in `i-slint-backend-winit`). If an app needs drops before Slint has them, build only the drop side of §7 step 3, on Linux first.
+- **Does an app-side Wayland connection break the portability rule?** **[open]** §2.4 says nothing Linux-specific goes into an application. Code in `zyme-app` behind a portable API is the same shape as winit (platform code inside a portable layer), but it would be Zyme's own Wayland code linked into every app. *Flagged because it touches a [decided] item. It only matters if §7 step 3 is built.*
+
+## 5. Ideas
+
+- **[idea]** The desktop as a drag source: start a real Wayland drag (`wl_data_source`, `text/uri-list`) when an icon drag passes its threshold, so icons can be dropped onto other programs, and treat a drop back onto the wallpaper as today's in-window move. The shell owns its connection and the press serial, so this is possible now; it is only worth it once something worth dropping onto exists (§7 step 2).
+- **[idea]** The contained world on macOS and Windows takes files from Finder and Explorer through winit's `DroppedFile` (§6.4), landing at the first free cells, since there's no drop position.
+- **[idea]** A drop onto a taskbar cell raises that app's window, as macOS's Dock does, so you can drag onto a window that's hidden. Needs the bars to take drags too (the hack already gets them).
+
+## 6. Research
+
+### 6.1 How Slint 1.18 does drag and drop
+
+Sources read: `~/.cargo/registry/src/*/i-slint-core-1.18.1`, `i-slint-backend-winit-1.18.1`, `i-slint-backend-testing-1.18.1`, `slint-1.18.1/tests/native_drag.rs`.
+
+- `DragArea` and `DropArea` (`items/drag_n_drop.rs`) carry a `data-transfer`: plain text, an image, file paths (`set_file_paths`, stored as local paths) and an in-memory value (`data_transfer.rs`). In `.slint` it is opaque; Rust reads it.
+- **The native hooks exist in the core.** `WindowAdapterInternal::start_drag(&DragRequest) -> bool` (`window.rs:315–326`) is what a `DragArea` calls once a drag passes 8px. Its default returns `false`, and then the core runs the **in-window drag**: the drag image follows the pointer and only `DropArea`s in the same window can take it. Incoming drags enter through `WindowInner::process_drag_event(BackendDragEvent)` (`window.rs:1157`), and a backend reports the end with `report_drag_finished`.
+- **Only the testing backend implements them** (`testing_backend.rs:436`, a simulation for `tests/native_drag.rs`). `grep -rn "fn start_drag\|process_drag_event" i-slint-backend-winit-1.18.1` finds nothing.
+- **The winit backend ignores winit's file events.** The `WindowEvent`s it handles are `AxisMotion CloseRequested CursorLeft CursorMoved Focused Ime KeyboardInput MouseInput MouseWheel Occluded PinchGesture RedrawRequested Resized RotationGesture ScaleFactorChanged ThemeChanged Touch` (and `WindowActiveChanged`). No `DroppedFile` or `HoveredFile`.
+- The docs' "from another application on platforms that support it" (`i-slint-compiler-1.18.1/builtin_elements.rs:1855`) therefore means none of the desktop backends in 1.18.1. The `DragAction` docs say "once native drag-and-drop is in play" (`i-slint-common/enums.rs:649`), and the data-transfer docs point at the tracking issue (slint-ui/slint#1967). *The plumbing landed before the backends: it reads as the next step upstream, not a refusal.*
+- `process_drag_event` is public on `WindowInner`, which is internal API. A Zyme platform layer could call it to light up `DropArea`s, pinned to `=1.18.1` the way `zyme-shell` already pins `i-slint-backend-testing`. A plain Rust callback is the sturdier choice.
+
+### 6.2 What winit 0.30 does
+
+Source: `winit-0.30.13/src`.
+
+- `WindowEvent::DroppedFile(PathBuf)`, `HoveredFile`, `HoveredFileCancelled`: one event per file, **no position**.
+- Produced by X11 (`x11/event_processor.rs`, XDND with `text/uri-list`), macOS (`macos/window_delegate.rs`) and Windows (`windows/drop_handler.rs`). **Not Wayland:** `platform_impl/linux/wayland/` has no data device at all.
+- **No way to start a drag** on any platform.
+- Slint's clipboard on Wayland is `arboard` (with `wayland-data-control`), which does selections only.
+
+### 6.3 Question 1 and 2 on Wayland: no, twice over
+
+On Wayland both layers are missing: winit has no `wl_data_device`, and Slint wouldn't forward one if it had. A `DragArea` in a winit window stays in-window; dropping it outside ends the drag with `DragAction.none`. A `DropArea` never sees a drag from another client, and the compositor shows the source a no-drop cursor because the window never accepts a MIME type. Under XWayland (`WAYLAND_DISPLAY` unset) winit would deliver `DroppedFile`, and Slint would still drop it on the floor.
+
+**What could fill the gap without Slint** (for §7 step 3): open a second Wayland connection onto winit's display (`Backend::from_foreign_display`, from the window's raw display handle), bind `wl_data_device_manager`, and match drag `enter` events to the window's own `wl_surface`. That is how `smithay-clipboard` 0.7.3 works (`src/lib.rs:35`), and it also makes its own `wl_pointer` on that connection to get the press serial a drag needs (`state.rs:375`). So both directions are possible from inside an app, at the cost of hand-written Wayland code.
+
+### 6.4 Question 4: macOS and Windows
+
+From the same sources; no hardware needed and none used.
+
+- **Drop into an app.** winit's `NSDraggingDestination` (macOS: `draggingEntered:` → `HoveredFile`, `performDragOperation:` → `DroppedFile`, via `NSFilenamesPboardType`) and its OLE `IDropTarget` (Windows: `CF_HDROP`, always `DROPEFFECT_COPY`, positions ignored, registered unless `with_drag_and_drop(false)`, which needs `OleInitialize`) do deliver file paths. **Slint ignores them**, so a `DropArea` gets nothing. An app can catch them itself with `slint::winit_030::WinitWindowAccessor::on_winit_window_event` (feature `unstable-winit-030`); `dnd-probe` does exactly that. There's no drop position, so "which folder was it dropped on" isn't answerable without native code.
+- **Drag out of an app.** Neither Slint nor winit can. It needs native code per platform: `NSDraggingSession` (objc2) on macOS, `DoDragDrop` with an `IDataObject` (windows crate) on Windows. The `drag` crate does both but uses GTK on Linux, which a winit app doesn't have.
+
+### 6.5 Question 3: the shell's wallpaper
+
+`panels.rs` is already a Wayland client on smithay-client-toolkit 0.19 (layer shell, seat, pointer, keyboard), so a drop target is a module of that toolkit, not new ground:
+
+- `DataDeviceManagerState::bind`, one `DataDevice` per seat (made when the pointer appears), and `DataDeviceHandler` + `DataOfferHandler` on `Wl`.
+- On `enter`: accept `text/uri-list` if offered, and set the actions. On `drop_performed`: `receive("text/uri-list")` gives a `ReadPipe`, which is a calloop source, so it's read **off the event loop without blocking** until the source closes it. Then parse (RFC 2483: `#` comments, `file://` only, `%XX`), `finish()` the offer and queue the paths with the surface and position as a new `Pending`, handled after dispatch like input.
+- `delegate_data_device!` also wants a `DataSourceHandler`: empty for now, the start of drag-out later.
+- The desktop's side is already there. `Icons::put_into` and `ops::paste` take plain paths and a `Paste` (move or copy), and `drop_target` already decides folder, Pool or Trash from the cell under the pointer.
+
+**The hack** (commit `35e97be` in PR #30, reverted in the next commit; `git show 35e97be`, after `git fetch origin pull/30/head` if the branch is gone): 170 lines in `panels.rs` (including the empty source handler and a test), 13 in `desktop.rs` (`Icons::take_paths`) and 14 in `main.rs` (a hook from the panels to the shell). It builds natively and in the trixie container, is Clippy-clean apart from one type-complexity warning, and its `text/uri-list` parsing test passes. It cuts corners a real version wouldn't: it ignores the drop position and puts everything into `~/Desktop`, it doesn't tell the wallpaper from the bars, it shows no hover highlight, and it prefers copy.
+
+**What the real version adds:** routing by surface (only the wallpaper, maybe the taskbar later); the drop position to a cell with the grid's own arithmetic, so a drop on a folder, the Pool or the Trash goes into it (`drop_target`) and a drop on bare wallpaper lands at that cell; the target lit up while hovering (motion events → the same highlight the in-window drag uses); move preferred (§4); tests for the position and target logic. **Roughly 300–400 lines with tests: one `large` issue, about a day.**
+
+### 6.6 How each answer was established, and confirming it in the VM
+
+- **Q1, Q2, Q4: from source** (§6.1–6.4), which is decisive here: the code paths don't exist, so no runtime test can make them appear.
+- **Q3: from source plus the hack**, compiled but not yet run under a compositor.
+- **No runtime test was run.** The author's VM was running (`pgrep -a qemu` showed `zvm live`), so it was left alone rather than started twice, and the host has no nested compositor (no weston, cage or sway) and nothing was installed. A GL-less headless VM can't open Slint app windows anyway (`vm/README.md`). Nothing was run on the host's live session.
+
+**Confirming it in the VM** (about ten minutes, by hand):
+
+1. On the host, build the spike for trixie. Binaries from the spike commit are already in `target/debian/release/` unless something has rebuilt them since; otherwise:
+   ```
+   git worktree add /tmp/spike-24 35e97be     # from the repo root
+   podman run --rm -v /tmp/spike-24:/src:Z -v "$PWD/target":/src/target:Z -w /src \
+     -v zyme-cargo-registry:/opt/cargo/registry -e CARGO_TARGET_DIR=/src/target/debian zyme-build:trixie \
+     bash -euc 'cargo build --release --manifest-path experiment/dnd-probe/Cargo.toml && cargo build --release -p zyme-shell'
+   git worktree remove /tmp/spike-24
+   ```
+2. `./zvm live`. In the session open foot (a known-good Wayland drop target: it types dropped paths) and run `sudo mount -t 9p -o trans=virtio zyme /mnt && sudo apt install -y thunar` (a known-good drag source and target).
+3. **Q1:** `/mnt/target/debian/release/dnd-probe`, and drag its grey top half onto foot and onto Thunar. *Expected: nothing arrives, and the probe prints `drag-finished: none`.* A yes would be foot typing `/etc/hostname /etc/os-release`.
+4. **Q2:** drag a file from Thunar onto the probe's bottom half. *Expected: no `DropArea` or `winit:` lines, and a no-drop cursor.*
+5. **Q3:** `pkill -x zyme-shell; /mnt/target/debian/release/zyme-shell --panels &` from foot, then drag a file from Thunar onto bare wallpaper. *Expected: `zyme-shell: SPIKE drop at …` on stderr and the file in `~/Desktop`, showing as an icon within a second.* Nothing at all means Wayfire doesn't send drags to the background layer (§4). Log out and back in to get the packaged shell back.
+
+## 7. MVP
+
+The **[suggested]** plan, smallest and surest first:
+
+1. **The wallpaper takes drops from other programs** (§6.5). `panels.rs` gets the data device; the desktop gets "these paths, dropped at this point" through `drop_target` and `put_into`. One `large` issue, about a day. *It's the only piece that works today without touching Slint, and every later step needs it. Its sources for now are non-Zyme programs (a file manager, a browser).*
+2. **Wait for Slint for the apps** (questions 1 and 2). Check each Slint release; when the winit backend implements `start_drag` and `process_drag_event`, `zyme-files` gets a `DragArea` with file paths and Promise and the library get `DropArea`s, and step 1 already receives them. Until then the shared file clipboard (#10) carries files between Zyme windows. *No cost now, and no platform code in apps.*
+3. **Only if waiting is too slow:** a drag-and-drop module in `zyme-app` with a portable API (`drop target for this window`, `start a drag of these paths`). Linux: the second Wayland connection of §6.3, about 500–700 lines with drag-out. macOS and Windows drops: winit's `DroppedFile` through `on_winit_window_event`, about 50 lines each, no position. macOS and Windows drag-out: native, about 200–300 lines each. **Several days, and it needs the portability-rule call in §4 first.**
+4. **Later, with step 2 or 3:** the desktop as a drag source (§5), so icons can be dropped into apps.
+
+## 8. Connects to
+
+- `crates/zyme-shell/src/panels.rs` (the layer-shell platform: where step 1 lives) and `crates/zyme-shell/src/desktop.rs` (`drop_target`, `put_into`).
+- `crates/zyme-files/` (`zyme_files::ops::paste`; the clipboard that stands in for drag and drop meanwhile).
+- `crates/zyme-app/` (where step 3 would live).
+- `CONTEXT.md` §2.4 and §4 (the portability rule), §4.6 (the contained world).
+- Issues #11 (the rumination) and #24 (this spike).

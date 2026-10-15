@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [17] #24 — Spike: what drag and drop between windows can Slint and the shell do? (2026-10-15)
+What: Slint 1.18.1's winit backend can neither start a drag another client receives nor take one (its core has the hooks, only the testing backend implements them; winit 0.30 has no Wayland data device and no drag start, and its macOS/Windows/X11 `DroppedFile` is ignored by Slint). A drop target on the shell's wallpaper is small (~200-line hack in `panels.rs` compiles). Plan: build the wallpaper drop target now, wait for Slint for the apps.
+Where: PR #30
+Choices:
+- Answered Q1, Q2 and Q4 from the Slint 1.18.1 and winit 0.30.13 sources; no runtime test. The author's VM was running, so it was left alone (not started a second time); the host has no nested compositor and nothing was installed; nothing ran on the live session. A manual VM script is in `core/drag-and-drop.md` §6.6.
+- Did the Q3 hack (worth it: it sizes the real work): commit 35e97be, reverted in the next commit, with `experiment/dnd-probe` (a Slint window with a file-path DragArea, a DropArea and a winit file-event logger) for the VM script. Both were built for trixie in the build container.
+- VM test tools: foot (already in the ISO, takes `text/uri-list` drops) and Thunar (`apt install`, a stock GTK source and target).
+- Suggested, not decided: prefer move for drops from other programs (the desktop's own rule, which GTK's Ctrl/Shift then gives for free); the portability-rule question for an app-side Wayland connection is flagged open.
+- Added a pointer to the findings in `components.md`'s desktop row; CONTEXT.md left alone.
+Files: core/drag-and-drop.md, components.md
+
 ## [16] #23 — Trash on the desktop: an icon, viewing the trash, putting things back (2026-10-15)
 What: A Trash icon on the desktop, pinned after the Pool. It is movable (cell under `"trash"` in `.zyme-desktop.json`), takes drops, shows an empty/full glyph on the 1 s tick, and has Open / Empty trash (asked first). zyme-files gets a Trash place and `--trash`: original names, FROM, DELETED, and Put back / Delete forever / Empty trash, with the deletes asked first in the bottom bar. The ops are in `zyme_files::ops`. zyme-files 0.3.0, zyme-shell 0.5.0.
 Where: PR #29
