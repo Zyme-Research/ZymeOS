@@ -4,8 +4,43 @@
 //! The visual side is a Slint library in `ui/`, imported as `@zyme` (each app's
 //! build script maps it; `build/template/` writes that script). It provides
 //! `Theme` (the tokens), `AppWindow` (the base every app window inherits) and the
-//! embedded fonts. The Rust side is [`init`], and [`pick_file`] and
-//! [`pick_folder`], which open Zyme's file browser (`zyme-files`) to choose.
+//! embedded fonts, and in `@zyme/controls.slint` the shared controls: `ZButton`,
+//! `ZSlider`, `ZField` and `ZMenu`, the right-click menu. The Rust side is
+//! [`init`], and [`pick_file`] and [`pick_folder`], which open Zyme's file
+//! browser (`zyme-files`) to choose.
+//!
+//! # The right-click menu
+//!
+//! `ZMenu` is drawn inside the window (or layer-shell surface) that opens it,
+//! so it needs nothing from the platform. Put it last in the window, filling
+//! it, give it `ZMenuItem`s, open it at the pointer in window coordinates and
+//! act on the `id` it reports. `closed` comes before `chosen`, so it is the
+//! place to hand the keyboard back:
+//!
+//! ```slint
+//! import { ZMenu, ZMenuItem } from "@zyme/controls.slint";
+//!
+//! TouchArea {
+//!     pointer-event(event) => {
+//!         if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+//!             menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+//!         }
+//!     }
+//! }
+//! menu := ZMenu {
+//!     width: parent.width;
+//!     height: parent.height;
+//!     items: [
+//!         { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: root.has-selection },
+//!         { separator: true },
+//!         { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: root.has-selection },
+//!     ];
+//!     closed => { keys.focus(); }
+//!     chosen(id) => { if id == "copy" { root.copy(); } else if id == "trash" { root.trash(); } }
+//! }
+//! ```
+//!
+//! `zyme-files` is the first app to use it (`crates/zyme-files/ui/app.slint`).
 
 use std::io;
 use std::path::PathBuf;

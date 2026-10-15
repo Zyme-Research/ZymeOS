@@ -161,3 +161,202 @@ export component ZField inherits Rectangle {
         background: input.has-focus ? Theme.ink : Theme.line;
     }
 }
+
+// One line of a ZMenu. `id` is what `chosen` reports; `shortcut` is only a
+// hint drawn on the right ("Ctrl+C"), the app still handles the key itself.
+// A separator is a hairline between groups; its other fields are ignored.
+export struct ZMenuItem {
+    id: string,
+    label: string,
+    shortcut: string,
+    enabled: bool,
+    separator: bool,
+}
+
+// The right-click menu, drawn inside the window that opens it.
+//
+// It is an overlay, not a separate window: place it last in the window, so it
+// sits over everything, filling it (`ZMenu { width: parent.width; height:
+// parent.height; ... }` at x 0, y 0), and call `open(x, y)` with the pointer
+// in window coordinates (`absolute-position` plus `mouse-x`/`mouse-y`). Being
+// part of the window it needs nothing from the platform, so it works the same
+// in an app window and in the shell's layer-shell surfaces.
+//
+// It opens at the pointer, flips left or up where it would cross the window's
+// edge, and closes on a choice, Escape, or a press outside it. Up and Down
+// move over the enabled items (wrapping, skipping separators), Home and End
+// jump, Enter chooses. Choosing closes it first and then reports
+// `chosen(id)`, so `closed` can hand the keyboard back before the action
+// runs. Every way of closing calls `closed`.
+export component ZMenu inherits Rectangle {
+    in property <[ZMenuItem]> items;
+    out property <bool> is-open;
+    callback chosen(id: string);
+    callback closed();
+
+    // Where it was opened, in its own coordinates.
+    property <length> at-x;
+    property <length> at-y;
+    property <int> highlight: -1;
+    property <length> row-height: 26px;
+    property <length> gap-height: 9px;
+
+    public function open(x: length, y: length) {
+        root.at-x = x - root.absolute-position.x;
+        root.at-y = y - root.absolute-position.y;
+        root.highlight = -1;
+        root.is-open = true;
+        keys.focus();
+    }
+
+    public function close() {
+        if root.is-open {
+            root.is-open = false;
+            root.highlight = -1;
+            root.closed();
+        }
+    }
+
+    function usable(index: int) -> bool {
+        index >= 0 && index < root.items.length && root.items[index].enabled && !root.items[index].separator
+    }
+
+    function wrap(index: int) -> int {
+        mod(index + 64 * root.items.length, max(root.items.length, 1))
+    }
+
+    // The next usable item from `from` in direction `dir`, wrapping; -1 when
+    // there's none. Slint functions can't loop or recurse, so it looks a fixed
+    // eight steps ahead: more than any menu has disabled items in a row.
+    function seek(from: int, dir: int) -> int {
+        if root.usable(root.wrap(from + dir)) { return root.wrap(from + dir); }
+        if root.usable(root.wrap(from + 2 * dir)) { return root.wrap(from + 2 * dir); }
+        if root.usable(root.wrap(from + 3 * dir)) { return root.wrap(from + 3 * dir); }
+        if root.usable(root.wrap(from + 4 * dir)) { return root.wrap(from + 4 * dir); }
+        if root.usable(root.wrap(from + 5 * dir)) { return root.wrap(from + 5 * dir); }
+        if root.usable(root.wrap(from + 6 * dir)) { return root.wrap(from + 6 * dir); }
+        if root.usable(root.wrap(from + 7 * dir)) { return root.wrap(from + 7 * dir); }
+        if root.usable(root.wrap(from + 8 * dir)) { return root.wrap(from + 8 * dir); }
+        -1
+    }
+
+    function move(dir: int) {
+        // With nothing highlighted, Down starts at the top and Up at the bottom.
+        let from = root.highlight >= 0 ? root.highlight : dir > 0 ? -1 : root.items.length;
+        let next = root.seek(from, dir);
+        if next >= 0 {
+            root.highlight = next;
+        }
+    }
+
+    function choose(index: int) {
+        if root.usable(index) {
+            let id = root.items[index].id;
+            root.close();
+            root.chosen(id);
+        }
+    }
+
+    visible: root.is-open;
+
+    keys := FocusScope {
+        width: parent.width;
+        height: parent.height;
+
+        // While open it takes every key, so the app's shortcuts wait.
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close();
+            } else if event.text == Key.DownArrow || (event.text == Key.Tab && !event.modifiers.shift) {
+                root.move(1);
+            } else if event.text == Key.UpArrow || event.text == Key.Backtab {
+                root.move(-1);
+            } else if event.text == Key.Home {
+                root.highlight = root.seek(-1, 1);
+            } else if event.text == Key.End {
+                root.highlight = root.seek(root.items.length, -1);
+            } else if event.text == Key.Return || event.text == " " {
+                root.choose(root.highlight);
+            }
+            accept
+        }
+
+        // A press anywhere outside the menu closes it, and goes no further.
+        TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    root.close();
+                }
+            }
+        }
+
+        panel := Rectangle {
+            width: max(176px, rows.preferred-width);
+            height: rows.preferred-height;
+            // At the pointer, or flipped to the other side of it where it would
+            // leave the window; pinned inside when the window is smaller still.
+            x: clamp(root.at-x + self.width > root.width ? root.at-x - self.width : root.at-x, 0, max(root.width - self.width, 0));
+            y: clamp(root.at-y + self.height > root.height ? root.at-y - self.height : root.at-y, 0, max(root.height - self.height, 0));
+            background: Theme.ground;
+            border-width: Theme.hairline;
+            border-color: Theme.line;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: Theme.scrim;
+
+            // Presses on the panel itself (padding, separators) stay here.
+            TouchArea { }
+
+            rows := VerticalLayout {
+                padding: 4px;
+
+                for item[index] in root.items: Rectangle {
+                    // The row's text sets the menu's width.
+                    min-width: line.preferred-width;
+                    height: item.separator ? root.gap-height : root.row-height;
+                    background: index == root.highlight ? Theme.wash : transparent;
+
+                    line := HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 24px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: item.separator ? "" : item.label;
+                            font-size: Theme.text-sm;
+                            color: item.enabled ? Theme.ink : Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: item.separator ? "" : item.shortcut;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if item.separator: Rectangle {
+                        x: 0;
+                        width: parent.width;
+                        height: Theme.hairline;
+                        background: Theme.line;
+                    }
+
+                    if !item.separator: TouchArea {
+                        enabled: item.enabled;
+                        changed has-hover => {
+                            if self.has-hover {
+                                root.highlight = index;
+                            } else if root.highlight == index {
+                                root.highlight = -1;
+                            }
+                        }
+                        clicked => { root.choose(index); }
+                    }
+                }
+            }
+        }
+    }
+}

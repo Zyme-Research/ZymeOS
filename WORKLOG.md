@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [03] #3 — Shared right-click menu control in zyme-app (2026-10-15)
+What: Added `ZMenu`/`ZMenuItem` to `@zyme/controls.slint`. It is an in-window overlay menu with labels, shortcut hints, disabled items and separators. It opens at the pointer, flips at the window edges and closes on a choice, Escape or a press outside, with Up/Down/Home/End/Enter. zyme-files opens it on right-click for new folder, rename, copy/cut/paste and trash.
+Where: PR #13
+Choices:
+- An overlay rather than PopupWindow, so it works in the shell's custom layer-shell platform. The consumer places it last in the window, filling it.
+- Items are reported by string `id`. `closed` fires before `chosen`, so focus can be handed back before the action runs.
+- Slint functions can't loop or recurse, so keyboard seeking is unrolled to 8 steps.
+- Visuals: ground panel, hairline line border, scrim shadow, 26px rows, wash highlight, mono muted shortcut hints, min width 176px.
+- Right-click selects an unselected item, keeps an existing selection, and clears the selection on empty space. No menu in pick mode. The outside press that closes the menu is swallowed.
+- I checked that the shell can import `@zyme/controls.slint`.
+Files: crates/zyme-app/ui/controls.slint, crates/zyme-app/src/lib.rs, crates/zyme-files/ui/app.slint, components.md
+
 ## [02] #2 — Desktop shows the contents of ~/Desktop (2026-10-15)
 What: The shell's desktop lists the Pool then the platform Desktop folder (created if missing, dot-files hidden) in a column-first name-sorted grid with zyme-thumbs thumbnails, polls it for changes, selects like zyme-files, and opens folders in zyme-files and files with the platform default; both shapes.
 Where: PR #12
