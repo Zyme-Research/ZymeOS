@@ -1,7 +1,8 @@
 //! `zyme-pool`: the Pool's manager, from the command line (`core/pool.md`).
 //!
 //! ```text
-//! zyme-pool sync               fetch a batch from each source, keep under the cap
+//! zyme-pool sync [--wait]      fetch a batch from each source, keep under the cap
+//!                              (--wait: keep trying an unreachable source for 90 s)
 //! zyme-pool status             sources, cap, and what's in the Pool
 //! zyme-pool add URL [NAME]     add a source (an HTTP folder of images)
 //! zyme-pool remove NAME        stop fetching from a source; its cache stays
@@ -9,8 +10,11 @@
 //! ```
 
 use std::process::ExitCode;
+use std::time::Duration;
 
-use zyme_pool::sync::{self, Config};
+use zyme_pool::config::Config;
+use zyme_pool::status::{self, LastSync};
+use zyme_pool::sync;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,13 +31,15 @@ fn main() -> ExitCode {
 fn run(args: &[&str]) -> Result<(), String> {
     let mut config = Config::load().map_err(|e| e.to_string())?;
     match args {
-        ["sync"] => {
+        ["sync"] | ["sync", "--wait"] => {
             let root = zyme_pool::ensure().map_err(|e| e.to_string())?;
             if !config.sources.iter().any(|source| source.enabled) {
                 println!("no sources: add one with `zyme-pool add URL`");
                 return Ok(());
             }
-            let summary = sync::sync(&root, &config, |line| println!("{line}")).map_err(|e| e.to_string())?;
+            // At login the network may still be coming up: keep trying for a while.
+            let wait = Duration::from_secs(if args.contains(&"--wait") { 90 } else { 0 });
+            let summary = sync::sync(&root, &config, wait, |line| println!("{line}")).map_err(|e| e.to_string())?;
             let mut failed = false;
             for (name, result) in &summary.sources {
                 match result {
@@ -61,7 +67,23 @@ fn run(args: &[&str]) -> Result<(), String> {
             let images = zyme_pool::images(&root).unwrap_or_default();
             let cached = images.iter().filter(|path| path.starts_with(root.join(zyme_pool::SOURCES))).count();
             println!("{}: {} images, {} yours, {} from sources", root.display(), images.len(), images.len() - cached, cached);
-            println!("cap: {} MB, {} per source per sync", config.cap_mb, config.batch);
+            println!(
+                "cache: {} of {} MB, {} per source per sync",
+                status::cache_bytes(&root) >> 20,
+                config.cap_mb,
+                config.batch
+            );
+            match (status::running(&root), LastSync::load(&root)) {
+                (true, _) => println!("syncing now"),
+                (false, Some(last)) => {
+                    let ago = status::now().saturating_sub(last.finished) / 60;
+                    println!("last sync: {ago} min ago, fetched {}", last.fetched);
+                    for problem in &last.problems {
+                        println!("  {problem}");
+                    }
+                }
+                (false, None) => println!("never synced"),
+            }
             for source in &config.sources {
                 println!("  {} {}{}", source.name, source.url, if source.enabled { "" } else { " (off)" });
             }
@@ -92,6 +114,6 @@ fn run(args: &[&str]) -> Result<(), String> {
             println!("cap: {} MB, applied at the next sync", config.cap_mb);
             Ok(())
         }
-        _ => Err("usage: zyme-pool sync | status | add URL [NAME] | remove NAME | cap MB".to_owned()),
+        _ => Err("usage: zyme-pool sync [--wait] | status | add URL [NAME] | remove NAME | cap MB".to_owned()),
     }
 }

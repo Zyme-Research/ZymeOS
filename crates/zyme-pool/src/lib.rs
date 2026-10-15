@@ -10,12 +10,15 @@
 //! A [`Pool`] is one app session's view of it. Pulling uses nothing up, but a
 //! session sees every image once before any comes round again.
 //!
-//! [`curate`] keeps and rejects what came from servers. With the `sync`
-//! feature, [`sync`] fills the cache from the servers listed in
-//! `~/.config/zyme/pool.json`; the `zyme-pool` command runs it.
+//! [`curate`] keeps and rejects what came from servers. [`config`] holds the
+//! servers and the cap, in `~/.config/zyme/pool.json`, and [`status`] tells
+//! how the sync is doing. With the `sync` feature, [`sync`] fills the cache;
+//! the `zyme-pool` command runs it.
 
+pub mod config;
 pub mod curate;
 pub mod provenance;
+pub mod status;
 #[cfg(feature = "sync")]
 pub mod sync;
 

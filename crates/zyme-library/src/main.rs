@@ -8,8 +8,11 @@
 //!
 //! The Pool (`core/pool.md`) is always in the sidebar, above the folders:
 //! everything in it, your own, and each server's cache. Pictures from a
-//! server are kept or rejected here. `zyme-library --pool` opens on the Pool,
-//! as its folder on the desktop does.
+//! server are kept or rejected here. With nothing selected, the Pool's
+//! options take the right-hand panel: how full it is, the last sync and
+//! "sync now", its servers, its cap. A sync is the `zyme-pool sync` command,
+//! so the library never links the HTTP client. `zyme-library --pool` opens on
+//! the Pool, as its folder on the desktop does.
 //!
 //! The state lives here, in [`Library`]; the window only shows it and reports
 //! what was pressed. Every action goes through [`Ctx::act`], which then pushes
@@ -24,11 +27,15 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
+use std::time::Duration;
 
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use futures_core::Stream;
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, VecModel};
+use zyme_pool::config::Config;
+use zyme_pool::status::{self, LastSync};
 use zyme_thumbs::{RgbaImage, Size, Thumbnailer};
 
 use folders::{Item, Settings};
@@ -85,6 +92,12 @@ struct Library {
     pool: Option<PathBuf>,
     /// The Pool's rows in the sidebar, with how many pictures each holds.
     pool_rows: Vec<(PoolView, usize)>,
+    /// The Pool's servers and cap, from `~/.config/zyme/pool.json`.
+    pool_config: Config,
+    /// A "sync now" this library started, until it exits.
+    sync_child: Option<Child>,
+    /// Whether a sync was running at the last look, from here or not.
+    syncing: bool,
     showing: Option<Showing>,
     items: Vec<Item>,
     /// By path, so it survives the grid changing under it.
@@ -124,6 +137,9 @@ impl Library {
             settings,
             pool,
             pool_rows: Vec::new(),
+            pool_config: Config::default(),
+            sync_child: None,
+            syncing: false,
             showing: None,
             items: Vec::new(),
             selection: HashSet::new(),
@@ -146,6 +162,10 @@ impl Library {
             library.reload_tags(&dir);
         }
         library.refresh_pool();
+        match Config::load() {
+            Ok(config) => library.pool_config = config,
+            Err(err) => library.error = format!("can't read the Pool's settings: {err}"),
+        }
         library
     }
 
@@ -188,6 +208,68 @@ impl Library {
             .collect();
         folders::sort(&mut items);
         self.show(Showing::Pool(view), items);
+    }
+
+    /// Starts `zyme-pool sync`: the one beside this program, else the one on
+    /// the path. Its progress is read from the Pool, by [`Library::poll_sync`].
+    fn sync_now(&mut self) {
+        let Some(root) = self.pool.as_deref() else { return };
+        if self.syncing || status::running(root) {
+            return;
+        }
+        let name = format!("zyme-pool{}", std::env::consts::EXE_SUFFIX);
+        let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(&name)));
+        let program = beside.filter(|path| path.is_file()).unwrap_or_else(|| PathBuf::from(name));
+        match Command::new(&program).arg("sync").stdin(Stdio::null()).stdout(Stdio::null()).spawn() {
+            Ok(child) => {
+                self.sync_child = Some(child);
+                self.syncing = true;
+            }
+            Err(err) => self.error = format!("can't start {}: {err}", program.display()),
+        }
+    }
+
+    /// Looks at whether a sync is running, ours or the one at login. While
+    /// it runs the counts follow it; when it ends the grid shows what came.
+    /// Returns whether anything changed.
+    fn poll_sync(&mut self) -> bool {
+        let Some(root) = self.pool.clone() else { return false };
+        let ours = self.sync_child.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+        if !ours {
+            self.sync_child = None;
+        }
+        let was = self.syncing;
+        self.syncing = ours || status::running(&root);
+        if self.syncing {
+            self.refresh_pool();
+        } else if was {
+            self.reshow();
+        }
+        self.syncing || was
+    }
+
+    /// Turns a server on or off. Its pictures stay until they're let go.
+    fn toggle_source(&mut self, index: usize) {
+        if let Some(source) = self.pool_config.sources.get_mut(index) {
+            source.enabled = !source.enabled;
+            self.save_pool_config();
+        }
+    }
+
+    fn set_cap(&mut self, gb: u64) {
+        self.pool_config.cap_mb = gb.max(1) * 1024;
+        self.save_pool_config();
+    }
+
+    fn set_batch(&mut self, batch: usize) {
+        self.pool_config.batch = batch.max(1);
+        self.save_pool_config();
+    }
+
+    fn save_pool_config(&mut self) {
+        if let Err(err) = self.pool_config.save() {
+            self.error = format!("can't save the Pool's settings: {err}");
+        }
     }
 
     /// Keeps or rejects the selected pictures that came from a server. Kept,
@@ -666,6 +748,7 @@ impl Library {
             self.selected().filter(|item| zyme_pool::curate::source_of(root, &item.path).is_some()).count()
         });
         app.set_from_servers(from_servers as i32);
+        self.present_pool(app);
 
         app.set_viewing(self.viewing.is_some());
         app.set_view_name(
@@ -678,6 +761,61 @@ impl Library {
         );
         app.set_view_ready(self.view.is_some());
         app.set_view_image(self.view.clone().unwrap_or_default());
+    }
+}
+
+impl Library {
+    /// The Pool's options, shown when the Pool is open and nothing is selected.
+    fn present_pool(&self, app: &App) {
+        let Some(root) = self.pool.as_deref() else { return };
+        app.set_pool_options(matches!(self.showing, Some(Showing::Pool(_))));
+        let config = &self.pool_config;
+        let bytes = status::cache_bytes(root);
+        let cap = config.cap_mb.saturating_mul(1 << 20);
+        app.set_pool_full(format!("{} of {}", megabytes(bytes), megabytes(cap)).into());
+        app.set_pool_fill((bytes as f64 / cap.max(1) as f64).min(1.0) as f32);
+        let (last, problems) = match (self.syncing, LastSync::load(root)) {
+            (true, _) => ("syncing…".to_owned(), String::new()),
+            (false, Some(last)) => (
+                format!("synced {} · {} new", ago(status::now().saturating_sub(last.finished)), last.fetched),
+                last.problems.join("\n"),
+            ),
+            (false, None) => ("never synced".to_owned(), String::new()),
+        };
+        app.set_pool_last(last.into());
+        app.set_pool_problems(problems.into());
+        app.set_pool_syncing(self.syncing);
+        app.set_pool_can_sync(!self.syncing && config.sources.iter().any(|source| source.enabled));
+        let sources: Vec<PoolSource> = config
+            .sources
+            .iter()
+            .map(|source| PoolSource {
+                name: source.name.as_str().into(),
+                url: source.url.as_str().into(),
+                enabled: source.enabled,
+            })
+            .collect();
+        app.set_pool_sources(ModelRc::from(Rc::new(VecModel::from(sources))));
+        app.set_pool_cap(config.cap_mb.div_ceil(1024) as f32);
+        app.set_pool_batch(config.batch as f32);
+    }
+}
+
+/// A size on disk, in MB under a gigabyte and GB from there.
+fn megabytes(bytes: u64) -> String {
+    match bytes >> 20 {
+        mb if mb < 1024 => format!("{mb} MB"),
+        mb => format!("{:.1} GB", mb as f64 / 1024.0),
+    }
+}
+
+/// How long ago, roughly: "just now", "12 min ago", "3 h ago", "2 days ago".
+fn ago(seconds: u64) -> String {
+    match seconds / 60 {
+        0 => "just now".to_owned(),
+        min @ 1..60 => format!("{min} min ago"),
+        min if min < 48 * 60 => format!("{} h ago", min / 60),
+        min => format!("{} days ago", min / (24 * 60)),
     }
 }
 
@@ -755,6 +893,17 @@ fn main() -> Result<(), slint::PlatformError> {
     ctx.receive(view_results, Library::view_done)?;
     wire(&app, &ctx);
 
+    // Watches for a sync, ours or the one at login, once a second.
+    let sync_timer = slint::Timer::default();
+    let c = ctx.clone();
+    sync_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+        let Some(app) = c.app.upgrade() else { return };
+        let mut library = c.library.borrow_mut();
+        if library.poll_sync() {
+            library.present(&app);
+        }
+    });
+
     app.run()?;
 
     // The cell size is saved once, on the way out, not on every slider step.
@@ -785,6 +934,14 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_keep_selected(move || c.act(|library| library.curate(true)));
     let c = ctx.clone();
     app.on_reject_selected(move || c.act(|library| library.curate(false)));
+    let c = ctx.clone();
+    app.on_sync_now(move || c.act(Library::sync_now));
+    let c = ctx.clone();
+    app.on_toggle_source(move |index| c.act(|library| library.toggle_source(index as usize)));
+    let c = ctx.clone();
+    app.on_cap_changed(move |gb| c.act(|library| library.set_cap(gb.round() as u64)));
+    let c = ctx.clone();
+    app.on_batch_changed(move |batch| c.act(|library| library.set_batch(batch.round() as usize)));
     let c = ctx.clone();
     app.on_open_tag(move |tag| c.act(|library| library.open_tag(tag.into())));
     let c = ctx.clone();
@@ -863,6 +1020,29 @@ mod tests {
         assert_eq!(counts(&library)[1], ("yours".to_owned(), 2));
         assert!(library.selection.contains(&root.join("a.jpg")), "the kept picture stays selected");
         assert_eq!(library.tags.tagged("torn paper"), [root.join("a.jpg")]);
+    }
+
+    #[test]
+    fn the_pool_panel_speaks_plainly() {
+        assert_eq!(ago(30), "just now");
+        assert_eq!(ago(12 * 60), "12 min ago");
+        assert_eq!(ago(3 * 3600), "3 h ago");
+        assert_eq!(ago(3 * 86400), "3 days ago");
+        assert_eq!(megabytes(66 << 20), "66 MB");
+        assert_eq!(megabytes(2048 << 20), "2.0 GB");
+    }
+
+    #[test]
+    fn a_sync_elsewhere_is_followed_and_its_pictures_shown() {
+        let (mut library, root) = library("poll");
+        library.open_pool_view(PoolView::All);
+        assert!(!library.poll_sync(), "nothing running, nothing to do");
+        let lock = zyme_pool::status::lock(&root).expect("lock");
+        assert!(library.poll_sync() && library.syncing);
+        fs::write(root.join(zyme_pool::SOURCES).join("box/c.jpg"), "x").expect("arrives");
+        drop(lock);
+        assert!(library.poll_sync() && !library.syncing);
+        assert_eq!(library.items.len(), 4, "the grid shows what came");
     }
 
     #[test]

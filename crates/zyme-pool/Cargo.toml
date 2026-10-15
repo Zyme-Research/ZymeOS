@@ -1,13 +1,13 @@
 [package]
 name = "zyme-pool"
-version = "0.2.1"
+version = "0.3.1"
 description = "Zyme OS Pool: the folder every random pull comes from, and the sync that fills it from servers"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
-# The library reads the folder directly: no daemon, no UI toolkit, no image
-# decoding, no network. Apps link only that. The `zyme-pool` command, which
+# The library reads the folder and the settings directly: no daemon, no UI
+# toolkit, no image decoding, no network. Apps link only that. The `zyme-pool` command, which
 # fetches from servers, needs the `sync` feature.
 [dependencies]
 # Picks at random. Small, no system dependencies, and seedable for tests.
@@ -16,12 +16,12 @@ fastrand = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Where the sources list lives (dirs::config_dir) on every platform.
-dirs = { version = "7", optional = true }
+dirs = "7"
 # Fetching from servers over HTTPS, blocking: a sync is a batch job.
 ureq = { version = "3", optional = true }
 
 [features]
-sync = ["dep:dirs", "dep:ureq"]
+sync = ["dep:ureq"]
 
 [[bin]]
 name = "zyme-pool"

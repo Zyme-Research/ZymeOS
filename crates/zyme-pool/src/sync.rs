@@ -11,114 +11,15 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
-
+use crate::config::{Config, Source};
 use crate::provenance::{Origin, Provenance};
+use crate::status::{self, LastSync, now};
 use crate::{KINDS, SOURCES};
 
 /// No single image larger than this is fetched.
 const MAX_IMAGE: u64 = 64 << 20;
-
-/// The sources and limits, kept in `<config>/zyme/pool.json`. A machine
-/// setting, not Pool data: the Pool folder holds only images and their
-/// provenance.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Config {
-    pub zyme_pool: u32,
-    /// The cache's size on disk across every source, in megabytes. Your own
-    /// images don't count and are never touched.
-    #[serde(default = "default_cap")]
-    pub cap_mb: u64,
-    /// How many new images each sync fetches from each source, at most.
-    #[serde(default = "default_batch")]
-    pub batch: usize,
-    #[serde(default)]
-    pub sources: Vec<Source>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Source {
-    /// The cache folder's name.
-    pub name: String,
-    /// The folder's URL, ending in `/`.
-    pub url: String,
-    #[serde(default = "enabled")]
-    pub enabled: bool,
-}
-
-fn default_cap() -> u64 {
-    2048
-}
-
-fn default_batch() -> usize {
-    50
-}
-
-fn enabled() -> bool {
-    true
-}
-
-impl Default for Config {
-    fn default() -> Config {
-        Config { zyme_pool: crate::provenance::VERSION, cap_mb: default_cap(), batch: default_batch(), sources: Vec::new() }
-    }
-}
-
-impl Config {
-    pub fn path() -> Option<PathBuf> {
-        dirs::config_dir().map(|config| config.join("zyme/pool.json"))
-    }
-
-    /// The config, or the default if there's none yet.
-    pub fn load() -> io::Result<Config> {
-        let Some(path) = Config::path() else { return Ok(Config::default()) };
-        match fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text).map_err(|e| io::Error::other(format!("{}: {e}", path.display()))),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
-            Err(e) => Err(e),
-        }
-    }
-
-    pub fn save(&self) -> io::Result<()> {
-        let path = Config::path().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no config folder"))?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let json = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
-        fs::write(path, json + "\n")
-    }
-
-    /// Adds a source, named after the last part of its URL unless `name` is
-    /// given, or updates the one with that name.
-    pub fn add(&mut self, url: &str, name: Option<&str>) -> Result<String, String> {
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
-            return Err(format!("{url} isn't an http(s) address"));
-        }
-        let url = if url.ends_with('/') { url.to_owned() } else { format!("{url}/") };
-        let name = clean_name(name.unwrap_or_else(|| url.trim_end_matches('/').rsplit('/').next().unwrap_or("")))
-            .ok_or("name the source: letters, digits, - and _")?;
-        match self.sources.iter_mut().find(|source| source.name == name) {
-            Some(source) => {
-                source.url = url;
-                source.enabled = true;
-            }
-            None => self.sources.push(Source { name: name.clone(), url, enabled: true }),
-        }
-        Ok(name)
-    }
-}
-
-/// A source name fit for a folder: lowercase letters, digits, `-` and `_`.
-fn clean_name(name: &str) -> Option<String> {
-    let clean: String = name
-        .chars()
-        .map(|c| c.to_ascii_lowercase())
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
-    (!clean.is_empty()).then_some(clean)
-}
 
 /// One image a source lists.
 #[derive(Debug, Clone, PartialEq)]
@@ -224,12 +125,41 @@ pub struct Summary {
 }
 
 /// Fetches from every enabled source into the Pool at `root`, then keeps the
-/// cache under its cap. `say` hears progress, a line at a time.
-pub fn sync(root: &Path, config: &Config, mut say: impl FnMut(&str)) -> io::Result<Summary> {
+/// cache under its cap. `say` hears progress, a line at a time. Only one sync
+/// runs at once, and each leaves a [`LastSync`] for apps to show.
+///
+/// A source that can't be reached is tried again every few seconds for up to
+/// `wait`. The sync at login passes a minute or so, because it starts in the
+/// same instant as the network; "sync now" passes nothing and hears at once.
+pub fn sync(root: &Path, config: &Config, wait: Duration, say: impl FnMut(&str)) -> io::Result<Summary> {
+    let _lock = status::lock(root)?;
+    let result = sync_all(root, config, Instant::now() + wait, say);
+    let last = match &result {
+        Ok(summary) => LastSync {
+            finished: now(),
+            fetched: summary.sources.iter().filter_map(|(_, result)| result.as_ref().ok()).map(|report| report.fetched).sum(),
+            evicted: summary.evicted,
+            problems: summary
+                .sources
+                .iter()
+                .filter_map(|(name, result)| match result {
+                    Ok(report) if report.failed.is_empty() => None,
+                    Ok(report) => Some(format!("{name}: {} images failed", report.failed.len())),
+                    Err(e) => Some(format!("{name}: {e}")),
+                })
+                .collect(),
+        },
+        Err(e) => LastSync { finished: now(), problems: vec![e.to_string()], ..LastSync::default() },
+    };
+    last.save(root)?;
+    result
+}
+
+fn sync_all(root: &Path, config: &Config, until: Instant, mut say: impl FnMut(&str)) -> io::Result<Summary> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(60))).build().into();
     let mut summary = Summary::default();
     for source in config.sources.iter().filter(|source| source.enabled) {
-        let result = sync_source(&agent, root, source, config.batch, &mut say);
+        let result = sync_source(&agent, root, source, config.batch, until, &mut say);
         summary.sources.push((source.name.clone(), result));
     }
     let (evicted, bytes) = evict(root, config.cap_mb.saturating_mul(1 << 20))?;
@@ -243,6 +173,7 @@ fn sync_source(
     root: &Path,
     source: &Source,
     batch: usize,
+    until: Instant,
     say: &mut impl FnMut(&str),
 ) -> Result<Report, String> {
     let dir = root.join(SOURCES).join(&source.name);
@@ -251,7 +182,16 @@ fn sync_source(
     record.url = source.url.clone();
     mark_gone(&dir, &mut record);
 
-    let listing = list(agent, &source.url)?;
+    let listing = loop {
+        match list(agent, &source.url) {
+            Ok(listing) => break listing,
+            Err(e) if Instant::now() < until => {
+                say(&format!("{}: not reachable yet, trying again: {e}", source.name));
+                std::thread::sleep(Duration::from_secs(5));
+            }
+            Err(e) => return Err(e),
+        }
+    };
     let mut wanted: Vec<&Entry> = listing.iter().filter(|entry| !record.images.contains_key(&entry.file)).collect();
     fastrand::shuffle(&mut wanted);
     wanted.truncate(batch);
@@ -371,10 +311,6 @@ pub fn evict(root: &Path, cap: u64) -> io::Result<(usize, u64)> {
     Ok((evicted, total))
 }
 
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,17 +343,6 @@ mod tests {
         let files: Vec<String> = parse_listing(html).into_iter().map(|entry| entry.file).collect();
         assert_eq!(files, ["torn paper.jpg", "a.png"]);
         assert_eq!(percent_encode("torn paper.jpg"), "torn%20paper.jpg");
-    }
-
-    #[test]
-    fn sources_are_named_from_their_url() {
-        let mut config = Config::default();
-        assert_eq!(config.add("https://box.example:8443/favorites", None), Ok("favorites".to_owned()));
-        assert_eq!(config.sources[0].url, "https://box.example:8443/favorites/");
-        assert_eq!(config.add("https://box.example/x/", Some("Studio Box!")), Ok("studiobox".to_owned()));
-        assert!(config.add("ftp://box/", None).is_err());
-        config.add("https://other/favorites/", None).expect("re-add");
-        assert_eq!(config.sources.len(), 2, "same name updates");
     }
 
     #[test]

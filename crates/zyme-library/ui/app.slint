@@ -1,7 +1,8 @@
 // Library: the Pool, the folders you've added and the tags in use on the left; a folder
 // or a tag's pictures in the middle, as a grid you scale with the size
 // control at the bottom right; the selection, its tags and where it came from
-// on the right. A double-click shows a picture large, over the grid.
+// on the right, or the Pool's options when it's open and nothing is selected.
+// A double-click shows a picture large, over the grid.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZSlider } from "@zyme/controls.slint";
 
@@ -16,6 +17,13 @@ export struct TagRow {
     name: string,
     count: string,
     current: bool,
+}
+
+// A server the Pool fills from.
+export struct PoolSource {
+    name: string,
+    url: string,
+    enabled: bool,
 }
 
 // One picture in the grid.
@@ -288,6 +296,17 @@ export component App inherits AppWindow {
     in property <[SelectedTag]> selected-tags;
     // How many of the selection came from a server, so can be kept or rejected.
     in property <int> from-servers;
+    // The Pool's options: how full, the last sync, its servers, its limits.
+    in property <bool> pool-options;
+    in property <string> pool-full;
+    in property <float> pool-fill;
+    in property <string> pool-last;
+    in property <string> pool-problems;
+    in property <bool> pool-syncing;
+    in property <bool> pool-can-sync;
+    in property <[PoolSource]> pool-sources;
+    in property <float> pool-cap;
+    in property <float> pool-batch;
     // The large view.
     in property <bool> viewing;
     in property <bool> view-ready;
@@ -299,6 +318,10 @@ export component App inherits AppWindow {
     callback open-folder(int);
     callback open-tag(string);
     callback open-pool(int);
+    callback sync-now();
+    callback toggle-source(int);
+    callback cap-changed(float);
+    callback batch-changed(float);
     callback keep-selected();
     callback reject-selected();
     callback press(int, bool, bool);
@@ -511,8 +534,112 @@ export component App inherits AppWindow {
                     padding: 16px;
                     spacing: 10px;
 
-                    Label { text: root.selected-count > 1 ? root.selected-count + " SELECTED" : "SELECTED"; }
-                    if root.selected-count == 0: Text { text: "Nothing selected."; color: Theme.muted; font-size: Theme.text-sm; }
+                    // The Pool's options, in place of an empty selection.
+                    if root.pool-options && root.selected-count == 0: VerticalLayout {
+                        vertical-stretch: 0;
+                        alignment: start;
+                        spacing: 10px;
+
+                        Label { text: "POOL"; }
+                        Text { text: root.pool-full; font-size: Theme.text-sm; color: Theme.ink; }
+                        // How full the cache is against its cap, as a slider's track.
+                        Rectangle {
+                            height: 3px;
+                            Rectangle { y: 1px; height: Theme.hairline; background: Theme.line; }
+                            Rectangle { x: 0; width: parent.width * root.pool-fill; background: Theme.ink; }
+                        }
+                        Text {
+                            text: root.pool-last;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                        }
+                        if root.pool-problems != "": Text {
+                            text: root.pool-problems;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-xs;
+                            color: Theme.alarm;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            ZButton {
+                                text: "sync now";
+                                enabled: root.pool-can-sync;
+                                clicked => {
+                                    root.sync-now();
+                                    keys.focus();
+                                }
+                            }
+                        }
+
+                        HRule { }
+                        Label { text: root.pool-sources.length == 1 ? "SERVER" : "SERVERS"; }
+                        if root.pool-sources.length == 0: Text {
+                            text: "None: the Pool is only yours.";
+                            color: Theme.muted;
+                            font-size: Theme.text-sm;
+                        }
+                        for source[index] in root.pool-sources: VerticalLayout {
+                            spacing: 2px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: source.name;
+                                    font-size: Theme.text-sm;
+                                    color: source.enabled ? Theme.ink : Theme.muted;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                ZButton {
+                                    text: source.enabled ? "on" : "off";
+                                    active: source.enabled;
+                                    clicked => {
+                                        root.toggle-source(index);
+                                        keys.focus();
+                                    }
+                                }
+                            }
+                            Text {
+                                text: source.url;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: Theme.muted;
+                                overflow: elide;
+                            }
+                        }
+
+                        HRule { }
+                        Label { text: "LIMITS"; }
+                        ZSlider {
+                            label: "CAP · GB";
+                            value: root.pool-cap;
+                            minimum: 1;
+                            maximum: 32;
+                            integer: true;
+                            changed(value) => { root.cap-changed(value); }
+                        }
+                        ZSlider {
+                            label: "PER SYNC";
+                            value: root.pool-batch;
+                            minimum: 10;
+                            maximum: 200;
+                            integer: true;
+                            changed(value) => { root.batch-changed(value); }
+                        }
+                        Text {
+                            text: "The oldest from a server go first when it's over the cap, at the next sync.";
+                            color: Theme.muted;
+                            font-size: Theme.text-xs;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if !root.pool-options || root.selected-count > 0: Label {
+                        text: root.selected-count > 1 ? root.selected-count + " SELECTED" : "SELECTED";
+                    }
+                    if !root.pool-options && root.selected-count == 0: Text { text: "Nothing selected."; color: Theme.muted; font-size: Theme.text-sm; }
                     if root.selected-count == 1: Picture {
                         height: 180px;
                         source: root.selected-thumb;

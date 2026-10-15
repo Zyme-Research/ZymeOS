@@ -25,7 +25,8 @@ One folder, always present, that every random pull in Zyme comes from. Apps neve
 - **`~/Pool`, visible in the home folder.** `~/Pool/` itself and any folders you make in it are **yours**: the manager never deletes or moves anything there. Server images live in **`~/Pool/.sources/<source>/`**, the cache, which only the manager fills and empties. *You're meant to drop things into it, so it sits where you'd look. And the one rule that makes a cache safe beside your own files: eviction can only touch what the manager fetched.*
 - **A layer pulled from the cache points at the server, not the Pool.** Its `derived_from` is the image's server URL or ID; a path is used only for your own material. *Lineage then survives the cache turning over.*
 - **Pulling uses nothing up.** An image stays in the Pool after it's pulled, and a session gets no repeats until it has seen everything once.
-- **Browsing and curating happen in the library**, where the Pool is always in the sidebar. The manager app is settings only: sources, the cap, how full it is, the last sync, "sync now". *One tool per job: the library already shows a folder as a grid.*
+- **Browsing and curating happen in the library**, where the Pool is always in the sidebar. *One tool per job: the library already shows a folder as a grid.*
+- **The Pool's options live on the Pool, not in a separate manager app.** *Revised 14 October 2026.* When the library is on the Pool and nothing is selected, the right-hand panel shows how full it is, the last sync, "sync now", its servers (on or off), the cap and the batch. *The Pool is a folder with options of its own, like a smart folder: the options belong to the folder, so they sit beside it rather than in another window.*
 
 ## 3. Leaning
 
@@ -49,8 +50,10 @@ Each **[suggested]** below is a default to accept, reject or argue with.
 - **[leaning] One cap, a size on disk across every source**: 2 GB by default. *Disk is what you actually run out of.*
 - **[leaning] Each sync fetches a random batch** (50 by default) of images not yet seen from each source. *Random, so a big server fills the Pool with a sample, not its first files in name order.*
 - **[leaning] When over the cap, the oldest fetched image goes first**, and it's forgotten, so a later sync may bring it back. *The Pool keeps turning over, which answers the "firehose" caution (`CONTEXT.md` §4.7) with a fixed size, and the "recursion converges" one by bringing in fresh material.*
-- **[leaning] A sync runs at login and on demand.** The session starts `zyme-pool sync` once; `zyme-pool sync` runs it any time. *A timer can come later; one batch per login is a pace you can feel.*
+- **[leaning] A sync runs at login and on demand.** The session starts `zyme-pool sync --wait` once; `zyme-pool sync` runs it any time. *`--wait` tries an unreachable server again for up to 90 s, because the login sync starts in the same instant as the network. "Sync now" doesn't wait: it reports at once.* *A timer can come later; one batch per login is a pace you can feel.*
 - **The sources and the cap are a machine setting,** in `<config>/zyme/pool.json`, not in the Pool and not in this repo. *A server's address is yours, not the OS's.*
+- **[leaning] One sync at a time, and each leaves a record.** A running sync holds `.sources/.sync.lock` (broken after 30 minutes, as a sync that died). The last one leaves `.sources/.zyme-sync.json`: when it finished, how many it fetched and let go, and what went wrong. *The sync at login and a "sync now" can't fetch into the same cache at once, and any app can show how the sync is doing without talking to it.*
+- **The favourites funnel is a stand-in.** The recursion server's favourites folder is the one server for now; a different server infrastructure comes later. *So the Pool treats a server as one HTTP folder and nothing more: no discovering folders, no accounts.*
 
 **Curation**
 
@@ -87,7 +90,7 @@ Built in stages, each useful on its own:
 1. **The folder and the pull.** `~/Pool` exists (made by the session and by `zyme-pool` if missing). The `zyme-pool` crate's `pull(n)` returns random images from it, with no repeats per session. Promise imports through it. No server yet: you fill the Pool by hand.
 2. **The manager, from the command line.** `zyme-pool sync` fetches from HTTP folder sources into `.sources/`, keeps under the cap, evicts the oldest first and keeps provenance. Sources and the cap live in `~/.config/zyme/pool.json`. The session runs it at login.
 3. **Curation.** Keep and reject; the Pool always in the library's sidebar.
-4. **The manager app.** The settings window in the desktop language.
+4. **The Pool's options.** In the library, beside the Pool (§2).
 5. **Private pairing** with the recursion server (Phase 6).
 
 Stage 1 is a day; stages 2 and 3 come before Promise ships; 4 and 5 can wait.
@@ -120,6 +123,18 @@ Stage 1 is a day; stages 2 and 3 come before Promise ships; 4 and 5 can wait.
   - The Pool isn't yet a place in Files.
   - There's no undo for reject, by design: it's the server's copy that remains.
   - Not clicked through by hand: keep, reject and the counts were driven through the library's own code in tests, and the sidebar was checked in a live window.
+
+**Stage 4 built 14 October 2026** (zyme-pool 0.3.0, zyme-library 0.2.0):
+- **The Pool's options panel.** On the Pool with nothing selected, the library's right panel shows the cache against its cap as a hairline gauge, the last sync ("synced 3 min ago · 50 new", or what went wrong, in the alarm hue), "sync now", each server with an on/off switch and its URL, and sliders for the cap (1–32 GB) and the batch per sync (10–200).
+- **"Sync now" runs the `zyme-pool sync` command**: the one beside the library, else the one on the path. *The library still links no HTTP client.*
+- **The library follows any sync**, its own or the one at login: once a second it looks for the lock. While a sync runs the counts follow it; when it ends, the grid shows what came.
+- **The settings moved out of the `sync` feature** (`zyme_pool::config`), with the sync's state (`zyme_pool::status`), so the library can read and change them. `zyme-pool status` shows the cache's size and the last sync.
+- **Tested:** one sync at a time, the cache measured without its records (2 tests in `zyme-pool`). The panel's wording, and the library following a sync it didn't start through to showing what came (2 tests in `zyme-library`). Clippy clean. Two real syncs from the favourites (100 more, 98 MB). A second sync started during the first was turned away. The panel was checked in a live window, during a sync and after one.
+- **In the VM** (live ISO, `ZVM_GL=0 ./zvm live`): the first boot showed the panel, and it caught a real fault, the login sync failing on name resolution before the network was up. So the login sync now waits (`--wait`, zyme-pool 0.3.1, zyme-session 0.1.7). On the next boot it fetched 100 at login, and the library opened on the Pool with the panel reading "64 MB of 1.0 GB · synced just now · 100 new".
+- **Gaps:**
+  - "Sync now" wasn't clicked by hand. The sliders were moved on the host, and the ISO carried the result.
+  - Adding or removing a server is still only `zyme-pool add` and `remove`.
+  - Lowering the cap lets pictures go only at the next sync.
 
 ## 8. Connects to
 

@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-10-14 — the Pool, stage 4: its options, on the Pool
+
+- **[decided]** **The Pool's options live on the Pool, in the library**, not in a separate manager app: when nothing is selected, the right panel shows how full it is, the last sync, "sync now", its servers and its limits. *The Pool is like a smart folder, with options of its own; they belong beside it.* This replaces the [decided] "the manager app is settings only" (same day). → `core/pool.md` §2, `apps/library.md` §2
+- **[decided]** **The favourites funnel on the zymebox is the one server for now**, a stand-in for a different server infrastructure to come. So no discovering a server's folders. → `core/pool.md` §3
+- **[leaning]** **One sync at a time, and each leaves a record** in the cache (`.sync.lock`, `.zyme-sync.json`), so the sync at login and "sync now" can't collide, and any app can show how it's going. → `core/pool.md` §3
+- **[leaning]** **The login sync waits for the network** (`zyme-pool sync --wait`: an unreachable server is tried again for up to 90 s). *In the VM it lost the race with the network and failed on name resolution; the panel showed it.* "Sync now" doesn't wait. → `core/pool.md` §3
+- **Built:** zyme-pool 0.3.1 (`config` and `status` outside the `sync` feature; lock; last-sync record; `status` shows both; `sync --wait`), zyme-session 0.1.7 (syncs with `--wait`), zyme-library 0.2.0 (the panel; "sync now" runs `zyme-pool sync`; follows any sync once a second). 4 new tests. Clippy clean. Two real syncs from the favourites; the panel was seen live during and after. `--wait` was tested against a server that came up 8 s late. In the live ISO the login sync fetched 100 and the library showed the panel. "Sync now" wasn't clicked by hand. → `core/pool.md` §7
+
 ## 2026-10-14 — everything in the ISO, and the Pool on the desktop
 
 - **[decided]** **A Pool folder on the desktop.** It sits at top left on the wallpaper, in the session and the contained world alike, and a double-click opens the library on the Pool (`zyme-library --pool`). *The library, not Files, because Files hides the server cache.* → `core/pool.md` §7, `components.md`
