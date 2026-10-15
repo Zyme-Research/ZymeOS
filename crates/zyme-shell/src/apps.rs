@@ -6,6 +6,7 @@
 //! the start menu offers Zyme apps, not everything the host has installed.
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ impl AppInfo {
     /// own. A bare program name is looked for beside the shell's own
     /// executable first: `/usr/bin` in an install, `target/debug` during
     /// development.
-    pub fn spawn(&self, extra: &[&str]) -> io::Result<Child> {
+    pub fn spawn<S: AsRef<OsStr>>(&self, extra: &[S]) -> io::Result<Child> {
         let (program, args) = self
             .exec
             .split_first()

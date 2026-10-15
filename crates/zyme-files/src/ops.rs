@@ -90,7 +90,7 @@ pub fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
     // A folder's dot isn't an extension: `photos.old` becomes `photos.old 2`.
     // A bundle's is: `collage.zyme` becomes `collage 2.zyme`.
     let (stem, ext) = match (path.file_stem(), path.extension()) {
-        (Some(stem), Some(ext)) if !first.is_dir() || crate::listing::is_bundle(&first) => (stem, Some(ext)),
+        (Some(stem), Some(ext)) if !first.is_dir() || zyme_files::listing::is_bundle(&first) => (stem, Some(ext)),
         _ => (name, None),
     };
     (2..)

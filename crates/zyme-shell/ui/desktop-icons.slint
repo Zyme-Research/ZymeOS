@@ -1,7 +1,9 @@
-// What sits on the desktop itself, over the wallpaper: for now one folder,
-// the Pool (core/pool.md), which every random pull comes from. A click
-// selects it, a double-click opens it in the library.
-import { Theme } from "theme.slint";
+// What sits on the desktop itself, over the wallpaper: the Pool
+// (core/pool.md), pinned first, then whatever is in the Desktop folder. Rust
+// owns the list and the selection (src/desktop.rs); this lays them out and
+// reports presses. A press selects (Ctrl toggles, Shift selects a run), a
+// press on bare wallpaper clears, a double-click opens.
+import { Theme, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
 
 // A folder drawn in hairlines: a tab over a body, ink on the ground.
@@ -29,42 +31,86 @@ component FolderGlyph inherits Rectangle {
     }
 }
 
-export component DesktopIcons inherits Rectangle {
-    property <bool> selected;
+// One icon. The selection is boxed in ink over a scrim, hover is the 22%
+// line: the same rule as a zyme-files grid cell, plus the scrim the
+// wallpaper needs under a label.
+component DesktopTile inherits Rectangle {
+    in property <DesktopItem> item;
+    callback pressed(bool, bool);
+    callback activated();
 
-    pool := Rectangle {
-        x: 24px;
-        y: 24px;
-        width: 92px;
-        height: 92px;
-        border-width: Theme.hairline;
-        border-color: root.selected ? Theme.ink : touch.has-hover ? Theme.line : transparent;
-        background: root.selected ? Theme.scrim : transparent;
+    border-width: Theme.hairline;
+    border-color: root.item.selected ? Theme.ink : touch.has-hover ? Theme.line : transparent;
+    background: root.item.selected ? Theme.scrim : transparent;
+    animate border-color { duration: Theme.border-motion; }
 
-        VerticalLayout {
-            padding: 8px;
-            spacing: 8px;
-            alignment: center;
-            HorizontalLayout {
-                alignment: center;
-                FolderGlyph { }
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        Rectangle {
+            vertical-stretch: 1;
+            if root.item.folder: FolderGlyph { }
+            // An image shows itself: the work carries the colour.
+            if root.item.has-thumb: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.item.thumb;
+                image-fit: contain;
             }
-            Text {
-                text: "Pool";
+            // Other files show their kind as type, the way apps show a glyph.
+            if !root.item.folder && !root.item.has-thumb: Text {
+                text: root.item.glyph == "" ? "—" : root.item.glyph;
                 font-family: Theme.mono;
-                font-size: Theme.text-sm;
-                color: Theme.ink;
-                horizontal-alignment: center;
+                font-size: Theme.text-md;
+                font-weight: 500;
+                color: Theme.muted;
             }
         }
+        // One line, cut short at the end, as in zyme-files' grid.
+        Text {
+            text: root.item.name;
+            font-size: Theme.text-xs;
+            color: Theme.ink;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
 
-        touch := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.selected = true; }
-            double-clicked => {
-                root.selected = false;
-                ShellState.open-pool();
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.pressed(event.modifiers.control, event.modifiers.shift);
             }
         }
+        double-clicked => { root.activated(); }
+    }
+}
+
+export component DesktopIcons inherits Rectangle {
+    // Column-first from the top left: down a column, then the next one over.
+    property <length> margin: 24px;
+    property <length> pitch: 104px;
+    property <length> gap: 8px;
+    property <int> per-column: max(1, floor((root.height - 2 * root.margin + root.gap) / root.pitch));
+
+    // Under the icons: a press on bare wallpaper clears the selection.
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                ShellState.desktop-clear();
+            }
+        }
+    }
+
+    for item[index] in ShellState.desktop: DesktopTile {
+        x: root.margin + floor(index / root.per-column) * root.pitch;
+        y: root.margin + mod(index, root.per-column) * root.pitch;
+        width: root.pitch - root.gap;
+        height: root.pitch - root.gap;
+        item: item;
+        pressed(ctrl, shift) => { ShellState.desktop-press(index, ctrl, shift); }
+        activated => { ShellState.desktop-open(index); }
     }
 }

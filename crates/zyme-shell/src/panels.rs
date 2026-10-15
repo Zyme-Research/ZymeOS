@@ -62,7 +62,8 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// The whole output, under every window.
+    /// The whole output, under every window. It takes the keyboard when
+    /// clicked, so the desktop's icons see Ctrl and Shift.
     pub fn wallpaper() -> Self {
         Self {
             namespace: "zyme-wallpaper",
@@ -70,7 +71,7 @@ impl Spec {
             anchor: Anchor::all(),
             height: 0,
             exclusive_zone: -1,
-            keyboard: KeyboardInteractivity::None,
+            keyboard: KeyboardInteractivity::OnDemand,
             input_height: None,
         }
     }
@@ -577,6 +578,17 @@ impl Wl {
     }
 }
 
+/// The modifiers the desktop's selection reads.
+fn modifier(keysym: Keysym) -> Option<Key> {
+    match keysym {
+        Keysym::Shift_L => Some(Key::Shift),
+        Keysym::Shift_R => Some(Key::ShiftR),
+        Keysym::Control_L => Some(Key::Control),
+        Keysym::Control_R => Some(Key::ControlR),
+        _ => None,
+    }
+}
+
 /// Slint takes keys as text: printable keys as themselves, the rest as
 /// private-use characters (`slint::platform::Key`).
 fn key_text(event: &KeyEvent) -> Option<SharedString> {
@@ -718,15 +730,24 @@ impl KeyboardHandler for Wl {
         surface: &WlSurface,
         _: u32,
         _: &[u32],
-        _: &[Keysym],
+        held: &[Keysym],
     ) {
         self.keyboard_focus = Some(surface.clone());
         self.pending.push(Pending::Input(surface.clone(), WindowEvent::WindowActiveChanged(true)));
+        // Ctrl or Shift already down as focus arrives (a Ctrl-click on the
+        // desktop): Slint only learns modifiers from their presses.
+        for key in held.iter().filter_map(|&keysym| modifier(keysym)) {
+            self.pending.push(Pending::Input(surface.clone(), WindowEvent::KeyPressed { text: key.into() }));
+        }
     }
 
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, surface: &WlSurface, _: u32) {
         self.keyboard_focus = None;
         self.pending.push(Pending::Input(surface.clone(), WindowEvent::WindowActiveChanged(false)));
+        // Their releases go elsewhere now, so let go of them here.
+        for key in [Key::Control, Key::ControlR, Key::Shift, Key::ShiftR] {
+            self.pending.push(Pending::Input(surface.clone(), WindowEvent::KeyReleased { text: key.into() }));
+        }
     }
 
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {

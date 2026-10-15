@@ -10,6 +10,12 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [02] #2 — Desktop shows the contents of ~/Desktop (2026-10-15)
+What: The shell's desktop lists the Pool then the platform Desktop folder (created if missing, dot-files hidden) in a column-first name-sorted grid with zyme-thumbs thumbnails, polls it for changes, selects like zyme-files, and opens folders in zyme-files and files with the platform default; both shapes.
+Where: PR #12
+Choices: polling on the shell's 1 s tick (no notify crate); zyme-files gained a lib target (`zyme_files::listing`) for reuse; pure natural name sort (folders not first); 104px pitch / 96px tiles / 24px margin; one-line elided sans text-xs labels like zyme-files' grid; 128px thumbnails; wallpaper layer surface takes keyboard OnDemand so Ctrl/Shift reach it; selection rule re-implemented from zyme-files' press.
+Files: crates/zyme-shell/src/desktop.rs, crates/zyme-shell/src/main.rs, crates/zyme-shell/src/panels.rs, crates/zyme-shell/ui/desktop-icons.slint, crates/zyme-files/src/lib.rs, components.md
+
 ## [01] #1 — Write down the issue workflow in CONTEXT.md and CLAUDE.md (2026-10-15)
 What: Added an "Issues" subsection to CONTEXT.md §10 (labels, priority, routing by scope, author-only promotion, order prefix and dependencies, WORKLOG, relation to components.md) and a matching rule in CLAUDE.md.
 Where: master

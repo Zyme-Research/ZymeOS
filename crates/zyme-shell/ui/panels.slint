@@ -23,11 +23,11 @@ export component WallpaperPanel inherits Window {
         image-fit: cover;
     }
 
-    // Clear of the top bar, which is its own surface over this one.
+    // Clear of the bars, which are their own surfaces over this one.
     DesktopIcons {
         y: Metrics.bar;
         width: parent.width;
-        height: parent.height - Metrics.bar;
+        height: parent.height - Metrics.bar - Metrics.taskbar;
     }
 }
 

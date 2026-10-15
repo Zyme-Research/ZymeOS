@@ -20,3 +20,16 @@ export struct AppEntry {
     // Two letters of JetBrains Mono: the iconography. Apps carry no colour.
     glyph: string,
 }
+
+// One icon on the desktop. The first is always the Pool; the rest are the
+// Desktop folder's entries, in the order the grid lays them out.
+export struct DesktopItem {
+    name: string,
+    // Drawn as a folder: the Pool and real folders. Bundles are files here.
+    folder: bool,
+    // A file without a thumbnail shows its kind as type, as zyme-files does.
+    glyph: string,
+    thumb: image,
+    has-thumb: bool,
+    selected: bool,
+}

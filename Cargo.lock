@@ -6499,6 +6499,10 @@ name = "zyme-shell"
 version = "0.4.2"
 dependencies = [
  "chrono",
+ "dirs",
+ "futures-channel",
+ "futures-core",
+ "open",
  "pollster 1.0.1",
  "raw-window-handle",
  "signal-hook",
@@ -6508,6 +6512,8 @@ dependencies = [
  "wayland-client",
  "wayland-protocols-wlr",
  "zyme-app",
+ "zyme-files",
+ "zyme-thumbs",
 ]
 
 [[package]]

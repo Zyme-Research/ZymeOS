@@ -1,0 +1,387 @@
+//! The desktop: the Pool, pinned first, then the contents of the platform's
+//! Desktop folder (`~/Desktop`, or the XDG user dir when one is set; the
+//! Desktop folder on macOS and Windows).
+//!
+//! [`Folder`] is the state with no UI in it: what's in the folder, in order,
+//! and what's selected, so both are tested without a window. [`Desktop`]
+//! turns it into the rows `desktop-icons.slint` draws, with thumbnails from
+//! `zyme-thumbs`.
+//!
+//! The folder is watched by polling on the shell's one-second tick: a cheap
+//! stamp of names, kinds and modification times, and a full read only when
+//! that changes. *No new dependency or platform watcher, the same on every
+//! platform, and a Desktop folder is small.*
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::SystemTime;
+
+use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
+use zyme_files::listing::{self, Entry};
+use zyme_thumbs::{self as thumbs, Thumbnailer};
+
+use crate::DesktopItem;
+
+/// What an icon stands for. Selection is kept by item, not by position, so
+/// it survives the folder changing under it.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Item {
+    Pool,
+    Path(PathBuf),
+}
+
+/// What a double-click on an icon does.
+pub enum Open {
+    Pool,
+    Folder(PathBuf),
+    File(PathBuf),
+}
+
+/// One entry's name, whether it's a directory and when it last changed: what
+/// the poll compares.
+type Stamp = (OsString, bool, Option<SystemTime>);
+
+/// The platform's Desktop folder. Linux without a `user-dirs.dirs` entry
+/// falls back to `~/Desktop`.
+pub fn location() -> Option<PathBuf> {
+    dirs::desktop_dir().or_else(|| dirs::home_dir().map(|home| home.join("Desktop")))
+}
+
+pub struct Folder {
+    dir: Option<PathBuf>,
+    /// The folder's visible entries, sorted by name.
+    entries: Vec<Entry>,
+    stamp: Option<Vec<Stamp>>,
+    selection: HashSet<Item>,
+    /// Where a Shift-press's run starts.
+    anchor: Option<Item>,
+}
+
+impl Folder {
+    pub fn new(dir: Option<PathBuf>) -> Self {
+        Folder { dir, entries: Vec::new(), stamp: None, selection: HashSet::new(), anchor: None }
+    }
+
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// Rereads the folder if anything in it changed, creating it if it's
+    /// missing. True when the entries changed.
+    pub fn refresh(&mut self) -> bool {
+        let Some(dir) = self.dir.as_deref() else { return false };
+        if !dir.is_dir()
+            && let Err(err) = fs::create_dir_all(dir)
+        {
+            // Said once, not every tick.
+            if self.stamp.is_none() {
+                eprintln!("zyme-shell: no desktop folder at {}: {err}", dir.display());
+            }
+        }
+        let stamp = stamp(dir);
+        if self.stamp.as_ref() == Some(&stamp) {
+            return false;
+        }
+        let mut entries = listing::read(dir).unwrap_or_default();
+        entries.retain(|entry| !entry.hidden());
+        entries.sort_by(|a, b| listing::natural(&a.name, &b.name));
+        self.entries = entries;
+        self.stamp = Some(stamp);
+
+        // What was selected and has gone stops being selected.
+        let present: HashSet<Item> = self.items().collect();
+        self.selection.retain(|item| present.contains(item));
+        if self.anchor.as_ref().is_some_and(|anchor| !present.contains(anchor)) {
+            self.anchor = None;
+        }
+        true
+    }
+
+    /// Every icon in layout order: the Pool, then the entries.
+    pub fn items(&self) -> impl Iterator<Item = Item> + '_ {
+        std::iter::once(Item::Pool).chain(self.entries.iter().map(|entry| Item::Path(entry.path.clone())))
+    }
+
+    fn item(&self, index: usize) -> Option<Item> {
+        match index {
+            0 => Some(Item::Pool),
+            _ => self.entries.get(index - 1).map(|entry| Item::Path(entry.path.clone())),
+        }
+    }
+
+    fn index_of(&self, item: &Item) -> Option<usize> {
+        match item {
+            Item::Pool => Some(0),
+            Item::Path(path) => self.entries.iter().position(|entry| entry.path == *path).map(|i| i + 1),
+        }
+    }
+
+    pub fn is_selected(&self, index: usize) -> bool {
+        self.item(index).is_some_and(|item| self.selection.contains(&item))
+    }
+
+    /// A press on icon `index`: plain selects only it, Ctrl toggles it, Shift
+    /// selects the run from the anchor (adding to the selection with Ctrl
+    /// too). The same rule as zyme-files.
+    pub fn press(&mut self, index: usize, toggle: bool, extend: bool) {
+        let Some(item) = self.item(index) else { return };
+        if extend {
+            let from = self.anchor.as_ref().and_then(|anchor| self.index_of(anchor)).unwrap_or(index);
+            if !toggle {
+                self.selection.clear();
+            }
+            let (low, high) = (from.min(index), from.max(index));
+            let run: Vec<Item> = (low..=high).filter_map(|i| self.item(i)).collect();
+            self.selection.extend(run);
+            if self.anchor.is_none() {
+                self.anchor = Some(item);
+            }
+        } else if toggle {
+            if !self.selection.remove(&item) {
+                self.selection.insert(item.clone());
+            }
+            self.anchor = Some(item);
+        } else {
+            self.selection.clear();
+            self.selection.insert(item.clone());
+            self.anchor = Some(item);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.selection.clear();
+        self.anchor = None;
+    }
+
+    pub fn opening(&self, index: usize) -> Option<Open> {
+        match index {
+            0 => Some(Open::Pool),
+            _ => {
+                let entry = self.entries.get(index - 1)?;
+                let path = entry.path.clone();
+                Some(if entry.dir { Open::Folder(path) } else { Open::File(path) })
+            }
+        }
+    }
+}
+
+/// Names, kinds and times of the visible entries, sorted. An unreadable
+/// folder stamps empty, so it reads as an empty desktop.
+fn stamp(dir: &Path) -> Vec<Stamp> {
+    let Ok(items) = fs::read_dir(dir) else { return Vec::new() };
+    let mut stamp: Vec<Stamp> = items
+        .filter_map(Result::ok)
+        .filter(|item| !item.file_name().to_string_lossy().starts_with('.'))
+        .map(|item| {
+            // Follows links, as the listing does.
+            let meta = fs::metadata(item.path()).ok();
+            let dir = meta.as_ref().is_some_and(fs::Metadata::is_dir);
+            (item.file_name(), dir, meta.and_then(|meta| meta.modified().ok()))
+        })
+        .collect();
+    stamp.sort();
+    stamp
+}
+
+/// A thumbnail and the modification time of the file it was made from.
+struct Thumb {
+    modified: Option<SystemTime>,
+    image: Option<Image>,
+}
+
+/// The desktop as the UI sees it: the folder, its rows, its thumbnails.
+pub struct Icons {
+    folder: Folder,
+    rows: Rc<VecModel<DesktopItem>>,
+    thumbnailer: Thumbnailer,
+    /// Made or failed, per file; `image: None` is a file with none to give.
+    thumbs: HashMap<PathBuf, Thumb>,
+}
+
+impl Icons {
+    pub fn new(dir: Option<PathBuf>, thumbnailer: Thumbnailer) -> Self {
+        let mut desktop =
+            Icons { folder: Folder::new(dir), rows: Rc::default(), thumbnailer, thumbs: HashMap::new() };
+        desktop.folder.refresh();
+        desktop.rebuild();
+        desktop
+    }
+
+    pub fn rows(&self) -> ModelRc<DesktopItem> {
+        ModelRc::from(Rc::clone(&self.rows))
+    }
+
+    /// The watch: called once a second.
+    pub fn tick(&mut self) {
+        if self.folder.refresh() {
+            self.rebuild();
+        }
+    }
+
+    pub fn press(&mut self, index: usize, toggle: bool, extend: bool) {
+        self.folder.press(index, toggle, extend);
+        self.mark();
+    }
+
+    pub fn clear(&mut self) {
+        self.folder.clear();
+        self.mark();
+    }
+
+    pub fn opening(&self, index: usize) -> Option<Open> {
+        self.folder.opening(index)
+    }
+
+    fn pool_row(&self) -> DesktopItem {
+        DesktopItem { name: "Pool".into(), folder: true, selected: self.folder.is_selected(0), ..Default::default() }
+    }
+
+    fn row(&self, index: usize, entry: &Entry) -> DesktopItem {
+        let thumb = self.thumbs.get(&entry.path).and_then(|thumb| thumb.image.clone());
+        DesktopItem {
+            name: entry.name.as_str().into(),
+            folder: entry.dir,
+            glyph: SharedString::from(entry.glyph()),
+            has_thumb: thumb.is_some(),
+            thumb: thumb.unwrap_or_default(),
+            selected: self.folder.is_selected(index),
+        }
+    }
+
+    /// New rows for a changed folder, and thumbnails for what needs one.
+    fn rebuild(&mut self) {
+        let entries = self.folder.entries();
+        self.thumbs.retain(|path, _| entries.iter().any(|entry| entry.path == *path));
+        let rows: Vec<DesktopItem> = std::iter::once(self.pool_row())
+            .chain(entries.iter().enumerate().map(|(i, entry)| self.row(i + 1, entry)))
+            .collect();
+        self.rows.set_vec(rows);
+
+        // Images and bundles, unless their thumbnail is for this version.
+        let wanted = entries
+            .iter()
+            .filter(|entry| !entry.dir && thumbs::can_thumbnail(&entry.kind))
+            .filter(|entry| self.thumbs.get(&entry.path).is_none_or(|thumb| thumb.modified != entry.modified))
+            .map(|entry| entry.path.clone())
+            .collect();
+        self.thumbnailer.request(wanted, thumbs::Size::Normal);
+    }
+
+    /// Touches only the rows whose selection changed.
+    fn mark(&self) {
+        for index in 0..self.rows.row_count() {
+            let selected = self.folder.is_selected(index);
+            if let Some(mut row) = self.rows.row_data(index)
+                && row.selected != selected
+            {
+                row.selected = selected;
+                self.rows.set_row_data(index, row);
+            }
+        }
+    }
+
+    /// A thumbnail arrived. Kept against the file's time, so a changed file
+    /// is thumbnailed again.
+    pub fn thumbnail_done(&mut self, done: thumbs::Done) {
+        let Some(position) = self.folder.entries().iter().position(|entry| entry.path == done.path) else { return };
+        let modified = self.folder.entries()[position].modified;
+        let image = done
+            .pixels
+            .map(|pixels| Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height())));
+        if let Some(image) = &image
+            && let Some(mut row) = self.rows.row_data(position + 1)
+        {
+            row.thumb = image.clone();
+            row.has_thumb = true;
+            self.rows.set_row_data(position + 1, row);
+        }
+        self.thumbs.insert(done.path, Thumb { modified, image });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zyme-shell-desktop-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn names(folder: &Folder) -> Vec<&str> {
+        folder.entries().iter().map(|entry| entry.name.as_str()).collect()
+    }
+
+    #[test]
+    fn lists_by_name_without_dot_files_and_follows_changes() {
+        let dir = scratch("list");
+        let mut folder = Folder::new(Some(dir.clone()));
+        assert!(folder.refresh(), "a missing folder is created");
+        assert!(dir.is_dir());
+        assert!(names(&folder).is_empty());
+
+        fs::write(dir.join("scan 10.png"), b"").expect("file");
+        fs::write(dir.join("scan 2.png"), b"").expect("file");
+        fs::write(dir.join(".hidden"), b"").expect("file");
+        fs::create_dir(dir.join("Notes")).expect("folder");
+        assert!(folder.refresh());
+        assert_eq!(names(&folder), ["Notes", "scan 2.png", "scan 10.png"]);
+        assert!(!folder.refresh(), "nothing changed");
+
+        fs::rename(dir.join("scan 2.png"), dir.join("a.png")).expect("rename");
+        assert!(folder.refresh());
+        assert_eq!(names(&folder), ["a.png", "Notes", "scan 10.png"]);
+
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn opens_the_pool_folders_and_files() {
+        let dir = scratch("open");
+        fs::create_dir_all(dir.join("b")).expect("folder");
+        fs::write(dir.join("a.txt"), b"").expect("file");
+        let mut folder = Folder::new(Some(dir.clone()));
+        folder.refresh();
+        assert!(matches!(folder.opening(0), Some(Open::Pool)));
+        assert!(matches!(folder.opening(1), Some(Open::File(path)) if path.ends_with("a.txt")));
+        assert!(matches!(folder.opening(2), Some(Open::Folder(path)) if path.ends_with("b")));
+        assert!(folder.opening(3).is_none());
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn selects_like_the_file_browser() {
+        let dir = scratch("select");
+        fs::create_dir_all(&dir).expect("folder");
+        for name in ["a", "b", "c", "d"] {
+            fs::write(dir.join(name), b"").expect("file");
+        }
+        let mut folder = Folder::new(Some(dir.clone()));
+        folder.refresh();
+        let selected = |folder: &Folder| (0..5).filter(|&i| folder.is_selected(i)).collect::<Vec<_>>();
+
+        folder.press(1, false, false);
+        assert_eq!(selected(&folder), [1]);
+        folder.press(3, true, false);
+        assert_eq!(selected(&folder), [1, 3]);
+        folder.press(1, true, false);
+        assert_eq!(selected(&folder), [3]);
+        folder.press(0, false, true);
+        assert_eq!(selected(&folder), [0, 1], "a run from the anchor, the Pool included");
+        folder.press(3, true, true);
+        assert_eq!(selected(&folder), [0, 1, 2, 3], "Ctrl+Shift adds a run");
+        folder.clear();
+        assert!(selected(&folder).is_empty());
+
+        // A selected file that goes away stops being selected.
+        folder.press(4, false, false);
+        fs::remove_file(dir.join("d")).expect("remove");
+        folder.refresh();
+        assert!(selected(&folder).is_empty());
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+}

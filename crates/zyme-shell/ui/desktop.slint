@@ -1,14 +1,14 @@
 // The whole shell in one window: the contained world's shape, and the dev
 // view on any host. The Linux session puts the same pieces on layer-shell
 // surfaces instead (panels.slint).
-import { Theme, Metrics, AppEntry } from "theme.slint";
+import { Theme, Metrics, AppEntry, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
 import { TopBar } from "bar.slint";
 import { Taskbar } from "taskbar.slint";
 import { StartMenu } from "start-menu.slint";
 import { DesktopIcons } from "desktop-icons.slint";
 
-export { AppEntry, ShellState }
+export { AppEntry, DesktopItem, ShellState }
 export { WallpaperPanel, BarPanel, TaskbarPanel, MenuPanel } from "panels.slint";
 
 export component Desktop inherits Window {
@@ -50,7 +50,7 @@ export component Desktop inherits Window {
         DesktopIcons {
             y: Metrics.bar;
             width: parent.width;
-            height: parent.height - Metrics.bar;
+            height: parent.height - Metrics.bar - Metrics.taskbar;
         }
 
         TopBar {

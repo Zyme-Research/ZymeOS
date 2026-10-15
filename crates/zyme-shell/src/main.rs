@@ -1,4 +1,4 @@
-//! Zyme OS desktop shell: top bar, taskbar and start menu.
+//! Zyme OS desktop shell: desktop, top bar, taskbar and start menu.
 //!
 //! The UI lives in `ui/*.slint`; this file feeds it data and handles what it
 //! asks for. It draws in one of two shapes:
@@ -9,12 +9,16 @@
 //!   Zyme session runs on its compositor (`panels.rs`).
 
 mod apps;
+mod desktop;
 #[cfg(target_os = "linux")]
 mod panels;
 #[cfg(target_os = "linux")]
 mod toplevels;
 
 use std::cell::RefCell;
+use std::ffi::OsStr;
+use std::path::Path;
+use std::pin::Pin;
 use std::process::Child;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -22,8 +26,12 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, Model, ModelRc, PlatformError, SharedString, Timer, TimerMode, VecModel};
 
+use futures_core::Stream;
+
 use apps::AppInfo;
+use desktop::{Icons, Open};
 use toplevels::{Window, WindowList};
+use zyme_thumbs::Thumbnailer;
 
 slint::include_modules!();
 
@@ -31,6 +39,8 @@ slint::include_modules!();
 const SHELL_ID: &str = "zyme-shell";
 /// What the Pool's folder on the desktop opens: the library, on the Pool.
 const POOL_APP: &str = "zyme-library";
+/// What a folder on the desktop opens in.
+const FILES_APP: &str = "zyme-files";
 
 /// Without a compositor to ask, the shell tracks the processes it starts.
 #[cfg(not(target_os = "linux"))]
@@ -227,6 +237,8 @@ struct Shell {
     /// The compositor's window list; without it the taskbar follows `children`.
     windows: Option<WindowList>,
     focused: RefCell<SharedString>,
+    /// The icons on the wallpaper.
+    desktop: RefCell<Icons>,
 }
 
 impl Shell {
@@ -243,15 +255,25 @@ impl Shell {
     }
 
     fn launch(&self, id: &SharedString) {
-        self.start(id, &[]);
+        self.start::<&str>(id, &[]);
     }
 
-    /// The Pool's folder on the desktop opens the library on the Pool.
-    fn open_pool(&self) {
-        self.start(&SharedString::from(POOL_APP), &["--pool"]);
+    /// A double-click on the desktop. The Pool's folder opens the library on
+    /// the Pool, a folder opens in Files, a file in the platform's default
+    /// app (as zyme-files opens it).
+    fn open_icon(&self, index: usize) {
+        let opening = self.desktop.borrow().opening(index);
+        match opening {
+            Some(Open::Pool) => self.start(&SharedString::from(POOL_APP), &["--pool"]),
+            Some(Open::Folder(dir)) if self.registry.iter().any(|app| app.id == FILES_APP) => {
+                self.start(&SharedString::from(FILES_APP), &[dir.as_os_str()]);
+            }
+            Some(Open::Folder(path) | Open::File(path)) => open_path(&path),
+            None => {}
+        }
     }
 
-    fn start(&self, id: &SharedString, extra: &[&str]) {
+    fn start<S: AsRef<OsStr>>(&self, id: &SharedString, extra: &[S]) {
         self.set_start_open(false);
         let Some(app) = self.registry.iter().find(|app| *id == app.id.as_str()) else {
             eprintln!("zyme-shell: {id} isn't installed");
@@ -284,8 +306,10 @@ impl Shell {
         self.set_focused(focused);
     }
 
-    /// Once a second: the clock, and reaping apps that have exited.
+    /// Once a second: the clock, the desktop folder's watch, and reaping
+    /// apps that have exited.
     fn tick(&self) {
+        self.desktop.borrow_mut().tick();
         let clock = clock_text();
         self.surfaces.each(|state| state.set_clock(clock.clone()));
         self.children.borrow_mut().retain_mut(|(id, child)| match child.try_wait() {
@@ -327,8 +351,10 @@ impl Shell {
         let running = ModelRc::from(Rc::clone(&self.running));
         let results = ModelRc::from(Rc::clone(&self.results));
         let clock = clock_text();
+        let icons = self.desktop.borrow().rows();
         self.surfaces.each(|state| {
             state.set_running(running.clone());
+            state.set_desktop(icons.clone());
             state.set_results(results.clone());
             state.set_clock(clock.clone());
 
@@ -337,7 +363,13 @@ impl Shell {
             let shell = Rc::downgrade(self);
             state.on_launch(move |id| with(&shell, |shell| shell.launch(&id)));
             let shell = Rc::downgrade(self);
-            state.on_open_pool(move || with(&shell, Shell::open_pool));
+            state.on_desktop_press(move |index, toggle, extend| {
+                with(&shell, |shell| shell.desktop.borrow_mut().press(index_of(index), toggle, extend));
+            });
+            let shell = Rc::downgrade(self);
+            state.on_desktop_clear(move || with(&shell, |shell| shell.desktop.borrow_mut().clear()));
+            let shell = Rc::downgrade(self);
+            state.on_desktop_open(move |index| with(&shell, |shell| shell.open_icon(index_of(index))));
             let shell = Rc::downgrade(self);
             state.on_activate(move |id| with(&shell, |shell| shell.activate(&id)));
             let shell = Rc::downgrade(self);
@@ -349,6 +381,17 @@ impl Shell {
                 with(&shell, |shell| shell.windows_changed(cells, &focused));
             });
         });
+    }
+}
+
+/// Slint counts in `i32`; a negative index matches no icon.
+fn index_of(index: i32) -> usize {
+    usize::try_from(index).unwrap_or(usize::MAX)
+}
+
+fn open_path(path: &Path) {
+    if let Err(err) = open::that_detached(path) {
+        eprintln!("zyme-shell: could not open {}: {err}", path.display());
     }
 }
 
@@ -400,6 +443,10 @@ fn main() -> Result<(), PlatformError> {
         hop.post(move |state| state.invoke_windows_changed(ModelRc::new(VecModel::from(cells)), focused));
     });
 
+    // Thumbnails are made on worker threads and come back here.
+    let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
+    let icons = Icons::new(desktop::location(), Thumbnailer::new(send));
+
     let shell = Rc::new(Shell {
         surfaces,
         results: Rc::new(VecModel::from(matching(&registry, ""))),
@@ -408,8 +455,19 @@ fn main() -> Result<(), PlatformError> {
         children: RefCell::default(),
         windows,
         focused: RefCell::default(),
+        desktop: RefCell::new(icons),
     });
     shell.connect();
+
+    let receiving = Rc::downgrade(&shell);
+    let thumbs = slint::spawn_local(async move {
+        while let Some(done) = std::future::poll_fn(|cx| Pin::new(&mut thumbnails).poll_next(cx)).await {
+            with(&receiving, |shell| shell.desktop.borrow_mut().thumbnail_done(done));
+        }
+    });
+    if let Err(err) = thumbs {
+        eprintln!("zyme-shell: no desktop thumbnails: {err}");
+    }
 
     let clock = Timer::default();
     let ticking = Rc::downgrade(&shell);

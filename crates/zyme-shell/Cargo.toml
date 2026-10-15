@@ -1,7 +1,7 @@
 [package]
 name = "zyme-shell"
 version = "0.4.2"
-description = "Zyme OS desktop shell: top bar, taskbar and start menu"
+description = "Zyme OS desktop shell: desktop, top bar, taskbar and start menu"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -12,6 +12,16 @@ slint = { workspace = true, features = ["unstable-wgpu-30"] }
 # The desktop language's tokens and fonts, shared with the apps.
 zyme-app.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# The desktop: the platform's Desktop folder, read and ordered the way the
+# file browser reads it, with the thumbnails (and cache) it shares with the
+# library. Files open in the platform's default app, as in zyme-files.
+dirs = "7"
+open = "5"
+zyme-files = { path = "../zyme-files" }
+zyme-thumbs = { path = "../zyme-thumbs" }
+# Finished thumbnails report back to the UI thread.
+futures-channel = "0.3"
+futures-core = "0.3"
 
 # The Linux platform layer: the compositor's window list for the taskbar, and
 # the layer-shell panels (`--panels`). winit already links the Wayland crates.

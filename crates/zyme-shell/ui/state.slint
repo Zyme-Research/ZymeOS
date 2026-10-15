@@ -1,7 +1,7 @@
 // The shell's state, owned by Rust. Every surface (the one window, or each
 // layer-shell panel) holds its own copy of this global; Rust keeps them all
 // in step, so the start menu can live on one surface and its button on another.
-import { AppEntry } from "theme.slint";
+import { AppEntry, DesktopItem } from "theme.slint";
 
 export global ShellState {
     in property <string> clock;
@@ -17,8 +17,15 @@ export global ShellState {
     callback launch(string);
     callback activate(string);
     callback query-changed(string);
-    // Opens the Pool, from its folder on the desktop.
-    callback open-pool();
+    // The desktop's icons: the Pool, then the Desktop folder's entries.
+    in property <[DesktopItem]> desktop;
+    // A press on icon `index`, with Ctrl (toggle) and Shift (run).
+    callback desktop-press(int, bool, bool);
+    // A press on the bare wallpaper.
+    callback desktop-clear();
+    // A double-click: the Pool opens the library, a folder opens in Files,
+    // a file in the platform's default app.
+    callback desktop-open(int);
 
     // Rust to Rust: how the compositor's window list, read on its own
     // thread, reaches the shell's state on the UI thread.
