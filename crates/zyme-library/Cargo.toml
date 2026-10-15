@@ -1,6 +1,6 @@
 [package]
 name = "zyme-library"
-version = "0.3.0"
+version = "0.3.1"
 description = "Zyme OS library: the pictures in the folders you add, and where each came from"
 edition.workspace = true
 license.workspace = true
@@ -17,6 +17,9 @@ zyme-format = { path = "../zyme-format" }
 # The Pool: always in the sidebar, curated here (keep and reject), and where
 # a server URL in derived_from leads.
 zyme-pool = { path = "../zyme-pool" }
+# How an open view notices the disk changing: the stamp the desktop and the
+# file browser poll with too.
+zyme-files = { path = "../zyme-files" }
 # The folder list is a setting: <config>/zyme/library.json.
 dirs = "7"
 serde = { version = "1", features = ["derive"] }

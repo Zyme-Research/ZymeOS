@@ -8,9 +8,10 @@
 //! `zyme-thumbs`.
 //!
 //! The folder is watched by polling on the shell's one-second tick: a cheap
-//! stamp of names, kinds and modification times, and a full read only when
-//! that changes. *No new dependency or platform watcher, the same on every
-//! platform, and a Desktop folder is small.*
+//! stamp of names, kinds and modification times (`zyme_files::listing::Stamp`,
+//! the one `zyme-files` and the library poll with too), and a full read only
+//! when that changes. *No new dependency or platform watcher, the same on
+//! every platform, and a Desktop folder is small.*
 //!
 //! "New folder" names first and asks after: it makes `untitled folder` (or
 //! `untitled folder 2`…) through `zyme_files::ops`, the file browser's own
@@ -45,7 +46,6 @@
 //! Ctrl+V, and is selected. The Pool is never cut or copied.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -54,7 +54,7 @@ use std::time::SystemTime;
 
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 use zyme_files::clipboard::{self, Clip, Clipboard};
-use zyme_files::listing::{self, Entry};
+use zyme_files::listing::{self, Entry, Stamp};
 use zyme_files::ops::{self, Paste};
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
@@ -90,10 +90,6 @@ pub struct Summary {
 /// What "New folder" calls a folder before it's renamed.
 pub const UNTITLED: &str = "untitled folder";
 
-/// One entry's name, whether it's a directory and when it last changed: what
-/// the poll compares.
-type Stamp = (OsString, bool, Option<SystemTime>);
-
 /// The platform's Desktop folder. Linux without a `user-dirs.dirs` entry
 /// falls back to `~/Desktop`.
 pub fn location() -> Option<PathBuf> {
@@ -104,7 +100,7 @@ pub struct Folder {
     dir: Option<PathBuf>,
     /// The folder's visible entries, sorted by name.
     entries: Vec<Entry>,
-    stamp: Option<Vec<Stamp>>,
+    stamp: Option<Stamp>,
     selection: HashSet<Item>,
     /// Where a Shift-press's run starts.
     anchor: Option<Item>,
@@ -133,7 +129,8 @@ impl Folder {
                 eprintln!("zyme-shell: no desktop folder at {}: {err}", dir.display());
             }
         }
-        let stamp = stamp(dir);
+        // Dot files are never shown, so they never count as a change.
+        let stamp = Stamp::of(dir, false);
         if self.stamp.as_ref() == Some(&stamp) {
             return false;
         }
@@ -354,24 +351,6 @@ pub fn drop_target(folder: &Folder, movers: &[Item], under: &[Item]) -> Option<I
 
 /// Where the Pool's folder is, asked for at each drop onto the Pool.
 pub type PoolDir = fn() -> io::Result<PathBuf>;
-
-/// Names, kinds and times of the visible entries, sorted. An unreadable
-/// folder stamps empty, so it reads as an empty desktop.
-fn stamp(dir: &Path) -> Vec<Stamp> {
-    let Ok(items) = fs::read_dir(dir) else { return Vec::new() };
-    let mut stamp: Vec<Stamp> = items
-        .filter_map(Result::ok)
-        .filter(|item| !item.file_name().to_string_lossy().starts_with('.'))
-        .map(|item| {
-            // Follows links, as the listing does.
-            let meta = fs::metadata(item.path()).ok();
-            let dir = meta.as_ref().is_some_and(fs::Metadata::is_dir);
-            (item.file_name(), dir, meta.and_then(|meta| meta.modified().ok()))
-        })
-        .collect();
-    stamp.sort();
-    stamp
-}
 
 /// A thumbnail and the modification time of the file it was made from.
 struct Thumb {

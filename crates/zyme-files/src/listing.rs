@@ -2,8 +2,17 @@
 //!
 //! Nothing here touches the UI, so the order and the labels are tested
 //! without a window.
+//!
+//! [`Stamp`] is how an open folder follows the disk: the desktop, the file
+//! browser and the library each poll on a one-second timer they already
+//! have, comparing a stamp of names, kinds and modification times, and read
+//! the folder again only when it changed. *No watcher dependency, the same
+//! on every platform.* Every entry's time is compared, not just the
+//! folder's own: saving over a file in place changes the file's time but
+//! not its folder's, and that file wants a fresh thumbnail.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -70,6 +79,68 @@ fn tree_size(dir: &Path) -> u64 {
             _ => 0,
         })
         .sum()
+}
+
+/// What a poll compares to see whether a folder changed: each entry's path
+/// (relative to the folder), whether it's a directory and when it last
+/// changed, in order. An unreadable folder stamps empty.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Stamp(Vec<(PathBuf, bool, Option<SystemTime>)>);
+
+impl Stamp {
+    /// The entries directly in `dir`, dot files only when `hidden`. Links
+    /// are followed, as [`read`] follows them.
+    pub fn of(dir: &Path, hidden: bool) -> Stamp {
+        let mut marks = Vec::new();
+        mark(dir, Path::new(""), hidden, false, &mut marks);
+        marks.sort();
+        Stamp(marks)
+    }
+
+    /// Everything under `dir`, all the way down: for a view that lists a
+    /// tree, like the Pool's. Dot files are left out but dot folders are gone
+    /// into (the Pool's server caches are under `.sources`). Bundles aren't
+    /// gone into and linked folders aren't followed, so a link can't loop it.
+    pub fn tree(dir: &Path) -> Stamp {
+        let mut marks = Vec::new();
+        mark(dir, Path::new(""), false, true, &mut marks);
+        marks.sort();
+        Stamp(marks)
+    }
+
+    /// The entries in both stamps whose time differs: files whose content
+    /// changed, which want fresh thumbnails. Relative to the folder.
+    pub fn changed<'a>(&'a self, newer: &'a Stamp) -> impl Iterator<Item = &'a Path> {
+        let before: HashMap<&Path, Option<SystemTime>> =
+            self.0.iter().map(|(path, _, modified)| (path.as_path(), *modified)).collect();
+        newer
+            .0
+            .iter()
+            .filter(move |(path, _, modified)| before.get(path.as_path()).is_some_and(|was| was != modified))
+            .map(|(path, _, _)| path.as_path())
+    }
+}
+
+fn mark(dir: &Path, under: &Path, hidden: bool, deep: bool, marks: &mut Vec<(PathBuf, bool, Option<SystemTime>)>) {
+    let Ok(items) = fs::read_dir(dir) else { return };
+    for item in items.filter_map(Result::ok) {
+        let name = item.file_name();
+        let path = item.path();
+        let meta = fs::metadata(&path).ok();
+        let is_dir = meta.as_ref().is_some_and(fs::Metadata::is_dir);
+        let walk = deep && is_dir && item.file_type().is_ok_and(|kind| kind.is_dir()) && !is_bundle(&path);
+        if !hidden && !walk && name.to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let relative = under.join(&name);
+        // A folder that's gone into is stamped by what's in it. Its own time
+        // only says something inside came or went, a dot file included.
+        let modified = if walk { None } else { meta.and_then(|meta| meta.modified().ok()) };
+        marks.push((relative.clone(), is_dir, modified));
+        if walk {
+            mark(&path, &relative, hidden, deep, marks);
+        }
+    }
 }
 
 fn kind(name: &str, dir: bool) -> String {
@@ -225,6 +296,43 @@ mod tests {
         assert_eq!(summary, [("empty.zyme", true, "folder"), ("photos", true, "folder"), ("collage.zyme", false, "zyme")]);
         assert_eq!(entries[2].size, 102);
         assert_eq!(entries[2].glyph(), "ZYME");
+    }
+
+    #[test]
+    fn stamps_change_with_the_folder() {
+        let dir = std::env::temp_dir().join(format!("zyme-files-stamps-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).expect("folder");
+        fs::write(dir.join("a.png"), "x").expect("file");
+        fs::write(dir.join(".hidden"), "x").expect("file");
+        let flat = Stamp::of(&dir, false);
+        assert_eq!(flat.0.len(), 2, "dot files left out");
+        assert_eq!(Stamp::of(&dir, true).0.len(), 3);
+        assert_eq!(flat, Stamp::of(&dir, false), "nothing changed");
+
+        let tree = Stamp::tree(&dir);
+        fs::write(dir.join("sub/.tags"), "x").expect("deep dot file");
+        assert_eq!(tree, Stamp::tree(&dir), "dot files don't count in a tree");
+        fs::create_dir_all(dir.join(".sources/box")).expect("dot folder");
+        let tree = Stamp::tree(&dir);
+        fs::write(dir.join(".sources/box/c.png"), "x").expect("cached");
+        assert_ne!(tree, Stamp::tree(&dir), "dot folders are gone into");
+        let tree = Stamp::tree(&dir);
+        fs::write(dir.join("sub/deep.png"), "x").expect("deep file");
+        assert_eq!(Stamp::of(&dir, false).0.len(), 2, "the flat stamp doesn't look inside sub");
+        assert_ne!(tree, Stamp::tree(&dir), "the tree's does");
+
+        let before = Stamp::of(&dir, false);
+        let file = fs::File::options().write(true).open(dir.join("a.png")).expect("open");
+        file.set_modified(SystemTime::UNIX_EPOCH).expect("touch");
+        let after = Stamp::of(&dir, false);
+        assert_ne!(before, after);
+        assert_eq!(before.changed(&after).collect::<Vec<_>>(), [Path::new("a.png")]);
+
+        fs::remove_file(dir.join("a.png")).expect("delete");
+        assert_ne!(after, Stamp::of(&dir, false));
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(Stamp::of(&dir, false), Stamp::default(), "a gone folder stamps empty");
     }
 
     #[test]

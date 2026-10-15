@@ -18,6 +18,13 @@
 //! so the library never links the HTTP client. `zyme-library --pool` opens on
 //! the Pool, as its folder on the desktop does.
 //!
+//! The folder or Pool view on screen follows the disk: once a second, on the
+//! timer that watches syncs, a stamp of its names, kinds and times
+//! (`zyme_files::listing::Stamp`, the desktop's and `zyme-files`' too) is
+//! compared, and the view is read again only when it changed. The Pool's
+//! stamp covers its whole tree, server caches included, so a sync's
+//! pictures arrive as they land. A tag view isn't watched.
+//!
 //! The state lives here, in [`Library`]; the window only shows it and reports
 //! what was pressed. Every action goes through [`Ctx::act`], which then pushes
 //! the new state to the window. Thumbnails and large views are made on worker
@@ -40,6 +47,7 @@ use futures_core::Stream;
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, VecModel};
 use zyme_pool::config::Config;
 use zyme_pool::status::{self, LastSync};
+use zyme_files::listing::Stamp;
 use zyme_thumbs::{RgbaImage, Size, Thumbnailer};
 
 use folders::{Item, Settings};
@@ -90,6 +98,22 @@ impl PoolView {
     }
 }
 
+/// The view on screen as it was on disk when it was read, for the poll.
+struct Watched {
+    showing: Showing,
+    dir: PathBuf,
+    /// The whole tree (the Pool) or only the folder's own entries.
+    deep: bool,
+    stamp: Stamp,
+}
+
+impl Watched {
+    fn new(showing: Showing, dir: PathBuf, deep: bool) -> Watched {
+        let stamp = if deep { Stamp::tree(&dir) } else { Stamp::of(&dir, false) };
+        Watched { showing, dir, deep, stamp }
+    }
+}
+
 struct Library {
     settings: Settings,
     /// The Pool's folder, wherever its label is, or `None` if it can't be made.
@@ -103,6 +127,8 @@ struct Library {
     /// Whether a sync was running at the last look, from here or not.
     syncing: bool,
     showing: Option<Showing>,
+    /// What the folder or Pool view was read from; a tag view isn't watched.
+    watched: Option<Watched>,
     items: Vec<Item>,
     /// By path, so it survives the grid changing under it.
     selection: HashSet<PathBuf>,
@@ -145,6 +171,7 @@ impl Library {
             sync_child: None,
             syncing: false,
             showing: None,
+            watched: None,
             items: Vec::new(),
             selection: HashSet::new(),
             anchor: None,
@@ -259,6 +286,8 @@ impl Library {
 
     fn open_pool_view(&mut self, view: PoolView) {
         let Some(root) = self.pool.clone() else { return };
+        // Before the read, so a change made during it shows at the next poll.
+        let watched = Watched::new(Showing::Pool(view.clone()), root.clone(), true);
         self.refresh_pool();
         let mut items: Vec<Item> = zyme_pool::images(&root)
             .unwrap_or_default()
@@ -268,6 +297,7 @@ impl Library {
             .collect();
         folders::sort(&mut items);
         self.show(Showing::Pool(view), items);
+        self.watched = Some(watched);
     }
 
     /// Starts `zyme-pool sync`: the one beside this program, else the one on
@@ -402,12 +432,35 @@ impl Library {
 
     fn open_folder(&mut self, index: usize) {
         let Some(dir) = self.settings.folders.get(index).cloned() else { return };
+        let watched = Watched::new(Showing::Folder(index), dir.clone(), false);
         self.reload_tags(&dir);
         let items = folders::scan(&dir).unwrap_or_else(|err| {
             self.error = format!("can't read {}: {err}", dir.display());
             Vec::new()
         });
         self.show(Showing::Folder(index), items);
+        self.watched = Some(watched);
+    }
+
+    /// The poll: shows the folder or Pool view again if anything in it
+    /// changed on disk, and drops the thumbnails of pictures whose time
+    /// changed so they're made again. The selection keeps what's still
+    /// there, and tags are read again with it. True when it did.
+    fn follow_disk(&mut self) -> bool {
+        let Some(watched) = self.watched.as_ref().filter(|watched| self.showing.as_ref() == Some(&watched.showing)) else {
+            return false;
+        };
+        let now = Watched::new(watched.showing.clone(), watched.dir.clone(), watched.deep);
+        if now.stamp == watched.stamp {
+            return false;
+        }
+        let changed: Vec<PathBuf> = watched.stamp.changed(&now.stamp).map(|path| watched.dir.join(path)).collect();
+        for path in changed {
+            self.thumbs.remove(&path);
+            self.unthumbable.remove(&path);
+        }
+        self.reshow();
+        true
     }
 
     /// Gathers every picture with `tag`, from every folder.
@@ -963,15 +1016,16 @@ fn main() -> Result<(), slint::PlatformError> {
     ctx.receive(view_results, Library::view_done)?;
     wire(&app, &ctx);
 
-    // Watches for a sync, ours or the one at login, and for the Pool's label
-    // moving, once a second.
+    // Watches for a sync, ours or the one at login, for the Pool's label
+    // moving, and for the view on screen changing on disk, once a second.
     let sync_timer = slint::Timer::default();
     let c = ctx.clone();
     sync_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
         let Some(app) = c.app.upgrade() else { return };
         let mut library = c.library.borrow_mut();
         let moved = library.follow_pool();
-        if library.poll_sync() || moved {
+        let synced = library.poll_sync();
+        if library.follow_disk() || synced || moved {
             library.present(&app);
         }
     });
@@ -1141,6 +1195,48 @@ mod tests {
         library.open_pool_view(PoolView::All);
         assert_eq!(library.items.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["c.png"]);
         assert!(!library.moved_pool(curated), "moving onto itself changes nothing");
+    }
+
+    #[test]
+    fn the_pool_view_follows_the_disk_and_keeps_tags_and_selection() {
+        let (mut library, root) = library("follow-pool");
+        library.open_pool_view(PoolView::All);
+        assert!(!library.follow_disk(), "nothing changed");
+        select(&mut library, "mine.png");
+        library.add_tag("torn paper");
+        library.follow_disk();
+
+        fs::write(root.join(zyme_pool::SOURCES).join("box/c.jpg"), "x").expect("a sync brings one");
+        fs::write(root.join("new.png"), "x").expect("one saved");
+        fs::remove_file(root.join(zyme_pool::SOURCES).join("box/a.jpg")).expect("one goes");
+        assert!(library.follow_disk());
+        let names: Vec<&str> = library.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["b.jpg", "c.jpg", "mine.png", "new.png"]);
+        assert!(library.selection.contains(&root.join("mine.png")), "the selection stays");
+        assert_eq!(library.tags.tagged("torn paper"), [root.join("mine.png")], "tags stay attached");
+        assert!(!library.follow_disk(), "read once");
+    }
+
+    #[test]
+    fn a_folder_view_follows_the_disk_and_a_tag_view_is_left_alone() {
+        let (mut library, root) = library("follow-folder");
+        let dir = root.with_file_name(format!("{}-folder", root.file_name().and_then(|n| n.to_str()).unwrap_or("x")));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("folder");
+        fs::write(dir.join("a.png"), "x").expect("picture");
+        // Not add_folder: that saves the folder list, and tests leave the real one be.
+        library.settings.folders.push(dir.clone());
+        library.open_folder(0);
+        assert_eq!(library.items.len(), 1);
+        fs::write(dir.join("b.png"), "x").expect("saved from Promise");
+        fs::write(dir.join("notes.txt"), "x").expect("not a picture");
+        assert!(library.follow_disk());
+        assert_eq!(library.items.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["a.png", "b.png"]);
+
+        library.open_tag("anything".to_owned());
+        fs::remove_file(dir.join("a.png")).expect("delete");
+        assert!(!library.follow_disk(), "a tag view isn't watched");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

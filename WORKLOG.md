@@ -10,6 +10,16 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [14] #21 — Open folders update when files change (zyme-files and the library) (2026-10-15)
+What: The desktop's change detection moved to `zyme_files::listing::Stamp` and is now used by all three: zyme-files and the library poll their open folder (or Pool view) on their existing 1-second timers and reload when it changed, keeping selection, scroll, prompt and tags. zyme-files 0.1.1, zyme-library 0.3.1, zyme-shell 0.4.3.
+Where: PR #27
+Choices:
+- Cheapness: every entry's name, kind and mtime is compared each second (one `stat` per entry), no folder-mtime shortcut, because saving over a file in place doesn't change its folder's mtime and that file needs a fresh thumbnail. A reload (and `listing::read`'s bundle sizing) only happens when the stamp differs.
+- `Stamp::of(dir, hidden)` for one folder; `Stamp::tree(dir)` for the Pool: walks everything except bundles and linked folders, leaves dot files out but goes into dot folders (`.sources`), and stamps walked folders by their contents, not their own mtime, so writing a tag file (`.zyme-library.json`) or a lock doesn't reshow the Pool. `Stamp::changed` names the entries whose time changed, whose thumbnails are dropped so they're made again.
+- zyme-files stamps with its current hidden setting (toggling it re-reads once); the stamp is taken before each read, so a change during the read shows at the next poll. Its own actions re-stamp, so they don't cause a second reload. An open rename/new-folder prompt keeps what's been typed (taken from the window before presenting). The poll doesn't clear notes or errors (not an action).
+- Library: the stamp is taken when a folder or Pool view is opened (before the read); a tag view isn't watched (the spec names folder and Pool views). The check runs after the sync/label checks in the same timer. The library now depends on zyme-files for `listing::Stamp`, as the spec asked (one copy).
+Files: crates/zyme-files/src/{listing.rs,main.rs}, crates/zyme-library/src/main.rs, crates/zyme-shell/src/desktop.rs, crates/zyme-{files,library,shell}/Cargo.toml, components.md
+
 ## [12] #19 — The Pool skips what's inside .zyme and .zb bundles (2026-10-15)
 What: zyme-pool's walk no longer enters a folder named *.zyme or *.zb (any case, any depth), so bundle chunks stop counting in the library's views and stop coming up in pulls; zyme-pool 0.4.1.
 Where: master

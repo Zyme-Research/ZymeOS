@@ -6422,7 +6422,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "dirs",
@@ -6461,7 +6461,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-library"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dirs",
  "futures-channel",
@@ -6471,6 +6471,7 @@ dependencies = [
  "slint",
  "slint-build",
  "zyme-app",
+ "zyme-files",
  "zyme-format",
  "zyme-pool",
  "zyme-thumbs",
@@ -6510,7 +6511,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-shell"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "chrono",
  "dirs",

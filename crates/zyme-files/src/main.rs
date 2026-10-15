@@ -14,6 +14,13 @@
 //! (`zyme_files::clipboard`), so a file cut here pastes on the desktop or in
 //! another window. Paste is enabled from what's on it, read again after
 //! every action and once a second, so a cut made elsewhere shows.
+//!
+//! The open folder follows the disk on that same one-second timer: a stamp
+//! of its names, kinds and times (`zyme_files::listing::Stamp`, shared with
+//! the desktop and the library) is compared, and the folder is read again
+//! only when it changed. The selection, the scroll position, the filter and
+//! any rename or new-folder prompt stay as they are; a file whose time
+//! changed gets a fresh thumbnail.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -27,7 +34,7 @@ use futures_core::Stream;
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 
 use zyme_files::clipboard::{self, Clip, Clipboard, Pasted};
-use zyme_files::listing::{self, Column, Entry};
+use zyme_files::listing::{self, Column, Entry, Stamp};
 use zyme_files::ops::{self, Paste};
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
@@ -105,6 +112,8 @@ struct Browser {
     dir: PathBuf,
     /// Everything in `dir`, sorted.
     entries: Vec<Entry>,
+    /// What `dir` looked like when it was last read, for the poll.
+    stamp: Stamp,
     /// Indices into `entries` of what the filters let through, in order.
     /// The window's rows are these.
     shown: Vec<usize>,
@@ -165,6 +174,7 @@ impl Browser {
         Browser {
             dir: PathBuf::new(),
             entries: Vec::new(),
+            stamp: Stamp::default(),
             shown: Vec::new(),
             selection: HashSet::new(),
             cursor: None,
@@ -216,6 +226,8 @@ impl Browser {
 
     /// Goes to `dir`. On failure nothing changes but the error.
     fn open_dir(&mut self, dir: &Path, remember: bool) -> bool {
+        // Before the read, so a change made during it shows at the next poll.
+        let stamp = Stamp::of(dir, self.show_hidden);
         let entries = match listing::read(dir) {
             Ok(entries) => entries,
             Err(err) => {
@@ -229,6 +241,7 @@ impl Browser {
         }
         self.dir = dir.to_owned();
         self.entries = entries;
+        self.stamp = stamp;
         self.thumbs.clear();
         self.unthumbable.clear();
         self.filter.clear();
@@ -244,6 +257,7 @@ impl Browser {
     /// Reads the folder again, keeping the selection where it still exists,
     /// or selecting `select` instead when given.
     fn reload(&mut self, select: Option<Vec<PathBuf>>) {
+        self.stamp = Stamp::of(&self.dir, self.show_hidden);
         match listing::read(&self.dir) {
             Ok(entries) => self.entries = entries,
             Err(err) => self.error = ops::describe(&self.dir, &err),
@@ -254,6 +268,23 @@ impl Browser {
             self.selection = select.into_iter().collect();
         }
         self.arrange();
+    }
+
+    /// The poll: reads the folder again if anything in it changed on disk,
+    /// keeping the selection, and drops the thumbnails of files whose time
+    /// changed so they're made again. True when it did.
+    fn follow_disk(&mut self) -> bool {
+        let stamp = Stamp::of(&self.dir, self.show_hidden);
+        if stamp == self.stamp {
+            return false;
+        }
+        for name in self.stamp.changed(&stamp) {
+            let path = self.dir.join(name);
+            self.thumbs.remove(&path);
+            self.unthumbable.remove(&path);
+        }
+        self.reload(None);
+        true
     }
 
     /// Sorts and filters, then drops selection and cursor from anything
@@ -796,12 +827,21 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     })
     .map_err(|err| slint::PlatformError::Other(err.to_string()))?;
 
-    // A cut or copy made in another Zyme process: Paste follows it within a
-    // second. Only the flag; it isn't an action, so messages stay.
+    // Once a second: a cut or copy made in another Zyme process (Paste
+    // follows it), and the open folder changing on disk. Neither is an
+    // action, so messages stay.
     let watch = Timer::default();
     let watching = ctx.clone();
     watch.start(TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
-        if let (Some(app), Ok(browser)) = (watching.app.upgrade(), watching.browser.try_borrow()) {
+        let (Some(app), Ok(mut browser)) = (watching.app.upgrade(), watching.browser.try_borrow_mut()) else { return };
+        if browser.follow_disk() {
+            // A prompt's text lives in the window while it's typed: kept, so
+            // presenting doesn't put back what it said when it opened.
+            if browser.prompt != Prompt::Closed {
+                browser.prompt_text = app.get_prompt_text().into();
+            }
+            browser.present(&app);
+        } else {
             app.set_can_paste(browser.can_paste());
         }
     });
@@ -922,4 +962,43 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_cancel_pick(|| {
         let _ = slint::quit_event_loop();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn the_open_folder_follows_the_disk_keeping_selection_and_prompt() {
+        let dir = std::env::temp_dir().join(format!("zyme-files-follow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("folder");
+        fs::write(dir.join("a.png"), "x").expect("file");
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut browser = Browser::new(None, Thumbnailer::new(send));
+        assert!(browser.open_dir(&dir, false));
+        assert!(!browser.follow_disk(), "nothing changed");
+        browser.select_only(dir.join("a.png"));
+        browser.start_prompt(Prompt::Rename);
+        browser.thumbs.insert(dir.join("a.png"), Image::default());
+
+        fs::write(dir.join("b.png"), "x").expect("saved from Promise");
+        assert!(browser.follow_disk());
+        let names: Vec<&str> = browser.shown.iter().map(|&i| browser.entries[i].name.as_str()).collect();
+        assert_eq!(names, ["a.png", "b.png"]);
+        assert!(browser.selection.contains(&dir.join("a.png")), "the selection stays");
+        assert!(browser.prompt == Prompt::Rename, "the rename stays open");
+        assert!(browser.thumbs.contains_key(&dir.join("a.png")), "an unchanged file keeps its thumbnail");
+
+        let file = fs::File::options().write(true).open(dir.join("a.png")).expect("open");
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH).expect("touch");
+        assert!(browser.follow_disk());
+        assert!(!browser.thumbs.contains_key(&dir.join("a.png")), "a changed file's thumbnail is made again");
+
+        fs::remove_file(dir.join("b.png")).expect("delete");
+        assert!(browser.follow_disk());
+        assert_eq!(browser.shown.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
