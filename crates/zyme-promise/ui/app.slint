@@ -1,6 +1,6 @@
 // Promise: a collage tool with no undo. The tools run down the left, each
 // fading as its strokes are spent; the canvas is in the middle; the tool's
-// settings and the layers are on the right. Import, New and Save are along
+// settings and the layers are on the right. Import, New, Save and Save As are along
 // the top.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZSlider } from "@zyme/controls.slint";
@@ -113,6 +113,7 @@ export component App inherits AppWindow {
     callback import();
     callback new-piece();
     callback save();
+    callback save-as();
     callback layer-chosen(int);
     callback blend-chosen(int);
     callback settings-changed();
@@ -127,7 +128,11 @@ export component App inherits AppWindow {
         init => { self.focus(); }
         key-pressed(event) => {
             if event.modifiers.control && (event.text == "s" || event.text == "S") {
-                root.save();
+                if event.modifiers.shift {
+                    root.save-as();
+                } else {
+                    root.save();
+                }
                 return accept;
             }
             if event.modifiers.control || event.modifiers.alt {
@@ -188,6 +193,13 @@ export component App inherits AppWindow {
                     ZButton {
                         text: "Save";
                         clicked => { root.save(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Save As";
+                        clicked => { root.save-as(); keys.focus(); }
                     }
                 }
             }

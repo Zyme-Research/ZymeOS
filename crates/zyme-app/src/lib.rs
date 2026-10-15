@@ -6,8 +6,8 @@
 //! `Theme` (the tokens), `AppWindow` (the base every app window inherits) and the
 //! embedded fonts, and in `@zyme/controls.slint` the shared controls: `ZButton`,
 //! `ZSlider`, `ZField` and `ZMenu`, the right-click menu. The Rust side is
-//! [`init`], and [`pick_file`] and [`pick_folder`], which open Zyme's file
-//! browser (`zyme-files`) to choose.
+//! [`init`], and [`pick_file`], [`pick_folder`] and [`save_file`], which open
+//! Zyme's file browser (`zyme-files`) to choose.
 //!
 //! # The right-click menu
 //!
@@ -42,8 +42,9 @@
 //!
 //! `zyme-files` is the first app to use it (`crates/zyme-files/ui/app.slint`).
 
+use std::ffi::OsStr;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use futures_channel::oneshot;
@@ -100,9 +101,48 @@ pub async fn pick_folder(title: &str) -> Option<PathBuf> {
     }
 }
 
+/// Asks where to save, as [`pick_file`] asks for a file to open: Zyme's file
+/// browser in save mode (`zyme-files --save`), with a name field under the
+/// folder, filled with `suggested` and its name selected up to the
+/// extension. Returns the full path chosen, or `None` when the person
+/// cancels. A name that's taken is confirmed ("Replace it?") before it
+/// comes back, so the app can write over it.
+///
+/// `suggested` is a name (`untitled.zyme`), which opens in Pictures, or a
+/// path (`/home/me/Desktop/collage.zyme`), which opens in its folder. Its
+/// extension is the one the saved name keeps: it's added if what's typed
+/// doesn't end in it, and the folder shows only files with it. Falls back to
+/// the platform's dialog where `zyme-files` isn't installed.
+pub async fn save_file(title: &str, suggested: impl AsRef<Path>) -> Option<PathBuf> {
+    let suggested = suggested.as_ref();
+    let name = suggested.file_name().unwrap_or_default();
+    let folder = suggested.parent().filter(|folder| !folder.as_os_str().is_empty());
+    let ext = suggested.extension().and_then(OsStr::to_str).unwrap_or_default();
+    let mut args: Vec<&OsStr> = vec!["--save".as_ref(), "--title".as_ref(), title.as_ref(), "--name".as_ref(), name];
+    if !ext.is_empty() {
+        args.extend::<[&OsStr; 2]>(["--ext".as_ref(), ext.as_ref()]);
+    }
+    if let Some(folder) = folder {
+        args.push(folder.as_os_str());
+    }
+    match pick_with_zyme_files(&args) {
+        Ok(picked) => picked.await.ok().flatten(),
+        Err(_) => {
+            let mut dialog = rfd::AsyncFileDialog::new().set_title(title).set_file_name(name.to_string_lossy());
+            if let Some(folder) = folder {
+                dialog = dialog.set_directory(folder);
+            }
+            if !ext.is_empty() {
+                dialog = dialog.add_filter(ext, &[ext]);
+            }
+            dialog.save_file().await.map(|file| file.path().to_owned())
+        }
+    }
+}
+
 /// Starts the picker with `args` and waits for it on a thread of its own.
 /// Fails only if `zyme-files` can't be started.
-fn pick_with_zyme_files(args: &[&str]) -> io::Result<oneshot::Receiver<Option<PathBuf>>> {
+fn pick_with_zyme_files<A: AsRef<OsStr>>(args: &[A]) -> io::Result<oneshot::Receiver<Option<PathBuf>>> {
     let child = Command::new(zyme_files()).args(args).stdout(Stdio::piped()).spawn()?;
     let (send, receive) = oneshot::channel();
     std::thread::spawn(move || {

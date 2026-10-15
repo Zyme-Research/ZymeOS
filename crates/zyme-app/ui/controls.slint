@@ -126,6 +126,13 @@ export component ZField inherits Rectangle {
         input.select-all();
     }
 
+    // Puts the caret here with the text from `start` to `end` selected (UTF-8
+    // byte offsets): a file name up to its extension, say.
+    public function focus-select(start: int, end: int) {
+        input.focus();
+        input.set-selection-offsets(start, end);
+    }
+
     height: Theme.control;
 
     Text {

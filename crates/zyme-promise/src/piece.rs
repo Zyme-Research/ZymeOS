@@ -104,26 +104,50 @@ impl Piece {
         Some(Image::from_rgb8(self.view.clone()))
     }
 
-    /// Saves to where it was saved before, or as a new `.zyme` in `folder`.
-    pub fn save(&mut self, folder: Option<&Path>) -> Result<PathBuf, String> {
-        let path = match (&self.saved_to, folder) {
-            (Some(path), _) => path.clone(),
-            (None, Some(folder)) => free_name(folder),
-            (None, None) => return Err("choose a folder to save in".to_owned()),
+    /// Saves in place, where it was saved before (`to` is `None`), or as a
+    /// whole new `.zyme` at `to`, replacing what's there safely; the piece
+    /// then belongs to `to`, so later saves go there. `.zyme` is added to a
+    /// name without it. A piece saved somewhere new after being saved
+    /// elsewhere records where it came from as its `derived_from`, as the
+    /// brush designer does for a brush saved under a new name.
+    pub fn save(&mut self, to: Option<&Path>) -> Result<PathBuf, String> {
+        let written = match (to, &self.saved_to) {
+            (Some(to), saved_to) => {
+                let path = zyme_path(to);
+                let lineage = self.doc.derived_from.clone();
+                if let Some(old) = saved_to.as_ref().filter(|old| **old != path) {
+                    self.doc.derived_from = Some(old.display().to_string());
+                }
+                zyme_format::save_as(&path, &mut self.doc).map(|()| path).inspect_err(|_| self.doc.derived_from = lineage)
+            }
+            (None, Some(path)) => zyme_format::save(path, &mut self.doc).map(|()| path.clone()),
+            (None, None) => return Err("choose where to save".to_owned()),
         };
-        zyme_format::save(&path, &mut self.doc).map_err(|e| e.to_string())?;
+        let path = written.map_err(|e| e.to_string())?;
         self.saved_to = Some(path.clone());
         self.unsaved = false;
         Ok(path)
     }
+
+    /// What the save dialog offers: where it was saved, or a new name.
+    pub fn suggested(&self) -> PathBuf {
+        self.saved_to.clone().unwrap_or_else(|| PathBuf::from(format!("{UNTITLED}.{}", zyme_format::EXTENSION)))
+    }
 }
 
-/// The first `promise-N.zyme` not already in `folder`.
-fn free_name(folder: &Path) -> PathBuf {
-    (1..)
-        .map(|n| folder.join(format!("promise-{n}.{}", zyme_format::EXTENSION)))
-        .find(|path| !path.exists())
-        .unwrap_or_else(|| folder.join(format!("promise.{}", zyme_format::EXTENSION)))
+/// A new piece's name in the save dialog.
+const UNTITLED: &str = "untitled";
+
+/// `path`, ending in `.zyme` (any case): as given if it does, else with it
+/// added, so `collage.png` saves as `collage.png.zyme`.
+pub fn zyme_path(path: &Path) -> PathBuf {
+    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(zyme_format::EXTENSION)) {
+        return path.to_owned();
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(".");
+    name.push(zyme_format::EXTENSION);
+    PathBuf::from(name)
 }
 
 /// Scales an imported image to land at most 65% of the canvas on each side,
@@ -136,4 +160,50 @@ pub fn fit(pixels: RgbaImage) -> RgbaImage {
         return pixels;
     }
     imageops::resize(&pixels, to_width, to_height, FilterType::CatmullRom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn names_end_in_zyme() {
+        assert_eq!(zyme_path(Path::new("/p/collage")), Path::new("/p/collage.zyme"));
+        assert_eq!(zyme_path(Path::new("/p/collage.zyme")), Path::new("/p/collage.zyme"));
+        assert_eq!(zyme_path(Path::new("/p/collage.ZYME")), Path::new("/p/collage.ZYME"));
+        assert_eq!(zyme_path(Path::new("/p/collage.png")), Path::new("/p/collage.png.zyme"));
+        assert_eq!(Piece::new().suggested(), Path::new("untitled.zyme"));
+    }
+
+    #[test]
+    fn save_as_makes_a_second_copy_and_later_saves_go_to_it() {
+        let dir = std::env::temp_dir().join(format!("zyme-promise-save-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch");
+        let mut piece = Piece::new();
+        assert!(piece.save(None).is_err(), "nowhere yet");
+
+        piece.place("one".to_owned(), RgbaImage::new(4, 4), "one.png".to_owned());
+        let first = piece.save(Some(&dir.join("mine"))).expect("first save");
+        assert_eq!(first, dir.join("mine.zyme"));
+        assert!(!piece.unsaved);
+        assert_eq!(piece.suggested(), first);
+
+        let second = piece.save(Some(&dir.join("other.zyme"))).expect("save as");
+        assert_eq!(piece.saved_to.as_deref(), Some(second.as_path()));
+
+        piece.place("two".to_owned(), RgbaImage::new(4, 4), "two.png".to_owned());
+        assert_eq!(piece.save(None).expect("save"), second);
+        assert_eq!(zyme_format::load(&second).expect("second").layers.len(), 2);
+        assert_eq!(zyme_format::load(&first).expect("first").layers.len(), 1, "the first copy stays as it was");
+        let lineage = zyme_format::load_manifest(&second).expect("manifest").derived_from;
+        assert_eq!(lineage, Some(first.display().to_string()), "the copy says where it came from");
+        assert_eq!(zyme_format::load_manifest(&first).expect("manifest").derived_from, None);
+
+        // Saving over the first replaces it whole.
+        piece.save(Some(&first)).expect("replace");
+        assert_eq!(zyme_format::load(&first).expect("first").layers.len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

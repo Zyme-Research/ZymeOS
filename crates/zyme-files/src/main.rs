@@ -4,7 +4,13 @@
 //! [--ext png,jpg]` is the picker every app opens through
 //! `zyme_app::pick_file`: it prints the chosen path and exits 0, or exits 1
 //! when the person cancels. `zyme-files --pick --folder [--title T]` chooses a
-//! folder instead, for `zyme_app::pick_folder`.
+//! folder instead, for `zyme_app::pick_folder`. `zyme-files --save [--title T]
+//! [--name NAME] [--ext zyme] [FOLDER]` asks where to save, for
+//! `zyme_app::save_file`: the browser with a name field along the bottom. It
+//! prints the full path (with the extension added if the name lacks it) and
+//! exits 0, or exits 1 on cancel. A name that's taken asks "Replace it?"
+//! first. A bundle (`.zyme`, `.zb`) is one item there as everywhere:
+//! clicking it takes its name, and it's never gone into.
 //!
 //! The state lives here, in [`Browser`]; the window only shows it and reports
 //! what was pressed. Every action goes through [`Ctx::act`], which then pushes
@@ -19,8 +25,9 @@
 //! of its names, kinds and times (`zyme_files::listing::Stamp`, shared with
 //! the desktop and the library) is compared, and the folder is read again
 //! only when it changed. The selection, the scroll position, the filter and
-//! any rename or new-folder prompt stay as they are; a file whose time
-//! changed gets a fresh thumbnail.
+//! any rename or new-folder prompt stay as they are, as does a name being
+//! typed in the save dialog; a file whose time changed gets a fresh
+//! thumbnail.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -40,12 +47,14 @@ use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 slint::include_modules!();
 
-const USAGE: &str = "usage: zyme-files [PATH]\n       zyme-files --pick [--title TITLE] [--kind KIND] [--ext png,jpg] [PATH]\n       zyme-files --pick --folder [--title TITLE] [PATH]";
+const USAGE: &str = "usage: zyme-files [PATH]\n       zyme-files --pick [--title TITLE] [--kind KIND] [--ext png,jpg] [PATH]\n       zyme-files --pick --folder [--title TITLE] [PATH]\n       zyme-files --save [--title TITLE] [--name NAME] [--ext zyme] [FOLDER]";
 
 #[derive(Default)]
 struct Options {
     start: Option<PathBuf>,
     picking: bool,
+    saving: bool,
+    name: Option<String>,
     folder: bool,
     title: Option<String>,
     kind: Option<String>,
@@ -61,6 +70,8 @@ fn options() -> Result<Options, String> {
         };
         match arg.to_str() {
             Some("--pick") => options.picking = true,
+            Some("--save") => options.saving = true,
+            Some("--name") => options.name = Some(value("--name")?),
             Some("--folder") => options.folder = true,
             Some("--title") => options.title = Some(value("--title")?),
             Some("--kind") => options.kind = Some(value("--kind")?),
@@ -106,6 +117,9 @@ enum Pick {
     File(Vec<String>),
     /// A folder: the selected one, or else the one that's open.
     Folder,
+    /// Where to save: a name typed in this folder, ending in the extension
+    /// when there is one. Only files with it are shown.
+    Save(Option<String>),
 }
 
 struct Browser {
@@ -140,6 +154,13 @@ struct Browser {
     /// Pick mode, and what it's choosing.
     picking: Option<Pick>,
     picked: Option<PathBuf>,
+    /// Saving: a name to put in the window's name field, once. Otherwise the
+    /// field is the window's alone, so the poll never disturbs typing.
+    fill: Option<String>,
+    /// Saving: the name the dialog opened with.
+    suggested: String,
+    /// Saving: a taken path, waiting on "Replace it?".
+    replacing: Option<PathBuf>,
     /// The grid is showing, so this folder's images want thumbnails.
     grid: bool,
     thumbnailer: Thumbnailer,
@@ -194,6 +215,9 @@ impl Browser {
             prompt_text: String::new(),
             picking,
             picked: None,
+            fill: None,
+            suggested: String::new(),
+            replacing: None,
             grid: false,
             thumbnailer,
             thumbs: HashMap::new(),
@@ -220,6 +244,7 @@ impl Browser {
         match &self.picking {
             Some(Pick::File(extensions)) => !entry.dir && (extensions.is_empty() || extensions.contains(&entry.kind)),
             Some(Pick::Folder) => entry.dir,
+            Some(Pick::Save(ext)) => !entry.dir && ext.as_ref().is_none_or(|ext| entry.kind == *ext),
             None => false,
         }
     }
@@ -249,6 +274,7 @@ impl Browser {
         self.cursor = None;
         self.anchor = None;
         self.prompt = Prompt::Closed;
+        self.replacing = None;
         self.scroll_to_top = true;
         self.arrange();
         true
@@ -372,6 +398,13 @@ impl Browser {
         } else {
             self.select_only(path);
         }
+        // Saving: a file clicked lends its name, to save over or to vary.
+        if matches!(self.picking, Some(Pick::Save(_)))
+            && let Some(entry) = self.single_selection().and_then(|path| self.entry(&path))
+            && !entry.dir
+        {
+            self.fill = Some(entry.name.clone());
+        }
     }
 
     fn select_run(&mut self, from: usize, to: usize) {
@@ -416,6 +449,10 @@ impl Browser {
         let entry = &self.entries[i];
         if entry.dir {
             self.go(entry.path.clone());
+        } else if matches!(self.picking, Some(Pick::Save(_))) {
+            let name = entry.name.clone();
+            self.fill = Some(name.clone());
+            self.save_named(&name);
         } else if self.picking.is_some() {
             if self.pickable(entry) {
                 self.picked = Some(entry.path.clone());
@@ -436,6 +473,43 @@ impl Browser {
         } else if let Some(index) = self.single_selection().and_then(|path| self.index_of(&path)) {
             self.activate(index);
         }
+    }
+
+    /// Save, with the name in the field. A folder's name goes into it; a
+    /// taken name asks first; anything else is the answer.
+    fn save_named(&mut self, typed: &str) {
+        let Some(Pick::Save(ext)) = &self.picking else { return };
+        let name = match ops::check_name(typed) {
+            Ok(name) => name,
+            Err(err) => {
+                self.error = err;
+                return;
+            }
+        };
+        let path = self.dir.join(ops::with_extension(name, ext.as_deref()));
+        let as_typed = self.dir.join(name);
+        if as_typed.is_dir() && !listing::is_bundle(&as_typed) {
+            self.go(as_typed);
+            self.fill = Some(self.suggested.clone());
+        } else if path.is_dir() && !listing::is_bundle(&path) {
+            self.error = format!("{} is a folder", path.file_name().unwrap_or_default().to_string_lossy());
+        } else if path.symlink_metadata().is_ok() {
+            self.replacing = Some(path);
+        } else {
+            self.choose(path);
+        }
+    }
+
+    fn replace_confirmed(&mut self) {
+        if let Some(path) = self.replacing.take() {
+            self.choose(path);
+        }
+    }
+
+    /// The answer: `run` prints it once the window has gone.
+    fn choose(&mut self, path: PathBuf) {
+        self.picked = Some(path);
+        let _ = slint::quit_event_loop();
     }
 
     fn single_selection(&self) -> Option<PathBuf> {
@@ -697,6 +771,13 @@ impl Browser {
         if app.get_filter_text() != self.filter.as_str() {
             app.set_filter_text(self.filter.as_str().into());
         }
+        if let Some(name) = self.fill.take() {
+            app.set_save_name(name.into());
+            app.set_name_generation(app.get_name_generation().wrapping_add(1));
+        }
+        app.set_name_select_end(ops::stem_end(&app.get_save_name()) as i32);
+        let replacing = self.replacing.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy());
+        app.set_replacing(replacing.unwrap_or_default().as_ref().into());
     }
 }
 
@@ -776,14 +857,23 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
 
-    let picking = options
-        .picking
-        .then(|| if options.folder { Pick::Folder } else { Pick::File(options.extensions.clone()) });
+    let choosing = options.picking || options.saving;
+    let picking = if options.saving {
+        Some(Pick::Save(options.extensions.first().cloned()))
+    } else {
+        options.picking.then(|| if options.folder { Pick::Folder } else { Pick::File(options.extensions.clone()) })
+    };
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
     let mut browser = Browser::new(picking, Thumbnailer::new(send));
     app.set_rows(ModelRc::from(browser.rows.clone()));
     app.set_separator(std::path::MAIN_SEPARATOR_STR.into());
-    if options.picking {
+    if options.saving {
+        app.set_picking(true);
+        app.set_saving(true);
+        app.set_window_title(options.title.as_deref().unwrap_or("Save").into());
+        browser.suggested = options.name.clone().unwrap_or_default();
+        browser.fill = Some(browser.suggested.clone());
+    } else if options.picking {
         app.set_picking(true);
         let fallback = if options.folder { "Choose a folder" } else { "Choose a file" };
         app.set_window_title(options.title.as_deref().unwrap_or(fallback).into());
@@ -801,7 +891,7 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
 
     // A file to start at opens its folder with it selected. A picker starts
     // in Pictures, where scans and photos land.
-    let start = options.start.clone().or_else(|| if options.picking { dirs::picture_dir() } else { None });
+    let start = options.start.clone().or_else(|| if choosing { dirs::picture_dir() } else { None });
     let start = start.filter(|path| path.exists()).or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("/"));
     match (start.is_dir(), start.parent()) {
         (false, Some(parent)) => {
@@ -849,7 +939,7 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     app.run()?;
 
     let picked = ctx.browser.borrow_mut().picked.take();
-    if !options.picking {
+    if !choosing {
         return Ok(ExitCode::SUCCESS);
     }
     let Some(path) = picked else { return Ok(ExitCode::FAILURE) };
@@ -959,6 +1049,12 @@ fn wire(app: &App, ctx: &Ctx) {
     });
     let c = ctx.clone();
     app.on_pick(move || c.act(Browser::pick));
+    let c = ctx.clone();
+    app.on_save_named(move |name| c.act(|b| b.save_named(&name)));
+    let c = ctx.clone();
+    app.on_replace_confirmed(move || c.act(Browser::replace_confirmed));
+    let c = ctx.clone();
+    app.on_replace_cancelled(move || c.act(|b| b.replacing = None));
     app.on_cancel_pick(|| {
         let _ = slint::quit_event_loop();
     });
@@ -968,6 +1064,61 @@ fn wire(app: &App, ctx: &Ctx) {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn the_save_dialog_names_replaces_and_keeps_what_is_typed() {
+        i_slint_backend_testing::init_no_event_loop();
+        let dir = std::env::temp_dir().join(format!("zyme-files-save-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("collage.zyme/chunks")).expect("bundle");
+        fs::write(dir.join("collage.zyme/manifest.json"), "{}").expect("manifest");
+        fs::create_dir_all(dir.join("sub")).expect("folder");
+        fs::write(dir.join("scan.png"), "x").expect("file");
+        let app = App::new().expect("window");
+        app.set_picking(true);
+        app.set_saving(true);
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut browser = Browser::new(Some(Pick::Save(Some("zyme".to_owned()))), Thumbnailer::new(send));
+        browser.suggested = "untitled.zyme".to_owned();
+        browser.fill = Some(browser.suggested.clone());
+        assert!(browser.open_dir(&dir, false));
+        browser.present(&app);
+        assert_eq!(app.get_save_name(), "untitled.zyme");
+        assert_eq!(app.get_name_select_end(), 8, "the name selected, not its extension");
+
+        // Only folders and files that are what's being saved; a bundle is one.
+        let names: Vec<&str> = browser.shown.iter().map(|&i| browser.entries[i].name.as_str()).collect();
+        assert_eq!(names, ["sub", "collage.zyme"]);
+
+        // The poll doesn't touch a name being typed.
+        app.set_save_name("my pie".into());
+        fs::write(dir.join("other.zyme"), "x").expect("saved elsewhere");
+        assert!(browser.follow_disk());
+        browser.present(&app);
+        assert_eq!(app.get_save_name(), "my pie");
+
+        // Clicking a bundle takes its name; saving there asks first.
+        let bundle = browser.shown.iter().position(|&i| browser.entries[i].name == "collage.zyme").expect("shown");
+        browser.press(bundle, false, false);
+        browser.present(&app);
+        assert_eq!(app.get_save_name(), "collage.zyme");
+        browser.save_named("collage");
+        browser.present(&app);
+        assert_eq!(app.get_replacing(), "collage.zyme");
+        assert!(browser.picked.is_none());
+        browser.replace_confirmed();
+        assert_eq!(browser.picked.take(), Some(dir.join("collage.zyme")));
+
+        // A new name gets the extension; a folder's name goes into it.
+        browser.save_named("fresh");
+        assert_eq!(browser.picked.take(), Some(dir.join("fresh.zyme")));
+        browser.save_named("sub");
+        assert_eq!(browser.dir, dir.join("sub"));
+        assert!(browser.picked.is_none());
+        browser.save_named("  ");
+        assert!(!browser.error.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_open_folder_follows_the_disk_keeping_selection_and_prompt() {

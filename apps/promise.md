@@ -80,7 +80,7 @@ A canvas and a layer list. Import drops a random image from the Pool as a new la
 **Built 14 October 2026** (`crates/zyme-promise/`, in `zyme-desktop`):
 - **The window:** the tools down the left (keys V, B, N, E, S, W), each showing its strokes left and fading as they go, unusable at zero. The canvas in the middle. On the right, the tool's settings (size, softness, strength, and blur's radius) and the layers, top first, with the current layer's blend mode as five buttons.
 - **Import** (I) pulls blind from the Pool through `zyme-pool`. It reads and scales the picture on a worker thread, and an import is only spent once the picture lands.
-- **Saving** (Ctrl+S) asks for a folder the first time and writes `promise-N.zyme`; later saves go to the same bundle. New asks twice if the piece isn't saved.
+- **Saving** (Ctrl+S) opens the save dialog (`zyme_app::save_file`) the first time, offering `untitled.zyme`; later saves go to the same bundle, in place. **Save As** (Ctrl+Shift+S, and the button beside Save) always opens it, offering the current name and folder; the piece then belongs to the new path, and its `derived_from` names the bundle it was saved from. `.zyme` is added to a typed name that lacks it. Saving over an existing bundle writes the new one beside it and swaps it in (`zyme_format::save_as`), so a failed save keeps the old piece. New asks twice if the piece isn't saved.
 - **How it works:** pixels are worked on the CPU a gesture at a time. Only the area a gesture changed is flattened again, through `zyme_format::flatten_area`, and shown on white.
   - Blur, noise and erase share one engine: the effect is made once when the stroke starts and the stroke reveals it.
   - Blur is three box blurs approximating a Gaussian, in premultiplied alpha.

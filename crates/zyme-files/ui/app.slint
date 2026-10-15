@@ -1,6 +1,7 @@
 // Files: places on the left; the folder in the middle as a list or a grid;
 // where you are along the top; what's selected, and what to do with it, along
-// the bottom. In pick mode the bottom bar asks for a file instead.
+// the bottom. In pick mode the bottom bar asks for a file instead, and in save
+// mode for a name.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem } from "@zyme/controls.slint";
 
@@ -336,6 +337,17 @@ export component App inherits AppWindow {
     in property <bool> can-pick;
     // A folder picker chooses rather than opens.
     in property <string> pick-label: "open";
+    // Save mode: `zyme-files --save`, how apps ask where to save. `picking`
+    // is on too, so the file actions stay out of the way.
+    in property <bool> saving;
+    // The name field's text. The Rust side sets it only to fill it (with the
+    // suggestion, or a clicked file's name), bumping `name-generation`, which
+    // focuses the field with the name selected up to `name-select-end`.
+    in-out property <string> save-name;
+    in property <int> name-generation;
+    in property <int> name-select-end;
+    // A taken name, while "Replace it?" is asked; "" otherwise.
+    in property <string> replacing;
     // "" when closed, "rename" or "new folder" when the strip under the
     // toolbar is asking for a name.
     in property <string> prompt;
@@ -366,6 +378,9 @@ export component App inherits AppWindow {
     callback paste();
     callback pick();
     callback cancel-pick();
+    callback save-named(string);
+    callback replace-confirmed();
+    callback replace-cancelled();
     // The grid shows thumbnails, so the Rust side makes them only while it's on.
     callback view-changed(bool);
 
@@ -407,6 +422,13 @@ export component App inherits AppWindow {
         root.scroll = 0;
         root.reveal(root.cursor);
     }
+    // The name field goes while "Replace it?" is asked, so the keys come
+    // here for Enter and Escape.
+    changed replacing => {
+        if root.replacing != "" {
+            keys.focus();
+        }
+    }
     changed prompt => {
         if root.prompt == "" {
             keys.focus();
@@ -414,7 +436,9 @@ export component App inherits AppWindow {
     }
 
     function escape() {
-        if root.prompt != "" {
+        if root.replacing != "" {
+            root.replace-cancelled();
+        } else if root.prompt != "" {
             root.prompt-cancelled();
         } else if root.filter-text != "" {
             root.filter-text = "";
@@ -475,7 +499,11 @@ export component App inherits AppWindow {
             } else if event.text == Key.End {
                 root.step(root.rows.length, event.modifiers.shift);
             } else if event.text == Key.Return {
-                if root.picking && root.can-pick {
+                if root.replacing != "" {
+                    root.replace-confirmed();
+                } else if root.saving {
+                    root.save-named(root.save-name);
+                } else if root.picking && root.can-pick {
                     root.pick();
                 } else {
                     root.activate(root.cursor);
@@ -789,11 +817,34 @@ export component App inherits AppWindow {
                     padding-right: 12px;
                     spacing: 6px;
 
+                    // Saving: the name, then what's wrong with it if anything.
+                    if root.saving && root.replacing == "": Label { width: 48px; text: "NAME"; }
+                    if root.saving && root.replacing == "": VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 2;
+                        name-field := ZField {
+                            property <int> generation: root.name-generation;
+                            text <=> root.save-name;
+                            init => { self.focus-select(0, root.name-select-end); }
+                            changed generation => { self.focus-select(0, root.name-select-end); }
+                            accepted(text) => { root.save-named(text); }
+                        }
+                    }
+                    if root.saving && root.replacing == "": Rectangle { width: 6px; }
+                    // Saving over something is asked first, in the same place.
+                    if root.replacing != "": Text {
+                        text: "Replace " + root.replacing + "?";
+                        font-size: Theme.text-sm;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
                     // A failure is the one thing in the alarm hue, and it stays
                     // until the next action replaces it.
                     Text {
                         horizontal-stretch: 1;
-                        text: root.error != "" ? root.error : root.status;
+                        text: root.error != "" ? root.error : root.replacing != "" ? "" : root.status;
                         font-family: Theme.mono;
                         font-size: Theme.text-xs;
                         color: root.error != "" ? Theme.alarm : Theme.muted;
@@ -826,13 +877,25 @@ export component App inherits AppWindow {
                         ZButton { text: "trash"; enabled: root.selected-count > 0; clicked => { root.trash(); keys.focus(); } }
                     }
 
-                    if root.picking: Label { text: root.pick-kind; letter-spacing: 0; }
-                    if root.picking: Rectangle { width: 6px; }
-                    if root.picking: VerticalLayout {
+                    if root.picking && !root.saving: Label { text: root.pick-kind; letter-spacing: 0; }
+                    if root.picking && !root.saving: Rectangle { width: 6px; }
+                    if root.picking && root.replacing == "": VerticalLayout {
                         alignment: center;
                         ZButton { text: "cancel"; clicked => { root.cancel-pick(); } }
                     }
-                    if root.picking: VerticalLayout {
+                    if root.saving && root.replacing == "": VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "save"; active: true; clicked => { root.save-named(root.save-name); } }
+                    }
+                    if root.replacing != "": VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "cancel"; clicked => { root.replace-cancelled(); } }
+                    }
+                    if root.replacing != "": VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "replace"; active: true; clicked => { root.replace-confirmed(); } }
+                    }
+                    if root.picking && !root.saving: VerticalLayout {
                         alignment: center;
                         ZButton { text: root.pick-label; active: true; enabled: root.can-pick; clicked => { root.pick(); } }
                     }

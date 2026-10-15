@@ -315,6 +315,65 @@ pub fn save(dir: &Path, doc: &mut Document) -> Result<(), Error> {
     write_atomic(&dir.join(MANIFEST), (json + "\n").as_bytes())
 }
 
+/// Writes `doc` as a whole new bundle at `path`, replacing whatever is
+/// there: what Save As and a first save do. The new bundle is written beside
+/// it under a hidden name first, then swapped in by renames, so a failed
+/// save leaves the old piece (or nothing) where it was, never half of
+/// either. Every layer gets a chunk in the new bundle, re-encoded if it
+/// isn't there.
+pub fn save_as(path: &Path, doc: &mut Document) -> Result<(), Error> {
+    let fresh = beside(path, "saving");
+    // A leftover from a save that crashed; ours, so it can go.
+    let _ = fs::remove_dir_all(&fresh);
+    if let Err(e) = save(&fresh, doc) {
+        let _ = fs::remove_dir_all(&fresh);
+        return Err(e);
+    }
+    swap_in(&fresh, path).map_err(|e| {
+        let _ = fs::remove_dir_all(&fresh);
+        Error::Io(e)
+    })
+}
+
+/// Moves `fresh` to `path`. Anything already at `path` is renamed aside
+/// first and removed only once `fresh` is in place; if that last rename
+/// fails, it's put back.
+fn swap_in(fresh: &Path, path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return fs::rename(fresh, path),
+        Err(e) => return Err(e),
+        Ok(_) => {}
+    }
+    let old = beside(path, "replaced");
+    remove_any(&old);
+    fs::rename(path, &old)?;
+    if let Err(e) = fs::rename(fresh, path) {
+        let _ = fs::rename(&old, path);
+        return Err(e);
+    }
+    // Failing to clear the old one leaves a hidden leftover, not a lost save.
+    remove_any(&old);
+    Ok(())
+}
+
+/// A hidden sibling of `path` for a save in progress: `.name.zyme.<pid>.<what>.zyme`.
+/// Ending in the extension makes it a bundle to everything that skips them
+/// (the Pool, the file browser), so its chunks never show on their own.
+fn beside(path: &Path, what: &str) -> PathBuf {
+    let mut name = std::ffi::OsString::from(".");
+    name.push(path.file_name().unwrap_or(path.as_os_str()));
+    name.push(format!(".{}.{what}.{EXTENSION}", std::process::id()));
+    path.with_file_name(name)
+}
+
+fn remove_any(path: &Path) {
+    let _ = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(_) => Ok(()),
+    };
+}
+
 /// Composites the visible layers bottom to top onto a transparent canvas the
 /// document's size, in sRGB with straight alpha, as Photoshop, Krita and GIMP
 /// do by default.
@@ -597,6 +656,58 @@ mod tests {
         assert_eq!(props.blend, Blend::Normal);
         assert_eq!(props.opacity, 1.0);
         assert!(props.visible);
+    }
+
+    #[test]
+    fn save_as_replaces_a_bundle_whole() {
+        let scratch = Scratch::new("replace");
+        let bundle = scratch.bundle();
+        let mut old = two_layers();
+        save(&bundle, &mut old).expect("old piece");
+        let mut new = Document::new(2, 2);
+        new.layers.push(Layer::new("only", solid(2, 2, [9, 9, 9, 255])));
+        save_as(&bundle, &mut new).expect("save as");
+        let loaded = load(&bundle).expect("load");
+        assert_eq!(loaded.layers.len(), 1);
+        assert_eq!(chunk_count(&bundle), 1, "a whole new bundle, not the old one's chunks plus");
+        let left: Vec<_> = fs::read_dir(&scratch.0).expect("read").filter_map(Result::ok).map(|e| e.file_name()).collect();
+        assert_eq!(left, [std::ffi::OsString::from("test.zyme")], "nothing left beside it");
+    }
+
+    #[test]
+    fn save_as_carries_chunks_into_a_new_bundle() {
+        let scratch = Scratch::new("save-as-copy");
+        let first = scratch.bundle();
+        let second = scratch.0.join("second.zyme");
+        let mut doc = two_layers();
+        save(&first, &mut doc).expect("first");
+        save_as(&second, &mut doc).expect("second");
+        assert_eq!(load(&second).expect("load").layers.len(), 2);
+        assert_eq!(load(&first).expect("first stays").layers.len(), 2);
+    }
+
+    #[test]
+    fn a_failed_save_as_keeps_the_old_piece() {
+        let scratch = Scratch::new("save-as-fails");
+        let bundle = scratch.bundle();
+        let mut old = two_layers();
+        save(&bundle, &mut old).expect("old piece");
+        // Something that can't be written into sits where the new one goes.
+        fs::write(beside(&bundle, "saving"), "in the way").expect("block");
+        let mut new = Document::new(2, 2);
+        new.layers.push(Layer::new("only", solid(2, 2, [9, 9, 9, 255])));
+        assert!(save_as(&bundle, &mut new).is_err());
+        assert_eq!(load(&bundle).expect("old piece").layers.len(), 2);
+    }
+
+    #[test]
+    fn a_failed_swap_puts_the_old_one_back() {
+        let scratch = Scratch::new("swap-fails");
+        let bundle = scratch.bundle();
+        save(&bundle, &mut two_layers()).expect("old piece");
+        assert!(swap_in(&scratch.0.join("never-written"), &bundle).is_err());
+        assert_eq!(load(&bundle).expect("old piece").layers.len(), 2);
+        assert!(!beside(&bundle, "replaced").exists());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "zyme-files"
-version = "0.1.1"
+version = "0.2.0"
 description = "Zyme OS file browser: browse, open and choose files, in the desktop language"
 edition.workspace = true
 license.workspace = true
@@ -26,6 +26,10 @@ zyme-thumbs = { path = "../zyme-thumbs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[dev-dependencies]
+# The window driven headless in tests (the save dialog's name field).
+i-slint-backend-testing = "=1.18.1"
 
 [build-dependencies]
 slint-build.workspace = true

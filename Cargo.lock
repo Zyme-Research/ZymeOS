@@ -6389,7 +6389,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-channel",
  "rfd",
@@ -6422,12 +6422,13 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "dirs",
  "futures-channel",
  "futures-core",
+ "i-slint-backend-testing",
  "open",
  "serde",
  "serde_json",
@@ -6440,7 +6441,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-format"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "image",
@@ -6490,7 +6491,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "fastrand",
  "futures-channel",

@@ -21,6 +21,27 @@ pub fn check_name(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
+/// `name` ending in `.ext`: as typed if it already does (in any case),
+/// else with it added. `collage` and `collage.png` save as `collage.zyme`
+/// and `collage.png.zyme`; the extension says what the file is.
+pub fn with_extension(name: &str, ext: Option<&str>) -> String {
+    match ext.filter(|ext| !ext.is_empty()) {
+        Some(ext) => {
+            let has = name.len() > ext.len()
+                && name.is_char_boundary(name.len() - ext.len() - 1)
+                && name[name.len() - ext.len() - 1..].eq_ignore_ascii_case(&format!(".{ext}"));
+            if has { name.to_owned() } else { format!("{name}.{ext}") }
+        }
+        None => name.to_owned(),
+    }
+}
+
+/// Where a name's stem ends, in bytes: before its last dot, unless that dot
+/// starts it (`.hidden`). What a save dialog selects, to be typed over.
+pub fn stem_end(name: &str) -> usize {
+    name.rfind('.').filter(|&dot| dot > 0).unwrap_or(name.len())
+}
+
 pub fn new_folder(dir: &Path, name: &str) -> Result<PathBuf, String> {
     let path = dir.join(check_name(name)?);
     fs::create_dir(&path).map_err(|e| describe(&path, &e))?;
@@ -181,6 +202,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn saved_names_keep_their_extension() {
+        assert_eq!(with_extension("collage", Some("zyme")), "collage.zyme");
+        assert_eq!(with_extension("collage.zyme", Some("zyme")), "collage.zyme");
+        assert_eq!(with_extension("Collage.ZYME", Some("zyme")), "Collage.ZYME");
+        assert_eq!(with_extension("collage.png", Some("zyme")), "collage.png.zyme");
+        assert_eq!(with_extension("zyme", Some("zyme")), "zyme.zyme");
+        assert_eq!(with_extension("é", Some("zyme")), "é.zyme");
+        assert_eq!(with_extension("notes", None), "notes");
+        assert_eq!(stem_end("untitled.zyme"), 8);
+        assert_eq!(stem_end("a.b.zyme"), 3);
+        assert_eq!(stem_end("plain"), 5);
+        assert_eq!(stem_end(".hidden"), 7);
     }
 
     #[test]

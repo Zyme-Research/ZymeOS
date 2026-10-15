@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [15] #22 — Save dialog with a name field, and Save As in Promise (2026-10-15)
+What: `zyme_app::save_file(title, suggested)` opens `zyme-files --save`: the browser with a name field (stem selected), Save/Cancel, Enter/Escape, "Replace <name>?" for a taken name, platform dialog as fallback. Promise gets Save (asks once, `untitled.zyme`) and Save As (Ctrl+Shift+S + button); new bundles are written beside and swapped in by `zyme_format::save_as`. zyme-files 0.2.0, zyme-promise 0.2.0, zyme-app 0.2.0, zyme-format 0.2.0.
+Where: PR #28
+Choices:
+- `suggested` is a name (opens in Pictures, as the picker does) or a path (opens in its folder): Save As passes the current path, so it opens where the piece is. Its extension is the one the saved name keeps (`--ext`): added if the typed name doesn't end in it (any case), checked before "Replace?", so typing `collage` over `collage.zyme` still asks. Save mode lists folders and files with that extension only, like the picker's filter.
+- Typing a folder's name and Enter goes into it (the suggestion comes back in the field); a non-bundle folder with the extension's name is refused. Clicking a file or bundle puts its name in the field and focuses it; double-clicking one saves to it (asks Replace first). Bundles are never entered (they are files in the listing already).
+- The field is the window's own: Rust writes it only to fill it (`fill` + `name-generation`), so the 1 s poll never touches what's typed. "Replace <name>?" replaces the name bar in place (Cancel / Replace, Replace active); Enter replaces, Escape goes back to the name.
+- Safe replace lives in zyme-format (`save_as`), not Promise: the new bundle is written to a hidden sibling `.name.zyme.<pid>.saving.zyme` (ending in .zyme so the Pool and browser skip it), the old one renamed aside, the new one renamed in, then the old removed; a failed rename puts the old back. First saves use it too, so a half-written bundle never appears under the real name. In-place saves stay `zyme_format::save`.
+- Lineage: Save As to a different path sets the document's `derived_from` to the previous bundle's path, following the brush designer's "saved under a new name" precedent; a first save sets nothing. Restored if the save fails.
+- `ZField.focus-select(start, end)` added to `@zyme` for selecting the stem. Promise ignores Save/Save As while a dialog is already open.
+Files: crates/zyme-app/{src/lib.rs,ui/controls.slint}, crates/zyme-files/{src/main.rs,src/ops.rs,ui/app.slint}, crates/zyme-format/src/lib.rs, crates/zyme-promise/{src/main.rs,src/piece.rs,ui/app.slint}, Cargo.tomls, components.md, apps/promise.md, core/file-format.md
+
 ## [14] #21 — Open folders update when files change (zyme-files and the library) (2026-10-15)
 What: The desktop's change detection moved to `zyme_files::listing::Stamp` and is now used by all three: zyme-files and the library poll their open folder (or Pool view) on their existing 1-second timers and reload when it changed, keeping selection, scroll, prompt and tags. zyme-files 0.1.1, zyme-library 0.3.1, zyme-shell 0.4.3.
 Where: PR #27

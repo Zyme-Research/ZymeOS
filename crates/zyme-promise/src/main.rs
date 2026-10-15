@@ -65,6 +65,8 @@ struct Studio {
     pool: Result<Pool, String>,
     stroke: Option<Stroke>,
     importing: bool,
+    /// The save dialog is open.
+    asking_where: bool,
     /// New was pressed once on an unsaved piece.
     confirm_new: bool,
     status: String,
@@ -80,6 +82,7 @@ impl Studio {
             pool,
             stroke: None,
             importing: false,
+            asking_where: false,
             confirm_new: false,
             status: String::new(),
         }
@@ -338,21 +341,32 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
     });
 }
 
-/// Saves where it was saved before, or asks for a folder the first time.
-fn save(app: &App, studio: &Rc<RefCell<Studio>>) {
-    let saved = studio.borrow().piece.saved_to.is_some();
-    if saved {
+/// Save saves in place once the piece has somewhere to go, and asks where
+/// the first time, offering `untitled.zyme`. Save As (`ask`) always asks,
+/// offering where it is now; the piece then belongs to the new place.
+fn save(app: &App, studio: &Rc<RefCell<Studio>>, ask: bool) {
+    let suggested = {
         let mut s = studio.borrow_mut();
-        let result = s.piece.save(None);
-        finish_save(app, &mut s, result);
-        return;
-    }
+        if s.asking_where {
+            return;
+        }
+        if s.piece.saved_to.is_some() && !ask {
+            let result = s.piece.save(None);
+            finish_save(app, &mut s, result);
+            return;
+        }
+        s.asking_where = true;
+        s.piece.suggested()
+    };
+    let title = if ask { "Save the piece as" } else { "Save the piece" };
     let (app, studio) = (app.as_weak(), Rc::clone(studio));
     let _ = slint::spawn_local(async move {
-        let Some(folder) = zyme_app::pick_folder("Save the piece in").await else { return };
+        let chosen = zyme_app::save_file(title, &suggested).await;
         let Some(app) = app.upgrade() else { return };
         let mut s = studio.borrow_mut();
-        let result = s.piece.save(Some(&folder));
+        s.asking_where = false;
+        let Some(path) = chosen else { return };
+        let result = s.piece.save(Some(&path));
         finish_save(&app, &mut s, result);
     });
 }
@@ -482,7 +496,15 @@ fn main() -> Result<(), slint::PlatformError> {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_save(move || {
             if let Some(app) = weak.upgrade() {
-                save(&app, &studio);
+                save(&app, &studio, false);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_save_as(move || {
+            if let Some(app) = weak.upgrade() {
+                save(&app, &studio, true);
             }
         });
     }
