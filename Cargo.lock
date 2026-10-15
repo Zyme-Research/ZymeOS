@@ -6429,6 +6429,8 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "open",
+ "serde",
+ "serde_json",
  "slint",
  "slint-build",
  "trash",

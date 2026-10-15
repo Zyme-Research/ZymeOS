@@ -616,7 +616,17 @@ fn key_text(event: &KeyEvent) -> Option<SharedString> {
         Keysym::Alt_R | Keysym::ISO_Level3_Shift => Key::AltGr,
         Keysym::Super_L => Key::Meta,
         Keysym::Super_R => Key::MetaR,
-        _ => return event.utf8.as_deref().filter(|text| !text.is_empty()).map(SharedString::from),
+        // With Ctrl held, xkb turns a letter into a control character (Ctrl+C
+        // is U+0003). Slint wants the letter, with Ctrl in its modifiers, as
+        // winit sends it, so the desktop's Ctrl+C, X and V match.
+        _ => {
+            let text = event.utf8.as_deref().filter(|text| !text.is_empty())?;
+            if !text.chars().any(char::is_control) {
+                return Some(text.into());
+            }
+            let letter = event.keysym.key_char().filter(|c| !c.is_control())?;
+            return Some(SharedString::from(letter.encode_utf8(&mut [0; 4]) as &str));
+        }
     };
     Some(key.into())
 }
@@ -826,3 +836,23 @@ delegate_keyboard!(Wl);
 delegate_pointer!(Wl);
 delegate_layer!(Wl);
 delegate_registry!(Wl);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed(keysym: Keysym, utf8: Option<&str>) -> Option<SharedString> {
+        key_text(&KeyEvent { time: 0, raw_code: 0, keysym, utf8: utf8.map(str::to_owned) })
+    }
+
+    #[test]
+    fn ctrl_letters_reach_slint_as_letters() {
+        assert_eq!(typed(Keysym::c, Some("c")).as_deref(), Some("c"));
+        // xkb's Ctrl+C, Ctrl+V: control characters, sent on as the letter.
+        assert_eq!(typed(Keysym::c, Some("\u{3}")).as_deref(), Some("c"));
+        assert_eq!(typed(Keysym::v, Some("\u{16}")).as_deref(), Some("v"));
+        // A release carries no text, as before.
+        assert_eq!(typed(Keysym::c, None), None);
+        assert_eq!(typed(Keysym::F2, None).as_deref(), Some(SharedString::from(Key::F2).as_str()));
+    }
+}

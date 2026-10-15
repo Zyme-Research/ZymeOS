@@ -10,6 +10,21 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [10] #10 — One file clipboard shared by the desktop and zyme-files (2026-10-15)
+What: A shared file clipboard (`zyme_files::clipboard`, a JSON file at `$XDG_RUNTIME_DIR/zyme/clipboard.json`) replaces zyme-files' in-process one. The desktop gains Copy/Cut on the icon menu, Paste on the wallpaper menu (disabled when empty) and Ctrl+C/X/V, so a file cut in one pastes in the other.
+Where: PR #18
+Choices:
+- File: `{"zyme_clipboard": 1, "how": "copy"|"cut", "paths": [...]}`, written to a per-process temp file then renamed. Non-UTF-8 paths are left out (JSON strings). Missing/unreadable/empty file = empty clipboard. Fallback dir: per-user temp on macOS/Windows, the cache dir on Linux without `XDG_RUNTIME_DIR` (`/tmp` is shared there). `Clipboard::at(dir)` lets tests use a scratch dir; no env vars touched.
+- After a cut is pasted the clipboard is cleared only if it still holds that same clip (`clear_if`), so a newer cut from another process survives. A copy stays on the clipboard.
+- Gone paths are skipped; zyme-files adds ", N items gone" to its note, the desktop says it on stderr (its only message surface so far).
+- Menu paste lands at the free cell nearest the right-click (margin clamps to cell 0, like New folder; ties column-first); Ctrl+V takes the first free cells column-first (new `Arrangement::put_at`). Pasted items become the selection. A cut of something already on the desktop leaves it in its cell.
+- "Paste enabled" re-reads the file: the desktop on every state sync (every action, the 1-second tick, and the right-click that opens the menu); zyme-files after every action plus a new 1-second timer that only refreshes the flag.
+- Desktop paste runs on the UI thread, as #7's drops do; zyme-files keeps its worker thread.
+- Desktop Ctrl+V works with nothing selected; Ctrl+C/X need a selection and skip the Pool (a Pool-only selection writes nothing). Menu order: Open | Copy, Cut | Rename | Move to trash.
+- `--panels`: xkb turns Ctrl+letter into a control character (Ctrl+C = U+0003), so `key_text` now sends the keysym's letter instead; releases still carry no text.
+- Not putting paths on the system clipboard as text: Slint has no public API to set it, and arboard on Wayland layer-shell needs extra protocol support. Not cheap or portable enough.
+Files: crates/zyme-files/src/{clipboard.rs,lib.rs,main.rs}, crates/zyme-files/Cargo.toml, crates/zyme-shell/src/{desktop.rs,arrange.rs,main.rs,panels.rs,ui_tests.rs}, crates/zyme-shell/ui/{desktop-icons.slint,state.slint}, components.md
+
 ## [08] #8 — Make the Pool a label you can move to any folder (2026-10-15)
 What: The Pool's folder is now `"root"` in `pool.json` (absent → `~/Pool`, a gone folder falls back to `~/Pool`). `zyme-pool use DIR` and the library's "Use as Pool" (a folder's right-click `ZMenu`) move it. Sync and eviction touch only the current folder's `.sources/`, so the folder it left stays frozen. Docs revised (pool.md §2, CONTEXT §4, decisions log).
 Where: PR #17

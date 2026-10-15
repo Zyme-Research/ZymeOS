@@ -3,10 +3,12 @@
 // owns the list and the selection (src/desktop.rs); this lays them out and
 // reports presses. A press selects (Ctrl toggles, Shift selects a run), a
 // press on bare wallpaper clears, a double-click opens. A right-click opens
-// the shared menu (zyme-app's ZMenu): on bare wallpaper, New folder; on an
-// icon (selecting it first if it wasn't), Open, Rename and Move to trash for
-// the selection, or only Open for the Pool. Enter, F2 and Delete do the same
-// while the desktop has the keyboard.
+// the shared menu (zyme-app's ZMenu): on bare wallpaper, New folder and
+// Paste; on an icon (selecting it first if it wasn't), Open, Copy, Cut,
+// Rename and Move to trash for the selection, or only Open for the Pool.
+// Enter, Ctrl+C, Ctrl+X, Ctrl+V, F2 and Delete do the same while the desktop
+// has the keyboard. The clipboard is the one every Zyme process shares, so
+// a cut in a zyme-files window pastes here.
 //
 // Icons sit on a grid of cells Rust places them in (src/arrange.rs). An icon
 // dragged carries the whole selection with it, and on release Rust snaps
@@ -293,7 +295,8 @@ export component DesktopIcons inherits Rectangle {
             floor((max(root.band-y0, root.band-y1) - root.margin) / root.pitch));
     }
 
-    // The cell the wallpaper menu was opened over: where New folder goes.
+    // The cell the wallpaper menu was opened over: where New folder and
+    // Paste go.
     property <int> menu-col;
     property <int> menu-row;
 
@@ -301,10 +304,16 @@ export component DesktopIcons inherits Rectangle {
     property <bool> on-icon;
     property <[ZMenuItem]> wallpaper-items: [
         { id: "new-folder", label: "New folder", enabled: true },
+        { separator: true },
+        { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: ShellState.desktop-can-paste },
     ];
     // Several selected can't share one name, so Rename waits for one.
     property <[ZMenuItem]> icon-items: [
         { id: "open", label: "Open", shortcut: "Enter", enabled: true },
+        { separator: true },
+        { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: true },
+        { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: true },
+        { separator: true },
         { id: "rename", label: "Rename", shortcut: "F2", enabled: ShellState.desktop-selected == 1 },
         { separator: true },
         { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: true },
@@ -330,14 +339,30 @@ export component DesktopIcons inherits Rectangle {
     }
 
     // The selection's keys, while the desktop has the keyboard and no name
-    // is being edited (the editor takes its own Enter and Delete). Anything
-    // else goes on up, to the window's own shortcuts.
+    // is being edited (the editor takes its own Enter, Delete and Ctrl keys).
+    // Ctrl+V needs no selection. Anything else goes on up, to the window's
+    // own shortcuts.
     keys := FocusScope {
         width: 0;
         height: 0;
         key-pressed(event) => {
-            if ShellState.desktop-renaming || ShellState.desktop-selected == 0 {
+            if ShellState.desktop-renaming {
                 return reject;
+            }
+            if event.modifiers.control && event.text == "v" {
+                ShellState.desktop-paste(-1, -1);
+                return accept;
+            }
+            if ShellState.desktop-selected == 0 {
+                return reject;
+            }
+            if event.modifiers.control && event.text == "c" {
+                ShellState.desktop-copy();
+                return accept;
+            }
+            if event.modifiers.control && event.text == "x" {
+                ShellState.desktop-cut();
+                return accept;
             }
             if event.text == Key.Return {
                 ShellState.desktop-open-selected();
@@ -460,6 +485,13 @@ export component DesktopIcons inherits Rectangle {
         chosen(id) => {
             if id == "new-folder" {
                 ShellState.desktop-new-folder(root.menu-col, root.menu-row);
+            } else if id == "paste" {
+                // The margin counts as the nearest cell, as for New folder.
+                ShellState.desktop-paste(max(0, root.menu-col), max(0, root.menu-row));
+            } else if id == "copy" {
+                ShellState.desktop-copy();
+            } else if id == "cut" {
+                ShellState.desktop-cut();
             } else if id == "open" {
                 ShellState.desktop-open-selected();
             } else if id == "rename" {

@@ -9,6 +9,11 @@
 //! The state lives here, in [`Browser`]; the window only shows it and reports
 //! what was pressed. Every action goes through [`Ctx::act`], which then pushes
 //! the new state to the window.
+//!
+//! Cut, copy and paste go through the clipboard every Zyme process shares
+//! (`zyme_files::clipboard`), so a file cut here pastes on the desktop or in
+//! another window. Paste is enabled from what's on it, read again after
+//! every action and once a second, so a cut made elsewhere shows.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -19,8 +24,9 @@ use std::process::ExitCode;
 use std::rc::Rc;
 
 use futures_core::Stream;
-use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
+use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 
+use zyme_files::clipboard::{self, Clip, Clipboard, Pasted};
 use zyme_files::listing::{self, Column, Entry};
 use zyme_files::ops::{self, Paste};
 use zyme_thumbs::{self as thumbs, Thumbnailer};
@@ -113,7 +119,8 @@ struct Browser {
     filter: String,
     sort: Column,
     descending: bool,
-    clipboard: Option<(Vec<PathBuf>, Paste)>,
+    /// The clipboard shared with the desktop and other windows.
+    clipboard: Clipboard,
     /// A copy or move running on its own thread.
     busy: bool,
     /// Shown in place of the selection summary until the next action.
@@ -169,7 +176,7 @@ impl Browser {
             filter: String::new(),
             sort: Column::Name,
             descending: false,
-            clipboard: None,
+            clipboard: Clipboard::user(),
             busy: false,
             note: String::new(),
             error: String::new(),
@@ -489,19 +496,28 @@ impl Browser {
         if selected.is_empty() {
             return;
         }
-        self.note = format!("{} {}", count(selected.len()), if how == Paste::Copy { "copied" } else { "cut" });
-        self.clipboard = Some((selected, how));
+        let n = selected.len();
+        match self.clipboard.write(&Clip { paths: selected, how }) {
+            Ok(()) => self.note = format!("{} {}", count(n), if how == Paste::Copy { "copied" } else { "cut" }),
+            Err(err) => self.error = err,
+        }
     }
 
-    fn pasted(&mut self, result: Result<Vec<PathBuf>, String>, how: Paste) {
+    /// Something can be pasted here: the shared clipboard holds paths and no
+    /// paste is running.
+    fn can_paste(&self) -> bool {
+        !self.busy && self.clipboard.has_paths()
+    }
+
+    fn pasted(&mut self, result: Result<Pasted, String>, how: Paste) {
         self.busy = false;
         match result {
-            Ok(landed) => {
-                self.note = format!("{} {}", if how == Paste::Copy { "copied" } else { "moved" }, count(landed.len()));
-                if how == Paste::Move {
-                    self.clipboard = None;
+            Ok(pasted) => {
+                self.note = format!("{} {}", if how == Paste::Copy { "copied" } else { "moved" }, count(pasted.landed.len()));
+                if let Some(gone) = pasted.gone_note() {
+                    self.note = format!("{}, {gone}", self.note);
                 }
-                self.reload(Some(landed));
+                self.reload(Some(pasted.landed));
             }
             Err(err) => {
                 self.error = err;
@@ -634,7 +650,7 @@ impl Browser {
         app.set_sort_column(Column::ALL.iter().position(|c| *c == self.sort).unwrap_or(0) as i32);
         app.set_sort_descending(self.descending);
         app.set_selected_count(self.selection.len() as i32);
-        app.set_can_paste(self.clipboard.is_some() && !self.busy);
+        app.set_can_paste(self.can_paste());
         app.set_status(self.summary().into());
         app.set_error(self.error.as_str().into());
         app.set_empty_text(if self.filter.is_empty() { "Empty." } else { "Nothing matches." }.into());
@@ -684,16 +700,18 @@ impl Ctx {
             if b.busy {
                 return;
             }
-            if let Some((sources, how)) = b.clipboard.clone() {
+            if let Some(clip) = b.clipboard.read() {
                 b.busy = true;
-                b.note = format!("{} {}…", if how == Paste::Copy { "copying" } else { "moving" }, count(sources.len()));
-                job = Some((sources, how, b.dir.clone()));
+                let how = clip.how;
+                b.note = format!("{} {}…", if how == Paste::Copy { "copying" } else { "moving" }, count(clip.paths.len()));
+                job = Some((b.clipboard.clone(), clip, b.dir.clone()));
             }
         });
-        let Some((sources, how, dest)) = job else { return };
+        let Some((board, clip, dest)) = job else { return };
+        let how = clip.how;
         let (send, receive) = futures_channel::oneshot::channel();
         std::thread::spawn(move || {
-            let _ = send.send(ops::paste(&sources, &dest, how));
+            let _ = send.send(clipboard::paste(&board, &clip, &dest));
         });
         let ctx = self.clone();
         let waiting = slint::spawn_local(async move {
@@ -777,6 +795,16 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
         }
     })
     .map_err(|err| slint::PlatformError::Other(err.to_string()))?;
+
+    // A cut or copy made in another Zyme process: Paste follows it within a
+    // second. Only the flag; it isn't an action, so messages stay.
+    let watch = Timer::default();
+    let watching = ctx.clone();
+    watch.start(TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
+        if let (Some(app), Ok(browser)) = (watching.app.upgrade(), watching.browser.try_borrow()) {
+            app.set_can_paste(browser.can_paste());
+        }
+    });
 
     app.run()?;
 

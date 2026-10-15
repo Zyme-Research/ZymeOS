@@ -159,3 +159,49 @@ fn drops_report_the_tile_under_the_pointer_and_ctrl() {
     assert_eq!(drops.borrow().last(), Some(&(1, 2, 0, -1, -1, false)));
     assert_eq!(drops.borrow().len(), 4);
 }
+
+#[test]
+fn ctrl_c_x_v_reach_the_shared_clipboard() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let rows = VecModel::from(vec![folder("Pool", 0, 0), icon("a", 0, 1, false)]);
+    let state = ui.global::<ShellState>();
+    state.set_desktop(ModelRc::new(rows));
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&asked);
+    state.on_desktop_copy(move || log.borrow_mut().push("copy".to_owned()));
+    let log = Rc::clone(&asked);
+    state.on_desktop_cut(move || log.borrow_mut().push("cut".to_owned()));
+    let log = Rc::clone(&asked);
+    state.on_desktop_paste(move |col, row| log.borrow_mut().push(format!("paste {col} {row}")));
+    let ctrl = |key: &str| {
+        send(&ui, WindowEvent::KeyPressed { text: Key::Control.into() });
+        send(&ui, WindowEvent::KeyPressed { text: key.into() });
+        send(&ui, WindowEvent::KeyReleased { text: key.into() });
+        send(&ui, WindowEvent::KeyReleased { text: Key::Control.into() });
+    };
+
+    // A click on bare wallpaper gives the desktop the keyboard. With nothing
+    // selected, Ctrl+V still pastes (into the first free cells), but there's
+    // nothing to copy or cut.
+    let bare = cell_centre(5, 3);
+    press(&ui, bare.0, bare.1);
+    release(&ui, bare.0, bare.1);
+    ctrl("c");
+    ctrl("v");
+    assert_eq!(*asked.borrow(), ["paste -1 -1"]);
+
+    // With a selection, Ctrl+C and Ctrl+X ask Rust; a plain "c" doesn't.
+    state.set_desktop_selected(1);
+    ctrl("c");
+    ctrl("x");
+    send(&ui, WindowEvent::KeyPressed { text: "c".into() });
+    send(&ui, WindowEvent::KeyReleased { text: "c".into() });
+    assert_eq!(*asked.borrow(), ["paste -1 -1", "copy", "cut"]);
+
+    // While a name is being edited, the keys are the editor's.
+    state.set_desktop_renaming(true);
+    ctrl("v");
+    assert_eq!(asked.borrow().len(), 3);
+}

@@ -34,6 +34,7 @@ use futures_core::Stream;
 use apps::AppInfo;
 use desktop::{Icons, Open};
 use toplevels::{Window, WindowList};
+use zyme_files::clipboard::Clipboard;
 use zyme_files::ops::Paste;
 use zyme_thumbs::Thumbnailer;
 
@@ -296,10 +297,14 @@ impl Shell {
     fn sync_desktop(&self) {
         let summary = self.desktop.borrow().summary();
         let selected = i32::try_from(summary.selected).unwrap_or(i32::MAX);
+        // Read from the shared clipboard each time (it's one small file), so
+        // a cut or copy in a zyme-files window enables Paste here.
+        let can_paste = self.desktop.borrow().can_paste();
         self.surfaces.each(|state| {
             state.set_desktop_selected(selected);
             state.set_desktop_pool_selected(summary.pool);
             state.set_desktop_renaming(summary.renaming);
+            state.set_desktop_can_paste(can_paste);
         });
     }
 
@@ -371,6 +376,29 @@ impl Shell {
         if let Err(err) = dropped {
             let verb = if copy { "copy" } else { "move" };
             eprintln!("zyme-shell: could not {verb}: {err}");
+        }
+        self.sync_desktop();
+    }
+
+    /// Copy or Cut (Ctrl+C, Ctrl+X, or the icon menu): the selected entries
+    /// go on the clipboard every Zyme process shares.
+    fn clip_icons(&self, how: Paste) {
+        let clipped = self.desktop.borrow().clip(how);
+        if let Err(err) = clipped {
+            let verb = if how == Paste::Copy { "copy" } else { "cut" };
+            eprintln!("zyme-shell: could not {verb}: {err}");
+        }
+        self.sync_desktop();
+    }
+
+    /// Paste (Ctrl+V, or the wallpaper menu): the shared clipboard's paths
+    /// come onto the desktop, nearest `near` when the menu was opened there.
+    fn paste_icons(&self, near: Option<arrange::Cell>) {
+        let pasted = self.desktop.borrow_mut().paste(near);
+        match pasted {
+            Ok(Some(note)) => eprintln!("zyme-shell: pasted; skipped {note}"),
+            Ok(None) => {}
+            Err(err) => eprintln!("zyme-shell: could not paste: {err}"),
         }
         self.sync_desktop();
     }
@@ -488,6 +516,15 @@ impl Shell {
             let shell = Rc::downgrade(self);
             state.on_desktop_trash(move || with(&shell, Shell::trash_icons));
             let shell = Rc::downgrade(self);
+            state.on_desktop_copy(move || with(&shell, |shell| shell.clip_icons(Paste::Copy)));
+            let shell = Rc::downgrade(self);
+            state.on_desktop_cut(move || with(&shell, |shell| shell.clip_icons(Paste::Move)));
+            let shell = Rc::downgrade(self);
+            state.on_desktop_paste(move |col, row| {
+                let near = (col >= 0 && row >= 0).then(|| arrange::Cell::new(cell_of(col), cell_of(row)));
+                with(&shell, |shell| shell.paste_icons(near));
+            });
+            let shell = Rc::downgrade(self);
             state.on_desktop_new_folder(move |col, row| {
                 with(&shell, |shell| shell.new_folder(arrange::Cell::new(cell_of(col), cell_of(row))));
             });
@@ -590,7 +627,7 @@ fn main() -> Result<(), PlatformError> {
 
     // Thumbnails are made on worker threads and come back here.
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
-    let icons = Icons::new(desktop::location(), zyme_pool::ensure, Thumbnailer::new(send));
+    let icons = Icons::new(desktop::location(), zyme_pool::ensure, Clipboard::user(), Thumbnailer::new(send));
 
     let shell = Rc::new(Shell {
         surfaces,

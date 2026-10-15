@@ -243,9 +243,19 @@ impl Arrangement {
 
     /// Puts `item` (just made) at the free cell nearest `near`.
     pub fn put(&mut self, item: Item, near: Cell) {
+        self.put_at(item, Some(near));
+    }
+
+    /// Puts `item` (just made or pasted) at the free cell nearest `near`, or
+    /// with none, the first free cell, column-first. A cell it had saved
+    /// before (a file that went and came back) doesn't count.
+    pub fn put_at(&mut self, item: Item, near: Option<Cell>) {
         self.pin();
         let taken: HashSet<Cell> = self.cells.iter().filter(|(placed, _)| **placed != item).map(|(_, cell)| *cell).collect();
-        let cell = self.grid.nearest_free(self.grid.clamp(near), &taken);
+        let cell = match near {
+            Some(near) => self.grid.nearest_free(self.grid.clamp(near), &taken),
+            None => self.grid.first_free(&taken),
+        };
         self.saved.insert(item.clone(), cell);
         if !self.order.contains(&item) {
             self.order.push(item);

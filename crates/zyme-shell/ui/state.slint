@@ -63,6 +63,17 @@ export global ShellState {
     callback desktop-open-selected();
     callback desktop-start-rename();
     callback desktop-trash();
+    // The clipboard every Zyme process shares (a file, so a zyme-files
+    // window's cut shows here). Copy (Ctrl+C) and Cut (Ctrl+X) put the
+    // selected entries on it, never the Pool. Paste (Ctrl+V, or the
+    // wallpaper menu) brings what's on it to the desktop, at the free cell
+    // nearest (column, row), or the first free cells for (-1, -1).
+    // `desktop-can-paste` is whether it holds anything, re-read by Rust on
+    // every change and once a second.
+    in property <bool> desktop-can-paste;
+    callback desktop-copy();
+    callback desktop-cut();
+    callback desktop-paste(int, int);
 
     // Rust to Rust: how the compositor's window list, read on its own
     // thread, reaches the shell's state on the UI thread.

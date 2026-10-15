@@ -35,6 +35,14 @@
 //! folder is asked for at the drop (`zyme_pool::ensure`), so it's wherever
 //! the Pool is then, and things land at its top, beside `.sources/`, never in
 //! it. A dragged Pool goes into nothing: it only moves cells.
+//!
+//! Copy and Cut put the selected entries on the clipboard every Zyme process
+//! shares (`zyme_files::clipboard`, a file in the runtime folder), and Paste
+//! takes whatever is on it, from here or from a `zyme-files` window, into
+//! the Desktop folder by the same `ops::paste` rules: a cut is moved and then
+//! cleared, paths that have gone are skipped and said. What lands takes the
+//! free cell nearest where the menu was opened, or the first free cells for
+//! Ctrl+V, and is selected. The Pool is never cut or copied.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -45,6 +53,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
+use zyme_files::clipboard::{self, Clip, Clipboard};
 use zyme_files::listing::{self, Entry};
 use zyme_files::ops::{self, Paste};
 use zyme_thumbs::{self as thumbs, Thumbnailer};
@@ -219,6 +228,12 @@ impl Folder {
         self.items().filter(|item| self.selection.contains(item)).collect()
     }
 
+    /// Selects exactly `items`.
+    fn select_all(&mut self, items: impl IntoIterator<Item = Item>) {
+        self.selection = items.into_iter().collect();
+        self.anchor = None;
+    }
+
     /// Selects only `item`.
     fn select(&mut self, item: Item) {
         self.selection.clear();
@@ -306,6 +321,10 @@ impl Folder {
         done
     }
 
+    pub fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
+    }
+
     pub fn contains(&self, path: &Path) -> bool {
         self.entries.iter().any(|entry| entry.path == path)
     }
@@ -373,10 +392,12 @@ pub struct Icons {
     arrangement: Arrangement,
     /// Where a drop onto the Pool goes.
     pool: PoolDir,
+    /// The file clipboard shared with zyme-files and the rest.
+    clipboard: Clipboard,
 }
 
 impl Icons {
-    pub fn new(dir: Option<PathBuf>, pool: PoolDir, thumbnailer: Thumbnailer) -> Self {
+    pub fn new(dir: Option<PathBuf>, pool: PoolDir, clipboard: Clipboard, thumbnailer: Thumbnailer) -> Self {
         let arrangement = Arrangement::load(dir.clone());
         let mut desktop = Icons {
             folder: Folder::new(dir),
@@ -386,6 +407,7 @@ impl Icons {
             renaming: None,
             arrangement,
             pool,
+            clipboard,
         };
         desktop.folder.refresh();
         desktop.rebuild();
@@ -519,6 +541,56 @@ impl Icons {
 
     pub fn openings(&self) -> Vec<Open> {
         self.folder.openings()
+    }
+
+    /// Copy or Cut (Ctrl+C, Ctrl+X, or the icon menu): the selected entries
+    /// replace whatever is on the shared clipboard. A selected Pool stays
+    /// off it. Returns how many went on.
+    pub fn clip(&self, how: Paste) -> Result<usize, String> {
+        let paths = self.folder.selected_paths();
+        if paths.is_empty() {
+            return Ok(0);
+        }
+        let n = paths.len();
+        self.clipboard.write(&Clip { paths, how }).map(|()| n)
+    }
+
+    /// Whether the shared clipboard holds anything, read now, so a cut made
+    /// in another process counts.
+    pub fn can_paste(&self) -> bool {
+        self.clipboard.has_paths()
+    }
+
+    /// Paste (Ctrl+V, or the wallpaper menu): what's on the shared clipboard
+    /// comes into the Desktop folder. What's new takes the free cell nearest
+    /// `near` (where the menu was opened) or, without one, the first free
+    /// cells, and becomes the selection. Returns a note when paths had gone
+    /// and were skipped.
+    pub fn paste(&mut self, near: Option<Cell>) -> Result<Option<String>, String> {
+        let Some(clip) = self.clipboard.read() else { return Ok(None) };
+        let dir = self.folder.dir().ok_or("there's no desktop folder")?.to_path_buf();
+        let before: HashSet<Item> = self.folder.items().collect();
+        // Everything else stays where it's drawn now.
+        self.arrangement.pin();
+        let done = clipboard::paste(&self.clipboard, &clip, &dir);
+        self.folder.refresh();
+        self.arrangement.sync(self.folder.items());
+        let landed: Vec<Item> = match &done {
+            Ok(pasted) => pasted.landed.iter().filter(|path| self.folder.contains(path)).map(|path| Item::Path(path.clone())).collect(),
+            Err(_) => Vec::new(),
+        };
+        for item in landed.iter().filter(|item| !before.contains(item)) {
+            self.arrangement.put_at(item.clone(), near);
+        }
+        self.arrangement.save();
+        if !landed.is_empty() {
+            self.folder.select_all(landed);
+        }
+        if self.renaming.as_deref().is_some_and(|path| !self.folder.contains(path)) {
+            self.renaming = None;
+        }
+        self.rebuild();
+        done.map(|pasted| pasted.gone_note())
     }
 
     pub fn summary(&self) -> Summary {
@@ -826,7 +898,8 @@ mod tests {
 
     fn icons(dir: &Path) -> Icons {
         let (send, _) = futures_channel::mpsc::unbounded();
-        let mut icons = Icons::new(Some(dir.to_path_buf()), scratch_pool, Thumbnailer::new(send));
+        let board = Clipboard::at(&dir.with_extension("run"));
+        let mut icons = Icons::new(Some(dir.to_path_buf()), scratch_pool, board, Thumbnailer::new(send));
         icons.set_grid(8, 6);
         icons
     }
@@ -916,6 +989,65 @@ mod tests {
 
         fs::remove_dir_all(&dir).expect("cleanup");
         fs::remove_dir_all(&pool).expect("cleanup");
+    }
+
+    #[test]
+    fn cut_elsewhere_pastes_here_into_free_cells_and_back() {
+        let dir = scratch("clip");
+        let elsewhere = scratch("clip-elsewhere");
+        let run = dir.with_extension("run");
+        let _ = fs::remove_dir_all(&run);
+        fs::create_dir_all(&dir).expect("desktop");
+        fs::create_dir_all(&elsewhere).expect("folder");
+        fs::write(dir.join("a.txt"), b"here").expect("file");
+        fs::write(elsewhere.join("a.txt"), b"there").expect("file");
+        fs::write(elsewhere.join("b.png"), b"img").expect("file");
+        let mut icons = icons(&dir);
+        let board = Clipboard::at(&run);
+        assert!(!icons.can_paste());
+        assert_eq!(icons.paste(None), Ok(None), "nothing to paste");
+
+        // Cut in another process (a zyme-files window): pasted here it moves,
+        // takes ` 2` on a clash, lands nearest the menu's cell, is selected,
+        // and the clipboard empties.
+        let cut = Clip { paths: vec![elsewhere.join("a.txt"), elsewhere.join("b.png"), elsewhere.join("gone")], how: Paste::Move };
+        board.write(&cut).expect("cut");
+        assert!(icons.can_paste(), "another process's cut counts");
+        let note = icons.paste(Some(Cell::new(4, 3))).expect("paste");
+        assert_eq!(note.as_deref(), Some("1 item gone"));
+        assert!(!elsewhere.join("a.txt").exists() && !elsewhere.join("b.png").exists());
+        assert_eq!(fs::read(dir.join("a 2.txt")).expect("read"), b"there");
+        assert_eq!(fs::read(dir.join("a.txt")).expect("read"), b"here");
+        assert!(!icons.can_paste(), "a pasted cut is cleared");
+        let (a2, b) = (Item::Path(dir.join("a 2.txt")), Item::Path(dir.join("b.png")));
+        let mut cells = [icons.at(&a2), icons.at(&b)];
+        cells.sort_unstable();
+        assert_eq!(cells, [(3, 3), (4, 3)], "the free cells nearest the menu (ties go column-first)");
+        assert_eq!(icons.folder.selected(), [a2.clone(), b.clone()]);
+        assert_eq!(icons.at(&Item::Path(dir.join("a.txt"))), (0, 1), "the rest stay put");
+
+        // The reverse: Cut here (the Pool isn't put on it), paste elsewhere.
+        icons.press(0, true, false);
+        assert_eq!(icons.clip(Paste::Move), Ok(2));
+        let clip = board.read().expect("on the clipboard");
+        assert_eq!(clip.paths, [dir.join("a 2.txt"), dir.join("b.png")]);
+        clipboard::paste(&board, &clip, &elsewhere).expect("paste there");
+        icons.tick();
+        assert!(!icons.folder.contains(&dir.join("b.png")));
+        assert!(elsewhere.join("b.png").is_file() && elsewhere.join("a 2.txt").is_file());
+
+        // A copy stays, and Ctrl+V's paste takes the first free cells.
+        icons.press(0, false, false);
+        assert_eq!(icons.clip(Paste::Copy), Ok(0), "the Pool alone is never copied");
+        board.write(&Clip { paths: vec![elsewhere.join("b.png")], how: Paste::Copy }).expect("copy");
+        icons.paste(None).expect("paste");
+        assert!(elsewhere.join("b.png").is_file() && dir.join("b.png").is_file());
+        assert_eq!(icons.at(&b), (0, 2));
+        assert!(icons.can_paste(), "a copy stays on the clipboard");
+
+        fs::remove_dir_all(&dir).expect("cleanup");
+        fs::remove_dir_all(&elsewhere).expect("cleanup");
+        let _ = fs::remove_dir_all(&run);
     }
 
     #[cfg(unix)]
