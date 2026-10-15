@@ -278,7 +278,7 @@ component StepRow inherits HorizontalLayout {
 }
 
 export component App inherits AppWindow {
-    // The Pool's rows: everything, yours, then each server's cache.
+    // The Pool's rows: everything, kept, then each server's cache.
     in property <[TagRow]> pool-rows;
     // The folder the Pool's label is on, by name.
     in property <string> pool-name;
@@ -603,7 +603,7 @@ export component App inherits AppWindow {
                         HRule { }
                         Label { text: root.pool-sources.length == 1 ? "SERVER" : "SERVERS"; }
                         if root.pool-sources.length == 0: Text {
-                            text: "None: the Pool is only yours.";
+                            text: "None: everything in the Pool is kept.";
                             color: Theme.muted;
                             font-size: Theme.text-sm;
                         }

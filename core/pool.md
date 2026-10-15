@@ -27,6 +27,10 @@ One folder, always present, that every random pull in Zyme comes from. Apps neve
 - **A layer pulled from the cache points at the server, not the Pool.** Its `derived_from` is the image's server URL or ID; a path is used only for your own material. *Lineage then survives the cache turning over.*
 - **Pulling uses nothing up.** An image stays in the Pool after it's pulled, and a session gets no repeats until it has seen everything once.
 - **Browsing and curating happen in the library**, where the Pool is always in the sidebar. *One tool per job: the library already shows a folder as a grid.*
+- **The views are for looking, not for choosing what's pulled.** *15 October 2026.* The library shows the Pool three ways: everything, **kept** (what you dropped in or kept from a server) and one view per server's cache. Apps always pull from everything; turning a server off in the Pool's options is how you stop it supplying pictures. *One switch for what's pulled, in one place, and the views stay free to be about browsing.*
+- **"Yours" is renamed "kept".** *15 October 2026.* *"Kept" describes what's there whether you dropped a picture in or kept it from a server, and it reads as the opposite of the server views, which turn over.*
+- **`.zyme` pieces aren't Pool material yet.** *15 October 2026.* The Pool stays PNG, JPEG and WebP, and never goes inside a `.zyme` or `.zb` bundle (#19). *A pull hands an app one picture; a piece can join once it can be flattened for a pull.*
+- **A folder the label has left still shows its frozen server cache** in the library. *15 October 2026; built in #26.*
 - **The Pool's options live on the Pool, not in a separate manager app.** *Revised 14 October 2026.* When the library is on the Pool and nothing is selected, the right-hand panel shows how full it is, the last sync, "sync now", its servers (on or off), the cap and the batch. *The Pool is a folder with options of its own, like a smart folder: the options belong to the folder, so they sit beside it rather than in another window.*
 
 ## 3. Leaning
@@ -35,7 +39,7 @@ Each **[suggested]** below is a default to accept, reject or argue with.
 
 **Where and what shape**
 
-- **[suggested] Files only: PNG, JPEG and WebP** for the MVP. `.zyme` and `.zb` can join later.
+- ~~**[suggested] Files only: PNG, JPEG and WebP** for the MVP. `.zyme` and `.zb` can join later.~~ *Decided 15 October 2026 (§2): PNG, JPEG and WebP only, until pieces can be flattened for pulls.*
 - **Everything in `~/Pool` counts for now**, subfolders included, and the cache with it; other hidden files and folders are skipped, and so is the inside of a `.zyme` or `.zb` bundle (its chunks aren't separate pictures). *The simplest rule until there's a reason to turn parts off (§4).*
 
 **Pulling**
@@ -66,8 +70,8 @@ Each **[suggested]** below is a default to accept, reject or argue with.
 
 - ~~**What the library does with a URL in `derived_from`.**~~ *Answered 14 October 2026 (stage 3): it links to the Pool's copy, kept or cached, while there is one, and otherwise shows "on the server, not in the Pool". Fetching a thumbnail from the server is still open.*
 - **One Pool or several?** Could a piece of work use a named pool ("only scans", "only this week's server output") instead of the whole thing?
-- **Does an app choose a part of the Pool?** For example, Promise pulling only from your own material for one piece.
-- **Subfolders of yours:** they all count for now (§3). Should you be able to turn some off?
+- ~~**Does an app choose a part of the Pool?** For example, Promise pulling only from your own material for one piece.~~ *Answered 15 October 2026 (§2): no, apps pull from everything; the views are for looking, and a server is switched off in the Pool's options.*
+- **Your own subfolders:** they all count for now (§3). Should you be able to turn some off?
 - **Private pairing** with the recursion server over Tailscale: a source with credentials. Where those live.
 - **macOS and Windows:** where `~/Pool` lives by default, and who runs the sync when the contained world isn't open.
 
@@ -113,7 +117,7 @@ Stage 1 is a day; stages 2 and 3 come before Promise ships; 4 and 5 can wait.
 **The Pool on the desktop, 14 October 2026.** A Pool folder sits at the desktop's top left, and a double-click opens the library on the Pool. *The library, not Files: Files hides the server cache, so the Pool would look nearly empty there.* The live ISO carries the build machine's sources (below), so a live session fills its Pool at login.
 
 **Stage 3 built 14 October 2026** (`zyme_pool::curate`, `crates/zyme-library/`):
-- **The Pool in the library's sidebar.** A POOL section sits above FOLDERS: everything, yours, and one row per server's cache, each with a count. The library opens on the Pool when no folders are added.
+- **The Pool in the library's sidebar.** A POOL section sits above FOLDERS: everything, kept (called "yours" until 15 October 2026), and one row per server's cache, each with a count. The library opens on the Pool when no folders are added.
 - **Keep and reject** appear in the selection panel whenever the selection holds pictures from a server. They act on all of those at once and never on your own pictures.
   - **Keep** moves a picture to the Pool's top folder (with ` 2`, ` 3`… if the name is taken). Its provenance goes into a `.zyme-pool.json` there, and its tags move with it.
   - **Reject** deletes it and drops its tags.

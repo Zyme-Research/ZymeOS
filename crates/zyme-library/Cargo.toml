@@ -1,6 +1,6 @@
 [package]
 name = "zyme-library"
-version = "0.3.1"
+version = "0.3.2"
 description = "Zyme OS library: the pictures in the folders you add, and where each came from"
 edition.workspace = true
 license.workspace = true

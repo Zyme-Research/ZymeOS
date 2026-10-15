@@ -74,7 +74,7 @@ enum PoolView {
     /// Everything in it.
     All,
     /// What you put there or kept: everything not in a server's cache.
-    Yours,
+    Kept,
     /// One server's cache, by its folder name.
     Source(String),
 }
@@ -83,7 +83,7 @@ impl PoolView {
     fn label(&self) -> &str {
         match self {
             PoolView::All => "everything",
-            PoolView::Yours => "yours",
+            PoolView::Kept => "kept",
             PoolView::Source(name) => name,
         }
     }
@@ -92,7 +92,7 @@ impl PoolView {
         let source = zyme_pool::curate::source_of(root, path);
         match self {
             PoolView::All => true,
-            PoolView::Yours => source.is_none(),
+            PoolView::Kept => source.is_none(),
             PoolView::Source(name) => source.as_ref() == Some(name),
         }
     }
@@ -271,7 +271,7 @@ impl Library {
             }
         }
         let cached: usize = sources.values().sum();
-        self.pool_rows = vec![(PoolView::All, images.len()), (PoolView::Yours, images.len() - cached)];
+        self.pool_rows = vec![(PoolView::All, images.len()), (PoolView::Kept, images.len() - cached)];
         self.pool_rows.extend(sources.into_iter().map(|(name, count)| (PoolView::Source(name), count)));
         for dir in dirs {
             self.reload_tags(&dir);
@@ -1131,21 +1131,21 @@ mod tests {
     #[test]
     fn the_pool_is_counted_by_where_pictures_came_from() {
         let (mut library, _) = library("rows");
-        assert_eq!(counts(&library), [("everything".to_owned(), 3), ("yours".to_owned(), 1), ("box".to_owned(), 2)]);
+        assert_eq!(counts(&library), [("everything".to_owned(), 3), ("kept".to_owned(), 1), ("box".to_owned(), 2)]);
         library.open_pool_view(PoolView::Source("box".to_owned()));
         let names: Vec<&str> = library.items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, ["a.jpg", "b.jpg"]);
     }
 
     #[test]
-    fn keeping_moves_a_picture_and_its_tags_to_yours() {
+    fn keeping_moves_a_picture_and_its_tags_to_kept() {
         let (mut library, root) = library("keep");
         library.open_pool_view(PoolView::All);
         select(&mut library, "a.jpg");
         library.add_tag("torn paper");
         library.curate(true);
         assert!(root.join("a.jpg").is_file());
-        assert_eq!(counts(&library)[1], ("yours".to_owned(), 2));
+        assert_eq!(counts(&library)[1], ("kept".to_owned(), 2));
         assert!(library.selection.contains(&root.join("a.jpg")), "the kept picture stays selected");
         assert_eq!(library.tags.tagged("torn paper"), [root.join("a.jpg")]);
     }
@@ -1189,7 +1189,7 @@ mod tests {
         assert!(library.moved_pool(curated.clone()));
         assert_eq!(library.pool.as_ref(), Some(&curated));
         assert_eq!(library.settings.folders, [other, home.clone()], "the Pool's folder leaves the list, the old one joins");
-        assert_eq!(counts(&library), [("everything".to_owned(), 1), ("yours".to_owned(), 1)]);
+        assert_eq!(counts(&library), [("everything".to_owned(), 1), ("kept".to_owned(), 1)]);
         assert!(home.join(zyme_pool::SOURCES).join("box/a.jpg").is_file(), "the old cache is left as it was");
 
         library.open_pool_view(PoolView::All);
@@ -1247,6 +1247,6 @@ mod tests {
         library.curate(false);
         assert!(!root.join(zyme_pool::SOURCES).join("box/b.jpg").exists());
         assert!(root.join("mine.png").is_file(), "only pictures from a server are rejected");
-        assert_eq!(counts(&library), [("everything".to_owned(), 1), ("yours".to_owned(), 1)]);
+        assert_eq!(counts(&library), [("everything".to_owned(), 1), ("kept".to_owned(), 1)]);
     }
 }

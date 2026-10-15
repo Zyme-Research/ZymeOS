@@ -72,7 +72,7 @@ fn run(args: &[&str]) -> Result<(), String> {
             }
             let images = zyme_pool::images(&root).unwrap_or_default();
             let cached = images.iter().filter(|path| path.starts_with(root.join(zyme_pool::SOURCES))).count();
-            println!("{}: {} images, {} yours, {} from sources", root.display(), images.len(), images.len() - cached, cached);
+            println!("{}: {} images, {} kept, {} from sources", root.display(), images.len(), images.len() - cached, cached);
             println!(
                 "cache: {} of {} MB, {} per source per sync",
                 status::cache_bytes(&root) >> 20,

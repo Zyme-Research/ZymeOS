@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [18] #25 — Rename the Pool's 'yours' view to 'kept', and record the views decisions (2026-10-15)
+What: The library's Pool sidebar now reads everything / kept / <server> (`PoolView::Kept`, tests follow). The four #20 decisions (views are for looking; yours→kept; no `.zyme` in the Pool yet; a left folder shows its frozen cache) are in `core/pool.md` §2, `apps/library.md` §2 and `decisions-log.md`. zyme-library 0.3.2, zyme-pool 0.4.2.
+Where: master
+Choices:
+- The empty SERVERS line "None: the Pool is only yours." now reads "None: everything in the Pool is kept."
+- `zyme-pool status` said "N yours"; it names the view, so it now says "N kept" (zyme-pool bumped to 0.4.2 too).
+- Ordinary English "yours" left alone (`core/pool.md` §2's "folders you make in it are yours", "a server's address is yours", test `expect` messages). §4's "Subfolders of yours" became "Your own subfolders".
+- In `core/pool.md`, the §3 [suggested] "files only" is struck and pointed at §2, and §4's "does an app choose a part of the Pool?" is struck as answered. Stage 3's history line keeps "yours" as its old name in brackets.
+- Not added to `CONTEXT.md` §4 or `components.md`: the spec named only the piece files and the log, and neither mentions the view by name.
+Files: crates/zyme-library/src/main.rs, crates/zyme-library/ui/app.slint, crates/zyme-pool/src/main.rs, core/pool.md, apps/library.md, decisions-log.md
+
 ## [17] #24 — Spike: what drag and drop between windows can Slint and the shell do? (2026-10-15)
 What: Slint 1.18.1's winit backend can neither start a drag another client receives nor take one (its core has the hooks, only the testing backend implements them; winit 0.30 has no Wayland data device and no drag start, and its macOS/Windows/X11 `DroppedFile` is ignored by Slint). A drop target on the shell's wallpaper is small (~200-line hack in `panels.rs` compiles). Plan: build the wallpaper drop target now, wait for Slint for the apps.
 Where: PR #30
