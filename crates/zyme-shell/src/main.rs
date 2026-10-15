@@ -34,6 +34,7 @@ use futures_core::Stream;
 use apps::AppInfo;
 use desktop::{Icons, Open};
 use toplevels::{Window, WindowList};
+use zyme_files::ops::Paste;
 use zyme_thumbs::Thumbnailer;
 
 slint::include_modules!();
@@ -362,6 +363,18 @@ impl Shell {
         self.sync_desktop();
     }
 
+    /// A drag let go: the icons move cells, or go into the folder (or the
+    /// Pool) they were dropped on, copied when Ctrl was held.
+    fn drop_icons(&self, index: usize, by: (i32, i32), over: Option<(i32, i32)>, copy: bool) {
+        let how = if copy { Paste::Copy } else { Paste::Move };
+        let dropped = self.desktop.borrow_mut().drop_selection(index, by, over, how);
+        if let Err(err) = dropped {
+            let verb = if copy { "copy" } else { "move" };
+            eprintln!("zyme-shell: could not {verb}: {err}");
+        }
+        self.sync_desktop();
+    }
+
     fn rename_icon(&self, name: &str) {
         let renamed = self.desktop.borrow_mut().rename(name);
         if let Err(err) = renamed {
@@ -483,8 +496,9 @@ impl Shell {
                 with(&shell, |shell| shell.desktop.borrow_mut().set_grid(cell_of(cols), cell_of(rows)));
             });
             let shell = Rc::downgrade(self);
-            state.on_desktop_drop(move |index, cols, rows| {
-                with(&shell, |shell| shell.desktop.borrow_mut().drop_selection(index_of(index), (cols, rows)));
+            state.on_desktop_drop(move |index, cols, rows, over_col, over_row, copy| {
+                let over = (over_col >= 0 && over_row >= 0).then_some((over_col, over_row));
+                with(&shell, |shell| shell.drop_icons(index_of(index), (cols, rows), over, copy));
             });
             let shell = Rc::downgrade(self);
             state.on_desktop_band_begin(move |keep| with(&shell, |shell| shell.begin_band(keep)));
@@ -576,7 +590,7 @@ fn main() -> Result<(), PlatformError> {
 
     // Thumbnails are made on worker threads and come back here.
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
-    let icons = Icons::new(desktop::location(), Thumbnailer::new(send));
+    let icons = Icons::new(desktop::location(), zyme_pool::ensure, Thumbnailer::new(send));
 
     let shell = Rc::new(Shell {
         surfaces,

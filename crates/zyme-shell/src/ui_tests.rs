@@ -1,17 +1,28 @@
 //! The desktop's pointer handling, driven headless through Slint's testing
-//! backend: what a drag or a band asks Rust for. Where things then go is
-//! `arrange`'s, tested there.
+//! backend: what a drag or a band asks Rust for, and which folder a drag
+//! is over. Where things then go is `arrange`'s and `desktop`'s, tested
+//! there.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use slint::platform::{PointerEventButton, WindowEvent};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, ModelRc, VecModel};
 
 use crate::{Desktop, DesktopItem, ShellState};
 
 fn icon(name: &str, col: i32, row: i32, selected: bool) -> DesktopItem {
     DesktopItem { name: name.into(), col, row, selected, ..Default::default() }
+}
+
+fn folder(name: &str, col: i32, row: i32) -> DesktopItem {
+    DesktopItem { folder: true, ..icon(name, col, row, false) }
+}
+
+/// The middle of cell (col, row)'s tile, in the window: 24px in, 104px
+/// apart, under the 44px bar.
+fn cell_centre(col: u8, row: u8) -> (f32, f32) {
+    (24.0 + f32::from(col) * 104.0 + 48.0, 44.0 + 24.0 + f32::from(row) * 104.0 + 48.0)
 }
 
 fn send(ui: &Desktop, event: WindowEvent) {
@@ -39,7 +50,7 @@ fn release(ui: &Desktop, x: f32, y: f32) {
 #[derive(Default)]
 struct Asked {
     presses: Vec<(i32, bool, bool)>,
-    drops: Vec<(i32, i32, i32)>,
+    drops: Vec<(i32, i32, i32, i32, i32, bool)>,
     band_begins: Vec<bool>,
     bands: Vec<(i32, i32, i32, i32)>,
 }
@@ -59,7 +70,9 @@ fn drags_move_the_selection_by_cells_and_bands_select_cells() {
     let log = Rc::clone(&asked);
     state.on_desktop_press(move |index, ctrl, shift| log.borrow_mut().presses.push((index, ctrl, shift)));
     let log = Rc::clone(&asked);
-    state.on_desktop_drop(move |index, cols, rows| log.borrow_mut().drops.push((index, cols, rows)));
+    state.on_desktop_drop(move |index, cols, rows, over_col, over_row, copy| {
+        log.borrow_mut().drops.push((index, cols, rows, over_col, over_row, copy));
+    });
     let log = Rc::clone(&asked);
     state.on_desktop_band_begin(move |keep| log.borrow_mut().band_begins.push(keep));
     let log = Rc::clone(&asked);
@@ -79,7 +92,8 @@ fn drags_move_the_selection_by_cells_and_bands_select_cells() {
     press(&ui, a.0, a.1);
     drag_to(&ui, a, (a.0 + 210.0, a.1 + 30.0));
     release(&ui, a.0 + 210.0, a.1 + 30.0);
-    assert_eq!(asked.borrow().drops, [(1, 2, 0)]);
+    // Let go over the tile in cell (2, 1), which Rust finds empty.
+    assert_eq!(asked.borrow().drops, [(1, 2, 0, 2, 1, false)]);
     assert_eq!(asked.borrow().presses.len(), 1, "a drag isn't a click");
 
     // An unselected icon is selected at once, and a drag that never
@@ -96,4 +110,52 @@ fn drags_move_the_selection_by_cells_and_bands_select_cells() {
     release(&ui, 20.0, 50.0);
     assert_eq!(asked.borrow().band_begins, [false]);
     assert_eq!(asked.borrow().bands.last(), Some(&(0, -1, 8, 5)));
+}
+
+#[test]
+fn drops_report_the_tile_under_the_pointer_and_ctrl() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    // The Pool at (0,0), "a" selected at (0,1), the folder "f" at (2,1).
+    let rows = VecModel::from(vec![folder("Pool", 0, 0), icon("a", 0, 1, true), folder("f", 2, 1)]);
+    let state = ui.global::<ShellState>();
+    state.set_desktop(ModelRc::new(rows));
+    state.set_desktop_selected(1);
+    let drops = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&drops);
+    state.on_desktop_drop(move |index, cols, rows, over_col, over_row, copy| {
+        log.borrow_mut().push((index, cols, rows, over_col, over_row, copy));
+    });
+
+    // Onto the folder "f": its cell, moving.
+    let (a, f) = (cell_centre(0, 1), cell_centre(2, 1));
+    press(&ui, a.0, a.1);
+    drag_to(&ui, a, f);
+    release(&ui, f.0, f.1);
+    assert_eq!(drops.borrow().last(), Some(&(1, 2, 0, 2, 1, false)));
+
+    // Onto the Pool with Ctrl held at the drop: its cell, copying.
+    let pool = cell_centre(0, 0);
+    press(&ui, a.0, a.1);
+    drag_to(&ui, a, pool);
+    send(&ui, WindowEvent::KeyPressed { text: Key::Control.into() });
+    release(&ui, pool.0, pool.1);
+    send(&ui, WindowEvent::KeyReleased { text: Key::Control.into() });
+    assert_eq!(drops.borrow().last(), Some(&(1, 0, -1, 0, 0, true)));
+
+    // Onto bare wallpaper inside a cell: that cell, which Rust finds empty.
+    let bare = cell_centre(5, 3);
+    press(&ui, a.0, a.1);
+    drag_to(&ui, a, bare);
+    release(&ui, bare.0, bare.1);
+    assert_eq!(drops.borrow().last(), Some(&(1, 5, 2, 5, 3, false)));
+
+    // In the gap between two tiles: over no tile, so never into a folder.
+    let gap = (24.0 + 2.0 * 104.0 - 4.0, f.1);
+    press(&ui, a.0, a.1);
+    drag_to(&ui, a, gap);
+    release(&ui, gap.0, gap.1);
+    assert_eq!(drops.borrow().last(), Some(&(1, 2, 0, -1, -1, false)));
+    assert_eq!(drops.borrow().len(), 4);
 }

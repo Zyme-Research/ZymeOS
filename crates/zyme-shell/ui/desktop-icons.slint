@@ -12,6 +12,10 @@
 // dragged carries the whole selection with it, and on release Rust snaps
 // each to the nearest free cell. A drag on bare wallpaper draws a band that
 // selects the icons it touches (with Ctrl, adding to the selection).
+//
+// A folder, or the Pool, under the pointer during a drag lights up as a
+// drop target (unless it's being dragged, or the Pool is): let go there and
+// Rust moves what's dragged into it, or copies it with Ctrl held.
 import { Theme, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
 import { ZMenu, ZMenuItem } from "@zyme/controls.slint";
@@ -88,14 +92,17 @@ component FolderGlyph inherits Rectangle {
 // wallpaper needs under a label.
 component DesktopTile inherits Rectangle {
     in property <DesktopItem> item;
+    // A drag is over this folder (or the Pool): letting go puts it in here.
+    in property <bool> target;
     callback pressed(bool, bool);
     callback activated();
     // A right-click, at the pointer in window coordinates.
     callback context(length, length);
-    // A left drag of a selected icon: how far the pointer has gone, then
-    // where it was let go, or that it was called off.
-    callback drag(length, length);
-    callback dropped(length, length);
+    // A left drag of a selected icon: how far the pointer has gone and
+    // where it is (window coordinates), then the same where it was let go,
+    // with Ctrl (copy), or that it was called off.
+    callback drag(length, length, length, length);
+    callback dropped(length, length, length, length, bool);
     callback cancelled();
 
     // Where the left press began, in window coordinates (the tile itself
@@ -109,9 +116,11 @@ component DesktopTile inherits Rectangle {
     property <bool> deferred;
 
     border-width: Theme.hairline;
-    border-color: root.item.selected ? Theme.ink : touch.has-hover ? Theme.line : transparent;
-    background: root.item.selected ? Theme.scrim : transparent;
-    animate border-color { duration: Theme.border-motion; }
+    // A drop target is boxed in ink over the 22% line, brighter than a
+    // selection's scrim, so it reads as "into here".
+    border-color: root.item.selected || root.target ? Theme.ink : touch.has-hover ? Theme.line : transparent;
+    background: root.target ? Theme.line : root.item.selected ? Theme.scrim : transparent;
+    animate border-color, background { duration: Theme.border-motion; }
 
     VerticalLayout {
         padding: 8px;
@@ -164,7 +173,9 @@ component DesktopTile inherits Rectangle {
             }
             if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.held {
                 if root.dragging {
-                    root.dropped(self.absolute-position.x + self.mouse-x - root.start-x, self.absolute-position.y + self.mouse-y - root.start-y);
+                    let px = self.absolute-position.x + self.mouse-x;
+                    let py = self.absolute-position.y + self.mouse-y;
+                    root.dropped(px - root.start-x, py - root.start-y, px, py, event.modifiers.control);
                 } else if root.deferred {
                     root.pressed(false, false);
                 }
@@ -188,11 +199,13 @@ component DesktopTile inherits Rectangle {
         // drags: a Ctrl-press that just let go of this one doesn't.
         moved => {
             if root.held && root.item.selected {
-                let dx = self.absolute-position.x + self.mouse-x - root.start-x;
-                let dy = self.absolute-position.y + self.mouse-y - root.start-y;
+                let px = self.absolute-position.x + self.mouse-x;
+                let py = self.absolute-position.y + self.mouse-y;
+                let dx = px - root.start-x;
+                let dy = py - root.start-y;
                 if root.dragging || abs(dx) > 4px || abs(dy) > 4px {
                     root.dragging = true;
-                    root.drag(dx, dy);
+                    root.drag(dx, dy, px, py);
                 }
             }
         }
@@ -223,16 +236,40 @@ export component DesktopIcons inherits Rectangle {
     property <length> drag-dx;
     property <length> drag-dy;
 
-    // A drag let go. Each dragged icon moves by the same whole number of
-    // cells as the one under the pointer, so the selection keeps its shape;
-    // Rust moves any that would land on another icon or off the grid to the
-    // nearest free cell. (The pointer is at the dragged tile's start plus
-    // this offset, which is where a drop onto a folder would be found.)
-    function drop(index: int, dx: length, dy: length) {
+    // The cell whose tile the pointer is on during a drag, -1 off every
+    // tile (in the margin or a gap). A folder or the Pool drawn there, and
+    // not being dragged, is the drop target.
+    property <int> over-col: -1;
+    property <int> over-row: -1;
+    // The pointer, in window coordinates, is at (px, py).
+    function aim(px: length, py: length) {
+        let x = px - root.absolute-position.x - root.margin;
+        let y = py - root.absolute-position.y - root.margin;
+        let col = floor(x / root.pitch);
+        let row = floor(y / root.pitch);
+        let on-tile = x >= 0 && y >= 0 && x - col * root.pitch < root.tile && y - row * root.pitch < root.tile;
+        root.over-col = on-tile ? col : -1;
+        root.over-row = on-tile ? row : -1;
+    }
+    function end-drag() {
         root.drag-index = -1;
         root.drag-dx = 0;
         root.drag-dy = 0;
-        ShellState.desktop-drop(index, round(dx / root.pitch), round(dy / root.pitch));
+        root.over-col = -1;
+        root.over-row = -1;
+    }
+
+    // A drag let go, the pointer at (px, py). Over a folder or the Pool,
+    // Rust puts what's dragged in it (copies with Ctrl). Otherwise each
+    // dragged icon moves by the same whole number of cells as the one under
+    // the pointer, so the selection keeps its shape; Rust moves any that
+    // would land on another icon or off the grid to the nearest free cell.
+    function drop(index: int, dx: length, dy: length, px: length, py: length, copy: bool) {
+        root.aim(px, py);
+        let col = root.over-col;
+        let row = root.over-row;
+        root.end-drag();
+        ShellState.desktop-drop(index, round(dx / root.pitch), round(dy / root.pitch), col, row, copy);
     }
 
     // The band, in this area's coordinates: where it began and where the
@@ -360,6 +397,9 @@ export component DesktopIcons inherits Rectangle {
     for item[index] in ShellState.desktop: DesktopTile {
         // The dragged selection follows the pointer, over the other icons.
         property <bool> lifted: root.drag-index >= 0 && item.selected;
+        // The same rule Rust applies at the drop (desktop::drop_target).
+        target: root.drag-index >= 0 && !item.selected && item.folder && !ShellState.desktop-pool-selected
+            && item.col == root.over-col && item.row == root.over-row;
         x: root.margin + item.col * root.pitch + (self.lifted ? root.drag-dx : 0);
         y: root.margin + item.row * root.pitch + (self.lifted ? root.drag-dy : 0);
         z: self.lifted ? 1 : 0;
@@ -367,17 +407,14 @@ export component DesktopIcons inherits Rectangle {
         width: root.tile;
         height: root.tile;
         item: item;
-        drag(dx, dy) => {
+        drag(dx, dy, px, py) => {
             root.drag-index = index;
             root.drag-dx = dx;
             root.drag-dy = dy;
+            root.aim(px, py);
         }
-        dropped(dx, dy) => { root.drop(index, dx, dy); }
-        cancelled => {
-            root.drag-index = -1;
-            root.drag-dx = 0;
-            root.drag-dy = 0;
-        }
+        dropped(dx, dy, px, py, copy) => { root.drop(index, dx, dy, px, py, copy); }
+        cancelled => { root.end-drag(); }
         pressed(ctrl, shift) => {
             root.settle-rename();
             ShellState.desktop-press(index, ctrl, shift);

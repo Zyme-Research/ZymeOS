@@ -10,6 +10,19 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [07] #7 — Drop icons onto desktop folders and the Pool icon (2026-10-15)
+What: A drag over a desktop folder or the Pool icon lights it up; letting go moves the dragged entries into it (Ctrl at the drop copies) through `zyme_files::ops::paste`. Pool drops land at the top of the folder `zyme_pool::ensure()` returns, never in `.sources/`.
+Where: PR #16
+Choices:
+- Slint works out which tile's cell the pointer is on (-1 in a margin or gap) and highlights an unselected folder there, unless the Pool is selected. It passes that cell and Ctrl to `desktop-drop`. Rust re-checks with `desktop::drop_target` (a folder or the Pool, not being dragged, and no Pool among the dragged). Otherwise the drop moves cells as before.
+- Highlight: an ink hairline box over the 22% `line` fill. It's brighter than a selection's scrim, and animated like the border.
+- Errors go to stderr as `zyme-shell: could not move|copy: …`, the shell's existing way (trash, rename and New folder do the same). There's no on-screen error surface yet.
+- The Pool's folder is resolved at each drop through a `PoolDir` fn handed to `Icons::new` (`zyme_pool::ensure` in main, a scratch dir in tests), so #8's movable Pool needs no change here. zyme-shell now depends on zyme-pool (library only, no `sync`).
+- A folder dropped on itself isn't a target, so it just moves cells. A dragged bundle (`.zyme`) is a file, never a target.
+- After a drop, untouched icons are pinned and gone entries leave the layout file. With Ctrl, the sources keep their cells.
+- Ctrl in `--panels` comes from Slint's own modifier tracking, which panels.rs feeds from the wallpaper surface's keyboard (#2). It reaches the pointer-up event's modifiers there, as it does for Ctrl-click.
+Files: crates/zyme-shell/src/{desktop.rs,main.rs,ui_tests.rs}, crates/zyme-shell/ui/{desktop-icons.slint,state.slint}, crates/zyme-shell/Cargo.toml, components.md
+
 ## [06] #6 — Arrange desktop icons on a snapping grid, positions remembered (2026-10-15)
 What: Desktop icons (the Pool too) can be dragged, alone or as a selection, and snap to the nearest free cell on drop. Their cells are saved in `~/Desktop/.zyme-desktop.json` and read back at start. A drag on bare wallpaper draws a rubber band that selects what it touches.
 Where: PR #15

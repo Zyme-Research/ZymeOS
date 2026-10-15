@@ -19,6 +19,8 @@ dirs = "7"
 open = "5"
 zyme-files = { path = "../zyme-files" }
 zyme-thumbs = { path = "../zyme-thumbs" }
+# Where the Pool is, for drops onto its icon. The library only: no sync.
+zyme-pool = { path = "../zyme-pool" }
 # Where the icons sit, saved beside them as `.zyme-desktop.json`.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

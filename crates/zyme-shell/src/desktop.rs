@@ -27,17 +27,26 @@
 //! the folder's hidden `.zyme-desktop.json`. Icons are dragged (the whole
 //! selection, keeping its shape) and dropped onto free cells, and a band
 //! dragged over bare wallpaper selects what it covers.
+//!
+//! A drag let go over a folder, or over the Pool, puts what's dragged in it
+//! instead ([`drop_target`]): moved, or copied with Ctrl, through
+//! `zyme_files::ops::paste`, which never overwrites (`scan 2.png`), refuses a
+//! folder into itself and copies then deletes across disks. The Pool's
+//! folder is asked for at the drop (`zyme_pool::ensure`), so it's wherever
+//! the Pool is then, and things land at its top, beside `.sources/`, never in
+//! it. A dragged Pool goes into nothing: it only moves cells.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 use zyme_files::listing::{self, Entry};
-use zyme_files::ops;
+use zyme_files::ops::{self, Paste};
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 use crate::DesktopItem;
@@ -280,6 +289,23 @@ impl Folder {
         done.map(|()| paths.len())
     }
 
+    /// Whether `item` is drawn as a folder, so things can be dropped in it:
+    /// the Pool and real folders (bundles are files here).
+    pub fn is_folder(&self, item: &Item) -> bool {
+        match item {
+            Item::Pool => true,
+            Item::Path(path) => self.entries.iter().any(|entry| entry.path == *path && entry.dir),
+        }
+    }
+
+    /// Moves (or copies) `sources` into `dest`, each under a free name. What
+    /// went leaves the grid now, even when a later one failed.
+    pub fn put_into(&mut self, sources: &[PathBuf], dest: &Path, how: Paste) -> Result<Vec<PathBuf>, String> {
+        let done = ops::paste(sources, dest, how);
+        self.refresh();
+        done
+    }
+
     pub fn contains(&self, path: &Path) -> bool {
         self.entries.iter().any(|entry| entry.path == path)
     }
@@ -295,6 +321,20 @@ impl Folder {
         }
     }
 }
+
+/// What a drop puts the dragged icons (`movers`) into, given what's drawn in
+/// the cell under the pointer (`under`): a folder or the Pool that isn't
+/// itself being dragged. A dragged Pool goes into nothing, so then nothing
+/// is a target and the drop only moves cells.
+pub fn drop_target(folder: &Folder, movers: &[Item], under: &[Item]) -> Option<Item> {
+    if movers.contains(&Item::Pool) {
+        return None;
+    }
+    under.iter().find(|item| !movers.contains(item) && folder.is_folder(item)).cloned()
+}
+
+/// Where the Pool's folder is, asked for at each drop onto the Pool.
+pub type PoolDir = fn() -> io::Result<PathBuf>;
 
 /// Names, kinds and times of the visible entries, sorted. An unreadable
 /// folder stamps empty, so it reads as an empty desktop.
@@ -331,10 +371,12 @@ pub struct Icons {
     renaming: Option<PathBuf>,
     /// Where each icon sits.
     arrangement: Arrangement,
+    /// Where a drop onto the Pool goes.
+    pool: PoolDir,
 }
 
 impl Icons {
-    pub fn new(dir: Option<PathBuf>, thumbnailer: Thumbnailer) -> Self {
+    pub fn new(dir: Option<PathBuf>, pool: PoolDir, thumbnailer: Thumbnailer) -> Self {
         let arrangement = Arrangement::load(dir.clone());
         let mut desktop = Icons {
             folder: Folder::new(dir),
@@ -343,6 +385,7 @@ impl Icons {
             thumbs: HashMap::new(),
             renaming: None,
             arrangement,
+            pool,
         };
         desktop.folder.refresh();
         desktop.rebuild();
@@ -357,17 +400,49 @@ impl Icons {
     }
 
     /// A drop: icon `index` was dragged `by` cells (columns, rows), and the
-    /// rest of the selection with it. Each lands on the nearest free cell
-    /// and the layout is saved.
-    pub fn drop_selection(&mut self, index: usize, by: (i32, i32)) {
-        let Some(anchor) = self.folder.item(index) else { return };
+    /// rest of the selection with it, and let go over cell `over` (when the
+    /// pointer was on a tile there). Over a folder or the Pool, what's
+    /// dragged goes in it (`how`: moved, or copied with Ctrl). Otherwise each
+    /// lands on the nearest free cell. Either way the layout is saved.
+    pub fn drop_selection(&mut self, index: usize, by: (i32, i32), over: Option<(i32, i32)>, how: Paste) -> Result<(), String> {
+        let Some(anchor) = self.folder.item(index) else { return Ok(()) };
         let mut movers = self.folder.selected();
         if !movers.contains(&anchor) {
             movers = vec![anchor.clone()];
         }
+        let under = over.map(|cell| self.arrangement.within(cell, cell)).unwrap_or_default();
+        if let Some(target) = drop_target(&self.folder, &movers, &under) {
+            return self.put_into(&target, &movers, how);
+        }
         self.arrangement.move_items(&anchor, by, &movers);
         self.arrangement.save();
         self.place();
+        Ok(())
+    }
+
+    /// Puts the dragged entries into `target`, a folder or the Pool. What
+    /// stays keeps its cell; what went leaves the layout.
+    fn put_into(&mut self, target: &Item, movers: &[Item], how: Paste) -> Result<(), String> {
+        let dest = match target {
+            Item::Pool => (self.pool)().map_err(|err| format!("no Pool folder: {err}"))?,
+            Item::Path(path) => path.clone(),
+        };
+        let sources: Vec<PathBuf> = movers
+            .iter()
+            .filter_map(|item| match item {
+                Item::Path(path) => Some(path.clone()),
+                Item::Pool => None,
+            })
+            .collect();
+        self.arrangement.pin();
+        let done = self.folder.put_into(&sources, &dest, how);
+        self.arrangement.sync(self.folder.items());
+        self.arrangement.save();
+        if self.renaming.as_deref().is_some_and(|path| !self.folder.contains(path)) {
+            self.renaming = None;
+        }
+        self.rebuild();
+        done.map(drop)
     }
 
     /// A band begins on bare wallpaper (Ctrl keeps the selection).
@@ -739,6 +814,129 @@ mod tests {
         fs::remove_file(dir.join("d")).expect("remove");
         folder.refresh();
         assert!(selected(&folder).is_empty());
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// The test Pool: a scratch folder, never `~/Pool`.
+    fn scratch_pool() -> io::Result<PathBuf> {
+        let dir = std::env::temp_dir().join(format!("zyme-shell-desktop-pool-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    fn icons(dir: &Path) -> Icons {
+        let (send, _) = futures_channel::mpsc::unbounded();
+        let mut icons = Icons::new(Some(dir.to_path_buf()), scratch_pool, Thumbnailer::new(send));
+        icons.set_grid(8, 6);
+        icons
+    }
+
+    /// Where `item` is drawn, as the UI would report the cell it's over.
+    fn over(icons: &Icons, item: &Item) -> Option<(i32, i32)> {
+        Some(icons.at(item))
+    }
+
+    fn index(icons: &Icons, path: &Path) -> usize {
+        icons.folder.items().position(|item| item == Item::Path(path.to_path_buf())).expect("on the desktop")
+    }
+
+    #[test]
+    fn drop_targets_are_undragged_folders_and_never_take_the_pool() {
+        let dir = scratch("target");
+        fs::create_dir_all(dir.join("f")).expect("folder");
+        fs::create_dir_all(dir.join("x.zyme")).expect("bundle");
+        fs::write(dir.join("x.zyme/manifest.json"), "{}").expect("manifest");
+        fs::write(dir.join("a.txt"), b"").expect("file");
+        let mut folder = Folder::new(Some(dir.clone()));
+        folder.refresh();
+        let (a, f, bundle) = (Item::Path(dir.join("a.txt")), Item::Path(dir.join("f")), Item::Path(dir.join("x.zyme")));
+
+        assert_eq!(drop_target(&folder, std::slice::from_ref(&a), std::slice::from_ref(&f)), Some(f.clone()));
+        assert_eq!(drop_target(&folder, std::slice::from_ref(&a), &[Item::Pool]), Some(Item::Pool));
+        assert_eq!(drop_target(&folder, std::slice::from_ref(&f), std::slice::from_ref(&f)), None, "not into itself");
+        assert_eq!(drop_target(&folder, std::slice::from_ref(&f), std::slice::from_ref(&a)), None, "a file isn't a folder");
+        assert_eq!(drop_target(&folder, std::slice::from_ref(&a), std::slice::from_ref(&bundle)), None, "nor is a bundle");
+        assert_eq!(drop_target(&folder, &[Item::Pool, a.clone()], std::slice::from_ref(&f)), None, "a dragged Pool goes nowhere");
+        assert_eq!(drop_target(&folder, std::slice::from_ref(&a), &[]), None);
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn drops_move_into_folders_copy_with_ctrl_and_land_in_the_pool() {
+        let dir = scratch("drop");
+        let pool = scratch_pool().expect("pool");
+        let _ = fs::remove_dir_all(&pool);
+        fs::create_dir_all(pool.join(zyme_pool::SOURCES)).expect("pool cache");
+        fs::create_dir_all(dir.join("f")).expect("folder");
+        fs::write(dir.join("f/a.txt"), b"old").expect("file");
+        fs::write(dir.join("a.txt"), b"new").expect("file");
+        fs::write(dir.join("b.png"), b"img").expect("file");
+        let mut icons = icons(&dir);
+        let f = Item::Path(dir.join("f"));
+
+        // Moved into the folder: a clash takes ` 2`, and it leaves the
+        // desktop and its saved layout.
+        let a = index(&icons, &dir.join("a.txt"));
+        icons.press(a, false, false);
+        icons.drop_selection(a, (1, 0), over(&icons, &f), Paste::Move).expect("move");
+        assert!(!dir.join("a.txt").exists());
+        assert_eq!(fs::read(dir.join("f/a.txt")).expect("read"), b"old");
+        assert_eq!(fs::read(dir.join("f/a 2.txt")).expect("read"), b"new");
+        assert!(!icons.folder.contains(&dir.join("a.txt")));
+        let layout = fs::read_to_string(dir.join(crate::arrange::FILE)).expect("layout");
+        assert!(!layout.contains("a.txt") && layout.contains("b.png"), "{layout}");
+
+        // Copied onto the Pool with Ctrl: it stays here too, and lands at
+        // the top of the Pool, not in its cache.
+        let b = index(&icons, &dir.join("b.png"));
+        icons.press(b, false, false);
+        icons.drop_selection(b, (0, -1), over(&icons, &Item::Pool), Paste::Copy).expect("copy");
+        assert!(dir.join("b.png").exists());
+        assert_eq!(fs::read(pool.join("b.png")).expect("read"), b"img");
+
+        // Moved onto the Pool: the clash takes ` 2` there.
+        icons.drop_selection(b, (0, -1), over(&icons, &Item::Pool), Paste::Move).expect("move");
+        assert!(!dir.join("b.png").exists());
+        assert!(pool.join("b 2.png").is_file());
+        assert_eq!(fs::read_dir(pool.join(zyme_pool::SOURCES)).expect("cache").count(), 0);
+
+        // A folder dropped on its own cell, or with the Pool in the
+        // selection, only moves cells.
+        let fi = index(&icons, &dir.join("f"));
+        icons.press(fi, false, false);
+        icons.drop_selection(fi, (0, 0), over(&icons, &f), Paste::Move).expect("stays");
+        assert!(dir.join("f").is_dir());
+        fs::create_dir(dir.join("g")).expect("folder");
+        icons.tick();
+        let g = Item::Path(dir.join("g"));
+        icons.press(0, false, false);
+        icons.press(index(&icons, &dir.join("f")), true, false);
+        icons.drop_selection(0, (3, 3), over(&icons, &g), Paste::Move).expect("cells");
+        assert!(dir.join("f").is_dir() && !dir.join("g/f").exists());
+
+        fs::remove_dir_all(&dir).expect("cleanup");
+        fs::remove_dir_all(&pool).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_drop_says_why_and_leaves_the_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("refused");
+        fs::create_dir_all(dir.join("locked")).expect("folder");
+        fs::write(dir.join("a.txt"), b"").expect("file");
+        fs::set_permissions(dir.join("locked"), fs::Permissions::from_mode(0o555)).expect("lock");
+        let mut icons = icons(&dir);
+        let a = index(&icons, &dir.join("a.txt"));
+        icons.press(a, false, false);
+        let done = icons.drop_selection(a, (0, 0), over(&icons, &Item::Path(dir.join("locked"))), Paste::Move);
+        fs::set_permissions(dir.join("locked"), fs::Permissions::from_mode(0o755)).expect("unlock");
+        // Root can write anywhere; then the move simply succeeds.
+        if fs::metadata(dir.join("locked/a.txt")).is_err() {
+            assert_eq!(done, Err("a.txt: permission denied".to_owned()));
+            assert!(dir.join("a.txt").exists());
+            assert!(icons.folder.contains(&dir.join("a.txt")));
+        }
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

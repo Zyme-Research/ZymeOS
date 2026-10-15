@@ -33,9 +33,12 @@ export global ShellState {
     // The icons' area has room for this many columns and rows of cells.
     callback desktop-grid(int, int);
     // A drag ended: icon `index` (and the rest of the selection with it)
-    // moved this many columns and rows. Rust snaps each to the nearest free
-    // cell and saves the layout.
-    callback desktop-drop(int, int, int);
+    // moved this many columns and rows, let go over the tile in cell
+    // (column, row) (-1, -1 over no tile), with Ctrl held (true: copy). Over
+    // a folder or the Pool, Rust moves (or copies) the dragged entries into
+    // it; otherwise it snaps each to the nearest free cell. It saves the
+    // layout either way.
+    callback desktop-drop(int, int, int, int, int, bool);
     // A band began on bare wallpaper (true: Ctrl, adding to the selection),
     // and now covers the cells from (column, row) to (column, row).
     callback desktop-band-begin(bool);

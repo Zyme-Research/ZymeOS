@@ -6528,6 +6528,7 @@ dependencies = [
  "wayland-protocols-wlr",
  "zyme-app",
  "zyme-files",
+ "zyme-pool",
  "zyme-thumbs",
 ]
 
