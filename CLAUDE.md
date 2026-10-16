@@ -10,7 +10,7 @@ An opinionated Debian-derived Linux distribution for making images, which also s
 ## Rules that matter most
 
 - Decisions carry tags: **[decided]**, **[leaning]**, **[open]**, **[idea]**. If something contradicts a [decided] item, say so before changing anything.
-- **Portability rule:** apps never touch Wayland or X directly. They write against wgpu (or Qt as the fallback) and must run on Linux, macOS and Windows.
+- **Portability rule:** apps never touch Wayland or X directly. They write against wgpu (or Qt as the fallback) and must run on Linux, macOS and Windows. An app that needs native drag and drop may run on Slint's Qt backend instead of winit, opting in through `zyme-app`'s `qt` feature and `zyme_app::init_qt` (`zyme-files` does); an app that draws a GPU canvas inside Slint stays on winit (`CONTEXT.md` §4.5).
 - Simplest viable MVP first. Explain the *why* of architecture, not just the code.
 - Don't pre-create empty files or folders. A component gets its folder when work on it starts.
 - **Issues:** the work queue is GitHub issues (`CONTEXT.md` §10, "Issues"). Each carries a scope (`small`, `large`, `rumination`), a priority (`p1` = others depend on it, `p5` = nice to have) and a status (`proposed`, `approved`, `experiment`); only the author promotes `proposed`. `small` goes straight to `master`, `large` gets a branch and a PR, and `rumination` is a conversation that spawns new issues. Titles carry an order prefix (`[03] …`), dependencies are written `Depends on: [02], [05]`, and each completed issue gets a `WORKLOG.md` entry. `components.md` still records what each component is; when an issue changes a component's status, the same commit updates it.
