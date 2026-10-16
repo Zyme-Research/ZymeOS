@@ -6,8 +6,9 @@
 //! `Theme` (the tokens), `AppWindow` (the base every app window inherits) and the
 //! embedded fonts, and in `@zyme/controls.slint` the shared controls: `ZButton`,
 //! `ZSlider`, `ZField` and `ZMenu`, the right-click menu. The Rust side is
-//! [`init`], and [`pick_file`], [`pick_folder`] and [`save_file`], which open
-//! Zyme's file browser (`zyme-files`) to choose.
+//! [`init`] (or `init_qt`, with the `qt` feature), and [`pick_file`],
+//! [`pick_folder`] and [`save_file`], which open Zyme's file browser
+//! (`zyme-files`) to choose.
 //!
 //! # The right-click menu
 //!
@@ -50,6 +51,11 @@ use std::process::{Command, Stdio};
 use futures_channel::oneshot;
 use slint::PlatformError;
 
+#[cfg(feature = "qt")]
+mod qt;
+#[cfg(feature = "qt")]
+pub use qt::init_qt;
+
 /// Prepares the windowing platform for a Zyme app. Call it first in `main`,
 /// before any window exists.
 ///
@@ -61,6 +67,9 @@ use slint::PlatformError;
 /// `app_id` is the app's package name, which is also its binary and its
 /// `.desktop` file name: pass `env!("CARGO_PKG_NAME")`. The shell's taskbar
 /// matches windows to start-menu entries by it.
+///
+/// An app that needs native drag and drop calls `init_qt` instead (the `qt`
+/// feature), which runs it on Slint's Qt backend.
 pub fn init(app_id: &str) -> Result<(), PlatformError> {
     slint::BackendSelector::new()
         .backend_name("winit".to_owned())

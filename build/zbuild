@@ -31,10 +31,13 @@ case "${1:-}" in
     mkdir -p "$OUT"
     # Rootless podman maps container root to you, so outputs are owned by your user.
     # Debian builds get their own target dir so they never mix with native Arch builds.
+    # ZYME_REQUIRE_QT: a crate with zyme-app's qt feature fails to build if Qt
+    # isn't found, rather than quietly shipping without it (crates/zyme-app/build.rs).
     podman run --rm \
       -v "$REPO":/src:Z -w /src \
       -v zyme-cargo-registry:/opt/cargo/registry \
       -e CARGO_TARGET_DIR=/src/target/debian \
+      -e ZYME_REQUIRE_QT=1 \
       "$IMAGE" bash -euc '
         for manifest in crates/*/Cargo.toml; do
           # Libraries (zyme-app) have no [package.metadata.deb] and ship inside the apps.

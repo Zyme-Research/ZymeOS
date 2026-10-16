@@ -18,8 +18,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Headers for crates that link system libraries at build time. Slint's text
-# stack links fontconfig; the shell's layer-shell panels link xkbcommon (keymaps).
+# stack links fontconfig; the shell's layer-shell panels link xkbcommon (keymaps);
+# Slint's Qt backend (zyme-files) builds against Qt 6, found through qmake.
 # Kept last so adding one doesn't rebuild the layers above.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libfontconfig-dev libxkbcommon-dev \
+        libfontconfig-dev libxkbcommon-dev qt6-base-dev \
     && rm -rf /var/lib/apt/lists/*
+ENV QMAKE=/usr/lib/qt6/bin/qmake

@@ -10,6 +10,22 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [25] #41 — Run zyme-files on Slint's Qt backend for native drag and drop (2026-10-16)
+What: zyme-app 0.3.0 gets a `qt` feature and `zyme_app::init_qt` (Qt first, winit + `femtovg-wgpu` when Qt can't start, `SLINT_BACKEND` overrides); zyme-files 0.6.0 uses it, depends on `qt6-wayland`, and moves drops from outside its window. The build container has `qt6-base-dev`, and a `zbuild` build fails if Qt isn't found. Three [decided] items revised (portability rule, `init`'s wgpu pin, "Slint renders through wgpu").
+Where: PR #42
+Choices:
+- **A separate `init_qt`, not `init` changing with the feature** (the spec said `init`): Cargo unifies features across a workspace build, so with `init` switching on `qt`, `cargo build` would have put every app on Qt in dev. `init` is untouched; "without the feature nothing changes" holds.
+- **Packaged-build check:** `zyme-app` takes an optional `qttypes` dependency (no default features) only for its `links = "qt"` metadata; `build.rs` reads `DEP_QT_FOUND`/`DEP_QT_VERSION` and `SLINT_NO_QT` (the same tests Slint's backend makes) and emits `cfg(zyme_qt)`. Under `ZYME_REQUIRE_QT` (set by `zbuild`) it panics instead; otherwise a cargo warning. `QMAKE=/usr/lib/qt6/bin/qmake` is set in the Containerfile.
+- **"Qt can't start" is checked before selecting Qt**, since Slint's Qt backend can't be backed out of: built without Qt (`cfg(not(zyme_qt))`), or on Linux no platform plugin for the session (`libqwayland*` under `WAYLAND_DISPLAY`, `libqxcb` under `DISPLAY`, looked up in `QT_PLUGIN_PATH` and the build's `QT_INSTALL_PLUGINS`; skipped when `QT_QPA_PLATFORM` is set), which Qt would abort on. A `select()` error falls back too.
+- **Logging:** only on fallback, one stderr line with the reason; silent when Qt starts.
+- **Outside drops:** `accept` returns move and `drop` reports move whenever `Drops.active` is false (the #39 variant). **Not met: "Ctrl copies on macOS/Windows".** Slint 1.18.1's `DropEvent` has only Qt's proposed action, and Qt proposes copy for every drag from another process with or without Ctrl, so the target can't tell. Also a copy-only source (a browser's download) is refused, because the returned move is clamped against allowed actions it can't see. Both documented in `core/drag-and-drop.md` §2 as waiting on Slint.
+- `zyme-files` turns on `backend-qt` on its own Slint dependency as well as `zyme-app/qt`, as the spec says (redundant but explicit). The winit depends stay for the fallback.
+- CLAUDE.md's one-line portability rule wasn't edited (config file); CONTEXT.md §4.5 carries the revision.
+- Qt-less check: `QMAKE=/nonexistent/qmake cargo build` (own target dir) on the host builds the workspace with the zyme-app warning and a zyme-files without Qt; the same in the trixie container gave the binary run in the VM (fell back to winit, window opened with `SLINT_WGPU_CPU=1`). With `ZYME_REQUIRE_QT=1` the same build fails in zyme-app's build script.
+- VM: own headless QEMU (`-name zyme-qt25`, `virtio-vga`, `-display none`, ssh 2225 via a throwaway key, QMP socket via a short symlink to the scratchpad, 9p share of a scratch folder) from the new ISO; Thunar installed with apt; drags over QMP `input-send-event`. The author's VM wasn't running.
+- ISO 1,080,934,400 B, slightly smaller than 15 October's: Qt 6.8.2 (15 libqt6 packages plus ICU 76 etc.) came in, but this build no longer pulled the NVIDIA Tesla 535 GL libraries the 15 October one had. Not chased.
+Files: crates/zyme-app/{Cargo.toml,build.rs,src/lib.rs,src/qt.rs}, crates/zyme-files/{Cargo.toml,src/main.rs,ui/app.slint}, build/Containerfile, build/zbuild, CONTEXT.md, decisions-log.md, core/drag-and-drop.md, components.md
+
 ## [24] #39 — Spike: zyme-files on Slint's Qt backend for real drag and drop (2026-10-15)
 What: Run in a headless VM, `zyme-files` on the Qt backend with its markup unchanged drags between two of its windows, out to Thunar and in from it, and onto the wallpaper. It looks the same apart from the title bar. Drops into it copy (Qt proposes copy, and the target sees no modifiers under wlroots); preferring move for drags from outside fixes that. Qt costs about 32 MB on the ISO, once; start-up and memory are no worse. The Qt backend has no wgpu, but no app draws into Slint's wgpu surface, so all of them could follow. Findings and a [suggested] plan are in `core/drag-and-drop.md` §6.9.
 Where: PR #40

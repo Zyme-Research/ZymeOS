@@ -57,8 +57,10 @@ export struct Crumb {
     accepts: bool,
 }
 
-// Dragging inside the window, with Slint's DragArea and DropArea. A drag
-// carries the selection as file paths; whatever it's let go on (a folder in
+// Dragging, with Slint's DragArea and DropArea. On the Qt backend
+// (zyme_app::init_qt) drags also leave the window and arrive from other
+// windows and programs, as file paths. A drag carries the selection as file
+// paths; whatever it's let go on (a folder in
 // the listing, a place, a step of the path) says what it is and where, and
 // the Rust side decides what that means: these paths, into that folder,
 // moved, or copied with Ctrl. In split view the other pane takes drops too:
@@ -81,16 +83,20 @@ export global Drops {
 
     // What a target offers while a drag is over it: nothing for a drag with
     // no paths, a move for the trash, else move, or copy with Ctrl.
+    // A drag from outside this window (another zyme-files, a file manager)
+    // moves, as the desktop's drops do (core/drag-and-drop.md §2): Qt
+    // proposes copy for every drag from another process, Ctrl or not, so its
+    // proposal can't be taken as the person's choice.
     public pure function accept(into-trash: bool, data: data-transfer, proposed: DragAction) -> DragAction {
         if !root.carries-files(data) {
             return DragAction.none;
         }
-        return into-trash ? DragAction.move : proposed;
+        return into-trash || !root.active ? DragAction.move : proposed;
     }
 
     public function drop(pane: int, kind: string, index: int, data: data-transfer, proposed: DragAction) -> DragAction {
-        root.dropped(pane, kind, index, data, proposed == DragAction.copy);
-        return proposed;
+        root.dropped(pane, kind, index, data, root.active && proposed == DragAction.copy);
+        return root.active ? proposed : DragAction.move;
     }
 }
 

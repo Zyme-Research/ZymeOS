@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux, mac, windows
 connects: [shell, file-browser, design-system, promise, library]
-updated: 2026-10-15
+updated: 2026-10-16
 ---
 
 # Drag and drop between windows
@@ -26,10 +26,14 @@ The short answers, for Slint 1.18.1 (on winit 0.30.13, and on Qt):
 
 **Run under Wayfire (#39).** `zyme-files` on the Qt backend, unchanged, drags between two of its windows, out to Thunar and in from it, and onto the desktop's wallpaper. Drops into it copy unless it's told to prefer move. Qt adds about 32 MB to the ISO, once, and nothing to start-up or memory. All of it is in §6.9, with a [suggested] plan.
 
+**Built (#41, 16 October 2026).** `zyme-files` 0.6.0 runs on the Qt backend (`zyme_app::init_qt`, zyme-app 0.3.0's `qt` feature), falling back to winit where Qt can't start. Drops from outside its window move. §2, §7 step 2.
+
 ## 2. Decided
 
 - **[decided]** **The wallpaper takes drops from other programs** (§7 step 1, specified in #34, built in zyme-shell 0.6.0). In `--panels` mode the wallpaper's surface accepts `text/uri-list` and nothing else; the bars take no drops. While a drag hovers, the folder, Pool or Trash under the pointer lights up as for the desktop's own drags, or else the cell it would land in is boxed in ink. Onto a folder: into it. Onto the Pool: into the top of the current Pool folder. Onto the Trash: to the trash. Onto bare wallpaper: into the Desktop folder, at the free cell nearest the drop, selected. *Every target goes through the desktop's own paths (`drop_target`, `zyme_files::ops::paste`, the layout file), so a drop from outside behaves like a drag on the desktop.*
 - **[decided]** **Move when the source offers it, otherwise copy.** The wallpaper offers move and copy and prefers move; the compositor settles the action. A browser's download offers only copy, so it copies.
+- **[decided]** *16 October 2026 (#41):* **`zyme-files` runs on Slint's Qt backend** (§7 step 2, built in zyme-files 0.6.0). zyme-app has a `qt` feature; an app with it calls `zyme_app::init_qt`, which selects Qt and falls back to winit with `femtovg-wgpu` when Qt can't start (built without Qt, or no platform plugin for the session). `SLINT_BACKEND` overrides it. Every other app stays on `init` and winit. A packaged build (`zbuild`, which sets `ZYME_REQUIRE_QT`) fails if Qt wasn't found, rather than quietly building the backend without it. The package depends on `qt6-wayland`. *It revises the portability rule, `init`'s pin to wgpu and "Slint renders through wgpu" (`decisions-log.md`, 16 October).*
+- **[decided]** *16 October 2026 (#41):* **Drops from outside a `zyme-files` window move**, as the wallpaper's do. Drags inside one window keep move, Ctrl copies. Two limits, both from Slint 1.18.1's `DropEvent`, which carries only Qt's proposed action, with no modifiers and no allowed actions: *Qt proposes copy for every drag from another process whether Ctrl is held or not*, so **Ctrl can't choose copy for a drop from outside**, on macOS and Windows either (where the platform does pass the modifiers to Qt); and **a source that offers only copy** (a browser's download) **is refused** rather than copied, because the move `zyme-files` asks for is clamped to nothing. Both lift when Slint passes the modifiers or the allowed actions to `can-drop`.
 - The rest of the plan in §7 is still **[suggested]**.
 
 ## 3. Leaning
@@ -198,7 +202,7 @@ None of them uses Slint's wgpu interop: no `unstable-wgpu-30` feature, no `set_r
 
 **7. macOS and Windows** (from source and Qt's docs, not run). `start_drag` and `dispatchDragEvent` in `qt_window.rs` have no platform branches; the only platform comments in the file are about window sizing and clicks on Windows. They speak only `QDrag`, `QMimeData::setUrls` and `QWidget`'s drag events, which Qt's Cocoa plugin maps to `NSDraggingSession` and `NSDraggingDestination`, and its Windows plugin to OLE (`DoDragDrop`, `IDropTarget`, `CF_HDROP`). So the same `zyme-files` should drag to and from Finder and Explorer. Both platforms pass the modifier state to the drop target (Cocoa's drag operation, OLE's key state), so Ctrl or Option may choose copy there, unlike on Wayfire. The contained world launches its sub-apps inside itself (`CONTEXT.md` §4.6). If they are separate windows, Qt carries drags between them and to Finder or Explorer. If they're drawn in one window, the in-window drag of §6.7 already covers them. Shipping Qt there means bundling its frameworks or DLLs with the app (`macdeployqt`, `windeployqt`). That wasn't measured.
 
-**The [suggested] plan** (findings, not decisions):
+**The [suggested] plan** (findings, not decisions; steps 1–3 built in #41, §2):
 1. **Move only `zyme-files` to the Qt backend for now.** It's the app whose job is dragging files, it needs no wgpu, and it gains drags between windows, to and from other programs, and onto the desktop, with no change to its markup. Promise, the library and the brush designer would work on Qt too. Move each one when it gets drop targets (§7 step 2), not before, so the image pays for Qt only once something uses it.
 2. **The change to `zyme_app::init`:** keep `init(app_id)` as it is (winit + `femtovg-wgpu`). Add a `qt` feature to `zyme-app` that turns on `slint/backend-qt`. With it, `init` selects `"qt"` first and falls back to winit + `femtovg-wgpu` if Qt can't start (no Qt at build time, or no platform plugin). `SLINT_BACKEND` overrides it for testing. In `zyme-files`: `zyme-app = { workspace = true, features = ["qt"] }`, add `qt6-wayland` to `depends`, and add `qt6-base-dev` to `build/Containerfile`, with a build check that fails if Qt wasn't found (no silent `no_qt`).
 3. **Adopt the desktop's rule in `zyme-files`:** a drag from outside the window moves when the source allows it (the variant under question 2). Ctrl keeps copying for drags inside the window.
@@ -217,7 +221,7 @@ The **[suggested]** plan, smallest and surest first:
 
 1. **Built** (#34, zyme-shell 0.6.0): **the wallpaper takes drops from other programs** (§2, §6.5). `panels.rs` gets the data device; the desktop gets "these paths, dropped at this point" through `drop_target` and `put_into`. *It's the only piece that works today without touching Slint, and every later step needs it. Its sources for now are non-Zyme programs (a file manager, a browser).* Ctrl-to-copy waits on the compositor (§4).
 2. **Let Slint do the apps** (questions 1 and 2), one of two ways. Either way `zyme-files`' `DragArea`s (already carrying file paths, §6.7) drag out of its window, Promise and the library get `DropArea`s, and step 1 already receives them. *No platform code in apps.*
-   - **Run the apps that need drag and drop on Slint's Qt backend**, which has it today (§6.8). **Run for #39** (§6.9): `zyme-files` works both ways under Wayfire, and Qt costs about 32 MB on the ISO, once. [suggested]: `zyme-files` first, through a `qt` feature on `zyme-app`, with drops from outside preferring move.
+   - **Run the apps that need drag and drop on Slint's Qt backend**, which has it today (§6.8). **Run for #39** (§6.9): `zyme-files` works both ways under Wayfire, and Qt costs about 32 MB on the ISO, once. **Built for `zyme-files` (#41, zyme-files 0.6.0, zyme-app 0.3.0):** the `qt` feature and `zyme_app::init_qt`, with drops from outside moving (§2). Promise and the library move when they get drop targets.
    - **Or wait for the winit backend.** Check each Slint release; when it implements `start_drag` and `process_drag_event`, nothing in the apps changes. Until then the shared file clipboard (#10) carries files between Zyme windows.
 3. **Only if neither works out:** a drag-and-drop module in `zyme-app` with a portable API (`drop target for this window`, `start a drag of these paths`). Linux: the second Wayland connection of §6.3, about 500–700 lines with drag-out. macOS and Windows drops: winit's `DroppedFile` through `on_winit_window_event`, about 50 lines each, no position. macOS and Windows drag-out: native, about 200–300 lines each. **Several days, and it needs the portability-rule call in §4 first.**
 4. **Later, with step 2 or 3:** the desktop as a drag source (§5), so icons can be dropped into apps.
