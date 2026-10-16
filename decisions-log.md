@@ -6,6 +6,11 @@
 
 ---
 
+## 2026-10-15 — drag and drop: `zyme-files` on the Qt backend, run
+
+- **Found (#39):** `zyme-files` on Slint 1.18.1's Qt backend, with its markup unchanged, drags between two of its windows, out to Thunar and in from it, and onto the wallpaper, under Wayfire 0.9 in the VM. `@zyme` looks the same; only the client-side title bar differs. Drops into it copy, because Qt proposes copy for a drag from another program and the target never sees a modifier under wlroots. Preferring move for drags from outside fixes it (tried). Qt 6.8.2 adds about 32 MB to the ISO (xz squashfs; 112 MB installed), once; the package grows 0.1 MB. Start-up and memory are no worse. The Qt backend has no wgpu: no renderer choice, no `require_wgpu_30`, no rendering notifier. → `core/drag-and-drop.md` §6.9
+- **[suggested]** **Move `zyme-files` to the Qt backend through a `qt` feature on `zyme-app`** (`init` tries Qt, falls back to winit + `femtovg-wgpu`). The other apps follow when they get drop targets. Drops from outside `zyme-files` prefer move. *It touches the portability rule (Qt is paired with C++), the decision that `init` names `femtovg-wgpu`, and "Slint renders through wgpu"; flagged, not decided.* → `core/drag-and-drop.md` §4, §6.9, §7 step 2
+
 ## 2026-10-15 — drag and drop: Slint's Qt backend has it
 
 - **Corrected:** the spike (#24) said only Slint's testing backend implements native drag and drop. **Slint 1.18.1's Qt backend implements both directions** (`QDrag` with the file paths as URLs out, `mime->urls()` into `DropArea`s in; `internal/backends/qt/qt_window.rs`). The spike had read only the winit backend. *The gap is winit's, shared by every winit toolkit (egui, iced, Bevy, Xilem), not Slint's.* From #38. → `core/drag-and-drop.md` §1, §6.1, §6.8

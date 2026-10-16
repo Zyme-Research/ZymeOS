@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [24] #39 — Spike: zyme-files on Slint's Qt backend for real drag and drop (2026-10-15)
+What: Run in a headless VM, `zyme-files` on the Qt backend with its markup unchanged drags between two of its windows, out to Thunar and in from it, and onto the wallpaper. It looks the same apart from the title bar. Drops into it copy (Qt proposes copy, and the target sees no modifiers under wlroots); preferring move for drags from outside fixes that. Qt costs about 32 MB on the ISO, once; start-up and memory are no worse. The Qt backend has no wgpu, but no app draws into Slint's wgpu surface, so all of them could follow. Findings and a [suggested] plan are in `core/drag-and-drop.md` §6.9.
+Where: PR #40
+Choices:
+- Didn't rebuild the ISO. The live ISO ran in a QEMU of its own (`-name zyme-qt24`, ssh on 2225, its own QMP socket, no disk, 9p share of a scratch folder rather than the repo), first `-display none` with plain `virtio-vga`, then with `virtio-vga-gl -display egl-headless` for the look and timing comparisons (screenshots there with `grim` in the guest, since `screendump` has no surface under GL). Qt 6.8.2, Thunar and grim were installed into the live system with apt. The author's VM stopped on its own at 20:47 during the run; it was never touched.
+- Throwaway code: `backend-qt` in the workspace's Slint features, and `SLINT_BACKEND=qt` honoured by `zyme_app::init` (commit 09fe58b, reverted in 3b65cb8). Built in the trixie container with `qt6-base-dev` installed for that run only; `build/Containerfile` is unchanged. A variant where `zyme-files` moves drops from outside was built and tried in the same commit.
+- Measured the ISO cost as the Qt package closure on the live system (`apt-get install --assume-no`, recommends included as the ISO does), plus those files packed with `mksquashfs -comp xz`, rather than by rebuilding the ISO.
+- The winit timing and memory figures use lavapipe (`SLINT_WGPU_CPU=1`): under `egl-headless`, the packaged winit build found no GPU adapter, and with `WGPU_BACKEND=gl` it never showed a window. Recorded as an upper bound, not chased (outside this issue).
+- No optional build switch merged: a clean one needs the Containerfile change, a no-`no_qt` check and a `qt6-wayland` depend, which is more than "tiny". It's described as step 2 of the plan instead.
+- A decisions-log entry and pointers in `components.md` were added alongside the doc.
+Files: core/drag-and-drop.md, decisions-log.md, components.md
+
 ## [23] #38 — Correct the drag-and-drop doc: Slint's Qt backend does native drag and drop (2026-10-15)
 What: `core/drag-and-drop.md` no longer says only the testing backend implements native drag and drop: questions 1 and 2 are now "no on winit, yes on Qt", a new §6.8 gives the Qt backend's code (line references checked against `v1.18.1`) and the toolkit landscape, and §7 step 2 names the Qt-backend route (#39). Decisions-log entry added; components.md's two drag gaps reworded.
 Where: master
