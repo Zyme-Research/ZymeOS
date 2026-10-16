@@ -6,6 +6,11 @@
 
 ---
 
+## 2026-10-15 — drag and drop: Slint's Qt backend has it
+
+- **Corrected:** the spike (#24) said only Slint's testing backend implements native drag and drop. **Slint 1.18.1's Qt backend implements both directions** (`QDrag` with the file paths as URLs out, `mime->urls()` into `DropArea`s in; `internal/backends/qt/qt_window.rs`). The spike had read only the winit backend. *The gap is winit's, shared by every winit toolkit (egui, iced, Bevy, Xilem), not Slint's.* From #38. → `core/drag-and-drop.md` §1, §6.1, §6.8
+- **[suggested]** **The apps that need drag and drop could run on Slint's Qt backend** instead of waiting for the winit one. Tried in the next spike (#39). → `core/drag-and-drop.md` §4, §7 step 2
+
 ## 2026-10-15 — the Pool's views
 
 - **[decided]** **The views are for looking, not for choosing what's pulled.** The Pool stays three views in the library: everything, one for your own material, one per server. Apps always pull from everything; turning a server off in the Pool's options is how you stop it supplying pictures. *One switch for what's pulled, in one place.* Answers "does an app choose a part of the Pool?". → `core/pool.md` §2, §4, `apps/library.md` §2

@@ -10,6 +10,16 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [23] #38 — Correct the drag-and-drop doc: Slint's Qt backend does native drag and drop (2026-10-15)
+What: `core/drag-and-drop.md` no longer says only the testing backend implements native drag and drop: questions 1 and 2 are now "no on winit, yes on Qt", a new §6.8 gives the Qt backend's code (line references checked against `v1.18.1`) and the toolkit landscape, and §7 step 2 names the Qt-backend route (#39). Decisions-log entry added; components.md's two drag gaps reworded.
+Where: master
+Choices:
+- Put the Qt findings in a new §6.8 rather than rewriting §6.1–6.4 in place, so the spike's winit research stays readable; the earlier sections point at it. A "Corrected (#38)" note sits under the §1 table.
+- Reframed §4's "how long to wait for Slint?" as "wait for the winit backend, or run on the Qt backend?", listing what #39 has to find out (Wayfire both ways, Qt's cost per app and image, renderer, `@zyme` look).
+- Qt-on-macOS/Windows and Qt-on-Wayland claims are marked "from source, not run".
+- The decisions-log entry is a correction plus a [suggested] line, not a [decided] one.
+Files: core/drag-and-drop.md, decisions-log.md, components.md
+
 ## [22] #34 — The desktop accepts drops from other programs (2026-10-15)
 What: In `--panels` mode the wallpaper's layer surface takes `text/uri-list` drags through smithay-client-toolkit's data device, read off the event loop; hovering lights the folder/Pool/Trash under the pointer or boxes the landing cell; drops go into the folder, the Pool's top, the trash, or the Desktop folder at the nearest free cell, moved when the source allows it, else copied. Step zero passed: Wayfire 0.9 delivers drags to the background layer. zyme-shell 0.6.0.
 Where: PR #37
