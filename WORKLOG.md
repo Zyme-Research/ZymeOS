@@ -10,6 +10,15 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [26] #43 — zyme-files accepts drops from other windows on its blank area (2026-10-16)
+What: The pane-wide `DropArea` and the current folder's crumb in `zyme-files` now take any drag not from the same pane (`!Drops.active || Drops.from-pane != root.pane`), so a drop from another window onto a listing's blank area lands in its open folder (moved, per #41). zyme-files 0.6.1.
+Where: master
+Choices:
+- Applied the issue's tested patch as written; reworded the two comments in `app.slint` to say outside drags count.
+- No headless test for an outside drop: the testing backend can't fake a drag from another process (`Drops.active` stays true for its simulated drags), so it would only test the expression. Not VM-checked here (the research did).
+- Docs: §2's #41 item gains which targets take an outside drop; §6.7's "with no change in `zyme-files`" is corrected. `components.md` already says drops arrive "onto the same targets", now true, so left as is.
+Files: crates/zyme-files/{ui/app.slint,Cargo.toml}, Cargo.lock, core/drag-and-drop.md
+
 ## [25] #41 — Run zyme-files on Slint's Qt backend for native drag and drop (2026-10-16)
 What: zyme-app 0.3.0 gets a `qt` feature and `zyme_app::init_qt` (Qt first, winit + `femtovg-wgpu` when Qt can't start, `SLINT_BACKEND` overrides); zyme-files 0.6.0 uses it, depends on `qt6-wayland`, and moves drops from outside its window. The build container has `qt6-base-dev`, and a `zbuild` build fails if Qt isn't found. Three [decided] items revised (portability rule, `init`'s wgpu pin, "Slint renders through wgpu").
 Where: PR #42

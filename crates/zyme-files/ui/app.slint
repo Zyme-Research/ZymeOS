@@ -274,9 +274,10 @@ component Crumbs inherits Rectangle {
                     mouse-cursor: pointer;
                     clicked => { root.go(index); }
                 }
-                // Its own folder too, for a drag from the other pane.
+                // Its own folder too, for a drag from the other pane or from
+                // another window.
                 dropper := DropArea {
-                    enabled: crumb.accepts || (index == root.crumbs.length - 1 && root.can-drag && Drops.active && Drops.from-pane != root.pane);
+                    enabled: crumb.accepts || (index == root.crumbs.length - 1 && root.can-drag && (!Drops.active || Drops.from-pane != root.pane));
                     can-drop(event) => { return Drops.accept(false, event.data, event.proposed-action); }
                     dropped(event) => { return Drops.drop(root.pane, "crumb", index, event.data, event.proposed-action); }
                 }
@@ -530,10 +531,11 @@ component Pane inherits Rectangle {
     }
     changed top => { root.scroll = 0; }
 
-    // Under everything: a drag from the other pane let go anywhere here that
-    // isn't a folder lands in this pane's folder.
+    // Under everything: a drag from the other pane, or from another window
+    // (`Drops.active` is false then), let go anywhere here that isn't a folder
+    // lands in this pane's folder. A drag from this same pane does nothing.
     dropper := DropArea {
-        enabled: root.state.can-drag && Drops.active && Drops.from-pane != root.pane;
+        enabled: root.state.can-drag && (!Drops.active || Drops.from-pane != root.pane);
         can-drop(event) => { return Drops.accept(false, event.data, event.proposed-action); }
         dropped(event) => { return Drops.drop(root.pane, "pane", 0, event.data, event.proposed-action); }
     }
