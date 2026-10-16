@@ -10,6 +10,14 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [28] #45 — Fix the foot config's cursor colour warning (2026-10-16)
+What: Moved the cursor colours out of `[colors]` (`cursor=`, refused by trixie's foot 1.21 at line 26) into the existing `[cursor]` section as `color=1a1a1a e9e9e3`, same colours. zyme-terminal 0.1.1.
+Where: master
+Choices:
+- Merged into the existing `[cursor]` section (after `blink=no`) with a short comment on why it lives there; key confirmed in trixie's `foot.ini(5)` (`[cursor] color`, text then cursor colour).
+- Verified with `foot --check-config` (foot 1.21.0 in a throwaway `zyme-build:trixie` container): before, `[colors].cursor: ... not valid option`, rc=230; after, no output, rc=0. Not checked in the VM or ISO.
+Files: build/meta/zyme-terminal/usr/share/zyme-terminal/foot.ini, build/meta/zyme-terminal/DEBIAN/control
+
 ## [27] #44 — Drag desktop icons into windows: the desktop as a drag source (2026-10-16)
 What: In `--panels`, an icon drag past its threshold becomes a real Wayland drag of its files (`Panels::drag_out`, SCTK drag source, `text/uri-list`, press serial), copy-only when Ctrl was down as it began, else move+copy; back over the wallpaper it is fed to Slint so today's drop runs, elsewhere the receiver moves, refused/cancelled snaps back, lifted icons hide while away. zyme-shell 0.7.0.
 Where: PR #46
