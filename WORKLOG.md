@@ -10,6 +10,16 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [30] #48 — zyme-files copies desktop drags made with Ctrl held (2026-10-16)
+What: Stopped at the Spec's feasibility check: on Slint 1.18.1's Qt backend a drop target sees only plain text, an image and local file paths, so a private `application/x-zyme-copy` can never reach `can-drop`/`dropped`. Documented in core/drag-and-drop.md §4; no code, versions or [decided] items changed.
+Where: PR #49 (doc only)
+Choices:
+- Evidence: `dispatchDragEvent`/`drag_event` in `i-slint-backend-qt-1.18.1/qt_window.rs` (lines 293–331, 2191–2233) read only `mime->text()`, `imageData()` and `urls()`; `DataTransfer` has no MIME map.
+- Alternative carriers refused: a `#zyme-copy` uri-list comment (stripped by `QMimeData::urls()`), a URL fragment (stripped by `toLocalFile()`), and `text/plain` (visible, but would paste a marker into editors/terminals on a Ctrl-drag; keying on the text's shape would guess at other file managers).
+- Recorded that Qt 6.8.2 already passes the source's allowed actions (copy only for the desktop's Ctrl drag) into Slint's core, which only clamps with them; exposing them on `DropEvent` upstream would solve #48 with no mark.
+- No VM run: nothing was built.
+Files: core/drag-and-drop.md
+
 ## [29] #47 — The shell's event loop sleeps past its timers when idle (2026-10-16)
 What: The premise didn't hold: the panels loop already slept until Slint's next timer and updated timers after each wake. The "frozen" clock and missing icons were stale QMP screendumps (headless virtio-vga); `grim` in the guest showed the ISO's own shell advancing the clock and showing a new ~/Desktop file within 2 s with no input. Kept a small hardening: a panel whose frame didn't draw (or was re-dirtied while drawing) is retried a frame later, and an animation no longer delays a timer due sooner than 16 ms. zyme-shell 0.7.1.
 Where: master
