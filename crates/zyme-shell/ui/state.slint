@@ -34,11 +34,19 @@ export global ShellState {
     callback desktop-grid(int, int);
     // A drag ended: icon `index` (and the rest of the selection with it)
     // moved this many columns and rows, let go over the tile in cell
-    // (column, row) (-1, -1 over no tile), with Ctrl held (true: copy). Over
+    // (column, row) (-1, -1 over no tile), with Ctrl held as the drag began
+    // (true: copy). Over
     // a folder or the Pool, Rust moves (or copies) the dragged entries into
     // it; otherwise it snaps each to the nearest free cell. It saves the
     // layout either way.
     callback desktop-drop(int, int, int, int, int, bool);
+    // An icon drag just passed its threshold, with Ctrl held (true: copy).
+    // In the panels, Rust hands the dragged files to the compositor as a
+    // real drag, so other programs can take them; the drag keeps feeding
+    // this surface while it's over the wallpaper. `desktop-drag-away` is
+    // true while it's off it, and the lifted icons hide.
+    callback desktop-drag-begin(bool);
+    in property <bool> desktop-drag-away;
     // Files dragged over the wallpaper from another program: the icon
     // they'd go into (a folder, the Pool or the Trash; -1 for none), or else
     // the cell they'd land in (-1, -1 for none). Rust sets them while the

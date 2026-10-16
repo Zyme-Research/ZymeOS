@@ -10,6 +10,20 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [27] #44 — Drag desktop icons into windows: the desktop as a drag source (2026-10-16)
+What: In `--panels`, an icon drag past its threshold becomes a real Wayland drag of its files (`Panels::drag_out`, SCTK drag source, `text/uri-list`, press serial), copy-only when Ctrl was down as it began, else move+copy; back over the wallpaper it is fed to Slint so today's drop runs, elsewhere the receiver moves, refused/cancelled snaps back, lifted icons hide while away. zyme-shell 0.7.0.
+Where: PR #46
+Choices:
+- Hand-over moment: at the existing 4px threshold (`DesktopTile`'s new `drag-begin(copy)` → `ShellState.desktop-drag-begin`). Taskbar/bars: they simply don't accept (no-drop), so a drop there is cancelled.
+- Ctrl is sampled from the pointer events up to the threshold and kept for the whole drag, also for drops on the desktop's own folders and in the window shape (one rule everywhere). A Ctrl-press on an already selected icon now toggles on release (like the plain deferred press), so Ctrl can be held before dragging a selection.
+- `update_modifiers` keeps Slint's Ctrl/Shift in step whenever the compositor's modifiers differ from what Slint was told (tracked in `Told`), and once more when the shell's drag ends.
+- Destroying the source: SCTK 0.19.2's `DragSource` *does* have a `Drop` that destroys the `wl_data_source` (checked in the registry source; the research was wrong), so it is kept in `Outgoing` until the drag ends and dropped then (no double destroy).
+- Safety nets: a pointer release reaching the shell while its drag is "running" means the compositor never started it, so it's let go silently; a new press ends a lingering one (cancelling Slint's drag if it wasn't home). Hidden by opacity, not `visible`, so the grabbed tile keeps the pointer.
+- **Not met: "copies if Ctrl was held" into zyme-files.** The shell offers copy only and the compositor settles on copy (Thunar copies), but zyme-files moves every outside drop (#41; Slint 1.18.1's DropEvent can't tell copy-only from copy|move). Documented in core/drag-and-drop.md §2; follow-up chip spawned. Also documented: Wayfire doesn't give the wallpaper the keyboard on a press made with Ctrl already held, so Ctrl must reach the desktop first.
+- Found in passing (pre-existing, also the ISO's 0.6.0): the panels loop sleeps with an infinite epoll timeout, so the clock and the 1 s poll only advance on input (the moved icon reappears at its cell until the pointer next moves); a frame that fails to present isn't retried, which likely explains 2 of 9 runs where the lifted icons stayed drawn at the window's edge. Follow-up chip spawned.
+- VM: own headless QEMU (`-name zyme-drag27`, virtio-vga, `-display none`, ssh 2227, QMP socket, read-only 9p share of trixie-built zyme-shell/zyme-files 0.6.1) from dist/zyme-os-20261016.iso, binaries copied into the live system, drags via QMP `input-send-event`, Thunar from apt. The author's VM was never touched; mine was killed.
+Files: crates/zyme-shell/{src/panels.rs,src/main.rs,src/desktop.rs,src/ui_tests.rs,ui/desktop-icons.slint,ui/state.slint,Cargo.toml}, Cargo.lock, core/drag-and-drop.md, components.md
+
 ## [26] #43 — zyme-files accepts drops from other windows on its blank area (2026-10-16)
 What: The pane-wide `DropArea` and the current folder's crumb in `zyme-files` now take any drag not from the same pane (`!Drops.active || Drops.from-pane != root.pane`), so a drop from another window onto a listing's blank area lands in its open folder (moved, per #41). zyme-files 0.6.1.
 Where: master

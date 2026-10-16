@@ -170,6 +170,20 @@ impl Surfaces {
         }
     }
 
+    /// An icon drag left the shell's hands: the wallpaper's drag becomes a
+    /// real one, carrying `paths` to other programs. `away` hears whether
+    /// it's off the wallpaper. The window shape keeps its drags inside, as
+    /// does a drag the compositor can't take over (it then simply stays on
+    /// the wallpaper).
+    #[cfg(target_os = "linux")]
+    fn drag_out(&self, paths: &[std::path::PathBuf], copy: bool, away: impl Fn(bool) + 'static) {
+        if let Self::Panels { placer, wallpaper, .. } = self
+            && !placer.drag_out(wallpaper.window(), paths, copy, away)
+        {
+            eprintln!("zyme-shell: the drag stays on the desktop (no press to start it from)");
+        }
+    }
+
     /// The icons' grid as the wallpaper lays it out, for placing drags.
     #[cfg(target_os = "linux")]
     fn tiles(&self) -> Option<desktop::Tiles> {
@@ -420,6 +434,24 @@ impl Shell {
         self.sync_desktop();
     }
 
+    /// An icon drag passed its threshold. In the panels its files (never the
+    /// Pool or the Trash) go to the compositor as a real drag, so another
+    /// program's window can take them; Ctrl held now means copy, and only
+    /// copy. Back over the wallpaper the drag carries on in the UI, and
+    /// while it's off it the lifted icons hide.
+    #[cfg(target_os = "linux")]
+    fn drag_begin(self: &Rc<Self>, copy: bool) {
+        let paths = self.desktop.borrow().drag_out_paths();
+        if paths.is_empty() {
+            return;
+        }
+        let shell = Rc::downgrade(self);
+        let away = move |away: bool| {
+            with(&shell, |shell| shell.surfaces.each(|state| state.set_desktop_drag_away(away)));
+        };
+        self.surfaces.drag_out(&paths, copy, away);
+    }
+
     /// Files dragged over the wallpaper from another program: while they
     /// hover, what they'd go into (or the cell they'd land in) is lit; let
     /// go, they go there, moved or copied as the drag settled.
@@ -623,6 +655,15 @@ impl Shell {
                 let over = (over_col >= 0 && over_row >= 0).then_some((over_col, over_row));
                 with(&shell, |shell| shell.drop_icons(index_of(index), (cols, rows), over, copy));
             });
+            #[cfg(target_os = "linux")]
+            {
+                let shell = Rc::downgrade(self);
+                state.on_desktop_drag_begin(move |copy| {
+                    if let Some(shell) = shell.upgrade() {
+                        shell.drag_begin(copy);
+                    }
+                });
+            }
             let shell = Rc::downgrade(self);
             state.on_desktop_band_begin(move |keep| with(&shell, |shell| shell.begin_band(keep)));
             let shell = Rc::downgrade(self);

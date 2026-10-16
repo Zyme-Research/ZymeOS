@@ -88,13 +88,22 @@ fn drags_move_the_selection_by_cells_and_bands_select_cells() {
     release(&ui, a.0, a.1);
     assert_eq!(asked.borrow().presses, [(1, false, false)]);
 
+    // A Ctrl-click on it lets go of it, also on release, so Ctrl can be
+    // held before dragging a selection (to copy it) without dropping it.
+    send(&ui, WindowEvent::KeyPressed { text: Key::Control.into() });
+    press(&ui, a.0, a.1);
+    assert_eq!(asked.borrow().presses.len(), 1, "a selected icon waits for the release");
+    release(&ui, a.0, a.1);
+    send(&ui, WindowEvent::KeyReleased { text: Key::Control.into() });
+    assert_eq!(asked.borrow().presses.last(), Some(&(1, true, false)));
+
     // Dragged 210px right and a little down: two cells over, same row.
     press(&ui, a.0, a.1);
     drag_to(&ui, a, (a.0 + 210.0, a.1 + 30.0));
     release(&ui, a.0 + 210.0, a.1 + 30.0);
     // Let go over the tile in cell (2, 1), which Rust finds empty.
     assert_eq!(asked.borrow().drops, [(1, 2, 0, 2, 1, false)]);
-    assert_eq!(asked.borrow().presses.len(), 1, "a drag isn't a click");
+    assert_eq!(asked.borrow().presses.len(), 2, "a drag isn't a click");
 
     // An unselected icon is selected at once, and a drag that never
     // started moves nothing.
@@ -127,6 +136,11 @@ fn drops_report_the_tile_under_the_pointer_and_ctrl() {
     state.on_desktop_drop(move |index, cols, rows, over_col, over_row, copy| {
         log.borrow_mut().push((index, cols, rows, over_col, over_row, copy));
     });
+    // Each drag says it began, once, with whether it copies: in the panels,
+    // that's when it's handed to the compositor.
+    let begins = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&begins);
+    state.on_desktop_drag_begin(move |copy| log.borrow_mut().push(copy));
 
     // Onto the folder "f": its cell, moving.
     let (a, f) = (cell_centre(0, 1), cell_centre(2, 1));
@@ -135,14 +149,25 @@ fn drops_report_the_tile_under_the_pointer_and_ctrl() {
     release(&ui, f.0, f.1);
     assert_eq!(drops.borrow().last(), Some(&(1, 2, 0, 2, 1, false)));
 
-    // Onto the Pool with Ctrl held at the drop: its cell, copying.
+    // Onto the Pool with Ctrl held before dragging: its cell, copying, even
+    // though Ctrl was let go before the drop.
     let pool = cell_centre(0, 0);
+    send(&ui, WindowEvent::KeyPressed { text: Key::Control.into() });
+    press(&ui, a.0, a.1);
+    drag_to(&ui, a, pool);
+    send(&ui, WindowEvent::KeyReleased { text: Key::Control.into() });
+    release(&ui, pool.0, pool.1);
+    assert_eq!(drops.borrow().last(), Some(&(1, 0, -1, 0, 0, true)));
+
+    // Ctrl pressed only once the drag is under way doesn't copy: no keys
+    // reach the shell while a drag is out over other windows, so the
+    // choice is made as it begins, wherever it ends.
     press(&ui, a.0, a.1);
     drag_to(&ui, a, pool);
     send(&ui, WindowEvent::KeyPressed { text: Key::Control.into() });
     release(&ui, pool.0, pool.1);
     send(&ui, WindowEvent::KeyReleased { text: Key::Control.into() });
-    assert_eq!(drops.borrow().last(), Some(&(1, 0, -1, 0, 0, true)));
+    assert_eq!(drops.borrow().last(), Some(&(1, 0, -1, 0, 0, false)));
 
     // Onto bare wallpaper inside a cell: that cell, which Rust finds empty.
     let bare = cell_centre(5, 3);
@@ -157,7 +182,8 @@ fn drops_report_the_tile_under_the_pointer_and_ctrl() {
     drag_to(&ui, a, gap);
     release(&ui, gap.0, gap.1);
     assert_eq!(drops.borrow().last(), Some(&(1, 2, 0, -1, -1, false)));
-    assert_eq!(drops.borrow().len(), 4);
+    assert_eq!(drops.borrow().len(), 5);
+    assert_eq!(*begins.borrow(), [false, true, false, false, false]);
 }
 
 #[test]

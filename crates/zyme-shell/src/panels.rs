@@ -16,12 +16,18 @@
 //! accepts `text/uri-list`, preferring move when the source offers it, and
 //! reads the list from the source's pipe as a calloop source, so the event
 //! loop never waits on another process (`core/drag-and-drop.md` §6.5).
+//!
+//! The desktop's icons can also leave the wallpaper ([`Panels::drag_out`]):
+//! once an icon drag passes its threshold, the shell starts a real Wayland
+//! drag of the files, so other programs can take them. Back over the
+//! wallpaper, the shell hears its own drag and feeds it to Slint as pointer
+//! motion, so the in-surface drag carries on as if nothing happened.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::io::Read as _;
-use std::os::unix::ffi::OsStringExt as _;
-use std::path::PathBuf;
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
@@ -36,7 +42,7 @@ use slint::{EventLoopError, LogicalPosition, LogicalSize, PhysicalSize, Platform
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
 use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
-use smithay_client_toolkit::data_device_manager::data_source::DataSourceHandler;
+use smithay_client_toolkit::data_device_manager::data_source::{DataSourceHandler, DragSource};
 use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, WritePipe};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::{EventLoop, LoopHandle, PostAction, channel};
@@ -160,6 +166,41 @@ impl Panels {
             self.shared.wl.borrow_mut().drop_surfaces.push(surface);
         }
     }
+
+    /// Hands a drag on `window` to the compositor as a real drag of `paths`,
+    /// so other programs can take them: copy only when `copy` (Ctrl was held
+    /// as the drag began), otherwise move or copy, the receiver's choice. It
+    /// needs the left press that began the drag to have been on `window`,
+    /// and its button still down. `away` hears whether the drag is off the
+    /// window (true) or back over it (false); it hears false once more when
+    /// the drag ends. Returns whether the drag started.
+    ///
+    /// Over `window` again, the drag reaches Slint as pointer motion and a
+    /// release, so Slint's own drag goes on and ends as before. Taken
+    /// anywhere else, the receiver does the move or copy, and Slint's drag
+    /// is called off (the icons go back until the folder's watch sees them
+    /// gone). Called off, the same.
+    pub fn drag_out(&self, window: &slint::Window, paths: &[PathBuf], copy: bool, away: impl Fn(bool) + 'static) -> bool {
+        let Some(panel) = self.shared.live_panels().into_iter().find(|panel| std::ptr::eq(&panel.window, window)) else {
+            return false;
+        };
+        let Some(origin) = panel.surface() else { return false };
+        let mut wl = self.shared.wl.borrow_mut();
+        let Some(serial) = wl.press.as_ref().filter(|(surface, _)| *surface == origin).map(|&(_, serial)| serial) else {
+            return false;
+        };
+        // One drag at a time: a leftover one is let go first.
+        wl.end_outgoing(false);
+        let (Some(manager), Some(device)) = (&wl.data_devices, &wl.data_device) else { return false };
+        let source = manager.create_drag_and_drop_source(&self.shared.qh, [URI_LIST], drag_actions(copy));
+        // No drag image yet: over other windows, only the cursor shows.
+        source.start_drag(device, &origin, None, serial);
+        let uris = paths.iter().map(|path| file_uri(path) + "\r\n").collect();
+        wl.outgoing = Some(Outgoing { source, uris, origin, over: None, landed_home: false });
+        drop(wl);
+        *self.shared.away.borrow_mut() = Some(Box::new(away));
+        true
+    }
 }
 
 /// A drag from another program over a panel that takes drops. Positions
@@ -174,6 +215,24 @@ pub enum Drag {
 }
 
 type DropHook = Box<dyn Fn(Drag)>;
+/// Hears whether the shell's own drag is off the wallpaper (`Panels::drag_out`).
+type AwayHook = Box<dyn Fn(bool)>;
+
+/// The drag the shell started itself, while it lasts.
+struct Outgoing {
+    /// Dropping it destroys the `wl_data_source` (smithay-client-toolkit
+    /// 0.19.2's `DragSource` does that in its `Drop`), so it is kept until
+    /// the drag ends and dropped then.
+    source: DragSource,
+    /// The files, as the `text/uri-list` handed to whoever takes them.
+    uris: String,
+    /// The wallpaper's surface, where the drag began.
+    origin: WlSurface,
+    /// Where the drag is over the origin, while it's over it.
+    over: Option<LogicalPosition>,
+    /// It was let go over the origin: Slint has had its release.
+    landed_home: bool,
+}
 
 /// The one kind of drag the panels take: a list of files.
 const URI_LIST: &str = "text/uri-list";
@@ -190,6 +249,29 @@ fn paste_for(action: DndAction) -> Option<Paste> {
     } else {
         None
     }
+}
+
+/// What the shell's own drag offers. Ctrl held as it began means copy, and
+/// only copy: wlroots tells no client about keys during a Wayland drag, so
+/// the choice is made at the start (`core/drag-and-drop.md` §2). Otherwise
+/// move, or copy for receivers that only copy.
+fn drag_actions(copy: bool) -> DndAction {
+    if copy { DndAction::Copy } else { DndAction::Move | DndAction::Copy }
+}
+
+/// A local path as a `file://` URI, the inverse of [`local_path`]: every
+/// byte but unreserved ones and `/` is `%XX`-escaped, so spaces, `%`, `#`
+/// and non-UTF-8 names survive the trip.
+fn file_uri(path: &Path) -> String {
+    let mut uri = String::from("file://");
+    for &byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
 }
 
 /// `text/uri-list` (RFC 2483) to local paths: `#` lines are comments, and
@@ -287,6 +369,10 @@ pub fn install() -> Result<Panels, PlatformError> {
         data_device: None,
         drop_surfaces: Vec::new(),
         dragging: None,
+        press: None,
+        outgoing: None,
+        modifiers: Modifiers::default(),
+        told: Told::default(),
     };
 
     let shared = Rc::new(Shared {
@@ -299,6 +385,7 @@ pub fn install() -> Result<Panels, PlatformError> {
         panels: RefCell::default(),
         start: Instant::now(),
         quit: Cell::new(false),
+        away: RefCell::new(None),
     });
     slint::platform::set_platform(Box::new(PanelPlatform { shared: Rc::clone(&shared) }))
         .map_err(|err| format!("{err}"))?;
@@ -336,6 +423,8 @@ enum Pending {
     Scale(WlSurface, i32),
     Input(WlSurface, WindowEvent),
     Drag(WlSurface, Drag),
+    /// The shell's own drag went off its origin (true) or came back (false).
+    Away(bool),
     Call(Box<dyn FnOnce() + Send>),
     Quit,
 }
@@ -350,6 +439,8 @@ struct Shared {
     panels: RefCell<Vec<Weak<Panel>>>,
     start: Instant,
     quit: Cell<bool>,
+    /// Hears whether the shell's own drag is off its origin.
+    away: RefCell<Option<AwayHook>>,
 }
 
 impl Shared {
@@ -398,6 +489,11 @@ impl Shared {
                             && let Some(hook) = panel.drops.borrow().as_ref()
                         {
                             hook(drag);
+                        }
+                    }
+                    Pending::Away(away) => {
+                        if let Some(hook) = self.away.borrow().as_ref() {
+                            hook(away);
                         }
                     }
                     Pending::Call(call) => call(),
@@ -707,13 +803,77 @@ struct Wl {
     drop_surfaces: Vec<WlSurface>,
     /// The surface a taken drag is over now.
     dragging: Option<WlSurface>,
+    /// The last left press, on which surface and with what serial: a drag
+    /// the shell starts needs it.
+    press: Option<(WlSurface, u32)>,
+    /// The drag the shell started, while it lasts.
+    outgoing: Option<Outgoing>,
+    /// The keyboard's modifiers as the compositor last said.
+    modifiers: Modifiers,
+    /// Which of them Slint has been told are down.
+    told: Told,
+}
+
+/// The modifiers Slint has been told are down. Slint learns them only from
+/// key presses and releases, so this is what keeps it in step.
+#[derive(Default)]
+struct Told {
+    ctrl: bool,
+    shift: bool,
 }
 
 impl Wl {
     fn key(&mut self, event: &KeyEvent, make: fn(SharedString) -> WindowEvent) {
         if let (Some(surface), Some(text)) = (&self.keyboard_focus, key_text(event)) {
-            self.pending.push(Pending::Input(surface.clone(), make(text)));
+            let window_event = make(text);
+            let down = !matches!(window_event, WindowEvent::KeyReleased { .. });
+            match event.keysym {
+                Keysym::Control_L | Keysym::Control_R => self.told.ctrl = down,
+                Keysym::Shift_L | Keysym::Shift_R => self.told.shift = down,
+                _ => {}
+            }
+            self.pending.push(Pending::Input(surface.clone(), window_event));
         }
+    }
+
+    /// Tells Slint about any Ctrl or Shift that changed without its key
+    /// reaching the shell: released during a drag (wlroots shows no keys to
+    /// anyone then), or one of a pair let go while the other stays down.
+    fn sync_modifiers(&mut self) {
+        let Some(surface) = self.keyboard_focus.clone() else { return };
+        let (ctrl, shift) = (self.modifiers.ctrl, self.modifiers.shift);
+        let mut send = |keys: [Key; 2], down: bool| {
+            let events: Vec<WindowEvent> = if down {
+                vec![WindowEvent::KeyPressed { text: keys[0].into() }]
+            } else {
+                keys.into_iter().map(|key| WindowEvent::KeyReleased { text: key.into() }).collect()
+            };
+            for event in events {
+                self.pending.push(Pending::Input(surface.clone(), event));
+            }
+        };
+        if ctrl != self.told.ctrl {
+            send([Key::Control, Key::ControlR], ctrl);
+        }
+        if shift != self.told.shift {
+            send([Key::Shift, Key::ShiftR], shift);
+        }
+        self.told = Told { ctrl, shift };
+    }
+
+    /// The shell's own drag is over. Unless it was let go over the origin,
+    /// where Slint had its release, Slint's drag is called off and the icons
+    /// go back; whoever took it did the move or copy. `cancel` false lets
+    /// Slint's drag go on undisturbed (the compositor never started ours).
+    fn end_outgoing(&mut self, cancel: bool) {
+        let Some(outgoing) = self.outgoing.take() else { return };
+        if cancel && !outgoing.landed_home {
+            self.pending.push(Pending::Input(outgoing.origin.clone(), WindowEvent::PointerExited));
+        }
+        self.pending.push(Pending::Away(false));
+        // Destroys the wl_data_source.
+        drop(outgoing.source);
+        self.sync_modifiers();
     }
 }
 
@@ -770,10 +930,13 @@ fn key_text(event: &KeyEvent) -> Option<SharedString> {
     Some(key.into())
 }
 
+/// Linux's input event code for the left button.
+const BTN_LEFT: u32 = 0x110;
+
 fn pointer_button(button: u32) -> PointerEventButton {
     // Linux input event codes: BTN_LEFT, BTN_RIGHT, BTN_MIDDLE.
     match button {
-        0x110 => PointerEventButton::Left,
+        BTN_LEFT => PointerEventButton::Left,
         0x111 => PointerEventButton::Right,
         0x112 => PointerEventButton::Middle,
         _ => PointerEventButton::Other,
@@ -892,7 +1055,12 @@ impl KeyboardHandler for Wl {
         self.pending.push(Pending::Input(surface.clone(), WindowEvent::WindowActiveChanged(true)));
         // Ctrl or Shift already down as focus arrives (a Ctrl-click on the
         // desktop): Slint only learns modifiers from their presses.
+        self.told = Told::default();
         for key in held.iter().filter_map(|&keysym| modifier(keysym)) {
+            match key {
+                Key::Control | Key::ControlR => self.told.ctrl = true,
+                _ => self.told.shift = true,
+            }
             self.pending.push(Pending::Input(surface.clone(), WindowEvent::KeyPressed { text: key.into() }));
         }
     }
@@ -904,6 +1072,7 @@ impl KeyboardHandler for Wl {
         for key in [Key::Control, Key::ControlR, Key::Shift, Key::ShiftR] {
             self.pending.push(Pending::Input(surface.clone(), WindowEvent::KeyReleased { text: key.into() }));
         }
+        self.told = Told::default();
     }
 
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
@@ -914,22 +1083,38 @@ impl KeyboardHandler for Wl {
         self.key(&event, |text| WindowEvent::KeyReleased { text });
     }
 
-    // Slint tracks modifiers from the modifier keys' own presses and releases.
+    // Slint tracks modifiers from the modifier keys' own presses and
+    // releases; this catches the changes whose keys never reached the shell.
     fn update_modifiers(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
-        _: Modifiers,
+        modifiers: Modifiers,
         _: u32,
     ) {
+        self.modifiers = modifiers;
+        self.sync_modifiers();
     }
 }
 
 impl PointerHandler for Wl {
     fn pointer_frame(&mut self, conn: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
         for event in events {
+            match event.kind {
+                PointerEventKind::Press { serial, button: BTN_LEFT, .. } => {
+                    // A press while the shell's drag lingers (its taker never
+                    // finished): that drag is long over for the user.
+                    self.end_outgoing(true);
+                    self.press = Some((event.surface.clone(), serial));
+                }
+                // During a real drag the compositor keeps the button to
+                // itself, so a release here means ours never started: Slint's
+                // drag simply goes on to its own release.
+                PointerEventKind::Release { .. } => self.end_outgoing(false),
+                _ => {}
+            }
             let position = LogicalPosition::new(event.position.0 as f32, event.position.1 as f32);
             let window_event = match event.kind {
                 PointerEventKind::Enter { .. } => {
@@ -938,8 +1123,17 @@ impl PointerHandler for Wl {
                     {
                         eprintln!("zyme-shell: no cursor: {err}");
                     }
+                    // The pointer comes back as the shell's drag ends, before
+                    // the taker says it's done; Slint's drag waits for that.
+                    if self.outgoing.is_some() {
+                        continue;
+                    }
                     WindowEvent::PointerMoved { position }
                 }
+                // The compositor takes the pointer as the shell's drag
+                // starts. Slint must not hear it go: that would call its
+                // drag off, which carries on over the wallpaper.
+                PointerEventKind::Leave { .. } if self.outgoing.is_some() => continue,
                 PointerEventKind::Leave { .. } => WindowEvent::PointerExited,
                 PointerEventKind::Motion { .. } => WindowEvent::PointerMoved { position },
                 PointerEventKind::Press { button, .. } => {
@@ -969,10 +1163,26 @@ impl Wl {
 /// Drags from other programs. A panel that takes drops accepts a file list
 /// and says it can move or copy, preferring move; the rest accept nothing,
 /// so the source shows no-drop there.
+///
+/// The shell's own drag comes through here too, and never reaches the
+/// drop hooks: over its origin it is Slint's pointer, and every other panel
+/// (the bars) refuses it, so a drop there calls it off.
 impl DataDeviceHandler for Wl {
     fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64, surface: &WlSurface) {
         self.dragging = None;
         let Some(offer) = self.drag_offer() else { return };
+        if let Some(outgoing) = &mut self.outgoing {
+            let home = outgoing.origin == *surface;
+            offer.accept_mime_type(offer.serial, home.then(|| URI_LIST.to_owned()));
+            if home {
+                offer.set_actions(DndAction::Copy | DndAction::Move, DndAction::Move);
+                let at = LogicalPosition::new(x as f32, y as f32);
+                outgoing.over = Some(at);
+                self.pending.push(Pending::Away(false));
+                self.pending.push(Pending::Input(surface.clone(), WindowEvent::PointerMoved { position: at }));
+            }
+            return;
+        }
         let files = self.drop_surfaces.contains(surface)
             && offer.with_mime_types(|types| types.iter().any(|mime| mime == URI_LIST));
         offer.accept_mime_type(offer.serial, files.then(|| URI_LIST.to_owned()));
@@ -984,6 +1194,14 @@ impl DataDeviceHandler for Wl {
     }
 
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
+        if let Some(outgoing) = &mut self.outgoing {
+            // Off the wallpaper the lifted icons hide; after a drop there
+            // they're already down.
+            if outgoing.over.take().is_some() && !outgoing.landed_home {
+                self.pending.push(Pending::Away(true));
+            }
+            return;
+        }
         // After a drop the drag is already taken, and the drop reports itself.
         if let Some(surface) = self.dragging.take() {
             self.pending.push(Pending::Drag(surface, Drag::Left));
@@ -991,6 +1209,14 @@ impl DataDeviceHandler for Wl {
     }
 
     fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64) {
+        if let Some(outgoing) = &mut self.outgoing {
+            if outgoing.over.is_some() {
+                let at = LogicalPosition::new(x as f32, y as f32);
+                outgoing.over = Some(at);
+                self.pending.push(Pending::Input(outgoing.origin.clone(), WindowEvent::PointerMoved { position: at }));
+            }
+            return;
+        }
         if let Some(surface) = &self.dragging {
             self.pending.push(Pending::Drag(surface.clone(), Drag::Over(LogicalPosition::new(x as f32, y as f32))));
         }
@@ -999,6 +1225,23 @@ impl DataDeviceHandler for Wl {
     fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
 
     fn drop_performed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
+        // The shell's own drag let go over the wallpaper: Slint gets the
+        // release it's waiting for and does today's in-surface drop. The
+        // list isn't read; finishing just tells the compositor it's done.
+        if let Some(outgoing) = &mut self.outgoing {
+            if let Some(at) = outgoing.over {
+                outgoing.landed_home = true;
+                self.pending.push(Pending::Input(
+                    outgoing.origin.clone(),
+                    WindowEvent::PointerReleased { position: at, button: PointerEventButton::Left },
+                ));
+                if let Some(offer) = self.drag_offer() {
+                    offer.finish();
+                    offer.destroy();
+                }
+            }
+            return;
+        }
         let Some(surface) = self.dragging.take() else { return };
         let Some(offer) = self.drag_offer() else {
             self.pending.push(Pending::Drag(surface, Drag::Left));
@@ -1053,18 +1296,46 @@ impl DataOfferHandler for Wl {
     fn selected_action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &mut DragOffer, _: DndAction) {}
 }
 
-// The shell starts no drags yet (`core/drag-and-drop.md` §5), but
-// delegate_data_device wants the source side too.
+impl Wl {
+    /// Whether `source` is the shell's drag now running.
+    fn is_outgoing(&self, source: &WlDataSource) -> bool {
+        self.outgoing.as_ref().is_some_and(|outgoing| outgoing.source.inner() == source)
+    }
+}
+
+/// The shell's own drag, as its source. On a finished move the shell does
+/// nothing: the taker moved the files, and the desktop folder's watch sees
+/// them gone within a second.
 impl DataSourceHandler for Wl {
     fn accept_mime(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: Option<String>) {}
 
-    fn send_request(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: String, _: WritePipe) {}
+    fn send_request(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource, mime: String, mut pipe: WritePipe) {
+        use std::io::Write as _;
+        if mime != URI_LIST || !self.is_outgoing(source) {
+            return;
+        }
+        if let Some(outgoing) = &self.outgoing
+            // A few paths fit the pipe's buffer, so this doesn't wait on the
+            // taker in practice.
+            && let Err(err) = pipe.write_all(outgoing.uris.as_bytes())
+        {
+            eprintln!("zyme-shell: could not hand over the dragged files: {err}");
+        }
+    }
 
-    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        if self.is_outgoing(source) {
+            self.end_outgoing(true);
+        }
+    }
 
     fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
 
-    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        if self.is_outgoing(source) {
+            self.end_outgoing(true);
+        }
+    }
 
     fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
 }
@@ -1115,6 +1386,25 @@ mod tests {
             ]
         );
         assert_eq!(uri_list(""), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn dragged_files_become_uris_that_read_back_as_the_same_paths() {
+        assert_eq!(file_uri(Path::new("/home/zyme/Desktop/a.txt")), "file:///home/zyme/Desktop/a.txt");
+        assert_eq!(file_uri(Path::new("/tmp/f two.txt")), "file:///tmp/f%20two.txt");
+        assert_eq!(file_uri(Path::new("/tmp/100%#?\u{2713}")), "file:///tmp/100%25%23%3F%E2%9C%93");
+        let odd = PathBuf::from(OsString::from_vec(b"/tmp/\xffraw\r\nname".to_vec()));
+        let list: String = [Path::new("/tmp/f two.txt"), Path::new("/tmp/100%#?"), odd.as_path()]
+            .iter()
+            .map(|path| file_uri(path) + "\r\n")
+            .collect();
+        assert_eq!(uri_list(&list), [PathBuf::from("/tmp/f two.txt"), PathBuf::from("/tmp/100%#?"), odd]);
+    }
+
+    #[test]
+    fn ctrl_as_the_drag_begins_offers_copy_only() {
+        assert_eq!(drag_actions(true), DndAction::Copy);
+        assert_eq!(drag_actions(false), DndAction::Move | DndAction::Copy);
     }
 
     #[test]

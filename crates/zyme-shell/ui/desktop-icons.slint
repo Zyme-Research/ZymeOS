@@ -20,8 +20,14 @@
 //
 // A folder, or the Pool, under the pointer during a drag lights up as a
 // drop target (unless it's being dragged, or the Pool is): let go there and
-// Rust moves what's dragged into it, or copies it with Ctrl held. The Trash
-// lights up the same way, and what's let go over it goes to the trash.
+// Rust moves what's dragged into it, or copies it if Ctrl was held as the
+// drag began. The Trash lights up the same way, and what's let go over it
+// goes to the trash.
+//
+// In the panels a drag can also leave the wallpaper for another program's
+// window (src/panels.rs): Rust starts it as the drag passes its threshold
+// (`ShellState.desktop-drag-begin`). While it's away the lifted icons hide;
+// back over the wallpaper everything above carries on.
 //
 // Files dragged here from another program (the panels' wallpaper only) are
 // tracked by Rust, which says what they'd go into
@@ -181,9 +187,11 @@ component DesktopTile inherits Rectangle {
     callback activated();
     // A right-click, at the pointer in window coordinates.
     callback context(length, length);
-    // A left drag of a selected icon: how far the pointer has gone and
-    // where it is (window coordinates), then the same where it was let go,
-    // with Ctrl (copy), or that it was called off.
+    // A left drag of a selected icon: that it began, with Ctrl held (copy),
+    // then how far the pointer has gone and where it is (window
+    // coordinates), then the same where it was let go, copying or not as it
+    // began, or that it was called off.
+    callback drag-begin(bool);
     callback drag(length, length, length, length);
     callback dropped(length, length, length, length, bool);
     callback cancelled();
@@ -194,9 +202,17 @@ component DesktopTile inherits Rectangle {
     property <length> start-y;
     property <bool> held;
     property <bool> dragging;
-    // A plain press on an icon that's already selected selects only it on
-    // release, not at once, so a selection can be dragged by any of its icons.
+    // Ctrl as the pointer last moved, and as the drag began: Ctrl decides
+    // copy before dragging, since no keys reach the shell during a drag that
+    // leaves the wallpaper (wlroots shows none to anyone then).
+    property <bool> ctrl;
+    property <bool> copy;
+    // A press on an icon that's already selected acts on release, not at
+    // once, so a selection can be dragged by any of its icons: a plain one
+    // then selects only it, a Ctrl one lets go of it. That way Ctrl can be
+    // held before dragging a selection, to copy it.
     property <bool> deferred;
+    property <bool> deferred-ctrl;
 
     border-width: Theme.hairline;
     // A drop target is boxed in ink over the 22% line, brighter than a
@@ -248,9 +264,11 @@ component DesktopTile inherits Rectangle {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 root.held = true;
                 root.dragging = false;
+                root.ctrl = event.modifiers.control;
                 root.start-x = self.absolute-position.x + self.mouse-x;
                 root.start-y = self.absolute-position.y + self.mouse-y;
-                root.deferred = root.item.selected && !event.modifiers.control && !event.modifiers.shift;
+                root.deferred = root.item.selected && !event.modifiers.shift;
+                root.deferred-ctrl = event.modifiers.control;
                 if !root.deferred {
                     root.pressed(event.modifiers.control, event.modifiers.shift);
                 }
@@ -259,9 +277,9 @@ component DesktopTile inherits Rectangle {
                 if root.dragging {
                     let px = self.absolute-position.x + self.mouse-x;
                     let py = self.absolute-position.y + self.mouse-y;
-                    root.dropped(px - root.start-x, py - root.start-y, px, py, event.modifiers.control);
+                    root.dropped(px - root.start-x, py - root.start-y, px, py, root.copy);
                 } else if root.deferred {
-                    root.pressed(false, false);
+                    root.pressed(root.deferred-ctrl, false);
                 }
                 root.held = false;
                 root.dragging = false;
@@ -275,6 +293,9 @@ component DesktopTile inherits Rectangle {
                 root.dragging = false;
                 root.deferred = false;
             }
+            if event.kind == PointerEventKind.move {
+                root.ctrl = event.modifiers.control;
+            }
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
                 root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
@@ -287,8 +308,12 @@ component DesktopTile inherits Rectangle {
                 let py = self.absolute-position.y + self.mouse-y;
                 let dx = px - root.start-x;
                 let dy = py - root.start-y;
-                if root.dragging || abs(dx) > 4px || abs(dy) > 4px {
+                if !root.dragging && (abs(dx) > 4px || abs(dy) > 4px) {
                     root.dragging = true;
+                    root.copy = root.ctrl;
+                    root.drag-begin(root.copy);
+                }
+                if root.dragging {
                     root.drag(dx, dy, px, py);
                 }
             }
@@ -345,7 +370,7 @@ export component DesktopIcons inherits Rectangle {
     }
 
     // A drag let go, the pointer at (px, py). Over a folder or the Pool,
-    // Rust puts what's dragged in it (copies with Ctrl). Otherwise each
+    // Rust puts what's dragged in it (copies if Ctrl was held as it began). Otherwise each
     // dragged icon moves by the same whole number of cells as the one under
     // the pointer, so the selection keeps its shape; Rust moves any that
     // would land on another icon or off the grid to the nearest free cell.
@@ -540,7 +565,10 @@ export component DesktopIcons inherits Rectangle {
         x: root.margin + item.col * root.pitch + (self.lifted ? root.drag-dx : 0);
         y: root.margin + item.row * root.pitch + (self.lifted ? root.drag-dy : 0);
         z: self.lifted ? 1 : 0;
-        opacity: self.lifted ? 0.8 : 1;
+        // Off the wallpaper, in another program's window, they hide rather
+        // than wait at its edge. Hidden by opacity, so the tile keeps the
+        // pointer grab its drag runs on.
+        opacity: !self.lifted ? 1 : ShellState.desktop-drag-away ? 0 : 0.8;
         width: root.tile;
         height: root.tile;
         item: item;
@@ -550,6 +578,7 @@ export component DesktopIcons inherits Rectangle {
             root.drag-dy = dy;
             root.aim(px, py);
         }
+        drag-begin(copy) => { ShellState.desktop-drag-begin(copy); }
         dropped(dx, dy, px, py, copy) => { root.drop(index, dx, dy, px, py, copy); }
         cancelled => { root.end-drag(); }
         pressed(ctrl, shift) => {

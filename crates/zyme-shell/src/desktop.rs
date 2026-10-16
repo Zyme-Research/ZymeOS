@@ -700,6 +700,14 @@ impl Icons {
         self.folder.openings()
     }
 
+    /// What a drag leaving the wallpaper carries to other programs: the
+    /// selected entries. The Pool and the Trash never go out; with only
+    /// them selected there's nothing to carry, and the drag stays on the
+    /// wallpaper.
+    pub fn drag_out_paths(&self) -> Vec<PathBuf> {
+        self.folder.selected_paths()
+    }
+
     /// Copy or Cut (Ctrl+C, Ctrl+X, or the icon menu): the selected entries
     /// replace whatever is on the shared clipboard. A selected Pool stays
     /// off it. Returns how many went on.
@@ -1388,6 +1396,28 @@ mod tests {
 
         fs::remove_dir_all(&dir).expect("cleanup");
         fs::remove_dir_all(&elsewhere).expect("cleanup");
+    }
+
+    #[test]
+    fn drags_out_carry_the_selected_files_but_never_the_pool_or_the_trash() {
+        let dir = scratch("drag-out");
+        fs::create_dir_all(dir.join("f")).expect("folder");
+        fs::write(dir.join("a.txt"), b"").expect("file");
+        let mut icons = icons(&dir);
+        let (pool, trash) = (0, 1);
+        let (a, f) = (index(&icons, &dir.join("a.txt")), index(&icons, &dir.join("f")));
+
+        icons.press(pool, false, false);
+        assert!(icons.drag_out_paths().is_empty(), "the Pool alone stays on the desktop");
+        icons.press(trash, true, false);
+        assert!(icons.drag_out_paths().is_empty(), "so do the Pool and the Trash together");
+        icons.press(a, true, false);
+        icons.press(f, true, false);
+        assert_eq!(icons.drag_out_paths(), [dir.join("a.txt"), dir.join("f")], "only the files go out");
+        icons.press(a, false, false);
+        assert_eq!(icons.drag_out_paths(), [dir.join("a.txt")]);
+
+        fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[cfg(unix)]
