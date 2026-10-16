@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [29] #47 — The shell's event loop sleeps past its timers when idle (2026-10-16)
+What: The premise didn't hold: the panels loop already slept until Slint's next timer and updated timers after each wake. The "frozen" clock and missing icons were stale QMP screendumps (headless virtio-vga); `grim` in the guest showed the ISO's own shell advancing the clock and showing a new ~/Desktop file within 2 s with no input. Kept a small hardening: a panel whose frame didn't draw (or was re-dirtied while drawing) is retried a frame later, and an animation no longer delays a timer due sooner than 16 ms. zyme-shell 0.7.1.
+Where: master
+Choices:
+- Mechanism: dispatch timeout (kept), now `sleep_for(next_timer, busy)` = the sooner of Slint's next timer and one frame when busy (animating or `Panel::wants_frame`), else no timeout; unit-tested. No calloop timer source.
+- Evidence: strace of the idle shell showed `epoll_pwait(.., -1)` woken by calloop's timerfd (polling's timeout mechanism, hence the -1 the #44 executor saw), a 1 Hz tick reading ~/Desktop, and a Wayland attach/damage/commit at each minute; Wayfire did atomic KMS commits right after. Screendumps meanwhile lagged by 1–2 minutes with garbled 64 px tiles; grim showed the right frame. Same result with the ISO's binary and with 0.7.1.
+- Tried and dropped: waiting on the GPU (`device.poll`) before present; it changed nothing, since the shell's buffers were already right.
+- Documented the screendump pitfall in vm/README.md so later VM checks use grim.
+- VM: own headless QEMU (`-name zyme-timers29`, virtio-vga, `-display none`, ssh 2228 with a throwaway key, own QMP/monitor sockets, read-only 9p share of a scratch folder) from dist/zyme-os-20261016.iso; trixie-built zyme-shell copied in and restarted from ssh. The author's VM wasn't running; mine was killed.
+Files: crates/zyme-shell/{src/panels.rs,Cargo.toml}, Cargo.lock, vm/README.md
+
 ## [28] #45 — Fix the foot config's cursor colour warning (2026-10-16)
 What: Moved the cursor colours out of `[colors]` (`cursor=`, refused by trixie's foot 1.21 at line 26) into the existing `[cursor]` section as `color=1a1a1a e9e9e3`, same colours. zyme-terminal 0.1.1.
 Where: master

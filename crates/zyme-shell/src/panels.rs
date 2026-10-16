@@ -540,12 +540,10 @@ impl Platform for PanelPlatform {
             for panel in &panels {
                 panel.render();
             }
-            let animating = panels.iter().any(|panel| panel.window.has_active_animations());
-            let timeout = if animating {
-                Some(Duration::from_millis(16))
-            } else {
-                slint::platform::duration_until_next_timer_update()
-            };
+            // A panel still waiting for a frame (its draw failed, or a redraw was
+            // asked for while drawing) tries again a frame from now, like an animation.
+            let busy = panels.iter().any(|panel| panel.window.has_active_animations() || panel.wants_frame());
+            let timeout = sleep_for(slint::platform::duration_until_next_timer_update(), busy);
             shared.connection.flush().map_err(|err| format!("lost the compositor: {err}"))?;
             let mut wl = shared.wl.borrow_mut();
             shared
@@ -562,6 +560,20 @@ impl Platform for PanelPlatform {
 
     fn duration_since_start(&self) -> Duration {
         self.shared.start.elapsed()
+    }
+}
+
+/// One frame at 60 Hz: how soon the loop looks again while something moves.
+const FRAME: Duration = Duration::from_millis(16);
+
+/// How long the event loop may sleep: until Slint's next timer is due (the
+/// clock, the desktop's folder poll), and no longer than a frame while it is
+/// `busy` animating or redrawing. With neither, until the compositor speaks.
+fn sleep_for(next_timer: Option<Duration>, busy: bool) -> Option<Duration> {
+    let frame = busy.then_some(FRAME);
+    match (next_timer, frame) {
+        (Some(timer), Some(frame)) => Some(timer.min(frame)),
+        (timer, frame) => timer.or(frame),
     }
 }
 
@@ -728,6 +740,11 @@ impl Panel {
         mapped.layer.wl_surface().set_buffer_scale(self.scale.get());
         mapped.target.configure(&gpu.device, &config);
         mapped.config = Some(config);
+    }
+
+    /// Whether the panel is shown and still has a frame to draw.
+    fn wants_frame(&self) -> bool {
+        self.dirty.get() && self.mapped.borrow().as_ref().is_some_and(|mapped| mapped.config.is_some())
     }
 
     fn render(&self) {
@@ -1414,6 +1431,27 @@ mod tests {
         assert_eq!(paste_for(DndAction::Copy), Some(Paste::Copy));
         assert_eq!(paste_for(DndAction::Ask), None);
         assert_eq!(paste_for(DndAction::empty()), None);
+    }
+
+    #[test]
+    fn the_loop_wakes_for_the_next_timer() {
+        let second = Duration::from_secs(1);
+        assert_eq!(sleep_for(Some(second), false), Some(second));
+        assert_eq!(sleep_for(Some(Duration::ZERO), false), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn the_loop_wakes_within_a_frame_while_busy() {
+        assert_eq!(sleep_for(Some(Duration::from_secs(1)), true), Some(FRAME));
+        assert_eq!(sleep_for(None, true), Some(FRAME));
+        // A timer due sooner than the next frame still fires on time.
+        let soon = Duration::from_millis(3);
+        assert_eq!(sleep_for(Some(soon), true), Some(soon));
+    }
+
+    #[test]
+    fn with_nothing_to_do_the_loop_waits_for_the_compositor() {
+        assert_eq!(sleep_for(None, false), None);
     }
 
     #[test]
