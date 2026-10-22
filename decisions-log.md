@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-10-22 — Connections: the I/O node graph, built
+
+- **[decided]** **Its own app, Connections** (`zyme-connections`), in `zyme-desktop`, not a view inside the library. *The library shows the config folder by folder; a graph of every app needs a canvas of its own.* Drawn in Slint on winit; it has no input or output, so it isn't in `io.json`.
+- **[decided]** **View-only first; editing the wiring later.** *The author will want to rewire by hand, so the graph model (nodes, ports, wires, each wire naming its app and role) is apart from drawing and ports are hit targets of their own: a wire dragged to a folder can be written through `Watch::set` without restructuring.*
+- **[decided]** **One node per folder, however many apps use it**, with several wires. *A shared folder is the point of the picture: two apps reading `Default` should meet at one node.* A missing folder is drawn in the alarm hue.
+- **[decided]** **Laid out automatically, then placed by hand.** Layered left to right by the longest path (a cycle broken, not hung on); a dragged node stays where it's put, kept in `<config>/zyme/connections.json` by app slug and folder path, never in `io.json` (*moving a node changes the drawing, not the config*); **Re-arrange** forgets the positions.
+- **Built (#66):** zyme-connections 0.1.0, `zyme-desktop` 0.2.1. Follows `io.json` through `Watch` on a 1 s tick. → `apps/connections.md`, `components.md`.
+
 ## 2026-10-22 — All files dropped; `Zyme` tops the sidebar
 
 - **[decided]** **All files is dropped.** Revises the same day's [decided] "All files is every picture in the home folder and mounted drives" and #50's "the library opens on All files". *It causes more trouble than it's worth: the home-wide index (#55) crawled every mount under `/mnt`, which on the author's workstation is a huge SATA drive and in the VM is the repo shared from the host over 9p; neither may be touched.* Bringing All files back is parked in [39].

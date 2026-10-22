@@ -1,0 +1,285 @@
+//! Where nodes go when nobody has put them anywhere, and where a wire's
+//! ends are. Coordinates are the graph's own, in logical pixels; the
+//! window adds its pan.
+//!
+//! The automatic layout is layered left to right by the longest path:
+//! a folder that only feeds apps is in the first column, each app one
+//! column past the furthest folder that feeds it, each output one past its
+//! app. So a folder that's one app's output and another's input sits
+//! between them and a chain reads left to right. An app with no input goes
+//! where it would if something fed it (the apps' column), so apps and
+//! folders keep to columns of their own. A cycle (an app reading its own
+//! output) is broken where a depth-first walk first comes back on itself,
+//! and the rest is laid out as usual.
+
+use crate::graph::{Graph, Port, Side};
+
+/// A node's size, the same for apps and folders.
+pub const NODE_WIDTH: f32 = 184.0;
+pub const NODE_HEIGHT: f32 = 52.0;
+/// From one column's left edge to the next: a node and a 96px gap for the wires.
+pub const COLUMN_PITCH: f32 = 280.0;
+/// From one node's top to the next's in a column: a 32px gap.
+pub const ROW_PITCH: f32 = 84.0;
+/// Around the whole graph.
+pub const MARGIN: f32 = 40.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Each node's column, counted from 0 at the left.
+pub fn columns(graph: &Graph) -> Vec<usize> {
+    let count = graph.nodes.len();
+    let mut next: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut fed = vec![false; count];
+    for wire in &graph.wires {
+        if !next[wire.from].contains(&wire.to) {
+            next[wire.from].push(wire.to);
+            fed[wire.to] = true;
+        }
+    }
+
+    // A depth-first walk from the nodes nothing feeds, then (for a cycle
+    // with no way in) from folders before apps, so a folder an app both
+    // reads and writes sits before it. A wire back to a node still being
+    // walked closes a cycle and is left out of the layering.
+    let starts = (0..count)
+        .filter(|&node| !fed[node])
+        .chain((0..count).filter(|&node| !graph.nodes[node].is_app()))
+        .chain(0..count);
+    #[derive(Clone, Copy, PartialEq)]
+    enum Seen {
+        No,
+        Walking,
+        Done,
+    }
+    let mut seen = vec![Seen::No; count];
+    let mut before: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut finished = Vec::with_capacity(count);
+    for start in starts {
+        if seen[start] != Seen::No {
+            continue;
+        }
+        seen[start] = Seen::Walking;
+        let mut stack = vec![(start, 0)];
+        while let Some(top) = stack.last_mut() {
+            let node = top.0;
+            let Some(&to) = next[node].get(top.1) else {
+                seen[node] = Seen::Done;
+                finished.push(node);
+                stack.pop();
+                continue;
+            };
+            top.1 += 1;
+            match seen[to] {
+                Seen::Walking => {}
+                Seen::Done => before[to].push(node),
+                Seen::No => {
+                    before[to].push(node);
+                    seen[to] = Seen::Walking;
+                    stack.push((to, 0));
+                }
+            }
+        }
+    }
+
+    // Reversed, the order the walk finished in puts every kept wire's
+    // start before its end.
+    let mut column = vec![0; count];
+    for &node in finished.iter().rev() {
+        column[node] = match before[node].iter().map(|&from| column[from] + 1).max() {
+            Some(after) => after,
+            None => usize::from(graph.nodes[node].is_app()),
+        };
+    }
+    let first = column.iter().copied().min().unwrap_or(0);
+    column.iter_mut().for_each(|c| *c -= first);
+    column
+}
+
+/// Every node's place. Within a column, nodes are in the order of the
+/// average row of what they're wired to in the columns before (fewer
+/// crossings), those wired to nothing before last, ties in the graph's
+/// order (apps by slug, folders by path). Each column is evenly spaced and
+/// centred on the tallest.
+pub fn arrange(graph: &Graph) -> Vec<Point> {
+    let column = columns(graph);
+    let count = graph.nodes.len();
+    let columns = column.iter().max().map_or(0, |last| last + 1);
+    let mut row = vec![0; count];
+    let mut stacks: Vec<Vec<usize>> = Vec::with_capacity(columns);
+    for c in 0..columns {
+        let mut members: Vec<(f32, usize)> = (0..count)
+            .filter(|&node| column[node] == c)
+            .map(|node| {
+                let earlier: Vec<f32> = graph
+                    .wires
+                    .iter()
+                    .filter_map(|wire| match () {
+                        () if wire.to == node && column[wire.from] < c => Some(row[wire.from] as f32),
+                        () if wire.from == node && column[wire.to] < c => Some(row[wire.to] as f32),
+                        () => None,
+                    })
+                    .collect();
+                let order =
+                    if earlier.is_empty() { f32::INFINITY } else { earlier.iter().sum::<f32>() / earlier.len() as f32 };
+                (order, node)
+            })
+            .collect();
+        members.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        for (i, &(_, node)) in members.iter().enumerate() {
+            row[node] = i;
+        }
+        stacks.push(members.into_iter().map(|(_, node)| node).collect());
+    }
+
+    let tallest = stacks.iter().map(Vec::len).max().unwrap_or(0);
+    let mut points = vec![Point::default(); count];
+    for (c, stack) in stacks.iter().enumerate() {
+        let top = MARGIN + (tallest - stack.len()) as f32 * ROW_PITCH / 2.0;
+        for (i, &node) in stack.iter().enumerate() {
+            points[node] = Point { x: MARGIN + c as f32 * COLUMN_PITCH, y: top + i as f32 * ROW_PITCH };
+        }
+    }
+    points
+}
+
+/// The middle of a port, for a node whose top left is at `node`.
+pub fn port_point(node: Point, side: Side) -> Point {
+    let x = match side {
+        Side::Left => node.x,
+        Side::Right => node.x + NODE_WIDTH,
+    };
+    Point { x, y: node.y + NODE_HEIGHT / 2.0 }
+}
+
+/// A wire from port to port: a cubic leaving and arriving level, as SVG
+/// path commands relative to its box, and the box (top left, width,
+/// height), which holds the whole curve.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Curve {
+    pub at: Point,
+    pub width: f32,
+    pub height: f32,
+    pub commands: String,
+}
+
+/// The curve between `start` and `end` on nodes placed at `points`.
+pub fn curve(points: &[Point], start: Port, end: Port) -> Curve {
+    let from = port_point(points[start.node], start.side);
+    let to = port_point(points[end.node], end.side);
+    // Bends at least a little even when the ends are close or the wire runs
+    // backwards (a broken cycle, or a node dragged past another).
+    let pull = ((to.x - from.x).abs() / 2.0).max(48.0);
+    let ends = [from, Point { x: from.x + pull, y: from.y }, Point { x: to.x - pull, y: to.y }, to];
+    // A cubic stays inside its four points; a pixel more for the stroke.
+    let left = ends.iter().map(|p| p.x).fold(f32::INFINITY, f32::min) - 1.0;
+    let top = ends.iter().map(|p| p.y).fold(f32::INFINITY, f32::min) - 1.0;
+    let right = ends.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max) + 1.0;
+    let bottom = ends.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max) + 1.0;
+    let [a, b, c, d] = ends.map(|p| (p.x - left, p.y - top));
+    Curve {
+        at: Point { x: left, y: top },
+        width: right - left,
+        height: bottom - top,
+        commands: format!(
+            "M {:.1} {:.1} C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+            a.0, a.1, b.0, b.1, c.0, c.1, d.0, d.1
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph::NodeKey;
+    use crate::graph::tests::{entries, find};
+
+    fn column_of(graph: &Graph, layers: &[usize], key: NodeKey) -> usize {
+        layers[find(graph, &key).expect("a node")]
+    }
+
+    fn app(slug: &str) -> NodeKey {
+        NodeKey::App(slug.into())
+    }
+
+    fn folder(path: &str) -> NodeKey {
+        NodeKey::Folder(path.into())
+    }
+
+    #[test]
+    fn a_chain_reads_left_to_right() {
+        let graph = Graph::new(
+            &entries(&[
+                ("promise", Some("/Default"), "/promise_output"),
+                ("other", Some("/promise_output"), "/other_output"),
+                ("brush-designer", None, "/brushes"),
+                ("late", Some("/Default"), "/late_output"),
+            ]),
+            None,
+        );
+        let layers = columns(&graph);
+        assert_eq!(column_of(&graph, &layers, folder("/Default")), 0);
+        assert_eq!(column_of(&graph, &layers, app("promise")), 1);
+        assert_eq!(column_of(&graph, &layers, folder("/promise_output")), 2);
+        assert_eq!(column_of(&graph, &layers, app("other")), 3);
+        assert_eq!(column_of(&graph, &layers, folder("/other_output")), 4);
+        // No input: with the apps, its output with the outputs.
+        assert_eq!(column_of(&graph, &layers, app("brush-designer")), 1);
+        assert_eq!(column_of(&graph, &layers, folder("/brushes")), 2);
+        assert_eq!(column_of(&graph, &layers, app("late")), 1);
+
+        // Evenly spaced columns and rows; one-node columns centred on the tallest.
+        let points = arrange(&graph);
+        let at = |key: NodeKey| points[find(&graph, &key).expect("node")];
+        assert_eq!(at(folder("/Default")).x, MARGIN);
+        assert_eq!(at(app("promise")).x, MARGIN + COLUMN_PITCH);
+        assert_eq!(at(app("other")).x, MARGIN + 3.0 * COLUMN_PITCH);
+        // Fed apps first, in slug order (late before promise), the unfed last.
+        assert_eq!(at(app("late")).y, MARGIN);
+        assert_eq!(at(app("promise")).y, MARGIN + ROW_PITCH);
+        assert_eq!(at(app("brush-designer")).y, MARGIN + 2.0 * ROW_PITCH);
+        assert_eq!(at(folder("/Default")).y, MARGIN + ROW_PITCH, "centred on the three apps");
+        assert_eq!(at(app("other")).y, MARGIN + ROW_PITCH);
+    }
+
+    #[test]
+    fn a_cycle_is_broken_not_hung() {
+        // Promise reads its own output.
+        let graph = Graph::new(&entries(&[("promise", Some("/loop"), "/loop")]), None);
+        let layers = columns(&graph);
+        assert_eq!(column_of(&graph, &layers, folder("/loop")), 0);
+        assert_eq!(column_of(&graph, &layers, app("promise")), 1);
+
+        // A longer loop, with a way in, and the rest still laid out.
+        let graph = Graph::new(
+            &entries(&[("a", Some("/start"), "/x"), ("b", Some("/x"), "/y"), ("c", Some("/y"), "/start"), ("d", None, "/d")]),
+            None,
+        );
+        let layers = columns(&graph);
+        let order: Vec<usize> =
+            [folder("/start"), app("a"), folder("/x"), app("b"), folder("/y"), app("c")].map(|key| column_of(&graph, &layers, key)).to_vec();
+        assert_eq!(order, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(column_of(&graph, &layers, app("d")), 1);
+        assert_eq!(arrange(&graph).len(), graph.nodes.len());
+    }
+
+    #[test]
+    fn nothing_lays_out_as_nothing() {
+        assert!(arrange(&Graph::default()).is_empty());
+    }
+
+    #[test]
+    fn a_curve_runs_port_to_port_inside_its_box() {
+        let points = [Point { x: 0.0, y: 0.0 }, Point { x: 300.0, y: 100.0 }];
+        let curve = curve(&points, Port { node: 0, side: Side::Right }, Port { node: 1, side: Side::Left });
+        assert_eq!(curve.at, Point { x: NODE_WIDTH - 1.0, y: NODE_HEIGHT / 2.0 - 1.0 });
+        assert_eq!(curve.width, 300.0 - NODE_WIDTH + 2.0);
+        assert_eq!(curve.height, 102.0);
+        assert!(curve.commands.starts_with("M 1.0 1.0 C "), "{}", curve.commands);
+        assert!(curve.commands.ends_with(&format!("{:.1} 101.0", 300.0 - NODE_WIDTH + 1.0)), "{}", curve.commands);
+    }
+}

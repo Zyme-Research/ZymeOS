@@ -1,0 +1,236 @@
+// Connections: every app's input and output folders (io.json) as a node
+// graph. Apps and folders are boxes, wires hairline curves from a node's
+// right-hand port to the next one's left. Rust lays the graph out and keeps
+// where nodes were put; this file only draws it and reports the pointer:
+// a node dragged, a node let go, empty space dragged to pan.
+import { Theme, AppWindow } from "@zyme/theme.slint";
+import { ZButton } from "@zyme/controls.slint";
+
+// A node, at its place in the graph (before the pan).
+export struct NodeView {
+    title: string,
+    // A folder's path, under its name; empty for an app.
+    detail: string,
+    x: length,
+    y: length,
+    is-app: bool,
+    // Ports: on the left for an input (or a folder some app writes to), on
+    // the right for an output (or a folder some app reads).
+    inlet: bool,
+    outlet: bool,
+    // A folder that isn't there: drawn in the alarm hue.
+    missing: bool,
+}
+
+// A wire: a cubic from port to port, as path commands inside its own box.
+export struct WireView {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    commands: string,
+}
+
+// A port: a small hollow circle on a node's edge, and a hit target of its
+// own, so wiring by hand can start from one later. View-only for now.
+component Port inherits Rectangle {
+    in property <bool> missing;
+    callback pressed();
+
+    width: 9px;
+    height: 9px;
+    border-radius: self.width / 2;
+    background: Theme.ground;
+    border-width: Theme.hairline;
+    border-color: root.missing ? Theme.alarm : Theme.ink;
+
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.pressed();
+            }
+        }
+    }
+}
+
+component NodeBox inherits Rectangle {
+    in property <NodeView> node;
+    // Moved by this much under the pointer since the last report.
+    callback dragged(dx: length, dy: length);
+    callback dropped();
+    callback port-pressed(right: bool);
+
+    background: Theme.ground;
+
+    Rectangle {
+        background: root.node.is-app ? Theme.wash : transparent;
+        border-width: Theme.hairline;
+        border-color: root.node.missing ? Theme.alarm : (touch.pressed ? Theme.ink : Theme.line);
+    }
+
+    // Moving the node moves this too, so each report is the step since the last.
+    touch := TouchArea {
+        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        moved => {
+            if self.pressed {
+                root.dragged(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+            }
+        }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                root.dropped();
+            }
+        }
+    }
+
+    if root.node.is-app: Text {
+        x: 16px;
+        width: parent.width - 32px;
+        text: root.node.title;
+        font-size: Theme.text-md;
+        color: Theme.ink;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    if !root.node.is-app: VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: center;
+        spacing: 3px;
+
+        Text {
+            text: root.node.title;
+            font-size: Theme.text-base;
+            color: root.node.missing ? Theme.alarm : Theme.ink;
+            overflow: elide;
+        }
+        Text {
+            text: root.node.detail;
+            font-family: Theme.mono;
+            font-size: Theme.text-xs;
+            color: root.node.missing ? Theme.alarm : Theme.muted;
+            overflow: elide;
+        }
+    }
+
+    if root.node.inlet: Port {
+        x: -self.width / 2;
+        y: (parent.height - self.height) / 2;
+        missing: root.node.missing;
+        pressed => { root.port-pressed(false); }
+    }
+    if root.node.outlet: Port {
+        x: parent.width - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        missing: root.node.missing;
+        pressed => { root.port-pressed(true); }
+    }
+}
+
+export component App inherits AppWindow {
+    title: "Connections";
+    preferred-width: 1040px;
+    preferred-height: 600px;
+
+    in property <[NodeView]> nodes;
+    in property <[WireView]> wires;
+    in property <length> node-width;
+    in property <length> node-height;
+    // Where the graph's origin is in the canvas: dragging empty space moves it.
+    in-out property <length> pan-x;
+    in-out property <length> pan-y;
+    property <length> pan-from-x;
+    property <length> pan-from-y;
+
+    callback node-dragged(index: int, dx: length, dy: length);
+    callback node-dropped(index: int);
+    // A port pressed: where wiring by hand will start. Unused while view-only.
+    callback port-pressed(index: int, right: bool);
+    callback rearrange();
+
+    VerticalLayout {
+        HorizontalLayout {
+            height: 44px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
+
+            Text {
+                text: "CONNECTIONS";
+                font-size: Theme.text-xs;
+                letter-spacing: Theme.tracking-label;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            Rectangle { }
+            VerticalLayout {
+                alignment: center;
+                ZButton {
+                    text: "Re-arrange";
+                    enabled: root.nodes.length > 0;
+                    clicked => {
+                        root.pan-x = 0;
+                        root.pan-y = 0;
+                        root.rearrange();
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: Theme.hairline; background: Theme.line; }
+
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+
+            pan := TouchArea {
+                mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.default;
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down {
+                        root.pan-from-x = root.pan-x;
+                        root.pan-from-y = root.pan-y;
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        root.pan-x = root.pan-from-x + self.mouse-x - self.pressed-x;
+                        root.pan-y = root.pan-from-y + self.mouse-y - self.pressed-y;
+                    }
+                }
+            }
+
+            for wire in root.wires: Path {
+                x: root.pan-x + wire.x;
+                y: root.pan-y + wire.y;
+                width: wire.width;
+                height: wire.height;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: self.width / 1px;
+                viewbox-height: self.height / 1px;
+                commands: wire.commands;
+                stroke: Theme.muted;
+                stroke-width: Theme.hairline;
+            }
+
+            for node[index] in root.nodes: NodeBox {
+                x: root.pan-x + node.x;
+                y: root.pan-y + node.y;
+                width: root.node-width;
+                height: root.node-height;
+                node: node;
+                dragged(dx, dy) => { root.node-dragged(index, dx, dy); }
+                dropped => { root.node-dropped(index); }
+                port-pressed(right) => { root.port-pressed(index, right); }
+            }
+
+            if root.nodes.length == 0: Text {
+                text: "No apps have declared their folders yet.";
+                color: Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

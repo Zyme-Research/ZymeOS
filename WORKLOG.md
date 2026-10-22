@@ -10,6 +10,19 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [40] #66 — Connections: a view-only node graph of apps and their input/output folders (2026-10-22)
+What: New app `zyme-connections` (from `zbuild new connections`, in `zyme-desktop`) draws `io.json` as a node graph: a node per app and per folder, hairline cubic wires, laid out left to right by the longest path, nodes dragged and kept in `<config>/zyme/connections.json`, Re-arrange, empty-space pan, followed through `Watch` on a 1 s tick.
+Where: PR #67
+Choices:
+- Modules: `graph.rs` (model: `NodeKey` App(slug)/Folder(path), `Node` with `inlet`/`outlet`/`missing`, `Port`/`Side`, `Wire { from, to, app, role }`), `layout.rs` (columns, places, wire curves), `positions.rs` (the settings file), `main.rs` (models, pointer, tick). Ports are a `Port` component with its own TouchArea reporting `port-pressed(index, right)`; nothing handles it yet.
+- Layout: longest path over a DFS that drops back edges (walk starts: unfed nodes, then folders before apps, then the rest, each in graph order) so a cycle never hangs; an app with no input sits in the apps' column (column 1) so apps and folders keep separate columns; columns shifted so the first is 0. Within a column: average row of wired nodes in earlier columns (none: last), ties by graph order (apps by slug, then folders by path). Even rows, each column centred on the tallest.
+- Sizes: nodes 184 x 52px for both kinds, columns 280px apart, rows 84px, 40px margin. App nodes on `Theme.wash`, title `text-md`; folder nodes on ground, name `text-base`, path mono `text-xs` muted shortened with `~` (as Promise does). Hairline `Theme.line` border, ink while pressed. Ports: 9px hollow circles, hairline ink, half over the edge. Wires `Theme.muted` hairline, each a `Path` in its own box (viewbox = box), pull = max(48px, half the horizontal gap).
+- Missing folders (border, text, ports in `Theme.alarm`) are re-checked each tick, not only when `io.json` changes.
+- `connections.json`: `{"apps": {slug: [x, y]}, "folders": {path: [x, y]}}`, whole pixels, written beside and renamed (as `library.json`), only when a let-go node actually moved. Positions of gone nodes are kept. A graph change mid-drag puts the dragged node down (saved) before rebuilding. Pan isn't saved; Re-arrange resets it.
+- Launcher glyph `Co` (zbuild's default), name Connections; launched from the start menu by its `.desktop` file like the other apps. `zyme-desktop` 0.2.0 → 0.2.1.
+- Verified: workspace build, tests, Clippy (all targets) clean. Tests: Promise's default as Default → Promise → promise_output, a repoint moving the wire on the next tick, a missing folder appearing, layering of a chain, an input-less app, two cycles, a shared folder as one node, a curve's box, positions round-tripping, a drag kept across a restart with `io.json` untouched, nodes coming and going, Re-arrange, a change mid-drag. Started the app twice under a throwaway HOME/XDG dirs (once with `io.json` rewritten while it ran, once with none): ran without errors, wrote nothing. No screenshots; dragging not done by hand; not run in the VM or ISO.
+Files: crates/zyme-connections/{Cargo.toml,build.rs,zyme-connections.desktop,src/main.rs,src/graph.rs,src/layout.rs,src/positions.rs,ui/app.slint}, Cargo.lock, build/meta/zyme-desktop/DEBIAN/control, apps/connections.md, components.md, decisions-log.md
+
 ## [37] #56 — An I/O node graph app (2026-10-22)
 What: Rumination talked through with the author: view-only first (editing later), its own app called Connections, one node per folder with several wires, laid out automatically then placed by hand with positions remembered.
 Where: spawned [40] #66; #56 closed.

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Connections
+Exec=zyme-connections
+Terminal=false
+Categories=Graphics;
+X-Zyme-Glyph=Co

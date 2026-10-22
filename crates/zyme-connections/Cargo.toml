@@ -1,0 +1,31 @@
+[package]
+name = "zyme-connections"
+version = "0.1.0"
+description = "Zyme OS connections: every app's input and output folders, drawn as a node graph"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+slint.workspace = true
+zyme-app.workspace = true
+# Every app's input and output folders: io.json, followed through Watch.
+zyme-io = { path = "../zyme-io" }
+# Where nodes were put by hand: <config>/zyme/connections.json, the app's own
+# setting, never io.json.
+dirs = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+slint-build.workspace = true
+
+# wgpu and winit load EGL, Vulkan, Wayland and xkbcommon at runtime (dlopen), so
+# $auto can't see them. The .desktop file is how the shell's start menu finds it.
+[package.metadata.deb]
+depends = "$auto, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+section = "graphics"
+assets = [
+    ["target/release/zyme-connections", "usr/bin/", "755"],
+    ["zyme-connections.desktop", "usr/share/applications/", "644"],
+]
