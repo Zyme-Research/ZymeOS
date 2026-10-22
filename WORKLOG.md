@@ -10,6 +10,23 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [32] #51 — ~/Zyme is the library's home: FOLDERS tree, New folder, Remove from sidebar / Move to trash (2026-10-22)
+What: The library makes `~/Zyme` at start (and `zyme-session` at login); FOLDERS is `~/Zyme`'s folders as a tree, then the added folders as trees, followed once a second; New folder makes `~/Zyme/untitled folder` and renames it inline; a folder's `ZMenu` offers Rename, Remove from sidebar (hides a `~/Zyme` folder, unlists an added one) and Move to trash, with Show hidden folders to bring hidden ones back. All files now gathers `~/Zyme`'s loose pictures and every folder in the trees.
+Where: PR #58
+Choices:
+- Tree: a ▸/▾ disclosure in JetBrains Mono (both glyphs are in the embedded font), 12px indent a level, its own press target (a press on the name opens the folder). The tree opens folded and what's unfolded isn't saved. Only unfolded folders are read on the tick, so it's cheap to refresh after every action.
+- Hidden folders: kept by path in `library.json`'s new `hidden`; "Show hidden folders" restores all at once (no per-folder list). It's in the menu of `~/Zyme`'s folders (disabled when none are hidden) and also in a new right-click menu on the FOLDERS heading (New folder, Add folder…, Show hidden folders), so hidden folders can come back when every folder in `~/Zyme` is hidden. A subfolder of an added folder is hidden the same way; an added folder itself is unlisted.
+- Rename is in every folder's menu, added folders too; the added list, hidden list, unfolded set and the open view follow the new name. A press elsewhere in the sidebar (or the grid's background) confirms a typed name, as on the desktop; one never typed in is let be. A refused name is said on the status line.
+- Move to trash has no confirmation (it's recoverable), as on the desktop; it's offered for added folders too, per the spec.
+- All files walks the trees all the way down (hidden and dot folders and bundles skipped, each folder once even through links), capped at 2000 folders until [36]'s index. Lineage looks for provenance in the same folders.
+- Add folder on `~/Zyme` opens All files; on a folder inside it, un-hides it, unfolds down to it and opens it, adding nothing to the list. An added folder at or inside `~/Zyme` in an older `library.json` is dropped from the list on start (the tree shows it).
+- A folder view whose folder vanished (not an added one, which shows as missing) leaves for All files on the next tick. The old "remove" button is gone (the menu replaces it); "new folder" sits before "add folder". The empty-library text offers both.
+- `~/Zyme` comes from `zyme_io::home()` in both the library and the session (zyme-session now depends on zyme-io). Selectable's unused `context` callback and SideRow's unused `dim` were removed (FolderRow has its own).
+- Tests: a `saves` flag keeps tests off the real `library.json`. The Move to trash test is `#[ignore]` because it uses the platform's trash; run with a scratch `XDG_DATA_HOME` and `TMPDIR` (done, passed).
+- Versions: zyme-library 0.6.0, zyme-session 0.1.9.
+- Verified: workspace build, tests, Clippy (all targets) clean; the library started under a throwaway HOME, ran with no errors and made `~/Zyme`. The window wasn't visually checked (no screenshot, to keep the host's windows out); not run in the VM or ISO.
+Files: crates/zyme-library/{src/main.rs,src/folders.rs,ui/app.slint,Cargo.toml}, crates/zyme-session/{src/main.rs,Cargo.toml}, apps/library.md, components.md, decisions-log.md
+
 ## [31] #50 — Retire the Pool: library launcher on the desktop, sidebar becomes All files / FOLDERS / TAGS (2026-10-22)
 What: Deleted `zyme-pool` (sync, cache, keep/reject, options, `--pool`, the command, the login sync, Files' Pool place, the desktop's Pool drops, `zbuild iso`'s Pool sources); its draw moved to a new `zyme-io` crate, which Promise uses on `~/Zyme/Default`. The desktop's Pool icon is the library's launcher, and the library opens on All files with a sidebar of All files / FOLDERS / TAGS. No crate links an HTTP client now.
 Where: PR #57

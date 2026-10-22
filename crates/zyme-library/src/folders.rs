@@ -1,9 +1,12 @@
-//! The library's folders: the list you've added, and the pictures each holds.
+//! The library's folders: its home, `~/Zyme`, the ones you've added, the
+//! subfolders of each, and the pictures each holds.
 //!
-//! The list is an app setting, kept in `<config>/zyme/library.json`. It isn't
-//! library data: removing a folder from it leaves the folder's files alone.
-//! Nothing here touches the UI, so it's tested without a window.
+//! The list of added folders and the hidden ones are an app setting, kept in
+//! `<config>/zyme/library.json`. They aren't library data: taking a folder
+//! off the sidebar leaves its files alone. Nothing here touches the UI, so
+//! it's tested without a window.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,9 +18,15 @@ pub const DEFAULT_SIZE: u32 = 160;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
-    /// In the order they were added.
+    /// Added from elsewhere with Add folder, in the order they were added.
+    /// Never `~/Zyme` or a folder inside it: those are in the sidebar already.
     #[serde(default)]
     pub folders: Vec<PathBuf>,
+    /// Folders inside `~/Zyme` (or inside an added folder) taken off the
+    /// sidebar with Remove from sidebar, by path. "Show hidden folders"
+    /// brings them all back.
+    #[serde(default)]
+    pub hidden: Vec<PathBuf>,
     /// The grid's cell size.
     #[serde(default = "default_size")]
     pub size: u32,
@@ -29,7 +38,7 @@ fn default_size() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { folders: Vec::new(), size: DEFAULT_SIZE }
+        Settings { folders: Vec::new(), hidden: Vec::new(), size: DEFAULT_SIZE }
     }
 }
 
@@ -68,6 +77,61 @@ impl Settings {
         }
         self.folders.push(folder);
         self.folders.len() - 1
+    }
+
+    /// Lets go of added folders that are `home` or inside it, from a library
+    /// that had no home of its own: the tree shows them already. True when
+    /// it did.
+    pub fn settle(&mut self, home: &Path) -> bool {
+        let before = self.folders.len();
+        self.folders.retain(|folder| !folder.starts_with(home));
+        self.folders.len() != before
+    }
+}
+
+/// `path` moved from under `from` to under `to`, or `None` when it isn't
+/// under `from`: what a rename does to the paths kept about a folder.
+pub fn rebase(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    path.strip_prefix(from).ok().map(|rest| if rest.as_os_str().is_empty() { to.to_owned() } else { to.join(rest) })
+}
+
+/// The folders directly in `dir` that the sidebar lists, by name: not
+/// hidden (dot) folders, not `.zyme` and `.zb` bundles, which are pictures,
+/// and not any in `hidden`. Linked folders count. An unreadable folder has
+/// none.
+pub fn subfolders(dir: &Path, hidden: &[PathBuf]) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir() && !zyme_thumbs::is_bundle(path) && !hidden.contains(path))
+        .collect();
+    found.sort_by(|a, b| {
+        let (a, b) = (label(a), label(b));
+        a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(&b))
+    });
+    found
+}
+
+/// The most folders All files gathers from, so adding a folder like `/`
+/// can't stall the window. A home-wide index replaces this ([36]).
+pub const MAX_FOLDERS: usize = 2000;
+
+/// `root` and every folder under it the sidebar would list, depth first,
+/// added to `out`. A folder reached twice (through a link, or a root inside
+/// another) is gathered once, and the walk stops at [`MAX_FOLDERS`].
+pub fn walk(root: &Path, hidden: &[PathBuf], seen: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
+    if out.len() >= MAX_FOLDERS || !root.is_dir() {
+        return;
+    }
+    let real = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    if !seen.insert(real) {
+        return;
+    }
+    out.push(root.to_owned());
+    for sub in subfolders(root, hidden) {
+        walk(&sub, hidden, seen, out);
     }
 }
 
@@ -165,6 +229,40 @@ mod tests {
         let names: Vec<_> = items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, ["a.jpg", "b.PNG", "collage.zyme", "raw.tiff"]);
         assert_eq!(items[1].kind, "png");
+    }
+
+    #[test]
+    fn subfolders_and_walk() {
+        let dir = scratch("walk");
+        for sub in ["b/deep", "A", ".hidden", "gone/x", "collage.zyme"] {
+            fs::create_dir_all(dir.join(sub)).expect("folder");
+        }
+        fs::write(dir.join("collage.zyme/manifest.json"), "{}").expect("manifest");
+        fs::write(dir.join("a.png"), "x").expect("file");
+        let hidden = [dir.join("gone")];
+        assert_eq!(subfolders(&dir, &hidden), [dir.join("A"), dir.join("b")]);
+
+        let mut out = Vec::new();
+        walk(&dir, &hidden, &mut HashSet::new(), &mut out);
+        assert_eq!(out, [dir.clone(), dir.join("A"), dir.join("b"), dir.join("b/deep")]);
+        // A root already gathered adds nothing.
+        let mut seen = HashSet::new();
+        let mut again = Vec::new();
+        walk(&dir, &hidden, &mut seen, &mut again);
+        walk(&dir.join("b"), &hidden, &mut seen, &mut again);
+        assert_eq!(again.len(), 4);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settle_and_rebase() {
+        let mut settings = Settings { folders: vec!["/h/Zyme/a".into(), "/elsewhere".into(), "/h/Zyme".into()], ..Settings::default() };
+        assert!(settings.settle(Path::new("/h/Zyme")));
+        assert_eq!(settings.folders, [PathBuf::from("/elsewhere")]);
+        assert!(!settings.settle(Path::new("/h/Zyme")));
+        assert_eq!(rebase(Path::new("/z/a/b"), Path::new("/z/a"), Path::new("/z/c")), Some("/z/c/b".into()));
+        assert_eq!(rebase(Path::new("/z/a"), Path::new("/z/a"), Path::new("/z/c")), Some("/z/c".into()));
+        assert_eq!(rebase(Path::new("/z/ab"), Path::new("/z/a"), Path::new("/z/c")), None);
     }
 
     #[test]

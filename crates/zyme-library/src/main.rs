@@ -1,22 +1,26 @@
-//! Library: the pictures in the folders you add, as a grid you can scale from
-//! icons to large, organised by tags, with where each one came from
-//! (`apps/library.md`).
+//! Library: the pictures in its home folder, `~/Zyme`, and in the folders you
+//! add, as a grid you can scale from icons to large, organised by tags, with
+//! where each one came from (`apps/library.md`).
 //!
-//! The files are the truth. The folder list is an app setting; tags live in a
-//! hidden file in each folder; nothing is imported, copied or indexed, and a
-//! folder is read when it's opened.
+//! The files are the truth. The added folders and the hidden ones are an app
+//! setting; tags live in a hidden file in each folder; nothing is imported,
+//! copied or indexed, and a folder is read when it's opened.
 //!
-//! The sidebar reads All files, then FOLDERS (the ones you've added), then
-//! TAGS. All files is every picture across the sidebar's folders, gathered
-//! as a tag's are, and it's where the library opens (the desktop's launcher
-//! opens it there). The Pool is retired (`decisions-log.md`, 22 October
-//! 2026): the library has no folder of its own yet, and fetches nothing.
+//! The sidebar reads All files, then FOLDERS, then TAGS. FOLDERS is the
+//! folders inside `~/Zyme` (made if missing, on every platform), then the
+//! ones added from elsewhere, each a tree of its subfolders. All files is
+//! every picture in those folders and `~/Zyme`'s own loose ones, gathered as
+//! a tag's are, and it's where the library opens (the desktop's launcher
+//! opens it there). New folder makes `~/Zyme/untitled folder` and opens its
+//! name for renaming; a folder's right-click menu renames it, takes it off
+//! the sidebar or moves it to the trash (`decisions-log.md`, 22 October 2026).
 //!
 //! The view on screen follows the disk: once a second a stamp of each of its
 //! folders' names, kinds and times (`zyme_files::listing::Stamp`, the
 //! desktop's and `zyme-files`' too) is compared, and the view is read again
 //! only when one changed. A folder view watches its folder and All files
-//! watches every folder; a tag view isn't watched.
+//! watches every folder; a tag view isn't watched. The sidebar's tree is
+//! read again on the same tick.
 //!
 //! The state lives here, in [`Library`]; the window only shows it and reports
 //! what was pressed. Every action goes through [`Ctx::act`], which then pushes
@@ -30,6 +34,7 @@ mod tags;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
@@ -39,6 +44,7 @@ use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use futures_core::Stream;
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, VecModel};
 use zyme_files::listing::Stamp;
+use zyme_files::ops;
 use zyme_thumbs::{RgbaImage, Size, Thumbnailer};
 
 use folders::{Item, Settings};
@@ -51,10 +57,10 @@ type View = (PathBuf, Option<RgbaImage>);
 /// What the grid holds.
 #[derive(Debug, Clone, PartialEq)]
 enum Showing {
-    /// Every picture across `settings.folders`.
+    /// Every picture in `~/Zyme` and the sidebar's folders.
     All,
-    /// One of `settings.folders`.
-    Folder(usize),
+    /// One folder in the sidebar's trees.
+    Folder(PathBuf),
     /// Every picture with this tag, from every folder.
     Tag(String),
 }
@@ -72,8 +78,38 @@ impl Watched {
     }
 }
 
+/// One row of the sidebar's FOLDERS: a folder in one of its trees.
+#[derive(Debug, Clone, PartialEq)]
+struct Node {
+    path: PathBuf,
+    /// 0 for a folder directly in `~/Zyme` or an added one.
+    depth: usize,
+    /// It has subfolders to show.
+    expandable: bool,
+    /// In `~/Zyme`'s tree, rather than an added folder's.
+    home: bool,
+}
+
+/// What "New folder" calls a folder before it's renamed, as on the desktop.
+const UNTITLED: &str = "untitled folder";
+
 struct Library {
     settings: Settings,
+    /// `~/Zyme`; `None` only where there's no home folder at all.
+    home: Option<PathBuf>,
+    /// The sidebar's FOLDERS, as last read from disk: `~/Zyme`'s tree, then
+    /// each added folder's.
+    tree: Vec<Node>,
+    /// The folders whose subfolders show. Not saved: the tree opens folded.
+    expanded: HashSet<PathBuf>,
+    /// Every folder All files gathers from, `~/Zyme` first: the trees all
+    /// the way down. Also where a server's URL is looked for.
+    dirs: Vec<PathBuf>,
+    /// The folder whose name is being edited in the sidebar.
+    renaming: Option<PathBuf>,
+    /// Settings are written when they change; off in tests, which must never
+    /// touch the real `library.json`.
+    saves: bool,
     showing: Showing,
     /// What the folder or All files view was read from; a tag view isn't
     /// watched.
@@ -101,14 +137,29 @@ struct Library {
     /// The window's grid; rebuilt when the items change, patched otherwise.
     cells: Rc<VecModel<Cell>>,
     steps: Rc<VecModel<LineStep>>,
+    /// The sidebar's folder rows; replaced only when they change, so a name
+    /// being edited isn't rebuilt under the typing.
+    folder_rows: Rc<VecModel<Folder>>,
     /// The lineage panel's files, for patching in thumbnails as they arrive.
     step_paths: Vec<Option<PathBuf>>,
 }
 
 impl Library {
-    fn new(settings: Settings, thumbs: &UnboundedSender<zyme_thumbs::Done>, views: UnboundedSender<View>) -> Self {
+    /// The library over `home` (`~/Zyme`), which is made if it's missing.
+    fn new(
+        settings: Settings,
+        home: Option<PathBuf>,
+        thumbs: &UnboundedSender<zyme_thumbs::Done>,
+        views: UnboundedSender<View>,
+    ) -> Self {
         let mut library = Library {
             settings,
+            home,
+            tree: Vec::new(),
+            expanded: HashSet::new(),
+            dirs: Vec::new(),
+            renaming: None,
+            saves: true,
             showing: Showing::All,
             watched: None,
             items: Vec::new(),
@@ -126,12 +177,73 @@ impl Library {
             views,
             cells: Rc::new(VecModel::default()),
             steps: Rc::new(VecModel::default()),
+            folder_rows: Rc::new(VecModel::default()),
             step_paths: Vec::new(),
         };
-        for dir in library.settings.folders.clone() {
-            library.reload_tags(&dir);
+        if let Some(home) = library.home.clone() {
+            if let Err(err) = fs::create_dir_all(&home) {
+                library.error = format!("can't make {}: {err}", home.display());
+            }
+            if library.settings.settle(&home) {
+                library.save_settings();
+            }
         }
+        library.refresh_sidebar();
+        library.reload_all_tags();
         library
+    }
+
+    /// Reads the sidebar's trees again, as far as they're unfolded: only the
+    /// folders on show and their children, so it's cheap enough for every
+    /// action and every tick. True when the tree changed.
+    fn refresh_sidebar(&mut self) -> bool {
+        let mut tree = Vec::new();
+        if let Some(home) = &self.home {
+            for dir in folders::subfolders(home, &self.settings.hidden) {
+                self.grow(&mut tree, dir, 0, true);
+            }
+        }
+        for dir in self.settings.folders.clone() {
+            self.grow(&mut tree, dir, 0, false);
+        }
+        if tree == self.tree {
+            return false;
+        }
+        self.tree = tree;
+        true
+    }
+
+    /// Adds `dir` to the tree, then its subfolders if it's expanded.
+    fn grow(&self, tree: &mut Vec<Node>, dir: PathBuf, depth: usize, home: bool) {
+        let subs = folders::subfolders(&dir, &self.settings.hidden);
+        let open = self.expanded.contains(&dir);
+        tree.push(Node { path: dir, depth, expandable: !subs.is_empty(), home });
+        if open {
+            for sub in subs {
+                self.grow(tree, sub, depth + 1, home);
+            }
+        }
+    }
+
+    /// Walks the trees all the way down for the folders All files gathers
+    /// from: `~/Zyme` itself, then everything under it and each added folder.
+    fn refresh_dirs(&mut self) {
+        let mut dirs = Vec::new();
+        let mut seen = HashSet::new();
+        for root in self.home.iter().chain(&self.settings.folders) {
+            folders::walk(root, &self.settings.hidden, &mut seen, &mut dirs);
+        }
+        self.dirs = dirs;
+    }
+
+    /// Reads every gathered folder's tags again, forgetting folders that
+    /// have left the sidebar.
+    fn reload_all_tags(&mut self) {
+        self.refresh_dirs();
+        self.tags.folders.clear();
+        for dir in self.dirs.clone() {
+            self.reload_tags(&dir);
+        }
     }
 
     fn reload_tags(&mut self, dir: &Path) {
@@ -140,22 +252,38 @@ impl Library {
         }
     }
 
-    fn open_folder(&mut self, index: usize) {
-        let Some(dir) = self.settings.folders.get(index).cloned() else { return };
-        let watched = Watched::new(Showing::Folder(index), std::slice::from_ref(&dir));
+    fn open_folder(&mut self, dir: PathBuf) {
+        let watched = Watched::new(Showing::Folder(dir.clone()), std::slice::from_ref(&dir));
         self.reload_tags(&dir);
         let items = folders::scan(&dir).unwrap_or_else(|err| {
             self.error = format!("can't read {}: {err}", dir.display());
             Vec::new()
         });
-        self.show(Showing::Folder(index), items);
+        self.show(Showing::Folder(dir), items);
         self.watched = Some(watched);
     }
 
-    /// Gathers every picture across the sidebar's folders, as a tag's are.
-    /// A folder that's gone (unmounted, moved) adds nothing.
+    /// A press on a row of FOLDERS.
+    fn open_row(&mut self, index: usize) {
+        if let Some(node) = self.tree.get(index) {
+            self.open_folder(node.path.clone());
+        }
+    }
+
+    /// Shows or hides a row's subfolders.
+    fn toggle(&mut self, index: usize) {
+        let Some(node) = self.tree.get(index) else { return };
+        if !self.expanded.remove(&node.path) {
+            self.expanded.insert(node.path.clone());
+        }
+    }
+
+    /// Gathers every picture in `~/Zyme` and the sidebar's folders, all the
+    /// way down, as a tag's are. A folder that's gone (unmounted, moved)
+    /// adds nothing.
     fn open_all(&mut self) {
-        let dirs = self.settings.folders.clone();
+        self.refresh_dirs();
+        let dirs = self.dirs.clone();
         // Before the read, so a change made during it shows at the next poll.
         let watched = Watched::new(Showing::All, &dirs);
         let mut items = Vec::new();
@@ -172,11 +300,25 @@ impl Library {
         self.watched = Some(watched);
     }
 
-    /// The poll: shows the folder or All files view again if anything in it
+    /// The poll: reads the sidebar's tree again, then shows the folder or All files view again if anything in it
     /// changed on disk, and drops the thumbnails of pictures whose time
     /// changed so they're made again. The selection keeps what's still
     /// there, and tags are read again with it. True when it did.
     fn follow_disk(&mut self) -> bool {
+        let tree_changed = self.refresh_sidebar();
+        // A folder that's gone from under its view leaves for All files.
+        if let Showing::Folder(dir) = &self.showing
+            && !dir.is_dir()
+            && !self.settings.folders.contains(dir)
+        {
+            self.open_all();
+            return true;
+        }
+        self.follow_view() || tree_changed
+    }
+
+    /// Shows the folder or All files view again if anything in it changed.
+    fn follow_view(&mut self) -> bool {
         let Some(watched) = self.watched.as_ref().filter(|watched| self.showing == watched.showing) else {
             return false;
         };
@@ -211,6 +353,7 @@ impl Library {
         if self.showing != showing {
             self.viewing = None;
             self.anchor = None;
+            self.renaming = None;
         }
         self.showing = showing;
         self.items = items;
@@ -233,31 +376,168 @@ impl Library {
     fn reshow(&mut self) {
         match self.showing.clone() {
             Showing::All => self.open_all(),
-            Showing::Folder(index) => self.open_folder(index),
+            Showing::Folder(dir) => self.open_folder(dir),
             Showing::Tag(tag) => self.open_tag(tag),
         }
     }
 
+    /// Add folder: a folder from elsewhere joins the list, after `~/Zyme`'s
+    /// tree. `~/Zyme` itself opens All files, and a folder inside it is in
+    /// the tree already: it's shown again if it was hidden, and opened.
     fn add_folder(&mut self, dir: PathBuf) {
-        let index = self.settings.add(dir);
-        self.save_settings();
-        self.open_folder(index);
+        match self.home.clone() {
+            Some(home) if dir == home => self.open_all(),
+            Some(home) if dir.starts_with(&home) => {
+                let before = self.settings.hidden.len();
+                self.settings.hidden.retain(|hidden| !dir.starts_with(hidden));
+                if self.settings.hidden.len() != before {
+                    self.save_settings();
+                }
+                // Unfolded down to it, so it's seen.
+                self.expanded.extend(dir.ancestors().skip(1).take_while(|up| up.starts_with(&home) && *up != home).map(Path::to_owned));
+                self.refresh_sidebar();
+                self.reload_all_tags();
+                self.open_folder(dir);
+            }
+            _ => {
+                self.settings.add(dir.clone());
+                self.save_settings();
+                self.refresh_sidebar();
+                self.reload_all_tags();
+                self.open_folder(dir);
+            }
+        }
     }
 
-    /// Takes the open folder off the list. Its files, tags included, aren't
-    /// touched. The next folder opens, or All files once there's none.
-    fn remove_folder(&mut self) {
-        let Showing::Folder(index) = self.showing else { return };
-        let dir = self.settings.folders.remove(index);
-        self.tags.folders.retain(|tagged, _| *tagged != dir);
+    /// New folder: `~/Zyme/untitled folder` (`untitled folder 2`… if taken),
+    /// opened, with its name ready to be typed over.
+    fn new_folder(&mut self) {
+        let Some(home) = self.home.clone() else {
+            self.error = "there's no home folder for ~/Zyme".to_owned();
+            return;
+        };
+        let made = fs::create_dir_all(&home).map_err(|err| ops::describe(&home, &err)).and_then(|()| ops::new_free_folder(&home, UNTITLED));
+        match made {
+            Ok(dir) => {
+                self.refresh_sidebar();
+                self.open_folder(dir.clone());
+                self.renaming = Some(dir);
+            }
+            Err(err) => self.error = err,
+        }
+    }
+
+    /// Rename, from a folder's menu: its name opens for editing.
+    fn start_rename(&mut self, index: usize) {
+        self.renaming = self.tree.get(index).map(|node| node.path.clone());
+    }
+
+    /// Escape in the name editor: the folder keeps its name.
+    fn cancel_rename(&mut self) {
+        self.renaming = None;
+    }
+
+    /// Enter in the name editor, or a press elsewhere: renames the folder
+    /// being named. Everything kept about it (the added list, hidden
+    /// folders, what's unfolded, what's open) follows the new name. A
+    /// refused name is said, and the folder keeps the one it had.
+    fn rename_folder(&mut self, name: &str) {
+        let Some(from) = self.renaming.take() else { return };
+        let to = match ops::rename(&from, name) {
+            Ok(to) if to == from => return,
+            Ok(to) => to,
+            Err(err) => {
+                self.error = err;
+                return;
+            }
+        };
+        let follow = |path: &mut PathBuf| {
+            if let Some(moved) = folders::rebase(path, &from, &to) {
+                *path = moved;
+            }
+        };
+        self.settings.folders.iter_mut().for_each(follow);
+        self.settings.hidden.iter_mut().for_each(follow);
         self.save_settings();
-        match self.settings.folders.len() {
-            0 => self.open_all(),
-            listed => self.open_folder(index.min(listed - 1)),
+        self.expanded = self.expanded.drain().map(|path| folders::rebase(&path, &from, &to).unwrap_or(path)).collect();
+        self.refresh_sidebar();
+        self.reload_all_tags();
+        match self.showing.clone() {
+            Showing::Folder(dir) => match folders::rebase(&dir, &from, &to) {
+                Some(moved) => self.open_folder(moved),
+                None => self.reshow(),
+            },
+            _ => self.reshow(),
+        }
+    }
+
+    /// Remove from sidebar: an added folder leaves the list, and a folder in
+    /// a tree (`~/Zyme`'s, or below an added one) is hidden. Its files, tags
+    /// included, aren't touched.
+    fn remove_from_sidebar(&mut self, index: usize) {
+        let Some(dir) = self.tree.get(index).map(|node| node.path.clone()) else { return };
+        if self.settings.folders.contains(&dir) {
+            self.settings.folders.retain(|folder| *folder != dir);
+        } else {
+            self.settings.hidden.push(dir.clone());
+        }
+        self.save_settings();
+        self.let_go(&dir);
+    }
+
+    /// Move to trash: the folder stops being watched and goes to the
+    /// platform's trash, from where it can be put back.
+    fn trash_folder(&mut self, index: usize) {
+        let Some(dir) = self.tree.get(index).map(|node| node.path.clone()) else { return };
+        if let Err(err) = ops::trash(std::slice::from_ref(&dir)) {
+            self.error = err;
+            return;
+        }
+        self.settings.folders.retain(|folder| *folder != dir);
+        self.settings.hidden.retain(|hidden| !hidden.starts_with(&dir));
+        self.save_settings();
+        self.let_go(&dir);
+    }
+
+    /// After `dir` left the sidebar: forgets what's unfolded under it, and
+    /// leaves for All files if it, or a folder in it, was open.
+    fn let_go(&mut self, dir: &Path) {
+        self.expanded.retain(|path| !path.starts_with(dir));
+        if self.renaming.as_ref().is_some_and(|path| path.starts_with(dir)) {
+            self.renaming = None;
+        }
+        self.refresh_sidebar();
+        self.reload_all_tags();
+        match &self.showing {
+            Showing::Folder(open) if open.starts_with(dir) => self.open_all(),
+            _ => self.reshow(),
+        }
+    }
+
+    /// Show hidden folders: every folder taken off the sidebar comes back.
+    fn show_hidden(&mut self) {
+        self.settings.hidden.clear();
+        self.save_settings();
+        self.refresh_sidebar();
+        self.reload_all_tags();
+        self.reshow();
+    }
+
+    /// A choice from a folder's right-click menu.
+    fn folder_action(&mut self, index: usize, id: &str) {
+        match id {
+            "rename" => self.start_rename(index),
+            "remove" => self.remove_from_sidebar(index),
+            "trash" => self.trash_folder(index),
+            "show-hidden" => self.show_hidden(),
+            _ => {}
         }
     }
 
     fn save_settings(&mut self) {
+        if !self.saves {
+            return;
+        }
         if let Err(err) = self.settings.save() {
             self.error = format!("can't save the folder list: {err}");
         }
@@ -468,8 +748,8 @@ impl Library {
                 _ => None,
             }
         };
-        // A server's URL leads into the listed folders, by their provenance.
-        let roots: Vec<&Path> = self.settings.folders.iter().map(PathBuf::as_path).collect();
+        // A server's URL leads into the sidebar's folders, by their provenance.
+        let roots: Vec<&Path> = self.dirs.iter().map(PathBuf::as_path).collect();
         let strips = only.map(|path| lineage::lineage(&path, &roots)).unwrap_or_default();
         let mut rows = Vec::new();
         self.step_paths.clear();
@@ -516,8 +796,8 @@ impl Library {
     }
 
     fn present(&self, app: &App) {
-        let current_folder = match self.showing {
-            Showing::Folder(index) => Some(index),
+        let current_folder = match &self.showing {
+            Showing::Folder(dir) => Some(dir),
             _ => None,
         };
         let current_tag = match &self.showing {
@@ -526,17 +806,23 @@ impl Library {
         };
         app.set_all_current(self.showing == Showing::All);
         let folders: Vec<Folder> = self
-            .settings
-            .folders
+            .tree
             .iter()
-            .enumerate()
-            .map(|(index, dir)| Folder {
-                name: folders::label(dir).into(),
-                current: current_folder == Some(index),
-                missing: !dir.is_dir(),
+            .map(|node| Folder {
+                name: folders::label(&node.path).into(),
+                current: current_folder == Some(&node.path),
+                missing: !node.path.is_dir(),
+                depth: node.depth as i32,
+                expandable: node.expandable,
+                expanded: self.expanded.contains(&node.path),
+                home: node.home,
+                renaming: self.renaming.as_ref() == Some(&node.path),
             })
             .collect();
-        app.set_folders(ModelRc::from(Rc::new(VecModel::from(folders))));
+        if !self.folder_rows.iter().eq(folders.iter().cloned()) {
+            self.folder_rows.set_vec(folders);
+        }
+        app.set_hidden_count(self.settings.hidden.len() as i32);
         let listed: Vec<TagRow> = self
             .tags
             .listed()
@@ -549,16 +835,12 @@ impl Library {
             .collect();
         app.set_tags(ModelRc::from(Rc::new(VecModel::from(listed))));
         let (title, subtitle) = match &self.showing {
-            Showing::All => ("All files".to_owned(), "every folder".to_owned()),
-            Showing::Folder(index) => {
-                let dir = &self.settings.folders[*index];
-                (folders::label(dir), dir.display().to_string())
-            }
+            Showing::All => ("All files".to_owned(), "~/Zyme and every folder".to_owned()),
+            Showing::Folder(dir) => (folders::label(dir), dir.display().to_string()),
             Showing::Tag(tag) => (tag.clone(), "tag · every folder".to_owned()),
         };
         app.set_title_text(title.into());
         app.set_subtitle(subtitle.into());
-        app.set_can_remove(current_folder.is_some());
         app.set_count(match self.items.len() {
             1 => "1 picture".into(),
             n => format!("{n} pictures").into(),
@@ -618,6 +900,7 @@ impl Ctx {
         let mut library = self.library.borrow_mut();
         library.error.clear();
         action(&mut library);
+        library.refresh_sidebar();
         library.present(&app);
     }
 
@@ -648,10 +931,11 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let (thumbs, thumb_results) = futures_channel::mpsc::unbounded();
     let (views, view_results) = futures_channel::mpsc::unbounded();
-    let mut library = Library::new(Settings::load(), &thumbs, views);
+    let mut library = Library::new(Settings::load(), zyme_io::home(), &thumbs, views);
     library.scale = app.window().scale_factor();
     app.set_cells(ModelRc::from(Rc::clone(&library.cells)));
     app.set_steps(ModelRc::from(Rc::clone(&library.steps)));
+    app.set_folders(ModelRc::from(Rc::clone(&library.folder_rows)));
     library.open_all();
     library.present(&app);
 
@@ -692,9 +976,19 @@ fn wire(app: &App, ctx: &Ctx) {
         });
     });
     let c = ctx.clone();
-    app.on_remove_folder(move || c.act(Library::remove_folder));
+    app.on_new_folder(move || c.act(Library::new_folder));
     let c = ctx.clone();
-    app.on_open_folder(move |index| c.act(|library| library.open_folder(index as usize)));
+    app.on_open_folder(move |index| c.act(|library| library.open_row(index as usize)));
+    let c = ctx.clone();
+    app.on_toggle_folder(move |index| c.act(|library| library.toggle(index as usize)));
+    let c = ctx.clone();
+    app.on_folder_action(move |index, id| c.act(|library| library.folder_action(index as usize, &id)));
+    let c = ctx.clone();
+    app.on_show_hidden(move || c.act(Library::show_hidden));
+    let c = ctx.clone();
+    app.on_rename_folder(move |name| c.act(|library| library.rename_folder(&name)));
+    let c = ctx.clone();
+    app.on_cancel_rename(move || c.act(Library::cancel_rename));
     let c = ctx.clone();
     app.on_open_all(move || c.act(Library::open_all));
     let c = ctx.clone();
@@ -722,8 +1016,9 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// A library over two scratch folders, `a` with `a.png` and `b` with
-    /// `b.jpg` and `notes.txt`. The real folder list is never saved.
+    /// A library over two added scratch folders, `a` with `a.png` and `b`
+    /// with `b.jpg` and `notes.txt`, and a home, `Zyme`, not made yet. The
+    /// real settings are never saved: `saves` is off.
     fn library(name: &str) -> (Library, PathBuf) {
         let root = std::env::temp_dir().join(format!("zyme-library-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -734,7 +1029,18 @@ mod tests {
         let settings = Settings { folders: vec![root.join("a"), root.join("b")], ..Settings::default() };
         let (thumbs, _) = futures_channel::mpsc::unbounded();
         let (views, _) = futures_channel::mpsc::unbounded();
-        (Library::new(settings, &thumbs, views), root)
+        let mut library = Library::new(settings, Some(root.join("Zyme")), &thumbs, views);
+        library.saves = false;
+        (library, root)
+    }
+
+    /// The sidebar's FOLDERS, by name, indented two spaces a level.
+    fn tree(library: &Library) -> Vec<String> {
+        library.tree.iter().map(|node| format!("{}{}", "  ".repeat(node.depth), folders::label(&node.path))).collect()
+    }
+
+    fn row(library: &Library, name: &str) -> usize {
+        library.tree.iter().position(|node| folders::label(&node.path) == name).expect("in the sidebar")
     }
 
     fn names(library: &Library) -> Vec<&str> {
@@ -784,7 +1090,7 @@ mod tests {
     fn a_folder_view_follows_the_disk_and_a_tag_view_is_left_alone() {
         let (mut library, root) = library("follow-folder");
         let dir = root.join("a");
-        library.open_folder(0);
+        library.open_folder(dir.clone());
         assert_eq!(names(&library), ["a.png"]);
         fs::write(dir.join("b.png"), "x").expect("saved from Promise");
         fs::write(dir.join("notes.txt"), "x").expect("not a picture");
@@ -794,6 +1100,120 @@ mod tests {
         library.open_tag("anything".to_owned());
         fs::remove_file(dir.join("a.png")).expect("delete");
         assert!(!library.follow_disk(), "a tag view isn't watched");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_fresh_home_gets_zyme_and_new_folder_names_it_there() {
+        let (mut library, root) = library("home");
+        let home = root.join("Zyme");
+        assert!(home.is_dir(), "~/Zyme is made at start");
+        assert_eq!(tree(&library), ["a", "b"]);
+
+        library.new_folder();
+        let made = home.join(UNTITLED);
+        assert!(made.is_dir());
+        assert_eq!(tree(&library), ["untitled folder", "a", "b"], "~/Zyme's folders come before the added ones");
+        assert_eq!(library.showing, Showing::Folder(made.clone()), "selected in the sidebar");
+        assert_eq!(library.renaming.as_ref(), Some(&made), "its name is open for editing");
+
+        library.rename_folder("Refs");
+        assert!(home.join("Refs").is_dir() && !made.exists());
+        assert_eq!(library.showing, Showing::Folder(home.join("Refs")));
+        assert!(library.renaming.is_none());
+
+        // Escape keeps the name; a second one is numbered while the first
+        // is still untitled.
+        library.new_folder();
+        library.cancel_rename();
+        library.new_folder();
+        assert_eq!(tree(&library), ["Refs", "untitled folder", "untitled folder 2", "a", "b"]);
+
+        // A taken name is refused and said; the folder keeps its own.
+        library.start_rename(row(&library, "untitled folder 2"));
+        library.rename_folder("Refs");
+        assert!(!library.error.is_empty());
+        assert!(home.join("untitled folder 2").is_dir());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_tree_unfolds_and_all_files_reaches_everywhere() {
+        let (mut library, root) = library("tree");
+        let home = root.join("Zyme");
+        fs::create_dir_all(home.join("Default/scans")).expect("folders");
+        fs::write(home.join("loose.png"), "x").expect("loose");
+        fs::write(home.join("Default/scans/deep.png"), "x").expect("deep");
+        fs::create_dir_all(root.join("a/sub")).expect("added's subfolder");
+        fs::write(root.join("a/sub/sub.png"), "x").expect("in it");
+
+        assert!(library.follow_disk(), "the tree follows the disk");
+        assert_eq!(tree(&library), ["Default", "a", "b"], "loose pictures aren't a sidebar entry");
+        library.toggle(row(&library, "Default"));
+        library.toggle(row(&library, "a"));
+        library.refresh_sidebar();
+        assert_eq!(tree(&library), ["Default", "  scans", "a", "  sub", "b"]);
+        assert!(library.tree[0].home && !library.tree[2].home);
+
+        library.open_all();
+        assert_eq!(names(&library), ["a.png", "b.jpg", "deep.png", "loose.png", "sub.png"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_from_sidebar_hides_or_unlists_and_touches_nothing() {
+        let (mut library, root) = library("remove");
+        let home = root.join("Zyme");
+        fs::create_dir_all(home.join("Default")).expect("folder");
+        fs::write(home.join("Default/d.png"), "x").expect("picture");
+        library.refresh_sidebar();
+
+        // An added folder leaves the list.
+        library.open_folder(root.join("b"));
+        library.remove_from_sidebar(row(&library, "b"));
+        assert_eq!(library.settings.folders, [root.join("a")]);
+        assert_eq!(library.showing, Showing::All, "its view leaves for All files");
+        assert!(root.join("b/b.jpg").exists());
+
+        // A folder in ~/Zyme is hidden, and gathered no more.
+        library.remove_from_sidebar(row(&library, "Default"));
+        assert_eq!(library.settings.hidden, [home.join("Default")]);
+        assert_eq!(tree(&library), ["a"]);
+        assert_eq!(names(&library), ["a.png"]);
+        assert!(home.join("Default/d.png").exists());
+
+        // Show hidden folders brings it back.
+        library.show_hidden();
+        assert_eq!(tree(&library), ["Default", "a"]);
+        assert_eq!(names(&library), ["a.png", "d.png"]);
+
+        // Adding ~/Zyme or a folder in it lists nothing new.
+        library.add_folder(home.clone());
+        library.add_folder(home.join("Default"));
+        assert_eq!(library.settings.folders, [root.join("a")]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Sends a real folder to the trash, so it's run by hand with a trash of
+    /// its own, on the scratch folders' disk:
+    /// `XDG_DATA_HOME=<scratch> TMPDIR=<scratch> cargo test -p zyme-library -- --ignored`.
+    #[test]
+    #[ignore = "uses the platform's trash"]
+    fn move_to_trash_stops_watching_and_trashes() {
+        assert!(std::env::var_os("XDG_DATA_HOME").is_some(), "a scratch XDG_DATA_HOME, so the real trash is left alone");
+        let (mut library, root) = library("trash");
+        let home = root.join("Zyme");
+        fs::create_dir_all(home.join("old")).expect("folder");
+        library.refresh_sidebar();
+        library.open_folder(home.join("old"));
+        library.trash_folder(row(&library, "old"));
+        assert!(library.error.is_empty(), "{}", library.error);
+        assert!(!home.join("old").exists());
+        assert_eq!(tree(&library), ["a", "b"]);
+        assert_eq!(library.showing, Showing::All);
+
+        library.trash_folder(row(&library, "a"));
+        assert_eq!(library.settings.folders, [root.join("b")], "an added folder trashed leaves the list");
         let _ = fs::remove_dir_all(&root);
     }
 

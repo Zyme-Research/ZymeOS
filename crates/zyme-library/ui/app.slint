@@ -1,9 +1,11 @@
-// Library: All files, the folders you've added and the tags in use on the
-// left; their pictures in the middle, as a grid you scale with the size
-// control at the bottom right; the selection, its tags and where it came from
-// on the right. A double-click shows a picture large, over the grid.
+// Library: All files, the folders (~/Zyme's, then the ones you've added, as
+// trees) and the tags in use on the left; their pictures in the middle, as a
+// grid you scale with the size control at the bottom right; the selection,
+// its tags and where it came from on the right. A double-click shows a
+// picture large, over the grid. A folder's right-click menu renames it,
+// takes it off the sidebar or moves it to the trash.
 import { Theme, AppWindow } from "@zyme/theme.slint";
-import { ZButton, ZField, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 
 export struct TagRow {
     name: string,
@@ -11,11 +13,21 @@ export struct TagRow {
     current: bool,
 }
 
+// One row of FOLDERS: a folder in ~/Zyme's tree or an added one's.
 export struct Folder {
     name: string,
     current: bool,
     // Unmounted, moved or deleted: listed still, in the muted ink.
     missing: bool,
+    // How deep in its tree: 0 for one directly in ~/Zyme, or an added one.
+    depth: int,
+    // It has subfolders, shown when `expanded`.
+    expandable: bool,
+    expanded: bool,
+    // In ~/Zyme's tree, so its menu offers Show hidden folders.
+    home: bool,
+    // Its name is being edited in place.
+    renaming: bool,
 }
 
 // One picture in the grid.
@@ -66,8 +78,6 @@ component Selectable inherits Rectangle {
     in property <bool> selected;
     callback pressed(bool, bool);
     callback activated();
-    // A right-click, with the pointer in window coordinates for a ZMenu.
-    callback context(length, length);
 
     border-width: Theme.hairline;
     border-color: root.selected ? Theme.ink : touch.has-hover ? Theme.line : transparent;
@@ -79,8 +89,6 @@ component Selectable inherits Rectangle {
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 root.pressed(event.modifiers.control, event.modifiers.shift);
-            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
         double-clicked => { root.activated(); }
@@ -90,7 +98,6 @@ component Selectable inherits Rectangle {
 component SideRow inherits Selectable {
     in property <string> text;
     in property <string> value;
-    in property <bool> dim;
     height: Theme.control;
 
     HorizontalLayout {
@@ -101,7 +108,7 @@ component SideRow inherits Selectable {
             horizontal-stretch: 1;
             text: root.text;
             font-size: Theme.text-sm;
-            color: root.dim ? Theme.muted : Theme.ink;
+            color: Theme.ink;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -111,6 +118,116 @@ component SideRow inherits Selectable {
             font-size: Theme.text-xs;
             color: Theme.muted;
             vertical-alignment: center;
+        }
+    }
+}
+
+// A folder's name, edited in place: boxed in ink, the whole name selected so
+// typing replaces it. Enter renames, Escape keeps the name. What's typed goes
+// out through `edited`, so a press elsewhere can confirm it, and it starts
+// from `text`, so it survives the row being rebuilt under it. As the
+// desktop's.
+component NameEditor inherits Rectangle {
+    in property <string> text;
+    callback edited(string);
+    callback accepted(string);
+    callback cancelled();
+
+    border-width: Theme.hairline;
+    border-color: Theme.ink;
+    background: Theme.ground;
+
+    FocusScope {
+        // TextInput doesn't take Escape; it comes up to here.
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancelled();
+                return accept;
+            }
+            reject
+        }
+
+        input := TextInput {
+            x: 4px;
+            width: parent.width - 8px;
+            text: root.text;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+            single-line: true;
+            selection-background-color: Theme.ink;
+            selection-foreground-color: Theme.ground;
+            init => {
+                self.focus();
+                self.select-all();
+            }
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(self.text); }
+        }
+    }
+}
+
+// A folder in the sidebar's tree: indented by its depth, with a disclosure
+// triangle when it has subfolders. A press opens it, a press on the triangle
+// folds or unfolds it, a right-click asks for its menu.
+component FolderRow inherits Rectangle {
+    in property <Folder> folder;
+    in property <string> rename-text;
+    callback pressed();
+    callback toggled();
+    // A right-click, with the pointer in window coordinates for a ZMenu.
+    callback context(length, length);
+    callback rename-edited(string);
+    callback rename-accepted(string);
+    callback rename-cancelled();
+
+    height: Theme.control;
+    border-width: Theme.hairline;
+    border-color: root.folder.current ? Theme.ink : touch.has-hover ? Theme.line : transparent;
+    animate border-color { duration: Theme.border-motion; }
+
+    touch := TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.pressed();
+            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 4px + root.folder.depth * 12px;
+        padding-right: 8px;
+        spacing: 2px;
+
+        Rectangle {
+            width: 14px;
+            if root.folder.expandable: Text {
+                text: root.folder.expanded ? "▾" : "▸";
+                font-family: Theme.mono;
+                font-size: Theme.text-xs;
+                color: disclosure.has-hover ? Theme.ink : Theme.muted;
+            }
+            disclosure := TouchArea {
+                enabled: root.folder.expandable;
+                clicked => { root.toggled(); }
+            }
+        }
+        if !root.folder.renaming: Text {
+            horizontal-stretch: 1;
+            text: root.folder.name;
+            font-size: Theme.text-sm;
+            color: root.folder.missing ? Theme.muted : Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.folder.renaming: NameEditor {
+            horizontal-stretch: 1;
+            text: root.rename-text != "" ? root.rename-text : root.folder.name;
+            edited(text) => { root.rename-edited(text); }
+            accepted(text) => { root.rename-accepted(text); }
+            cancelled => { root.rename-cancelled(); }
         }
     }
 }
@@ -275,8 +392,10 @@ export component App inherits AppWindow {
     in property <[TagRow]> tags;
     in property <[Cell]> cells;
     in property <[LineStep]> steps;
-    // A folder is open, so it can be taken off the list.
-    in property <bool> can-remove;
+    // How many folders Remove from sidebar has hidden.
+    in property <int> hidden-count;
+    // What's typed in a folder's name editor so far; "" when nothing is.
+    in-out property <string> rename-text;
     // What's showing, and what it's called.
     in property <string> title-text;
     in property <string> subtitle;
@@ -297,8 +416,15 @@ export component App inherits AppWindow {
     in property <image> view-image;
 
     callback add-folder();
-    callback remove-folder();
+    callback new-folder();
     callback open-folder(int);
+    callback toggle-folder(int);
+    // A choice from a folder's menu: "rename", "remove", "trash" or
+    // "show-hidden".
+    callback folder-action(int, string);
+    callback show-hidden();
+    callback rename-folder(string);
+    callback cancel-rename();
     callback open-tag(string);
     callback open-all();
     callback press(int, bool, bool);
@@ -319,6 +445,43 @@ export component App inherits AppWindow {
     property <length> cell-width: root.size * 1px + 12px;
     property <length> cell-height: root.size * 1px + 34px;
     property <int> columns: max(1, floor((body.width - 16px) / root.cell-width));
+
+    // A name being edited is confirmed by a press anywhere else in the
+    // sidebar, as on the desktop; one never typed in is let be.
+    function settle-rename() {
+        if root.rename-text != "" {
+            root.rename-folder(root.rename-text);
+        } else {
+            root.cancel-rename();
+        }
+        root.rename-text = "";
+    }
+
+    // The folder menu's row (-1: FOLDERS itself), and what it offers.
+    property <int> menu-index: -1;
+    property <bool> menu-home;
+    property <[ZMenuItem]> home-items: [
+        { id: "rename", label: "Rename", enabled: true },
+        { separator: true },
+        { id: "remove", label: "Remove from sidebar", enabled: true },
+        { id: "trash", label: "Move to trash", enabled: true },
+        { separator: true },
+        { id: "show-hidden", label: "Show hidden folders", enabled: root.hidden-count > 0 },
+    ];
+    property <[ZMenuItem]> added-items: [
+        { id: "rename", label: "Rename", enabled: true },
+        { separator: true },
+        { id: "remove", label: "Remove from sidebar", enabled: true },
+        { id: "trash", label: "Move to trash", enabled: true },
+    ];
+    // On the FOLDERS heading, so hidden folders can come back even when
+    // every folder in ~/Zyme is hidden.
+    property <[ZMenuItem]> heading-items: [
+        { id: "new-folder", label: "New folder", enabled: true },
+        { id: "add-folder", label: "Add folder…", enabled: true },
+        { separator: true },
+        { id: "show-hidden", label: "Show hidden folders", enabled: root.hidden-count > 0 },
+    ];
 
     keys := FocusScope {
         width: parent.width;
@@ -359,19 +522,54 @@ export component App inherits AppWindow {
                                 text: "All files";
                                 selected: root.all-current;
                                 pressed => {
+                                    root.settle-rename();
                                     root.open-all();
                                     keys.focus();
                                 }
                             }
 
                             Rectangle { height: 14px; }
-                            Label { text: "FOLDERS"; height: 28px; }
-                            for folder[index] in root.folders: SideRow {
-                                text: folder.name;
-                                dim: folder.missing;
-                                selected: folder.current;
+                            Label {
+                                text: "FOLDERS";
+                                height: 28px;
+                                TouchArea {
+                                    pointer-event(event) => {
+                                        if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                            root.settle-rename();
+                                            root.menu-index = -1;
+                                            menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                        }
+                                    }
+                                }
+                            }
+                            for folder[index] in root.folders: FolderRow {
+                                folder: folder;
+                                rename-text: root.rename-text;
                                 pressed => {
-                                    root.open-folder(index);
+                                    if !folder.renaming {
+                                        root.settle-rename();
+                                        root.open-folder(index);
+                                        keys.focus();
+                                    }
+                                }
+                                toggled => { root.toggle-folder(index); }
+                                context(x, y) => {
+                                    if !folder.renaming {
+                                        root.settle-rename();
+                                        root.menu-index = index;
+                                        root.menu-home = folder.home;
+                                        menu.open(x, y);
+                                    }
+                                }
+                                rename-edited(text) => { root.rename-text = text; }
+                                rename-accepted(text) => {
+                                    root.rename-text = "";
+                                    root.rename-folder(text);
+                                    keys.focus();
+                                }
+                                rename-cancelled => {
+                                    root.rename-text = "";
+                                    root.cancel-rename();
                                     keys.focus();
                                 }
                             }
@@ -383,6 +581,7 @@ export component App inherits AppWindow {
                                 value: tag.count;
                                 selected: tag.current;
                                 pressed => {
+                                    root.settle-rename();
                                     root.open-tag(tag.name);
                                     keys.focus();
                                 }
@@ -391,8 +590,8 @@ export component App inherits AppWindow {
                     }
                     HorizontalLayout {
                         spacing: 6px;
-                        ZButton { text: "add folder"; clicked => { root.add-folder(); } }
-                        if root.can-remove: ZButton { text: "remove"; clicked => { root.remove-folder(); } }
+                        ZButton { text: "new folder"; clicked => { root.settle-rename(); root.new-folder(); } }
+                        ZButton { text: "add folder"; clicked => { root.settle-rename(); root.add-folder(); } }
                     }
                 }
                 VRule { }
@@ -440,6 +639,7 @@ export component App inherits AppWindow {
                                 width: grid.width;
                                 height: grid.content-height;
                                 clicked => {
+                                    root.settle-rename();
                                     root.clear-selection();
                                     keys.focus();
                                 }
@@ -472,12 +672,14 @@ export component App inherits AppWindow {
                             alignment: center;
                             spacing: 14px;
                             Text {
-                                text: root.folders.length == 0 ? "Add a folder to begin." : "No pictures here.";
+                                text: root.folders.length == 0 ? "Make a folder in ~/Zyme, or add one, to begin." : "No pictures here.";
                                 color: Theme.muted;
                                 horizontal-alignment: center;
                             }
                             if root.folders.length == 0: HorizontalLayout {
                                 alignment: center;
+                                spacing: 6px;
+                                ZButton { text: "new folder"; clicked => { root.new-folder(); } }
                                 ZButton { text: "add folder"; clicked => { root.add-folder(); } }
                             }
                         }
@@ -595,6 +797,27 @@ export component App inherits AppWindow {
                         integer: true;
                         changed(value) => { root.size-changed(value); }
                     }
+                }
+            }
+        }
+
+        // Last, so it draws over everything. Ids are what `chosen` hands back.
+        menu := ZMenu {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            items: root.menu-index < 0 ? root.heading-items : root.menu-home ? root.home-items : root.added-items;
+            closed => { keys.focus(); }
+            chosen(id) => {
+                if id == "new-folder" {
+                    root.new-folder();
+                } else if id == "add-folder" {
+                    root.add-folder();
+                } else if id == "show-hidden" {
+                    root.show-hidden();
+                } else if root.menu-index >= 0 {
+                    root.folder-action(root.menu-index, id);
                 }
             }
         }

@@ -1,9 +1,10 @@
 //! Starts the Zyme session: Wayfire, configured to manage windows and stay
 //! out of the way, which then starts `zyme-shell --panels` (`CONTEXT.md` §4.2).
 //!
-//! It names the desktop for the apps that ask (portals, `OnlyShowIn=`), lets
-//! Slint apps draw without a Vulkan GPU, sends the session's output to a log
-//! file instead of the console, and then becomes Wayfire. Everything else
+//! It makes `~/Zyme`, the library's home folder, if it's missing, names the
+//! desktop for the apps that ask (portals, `OnlyShowIn=`), lets Slint apps
+//! draw without a Vulkan GPU, sends the session's output to a log file
+//! instead of the console, and then becomes Wayfire. Everything else
 //! about the session lives in `wayfire.ini`.
 
 use std::fs::{self, File, OpenOptions};
@@ -34,6 +35,14 @@ fn on_virtio_gpu() -> bool {
 }
 
 fn main() -> ExitCode {
+    // The library's home (`decisions-log.md`, 22 October 2026). Not having
+    // one isn't a reason to refuse a session.
+    if let Some(zyme) = zyme_io::home()
+        && let Err(err) = fs::create_dir_all(&zyme)
+    {
+        eprintln!("zyme-session: can't make {}: {err}", zyme.display());
+    }
+
     let mut wayfire = Command::new("wayfire");
     wayfire
         .args(["-c", CONFIG])

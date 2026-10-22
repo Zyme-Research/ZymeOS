@@ -6,6 +6,11 @@
 
 ---
 
+## 2026-10-22 — `~/Zyme`, the library's home: built
+
+- **Built (#51):** step 2 of the order below. zyme-library 0.6.0 makes `~/Zyme` at start (zyme-session 0.1.9 at login too); FOLDERS is `~/Zyme`'s folders as a tree, then the added folders as trees; New folder makes `~/Zyme/untitled folder` and opens its name for renaming; a folder's `ZMenu` offers Rename, Remove from sidebar and Move to trash; All files gathers `~/Zyme`'s loose pictures and every folder in the trees. → `apps/library.md` §2, `components.md`
+- **[leaning]** **Remove from sidebar hides a folder inside `~/Zyme` by path** (`"hidden"` in `library.json`), and "Show hidden folders" brings back all of them at once, from the menu of `~/Zyme`'s folders and of the FOLDERS heading. *One entry rather than one per folder keeps the menu short; the heading's copy means they can come back even when every folder is hidden.* A folder below an added one is hidden the same way. → `apps/library.md` §2
+
 ## 2026-10-22 — the Pool retired: built
 
 - **Built (#50):** step 1 of the order below. `zyme-pool` is deleted and no crate links an HTTP client; its random draw moved into a new crate, `zyme-io` 0.1.0, and Promise 0.3.0 draws from `~/Zyme/Default` (made if missing). The desktop's Pool icon is the library's launcher (zyme-shell 0.8.0: glyph `Li`, Open only, no drops, its cell under `"library"` in `.zyme-desktop.json`, an old `"pool"` cell read in its place). The library 0.5.0 opens on All files, its sidebar reads All files / FOLDERS / TAGS, and a server URL resolves only through the listed folders' provenance: a new `fetched` map in `.zyme-library.json`, and the old `.zyme-pool.json` files. zyme-files 0.7.0 loses its Pool place, zyme-session 0.1.8 its sync at login, `zbuild iso` its Pool sources, zyme-desktop 0.2.0 its `zyme-pool` dependency. Existing `~/Pool` folders are left as they are. → `core/pool.md` (marked retired), `apps/library.md`, `components.md`

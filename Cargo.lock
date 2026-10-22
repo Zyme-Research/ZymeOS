@@ -6411,7 +6411,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-library"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "dirs",
  "futures-channel",
@@ -6423,6 +6423,7 @@ dependencies = [
  "zyme-app",
  "zyme-files",
  "zyme-format",
+ "zyme-io",
  "zyme-thumbs",
 ]
 
@@ -6442,7 +6443,10 @@ dependencies = [
 
 [[package]]
 name = "zyme-session"
-version = "0.1.8"
+version = "0.1.9"
+dependencies = [
+ "zyme-io",
+]
 
 [[package]]
 name = "zyme-shell"
