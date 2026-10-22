@@ -22,6 +22,11 @@
 //! watches every folder; a tag view isn't watched. The sidebar's tree is
 //! read again on the same tick.
 //!
+//! With a folder open, Pull fetches that many random pictures from the server
+//! that aren't in it yet into its top level (`pull`), on a thread of its own:
+//! the grid keeps working and they show as they land, and each one's server
+//! URL is recorded beside it for its lineage.
+//!
 //! The state lives here, in [`Library`]; the window only shows it and reports
 //! what was pressed. Every action goes through [`Ctx::act`], which then pushes
 //! the new state to the window. Thumbnails and large views are made on worker
@@ -30,6 +35,7 @@
 mod folders;
 mod lineage;
 mod provenance;
+mod pull;
 mod tags;
 
 use std::cell::RefCell;
@@ -38,6 +44,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -88,6 +96,22 @@ struct Node {
     expandable: bool,
     /// In `~/Zyme`'s tree, rather than an added folder's.
     home: bool,
+}
+
+/// A pull under way: one at a time, into the folder it started on, whatever
+/// is open since.
+struct Pulling {
+    dir: PathBuf,
+    /// How many were asked for.
+    asked: usize,
+    /// How many it will fetch, once the server's been read.
+    wanted: Option<usize>,
+    /// How many new pictures the server had to pick from.
+    new: usize,
+    landed: usize,
+    failed: usize,
+    /// Set by Cancel; the thread stops at the next chance.
+    cancel: Arc<AtomicBool>,
 }
 
 /// What "New folder" calls a folder before it's renamed, as on the desktop.
@@ -142,6 +166,14 @@ struct Library {
     folder_rows: Rc<VecModel<Folder>>,
     /// The lineage panel's files, for patching in thumbnails as they arrive.
     step_paths: Vec<Option<PathBuf>>,
+    /// Where Pull fetches from: `pull::SERVER`, or a local folder in tests.
+    server: String,
+    /// How many Pull asks for, as last pressed.
+    pull_count: u32,
+    pulling: Option<Pulling>,
+    /// How the last pull went, shown while its folder is open.
+    pull_note: Option<(PathBuf, String)>,
+    pulls: UnboundedSender<pull::Event>,
 }
 
 impl Library {
@@ -151,6 +183,7 @@ impl Library {
         home: Option<PathBuf>,
         thumbs: &UnboundedSender<zyme_thumbs::Done>,
         views: UnboundedSender<View>,
+        pulls: UnboundedSender<pull::Event>,
     ) -> Self {
         let mut library = Library {
             settings,
@@ -179,6 +212,11 @@ impl Library {
             steps: Rc::new(VecModel::default()),
             folder_rows: Rc::new(VecModel::default()),
             step_paths: Vec::new(),
+            server: pull::SERVER.to_owned(),
+            pull_count: pull::DEFAULT_COUNT,
+            pulling: None,
+            pull_note: None,
+            pulls,
         };
         if let Some(home) = library.home.clone() {
             if let Err(err) = fs::create_dir_all(&home) {
@@ -534,6 +572,114 @@ impl Library {
         }
     }
 
+    /// Pull: `typed` random pictures from the server that aren't anywhere
+    /// in the open folder yet, into its top level, on a thread of its own.
+    /// Only with a folder open, and one pull at a time.
+    fn start_pull(&mut self, typed: &str) {
+        let Showing::Folder(dir) = self.showing.clone() else {
+            self.error = "open a folder to pull into it".to_owned();
+            return;
+        };
+        if self.pulling.is_some() {
+            return;
+        }
+        let Ok(count) = typed.trim().parse::<i64>() else {
+            self.error = format!("pull takes a number from {} to {}", pull::MIN_COUNT, pull::MAX_COUNT);
+            return;
+        };
+        self.pull_count = count.clamp(pull::MIN_COUNT.into(), pull::MAX_COUNT.into()) as u32;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.pulling = Some(Pulling {
+            dir: dir.clone(),
+            asked: self.pull_count as usize,
+            wanted: None,
+            new: 0,
+            landed: 0,
+            failed: 0,
+            cancel: Arc::clone(&cancel),
+        });
+        self.pull_note = None;
+        let (server, count, send) = (self.server.clone(), self.pull_count as usize, self.pulls.clone());
+        std::thread::spawn(move || {
+            pull::run(&server, &dir, count, &cancel, &mut |event| {
+                let _ = send.unbounded_send(event);
+            });
+        });
+    }
+
+    /// Cancel: the pull stops at the next chance and keeps what arrived.
+    fn cancel_pull(&mut self) {
+        if let Some(pulling) = &self.pulling {
+            pulling.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// What the pull's thread reported. A picture that landed has where it
+    /// came from recorded in its folder, and shows at once if its folder is
+    /// open. Failures go to the status line and stderr.
+    fn pull_event(&mut self, event: pull::Event) {
+        let Some(pulling) = self.pulling.as_mut() else { return };
+        match event {
+            pull::Event::Started { wanted, new } => {
+                pulling.wanted = Some(wanted);
+                pulling.new = new;
+            }
+            pull::Event::Landed(landed) => {
+                pulling.landed += 1;
+                self.record_pull(landed);
+                if matches!(&self.showing, Showing::Folder(dir) if self.pulling.as_ref().is_some_and(|pulling| pulling.dir == *dir)) {
+                    self.follow_view();
+                }
+            }
+            pull::Event::Failed(err) => {
+                pulling.failed += 1;
+                eprintln!("zyme-library: pull: {err}");
+                self.error = format!("pull: {err}");
+            }
+            pull::Event::Finished { cancelled } => {
+                let note = pull_summary(pulling, cancelled);
+                self.pull_note = Some((pulling.dir.clone(), note));
+                self.pulling = None;
+            }
+        }
+    }
+
+    /// Records where a pulled picture came from in its folder's
+    /// `.zyme-library.json`, read fresh so nothing written since is lost.
+    fn record_pull(&mut self, landed: pull::Landed) {
+        let dir = landed.dir;
+        self.reload_tags(&dir);
+        let Some(record) = self.tags.folders.get_mut(&dir) else {
+            self.error = format!("can't record where {} came from: {}'s {} couldn't be read", landed.file, dir.display(), tags::FILE);
+            return;
+        };
+        record.fetched.insert(landed.file.clone(), tags::Fetched { url: landed.url, name: landed.file });
+        if let Err(err) = record.save(&dir) {
+            self.error = format!("can't record where the pulled pictures came from in {}: {err}", dir.display());
+        }
+    }
+
+    /// The header's pull line: the progress while a pull runs (naming its
+    /// folder when another view is open), else how the last one into the
+    /// open folder went.
+    fn pull_status(&self) -> String {
+        if let Some(pulling) = &self.pulling {
+            let into = match &self.showing {
+                Showing::Folder(dir) if *dir == pulling.dir => String::new(),
+                _ => format!(" into {}", folders::label(&pulling.dir)),
+            };
+            return match pulling.wanted {
+                _ if pulling.cancel.load(Ordering::Relaxed) => "Cancelling…".to_owned(),
+                None => format!("Reading the server{into}…"),
+                Some(wanted) => format!("Pulling {} of {wanted}{into}", (pulling.landed + pulling.failed + 1).min(wanted)),
+            };
+        }
+        match (&self.pull_note, &self.showing) {
+            (Some((dir, note)), Showing::Folder(open)) if dir == open => note.clone(),
+            _ => String::new(),
+        }
+    }
+
     fn save_settings(&mut self) {
         if !self.saves {
             return;
@@ -847,6 +993,9 @@ impl Library {
         });
         app.set_size(self.settings.size as f32);
         app.set_error(self.error.as_str().into());
+        app.set_can_pull(matches!(self.showing, Showing::Folder(_)));
+        app.set_pulling(self.pulling.is_some());
+        app.set_pull_status(self.pull_status().into());
 
         let count = self.selection.len();
         app.set_selected_count(count as i32);
@@ -870,6 +1019,27 @@ impl Library {
         app.set_view_ready(self.view.is_some());
         app.set_view_image(self.view.clone().unwrap_or_default());
     }
+}
+
+/// How a finished pull went, in a line: "Pulled 20", or what it fell
+/// short by and why.
+fn pull_summary(pulling: &Pulling, cancelled: bool) -> String {
+    let landed = pulling.landed;
+    let mut note = match pulling.wanted {
+        None => "Couldn't read the server".to_owned(),
+        Some(_) if cancelled => format!("Cancelled: pulled {landed} of {}", pulling.asked),
+        Some(0) => "Nothing new on the server".to_owned(),
+        Some(_) if pulling.new < pulling.asked => {
+            let only = if pulling.new == 1 { "only 1 was new".to_owned() } else { format!("only {} were new", pulling.new) };
+            format!("Pulled {landed} of {}: {only}", pulling.asked)
+        }
+        Some(_) if landed < pulling.asked => format!("Pulled {landed} of {}", pulling.asked),
+        Some(_) => format!("Pulled {landed}"),
+    };
+    if pulling.failed > 0 {
+        note += &format!(" · {} failed", pulling.failed);
+    }
+    note
 }
 
 fn cell(item: &Item, thumb: Option<Image>, selected: bool) -> Cell {
@@ -931,7 +1101,8 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let (thumbs, thumb_results) = futures_channel::mpsc::unbounded();
     let (views, view_results) = futures_channel::mpsc::unbounded();
-    let mut library = Library::new(Settings::load(), zyme_io::home(), &thumbs, views);
+    let (pulls, pull_results) = futures_channel::mpsc::unbounded();
+    let mut library = Library::new(Settings::load(), zyme_io::home(), &thumbs, views, pulls);
     library.scale = app.window().scale_factor();
     app.set_cells(ModelRc::from(Rc::clone(&library.cells)));
     app.set_steps(ModelRc::from(Rc::clone(&library.steps)));
@@ -942,6 +1113,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let ctx = Ctx { app: app.as_weak(), library: Rc::new(RefCell::new(library)) };
     ctx.receive(thumb_results, Library::thumbnail_done)?;
     ctx.receive(view_results, Library::view_done)?;
+    ctx.receive(pull_results, Library::pull_event)?;
     wire(&app, &ctx);
 
     // Watches for the view on screen changing on disk, once a second.
@@ -1009,6 +1181,16 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_close_view(move || c.act(Library::close_view));
     let c = ctx.clone();
     app.on_size_changed(move |size| c.act(|library| library.set_size(size.round() as u32)));
+    let c = ctx.clone();
+    app.on_pull(move |typed| {
+        c.act(|library| library.start_pull(&typed));
+        // The field shows the number it pulled, brought into range.
+        if let Some(app) = c.app.upgrade() {
+            app.set_pull_count(c.library.borrow().pull_count.to_string().into());
+        }
+    });
+    let c = ctx.clone();
+    app.on_cancel_pull(move || c.act(Library::cancel_pull));
 }
 
 #[cfg(test)]
@@ -1029,7 +1211,8 @@ mod tests {
         let settings = Settings { folders: vec![root.join("a"), root.join("b")], ..Settings::default() };
         let (thumbs, _) = futures_channel::mpsc::unbounded();
         let (views, _) = futures_channel::mpsc::unbounded();
-        let mut library = Library::new(settings, Some(root.join("Zyme")), &thumbs, views);
+        let (pulls, _) = futures_channel::mpsc::unbounded();
+        let mut library = Library::new(settings, Some(root.join("Zyme")), &thumbs, views, pulls);
         library.saves = false;
         (library, root)
     }
@@ -1221,13 +1404,55 @@ mod tests {
     fn a_pulled_picture_leads_back_to_its_server() {
         let (mut library, root) = library("lineage");
         let mut record = tags::FolderTags::load(&root.join("b")).expect("tags");
-        record.fetched.insert("b.jpg".to_owned(), "https://box/b.jpg".to_owned());
+        record.fetched.insert("b.jpg".to_owned(), tags::Fetched { url: "https://box/b.jpg".to_owned(), name: "b.jpg".to_owned() });
         record.save(&root.join("b")).expect("record");
         library.open_all();
         select(&mut library, "b.jpg");
         assert_eq!(library.steps.row_count(), 1, "where it was fetched from");
         select(&mut library, "a.png");
         assert_eq!(library.steps.row_count(), 0, "nothing recorded: it starts here");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Pulls into the open folder from a local HTTP folder, running the
+    /// pull's events through the library as the UI thread would.
+    fn pull_into(library: &mut Library, typed: &str) {
+        let (pulls, mut events) = futures_channel::mpsc::unbounded();
+        library.pulls = pulls;
+        library.start_pull(typed);
+        while library.pulling.is_some() {
+            match events.try_recv() {
+                Ok(event) => library.pull_event(event),
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    }
+
+    #[test]
+    fn pull_fills_the_open_folder_and_records_where_from() {
+        let (mut library, root) = library("pull");
+        library.server = pull::tests::serve(&["one.jpg", "two.jpg", "three.jpg", "a.png"]);
+        library.start_pull("3");
+        assert!(library.pulling.is_none(), "not on All files");
+        assert!(!library.error.is_empty());
+
+        let dir = root.join("a");
+        library.open_folder(dir.clone());
+        pull_into(&mut library, "900");
+        assert_eq!(library.pull_count, 500, "brought into range");
+        assert_eq!(names(&library), ["a.png", "one.jpg", "three.jpg", "two.jpg"], "a.png was here: only the new ones, shown as they land");
+        assert_eq!(library.pull_status(), "Pulled 3 of 500: only 3 were new");
+        let record = tags::FolderTags::load(&dir).expect("record");
+        assert_eq!(record.fetched["two.jpg"], tags::Fetched { url: format!("{}two.jpg", library.server), name: "two.jpg".to_owned() });
+
+        select(&mut library, "two.jpg");
+        let note = library.steps.row_data(0).map(|step| step.note.to_string());
+        assert_eq!(note, Some(format!("{}two.jpg", library.server)), "its lineage shows the server URL");
+
+        pull_into(&mut library, "5");
+        assert_eq!(library.pull_status(), "Nothing new on the server");
+        library.open_all();
+        assert_eq!(library.pull_status(), "", "the note stays with its folder");
         let _ = fs::remove_dir_all(&root);
     }
 }

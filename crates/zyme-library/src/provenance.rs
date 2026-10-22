@@ -2,7 +2,8 @@
 //! folder it sits in. Two records are read, never anything else:
 //!
 //! - the folder's `.zyme-library.json`, whose `fetched` maps a file name to
-//!   the URL it was pulled from (`tags::FolderTags`);
+//!   the URL it was pulled from and the server's name for it
+//!   (`tags::Fetched`), written by a pull (`pull`);
 //! - `.zyme-pool.json`, from the retired Pool (`core/pool.md`): at a
 //!   folder's top for the pictures kept from it, and in its `.sources/<server>/`
 //!   for the Pool's old cache. Read, never written, so old pulls keep their
@@ -28,7 +29,7 @@ const POOL_SOURCES: &str = ".sources";
 #[derive(Debug, Clone, PartialEq)]
 pub struct Origin {
     pub url: String,
-    /// The server's own name for it, when the Pool recorded one.
+    /// The server's own name for it, when it was recorded.
     pub source: Option<String>,
 }
 
@@ -59,8 +60,8 @@ fn records(dir: &Path) -> BTreeMap<String, Origin> {
             found.insert(name, Origin { url: origin.url, source: origin.source });
         }
     }
-    for (name, url) in FolderTags::load(dir).map(|tags| tags.fetched).unwrap_or_default() {
-        found.insert(name, Origin { url, source: None });
+    for (name, fetched) in FolderTags::load(dir).map(|tags| tags.fetched).unwrap_or_default() {
+        found.insert(name, Origin { url: fetched.url, source: Some(fetched.name) });
     }
     found
 }
@@ -109,7 +110,7 @@ mod tests {
             fs::write(path, "x").expect("picture");
         }
         let mut tags = FolderTags::default();
-        tags.fetched.insert("pulled.jpg".to_owned(), "https://box/pulled.jpg".to_owned());
+        tags.fetched.insert("pulled.jpg".to_owned(), crate::tags::Fetched { url: "https://box/pulled.jpg".to_owned(), name: "pulled.jpg".to_owned() });
         tags.save(&dir).expect("library record");
         fs::write(
             dir.join(POOL_FILE),
@@ -124,7 +125,7 @@ mod tests {
         )
         .expect("cache record");
 
-        assert_eq!(origin(&dir.join("pulled.jpg")), Some(Origin { url: "https://box/pulled.jpg".to_owned(), source: None }));
+        assert_eq!(origin(&dir.join("pulled.jpg")), Some(Origin { url: "https://box/pulled.jpg".to_owned(), source: Some("pulled.jpg".to_owned()) }));
         assert_eq!(origin(&dir.join("kept.jpg")).and_then(|origin| origin.source), Some("may/kept.jpg".to_owned()));
         assert_eq!(origin(&dir.join("mine.png")), None);
 

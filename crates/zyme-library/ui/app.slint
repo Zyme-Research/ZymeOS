@@ -3,7 +3,8 @@
 // grid you scale with the size control at the bottom right; the selection,
 // its tags and where it came from on the right. A double-click shows a
 // picture large, over the grid. A folder's right-click menu renames it,
-// takes it off the sidebar or moves it to the trash.
+// takes it off the sidebar or moves it to the trash. With a folder open, the
+// header's Pull fetches that many new pictures from the server into it.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 
@@ -401,6 +402,12 @@ export component App inherits AppWindow {
     in property <string> subtitle;
     in property <string> count;
     in property <string> error;
+    // Pull: only with a folder open, one at a time. `pull-status` is its
+    // progress, or how the last one into the open folder went.
+    in property <bool> can-pull;
+    in property <bool> pulling;
+    in property <string> pull-status;
+    in-out property <string> pull-count: "50";
     // The grid's cell size, set by the size control.
     in-out property <float> size: 160;
     in property <int> selected-count;
@@ -435,6 +442,8 @@ export component App inherits AppWindow {
     callback open-item(int);
     callback close-view();
     callback size-changed(float);
+    callback pull(string);
+    callback cancel-pull();
 
     title: "Library";
     preferred-width: 1180px;
@@ -624,6 +633,40 @@ export component App inherits AppWindow {
                             }
                         }
                         Label { text: root.count; font-family: Theme.mono; letter-spacing: 0; }
+
+                        // Pull, at the right: how many, then the button; while
+                        // a pull runs, its progress and Cancel instead.
+                        if root.pull-status != "" || !root.can-pull: Label {
+                            text: root.pull-status != "" ? root.pull-status : "Open a folder to pull into it";
+                            font-family: Theme.mono;
+                            letter-spacing: 0;
+                            overflow: elide;
+                        }
+                        if !root.pulling: VerticalLayout {
+                            alignment: center;
+                            ZField {
+                                width: 36px;
+                                mono: true;
+                                text <=> root.pull-count;
+                                accepted(text) => {
+                                    if root.can-pull {
+                                        root.pull(text);
+                                    }
+                                }
+                            }
+                        }
+                        if !root.pulling: VerticalLayout {
+                            alignment: center;
+                            ZButton {
+                                text: "pull";
+                                enabled: root.can-pull;
+                                clicked => { root.pull(root.pull-count); }
+                            }
+                        }
+                        if root.pulling: VerticalLayout {
+                            alignment: center;
+                            ZButton { text: "cancel"; clicked => { root.cancel-pull(); } }
+                        }
                     }
                     HRule { }
 

@@ -6,9 +6,11 @@
 //! app loses its tags; its entry stays in the file, unused, and isn't
 //! counted.
 //!
-//! The same file records, under `fetched`, the server URL of each picture
-//! pulled into the folder (`provenance`), so its lineage reaches the server.
-//! Saving tags keeps those entries as they are.
+//! The same file records, under `fetched`, where each picture pulled into
+//! the folder came from (`pull`, `provenance`): its server URL and the
+//! server's name for it, so its lineage reaches the server. It describes
+//! what's present: saving drops the entries whose files have gone, and keeps
+//! the rest as they are.
 //!
 //! A tag matches without regard to case and keeps the spelling it was first
 //! given: `Paper` and `paper` are one tag, shown as whichever came first.
@@ -36,10 +38,40 @@ pub struct FolderTags {
     /// disk, so the file diffs cleanly.
     #[serde(default)]
     pub tags: BTreeMap<String, Vec<String>>,
-    /// File name → the server URL it was pulled from. Sorted by name on
-    /// disk, as the tags are.
+    /// File name → where it was pulled from. Sorted by name on disk, as the
+    /// tags are.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub fetched: BTreeMap<String, String>,
+    pub fetched: BTreeMap<String, Fetched>,
+}
+
+/// Where one pulled picture came from:
+/// `{"url": "https://…/a.jpg", "name": "a.jpg"}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "FetchedOnDisk")]
+pub struct Fetched {
+    pub url: String,
+    /// The server's name for it.
+    pub name: String,
+}
+
+/// A `fetched` entry as read: the object above, or a bare URL, as #50
+/// first wrote it.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FetchedOnDisk {
+    Url(String),
+    Full { url: String, name: Option<String> },
+}
+
+impl From<FetchedOnDisk> for Fetched {
+    fn from(read: FetchedOnDisk) -> Self {
+        let (url, name) = match read {
+            FetchedOnDisk::Url(url) => (url, None),
+            FetchedOnDisk::Full { url, name } => (url, name),
+        };
+        let name = name.unwrap_or_else(|| url.trim_end_matches('/').rsplit('/').next().unwrap_or(&url).to_owned());
+        Fetched { url, name }
+    }
 }
 
 #[derive(Debug)]
@@ -82,9 +114,11 @@ impl FolderTags {
     }
 
     /// Writes the folder's tag file, or removes it once nothing is tagged
-    /// or fetched, so a folder you've stopped tagging is left as it was.
-    pub fn save(&self, dir: &Path) -> Result<(), Error> {
+    /// or fetched, so a folder you've stopped tagging is left as it was. A
+    /// `fetched` entry whose file has gone goes with it.
+    pub fn save(&mut self, dir: &Path) -> Result<(), Error> {
         let path = dir.join(FILE);
+        self.fetched.retain(|name, _| dir.join(name).exists());
         if self.tags.values().all(Vec::is_empty) && self.fetched.is_empty() {
             return match fs::remove_file(&path) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err.into()),
@@ -253,14 +287,26 @@ mod tests {
         tags.save(&dir).expect("save empty");
         assert!(!dir.join(FILE).exists(), "an untagged folder is left as it was");
 
-        // What was fetched into the folder stays when its tags go.
-        tags.fetched.insert("scan.png".to_owned(), "https://box/scan.png".to_owned());
+        // What was fetched into the folder stays when its tags go, and goes
+        // when its file does.
+        fs::write(dir.join("scan.png"), "x").expect("picture");
+        let pulled = Fetched { url: "https://box/scan%20a.png".to_owned(), name: "scan.png".to_owned() };
+        tags.fetched.insert("scan.png".to_owned(), pulled.clone());
         tags.add("scan.png", "paper");
         tags.save(&dir).expect("save");
         tags.remove("scan.png", "paper");
         tags.save(&dir).expect("save untagged");
-        assert_eq!(FolderTags::load(&dir).expect("load").fetched.get("scan.png").map(String::as_str), Some("https://box/scan.png"));
+        assert_eq!(FolderTags::load(&dir).expect("load").fetched.get("scan.png"), Some(&pulled));
+        fs::remove_file(dir.join("scan.png")).expect("deleted");
+        tags.save(&dir).expect("save after");
+        assert!(!dir.join(FILE).exists(), "the entry went with its file");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bare_url_reads_as_an_entry() {
+        let tags: FolderTags = serde_json::from_str(r#"{"zyme_library": 1, "fetched": {"a.jpg": "https://box/a.jpg"}}"#).expect("read");
+        assert_eq!(tags.fetched["a.jpg"], Fetched { url: "https://box/a.jpg".to_owned(), name: "a.jpg".to_owned() });
     }
 
     #[test]

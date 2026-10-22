@@ -212,7 +212,7 @@ mod tests {
         fs::create_dir_all(&folder).expect("folder");
         fs::write(folder.join("a.jpg"), "x").expect("image");
         let mut record = crate::tags::FolderTags::default();
-        record.fetched.insert("a.jpg".to_owned(), "https://box/a.jpg".to_owned());
+        record.fetched.insert("a.jpg".to_owned(), crate::tags::Fetched { url: "https://box/a.jpg".to_owned(), name: "a.jpg".to_owned() });
         record.save(&folder).expect("record");
 
         let piece_path = scratch.0.join("collage.zyme");

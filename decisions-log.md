@@ -6,6 +6,11 @@
 
 ---
 
+## 2026-10-22 — Pull: built
+
+- **Built (#52):** step 3 of the order below. zyme-library 0.7.0: with a folder open, a number (50, 1–500) and **pull** in the header fetch that many random server images whose names aren't anywhere in the folder or its subfolders (case-insensitive, no hashes) into its top level, on a thread of its own, with "Pulling 12 of 50", **cancel** keeping what arrived, and the grid working throughout; disabled on All files and tags ("Open a folder to pull into it"). The server is `pull::SERVER`, the favourites funnel for now. The library links `ureq` (rustls). → `apps/library.md` §2, `components.md`
+- **Confirmed [leaning] → built: the provenance record**, changed in shape: `"fetched": {"<file name>": {"url": "<server URL>", "name": "<the server's name>"}}` in `.zyme-library.json`; a bare URL (the #50 shape) is still read. Written by the UI thread as each picture lands, so it never races the tags; an entry whose file has gone is dropped when the file is next saved. *It describes what's present, as decided.* → `apps/library.md` §2
+
 ## 2026-10-22 — `~/Zyme`, the library's home: built
 
 - **Built (#51):** step 2 of the order below. zyme-library 0.6.0 makes `~/Zyme` at start (zyme-session 0.1.9 at login too); FOLDERS is `~/Zyme`'s folders as a tree, then the added folders as trees; New folder makes `~/Zyme/untitled folder` and opens its name for renaming; a folder's `ZMenu` offers Rename, Remove from sidebar and Move to trash; All files gathers `~/Zyme`'s loose pictures and every folder in the trees. → `apps/library.md` §2, `components.md`
