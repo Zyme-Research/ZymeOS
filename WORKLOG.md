@@ -10,6 +10,12 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [37] #56 — An I/O node graph app (2026-10-22)
+What: Rumination talked through with the author: view-only first (editing later), its own app called Connections, one node per folder with several wires, laid out automatically then placed by hand with positions remembered.
+Where: spawned [40] #66; #56 closed.
+Choices: drawn in Slint on winit; positions in `connections.json`, never `io.json`; a Re-arrange button.
+Files: none.
+
 ## [38] #63 — Remove All files: revert the home-wide index, Zyme at the top of the sidebar (2026-10-22)
 What: [36]'s index (`src/index.rs`, `<cache>/zyme/library-index.json`, its rescan thread) and the All files view are gone; `~/Zyme` is FOLDERS' first row, `Zyme`, showing its loose pictures with its folders nested beneath; the library reopens on the last folder open, else `Zyme`. [36]'s on-screen-only grid is kept.
 Where: PR #65
