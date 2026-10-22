@@ -10,6 +10,19 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [35] #54 — Library: input/output badges and "Use as input/output for…" (2026-10-22)
+What: A folder in FOLDERS that's an app's input or output in `io.json` shows an `in` / `out` badge (hover: "Input for Promise"); every folder's menu has Use as input for ▸ / Use as output for ▸, each a second `ZMenu` of the apps with the current one checked, writing only that field. Changes from elsewhere show on the 1 s tick.
+Where: PR #61
+Choices:
+- `zyme-io` 0.3.0 gains `config::Watch` + `Role`: all entries, re-read on mtime/size change; `set(slug, role, folder)` changes one field of one entry read afresh, refuses an unknown app or an input for an app with none. In `zyme-io` so the node graph ([37]) can reuse it. An unparsable file keeps the last read and says so on stderr.
+- Badges: the words `in` / `out` in mono `text-xs`, muted, in a 1px `Theme.line` box (ink on hover), after the name; a badge passes presses to its row.
+- Hover: a window-level tip overlay (ground, hairline, drop shadow, as `ZMenu`), under the badge, clamped in the window, under the menus; a line per app and role.
+- App list: a second `ZMenu` opened where the first stood (as the desktop's Empty trash confirm), not a submenu; zyme-app untouched. "▸" and "✓" sit in the mono shortcut column (Inter lacks ▸). Use as input is disabled when no app takes an input, Use as output when `io.json` has no apps.
+- App names from slugs: `-`/`_` → space, first letter capitalised (Brush designer). Paths compared exactly as written; missing folders still get badges and can be chosen.
+- Versions: zyme-io 0.3.0, zyme-library 0.8.0.
+- Verified: workspace build, tests, Clippy (all targets) clean. Tests cover the Done-when (badge on Default, Use as input moves it and Promise's `AppIo` draws from the new folder, Promise setting it back moves the badge on the next tick). Promise and the library ran under a throwaway HOME / XDG dirs; a capture of the library's own window showed the badges, and an outside rewrite of `io.json` moved `in` within ~1.3 s. Menu and hover not clicked by hand; not run in the VM or ISO.
+Files: crates/zyme-io/{src/config.rs,src/lib.rs,Cargo.toml}, crates/zyme-library/{src/main.rs,ui/app.slint,Cargo.toml}, Cargo.lock, apps/library.md, components.md, decisions-log.md
+
 ## [34] #53 — Central input/output config, and Promise's settings menu (2026-10-22)
 What: `<config>/zyme/io.json` (slug → `{"input"?, "output"}`) owned by `zyme-io`'s new `config` module: apps join it at the defaults (`~/Zyme/Default`, `~/Zyme/<slug>_output`, both made), writes change one entry and rename a whole file in, readers re-read on mtime/size change, `zyme_files::ops` renames and moves follow into it, missing folders fall back. Promise joins it, has a Settings panel (Input folder / Output folder, Choose…), draws from the configured input (`.zyme` pieces flattened) and opens Save in the output folder.
 Where: PR #60

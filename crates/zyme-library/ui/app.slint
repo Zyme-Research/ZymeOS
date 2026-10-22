@@ -3,7 +3,8 @@
 // grid you scale with the size control at the bottom right; the selection,
 // its tags and where it came from on the right. A double-click shows a
 // picture large, over the grid. A folder's right-click menu renames it,
-// takes it off the sidebar or moves it to the trash. With a folder open, the
+// takes it off the sidebar, moves it to the trash or makes it an app's input
+// or output folder, which a badge after its name shows. With a folder open, the
 // header's Pull fetches that many new pictures from the server into it.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
@@ -29,6 +30,10 @@ export struct Folder {
     home: bool,
     // Its name is being edited in place.
     renaming: bool,
+    // The apps it's the input (or output) folder of, a line each ("Input
+    // for Promise"); empty when none. Each shows as a badge.
+    inputs: string,
+    outputs: string,
 }
 
 // One picture in the grid.
@@ -168,6 +173,35 @@ component NameEditor inherits Rectangle {
     }
 }
 
+// A folder's role for apps, after its name: "in" for an input, "out" for an
+// output, in mono inside a hairline box. It reports hovering, for the
+// window's tip, and passes presses on to its row.
+component Badge inherits Rectangle {
+    in property <string> text;
+    callback hovered(bool);
+    callback pointer(PointerEvent, length, length);
+
+    width: mark.preferred-width + 8px;
+    height: 16px;
+    border-width: Theme.hairline;
+    border-color: touch.has-hover ? Theme.ink : Theme.line;
+    animate border-color { duration: Theme.border-motion; }
+
+    mark := Text {
+        text: root.text;
+        font-family: Theme.mono;
+        font-size: Theme.text-xs;
+        color: touch.has-hover ? Theme.ink : Theme.muted;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        changed has-hover => { root.hovered(self.has-hover); }
+        pointer-event(event) => {
+            root.pointer(event, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+        }
+    }
+}
+
 // A folder in the sidebar's tree: indented by its depth, with a disclosure
 // triangle when it has subfolders. A press opens it, a press on the triangle
 // folds or unfolds it, a right-click asks for its menu.
@@ -181,6 +215,19 @@ component FolderRow inherits Rectangle {
     callback rename-edited(string);
     callback rename-accepted(string);
     callback rename-cancelled();
+    // A badge hovered: what to say, and where its bottom left corner is in
+    // window coordinates. `unhint` when it's left.
+    callback hint(string, length, length);
+    callback unhint();
+
+    // A press on the row or one of its badges.
+    function press(event: PointerEvent, x: length, y: length) {
+        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+            root.pressed();
+        } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+            root.context(x, y);
+        }
+    }
 
     height: Theme.control;
     border-width: Theme.hairline;
@@ -189,11 +236,7 @@ component FolderRow inherits Rectangle {
 
     touch := TouchArea {
         pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                root.pressed();
-            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
+            root.press(event, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
         }
     }
 
@@ -229,6 +272,34 @@ component FolderRow inherits Rectangle {
             edited(text) => { root.rename-edited(text); }
             accepted(text) => { root.rename-accepted(text); }
             cancelled => { root.rename-cancelled(); }
+        }
+        if !root.folder.renaming && root.folder.inputs != "": VerticalLayout {
+            alignment: center;
+            Badge {
+                text: "in";
+                hovered(on) => {
+                    if on {
+                        root.hint(root.folder.inputs, self.absolute-position.x, self.absolute-position.y + self.height);
+                    } else {
+                        root.unhint();
+                    }
+                }
+                pointer(event, x, y) => { root.press(event, x, y); }
+            }
+        }
+        if !root.folder.renaming && root.folder.outputs != "": VerticalLayout {
+            alignment: center;
+            Badge {
+                text: "out";
+                hovered(on) => {
+                    if on {
+                        root.hint(root.folder.outputs, self.absolute-position.x, self.absolute-position.y + self.height);
+                    } else {
+                        root.unhint();
+                    }
+                }
+                pointer(event, x, y) => { root.press(event, x, y); }
+            }
         }
     }
 }
@@ -429,6 +500,16 @@ export component App inherits AppWindow {
     // A choice from a folder's menu: "rename", "remove", "trash" or
     // "show-hidden".
     callback folder-action(int, string);
+    // Whether io.json has any apps, and any that take an input, for "Use as
+    // input/output for ▸".
+    in property <bool> has-apps;
+    in property <bool> has-input-apps;
+    // Asks for the apps "Use as … for ▸" lists for a row, for its role
+    // ("input" or "output"); they arrive in `app-items` before it opens.
+    callback app-menu(int, string);
+    in property <[ZMenuItem]> app-items;
+    // An app chosen there: the row, the role and the app's slug.
+    callback use-as(int, string, string);
     callback show-hidden();
     callback rename-folder(string);
     callback cancel-rename();
@@ -469,8 +550,20 @@ export component App inherits AppWindow {
     // The folder menu's row (-1: FOLDERS itself), and what it offers.
     property <int> menu-index: -1;
     property <bool> menu-home;
+    // Where the folder menu opened, so the app list stands where it was.
+    property <length> menu-x;
+    property <length> menu-y;
+    // "input" or "output": what the app list sets.
+    property <string> app-role;
+    // A badge's hover, in window coordinates; nothing shows when empty.
+    property <string> tip-text;
+    property <length> tip-x;
+    property <length> tip-y;
     property <[ZMenuItem]> home-items: [
         { id: "rename", label: "Rename", enabled: true },
+        { separator: true },
+        { id: "use-input", label: "Use as input for", shortcut: "▸", enabled: root.has-input-apps },
+        { id: "use-output", label: "Use as output for", shortcut: "▸", enabled: root.has-apps },
         { separator: true },
         { id: "remove", label: "Remove from sidebar", enabled: true },
         { id: "trash", label: "Move to trash", enabled: true },
@@ -479,6 +572,9 @@ export component App inherits AppWindow {
     ];
     property <[ZMenuItem]> added-items: [
         { id: "rename", label: "Rename", enabled: true },
+        { separator: true },
+        { id: "use-input", label: "Use as input for", shortcut: "▸", enabled: root.has-input-apps },
+        { id: "use-output", label: "Use as output for", shortcut: "▸", enabled: root.has-apps },
         { separator: true },
         { id: "remove", label: "Remove from sidebar", enabled: true },
         { id: "trash", label: "Move to trash", enabled: true },
@@ -546,6 +642,7 @@ export component App inherits AppWindow {
                                         if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
                                             root.settle-rename();
                                             root.menu-index = -1;
+                                            root.tip-text = "";
                                             menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                                         }
                                     }
@@ -567,6 +664,9 @@ export component App inherits AppWindow {
                                         root.settle-rename();
                                         root.menu-index = index;
                                         root.menu-home = folder.home;
+                                        root.menu-x = x;
+                                        root.menu-y = y;
+                                        root.tip-text = "";
                                         menu.open(x, y);
                                     }
                                 }
@@ -581,6 +681,12 @@ export component App inherits AppWindow {
                                     root.cancel-rename();
                                     keys.focus();
                                 }
+                                hint(text, x, y) => {
+                                    root.tip-text = text;
+                                    root.tip-x = x;
+                                    root.tip-y = y + 4px;
+                                }
+                                unhint => { root.tip-text = ""; }
                             }
 
                             if root.tags.length > 0: Rectangle { height: 14px; }
@@ -844,6 +950,25 @@ export component App inherits AppWindow {
             }
         }
 
+        // A badge's hover: which apps, and which role. Over the grid, under
+        // the menus.
+        if root.tip-text != "": Rectangle {
+            x: clamp(root.tip-x, 0, max(root.width - self.width, 0));
+            y: clamp(root.tip-y, 0, max(root.height - self.height, 0));
+            width: tip.preferred-width + 16px;
+            height: tip.preferred-height + 10px;
+            background: Theme.ground;
+            border-width: Theme.hairline;
+            border-color: Theme.line;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: Theme.scrim;
+            tip := Text {
+                text: root.tip-text;
+                font-size: Theme.text-sm;
+                color: Theme.ink;
+            }
+        }
+
         // Last, so it draws over everything. Ids are what `chosen` hands back.
         menu := ZMenu {
             x: 0;
@@ -859,10 +984,27 @@ export component App inherits AppWindow {
                     root.add-folder();
                 } else if id == "show-hidden" {
                     root.show-hidden();
+                } else if id == "use-input" || id == "use-output" {
+                    // The apps, in a second menu standing where this one was.
+                    root.app-role = id == "use-input" ? "input" : "output";
+                    root.app-menu(root.menu-index, root.app-role);
+                    apps.open(root.menu-x, root.menu-y);
                 } else if root.menu-index >= 0 {
                     root.folder-action(root.menu-index, id);
                 }
             }
+        }
+
+        // "Use as … for ▸": every app in io.json (with an input, for input),
+        // the one already using this folder checked.
+        apps := ZMenu {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            items: root.app-items;
+            closed => { keys.focus(); }
+            chosen(id) => { root.use-as(root.menu-index, root.app-role, id); }
         }
     }
 }

@@ -6549,7 +6549,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-io"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "fastrand",
@@ -6559,7 +6559,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-library"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "dirs",
  "fastrand",

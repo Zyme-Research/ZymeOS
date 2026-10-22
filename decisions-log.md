@@ -6,6 +6,10 @@
 
 ---
 
+## 2026-10-22 — Input/output badges in the library: built
+
+- **Built (#54):** step 5 of the order below. zyme-library 0.8.0 reads `io.json` through `zyme-io` 0.3.0's new `Watch` (every entry, re-read on change; writes one field of one app's entry). A folder that's an app's input shows an `in` badge after its name in FOLDERS, an output an `out` badge (mono, hairline box); hovering lists "Input for Promise" and so on. A folder's menu has **Use as input for ▸** and **Use as output for ▸**, each a second `ZMenu` of the apps with the current one checked. Changes made elsewhere show on the 1-second tick. → `apps/library.md` §2, `components.md`
+
 ## 2026-10-22 — The I/O config and Promise's settings: built
 
 - **Built (#53):** step 4 of the order below. `<config>/zyme/io.json`, owned by `zyme-io` 0.2.0 (`config.rs`): slug → `{"input"?, "output"}`, an entry added at the defaults when an app first runs, one entry changed per write and the file renamed in whole, re-read when its mtime or size changes. `zyme_files::ops` renames and moves follow into it. A missing input reads `~/Zyme/Default`, a missing output opens Save in the home folder, the setting kept. `.zyme` pieces are drawn whole; Promise (0.4.0) flattens them, `derived_from` the piece's path. Promise's top bar has **Settings**: Input folder and Output folder, each with Choose…. → `apps/promise.md`, `components.md`

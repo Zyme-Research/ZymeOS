@@ -283,6 +283,89 @@ impl AppIo {
     }
 }
 
+/// Every app's entry, kept in step with the file: the view a tool that
+/// shows the whole config (the library's badges, a node graph) reads. It
+/// writes one field of one app's entry at a time, read afresh, so whatever
+/// else changed meanwhile is kept.
+#[derive(Debug)]
+pub struct Watch {
+    config: Config,
+    entries: Entries,
+    stamp: Option<Stamp>,
+}
+
+/// Which of an app's folders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Input,
+    Output,
+}
+
+impl Watch {
+    /// Reads the file now. One that's missing or can't be read shows no
+    /// entries until it can.
+    pub fn new(config: Config) -> Watch {
+        let mut watch = Watch { config, entries: Entries::new(), stamp: None };
+        watch.reload();
+        watch
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Every app's folders, as last read.
+    pub fn entries(&self) -> &Entries {
+        &self.entries
+    }
+
+    /// Re-reads the file if it changed since it was last read (one `stat`
+    /// when it didn't). Returns whether any entry changed.
+    pub fn refresh(&mut self) -> bool {
+        if stamp(&self.config.file) == self.stamp {
+            return false;
+        }
+        let before = std::mem::take(&mut self.entries);
+        self.reload();
+        self.entries != before
+    }
+
+    /// A file that's gone holds no entries; one that can't be parsed keeps
+    /// what was last read.
+    fn reload(&mut self) {
+        self.stamp = stamp(&self.config.file);
+        match self.config.read() {
+            Ok(entries) => self.entries = entries,
+            Err(e) => eprintln!("zyme-io: {e}"),
+        }
+    }
+
+    /// Points app `slug`'s input or output at `folder`, and changes nothing
+    /// else. An app with no entry, or an input for an app with none, is
+    /// refused: only the app itself says what it takes.
+    pub fn set(&mut self, slug: &str, role: Role, folder: PathBuf) -> io::Result<()> {
+        let mut found = false;
+        self.config.change(|entries| {
+            let Some(folders) = entries.get_mut(slug) else { return };
+            match role {
+                Role::Input if folders.input.is_some() => folders.input = Some(folder),
+                Role::Input => return,
+                Role::Output => folders.output = folder,
+            }
+            found = true;
+        })?;
+        if !found {
+            let role = match role {
+                Role::Input => "input",
+                Role::Output => "output",
+            };
+            return Err(io::Error::new(io::ErrorKind::NotFound, format!("{slug} has no {role} folder to set")));
+        }
+        self.reload();
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,5 +490,34 @@ mod tests {
         assert!(error.is_some());
         assert_eq!(app.folders(), &config.defaults("promise", true));
         assert_eq!(fs::read_to_string(config.file()).expect("read"), "{ not json");
+    }
+
+    #[test]
+    fn a_watch_sees_every_entry_and_writes_only_its_change() {
+        let (config, dir) = scratch("watch");
+        let mut watch = Watch::new(config.clone());
+        assert!(watch.entries().is_empty());
+        let mut promise = joined(&config, "promise", true);
+        joined(&config, "outputs-only", false);
+        assert!(watch.refresh());
+        assert!(!watch.refresh());
+        assert_eq!(watch.entries().len(), 2);
+
+        watch.set("promise", Role::Input, dir.join("Zyme/Refs")).expect("set");
+        assert!(promise.refresh());
+        assert_eq!(promise.folders().input, Some(dir.join("Zyme/Refs")));
+        assert_eq!(promise.folders().output, dir.join("Zyme/promise_output"));
+        watch.set("outputs-only", Role::Output, dir.join("Zyme/Out")).expect("set");
+        assert_eq!(config.read().expect("read")["outputs-only"].output, dir.join("Zyme/Out"));
+
+        // Only the app says what it takes; an unknown app is refused.
+        assert!(watch.set("outputs-only", Role::Input, dir.join("x")).is_err());
+        assert!(watch.set("nobody", Role::Output, dir.join("x")).is_err());
+        assert!(config.read().expect("read")["outputs-only"].input.is_none());
+
+        // The app's own change shows in the watch.
+        promise.set_input(dir.join("Zyme/Default")).expect("back");
+        assert!(watch.refresh());
+        assert_eq!(watch.entries()["promise"].input, Some(dir.join("Zyme/Default")));
     }
 }

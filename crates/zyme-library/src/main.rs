@@ -22,6 +22,13 @@
 //! watches every folder; a tag view isn't watched. The sidebar's tree is
 //! read again on the same tick.
 //!
+//! A folder that's some app's input or output (`<config>/zyme/io.json`,
+//! through `zyme_io::Watch`) carries a badge in FOLDERS, and its menu's
+//! "Use as input for ▸" and "Use as output for ▸" point an app at it. The
+//! library writes only the entry it changes and follows the file on the
+//! same tick, so a change made in an app's own settings shows within a
+//! second (`decisions-log.md`, 22 October 2026).
+//!
 //! With a folder open, Pull fetches that many random pictures from the server
 //! that aren't in it yet into its top level (`pull`), on a thread of its own:
 //! the grid keeps working and they show as they land, and each one's server
@@ -53,6 +60,7 @@ use futures_core::Stream;
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, VecModel};
 use zyme_files::listing::Stamp;
 use zyme_files::ops;
+use zyme_io::{Role, Watch};
 use zyme_thumbs::{RgbaImage, Size, Thumbnailer};
 
 use folders::{Item, Settings};
@@ -174,6 +182,9 @@ struct Library {
     /// How the last pull went, shown while its folder is open.
     pull_note: Option<(PathBuf, String)>,
     pulls: UnboundedSender<pull::Event>,
+    /// Every app's input and output folders, followed on the tick: the
+    /// user's `io.json`, or a scratch one in tests. `None` without one.
+    io: Option<Watch>,
 }
 
 impl Library {
@@ -217,6 +228,7 @@ impl Library {
             pulling: None,
             pull_note: None,
             pulls,
+            io: None,
         };
         if let Some(home) = library.home.clone() {
             if let Err(err) = fs::create_dir_all(&home) {
@@ -343,7 +355,7 @@ impl Library {
     /// changed so they're made again. The selection keeps what's still
     /// there, and tags are read again with it. True when it did.
     fn follow_disk(&mut self) -> bool {
-        let tree_changed = self.refresh_sidebar();
+        let tree_changed = self.refresh_sidebar() | self.refresh_io();
         // A folder that's gone from under its view leaves for All files.
         if let Showing::Folder(dir) = &self.showing
             && !dir.is_dir()
@@ -569,6 +581,58 @@ impl Library {
             "trash" => self.trash_folder(index),
             "show-hidden" => self.show_hidden(),
             _ => {}
+        }
+    }
+
+    /// Reads `io.json` again if it changed. True when an entry did.
+    fn refresh_io(&mut self) -> bool {
+        self.io.as_mut().is_some_and(Watch::refresh)
+    }
+
+    /// The apps whose input (or output) is `dir`, by name, as the badge's
+    /// hover lists them: "Input for Promise", a line each.
+    fn roles(&self, dir: &Path, role: Role) -> String {
+        let Some(io) = &self.io else { return String::new() };
+        let (word, lines) = match role {
+            Role::Input => ("Input", io.entries().iter().filter(|(_, folders)| folders.input.as_deref() == Some(dir)).collect::<Vec<_>>()),
+            Role::Output => ("Output", io.entries().iter().filter(|(_, folders)| folders.output == dir).collect()),
+        };
+        lines.iter().map(|(slug, _)| format!("{word} for {}", app_name(slug))).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The apps "Use as input for ▸" (only those that take one) or "Use as
+    /// output for ▸" lists for the folder on row `index`, each id its slug,
+    /// the app already there checked.
+    fn app_items(&self, index: usize, role: Role) -> Vec<ZMenuItem> {
+        let (Some(io), Some(node)) = (&self.io, self.tree.get(index)) else { return Vec::new() };
+        io.entries()
+            .iter()
+            .filter_map(|(slug, folders)| {
+                let here = match role {
+                    Role::Input => folders.input.as_deref()? == node.path,
+                    Role::Output => folders.output == node.path,
+                };
+                Some(ZMenuItem {
+                    id: slug.as_str().into(),
+                    label: app_name(slug).into(),
+                    shortcut: if here { "✓".into() } else { Default::default() },
+                    enabled: true,
+                    separator: false,
+                })
+            })
+            .collect()
+    }
+
+    /// "Use as input (or output) for ▸ <app>": points that app's entry at
+    /// the folder on row `index`, and changes nothing else in the file.
+    fn use_as(&mut self, index: usize, role: Role, slug: &str) {
+        let Some(dir) = self.tree.get(index).map(|node| node.path.clone()) else { return };
+        let Some(io) = &mut self.io else {
+            self.error = "there's no config folder for io.json".to_owned();
+            return;
+        };
+        if let Err(err) = io.set(slug, role, dir) {
+            self.error = format!("can't change {}: {err}", io.config().file().display());
         }
     }
 
@@ -963,12 +1027,17 @@ impl Library {
                 expanded: self.expanded.contains(&node.path),
                 home: node.home,
                 renaming: self.renaming.as_ref() == Some(&node.path),
+                inputs: self.roles(&node.path, Role::Input).into(),
+                outputs: self.roles(&node.path, Role::Output).into(),
             })
             .collect();
         if !self.folder_rows.iter().eq(folders.iter().cloned()) {
             self.folder_rows.set_vec(folders);
         }
         app.set_hidden_count(self.settings.hidden.len() as i32);
+        let apps = self.io.as_ref().map(Watch::entries);
+        app.set_has_apps(apps.is_some_and(|entries| !entries.is_empty()));
+        app.set_has_input_apps(apps.is_some_and(|entries| entries.values().any(|folders| folders.input.is_some())));
         let listed: Vec<TagRow> = self
             .tags
             .listed()
@@ -1021,6 +1090,18 @@ impl Library {
     }
 }
 
+/// An app's name from its slug, as menus and hovers show it: `promise` is
+/// Promise, `brush-designer` Brush designer.
+fn app_name(slug: &str) -> String {
+    let words = slug.replace(['-', '_'], " ");
+    let mut chars = words.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+fn role(name: &str) -> Role {
+    if name == "input" { Role::Input } else { Role::Output }
+}
+
 /// How a finished pull went, in a line: "Pulled 20", or what it fell
 /// short by and why.
 fn pull_summary(pulling: &Pulling, cancelled: bool) -> String {
@@ -1071,6 +1152,7 @@ impl Ctx {
         library.error.clear();
         action(&mut library);
         library.refresh_sidebar();
+        library.refresh_io();
         library.present(&app);
     }
 
@@ -1104,6 +1186,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let (pulls, pull_results) = futures_channel::mpsc::unbounded();
     let mut library = Library::new(Settings::load(), zyme_io::home(), &thumbs, views, pulls);
     library.scale = app.window().scale_factor();
+    library.io = zyme_io::Config::open().map(Watch::new);
     app.set_cells(ModelRc::from(Rc::clone(&library.cells)));
     app.set_steps(ModelRc::from(Rc::clone(&library.steps)));
     app.set_folders(ModelRc::from(Rc::clone(&library.folder_rows)));
@@ -1155,6 +1238,17 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_toggle_folder(move |index| c.act(|library| library.toggle(index as usize)));
     let c = ctx.clone();
     app.on_folder_action(move |index, id| c.act(|library| library.folder_action(index as usize, &id)));
+    // The app list for "Use as … for ▸", asked for as it opens. Not an
+    // action: it changes nothing.
+    let c = ctx.clone();
+    app.on_app_menu(move |index, name| {
+        if let Some(app) = c.app.upgrade() {
+            let items = c.library.borrow().app_items(index as usize, role(&name));
+            app.set_app_items(ModelRc::from(Rc::new(VecModel::from(items))));
+        }
+    });
+    let c = ctx.clone();
+    app.on_use_as(move |index, name, slug| c.act(|library| library.use_as(index as usize, role(&name), &slug)));
     let c = ctx.clone();
     app.on_show_hidden(move || c.act(Library::show_hidden));
     let c = ctx.clone();
@@ -1341,6 +1435,63 @@ mod tests {
         library.open_all();
         assert_eq!(names(&library), ["a.png", "b.jpg", "deep.png", "loose.png", "sub.png"]);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn badges_and_use_as_follow_io_json_both_ways() {
+        let (mut library, root) = library("io");
+        let home = root.join("Zyme");
+        let config = zyme_io::Config::at(root.join("config/zyme/io.json"), home.clone());
+        // Promise joins: ~/Zyme/Default is its input, promise_output its output.
+        let (mut promise, error) = config.join("promise", true);
+        assert!(error.is_none(), "{error:?}");
+        assert!(config.join("brush-designer", false).1.is_none());
+        library.io = Some(Watch::new(config.clone()));
+        library.refresh_sidebar();
+        let default = home.join("Default");
+        assert_eq!(library.roles(&default, Role::Input), "Input for Promise");
+        assert_eq!(library.roles(&default, Role::Output), "");
+        assert_eq!(library.roles(&home.join("promise_output"), Role::Output), "Output for Promise");
+        assert_eq!(library.roles(&home.join("brush-designer_output"), Role::Output), "Output for Brush designer");
+
+        // The input list has only apps that take one, the current one checked.
+        let items = library.app_items(row(&library, "Default"), Role::Input);
+        let listed: Vec<_> = items.iter().map(|item| (item.label.to_string(), item.shortcut.to_string())).collect();
+        assert_eq!(listed, [("Promise".to_owned(), "✓".to_owned())]);
+        let outputs = library.app_items(row(&library, "a"), Role::Output);
+        assert_eq!(outputs.iter().map(|item| item.id.to_string()).collect::<Vec<_>>(), ["brush-designer", "promise"]);
+        assert!(outputs.iter().all(|item| item.shortcut.is_empty()));
+
+        // Use as input for ▸ Promise on another folder moves the badge, and
+        // Promise draws from it.
+        library.use_as(row(&library, "a"), Role::Input, "promise");
+        assert!(library.error.is_empty(), "{}", library.error);
+        assert_eq!(library.roles(&default, Role::Input), "");
+        assert_eq!(library.roles(&root.join("a"), Role::Input), "Input for Promise");
+        assert!(promise.refresh());
+        assert_eq!(promise.input().map(|input| input.folder), Some(root.join("a")));
+        let entries = config.read().expect("read");
+        assert_eq!(entries["promise"].output, home.join("promise_output"), "only the input changed");
+        assert!(entries["brush-designer"].input.is_none());
+
+        // Changed back in Promise's settings: the next tick moves the badge back.
+        promise.set_input(default.clone()).expect("set");
+        assert!(library.follow_disk());
+        assert_eq!(library.roles(&default, Role::Input), "Input for Promise");
+        assert_eq!(library.roles(&root.join("a"), Role::Input), "");
+        assert!(!library.refresh_io());
+
+        // An app that takes no input can't be given one.
+        library.use_as(row(&library, "a"), Role::Input, "brush-designer");
+        assert!(!library.error.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn app_names() {
+        assert_eq!(app_name("promise"), "Promise");
+        assert_eq!(app_name("brush-designer"), "Brush designer");
+        assert_eq!(app_name(""), "");
     }
 
     #[test]
