@@ -6,6 +6,10 @@
 
 ---
 
+## 2026-10-22 — The I/O config and Promise's settings: built
+
+- **Built (#53):** step 4 of the order below. `<config>/zyme/io.json`, owned by `zyme-io` 0.2.0 (`config.rs`): slug → `{"input"?, "output"}`, an entry added at the defaults when an app first runs, one entry changed per write and the file renamed in whole, re-read when its mtime or size changes. `zyme_files::ops` renames and moves follow into it. A missing input reads `~/Zyme/Default`, a missing output opens Save in the home folder, the setting kept. `.zyme` pieces are drawn whole; Promise (0.4.0) flattens them, `derived_from` the piece's path. Promise's top bar has **Settings**: Input folder and Output folder, each with Choose…. → `apps/promise.md`, `components.md`
+
 ## 2026-10-22 — Pull: built
 
 - **Built (#52):** step 3 of the order below. zyme-library 0.7.0: with a folder open, a number (50, 1–500) and **pull** in the header fetch that many random server images whose names aren't anywhere in the folder or its subfolders (case-insensitive, no hashes) into its top level, on a thread of its own, with "Pulling 12 of 50", **cancel** keeping what arrived, and the grid working throughout; disabled on All files and tags ("Open a folder to pull into it"). The server is `pull::SERVER`, the favourites funnel for now. The library links `ureq` (rustls). → `apps/library.md` §2, `components.md`

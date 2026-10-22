@@ -1,7 +1,7 @@
 [package]
 name = "zyme-io"
-version = "0.1.0"
-description = "Where Zyme apps take pictures from: the input folder and its random draw"
+version = "0.2.0"
+description = "Where Zyme apps take pictures from and save to: the central input/output config and the random draw"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -9,6 +9,10 @@ authors.workspace = true
 # Read straight from disk: no daemon, no UI toolkit, no image decoding, no
 # network. Apps link only this.
 [dependencies]
+# The config file, <config>/zyme/io.json, and where <config> is on each platform.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "7"
 # Picks at random. Small, no system dependencies, and seedable for tests.
 fastrand = "2"
 

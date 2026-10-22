@@ -1,5 +1,6 @@
 //! Promise: a collage tool with no undo (`apps/promise.md`). Pictures drop in
-//! blind from `~/Zyme/Default` as layers; blur, noise, erase, smudge and warp work
+//! blind from its input folder (`~/Zyme/Default` unless it's set elsewhere in
+//! its settings, which are its entry in the central `io.json`) as layers; blur, noise, erase, smudge and warp work
 //! them, each with a number of strokes per composition that runs down as
 //! its button fades. Nothing can be taken back. Moving a layer and changing
 //! its blend mode are free.
@@ -18,11 +19,14 @@ mod warp;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use std::path::Path;
+use std::time::Duration;
+
 use futures_channel::oneshot;
 use image::RgbaImage;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_format::Blend;
-use zyme_io::Draw;
+use zyme_io::{AppIo, Config, Draw};
 
 use piece::Piece;
 use reveal::{Effect, Reveal};
@@ -34,6 +38,13 @@ slint::include_modules!();
 
 /// The blend modes, in the order of the panel's buttons.
 const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
+
+/// Promise's name in the central input/output config.
+const SLUG: &str = "promise";
+
+/// How often a change to the config made elsewhere is looked for: the
+/// library's tick.
+const TICK: Duration = Duration::from_secs(1);
 
 /// How near a press must be to a warp node to take it, in canvas pixels.
 const NODE_REACH: f32 = 48.0;
@@ -62,7 +73,10 @@ struct Studio {
     tool: Tool,
     settings: [Settings; Tool::ALL.len()],
     budgets: Budgets,
-    input: Result<Draw, String>,
+    /// Its entry in `io.json`: where it draws from and where Save opens.
+    /// `None` without a home folder.
+    io: Option<AppIo>,
+    draw: Draw,
     stroke: Option<Stroke>,
     importing: bool,
     /// The save dialog is open.
@@ -73,13 +87,14 @@ struct Studio {
 }
 
 impl Studio {
-    fn new(input: Result<Draw, String>) -> Studio {
+    fn new(io: Option<AppIo>) -> Studio {
         Studio {
             piece: Piece::new(),
             tool: Tool::Move,
             settings: Tool::ALL.map(Tool::defaults),
             budgets: Budgets::full(),
-            input,
+            io,
+            draw: Draw::new(),
             stroke: None,
             importing: false,
             asking_where: false,
@@ -201,6 +216,26 @@ impl Studio {
         lattice.nodes().iter().map(|&(x, y)| Node { x: x + at.0 as f32, y: y + at.1 as f32 }).collect()
     }
 
+    /// Draws a picture from the input folder as `io.json` has it now (read
+    /// again if it changed), or from `~/Zyme/Default` if that folder is
+    /// missing. What it says goes on the status line: an empty folder, or
+    /// the fallback.
+    fn draw(&mut self) -> Result<Option<zyme_io::Drawn>, String> {
+        let Some(io) = &mut self.io else { return Err("no home folder to draw from".to_owned()) };
+        io.refresh();
+        let Some(input) = io.input() else { return Err("no input folder".to_owned()) };
+        let drawn = self.draw.draw(&input.folder).map_err(|e| format!("can't read {}: {e}", pretty(&input.folder)))?;
+        self.status = match (&drawn, &input.missing) {
+            (None, None) => format!("Nothing to import: put pictures in {}.", pretty(&input.folder)),
+            (None, Some(missing)) => {
+                format!("Nothing to import: {} is missing, and {} is empty.", pretty(missing), pretty(&input.folder))
+            }
+            (Some(_), Some(missing)) => format!("{} is missing: drawing from {}.", pretty(missing), pretty(&input.folder)),
+            (Some(_), None) => String::new(),
+        };
+        Ok(drawn)
+    }
+
     fn new_piece(&mut self) {
         if self.piece.unsaved && !self.confirm_new {
             self.confirm_new = true;
@@ -264,6 +299,40 @@ fn show(app: &App, studio: &Studio) {
     );
     app.set_nodes(ModelRc::new(VecModel::from(studio.nodes())));
     app.set_status(studio.status.as_str().into());
+    show_folders(app, studio);
+}
+
+/// The settings panel's folders, and where the layers' hint says Import
+/// draws from.
+fn show_folders(app: &App, studio: &Studio) {
+    let Some(io) = &studio.io else {
+        app.set_input_folder("no home folder".into());
+        app.set_output_folder("no home folder".into());
+        return;
+    };
+    let folders = io.folders();
+    let input = io.input();
+    app.set_input_folder(folders.input.as_deref().map(pretty).unwrap_or_default().into());
+    app.set_input_note(match &input {
+        Some(zyme_io::Input { folder, missing: Some(_) }) => format!("Missing: drawing from {}", pretty(folder)).into(),
+        _ => SharedString::new(),
+    });
+    app.set_draws_from(input.map(|input| pretty(&input.folder)).unwrap_or_default().into());
+    app.set_output_folder(pretty(&folders.output).into());
+    app.set_output_note(if folders.output.is_dir() {
+        "Save opens here.".into()
+    } else {
+        "Missing: Save opens in the home folder.".into()
+    });
+}
+
+/// A path as shown: the home folder as `~`.
+fn pretty(path: &Path) -> String {
+    match std::env::home_dir().and_then(|home| path.strip_prefix(home).ok().map(Path::to_owned)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
 }
 
 fn redraw(app: &App, studio: &mut Studio) {
@@ -283,26 +352,20 @@ fn blend_name(blend: Blend) -> &'static str {
 }
 
 /// Draws a picture from the input folder blind, reads and scales it on a thread of
-/// its own, and drops it in as the top layer. An import is spent only when
-/// the picture lands.
+/// its own (a `.zyme` piece flattened), and drops it in as the top layer. An
+/// import is spent only when the picture lands.
 fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
     let drawn = {
         let mut s = studio.borrow_mut();
         if s.importing || s.budgets.imports() == 0 {
             return;
         }
-        let drawn = match &mut s.input {
-            Ok(input) => input.draw().map_err(|e| format!("can't read {}: {e}", input.root().display())),
-            Err(e) => Err(e.clone()),
-        };
-        match drawn {
+        match s.draw() {
             Ok(Some(drawn)) => {
                 s.importing = true;
                 drawn
             }
             Ok(None) => {
-                let place = s.input.as_ref().map(|input| input.root().display().to_string()).unwrap_or_default();
-                s.status = format!("Nothing to import: put pictures in {place}.");
                 show(app, &s);
                 return;
             }
@@ -318,7 +381,7 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
     let (send, receive) = oneshot::channel();
     let path = drawn.path.clone();
     std::thread::spawn(move || {
-        let read = image::open(&path).map(|image| piece::fit(image.to_rgba8())).map_err(|e| e.to_string());
+        let read = piece::read(&path).map(piece::fit);
         let _ = send.send(read);
     });
     let (app, studio) = (app.as_weak(), Rc::clone(studio));
@@ -330,8 +393,8 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
         let name = drawn.path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
         match read {
             Ok(pixels) if s.budgets.spend_import() => {
+                // A fallback note from the draw stays; anything else clears.
                 s.piece.place(name, pixels, drawn.derived_from);
-                s.status = String::new();
             }
             Ok(_) => {}
             Err(e) => s.status = format!("Couldn't read {name}: {e}"),
@@ -342,7 +405,7 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
 }
 
 /// Save saves in place once the piece has somewhere to go, and asks where
-/// the first time, offering `untitled.zyme`. Save As (`ask`) always asks,
+/// the first time, offering `untitled.zyme` in the output folder. Save As (`ask`) always asks,
 /// offering where it is now; the piece then belongs to the new place.
 fn save(app: &App, studio: &Rc<RefCell<Studio>>, ask: bool) {
     let suggested = {
@@ -356,7 +419,12 @@ fn save(app: &App, studio: &Rc<RefCell<Studio>>, ask: bool) {
             return;
         }
         s.asking_where = true;
-        s.piece.suggested()
+        // A piece not yet saved opens in the output folder.
+        if let Some(io) = &mut s.io {
+            io.refresh();
+        }
+        let output = s.io.as_ref().map(AppIo::output);
+        s.piece.suggested(output.as_deref())
     };
     let title = if ask { "Save the piece as" } else { "Save the piece" };
     let (app, studio) = (app.as_weak(), Rc::clone(studio));
@@ -379,14 +447,42 @@ fn finish_save(app: &App, studio: &mut Studio, result: Result<std::path::PathBuf
     show(app, studio);
 }
 
+/// Asks for a folder and sets it as the input (`input`) or the output, in
+/// `io.json` at once.
+fn choose_folder(app: &App, studio: &Rc<RefCell<Studio>>, input: bool) {
+    let title = if input { "Promise draws from" } else { "Promise saves to" };
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        let chosen = zyme_app::pick_folder(title).await;
+        let (Some(app), Some(folder)) = (app.upgrade(), chosen) else { return };
+        let mut s = studio.borrow_mut();
+        let Some(io) = &mut s.io else { return };
+        let set = if input { io.set_input(folder) } else { io.set_output(folder) };
+        if let Err(e) = set {
+            s.status = format!("Couldn't change the settings: {e}");
+        }
+        show(&app, &s);
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
     app.set_canvas_width(piece::WIDTH as i32);
     app.set_canvas_height(piece::HEIGHT as i32);
-    let studio = Rc::new(RefCell::new(Studio::new(Draw::open().map_err(|e| format!("no input folder: {e}")))));
-    if let Err(e) = &studio.borrow().input {
-        studio.borrow_mut().status = e.clone();
+    // Joining adds Promise's entry at the defaults the first time, and makes
+    // its folders.
+    let (io, error) = match Config::open() {
+        Some(config) => {
+            let (io, error) = config.join(SLUG, true);
+            (Some(io), error.map(|e| format!("Settings: {e}")))
+        }
+        None => (None, Some("No home folder: nothing to import.".to_owned())),
+    };
+    let studio = Rc::new(RefCell::new(Studio::new(io)));
+    if let Some(e) = error {
+        eprintln!("zyme-promise: {e}");
+        studio.borrow_mut().status = e;
     }
     {
         let mut s = studio.borrow_mut();
@@ -519,6 +615,38 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_choose_input(move || {
+            if let Some(app) = weak.upgrade() {
+                choose_folder(&app, &studio, true);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_choose_output(move || {
+            if let Some(app) = weak.upgrade() {
+                choose_folder(&app, &studio, false);
+            }
+        });
+    }
+
+    // A change made elsewhere (the library, Files following a rename, another
+    // Promise) shows within a second. One stat a second when nothing changed.
+    let tick = slint::Timer::default();
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        tick.start(slint::TimerMode::Repeated, TICK, move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(mut s) = studio.try_borrow_mut() else { return };
+            if s.io.as_mut().is_some_and(AppIo::refresh) || app.get_settings_open() {
+                // Open, the panel also shows a folder that went missing or came back.
+                show_folders(&app, &s);
+            }
+        });
+    }
+
     app.run()
 }
 
@@ -527,7 +655,7 @@ mod tests {
     use super::*;
 
     fn studio_with_a_layer() -> Studio {
-        let mut studio = Studio::new(Err("no input folder in tests".to_owned()));
+        let mut studio = Studio::new(None);
         studio.piece.place("test".to_owned(), RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])), "test.png".to_owned());
         studio
     }
@@ -537,6 +665,69 @@ mod tests {
         studio.drag((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
         studio.drag(to.0, to.1);
         studio.release();
+    }
+
+    fn scratch(name: &str) -> (Config, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("zyme-promise-io-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        (Config::at(dir.join("config/io.json"), dir.join("Zyme")), dir)
+    }
+
+    #[test]
+    fn draws_from_the_input_folder_as_set_and_falls_back_when_it_is_gone() {
+        let (config, dir) = scratch("draw");
+        let (io, error) = config.join(SLUG, true);
+        assert!(error.is_none());
+        let mut studio = Studio::new(Some(io));
+        assert_eq!(studio.draw(), Ok(None));
+        assert!(studio.status.starts_with("Nothing to import"));
+
+        let mine = dir.join("mine");
+        std::fs::create_dir_all(&mine).expect("mine");
+        RgbaImage::new(2, 2).save(mine.join("a.png")).expect("png");
+        // Set elsewhere: seen on the next draw.
+        config.join(SLUG, true).0.set_input(mine.clone()).expect("set");
+        assert_eq!(studio.draw().expect("draw").map(|d| d.path), Some(mine.join("a.png")));
+        assert_eq!(studio.status, "");
+
+        // Gone: the fallback is drawn from, and said.
+        std::fs::remove_dir_all(&mine).expect("remove");
+        RgbaImage::new(2, 2).save(dir.join("Zyme/Default/b.png")).expect("png");
+        assert_eq!(studio.draw().expect("draw").map(|d| d.path), Some(dir.join("Zyme/Default/b.png")));
+        assert!(studio.status.contains("is missing: drawing from"), "{}", studio.status);
+        assert_eq!(config.read().expect("read")[SLUG].input, Some(mine), "the setting stays");
+    }
+
+    #[test]
+    fn a_piece_in_the_input_folder_lands_as_one_flat_layer() {
+        let (config, dir) = scratch("piece");
+        let (io, _) = config.join(SLUG, true);
+        let mut doc = zyme_format::Document::new(40, 50);
+        doc.layers.push(zyme_format::Layer::new("red", RgbaImage::from_pixel(40, 50, image::Rgba([255, 0, 0, 255]))));
+        doc.layers.push(zyme_format::Layer::new("blue", RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 255, 255]))));
+        let path = dir.join("Zyme/Default/old.zyme");
+        zyme_format::save_as(&path, &mut doc).expect("save");
+
+        let mut studio = Studio::new(Some(io));
+        let drawn = studio.draw().expect("draw").expect("the piece");
+        assert_eq!(drawn.path, path);
+        let pixels = piece::read(&drawn.path).expect("flattened");
+        assert_eq!(pixels.dimensions(), (40, 50));
+        assert_eq!(pixels.get_pixel(0, 0), &image::Rgba([0, 0, 255, 255]));
+        assert_eq!(pixels.get_pixel(20, 20), &image::Rgba([255, 0, 0, 255]));
+        studio.piece.place("old".to_owned(), piece::fit(pixels), drawn.derived_from);
+        assert_eq!(studio.piece.doc.layers.len(), 1);
+        assert_eq!(studio.piece.doc.layers[0].props.derived_from.as_deref(), Some(path.to_str().expect("utf-8")));
+    }
+
+    #[test]
+    fn save_opens_in_the_output_folder() {
+        let (config, dir) = scratch("save");
+        let (mut io, _) = config.join(SLUG, true);
+        assert_eq!(Piece::new().suggested(Some(&io.output())), dir.join("Zyme/promise_output/untitled.zyme"));
+        io.set_output(dir.join("gone")).expect("set");
+        assert_eq!(Some(io.output()), std::env::home_dir());
     }
 
     #[test]

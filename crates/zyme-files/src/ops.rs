@@ -1,6 +1,11 @@
 //! What the browser does to files: new folders, renames, copy and move.
 //! Delete goes to the platform's trash ([`trash`]), never straight to nothing.
 //!
+//! A folder renamed or moved here is followed in the central input/output
+//! config (`zyme_io::follow_rename`), so an app pointed at it keeps drawing
+//! from it, or saving to it, wherever it went. Files, the desktop and the
+//! library all rename and move through these.
+//!
 //! None of it overwrites. A name that's taken is refused on rename and made
 //! unique on paste (`scan 2.png`), the way every file manager does it.
 //!
@@ -77,6 +82,7 @@ pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
         return Err(format!("{name} already exists"));
     }
     fs::rename(path, &target).map_err(|e| describe(path, &e))?;
+    follow(path, &target);
     Ok(target)
 }
 
@@ -256,9 +262,20 @@ pub fn paste(sources: &[PathBuf], dest: &Path, how: Paste) -> Result<Vec<PathBuf
             Paste::Move => move_path(source, &target),
         };
         done.map_err(|e| describe(source, &e))?;
+        if how == Paste::Move {
+            follow(source, &target);
+        }
         landed.push(target);
     }
     Ok(landed)
+}
+
+/// The config follows a folder that's moved; a file can't be an app's
+/// folder, so it's let be.
+fn follow(from: &Path, to: &Path) {
+    if to.is_dir() {
+        zyme_io::follow_rename(from, to);
+    }
 }
 
 /// Renames `source` to `target`. Across disks a rename can't work: it's
@@ -359,6 +376,32 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// A folder renamed, then moved, through ops is followed in the config.
+    /// Only here does this test process set `XDG_CONFIG_HOME`, to a scratch
+    /// folder, so the real config is never touched.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn renames_and_moves_are_followed_in_the_io_config() {
+        let scratch = Scratch::new("io-follow");
+        let config_home = scratch.0.join("config");
+        // SAFETY: the only test in this binary that reads the config folder.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", &config_home) };
+        let config = zyme_io::Config::at(config_home.join("zyme/io.json"), scratch.0.join("Zyme"));
+        let (mut app, error) = config.join("promise", true);
+        assert!(error.is_none());
+        let refs = new_folder(&scratch.0, "Refs").expect("folder");
+        app.set_input(refs.join("faces")).expect("set");
+
+        let renamed = rename(&refs, "References").expect("rename");
+        assert!(app.refresh());
+        assert_eq!(app.folders().input, Some(renamed.join("faces")));
+
+        let elsewhere = new_folder(&scratch.0, "Elsewhere").expect("folder");
+        let moved = paste(&[renamed], &elsewhere, Paste::Move).expect("move");
+        assert!(app.refresh());
+        assert_eq!(app.folders().input, Some(moved[0].join("faces")));
     }
 
     #[test]

@@ -1,0 +1,411 @@
+//! The central input/output config: `<config>/zyme/io.json`, one entry per
+//! app, naming the folder it draws from and the folder its Save opens in
+//! (`decisions-log.md`, 22 October 2026). The file is the only truth. An
+//! app's own settings, the library and a future node graph are views onto
+//! it: each writes only its own change and follows the rest.
+//!
+//! ```json
+//! {
+//!   "promise": { "input": "/home/me/Zyme/Default", "output": "/home/me/Zyme/promise_output" },
+//!   "brush-designer": { "output": "/home/me/Zyme/brush-designer_output" }
+//! }
+//! ```
+//!
+//! An app with no image input has no `input` key. Each app adds its entry,
+//! at the defaults, the first time it runs ([`Config::join`]).
+//!
+//! Every write reads the file afresh, changes one entry (or, for a rename,
+//! the entries that point into the renamed folder) and replaces the file in
+//! one rename, so a reader never sees half a file and a write by one app
+//! keeps another app's entry. Readers poll: [`AppIo::refresh`] re-reads the
+//! file when its modification time or size changes, which costs one `stat`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+
+/// One app's folders, as stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folders {
+    /// Where its random draw comes from. Absent for an app with no image input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<PathBuf>,
+    /// Where Save and Save As open by default. Nothing is written there on
+    /// the app's own.
+    pub output: PathBuf,
+}
+
+/// The whole file: app slug → its folders. Sorted, so the file reads the
+/// same however it was written.
+pub type Entries = BTreeMap<String, Folders>;
+
+/// The config file and the home it falls back on.
+#[derive(Debug, Clone)]
+pub struct Config {
+    file: PathBuf,
+    home: PathBuf,
+}
+
+impl Config {
+    /// The user's: `<config>/zyme/io.json` (`~/.config` on Linux), with
+    /// `~/Zyme` as home. `None` without a home folder.
+    pub fn open() -> Option<Config> {
+        Some(Config { file: dirs::config_dir()?.join("zyme").join("io.json"), home: crate::home()? })
+    }
+
+    /// A config at `file`, with `home` standing for `~/Zyme`. For tests and
+    /// tools that keep one somewhere else.
+    pub fn at(file: PathBuf, home: PathBuf) -> Config {
+        Config { file, home }
+    }
+
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    /// Every input's default, and where a missing input falls back to:
+    /// `~/Zyme/Default`.
+    pub fn default_input(&self) -> PathBuf {
+        self.home.join("Default")
+    }
+
+    /// An app's default output: `~/Zyme/<slug>_output`.
+    pub fn default_output(&self, slug: &str) -> PathBuf {
+        self.home.join(format!("{slug}_output"))
+    }
+
+    /// An app's entry at the defaults.
+    pub fn defaults(&self, slug: &str, takes_input: bool) -> Folders {
+        Folders { input: takes_input.then(|| self.default_input()), output: self.default_output(slug) }
+    }
+
+    /// Every entry. A file that isn't there yet holds none; one that can't
+    /// be read or parsed is an error, so nothing writes over it blind.
+    pub fn read(&self) -> io::Result<Entries> {
+        match fs::read(&self.file) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", self.file.display()))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Entries::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Reads the file, lets `change` edit the entries and, if it changed
+    /// anything, writes it back: beside, then renamed in. Returns whether it
+    /// wrote.
+    pub fn change(&self, change: impl FnOnce(&mut Entries)) -> io::Result<bool> {
+        let before = self.read()?;
+        let mut entries = before.clone();
+        change(&mut entries);
+        if entries == before {
+            return Ok(false);
+        }
+        self.write(&entries)?;
+        Ok(true)
+    }
+
+    fn write(&self, entries: &Entries) -> io::Result<()> {
+        if let Some(dir) = self.file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let mut json = serde_json::to_vec_pretty(entries).map_err(io::Error::other)?;
+        json.push(b'\n');
+        // Named per process, so two apps writing at once can't share one.
+        let name = self.file.file_name().map_or_else(|| "io.json".into(), |n| n.to_string_lossy().into_owned());
+        let beside = self.file.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+        fs::write(&beside, json)?;
+        fs::rename(&beside, &self.file).inspect_err(|_| {
+            let _ = fs::remove_file(&beside);
+        })
+    }
+
+    /// The app `slug` joins: its entry is added at the defaults if it has
+    /// none (an input added if it takes one and has none), and the default
+    /// folders are made if they're missing. A file that can't be read
+    /// leaves the app on the defaults, unwritten, and is the error.
+    pub fn join(&self, slug: &str, takes_input: bool) -> (AppIo, Option<io::Error>) {
+        let defaults = self.defaults(slug, takes_input);
+        let joined = self.change(|entries| {
+            let entry = entries.entry(slug.to_owned()).or_insert_with(|| defaults.clone());
+            if takes_input && entry.input.is_none() {
+                entry.input = defaults.input.clone();
+            }
+        });
+        let mut app = AppIo { config: self.clone(), slug: slug.to_owned(), folders: defaults, stamp: None };
+        let error = joined.err().or_else(|| app.reload().err());
+        // The fallback input always exists; a default output is made, a
+        // chosen one is let be.
+        let mut made = vec![self.default_input()];
+        if app.folders.output == self.default_output(slug) {
+            made.push(app.folders.output.clone());
+        }
+        let error = error.or_else(|| made.iter().find_map(|dir| fs::create_dir_all(dir).err()));
+        (app, error)
+    }
+
+    /// A folder at `from` is now at `to` (renamed or moved inside Zyme):
+    /// every entry that points at it or inside it follows. Writes only if
+    /// one did. Returns whether any did.
+    pub fn follow_rename(&self, from: &Path, to: &Path) -> io::Result<bool> {
+        if !self.file.exists() {
+            return Ok(false);
+        }
+        self.change(|entries| {
+            for folders in entries.values_mut() {
+                for path in folders.input.iter_mut().chain(std::iter::once(&mut folders.output)) {
+                    if let Ok(rest) = path.strip_prefix(from) {
+                        *path = if rest.as_os_str().is_empty() { to.to_owned() } else { to.join(rest) };
+                    }
+                }
+            }
+        })
+    }
+}
+
+/// A folder renamed or moved by `zyme_files::ops` (Files, the desktop, the
+/// library): the user's config follows it. A failure is said on stderr; the
+/// rename itself has happened.
+pub fn follow_rename(from: &Path, to: &Path) {
+    if let Some(config) = Config::open()
+        && let Err(e) = config.follow_rename(from, to)
+    {
+        eprintln!("zyme-io: couldn't follow {} to {} in {}: {e}", from.display(), to.display(), config.file.display());
+    }
+}
+
+/// What the file looked like when last read, to tell whether it changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    modified: Option<SystemTime>,
+    len: u64,
+}
+
+fn stamp(file: &Path) -> Option<Stamp> {
+    fs::metadata(file).ok().map(|meta| Stamp { modified: meta.modified().ok(), len: meta.len() })
+}
+
+/// The input to draw from now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Input {
+    /// The folder to read.
+    pub folder: PathBuf,
+    /// The chosen folder, when it's missing and `folder` is the fallback.
+    pub missing: Option<PathBuf>,
+}
+
+/// One app's view of its entry, kept in step with the file.
+#[derive(Debug)]
+pub struct AppIo {
+    config: Config,
+    slug: String,
+    folders: Folders,
+    stamp: Option<Stamp>,
+}
+
+impl AppIo {
+    /// Its folders as set, whether or not they exist.
+    pub fn folders(&self) -> &Folders {
+        &self.folders
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Re-reads the file if it changed since it was last read. Returns
+    /// whether this app's folders changed. A file gone, or one that can't
+    /// be read, leaves them as they were.
+    pub fn refresh(&mut self) -> bool {
+        if stamp(&self.config.file) == self.stamp {
+            return false;
+        }
+        let before = self.folders.clone();
+        let _ = self.reload();
+        self.folders != before
+    }
+
+    fn reload(&mut self) -> io::Result<()> {
+        self.stamp = stamp(&self.config.file);
+        if let Some(folders) = self.config.read()?.remove(&self.slug) {
+            self.folders = folders;
+        }
+        Ok(())
+    }
+
+    /// Where to draw from now: the input folder, or `~/Zyme/Default` (made
+    /// if it's missing) when the chosen one is missing. The setting is
+    /// kept, so it comes back with the folder. `None` for an app with no
+    /// input.
+    pub fn input(&self) -> Option<Input> {
+        let chosen = self.folders.input.as_ref()?;
+        if chosen.is_dir() {
+            return Some(Input { folder: chosen.clone(), missing: None });
+        }
+        let fallback = self.config.default_input();
+        let _ = fs::create_dir_all(&fallback);
+        let missing = (*chosen != fallback).then(|| chosen.clone());
+        Some(Input { folder: fallback, missing })
+    }
+
+    /// Where Save opens: the output folder, or the home folder when it's
+    /// missing.
+    pub fn output(&self) -> PathBuf {
+        let output = &self.folders.output;
+        if output.is_dir() {
+            return output.clone();
+        }
+        std::env::home_dir().unwrap_or_else(|| output.clone())
+    }
+
+    pub fn set_input(&mut self, folder: PathBuf) -> io::Result<()> {
+        self.set(|folders| folders.input = Some(folder))
+    }
+
+    pub fn set_output(&mut self, folder: PathBuf) -> io::Result<()> {
+        self.set(|folders| folders.output = folder)
+    }
+
+    /// Changes this app's entry, and only it, in the file.
+    fn set(&mut self, change: impl FnOnce(&mut Folders)) -> io::Result<()> {
+        let mut folders = self.folders.clone();
+        change(&mut folders);
+        let slug = &self.slug;
+        self.config.change(|entries| {
+            entries.insert(slug.clone(), folders.clone());
+        })?;
+        self.folders = folders;
+        self.stamp = stamp(&self.config.file);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> (Config, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("zyme-io-config-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch dir");
+        (Config::at(dir.join("config/zyme/io.json"), dir.join("Zyme")), dir)
+    }
+
+    fn joined(config: &Config, slug: &str, takes_input: bool) -> AppIo {
+        let (app, error) = config.join(slug, takes_input);
+        assert!(error.is_none(), "{error:?}");
+        app
+    }
+
+    #[test]
+    fn a_new_app_gets_the_defaults_and_its_folders() {
+        let (config, dir) = scratch("defaults");
+        let app = joined(&config, "promise", true);
+        let expected = Folders { input: Some(dir.join("Zyme/Default")), output: dir.join("Zyme/promise_output") };
+        assert_eq!(app.folders(), &expected);
+        assert_eq!(config.read().expect("read").get("promise"), Some(&expected));
+        assert!(dir.join("Zyme/Default").is_dir());
+        assert!(dir.join("Zyme/promise_output").is_dir());
+        assert_eq!(app.input(), Some(Input { folder: dir.join("Zyme/Default"), missing: None }));
+        assert_eq!(app.output(), dir.join("Zyme/promise_output"));
+
+        // No image input: no input key.
+        joined(&config, "brush-designer", false);
+        let text = fs::read_to_string(config.file()).expect("file");
+        let json: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert!(json["brush-designer"].get("input").is_none());
+        assert_eq!(json["brush-designer"]["output"], dir.join("Zyme/brush-designer_output").to_string_lossy().as_ref());
+    }
+
+    #[test]
+    fn joining_again_keeps_what_was_chosen() {
+        let (config, dir) = scratch("again");
+        let mut app = joined(&config, "promise", true);
+        app.set_input(dir.join("mine")).expect("set");
+        let again = joined(&config, "promise", true);
+        assert_eq!(again.folders().input, Some(dir.join("mine")));
+    }
+
+    #[test]
+    fn a_write_changes_one_entry_and_keeps_the_others() {
+        let (config, dir) = scratch("entries");
+        let mut promise = joined(&config, "promise", true);
+        let mut other = joined(&config, "other", true);
+        other.set_output(dir.join("elsewhere")).expect("other");
+        // Promise's view is stale; its write must not undo the other's.
+        promise.set_input(dir.join("refs")).expect("promise");
+        let entries = config.read().expect("read");
+        assert_eq!(entries["other"].output, dir.join("elsewhere"));
+        assert_eq!(entries["promise"].input, Some(dir.join("refs")));
+        assert_eq!(entries.len(), 2);
+        // Replaced whole: nothing left beside it.
+        let left: Vec<_> = fs::read_dir(config.file().parent().expect("dir")).expect("list").collect();
+        assert_eq!(left.len(), 1);
+    }
+
+    #[test]
+    fn a_change_elsewhere_is_seen_on_refresh() {
+        let (config, dir) = scratch("refresh");
+        let mut promise = joined(&config, "promise", true);
+        assert!(!promise.refresh());
+        let mut elsewhere = joined(&config, "promise", true);
+        elsewhere.set_input(dir.join("new")).expect("set");
+        assert!(promise.refresh());
+        assert_eq!(promise.folders().input, Some(dir.join("new")));
+    }
+
+    #[test]
+    fn renames_follow_into_every_entry() {
+        let (config, dir) = scratch("rename");
+        let mut promise = joined(&config, "promise", true);
+        promise.set_input(dir.join("Zyme/Refs/faces")).expect("set");
+        let mut other = joined(&config, "other", true);
+        other.set_input(dir.join("Zyme/Refs")).expect("set");
+        other.set_output(dir.join("Zyme/Refsy")).expect("set");
+
+        assert!(config.follow_rename(&dir.join("Zyme/Refs"), &dir.join("Zyme/Old/Refs")).expect("follow"));
+        let entries = config.read().expect("read");
+        assert_eq!(entries["promise"].input, Some(dir.join("Zyme/Old/Refs/faces")));
+        assert_eq!(entries["other"].input, Some(dir.join("Zyme/Old/Refs")));
+        assert_eq!(entries["other"].output, dir.join("Zyme/Refsy"), "a name that only starts the same stays");
+        assert_eq!(entries["promise"].output, dir.join("Zyme/promise_output"));
+        assert!(!config.follow_rename(&dir.join("unrelated"), &dir.join("x")).expect("follow"));
+
+        // No file: a rename writes none.
+        let (empty, _) = scratch("rename-none");
+        assert!(!empty.follow_rename(Path::new("/a"), Path::new("/b")).expect("follow"));
+        assert!(!empty.file().exists());
+    }
+
+    #[test]
+    fn missing_folders_fall_back_and_the_setting_stays() {
+        let (config, dir) = scratch("fallback");
+        let mut app = joined(&config, "promise", true);
+        let chosen = dir.join("gone");
+        app.set_input(chosen.clone()).expect("set");
+        app.set_output(dir.join("gone-out")).expect("set");
+        assert_eq!(app.input(), Some(Input { folder: dir.join("Zyme/Default"), missing: Some(chosen.clone()) }));
+        assert_eq!(Some(app.output()), std::env::home_dir());
+        assert_eq!(config.read().expect("read")["promise"].input, Some(chosen.clone()));
+
+        fs::create_dir_all(&chosen).expect("back");
+        assert_eq!(app.input(), Some(Input { folder: chosen, missing: None }));
+
+        // An app with no input has none to fall back from.
+        assert_eq!(joined(&config, "outputs-only", false).input(), None);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_parsed_is_not_written_over() {
+        let (config, _) = scratch("broken");
+        fs::create_dir_all(config.file().parent().expect("dir")).expect("dir");
+        fs::write(config.file(), "{ not json").expect("write");
+        let (app, error) = config.join("promise", true);
+        assert!(error.is_some());
+        assert_eq!(app.folders(), &config.defaults("promise", true));
+        assert_eq!(fs::read_to_string(config.file()).expect("read"), "{ not json");
+    }
+}

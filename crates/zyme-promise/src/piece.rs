@@ -129,9 +129,13 @@ impl Piece {
         Ok(path)
     }
 
-    /// What the save dialog offers: where it was saved, or a new name.
-    pub fn suggested(&self) -> PathBuf {
-        self.saved_to.clone().unwrap_or_else(|| PathBuf::from(format!("{UNTITLED}.{}", zyme_format::EXTENSION)))
+    /// What the save dialog offers: where it was saved, or a new name in
+    /// `folder` (the output folder) when it hasn't been.
+    pub fn suggested(&self, folder: Option<&Path>) -> PathBuf {
+        self.saved_to.clone().unwrap_or_else(|| {
+            let name = format!("{UNTITLED}.{}", zyme_format::EXTENSION);
+            folder.map_or_else(|| PathBuf::from(&name), |folder| folder.join(&name))
+        })
     }
 }
 
@@ -148,6 +152,15 @@ pub fn zyme_path(path: &Path) -> PathBuf {
     name.push(".");
     name.push(zyme_format::EXTENSION);
     PathBuf::from(name)
+}
+
+/// Reads a drawn picture: a raster, or a `.zyme` piece flattened onto a
+/// transparent canvas its size, since Promise works one layer at a time.
+pub fn read(path: &Path) -> Result<RgbaImage, String> {
+    if zyme_io::is_piece(path) {
+        return zyme_format::load(path).map(|doc| zyme_format::flatten(&doc)).map_err(|e| e.to_string());
+    }
+    image::open(path).map(|image| image.to_rgba8()).map_err(|e| e.to_string())
 }
 
 /// Scales an imported image to land at most 65% of the canvas on each side,
@@ -173,7 +186,8 @@ mod tests {
         assert_eq!(zyme_path(Path::new("/p/collage.zyme")), Path::new("/p/collage.zyme"));
         assert_eq!(zyme_path(Path::new("/p/collage.ZYME")), Path::new("/p/collage.ZYME"));
         assert_eq!(zyme_path(Path::new("/p/collage.png")), Path::new("/p/collage.png.zyme"));
-        assert_eq!(Piece::new().suggested(), Path::new("untitled.zyme"));
+        assert_eq!(Piece::new().suggested(None), Path::new("untitled.zyme"));
+        assert_eq!(Piece::new().suggested(Some(Path::new("/z/out"))), Path::new("/z/out/untitled.zyme"));
     }
 
     #[test]
@@ -188,7 +202,7 @@ mod tests {
         let first = piece.save(Some(&dir.join("mine"))).expect("first save");
         assert_eq!(first, dir.join("mine.zyme"));
         assert!(!piece.unsaved);
-        assert_eq!(piece.suggested(), first);
+        assert_eq!(piece.suggested(Some(&dir)), first);
 
         let second = piece.save(Some(&dir.join("other.zyme"))).expect("save as");
         assert_eq!(piece.saved_to.as_deref(), Some(second.as_path()));

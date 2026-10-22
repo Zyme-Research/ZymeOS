@@ -1,7 +1,8 @@
 // Promise: a collage tool with no undo. The tools run down the left, each
 // fading as its strokes are spent; the canvas is in the middle; the tool's
-// settings and the layers are on the right. Import, New, Save and Save As are along
-// the top.
+// settings and the layers are on the right. Import, Settings, New, Save and Save As
+// are along the top; Settings opens a panel under it with the input and output
+// folders, which are Promise's entry in the central io.json.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZSlider } from "@zyme/controls.slint";
 
@@ -84,6 +85,45 @@ component ToolTile inherits Rectangle {
     }
 }
 
+// One folder in the settings panel: its name, the path and Choose…, and a
+// line under them.
+component FolderSetting inherits VerticalLayout {
+    in property <string> label;
+    in property <string> path;
+    in property <string> note;
+    in property <bool> alarm;
+    callback choose();
+
+    spacing: 6px;
+    Label {
+        text: root.label;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.path;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            ZButton {
+                text: "Choose…";
+                clicked => { root.choose(); }
+            }
+        }
+    }
+    Text {
+        text: root.note;
+        font-size: Theme.text-xs;
+        color: root.alarm ? Theme.alarm : Theme.muted;
+        wrap: word-wrap;
+    }
+}
+
 export component App inherits AppWindow {
     title: "Promise";
     preferred-width: 1280px;
@@ -108,6 +148,15 @@ export component App inherits AppWindow {
     in property <int> blend: -1;
     in property <[Node]> nodes;
     in property <string> status;
+    // The settings panel: the folders as set, shown with ~, and what to say
+    // under each (a missing one, where Save opens).
+    in-out property <bool> settings-open;
+    in property <string> input-folder;
+    in property <string> input-note;
+    in property <string> output-folder;
+    in property <string> output-note;
+    // Where Import draws from now: the input folder, or its fallback.
+    in property <string> draws-from: "~/Zyme/Default";
 
     callback tool-chosen(int);
     callback import();
@@ -120,6 +169,8 @@ export component App inherits AppWindow {
     callback pressed(float, float);
     callback moved(float, float);
     callback released();
+    callback choose-input();
+    callback choose-output();
 
     property <[string]> blends: ["Normal", "Multiply", "Screen", "Darken", "Lighten"];
     property <[string]> initials: ["N", "M", "S", "D", "L"];
@@ -137,6 +188,10 @@ export component App inherits AppWindow {
             }
             if event.modifiers.control || event.modifiers.alt {
                 return reject;
+            }
+            if root.settings-open && event.text == Key.Escape {
+                root.settings-open = false;
+                return accept;
             }
             if event.text == "v" { root.tool-chosen(0); return accept; }
             if event.text == "b" { root.tool-chosen(1); return accept; }
@@ -180,6 +235,14 @@ export component App inherits AppWindow {
                     color: Theme.muted;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Settings";
+                        active: root.settings-open;
+                        clicked => { root.settings-open = !root.settings-open; keys.focus(); }
+                    }
                 }
                 VerticalLayout {
                     alignment: center;
@@ -331,7 +394,7 @@ export component App inherits AppWindow {
                     }
                     HRule { }
                     if root.layers.length == 0: Text {
-                        text: "Import to drop in a picture from ~/Zyme/Default.";
+                        text: "Import to drop in a picture from " + root.draws-from + ".";
                         font-size: Theme.text-sm;
                         color: Theme.muted;
                         wrap: word-wrap;
@@ -375,6 +438,45 @@ export component App inherits AppWindow {
                             clicked => { root.blend-chosen(index); keys.focus(); }
                         }
                     }
+                }
+            }
+        }
+
+        // The settings panel, under the top bar at the right, over the
+        // canvas. A press inside it stays inside it.
+        if root.settings-open: Rectangle {
+            x: parent.width - self.width - 16px;
+            y: 44px + 8px;
+            width: 420px;
+            height: panel.preferred-height;
+            background: Theme.ground;
+            border-width: Theme.hairline;
+            border-color: Theme.line;
+
+            TouchArea { }
+
+            panel := VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+
+                Label {
+                    text: "SETTINGS";
+                }
+                HRule { }
+                FolderSetting {
+                    label: "INPUT FOLDER";
+                    path: root.input-folder;
+                    note: root.input-note != "" ? root.input-note : "Import draws from here and its subfolders.";
+                    alarm: root.input-note != "";
+                    choose => { root.choose-input(); keys.focus(); }
+                }
+                Rectangle { height: 4px; }
+                FolderSetting {
+                    label: "OUTPUT FOLDER";
+                    path: root.output-folder;
+                    note: root.output-note;
+                    alarm: root.output-note != "Save opens here.";
+                    choose => { root.choose-output(); keys.focus(); }
                 }
             }
         }
