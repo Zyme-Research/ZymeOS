@@ -1,7 +1,7 @@
 [package]
 name = "zyme-library"
-version = "0.8.0"
-description = "Zyme OS library: the pictures in ~/Zyme and the folders you add, and where each came from"
+version = "0.9.0"
+description = "Zyme OS library: every picture in your home folder and drives, ~/Zyme and the folders you add, and where each came from"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -31,7 +31,8 @@ serde_json = "1"
 # (decisions-log.md, 22 October 2026). And a random pick, seedable for tests.
 ureq = "3"
 fastrand = "2"
-# Thumbnails, large views and pulls report back to the UI thread.
+# Thumbnails, large views, pulls and All files' index report back to the UI
+# thread. The index is kept in <cache>/zyme/library-index.json (dirs, above).
 futures-channel = "0.3"
 futures-core = "0.3"
 

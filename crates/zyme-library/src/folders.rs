@@ -6,7 +6,6 @@
 //! off the sidebar leaves its files alone. Nothing here touches the UI, so
 //! it's tested without a window.
 
-use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -114,27 +113,6 @@ pub fn subfolders(dir: &Path, hidden: &[PathBuf]) -> Vec<PathBuf> {
     found
 }
 
-/// The most folders All files gathers from, so adding a folder like `/`
-/// can't stall the window. A home-wide index replaces this ([36]).
-pub const MAX_FOLDERS: usize = 2000;
-
-/// `root` and every folder under it the sidebar would list, depth first,
-/// added to `out`. A folder reached twice (through a link, or a root inside
-/// another) is gathered once, and the walk stops at [`MAX_FOLDERS`].
-pub fn walk(root: &Path, hidden: &[PathBuf], seen: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
-    if out.len() >= MAX_FOLDERS || !root.is_dir() {
-        return;
-    }
-    let real = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-    if !seen.insert(real) {
-        return;
-    }
-    out.push(root.to_owned());
-    for sub in subfolders(root, hidden) {
-        walk(&sub, hidden, seen, out);
-    }
-}
-
 fn settings_path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("zyme").join("library.json"))
 }
@@ -166,6 +144,14 @@ pub fn item(path: PathBuf) -> Option<Item> {
     let picture =
         !name.starts_with('.') && zyme_thumbs::can_thumbnail(&kind) && (path.is_file() || zyme_thumbs::is_bundle(&path));
     picture.then_some(Item { name, path, kind })
+}
+
+/// A picture the index found, as the grid shows it: named from its path,
+/// without going back to the disk.
+pub fn named(path: &Path) -> Option<Item> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let kind = path.extension()?.to_string_lossy().to_lowercase();
+    Some(Item { name, path: path.to_owned(), kind })
 }
 
 /// By name, case aside, then by path so pictures with one name from several
@@ -232,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn subfolders_and_walk() {
+    fn subfolders_the_sidebar_lists() {
         let dir = scratch("walk");
         for sub in ["b/deep", "A", ".hidden", "gone/x", "collage.zyme"] {
             fs::create_dir_all(dir.join(sub)).expect("folder");
@@ -241,16 +227,6 @@ mod tests {
         fs::write(dir.join("a.png"), "x").expect("file");
         let hidden = [dir.join("gone")];
         assert_eq!(subfolders(&dir, &hidden), [dir.join("A"), dir.join("b")]);
-
-        let mut out = Vec::new();
-        walk(&dir, &hidden, &mut HashSet::new(), &mut out);
-        assert_eq!(out, [dir.clone(), dir.join("A"), dir.join("b"), dir.join("b/deep")]);
-        // A root already gathered adds nothing.
-        let mut seen = HashSet::new();
-        let mut again = Vec::new();
-        walk(&dir, &hidden, &mut seen, &mut again);
-        walk(&dir.join("b"), &hidden, &mut seen, &mut again);
-        assert_eq!(again.len(), 4);
         let _ = fs::remove_dir_all(&dir);
     }
 

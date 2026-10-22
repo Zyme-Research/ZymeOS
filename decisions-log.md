@@ -6,6 +6,10 @@
 
 ---
 
+## 2026-10-22 — All files' home-wide index: built
+
+- **Built (#55):** step 6 of the order below. zyme-library 0.9.0: All files is every PNG, JPEG, WebP and `.zyme` piece in the home folder, on the mounted drives (`/media`, `/mnt`, `/run/media`; `/Volumes`; other drive letters) and in any added folder, newest first, kept by `src/index.rs` on a thread: built at start, saved in `<cache>/zyme/library-index.json` (JSON), shown at once on the next start, rescanned by folder modification times every 10 s (or ten times the last rescan's length, if longer) and at once after the library changes something. Skipped: dot names, the inside of bundles, app data at the home folder's top (`snap`, `~/Library`, `AppData`), Windows' system folders, icon themes (`icons`/`pixmaps` inside a `share`) and package trees (`node_modules`, `site-packages`, `dist-packages`); links to folders aren't followed. The tag list and lineage read the folders the index found records in, replacing [32]'s 2000-folder walk. The grid makes cells and keeps thumbnails only for what's on screen and a screen either side. → `apps/library.md` §2, `components.md`
+
 ## 2026-10-22 — Input/output badges in the library: built
 
 - **Built (#54):** step 5 of the order below. zyme-library 0.8.0 reads `io.json` through `zyme-io` 0.3.0's new `Watch` (every entry, re-read on change; writes one field of one app's entry). A folder that's an app's input shows an `in` badge after its name in FOLDERS, an output an `out` badge (mono, hairline box); hovering lists "Input for Promise" and so on. A folder's menu has **Use as input for ▸** and **Use as output for ▸**, each a second `ZMenu` of the apps with the current one checked. Changes made elsewhere show on the 1-second tick. → `apps/library.md` §2, `components.md`

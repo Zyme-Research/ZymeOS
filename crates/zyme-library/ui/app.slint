@@ -462,7 +462,13 @@ export component App inherits AppWindow {
     in property <bool> all-current;
     in property <[Folder]> folders;
     in property <[TagRow]> tags;
+    // The cells of the pictures on screen and a screen either side: `cells[0]`
+    // is picture `first` of `total`. The window says what's on screen
+    // through `on-screen(first, end)` as it scrolls or resizes.
     in property <[Cell]> cells;
+    in property <int> total;
+    in property <int> first;
+    callback on-screen(int, int);
     in property <[LineStep]> steps;
     // How many folders Remove from sidebar has hidden.
     in property <int> hidden-count;
@@ -535,6 +541,15 @@ export component App inherits AppWindow {
     property <length> cell-width: root.size * 1px + 12px;
     property <length> cell-height: root.size * 1px + 34px;
     property <int> columns: max(1, floor((body.width - 16px) / root.cell-width));
+    changed columns => { root.report-visible(); }
+
+    // Which pictures the grid's viewport shows, by row, so only those get
+    // cells and thumbnails.
+    function report-visible() {
+        root.on-screen(
+            max(0, floor((-grid.content-y - 8px) / root.cell-height)) * root.columns,
+            max(0, ceil((-grid.content-y + grid.height - 8px) / root.cell-height)) * root.columns);
+    }
 
     // A name being edited is confirmed by a press anywhere else in the
     // sidebar, as on the desktop; one never typed in is let be.
@@ -781,7 +796,10 @@ export component App inherits AppWindow {
 
                         grid := Flickable {
                             content-width: self.width;
-                            content-height: max(self.height, ceil(root.cells.length / root.columns) * root.cell-height + 16px);
+                            content-height: max(self.height, ceil(root.total / root.columns) * root.cell-height + 16px);
+                            init => { root.report-visible(); }
+                            changed content-y => { root.report-visible(); }
+                            changed height => { root.report-visible(); }
 
                             // A click between pictures clears the selection.
                             TouchArea {
@@ -795,17 +813,17 @@ export component App inherits AppWindow {
                             }
 
                             for item[index] in root.cells: GridCell {
-                                x: 8px + mod(index, root.columns) * root.cell-width;
-                                y: 8px + floor(index / root.columns) * root.cell-height;
+                                x: 8px + mod(root.first + index, root.columns) * root.cell-width;
+                                y: 8px + floor((root.first + index) / root.columns) * root.cell-height;
                                 width: root.cell-width - 4px;
                                 height: root.cell-height - 4px;
                                 item: item;
                                 pressed(ctrl, shift) => {
-                                    root.press(index, ctrl, shift);
+                                    root.press(root.first + index, ctrl, shift);
                                     keys.focus();
                                 }
                                 activated => {
-                                    root.open-item(index);
+                                    root.open-item(root.first + index);
                                     keys.focus();
                                 }
                             }
@@ -817,7 +835,7 @@ export component App inherits AppWindow {
                             offset <=> grid.content-y;
                         }
 
-                        if root.cells.length == 0: VerticalLayout {
+                        if root.total == 0: VerticalLayout {
                             alignment: center;
                             spacing: 14px;
                             Text {

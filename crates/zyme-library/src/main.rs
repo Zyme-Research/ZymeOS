@@ -3,24 +3,33 @@
 //! where each one came from (`apps/library.md`).
 //!
 //! The files are the truth. The added folders and the hidden ones are an app
-//! setting; tags live in a hidden file in each folder; nothing is imported,
-//! copied or indexed, and a folder is read when it's opened.
+//! setting; tags live in a hidden file in each folder; nothing is imported
+//! or copied, and a folder is read when it's opened. All files alone comes
+//! from an index, which is a cache of the disk.
 //!
 //! The sidebar reads All files, then FOLDERS, then TAGS. FOLDERS is the
 //! folders inside `~/Zyme` (made if missing, on every platform), then the
 //! ones added from elsewhere, each a tree of its subfolders. All files is
-//! every picture in those folders and `~/Zyme`'s own loose ones, gathered as
-//! a tag's are, and it's where the library opens (the desktop's launcher
-//! opens it there). New folder makes `~/Zyme/untitled folder` and opens its
-//! name for renaming; a folder's right-click menu renames it, takes it off
-//! the sidebar or moves it to the trash (`decisions-log.md`, 22 October 2026).
+//! every picture in the home folder and on the mounted drives (and in the
+//! added folders, wherever they are), `.zyme` pieces as one picture each,
+//! newest first, and it's where the library opens (the desktop's launcher
+//! opens it there). It's kept by `index` on a thread of its own and saved
+//! in the cache, so it shows at once on the next start and fills as the
+//! walk goes on the first (`decisions-log.md`, 22 October 2026). New folder
+//! makes `~/Zyme/untitled folder` and opens its name for renaming; a
+//! folder's right-click menu renames it, takes it off the sidebar or moves
+//! it to the trash.
 //!
-//! The view on screen follows the disk: once a second a stamp of each of its
-//! folders' names, kinds and times (`zyme_files::listing::Stamp`, the
-//! desktop's and `zyme-files`' too) is compared, and the view is read again
-//! only when one changed. A folder view watches its folder and All files
-//! watches every folder; a tag view isn't watched. The sidebar's tree is
-//! read again on the same tick.
+//! The view on screen follows the disk. A folder view: once a second a
+//! stamp of its folder's names, kinds and times (`zyme_files::listing::Stamp`,
+//! the desktop's and `zyme-files`' too) is compared, and it's read again only
+//! when it changed. All files: the index rescans every ten seconds, or at
+//! once after the library changes something, and sends what changed. A tag
+//! view isn't watched. The sidebar's tree is read again on the 1 s tick.
+//!
+//! The grid only makes cells for the pictures on screen and a screen either
+//! side (`Library::shown`), and only keeps their thumbnails: All files can
+//! be tens of thousands of pictures.
 //!
 //! A folder that's some app's input or output (`<config>/zyme/io.json`,
 //! through `zyme_io::Watch`) carries a badge in FOLDERS, and its menu's
@@ -40,6 +49,7 @@
 //! threads and arrive back on the UI thread.
 
 mod folders;
+mod index;
 mod lineage;
 mod provenance;
 mod pull;
@@ -48,10 +58,11 @@ mod tags;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -73,7 +84,8 @@ type View = (PathBuf, Option<RgbaImage>);
 /// What the grid holds.
 #[derive(Debug, Clone, PartialEq)]
 enum Showing {
-    /// Every picture in `~/Zyme` and the sidebar's folders.
+    /// Every picture in the index: the home folder, the drives and the
+    /// added folders.
     All,
     /// One folder in the sidebar's trees.
     Folder(PathBuf),
@@ -125,6 +137,10 @@ struct Pulling {
 /// What "New folder" calls a folder before it's renamed, as on the desktop.
 const UNTITLED: &str = "untitled folder";
 
+/// How many pictures the grid holds cells for before the window has said
+/// what's on screen.
+const FIRST_SCREEN: usize = 120;
+
 struct Library {
     settings: Settings,
     /// `~/Zyme`; `None` only where there's no home folder at all.
@@ -134,9 +150,18 @@ struct Library {
     tree: Vec<Node>,
     /// The folders whose subfolders show. Not saved: the tree opens folded.
     expanded: HashSet<PathBuf>,
-    /// Every folder All files gathers from, `~/Zyme` first: the trees all
-    /// the way down. Also where a server's URL is looked for.
-    dirs: Vec<PathBuf>,
+    /// Every folder the index found a tag file or a provenance record in:
+    /// what the tag list reads, and where a server's URL is looked for.
+    recorded: Vec<PathBuf>,
+    /// Every picture in the index, newest first, as last sent.
+    all: Vec<index::Picture>,
+    /// The index is still walking: more pictures may come.
+    indexing: bool,
+    /// Where the index looks before `~/Zyme` and the added folders join:
+    /// the home folder and the drives, or nothing in tests.
+    machine: index::Roots,
+    /// Tells the index's thread where to look, and to look now.
+    indexer: Option<mpsc::Sender<index::Roots>>,
     /// The folder whose name is being edited in the sidebar.
     renaming: Option<PathBuf>,
     /// Settings are written when they change; off in tests, which must never
@@ -147,13 +172,19 @@ struct Library {
     /// watched.
     watched: Option<Watched>,
     items: Vec<Item>,
+    /// The pictures on screen, by place in `items`, as the window last said.
+    visible: Range<usize>,
+    /// The pictures the grid has cells for: those on screen and a screen
+    /// either side. `cells` row 0 is `items[shown.start]`.
+    shown: Range<usize>,
     /// By path, so it survives the grid changing under it.
     selection: HashSet<PathBuf>,
     /// Where a shift-click range starts.
     anchor: Option<usize>,
     tags: tags::Index,
     error: String,
-    /// Thumbnails so far, with the size each was made at.
+    /// Thumbnails of the pictures with cells, the lineage panel's and the
+    /// one selected, with the size each was made at.
     thumbs: HashMap<PathBuf, (Size, Image)>,
     unthumbable: HashSet<PathBuf>,
     /// One for the grid and one for the lineage panel, so asking for one
@@ -201,12 +232,18 @@ impl Library {
             home,
             tree: Vec::new(),
             expanded: HashSet::new(),
-            dirs: Vec::new(),
+            recorded: Vec::new(),
+            all: Vec::new(),
+            indexing: false,
+            machine: index::Roots::default(),
+            indexer: None,
             renaming: None,
             saves: true,
             showing: Showing::All,
             watched: None,
             items: Vec::new(),
+            visible: 0..FIRST_SCREEN,
+            shown: 0..0,
             selection: HashSet::new(),
             anchor: None,
             tags: tags::Index::default(),
@@ -275,23 +312,67 @@ impl Library {
         }
     }
 
-    /// Walks the trees all the way down for the folders All files gathers
-    /// from: `~/Zyme` itself, then everything under it and each added folder.
-    fn refresh_dirs(&mut self) {
-        let mut dirs = Vec::new();
-        let mut seen = HashSet::new();
-        for root in self.home.iter().chain(&self.settings.folders) {
-            folders::walk(root, &self.settings.hidden, &mut seen, &mut dirs);
+    /// Where the index looks: the home folder and the drives, `~/Zyme`
+    /// (which is in the home folder, but not in tests) and the added
+    /// folders, wherever they are.
+    fn roots(&self) -> index::Roots {
+        let mut roots = self.machine.clone();
+        for dir in self.home.iter().chain(&self.settings.folders) {
+            roots.add(dir);
         }
-        self.dirs = dirs;
+        roots
     }
 
-    /// Reads every gathered folder's tags again, forgetting folders that
-    /// have left the sidebar.
+    /// Asks the index to look again now, at the roots as they are: after the
+    /// library changed something on disk or in the folder list.
+    fn reindex(&self) {
+        if let Some(indexer) = &self.indexer {
+            let _ = indexer.send(self.roots());
+        }
+    }
+
+    /// What the index sent: every picture, and the folders with records.
+    /// Pictures whose time changed have their thumbnails made again; the
+    /// tags are read again if a folder gained or lost its file; All files
+    /// is shown again if it's open.
+    fn index_update(&mut self, snapshot: index::Snapshot) {
+        let before: HashMap<&Path, u64> = self.all.iter().map(|picture| (picture.path.as_path(), picture.modified)).collect();
+        let touched: Vec<PathBuf> = snapshot
+            .pictures
+            .iter()
+            .filter(|picture| before.get(picture.path.as_path()).is_some_and(|modified| *modified != picture.modified))
+            .map(|picture| picture.path.clone())
+            .collect();
+        for path in touched {
+            self.thumbs.remove(&path);
+            self.unthumbable.remove(&path);
+        }
+        self.all = snapshot.pictures;
+        self.indexing = snapshot.building;
+        if snapshot.recorded != self.recorded {
+            self.recorded = snapshot.recorded;
+            self.reload_all_tags();
+        }
+        if self.showing == Showing::All {
+            self.open_all();
+        }
+    }
+
+    /// Whether `path` is in a folder taken off the sidebar: its pictures
+    /// and tags are left out of All files and the tag list too.
+    fn is_hidden(&self, path: &Path) -> bool {
+        self.settings.hidden.iter().any(|hidden| path.starts_with(hidden))
+    }
+
+    /// Reads the tags of every folder the index found a record in, and the
+    /// open folder's, forgetting the rest.
     fn reload_all_tags(&mut self) {
-        self.refresh_dirs();
         self.tags.folders.clear();
-        for dir in self.dirs.clone() {
+        let mut dirs: Vec<PathBuf> = self.recorded.iter().filter(|dir| !self.is_hidden(dir)).cloned().collect();
+        if let Showing::Folder(open) = &self.showing {
+            dirs.push(open.clone());
+        }
+        for dir in dirs {
             self.reload_tags(&dir);
         }
     }
@@ -328,32 +409,20 @@ impl Library {
         }
     }
 
-    /// Gathers every picture in `~/Zyme` and the sidebar's folders, all the
-    /// way down, as a tag's are. A folder that's gone (unmounted, moved)
-    /// adds nothing.
+    /// Shows every picture in the index, newest first, but those in folders
+    /// taken off the sidebar. Nothing is read from disk: the index's thread
+    /// did that, and sends what changes.
     fn open_all(&mut self) {
-        self.refresh_dirs();
-        let dirs = self.dirs.clone();
-        // Before the read, so a change made during it shows at the next poll.
-        let watched = Watched::new(Showing::All, &dirs);
-        let mut items = Vec::new();
-        for dir in &dirs {
-            self.reload_tags(dir);
-            match folders::scan(dir) {
-                Ok(found) => items.extend(found),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => self.error = format!("can't read {}: {err}", dir.display()),
-            }
-        }
-        folders::sort(&mut items);
+        let items = self.all.iter().filter(|picture| !self.is_hidden(&picture.path)).filter_map(|picture| folders::named(&picture.path)).collect();
         self.show(Showing::All, items);
-        self.watched = Some(watched);
+        self.watched = None;
     }
 
-    /// The poll: reads the sidebar's tree again, then shows the folder or All files view again if anything in it
-    /// changed on disk, and drops the thumbnails of pictures whose time
-    /// changed so they're made again. The selection keeps what's still
-    /// there, and tags are read again with it. True when it did.
+    /// The poll: reads the sidebar's tree and `io.json` again, then shows the
+    /// folder view again if anything in it changed on disk, and drops the
+    /// thumbnails of pictures whose time changed so they're made again. The
+    /// selection keeps what's still there, and tags are read again with it.
+    /// All files follows the index instead. True when anything changed.
     fn follow_disk(&mut self) -> bool {
         let tree_changed = self.refresh_sidebar() | self.refresh_io();
         // A folder that's gone from under its view leaves for All files.
@@ -367,7 +436,7 @@ impl Library {
         self.follow_view() || tree_changed
     }
 
-    /// Shows the folder or All files view again if anything in it changed.
+    /// Shows the folder view again if anything in it changed.
     fn follow_view(&mut self) -> bool {
         let Some(watched) = self.watched.as_ref().filter(|watched| self.showing == watched.showing) else {
             return false;
@@ -409,16 +478,44 @@ impl Library {
         self.items = items;
         let shown: HashSet<&PathBuf> = self.items.iter().map(|item| &item.path).collect();
         self.selection.retain(|path| shown.contains(path));
-        // Thumbnails for pictures no longer shown won't be wanted again soon.
-        self.thumbs.retain(|path, _| shown.contains(path));
         self.unthumbable.retain(|path| shown.contains(path));
-        let cells: Vec<Cell> = self
-            .items
+        self.refresh_lineage();
+        self.rebuild_cells();
+    }
+
+    /// The window says which pictures are on screen. The grid's cells move
+    /// only when that leaves the ones it has. True when they did.
+    fn set_visible(&mut self, first: usize, end: usize) -> bool {
+        self.visible = first..end.max(first);
+        let len = self.items.len();
+        let on_screen = self.visible.start.min(len)..self.visible.end.min(len);
+        if self.shown.start <= on_screen.start && on_screen.end <= self.shown.end {
+            return false;
+        }
+        self.rebuild_cells();
+        true
+    }
+
+    /// Makes the grid's cells for the pictures on screen and a screen
+    /// either side, lets go of thumbnails no longer wanted, and asks for
+    /// the missing ones.
+    fn rebuild_cells(&mut self) {
+        let len = self.items.len();
+        let screen = self.visible.len().max(1);
+        let start = self.visible.start.saturating_sub(screen).min(len);
+        self.shown = start..self.visible.end.saturating_add(screen).min(len).max(start);
+        let cells: Vec<Cell> = self.items[self.shown.clone()]
             .iter()
             .map(|item| cell(item, self.thumbs.get(&item.path).map(|(_, image)| image.clone()), self.selection.contains(&item.path)))
             .collect();
         self.cells.set_vec(cells);
-        self.refresh_lineage();
+        let keep: HashSet<&PathBuf> = self.items[self.shown.clone()]
+            .iter()
+            .map(|item| &item.path)
+            .chain(self.step_paths.iter().flatten())
+            .chain(self.selection.iter().filter(|_| self.selection.len() == 1))
+            .collect();
+        self.thumbs.retain(|path, _| keep.contains(path));
         self.request_thumbnails();
     }
 
@@ -455,6 +552,7 @@ impl Library {
                 self.refresh_sidebar();
                 self.reload_all_tags();
                 self.open_folder(dir);
+                self.reindex();
             }
         }
     }
@@ -472,6 +570,7 @@ impl Library {
                 self.refresh_sidebar();
                 self.open_folder(dir.clone());
                 self.renaming = Some(dir);
+                self.reindex();
             }
             Err(err) => self.error = err,
         }
@@ -510,6 +609,14 @@ impl Library {
         self.settings.hidden.iter_mut().for_each(follow);
         self.save_settings();
         self.expanded = self.expanded.drain().map(|path| folders::rebase(&path, &from, &to).unwrap_or(path)).collect();
+        // Until the index has been round, what it knew under the old name is
+        // under the new one.
+        for dir in &mut self.recorded {
+            if let Some(moved) = folders::rebase(dir, &from, &to) {
+                *dir = moved;
+            }
+        }
+        self.reindex();
         self.refresh_sidebar();
         self.reload_all_tags();
         match self.showing.clone() {
@@ -558,6 +665,7 @@ impl Library {
         }
         self.refresh_sidebar();
         self.reload_all_tags();
+        self.reindex();
         match &self.showing {
             Showing::Folder(open) if open.starts_with(dir) => self.open_all(),
             _ => self.reshow(),
@@ -704,6 +812,7 @@ impl Library {
                 let note = pull_summary(pulling, cancelled);
                 self.pull_note = Some((pulling.dir.clone(), note));
                 self.pulling = None;
+                self.reindex();
             }
         }
     }
@@ -792,7 +901,7 @@ impl Library {
 
     /// Patches the grid's selection marks and redoes the lineage panel.
     fn selection_changed(&mut self) {
-        for (index, item) in self.items.iter().enumerate() {
+        for (index, item) in self.items[self.shown.clone()].iter().enumerate() {
             let selected = self.selection.contains(&item.path);
             if let Some(mut row) = self.cells.row_data(index)
                 && row.selected != selected
@@ -840,6 +949,10 @@ impl Library {
             self.error = format!("can't tag {}: its name isn't UTF-8", path.display());
         }
         for (dir, names) in by_folder {
+            // A folder All files reached with no tags yet is read now.
+            if !self.tags.folders.contains_key(&dir) {
+                self.reload_tags(&dir);
+            }
             // Left out when its tag file couldn't be read: never written over.
             let Some(tags) = self.tags.folders.get_mut(&dir) else {
                 self.error = format!("can't tag in {}: its tag file couldn't be read", dir.display());
@@ -851,6 +964,10 @@ impl Library {
             if let Err(err) = tags.save(&dir) {
                 self.error = format!("can't save the tags in {}: {err}", dir.display());
                 self.reload_tags(&dir);
+            } else if !self.recorded.contains(&dir) {
+                // Kept in the tag list until the index finds its new file.
+                self.recorded.push(dir);
+                self.reindex();
             }
         }
         if matches!(self.showing, Showing::Tag(_)) {
@@ -902,13 +1019,16 @@ impl Library {
         Size::at_least((self.settings.size as f32 * self.scale).ceil() as u32)
     }
 
-    /// Asks for the grid's thumbnails that are missing or too small, in
-    /// order. A smaller one keeps showing until the larger arrives.
+    /// Asks for the thumbnails of the pictures with cells that are missing
+    /// or too small, those on screen first. A smaller one keeps showing
+    /// until the larger arrives.
     fn request_thumbnails(&mut self) {
         let want = self.wanted();
-        let paths = self
-            .items
+        let on_screen = self.visible.start.clamp(self.shown.start, self.shown.end)..self.visible.end.clamp(self.shown.start, self.shown.end);
+        let paths = self.items[on_screen.clone()]
             .iter()
+            .chain(&self.items[self.shown.start..on_screen.start])
+            .chain(&self.items[on_screen.end..self.shown.end])
             .filter(|item| !self.unthumbable.contains(&item.path))
             .filter(|item| self.thumbs.get(&item.path).is_none_or(|(size, _)| *size < want))
             .map(|item| item.path.clone())
@@ -929,7 +1049,7 @@ impl Library {
             return;
         }
         let image = to_image(&pixels);
-        if let Some(index) = self.items.iter().position(|item| item.path == done.path)
+        if let Some(index) = self.items[self.shown.clone()].iter().position(|item| item.path == done.path)
             && let Some(mut row) = self.cells.row_data(index)
         {
             row.thumb = image.clone();
@@ -958,8 +1078,8 @@ impl Library {
                 _ => None,
             }
         };
-        // A server's URL leads into the sidebar's folders, by their provenance.
-        let roots: Vec<&Path> = self.dirs.iter().map(PathBuf::as_path).collect();
+        // A server's URL leads into the folders with records, by their provenance.
+        let roots: Vec<&Path> = self.recorded.iter().map(PathBuf::as_path).collect();
         let strips = only.map(|path| lineage::lineage(&path, &roots)).unwrap_or_default();
         let mut rows = Vec::new();
         self.step_paths.clear();
@@ -1050,12 +1170,15 @@ impl Library {
             .collect();
         app.set_tags(ModelRc::from(Rc::new(VecModel::from(listed))));
         let (title, subtitle) = match &self.showing {
-            Showing::All => ("All files".to_owned(), "~/Zyme and every folder".to_owned()),
+            Showing::All if self.indexing => ("All files".to_owned(), "home folder and drives · indexing…".to_owned()),
+            Showing::All => ("All files".to_owned(), "home folder and drives, newest first".to_owned()),
             Showing::Folder(dir) => (folders::label(dir), dir.display().to_string()),
             Showing::Tag(tag) => (tag.clone(), "tag · every folder".to_owned()),
         };
         app.set_title_text(title.into());
         app.set_subtitle(subtitle.into());
+        app.set_total(self.items.len() as i32);
+        app.set_first(self.shown.start as i32);
         app.set_count(match self.items.len() {
             1 => "1 picture".into(),
             n => format!("{n} pictures").into(),
@@ -1184,12 +1307,20 @@ fn main() -> Result<(), slint::PlatformError> {
     let (thumbs, thumb_results) = futures_channel::mpsc::unbounded();
     let (views, view_results) = futures_channel::mpsc::unbounded();
     let (pulls, pull_results) = futures_channel::mpsc::unbounded();
+    let (snapshots, snapshot_results) = futures_channel::mpsc::unbounded();
     let mut library = Library::new(Settings::load(), zyme_io::home(), &thumbs, views, pulls);
     library.scale = app.window().scale_factor();
     library.io = zyme_io::Config::open().map(Watch::new);
     app.set_cells(ModelRc::from(Rc::clone(&library.cells)));
     app.set_steps(ModelRc::from(Rc::clone(&library.steps)));
     app.set_folders(ModelRc::from(Rc::clone(&library.folder_rows)));
+    // All files as the last run left it, at once; the index's thread then
+    // brings it up to date (or walks everything, the first time).
+    let file = index::Index::file();
+    let saved = file.as_deref().map(index::Index::load).unwrap_or_default();
+    library.index_update(saved.snapshot(saved.is_empty()));
+    library.machine = index::Roots::machine();
+    library.indexer = Some(index::spawn(saved, library.roots(), file, snapshots));
     library.open_all();
     library.present(&app);
 
@@ -1197,6 +1328,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ctx.receive(thumb_results, Library::thumbnail_done)?;
     ctx.receive(view_results, Library::view_done)?;
     ctx.receive(pull_results, Library::pull_event)?;
+    ctx.receive(snapshot_results, Library::index_update)?;
     wire(&app, &ctx);
 
     // Watches for the view on screen changing on disk, once a second.
@@ -1285,6 +1417,16 @@ fn wire(app: &App, ctx: &Ctx) {
     });
     let c = ctx.clone();
     app.on_cancel_pull(move || c.act(Library::cancel_pull));
+    // Scrolling: not an action, so the status line stays, and the window is
+    // only told when the cells moved.
+    let c = ctx.clone();
+    app.on_on_screen(move |first, end| {
+        let Some(app) = c.app.upgrade() else { return };
+        let mut library = c.library.borrow_mut();
+        if library.set_visible(first.max(0) as usize, end.max(0) as usize) {
+            library.present(&app);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -1302,13 +1444,19 @@ mod tests {
             fs::create_dir_all(root.join(folder)).expect("folder");
             fs::write(root.join(folder).join(file), "x").expect("file");
         }
+        library_over(&root)
+    }
+
+    /// A library over `root`'s `a` and `b`, with `root/Zyme` its home and
+    /// nothing indexed yet: the machine's roots are left out.
+    fn library_over(root: &Path) -> (Library, PathBuf) {
         let settings = Settings { folders: vec![root.join("a"), root.join("b")], ..Settings::default() };
         let (thumbs, _) = futures_channel::mpsc::unbounded();
         let (views, _) = futures_channel::mpsc::unbounded();
         let (pulls, _) = futures_channel::mpsc::unbounded();
         let mut library = Library::new(settings, Some(root.join("Zyme")), &thumbs, views, pulls);
         library.saves = false;
-        (library, root)
+        (library, root.to_owned())
     }
 
     /// The sidebar's FOLDERS, by name, indented two spaces a level.
@@ -1324,6 +1472,22 @@ mod tests {
         library.items.iter().map(|item| item.name.as_str()).collect()
     }
 
+    /// The names shown, by name: for All files, whose order is by time.
+    fn sorted(library: &Library) -> Vec<&str> {
+        let mut names = names(library);
+        names.sort_unstable();
+        names
+    }
+
+    /// Indexes the library's roots afresh, as its thread would, and shows
+    /// what it found.
+    fn indexed(library: &mut Library) -> index::Index {
+        let mut index = index::Index::default();
+        index.rescan(&library.roots(), &mut |_| {});
+        library.index_update(index.snapshot(false));
+        index
+    }
+
     fn select(library: &mut Library, name: &str) {
         let index = library.items.iter().position(|item| item.name == name).expect("shown");
         library.press(index, false, false);
@@ -1333,13 +1497,13 @@ mod tests {
     fn all_files_gathers_every_folder() {
         let (mut library, root) = library("all");
         assert_eq!(library.showing, Showing::All, "the library opens on All files");
-        library.open_all();
-        assert_eq!(names(&library), ["a.png", "b.jpg"]);
+        indexed(&mut library);
+        assert_eq!(sorted(&library), ["a.png", "b.jpg"]);
 
         // A folder that's gone adds nothing and says nothing.
         library.settings.folders.push(root.join("unplugged"));
-        library.open_all();
-        assert_eq!(names(&library), ["a.png", "b.jpg"]);
+        indexed(&mut library);
+        assert_eq!(sorted(&library), ["a.png", "b.jpg"]);
         assert!(library.error.is_empty(), "{}", library.error);
 
         // Tags made in All files land in each picture's own folder.
@@ -1350,16 +1514,62 @@ mod tests {
     }
 
     #[test]
-    fn all_files_follows_every_folder() {
+    fn all_files_follows_the_index_newest_first() {
         let (mut library, root) = library("all-follow");
-        library.open_all();
-        assert!(!library.follow_disk(), "nothing changed");
+        let mut index = indexed(&mut library);
+        let roots = library.roots();
+        assert!(!index.rescan(&roots, &mut |_| {}), "nothing changed");
         select(&mut library, "a.png");
-        fs::write(root.join("b/c.webp"), "x").expect("saved from Promise");
-        assert!(library.follow_disk());
-        assert_eq!(names(&library), ["a.png", "b.jpg", "c.webp"]);
+        // Saved from Promise, anywhere under a root: no folder added for it.
+        fs::create_dir_all(root.join("b/deep")).expect("folder");
+        fs::write(root.join("b/deep/c.webp"), "x").expect("saved from Promise");
+        assert!(index.rescan(&roots, &mut |_| {}));
+        library.index_update(index.snapshot(false));
+        assert_eq!(names(&library)[0], "c.webp", "newest first");
+        assert_eq!(sorted(&library), ["a.png", "b.jpg", "c.webp"]);
         assert!(library.selection.contains(&root.join("a/a.png")), "the selection stays");
-        assert!(!library.follow_disk(), "read once");
+
+        // A picture in a folder with no tags yet can be tagged from All files.
+        select(&mut library, "c.webp");
+        library.add_tag("found");
+        assert!(library.error.is_empty(), "{}", library.error);
+        assert_eq!(library.tags.tagged("found"), [root.join("b/deep/c.webp")]);
+        assert!(library.recorded.contains(&root.join("b/deep")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restart_shows_the_saved_index_at_once() {
+        let (mut library, root) = library("restart");
+        let index = indexed(&mut library);
+        let file = root.join("cache/zyme/library-index.json");
+        index.save(&file).expect("save");
+
+        let (mut again, _) = library_over(&root);
+        assert!(again.items.is_empty());
+        again.index_update(index::Index::load(&file).snapshot(false));
+        assert_eq!(sorted(&again), ["a.png", "b.jpg"], "before any walk");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_grid_has_cells_for_whats_on_screen_only() {
+        let (mut library, root) = library("cells");
+        for n in 0..500 {
+            fs::write(root.join(format!("a/{n:03}.png")), "x").expect("picture");
+        }
+        indexed(&mut library);
+        assert_eq!(library.items.len(), 502);
+        assert!(!library.set_visible(0, 40), "the first screen has cells already");
+        assert_eq!(library.cells.row_count(), FIRST_SCREEN * 2);
+        assert!(library.set_visible(300, 340), "scrolled away");
+        assert_eq!(library.shown, 260..380);
+        assert_eq!(library.cells.row_count(), 120);
+        assert!(!library.set_visible(310, 350), "still within");
+        // A press reports its place among all the pictures.
+        library.press(301, false, false);
+        assert!(library.selection.contains(&library.items[301].path));
+        assert!(library.cells.row_data(41).is_some_and(|cell| cell.selected));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1432,8 +1642,8 @@ mod tests {
         assert_eq!(tree(&library), ["Default", "  scans", "a", "  sub", "b"]);
         assert!(library.tree[0].home && !library.tree[2].home);
 
-        library.open_all();
-        assert_eq!(names(&library), ["a.png", "b.jpg", "deep.png", "loose.png", "sub.png"]);
+        indexed(&mut library);
+        assert_eq!(sorted(&library), ["a.png", "b.jpg", "deep.png", "loose.png", "sub.png"]);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1501,6 +1711,7 @@ mod tests {
         fs::create_dir_all(home.join("Default")).expect("folder");
         fs::write(home.join("Default/d.png"), "x").expect("picture");
         library.refresh_sidebar();
+        indexed(&mut library);
 
         // An added folder leaves the list.
         library.open_folder(root.join("b"));
@@ -1509,17 +1720,19 @@ mod tests {
         assert_eq!(library.showing, Showing::All, "its view leaves for All files");
         assert!(root.join("b/b.jpg").exists());
 
-        // A folder in ~/Zyme is hidden, and gathered no more.
+        // A folder in ~/Zyme is hidden, and gathered no more. (The index
+        // has let go of `b` too, once it's been round.)
+        indexed(&mut library);
         library.remove_from_sidebar(row(&library, "Default"));
         assert_eq!(library.settings.hidden, [home.join("Default")]);
         assert_eq!(tree(&library), ["a"]);
-        assert_eq!(names(&library), ["a.png"]);
+        assert_eq!(names(&library), ["a.png"], "nor in All files");
         assert!(home.join("Default/d.png").exists());
 
         // Show hidden folders brings it back.
         library.show_hidden();
         assert_eq!(tree(&library), ["Default", "a"]);
-        assert_eq!(names(&library), ["a.png", "d.png"]);
+        assert_eq!(sorted(&library), ["a.png", "d.png"]);
 
         // Adding ~/Zyme or a folder in it lists nothing new.
         library.add_folder(home.clone());
@@ -1557,7 +1770,7 @@ mod tests {
         let mut record = tags::FolderTags::load(&root.join("b")).expect("tags");
         record.fetched.insert("b.jpg".to_owned(), tags::Fetched { url: "https://box/b.jpg".to_owned(), name: "b.jpg".to_owned() });
         record.save(&root.join("b")).expect("record");
-        library.open_all();
+        indexed(&mut library);
         select(&mut library, "b.jpg");
         assert_eq!(library.steps.row_count(), 1, "where it was fetched from");
         select(&mut library, "a.png");
