@@ -21,9 +21,9 @@ use serde::Deserialize;
 use crate::tags::FolderTags;
 
 /// The retired Pool's provenance file.
-pub(crate) const POOL_FILE: &str = ".zyme-pool.json";
+const POOL_FILE: &str = ".zyme-pool.json";
 /// Where the retired Pool kept its server cache, one folder per server.
-pub(crate) const POOL_SOURCES: &str = ".sources";
+const POOL_SOURCES: &str = ".sources";
 
 /// Where one picture was fetched from.
 #[derive(Debug, Clone, PartialEq)]

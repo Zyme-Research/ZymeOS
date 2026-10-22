@@ -24,7 +24,7 @@
 //! into the same inline rename, and Move to trash sends the selected entries
 //! to the platform's trash through `zyme_files::ops::trash`. The library's
 //! launcher is never renamed, copied, cut or trashed, and takes no drops: it
-//! only opens `zyme-library`, on All files.
+//! only opens `zyme-library`, on the folder it last had open.
 //!
 //! The Trash is pinned like the launcher and moved like any icon. It opens
 //! `zyme-files --trash`, its menu adds Empty trash (asked first, by the

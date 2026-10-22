@@ -1,10 +1,11 @@
-// Library: All files, the folders (~/Zyme's, then the ones you've added, as
-// trees) and the tags in use on the left; their pictures in the middle, as a
+// Library: the folders (Zyme, ~/Zyme itself, with its folders beneath it,
+// then the ones you've added, as trees) and the tags in use on the left; their pictures in the middle, as a
 // grid you scale with the size control at the bottom right; the selection,
 // its tags and where it came from on the right. A double-click shows a
 // picture large, over the grid. A folder's right-click menu renames it,
 // takes it off the sidebar, moves it to the trash or makes it an app's input
-// or output folder, which a badge after its name shows. With a folder open, the
+// or output folder, which a badge after its name shows; Zyme's own only makes
+// folders and an app's input or output. With a folder open, the
 // header's Pull fetches that many new pictures from the server into it.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
@@ -28,6 +29,8 @@ export struct Folder {
     expanded: bool,
     // In ~/Zyme's tree, so its menu offers Show hidden folders.
     home: bool,
+    // ~/Zyme itself, the top row: never renamed, removed or trashed.
+    root: bool,
     // Its name is being edited in place.
     renaming: bool,
     // The apps it's the input (or output) folder of, a line each ("Input
@@ -458,8 +461,6 @@ component StepRow inherits HorizontalLayout {
 }
 
 export component App inherits AppWindow {
-    // All files is open.
-    in property <bool> all-current;
     in property <[Folder]> folders;
     in property <[TagRow]> tags;
     // The cells of the pictures on screen and a screen either side: `cells[0]`
@@ -520,7 +521,6 @@ export component App inherits AppWindow {
     callback rename-folder(string);
     callback cancel-rename();
     callback open-tag(string);
-    callback open-all();
     callback press(int, bool, bool);
     callback select-all();
     callback clear-selection();
@@ -565,6 +565,7 @@ export component App inherits AppWindow {
     // The folder menu's row (-1: FOLDERS itself), and what it offers.
     property <int> menu-index: -1;
     property <bool> menu-home;
+    property <bool> menu-root;
     // Where the folder menu opened, so the app list stands where it was.
     property <length> menu-x;
     property <length> menu-y;
@@ -593,6 +594,15 @@ export component App inherits AppWindow {
         { separator: true },
         { id: "remove", label: "Remove from sidebar", enabled: true },
         { id: "trash", label: "Move to trash", enabled: true },
+    ];
+    // Zyme's own: it stays where it is, so only what it makes and lends.
+    property <[ZMenuItem]> root-items: [
+        { id: "new-folder", label: "New folder", enabled: true },
+        { separator: true },
+        { id: "use-input", label: "Use as input for", shortcut: "▸", enabled: root.has-input-apps },
+        { id: "use-output", label: "Use as output for", shortcut: "▸", enabled: root.has-apps },
+        { separator: true },
+        { id: "show-hidden", label: "Show hidden folders", enabled: root.hidden-count > 0 },
     ];
     // On the FOLDERS heading, so hidden folders can come back even when
     // every folder in ~/Zyme is hidden.
@@ -626,7 +636,7 @@ export component App inherits AppWindow {
             HorizontalLayout {
                 vertical-stretch: 1;
 
-                // All files, folders and tags.
+                // Folders and tags.
                 VerticalLayout {
                     width: 200px;
                     padding: 12px;
@@ -638,17 +648,6 @@ export component App inherits AppWindow {
                             alignment: start;
                             spacing: 2px;
 
-                            SideRow {
-                                text: "All files";
-                                selected: root.all-current;
-                                pressed => {
-                                    root.settle-rename();
-                                    root.open-all();
-                                    keys.focus();
-                                }
-                            }
-
-                            Rectangle { height: 14px; }
                             Label {
                                 text: "FOLDERS";
                                 height: 28px;
@@ -679,6 +678,7 @@ export component App inherits AppWindow {
                                         root.settle-rename();
                                         root.menu-index = index;
                                         root.menu-home = folder.home;
+                                        root.menu-root = folder.root;
                                         root.menu-x = x;
                                         root.menu-y = y;
                                         root.tip-text = "";
@@ -726,7 +726,7 @@ export component App inherits AppWindow {
                 }
                 VRule { }
 
-                // All files, a folder, or a tag's pictures.
+                // A folder's pictures, or a tag's.
                 VerticalLayout {
                     horizontal-stretch: 1;
 
@@ -993,7 +993,7 @@ export component App inherits AppWindow {
             y: 0;
             width: parent.width;
             height: parent.height;
-            items: root.menu-index < 0 ? root.heading-items : root.menu-home ? root.home-items : root.added-items;
+            items: root.menu-index < 0 ? root.heading-items : root.menu-root ? root.root-items : root.menu-home ? root.home-items : root.added-items;
             closed => { keys.focus(); }
             chosen(id) => {
                 if id == "new-folder" {

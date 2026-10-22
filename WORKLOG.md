@@ -10,6 +10,20 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [38] #63 — Remove All files: revert the home-wide index, Zyme at the top of the sidebar (2026-10-22)
+What: [36]'s index (`src/index.rs`, `<cache>/zyme/library-index.json`, its rescan thread) and the All files view are gone; `~/Zyme` is FOLDERS' first row, `Zyme`, showing its loose pictures with its folders nested beneath; the library reopens on the last folder open, else `Zyme`. [36]'s on-screen-only grid is kept.
+Where: PR #65
+Choices:
+- Revert: `git revert --no-commit 4f17ea2` (WORKLOG and decisions-log kept as history), then the virtualised grid re-applied by hand (`visible`/`shown`, `set_visible`, `rebuild_cells`, `on-screen` wiring; `app.slint` unchanged from [36] but for All files). Tags and lineage read [32]'s `folders::walk` (2000-folder cap) again.
+- `library.json` key: `last_folder` (absent when none), set by every folder opened and saved as it changes, not only on exit, so a session ended under the window keeps it; renames follow into it. At start it's used if it's still a folder in the sidebar's trees and not hidden, else `Zyme`.
+- `Zyme`'s row: the same `FolderRow` at depth 0, labelled `Zyme` (`HOME_LABEL`, as is the header title), its folders at depth 1, unfolded at start (the tree's other rows still open folded) and foldable. A `root` flag on `Node`/`Folder`; Rust refuses rename/remove/trash on it too (`Library::movable`). Its menu (`root-items`): New folder, Use as input/output for ▸ (it's a folder in every way), Show hidden folders.
+- A vanished folder's view, or one let go, leaves for `Zyme`; Add folder on `~/Zyme` opens `Zyme`. `Showing::Nothing` only where there's no home folder at all.
+- The hint "Open a folder to pull into it" now shows only on tag views (Pull disabled there), its only remaining case.
+- Launcher: already ran `zyme-library` with no argument, so only doc comments changed in zyme-shell; no version bump there.
+- Versions: zyme-library 0.10.0 (0.9.0 was [36]).
+- Verified: workspace build, tests, Clippy (all targets) clean; the ignored trash test run under a scratch XDG_DATA_HOME. Tests: opens on the last folder else `Zyme` (gone or outside the sidebar), `Zyme` row first with only loose pictures, its rename/remove refused, tags across `Zyme`, its subfolder and an added folder (and after a restart), pull into `Zyme`, on-screen-only cells. Started the library twice under a throwaway HOME/XDG dirs (no screenshots): ran without errors, wrote `last_folder`, made only the open folder's thumbnails, and nothing under `<cache>/zyme/`. Not run in the VM or ISO.
+Files: crates/zyme-library/{src/main.rs,src/folders.rs,src/provenance.rs,src/index.rs (deleted),ui/app.slint,Cargo.toml}, crates/zyme-shell/src/{main.rs,desktop.rs}, Cargo.lock, apps/library.md, components.md, decisions-log.md
+
 ## [36] #55 — All files: a home-wide background index, .zyme included (2026-10-22)
 What: All files is every PNG/JPEG/WebP and `.zyme` piece in the home folder, on mounted drives and in added folders, newest first, from a background index (`src/index.rs`) saved in `<cache>/zyme/library-index.json`, shown at once on the next start and rescanned incrementally by folder times. The grid now makes cells and keeps thumbnails only for what's on screen.
 Where: PR #62

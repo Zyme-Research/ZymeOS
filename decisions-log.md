@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-10-22 — All files dropped; `Zyme` tops the sidebar
+
+- **[decided]** **All files is dropped.** Revises the same day's [decided] "All files is every picture in the home folder and mounted drives" and #50's "the library opens on All files". *It causes more trouble than it's worth: the home-wide index (#55) crawled every mount under `/mnt`, which on the author's workstation is a huge SATA drive and in the VM is the repo shared from the host over 9p; neither may be touched.* Bringing All files back is parked in [39].
+- **[decided]** **`~/Zyme` itself is FOLDERS' first row, `Zyme`:** its loose pictures (not its subfolders'), its folders nested beneath it. A folder view in every way (Pull, badges, an app's input or output); its menu has New folder and Show hidden folders but not Rename, Remove from sidebar or Move to trash. *Without All files its loose pictures still need a home.*
+- **[decided]** **The library opens on the last folder that was open** (remembered in `library.json`), else `Zyme`; the desktop's launcher opens it the same way, with no argument.
+- **Built (#63):** zyme-library 0.10.0. #55's index (`src/index.rs`, `<cache>/zyme/library-index.json`, its rescan thread) is reverted; tags and lineage read the sidebar's trees again, all the way down, with #51's 2000-folder cap. Kept from #55: the grid makes cells and thumbnails only for what's on screen and a screen either side. The last folder is `last_folder` in `library.json`. → `apps/library.md` §2, `components.md`
+
 ## 2026-10-22 — All files' home-wide index: built
 
 - **Built (#55):** step 6 of the order below. zyme-library 0.9.0: All files is every PNG, JPEG, WebP and `.zyme` piece in the home folder, on the mounted drives (`/media`, `/mnt`, `/run/media`; `/Volumes`; other drive letters) and in any added folder, newest first, kept by `src/index.rs` on a thread: built at start, saved in `<cache>/zyme/library-index.json` (JSON), shown at once on the next start, rescanned by folder modification times every 10 s (or ten times the last rescan's length, if longer) and at once after the library changes something. Skipped: dot names, the inside of bundles, app data at the home folder's top (`snap`, `~/Library`, `AppData`), Windows' system folders, icon themes (`icons`/`pixmaps` inside a `share`) and package trees (`node_modules`, `site-packages`, `dist-packages`); links to folders aren't followed. The tag list and lineage read the folders the index found records in, replacing [32]'s 2000-folder walk. The grid makes cells and keeps thumbnails only for what's on screen and a screen either side. → `apps/library.md` §2, `components.md`

@@ -42,7 +42,8 @@ slint::include_modules!();
 
 /// The shell's own app_id, so the taskbar can leave its window out.
 const SHELL_ID: &str = "zyme-shell";
-/// What the launcher on the desktop opens: the library, on All files.
+/// What the launcher on the desktop opens: the library, on the last folder
+/// it had open (or `Zyme`).
 const LIBRARY_APP: &str = "zyme-library";
 /// What a folder on the desktop opens in.
 const FILES_APP: &str = "zyme-files";
