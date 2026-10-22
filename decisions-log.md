@@ -6,6 +6,11 @@
 
 ---
 
+## 2026-10-22 — the Pool retired: built
+
+- **Built (#50):** step 1 of the order below. `zyme-pool` is deleted and no crate links an HTTP client; its random draw moved into a new crate, `zyme-io` 0.1.0, and Promise 0.3.0 draws from `~/Zyme/Default` (made if missing). The desktop's Pool icon is the library's launcher (zyme-shell 0.8.0: glyph `Li`, Open only, no drops, its cell under `"library"` in `.zyme-desktop.json`, an old `"pool"` cell read in its place). The library 0.5.0 opens on All files, its sidebar reads All files / FOLDERS / TAGS, and a server URL resolves only through the listed folders' provenance: a new `fetched` map in `.zyme-library.json`, and the old `.zyme-pool.json` files. zyme-files 0.7.0 loses its Pool place, zyme-session 0.1.8 its sync at login, `zbuild iso` its Pool sources, zyme-desktop 0.2.0 its `zyme-pool` dependency. Existing `~/Pool` folders are left as they are. → `core/pool.md` (marked retired), `apps/library.md`, `components.md`
+- **[leaning]** **The provenance record is `"fetched": {"<file name>": "<url>"}` in `.zyme-library.json`**, beside the tags; saving tags keeps it, and the file goes only when both are empty. Chosen in #50 so lineage had something to read; [33] (Pull) writes it and may revise the shape. → `apps/library.md` §2
+
 ## 2026-10-22 — the Pool is retired: the library pulls from the server, and `~/Zyme`
 
 *From a design conversation. The piece files (`core/pool.md`, `apps/library.md`, `components.md`) are rewritten when the rest of the redesign (input and output folders) is settled; until then this entry is the current truth where they disagree.*

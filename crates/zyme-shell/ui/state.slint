@@ -17,13 +17,13 @@ export global ShellState {
     callback launch(string);
     callback activate(string);
     callback query-changed(string);
-    // The desktop's icons: the Pool, the Trash, then the Desktop folder's entries.
+    // The desktop's icons: the library's launcher, the Trash, then the Desktop folder's entries.
     in property <[DesktopItem]> desktop;
     // A press on icon `index`, with Ctrl (toggle) and Shift (run).
     callback desktop-press(int, bool, bool);
     // A press on the bare wallpaper.
     callback desktop-clear();
-    // A double-click: the Pool opens the library, a folder opens in Files,
+    // A double-click: the launcher opens the library, a folder opens in Files,
     // a file in the platform's default app.
     callback desktop-open(int);
     // The wallpaper's right-click menu chose "New folder": Rust makes it at
@@ -36,7 +36,7 @@ export global ShellState {
     // moved this many columns and rows, let go over the tile in cell
     // (column, row) (-1, -1 over no tile), with Ctrl held as the drag began
     // (true: copy). Over
-    // a folder or the Pool, Rust moves (or copies) the dragged entries into
+    // a folder or the Trash, Rust moves (or copies) the dragged entries into
     // it; otherwise it snaps each to the nearest free cell. It saves the
     // layout either way.
     callback desktop-drop(int, int, int, int, int, bool);
@@ -48,7 +48,7 @@ export global ShellState {
     callback desktop-drag-begin(bool);
     in property <bool> desktop-drag-away;
     // Files dragged over the wallpaper from another program: the icon
-    // they'd go into (a folder, the Pool or the Trash; -1 for none), or else
+    // they'd go into (a folder or the Trash; -1 for none), or else
     // the cell they'd land in (-1, -1 for none). Rust sets them while the
     // drag hovers and clears them when it ends.
     in property <int> desktop-drop-target: -1;
@@ -64,24 +64,24 @@ export global ShellState {
     callback desktop-rename(string);
     // Escape: keep the name it has. Does nothing when nothing's being named.
     callback desktop-rename-cancel();
-    // How many icons are selected, whether the Pool is one of them, and
+    // How many icons are selected, whether the launcher is one of them, and
     // whether a name is being edited: what the icon menu offers and when the
     // desktop's keys apply. Rust keeps them current.
     in property <int> desktop-selected;
-    in property <bool> desktop-pool-selected;
+    in property <bool> desktop-library-selected;
     in property <bool> desktop-trash-selected;
     in property <bool> desktop-renaming;
     // The icon menu and the desktop's keys, acting on the selection. Open
     // (Enter) opens each selected icon as a double-click would. Rename (F2)
     // puts the one selected entry into rename, setting `desktop-rename-text`
     // to its name. Move to trash (Delete) sends the selected entries to the
-    // trash; the Pool is never renamed or trashed.
+    // trash; the launcher is never renamed or trashed.
     callback desktop-open-selected();
     callback desktop-start-rename();
     callback desktop-trash();
     // The clipboard every Zyme process shares (a file, so a zyme-files
     // window's cut shows here). Copy (Ctrl+C) and Cut (Ctrl+X) put the
-    // selected entries on it, never the Pool. Paste (Ctrl+V, or the
+    // selected entries on it, never the launcher. Paste (Ctrl+V, or the
     // wallpaper menu) brings what's on it to the desktop, at the free cell
     // nearest (column, row), or the first free cells for (-1, -1).
     // `desktop-can-paste` is whether it holds anything, re-read by Rust on

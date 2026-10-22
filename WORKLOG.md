@@ -10,6 +10,22 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [31] #50 — Retire the Pool: library launcher on the desktop, sidebar becomes All files / FOLDERS / TAGS (2026-10-22)
+What: Deleted `zyme-pool` (sync, cache, keep/reject, options, `--pool`, the command, the login sync, Files' Pool place, the desktop's Pool drops, `zbuild iso`'s Pool sources); its draw moved to a new `zyme-io` crate, which Promise uses on `~/Zyme/Default`. The desktop's Pool icon is the library's launcher, and the library opens on All files with a sidebar of All files / FOLDERS / TAGS. No crate links an HTTP client now.
+Where: PR #57
+Choices:
+- Launcher glyph: the library's own `X-Zyme-Glyph`, `Li`, drawn as a file glyph (mono text), labelled "Library"; it's not a folder, so it takes no drops. Open runs `zyme-library` with no arguments (it always opens on All files).
+- Layout key: `"library"` in `.zyme-desktop.json`; an old `"pool"` cell is read in its place and never written again (no version bump; a test covers it).
+- Draw tests moved with the code into `zyme-io` (`Draw::open`/`at`/`draw`, `Drawn { path, derived_from }`, `default_input()`, `home()`); the Pool-only ones (label, cache origin) were dropped, and one for a missing folder being made was added. `draw()` makes the folder again if it went.
+- Lineage record: a `fetched` map (file name → URL) in `.zyme-library.json`, kept when tags are saved, the file removed only when tags and `fetched` are both empty. Old `.zyme-pool.json` is read at a listed folder's top and in its `.sources/<server>/` (gone entries skipped). New module `crates/zyme-library/src/provenance.rs`. The note for a URL not found is now "on the server".
+- All files is watched once a second like a folder (each listed folder's own stamp); it has no count in the sidebar (scanning every folder per present is too much until [36]'s index).
+- The folder right-click menu ("Use as Pool" its only item) is removed; [32] brings it back with Remove from sidebar / Move to trash. When the last folder is removed the library shows All files.
+- An old `library.json`'s `"pool"` is ignored (unknown field); the old Pool folder isn't added to FOLDERS (spec: no migration).
+- Versions: zyme-io 0.1.0, zyme-library 0.5.0, zyme-shell 0.8.0, zyme-files 0.7.0, zyme-promise 0.3.0, zyme-session 0.1.8, zyme-desktop meta 0.2.0. zyme-format got a comment-only change, no bump.
+- Docs: `core/pool.md` marked retired (status parked); `apps/library.md`, `apps/promise.md`, `components.md` (Pool row struck, new "App input" row) rewritten; retired notes in `CONTEXT.md` §4, `core/distro.md`, `core/drag-and-drop.md`; a "built" entry in `decisions-log.md`.
+- Verified: workspace build, tests and Clippy (all targets) clean; library, Promise and shell started under the host's Wayland with a scratch HOME and ran without errors (Promise made `~/Zyme/Default`). Not run in the VM or ISO.
+Files: crates/zyme-io/, crates/zyme-library/{src/main.rs,src/provenance.rs,src/lineage.rs,src/tags.rs,src/folders.rs,ui/app.slint}, crates/zyme-shell/{src/desktop.rs,src/arrange.rs,src/main.rs,ui/*}, crates/zyme-files/src/main.rs, crates/zyme-promise/src/main.rs, crates/zyme-session/, build/zbuild, build/meta/zyme-desktop/DEBIAN/control, core/pool.md, apps/library.md, components.md
+
 ## [30] #48 — zyme-files copies desktop drags made with Ctrl held (2026-10-16)
 What: Stopped at the Spec's feasibility check: on Slint 1.18.1's Qt backend a drop target sees only plain text, an image and local file paths, so a private `application/x-zyme-copy` can never reach `can-drop`/`dropped`. Documented in core/drag-and-drop.md §4; no code, versions or [decided] items changed.
 Where: PR #49 (doc only)

@@ -42,8 +42,8 @@ slint::include_modules!();
 
 /// The shell's own app_id, so the taskbar can leave its window out.
 const SHELL_ID: &str = "zyme-shell";
-/// What the Pool's folder on the desktop opens: the library, on the Pool.
-const POOL_APP: &str = "zyme-library";
+/// What the launcher on the desktop opens: the library, on All files.
+const LIBRARY_APP: &str = "zyme-library";
 /// What a folder on the desktop opens in.
 const FILES_APP: &str = "zyme-files";
 
@@ -301,8 +301,8 @@ impl Shell {
         self.start::<&str>(id, &[]);
     }
 
-    /// A double-click on the desktop. The Pool's folder opens the library on
-    /// the Pool, the Trash opens Files on the trash, a folder opens in
+    /// A double-click on the desktop. The launcher opens the library on All
+    /// files, the Trash opens Files on the trash, a folder opens in
     /// Files, a file in the platform's default
     /// app (as zyme-files opens it).
     fn open_icon(&self, index: usize) {
@@ -322,7 +322,7 @@ impl Shell {
 
     fn open(&self, opening: Open) {
         match opening {
-            Open::Pool => self.start(&SharedString::from(POOL_APP), &["--pool"]),
+            Open::Library => self.launch(&SharedString::from(LIBRARY_APP)),
             // The trash isn't a folder anything else can open: only Files.
             Open::Trash => self.start(&SharedString::from(FILES_APP), &["--trash"]),
             Open::Folder(dir) if self.registry.iter().any(|app| app.id == FILES_APP) => {
@@ -344,7 +344,7 @@ impl Shell {
         let trash_full = self.desktop.borrow().trash_full();
         self.surfaces.each(|state| {
             state.set_desktop_selected(selected);
-            state.set_desktop_pool_selected(summary.pool);
+            state.set_desktop_library_selected(summary.library);
             state.set_desktop_trash_selected(summary.trash);
             state.set_desktop_trash_full(trash_full);
             state.set_desktop_renaming(summary.renaming);
@@ -389,7 +389,7 @@ impl Shell {
     }
 
     /// Move to trash (Delete, or the icon menu): the selected entries go to
-    /// the platform's trash. The Pool and the Trash stay.
+    /// the platform's trash. The launcher and the Trash stay.
     fn trash_icons(&self) {
         let trashed = self.desktop.borrow_mut().trash();
         if let Err(err) = trashed {
@@ -423,7 +423,7 @@ impl Shell {
     }
 
     /// A drag let go: the icons move cells, or go into the folder (or the
-    /// Pool) they were dropped on, copied when Ctrl was held.
+    /// Trash) they were dropped on, copied when Ctrl was held.
     fn drop_icons(&self, index: usize, by: (i32, i32), over: Option<(i32, i32)>, copy: bool) {
         let how = if copy { Paste::Copy } else { Paste::Move };
         let dropped = self.desktop.borrow_mut().drop_selection(index, by, over, how);
@@ -435,7 +435,7 @@ impl Shell {
     }
 
     /// An icon drag passed its threshold. In the panels its files (never the
-    /// Pool or the Trash) go to the compositor as a real drag, so another
+    /// launcher or the Trash) go to the compositor as a real drag, so another
     /// program's window can take them; Ctrl held now means copy, and only
     /// copy. Back over the wallpaper the drag carries on in the UI, and
     /// while it's off it the lifted icons hide.
@@ -756,7 +756,6 @@ fn main() -> Result<(), PlatformError> {
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
     let icons = Icons::new(
         desktop::location(),
-        zyme_pool::ensure,
         zyme_files::ops::trash_is_empty,
         Clipboard::user(),
         Thumbnailer::new(send),

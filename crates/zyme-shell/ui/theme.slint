@@ -21,12 +21,13 @@ export struct AppEntry {
     glyph: string,
 }
 
-// One icon on the desktop. The first is always the Pool and the second the
+// One icon on the desktop. The first is always the library's launcher and the second the
 // Trash; the rest are the Desktop folder's entries, in the order the grid
 // lays them out.
 export struct DesktopItem {
     name: string,
-    // Drawn as a folder: the Pool and real folders. Bundles are files here.
+    // Drawn as a folder: real folders. Bundles are files here. The
+    // launcher shows its app's glyph, as a file without a thumbnail does.
     folder: bool,
     // The Trash: drawn as a bin, empty or `full`.
     trash: bool,

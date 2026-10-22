@@ -1,6 +1,6 @@
 [package]
 name = "zyme-shell"
-version = "0.7.1"
+version = "0.8.0"
 description = "Zyme OS desktop shell: desktop, top bar, taskbar and start menu"
 edition.workspace = true
 license.workspace = true
@@ -19,8 +19,6 @@ dirs = "7"
 open = "5"
 zyme-files = { path = "../zyme-files" }
 zyme-thumbs = { path = "../zyme-thumbs" }
-# Where the Pool is, for drops onto its icon. The library only: no sync.
-zyme-pool = { path = "../zyme-pool" }
 # Where the icons sit, saved beside them as `.zyme-desktop.json`.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

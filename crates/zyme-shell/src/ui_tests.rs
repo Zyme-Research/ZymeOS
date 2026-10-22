@@ -60,8 +60,8 @@ fn drags_move_the_selection_by_cells_and_bands_select_cells() {
     i_slint_backend_testing::init_no_event_loop();
     let ui = Desktop::new().expect("the desktop");
     ui.window().set_size(LogicalSize::new(1280.0, 800.0));
-    // The Pool at (0,0), "a" selected at (0,1), "b" at (3,2).
-    let rows = VecModel::from(vec![icon("Pool", 0, 0, false), icon("a", 0, 1, true), icon("b", 3, 2, false)]);
+    // The launcher at (0,0), "a" selected at (0,1), "b" at (3,2).
+    let rows = VecModel::from(vec![icon("Library", 0, 0, false), icon("a", 0, 1, true), icon("b", 3, 2, false)]);
     let state = ui.global::<ShellState>();
     state.set_desktop(ModelRc::new(rows));
     state.set_desktop_selected(1);
@@ -126,8 +126,8 @@ fn drops_report_the_tile_under_the_pointer_and_ctrl() {
     i_slint_backend_testing::init_no_event_loop();
     let ui = Desktop::new().expect("the desktop");
     ui.window().set_size(LogicalSize::new(1280.0, 800.0));
-    // The Pool at (0,0), "a" selected at (0,1), the folder "f" at (2,1).
-    let rows = VecModel::from(vec![folder("Pool", 0, 0), icon("a", 0, 1, true), folder("f", 2, 1)]);
+    // The launcher at (0,0), "a" selected at (0,1), the folder "f" at (2,1).
+    let rows = VecModel::from(vec![icon("Library", 0, 0, false), icon("a", 0, 1, true), folder("f", 2, 1)]);
     let state = ui.global::<ShellState>();
     state.set_desktop(ModelRc::new(rows));
     state.set_desktop_selected(1);
@@ -149,25 +149,24 @@ fn drops_report_the_tile_under_the_pointer_and_ctrl() {
     release(&ui, f.0, f.1);
     assert_eq!(drops.borrow().last(), Some(&(1, 2, 0, 2, 1, false)));
 
-    // Onto the Pool with Ctrl held before dragging: its cell, copying, even
+    // Onto "f" with Ctrl held before dragging: its cell, copying, even
     // though Ctrl was let go before the drop.
-    let pool = cell_centre(0, 0);
     send(&ui, WindowEvent::KeyPressed { text: Key::Control.into() });
     press(&ui, a.0, a.1);
-    drag_to(&ui, a, pool);
+    drag_to(&ui, a, f);
     send(&ui, WindowEvent::KeyReleased { text: Key::Control.into() });
-    release(&ui, pool.0, pool.1);
-    assert_eq!(drops.borrow().last(), Some(&(1, 0, -1, 0, 0, true)));
+    release(&ui, f.0, f.1);
+    assert_eq!(drops.borrow().last(), Some(&(1, 2, 0, 2, 1, true)));
 
     // Ctrl pressed only once the drag is under way doesn't copy: no keys
     // reach the shell while a drag is out over other windows, so the
     // choice is made as it begins, wherever it ends.
     press(&ui, a.0, a.1);
-    drag_to(&ui, a, pool);
+    drag_to(&ui, a, f);
     send(&ui, WindowEvent::KeyPressed { text: Key::Control.into() });
-    release(&ui, pool.0, pool.1);
+    release(&ui, f.0, f.1);
     send(&ui, WindowEvent::KeyReleased { text: Key::Control.into() });
-    assert_eq!(drops.borrow().last(), Some(&(1, 0, -1, 0, 0, false)));
+    assert_eq!(drops.borrow().last(), Some(&(1, 2, 0, 2, 1, false)));
 
     // Onto bare wallpaper inside a cell: that cell, which Rust finds empty.
     let bare = cell_centre(5, 3);
@@ -191,7 +190,7 @@ fn ctrl_c_x_v_reach_the_shared_clipboard() {
     i_slint_backend_testing::init_no_event_loop();
     let ui = Desktop::new().expect("the desktop");
     ui.window().set_size(LogicalSize::new(1280.0, 800.0));
-    let rows = VecModel::from(vec![folder("Pool", 0, 0), icon("a", 0, 1, false)]);
+    let rows = VecModel::from(vec![icon("Library", 0, 0, false), icon("a", 0, 1, false)]);
     let state = ui.global::<ShellState>();
     state.set_desktop(ModelRc::new(rows));
     let asked = Rc::new(RefCell::new(Vec::new()));
@@ -238,7 +237,7 @@ fn the_trash_menu_empties_only_once_asked() {
     let ui = Desktop::new().expect("the desktop");
     ui.window().set_size(LogicalSize::new(1280.0, 800.0));
     let trash = DesktopItem { trash: true, full: true, ..icon("Trash", 0, 1, true) };
-    let rows = VecModel::from(vec![folder("Pool", 0, 0), trash]);
+    let rows = VecModel::from(vec![icon("Library", 0, 0, false), trash]);
     let state = ui.global::<ShellState>();
     state.set_desktop(ModelRc::new(rows));
     state.set_desktop_selected(1);

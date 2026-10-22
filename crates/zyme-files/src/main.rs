@@ -42,8 +42,7 @@
 //! `DropArea`: a drag carries the selection's paths, and can be let go on a
 //! folder in the listing, a place in the sidebar or a step of the path. A
 //! drop moves (Ctrl copies) through `zyme_files::ops::paste`, off the UI
-//! thread as a paste is; the Trash place throws away, and the Pool place
-//! puts things at the top of the Pool's folder (`zyme_pool::ensure`). Each
+//! thread as a paste is; the Trash place throws away. Each
 //! target is reduced to a [`Landing`] and [`Browser::drop_onto`] does the
 //! rest, so anything that takes drops is just one more landing. Nothing is
 //! dragged in the trash, or while picking or saving.
@@ -127,23 +126,14 @@ fn options() -> Result<Options, String> {
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Location {
     Folder(PathBuf),
-    /// The Pool's folder, asked for each time it's gone to (its label can
-    /// move). Only a place: the history holds the folder it was.
-    Pool,
     Trash,
 }
 
-/// Where the Pool's folder is, made if it's missing: `zyme_pool::ensure`,
-/// or a scratch folder in tests.
-type PoolDir = fn() -> io::Result<PathBuf>;
-
 /// Where dragged things can be let go: a folder (one in the listing, a
-/// place, a step of the path, the other pane), the Pool's folder, or the
-/// trash.
+/// place, a step of the path, the other pane), or the trash.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Landing {
     Folder(PathBuf),
-    Pool,
     Trash,
 }
 
@@ -163,8 +153,8 @@ impl Transfer {
     }
 }
 
-/// The sidebar: the usual folders that exist here, then the Pool and the
-/// top of the tree, then the trash when it's offered (browsing, where it
+/// The sidebar: the usual folders that exist here, then the top of the
+/// tree, then the trash when it's offered (browsing, where it
 /// can be listed).
 fn places(trash: bool) -> Vec<(String, Location)> {
     let home = dirs::home_dir();
@@ -183,7 +173,6 @@ fn places(trash: bool) -> Vec<(String, Location)> {
             places.push((name.to_owned(), Location::Folder(dir)));
         }
     }
-    places.push(("Pool".to_owned(), Location::Pool));
     // `/`, or the drive home is on.
     let top = home.as_deref().and_then(|home| home.ancestors().last()).unwrap_or(Path::new("/"));
     places.push(("Computer".to_owned(), Location::Folder(top.to_owned())));
@@ -288,8 +277,6 @@ struct Browser {
     replacing: Option<PathBuf>,
     /// The grid is showing, so this folder's images want thumbnails.
     grid: bool,
-    /// Where the Pool place leads, and what's dropped on it lands.
-    pool: PoolDir,
     thumbnailer: Thumbnailer,
     /// This folder's thumbnails so far, and the files that had none to give.
     thumbs: HashMap<PathBuf, Image>,
@@ -356,7 +343,6 @@ impl Browser {
             suggested: String::new(),
             replacing: None,
             grid: false,
-            pool: zyme_pool::ensure,
             thumbnailer,
             thumbs: HashMap::new(),
             unthumbable: HashSet::new(),
@@ -369,13 +355,12 @@ impl Browser {
         }
     }
 
-    /// A second pane beside this one: browsing, with the same places, Pool
-    /// and clipboard, and this one's sort, hidden files and view to start
+    /// A second pane beside this one: browsing, with the same places and
+    /// clipboard, and this one's sort, hidden files and view to start
     /// from. It opens nowhere until it's sent somewhere.
     fn sibling(&self, thumbnailer: Thumbnailer) -> Self {
         let mut pane = Browser::new(None, thumbnailer);
         pane.places.clone_from(&self.places);
-        pane.pool = self.pool;
         pane.clipboard = self.clipboard.clone();
         pane.sort = self.sort;
         pane.descending = self.descending;
@@ -459,13 +444,6 @@ impl Browser {
     fn go_to(&mut self, to: &Location, remember: bool) -> bool {
         match to {
             Location::Folder(dir) => self.open_dir(dir, remember),
-            Location::Pool => match (self.pool)() {
-                Ok(dir) => self.open_dir(&dir, remember),
-                Err(err) => {
-                    self.error = format!("can't find the Pool: {err}");
-                    false
-                }
-            },
             Location::Trash => self.open_trash(remember),
         }
     }
@@ -902,7 +880,6 @@ impl Browser {
             }
             "place" => self.places.get(index).map(|(_, place)| match place {
                 Location::Folder(dir) => Landing::Folder(dir.clone()),
-                Location::Pool => Landing::Pool,
                 Location::Trash => Landing::Trash,
             }),
             "crumb" if !self.in_trash => self.crumbs().into_iter().nth(index).map(|(_, dir)| Landing::Folder(dir)),
@@ -925,13 +902,6 @@ impl Browser {
                 self.trash_paths(&paths);
                 return None;
             }
-            Landing::Pool => match (self.pool)() {
-                Ok(dir) => dir,
-                Err(err) => {
-                    self.error = format!("can't find the Pool: {err}");
-                    return None;
-                }
-            },
             Landing::Folder(dir) => dir,
         };
         if how == Paste::Move && paths.iter().all(|path| path.parent() == Some(dest.as_path())) {
@@ -1137,7 +1107,6 @@ impl Browser {
                     name: name.as_str().into(),
                     current: match place {
                         Location::Folder(dir) => !self.in_trash && *dir == self.dir,
-                        Location::Pool => !self.in_trash && (self.pool)().is_ok_and(|pool| pool == self.dir),
                         Location::Trash => self.in_trash,
                     },
                     accepts: self.can_drag(),
@@ -1301,7 +1270,7 @@ struct Settings {
 }
 
 impl Settings {
-    /// `<config>/zyme/files.json`, beside the Pool's and the library's.
+    /// `<config>/zyme/files.json`, beside the library's.
     fn path() -> Option<PathBuf> {
         dirs::config_dir().map(|config| config.join("zyme").join("files.json"))
     }
@@ -1846,13 +1815,6 @@ mod tests {
     use slint::platform::{Key, PointerEventButton, WindowEvent};
     use slint::{LogicalPosition, LogicalSize};
 
-    /// The Pool the tests use, never the real one.
-    fn scratch_pool() -> io::Result<PathBuf> {
-        let dir = std::env::temp_dir().join(format!("zyme-files-pool-{}", std::process::id()));
-        fs::create_dir_all(&dir)?;
-        Ok(dir)
-    }
-
     #[test]
     fn the_save_dialog_names_replaces_and_keeps_what_is_typed() {
         i_slint_backend_testing::init_no_event_loop();
@@ -1867,7 +1829,6 @@ mod tests {
         app.set_saving(true);
         let (send, _receive) = futures_channel::mpsc::unbounded();
         let mut browser = Browser::new(Some(Pick::Save(Some("zyme".to_owned()))), Thumbnailer::new(send));
-        browser.pool = scratch_pool;
         browser.suggested = "untitled.zyme".to_owned();
         browser.fill = Some(browser.suggested.clone());
         assert!(browser.open_dir(&dir, false));
@@ -1917,7 +1878,6 @@ mod tests {
         fs::write(dir.join("a.png"), "x").expect("file");
         let (send, _receive) = futures_channel::mpsc::unbounded();
         let mut browser = Browser::new(None, Thumbnailer::new(send));
-        browser.pool = scratch_pool;
         assert!(browser.open_dir(&dir, false));
         assert!(!browser.follow_disk(), "nothing changed");
         browser.select_only(dir.join("a.png"));
@@ -1974,7 +1934,6 @@ mod tests {
         let app = App::new().expect("window");
         let (send, _receive) = futures_channel::mpsc::unbounded();
         let mut browser = Browser::new(None, Thumbnailer::new(send));
-        browser.pool = scratch_pool;
         assert!(browser.places.iter().any(|(name, place)| name == "Trash" && *place == Location::Trash));
         assert!(browser.open_dir(&dir, false));
         assert!(browser.open_trash(true));
@@ -2080,10 +2039,8 @@ mod tests {
         let (root, pics, desk) = (scratch.0.clone(), scratch.0.join("pics"), scratch.0.join("desk"));
         let (send, _receive) = futures_channel::mpsc::unbounded();
         let mut browser = Browser::new(None, Thumbnailer::new(send));
-        browser.pool = scratch_pool;
         browser.places = vec![
             ("Desktop".to_owned(), Location::Folder(desk.clone())),
-            ("Pool".to_owned(), Location::Pool),
             ("Trash".to_owned(), Location::Trash),
         ];
         assert!(browser.open_dir(&pics, false));
@@ -2094,8 +2051,7 @@ mod tests {
         assert_eq!(browser.landing("row", sub), Some(Landing::Folder(pics.join("sub"))));
         assert_eq!(browser.landing("row", index_named(&browser, "a.png")), None);
         assert_eq!(browser.landing("place", 0), Some(Landing::Folder(desk.clone())));
-        assert_eq!(browser.landing("place", 1), Some(Landing::Pool));
-        assert_eq!(browser.landing("place", 2), Some(Landing::Trash));
+        assert_eq!(browser.landing("place", 1), Some(Landing::Trash));
         let crumbs = browser.crumbs();
         let parent = crumbs.len() - 2;
         assert_eq!(browser.landing("crumb", parent), Some(Landing::Folder(root.clone())));
@@ -2115,14 +2071,9 @@ mod tests {
         assert!(pics.join("b.png").exists() && root.join("b.png").exists());
         assert!(browser.note.starts_with("copied 1 item"));
 
-        // Onto the Desktop place, and onto the Pool (its top, never `.sources/`).
+        // Onto the Desktop place.
         assert!(drop_now(&mut browser, vec![pics.join("c.png")], Landing::Folder(desk.clone()), Paste::Move));
         assert!(desk.join("c.png").is_file() && !pics.join("c.png").exists());
-        let pool = scratch_pool().expect("pool");
-        let _ = fs::remove_file(pool.join("d.png"));
-        assert!(drop_now(&mut browser, vec![pics.join("d.png")], Landing::Pool, Paste::Move));
-        assert!(pool.join("d.png").is_file() && !pics.join("d.png").exists());
-        let _ = fs::remove_dir_all(&pool);
 
         // A folder into itself is refused, and said.
         assert!(drop_now(&mut browser, vec![pics.join("sub")], Landing::Folder(pics.join("sub")), Paste::Move));
@@ -2151,7 +2102,6 @@ mod tests {
         let scratch = Scratch::new("drop-trash", &["e.png"], &[]);
         let (send, _receive) = futures_channel::mpsc::unbounded();
         let mut browser = Browser::new(None, Thumbnailer::new(send));
-        browser.pool = scratch_pool;
         assert!(browser.open_dir(&scratch.0, false));
         assert!(browser.drop_onto(vec![scratch.0.join("e.png")], Landing::Trash, Paste::Copy).is_none(), "done at once");
         assert!(!scratch.0.join("e.png").exists());
@@ -2271,7 +2221,6 @@ mod tests {
         let work = scratch.0.join("work");
         let (send, _receive) = futures_channel::mpsc::unbounded();
         let mut browser = Browser::new(None, Thumbnailer::new(send));
-        browser.pool = scratch_pool;
         browser.places = vec![("Desktop".to_owned(), Location::Folder(scratch.0.join("desk"))), ("Trash".to_owned(), Location::Trash)];
         assert!(browser.open_dir(&work, false));
         let sub = index_named(&browser, "sub") as i32;
@@ -2341,11 +2290,10 @@ mod tests {
         assert!(ui.take().is_empty());
     }
 
-    /// A browser at `dir` with a scratch Pool and the one place given.
+    /// A browser at `dir` with the one place given.
     fn browser_at(dir: &Path, places: Vec<(String, Location)>) -> Browser {
         let (send, _receive) = futures_channel::mpsc::unbounded();
         let mut browser = Browser::new(None, Thumbnailer::new(send));
-        browser.pool = scratch_pool;
         browser.places = places;
         assert!(browser.open_dir(dir, false));
         browser

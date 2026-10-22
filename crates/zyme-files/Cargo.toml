@@ -1,6 +1,6 @@
 [package]
 name = "zyme-files"
-version = "0.6.1"
+version = "0.7.0"
 description = "Zyme OS file browser: browse, open and choose files, in the desktop language"
 edition.workspace = true
 license.workspace = true
@@ -25,8 +25,6 @@ futures-core = "0.3"
 # Thumbnails, and which directories are bundles: shared with the library, so
 # both use one cache.
 zyme-thumbs = { path = "../zyme-thumbs" }
-# The Pool place: where the Pool's folder is (the library only, no sync).
-zyme-pool = { path = "../zyme-pool" }
 # The shared clipboard: a small JSON file every Zyme process reads.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

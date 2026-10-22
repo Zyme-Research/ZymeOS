@@ -1,0 +1,15 @@
+[package]
+name = "zyme-io"
+version = "0.1.0"
+description = "Where Zyme apps take pictures from: the input folder and its random draw"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# Read straight from disk: no daemon, no UI toolkit, no image decoding, no
+# network. Apps link only this.
+[dependencies]
+# Picks at random. Small, no system dependencies, and seedable for tests.
+fastrand = "2"
+
+# A library, not a package: zbuild only packages crates with [package.metadata.deb].

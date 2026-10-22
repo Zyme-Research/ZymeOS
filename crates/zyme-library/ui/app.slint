@@ -1,12 +1,9 @@
-// Library: the Pool, the folders you've added and the tags in use on the left; a folder
-// or a tag's pictures in the middle, as a grid you scale with the size
+// Library: All files, the folders you've added and the tags in use on the
+// left; their pictures in the middle, as a grid you scale with the size
 // control at the bottom right; the selection, its tags and where it came from
-// on the right, or the Pool's options when it's open and nothing is selected.
-// A double-click shows a picture large, over the grid. Right-click a folder
-// to use it as the Pool. A folder the Pool's label left lists its frozen
-// server caches beneath it, indented: "from <server>".
+// on the right. A double-click shows a picture large, over the grid.
 import { Theme, AppWindow } from "@zyme/theme.slint";
-import { ZButton, ZField, ZMenu, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZField, ZSlider } from "@zyme/controls.slint";
 
 export struct TagRow {
     name: string,
@@ -19,15 +16,6 @@ export struct Folder {
     current: bool,
     // Unmounted, moved or deleted: listed still, in the muted ink.
     missing: bool,
-    // The server caches it kept when the Pool's label left it.
-    caches: [TagRow],
-}
-
-// A server the Pool fills from.
-export struct PoolSource {
-    name: string,
-    url: string,
-    enabled: bool,
 }
 
 // One picture in the grid.
@@ -103,12 +91,10 @@ component SideRow inherits Selectable {
     in property <string> text;
     in property <string> value;
     in property <bool> dim;
-    // A row beneath another, such as a folder's frozen cache.
-    in property <length> indent;
     height: Theme.control;
 
     HorizontalLayout {
-        padding-left: 8px + root.indent;
+        padding-left: 8px;
         padding-right: 8px;
         spacing: 8px;
         Text {
@@ -283,17 +269,15 @@ component StepRow inherits HorizontalLayout {
 }
 
 export component App inherits AppWindow {
-    // The Pool's rows: everything, kept, then each server's cache.
-    in property <[TagRow]> pool-rows;
-    // The folder the Pool's label is on, by name.
-    in property <string> pool-name;
+    // All files is open.
+    in property <bool> all-current;
     in property <[Folder]> folders;
     in property <[TagRow]> tags;
     in property <[Cell]> cells;
     in property <[LineStep]> steps;
-    // Whether a folder or a tag is showing, and what it's called.
-    in property <bool> showing;
+    // A folder is open, so it can be taken off the list.
     in property <bool> can-remove;
+    // What's showing, and what it's called.
     in property <string> title-text;
     in property <string> subtitle;
     in property <string> count;
@@ -306,19 +290,6 @@ export component App inherits AppWindow {
     in property <image> selected-thumb;
     in property <bool> selected-has-thumb;
     in property <[SelectedTag]> selected-tags;
-    // How many of the selection came from a server, so can be kept or rejected.
-    in property <int> from-servers;
-    // The Pool's options: how full, the last sync, its servers, its limits.
-    in property <bool> pool-options;
-    in property <string> pool-full;
-    in property <float> pool-fill;
-    in property <string> pool-last;
-    in property <string> pool-problems;
-    in property <bool> pool-syncing;
-    in property <bool> pool-can-sync;
-    in property <[PoolSource]> pool-sources;
-    in property <float> pool-cap;
-    in property <float> pool-batch;
     // The large view.
     in property <bool> viewing;
     in property <bool> view-ready;
@@ -329,17 +300,7 @@ export component App inherits AppWindow {
     callback remove-folder();
     callback open-folder(int);
     callback open-tag(string);
-    callback open-pool(int);
-    // A folder's frozen cache: the folder, then the cache's row beneath it.
-    callback open-cache(int, int);
-    // Moves the Pool's label to folder `index`.
-    callback use-as-pool(int);
-    callback sync-now();
-    callback toggle-source(int);
-    callback cap-changed(float);
-    callback batch-changed(float);
-    callback keep-selected();
-    callback reject-selected();
+    callback open-all();
     callback press(int, bool, bool);
     callback select-all();
     callback clear-selection();
@@ -358,8 +319,6 @@ export component App inherits AppWindow {
     property <length> cell-width: root.size * 1px + 12px;
     property <length> cell-height: root.size * 1px + 34px;
     property <int> columns: max(1, floor((body.width - 16px) / root.cell-width));
-    // The folder a right-click opened the menu on.
-    property <int> menu-folder: -1;
 
     keys := FocusScope {
         width: parent.width;
@@ -384,7 +343,7 @@ export component App inherits AppWindow {
             HorizontalLayout {
                 vertical-stretch: 1;
 
-                // Folders and tags.
+                // All files, folders and tags.
                 VerticalLayout {
                     width: 200px;
                     padding: 12px;
@@ -396,53 +355,24 @@ export component App inherits AppWindow {
                             alignment: start;
                             spacing: 2px;
 
-                            Label { text: "POOL"; height: 20px; }
-                            // The folder the Pool's label is on.
-                            Text {
-                                height: 20px;
-                                text: root.pool-name;
-                                font-family: Theme.mono;
-                                font-size: Theme.text-xs;
-                                color: Theme.muted;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            for row[index] in root.pool-rows: SideRow {
-                                text: row.name;
-                                value: row.count;
-                                selected: row.current;
+                            SideRow {
+                                text: "All files";
+                                selected: root.all-current;
                                 pressed => {
-                                    root.open-pool(index);
+                                    root.open-all();
                                     keys.focus();
                                 }
                             }
 
                             Rectangle { height: 14px; }
                             Label { text: "FOLDERS"; height: 28px; }
-                            for folder[index] in root.folders: VerticalLayout {
-                                spacing: 2px;
-                                SideRow {
-                                    text: folder.name;
-                                    dim: folder.missing;
-                                    selected: folder.current;
-                                    pressed => {
-                                        root.open-folder(index);
-                                        keys.focus();
-                                    }
-                                    context(x, y) => {
-                                        root.menu-folder = index;
-                                        menu.open(x, y);
-                                    }
-                                }
-                                for cache[row] in folder.caches: SideRow {
-                                    text: cache.name;
-                                    value: cache.count;
-                                    selected: cache.current;
-                                    indent: 12px;
-                                    pressed => {
-                                        root.open-cache(index, row);
-                                        keys.focus();
-                                    }
+                            for folder[index] in root.folders: SideRow {
+                                text: folder.name;
+                                dim: folder.missing;
+                                selected: folder.current;
+                                pressed => {
+                                    root.open-folder(index);
+                                    keys.focus();
                                 }
                             }
 
@@ -467,7 +397,7 @@ export component App inherits AppWindow {
                 }
                 VRule { }
 
-                // A folder, or a tag's pictures.
+                // All files, a folder, or a tag's pictures.
                 VerticalLayout {
                     horizontal-stretch: 1;
 
@@ -494,7 +424,7 @@ export component App inherits AppWindow {
                                 overflow: elide;
                             }
                         }
-                        if root.showing: Label { text: root.count; font-family: Theme.mono; letter-spacing: 0; }
+                        Label { text: root.count; font-family: Theme.mono; letter-spacing: 0; }
                     }
                     HRule { }
 
@@ -542,11 +472,11 @@ export component App inherits AppWindow {
                             alignment: center;
                             spacing: 14px;
                             Text {
-                                text: !root.showing ? "Add a folder to begin." : "No pictures here.";
+                                text: root.folders.length == 0 ? "Add a folder to begin." : "No pictures here.";
                                 color: Theme.muted;
                                 horizontal-alignment: center;
                             }
-                            if !root.showing: HorizontalLayout {
+                            if root.folders.length == 0: HorizontalLayout {
                                 alignment: center;
                                 ZButton { text: "add folder"; clicked => { root.add-folder(); } }
                             }
@@ -581,112 +511,10 @@ export component App inherits AppWindow {
                     padding: 16px;
                     spacing: 10px;
 
-                    // The Pool's options, in place of an empty selection.
-                    if root.pool-options && root.selected-count == 0: VerticalLayout {
-                        vertical-stretch: 0;
-                        alignment: start;
-                        spacing: 10px;
-
-                        Label { text: "POOL"; }
-                        Text { text: root.pool-full; font-size: Theme.text-sm; color: Theme.ink; }
-                        // How full the cache is against its cap, as a slider's track.
-                        Rectangle {
-                            height: 3px;
-                            Rectangle { y: 1px; height: Theme.hairline; background: Theme.line; }
-                            Rectangle { x: 0; width: parent.width * root.pool-fill; background: Theme.ink; }
-                        }
-                        Text {
-                            text: root.pool-last;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
-                        }
-                        if root.pool-problems != "": Text {
-                            text: root.pool-problems;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-xs;
-                            color: Theme.alarm;
-                            wrap: word-wrap;
-                        }
-                        HorizontalLayout {
-                            alignment: start;
-                            ZButton {
-                                text: "sync now";
-                                enabled: root.pool-can-sync;
-                                clicked => {
-                                    root.sync-now();
-                                    keys.focus();
-                                }
-                            }
-                        }
-
-                        HRule { }
-                        Label { text: root.pool-sources.length == 1 ? "SERVER" : "SERVERS"; }
-                        if root.pool-sources.length == 0: Text {
-                            text: "None: everything in the Pool is kept.";
-                            color: Theme.muted;
-                            font-size: Theme.text-sm;
-                        }
-                        for source[index] in root.pool-sources: VerticalLayout {
-                            spacing: 2px;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Text {
-                                    horizontal-stretch: 1;
-                                    text: source.name;
-                                    font-size: Theme.text-sm;
-                                    color: source.enabled ? Theme.ink : Theme.muted;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                                ZButton {
-                                    text: source.enabled ? "on" : "off";
-                                    active: source.enabled;
-                                    clicked => {
-                                        root.toggle-source(index);
-                                        keys.focus();
-                                    }
-                                }
-                            }
-                            Text {
-                                text: source.url;
-                                font-family: Theme.mono;
-                                font-size: Theme.text-xs;
-                                color: Theme.muted;
-                                overflow: elide;
-                            }
-                        }
-
-                        HRule { }
-                        Label { text: "LIMITS"; }
-                        ZSlider {
-                            label: "CAP · GB";
-                            value: root.pool-cap;
-                            minimum: 1;
-                            maximum: 32;
-                            integer: true;
-                            changed(value) => { root.cap-changed(value); }
-                        }
-                        ZSlider {
-                            label: "PER SYNC";
-                            value: root.pool-batch;
-                            minimum: 10;
-                            maximum: 200;
-                            integer: true;
-                            changed(value) => { root.batch-changed(value); }
-                        }
-                        Text {
-                            text: "The oldest from a server go first when it's over the cap, at the next sync.";
-                            color: Theme.muted;
-                            font-size: Theme.text-xs;
-                            wrap: word-wrap;
-                        }
-                    }
-
-                    if !root.pool-options || root.selected-count > 0: Label {
+                    Label {
                         text: root.selected-count > 1 ? root.selected-count + " SELECTED" : "SELECTED";
                     }
-                    if !root.pool-options && root.selected-count == 0: Text { text: "Nothing selected."; color: Theme.muted; font-size: Theme.text-sm; }
+                    if root.selected-count == 0: Text { text: "Nothing selected."; color: Theme.muted; font-size: Theme.text-sm; }
                     if root.selected-count == 1: Picture {
                         height: 180px;
                         source: root.selected-thumb;
@@ -713,31 +541,6 @@ export component App inherits AppWindow {
                         accepted(text) => {
                             root.add-tag(text);
                             self.text = "";
-                        }
-                    }
-
-                    // Pictures from a server, in the Pool or a frozen cache: keep
-                    // them (they move to the top of the folder) or reject them
-                    // (deleted, never fetched again).
-                    if root.from-servers > 0: HRule { }
-                    if root.from-servers > 0: Label {
-                        text: root.from-servers == root.selected-count ? "FROM A SERVER" : root.from-servers + " FROM A SERVER";
-                    }
-                    if root.from-servers > 0: HorizontalLayout {
-                        spacing: 6px;
-                        ZButton {
-                            text: "keep";
-                            clicked => {
-                                root.keep-selected();
-                                keys.focus();
-                            }
-                        }
-                        ZButton {
-                            text: "reject";
-                            clicked => {
-                                root.reject-selected();
-                                keys.focus();
-                            }
                         }
                     }
 
@@ -781,7 +584,7 @@ export component App inherits AppWindow {
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                if root.showing: VerticalLayout {
+                VerticalLayout {
                     alignment: center;
                     ZSlider {
                         width: 260px;
@@ -793,23 +596,6 @@ export component App inherits AppWindow {
                         changed(value) => { root.size-changed(value); }
                     }
                 }
-            }
-        }
-    }
-
-    // Last, so it draws over everything: a folder's right-click menu.
-    menu := ZMenu {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        height: parent.height;
-        items: [
-            { id: "use-as-pool", label: "Use as Pool", enabled: root.menu-folder >= 0 && !root.folders[root.menu-folder].missing },
-        ];
-        closed => { keys.focus(); }
-        chosen(id) => {
-            if id == "use-as-pool" {
-                root.use-as-pool(root.menu-folder);
             }
         }
     }

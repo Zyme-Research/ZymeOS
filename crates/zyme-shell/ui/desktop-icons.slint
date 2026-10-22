@@ -1,12 +1,12 @@
-// What sits on the desktop itself, over the wallpaper: the Pool
-// (core/pool.md), pinned first, the Trash after it, then whatever is in the
+// What sits on the desktop itself, over the wallpaper: the library's
+// launcher, pinned first, the Trash after it, then whatever is in the
 // Desktop folder. Rust
 // owns the list and the selection (src/desktop.rs); this lays them out and
 // reports presses. A press selects (Ctrl toggles, Shift selects a run), a
 // press on bare wallpaper clears, a double-click opens. A right-click opens
 // the shared menu (zyme-app's ZMenu): on bare wallpaper, New folder and
 // Paste; on an icon (selecting it first if it wasn't), Open, Copy, Cut,
-// Rename and Move to trash for the selection, or only Open for the Pool, or
+// Rename and Move to trash for the selection, or only Open for the launcher, or
 // Open and Empty trash for the Trash (asked first, in a second menu standing
 // where the first one was: "Empty trash" or Cancel).
 // Enter, Ctrl+C, Ctrl+X, Ctrl+V, F2 and Delete do the same while the desktop
@@ -18,8 +18,8 @@
 // each to the nearest free cell. A drag on bare wallpaper draws a band that
 // selects the icons it touches (with Ctrl, adding to the selection).
 //
-// A folder, or the Pool, under the pointer during a drag lights up as a
-// drop target (unless it's being dragged, or the Pool is): let go there and
+// A folder under the pointer during a drag lights up as a drop target
+// (unless it's being dragged, or the launcher is): let go there and
 // Rust moves what's dragged into it, or copies it if Ctrl was held as the
 // drag began. The Trash lights up the same way, and what's let go over it
 // goes to the trash.
@@ -181,7 +181,7 @@ component TrashGlyph inherits Rectangle {
 // wallpaper needs under a label.
 component DesktopTile inherits Rectangle {
     in property <DesktopItem> item;
-    // A drag is over this folder (or the Pool): letting go puts it in here.
+    // A drag is over this folder (or the Trash): letting go puts it in here.
     in property <bool> target;
     callback pressed(bool, bool);
     callback activated();
@@ -347,7 +347,7 @@ export component DesktopIcons inherits Rectangle {
     property <length> drag-dy;
 
     // The cell whose tile the pointer is on during a drag, -1 off every
-    // tile (in the margin or a gap). A folder or the Pool drawn there, and
+    // tile (in the margin or a gap). A folder or the Trash drawn there, and
     // not being dragged, is the drop target.
     property <int> over-col: -1;
     property <int> over-row: -1;
@@ -369,7 +369,7 @@ export component DesktopIcons inherits Rectangle {
         root.over-row = -1;
     }
 
-    // A drag let go, the pointer at (px, py). Over a folder or the Pool,
+    // A drag let go, the pointer at (px, py). Over a folder or the Trash,
     // Rust puts what's dragged in it (copies if Ctrl was held as it began). Otherwise each
     // dragged icon moves by the same whole number of cells as the one under
     // the pointer, so the selection keeps its shape; Rust moves any that
@@ -426,9 +426,9 @@ export component DesktopIcons inherits Rectangle {
         { separator: true },
         { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: true },
     ];
-    // The Pool isn't a file here: it only opens. Nor is the Trash, which
-    // also empties, once there's something in it.
-    property <[ZMenuItem]> pool-items: [
+    // The library's launcher isn't a file here: it only opens. Nor is the
+    // Trash, which also empties, once there's something in it.
+    property <[ZMenuItem]> library-items: [
         { id: "open", label: "Open", shortcut: "Enter", enabled: true },
     ];
     property <[ZMenuItem]> trash-items: [
@@ -455,7 +455,7 @@ export component DesktopIcons inherits Rectangle {
     }
     // Only the pinned icons are selected: the menu is theirs alone.
     property <bool> pinned-only: ShellState.desktop-selected
-        == (ShellState.desktop-pool-selected ? 1 : 0) + (ShellState.desktop-trash-selected ? 1 : 0);
+        == (ShellState.desktop-library-selected ? 1 : 0) + (ShellState.desktop-trash-selected ? 1 : 0);
 
     // When a name stops being edited, the keyboard comes back to the desktop.
     property <bool> renaming: ShellState.desktop-renaming;
@@ -559,7 +559,7 @@ export component DesktopIcons inherits Rectangle {
         // The same rule Rust applies at the drop (desktop::drop_target).
         // Or Rust's, for files dragged from another program.
         target: (root.drag-index >= 0 && !item.selected && (item.folder || item.trash)
-            && !ShellState.desktop-pool-selected && !ShellState.desktop-trash-selected
+            && !ShellState.desktop-library-selected && !ShellState.desktop-trash-selected
             && item.col == root.over-col && item.row == root.over-row)
             || index == ShellState.desktop-drop-target;
         x: root.margin + item.col * root.pitch + (self.lifted ? root.drag-dx : 0);
@@ -632,8 +632,8 @@ export component DesktopIcons inherits Rectangle {
         width: parent.width;
         height: parent.height;
         items: !root.on-icon ? root.wallpaper-items
-            : root.pinned-only && !ShellState.desktop-pool-selected ? root.trash-items
-            : root.pinned-only ? root.pool-items
+            : root.pinned-only && !ShellState.desktop-library-selected ? root.trash-items
+            : root.pinned-only ? root.library-items
             : root.icon-items;
         closed => { keys.focus(); }
         chosen(id) => {

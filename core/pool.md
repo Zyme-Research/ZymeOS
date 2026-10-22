@@ -1,13 +1,15 @@
 ---
 type: core
-status: building
+status: parked
 priority: P1
 platforms: linux, mac, windows
 connects: [promise, library, recursion-server, file-format, file-browser]
-updated: 2026-10-15
+updated: 2026-10-22
 ---
 
 # The Pool
+
+> **Retired 22 October 2026** (`decisions-log.md`, 2026-10-22; removed in #50). The Pool is gone as a concept and a word: no `~/Pool`, no server cache, no cap or eviction, no keep and reject, no "Use as Pool", no `zyme-pool` crate or command, no sync at login. Apps draw from per-app input folders (for now every app draws from `~/Zyme/Default`, through the `zyme-io` crate, which keeps the Pool's random draw), and the server becomes something the library pulls from by hand ([33]). An existing `~/Pool` and its `.sources/` are left on disk as they are; the library still reads their `.zyme-pool.json` files, so old pulls keep their lineage. Everything below is history, kept as it was.
 
 ## 1. Purpose
 

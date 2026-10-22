@@ -1,6 +1,6 @@
 [package]
 name = "zyme-promise"
-version = "0.2.0"
+version = "0.3.0"
 description = "Zyme OS Promise: a collage tool with no undo, where every tool runs out"
 edition.workspace = true
 license.workspace = true
@@ -10,8 +10,9 @@ authors.workspace = true
 slint.workspace = true
 zyme-app.workspace = true
 zyme-format = { path = "../zyme-format" }
-zyme-pool = { path = "../zyme-pool" }
-# Pictures from the Pool: what scanners, cameras and the web produce.
+# Pictures drawn at random from ~/Zyme/Default.
+zyme-io = { path = "../zyme-io" }
+# What scanners, cameras and the web produce.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 # A picture read on a worker thread reports back to the UI thread.
 futures-channel = "0.3"

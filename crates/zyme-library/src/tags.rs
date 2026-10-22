@@ -6,6 +6,10 @@
 //! app loses its tags; its entry stays in the file, unused, and isn't
 //! counted.
 //!
+//! The same file records, under `fetched`, the server URL of each picture
+//! pulled into the folder (`provenance`), so its lineage reaches the server.
+//! Saving tags keeps those entries as they are.
+//!
 //! A tag matches without regard to case and keeps the spelling it was first
 //! given: `Paper` and `paper` are one tag, shown as whichever came first.
 
@@ -32,6 +36,10 @@ pub struct FolderTags {
     /// disk, so the file diffs cleanly.
     #[serde(default)]
     pub tags: BTreeMap<String, Vec<String>>,
+    /// File name → the server URL it was pulled from. Sorted by name on
+    /// disk, as the tags are.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fetched: BTreeMap<String, String>,
 }
 
 #[derive(Debug)]
@@ -73,11 +81,11 @@ impl FolderTags {
         Ok(tags)
     }
 
-    /// Writes the folder's tag file, or removes it once nothing is tagged,
-    /// so a folder you've stopped tagging is left as it was.
+    /// Writes the folder's tag file, or removes it once nothing is tagged
+    /// or fetched, so a folder you've stopped tagging is left as it was.
     pub fn save(&self, dir: &Path) -> Result<(), Error> {
         let path = dir.join(FILE);
-        if self.tags.values().all(Vec::is_empty) {
+        if self.tags.values().all(Vec::is_empty) && self.fetched.is_empty() {
             return match fs::remove_file(&path) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err.into()),
                 _ => Ok(()),
@@ -86,6 +94,7 @@ impl FolderTags {
         let tags = FolderTags {
             zyme_library: VERSION,
             tags: self.tags.iter().filter(|(_, tags)| !tags.is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            fetched: self.fetched.clone(),
         };
         let json = serde_json::to_string_pretty(&tags).map_err(Error::Json)?;
         let temp = dir.join(format!("{FILE}.tmp"));
@@ -243,6 +252,14 @@ mod tests {
         tags.remove("scan.png", "paper");
         tags.save(&dir).expect("save empty");
         assert!(!dir.join(FILE).exists(), "an untagged folder is left as it was");
+
+        // What was fetched into the folder stays when its tags go.
+        tags.fetched.insert("scan.png".to_owned(), "https://box/scan.png".to_owned());
+        tags.add("scan.png", "paper");
+        tags.save(&dir).expect("save");
+        tags.remove("scan.png", "paper");
+        tags.save(&dir).expect("save untagged");
+        assert_eq!(FolderTags::load(&dir).expect("load").fetched.get("scan.png").map(String::as_str), Some("https://box/scan.png"));
         let _ = fs::remove_dir_all(&dir);
     }
 

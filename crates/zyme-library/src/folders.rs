@@ -21,11 +21,6 @@ pub struct Settings {
     /// The grid's cell size.
     #[serde(default = "default_size")]
     pub size: u32,
-    /// The folder the Pool was on when the library last looked, so a folder
-    /// the Pool's label left joins the list even when it moved while the
-    /// library was closed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pool: Option<PathBuf>,
 }
 
 fn default_size() -> u32 {
@@ -34,7 +29,7 @@ fn default_size() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { folders: Vec::new(), size: DEFAULT_SIZE, pool: None }
+        Settings { folders: Vec::new(), size: DEFAULT_SIZE }
     }
 }
 
@@ -100,41 +95,6 @@ pub fn scan(dir: &Path) -> io::Result<Vec<Item>> {
     Ok(items)
 }
 
-/// The server caches a folder holds in its hidden `.sources/`, one per
-/// server by its folder name, with how many pictures each has. Only caches
-/// with pictures, by name. A folder the Pool's label left keeps its cache
-/// here, frozen: nothing syncs it now (`core/pool.md`).
-pub fn caches(dir: &Path) -> Vec<(String, usize)> {
-    let Ok(entries) = fs::read_dir(dir.join(zyme_pool::SOURCES)) else { return Vec::new() };
-    let mut caches: Vec<(String, usize)> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| {
-            let name = entry.file_name().to_str()?.to_owned();
-            let count = scan(&entry.path()).map_or(0, |items| items.len());
-            (!name.starts_with('.') && count > 0).then_some((name, count))
-        })
-        .collect();
-    caches.sort();
-    caches
-}
-
-/// One server's cache in `dir`'s `.sources/`.
-pub fn cache_dir(dir: &Path, source: &str) -> PathBuf {
-    dir.join(zyme_pool::SOURCES).join(source)
-}
-
-/// The folder whose server cache holds `path` (`<folder>/.sources/<server>/<file>`),
-/// the Pool's or one the Pool's label left, or `None` for a picture that
-/// isn't in a cache. Keep and Reject work on what has one.
-pub fn cache_root(path: &Path) -> Option<&Path> {
-    let sources = path.parent()?.parent()?;
-    if sources.file_name()? != zyme_pool::SOURCES {
-        return None;
-    }
-    sources.parent()
-}
-
 /// `path` as a picture the library shows, or `None` if it isn't one.
 pub fn item(path: PathBuf) -> Option<Item> {
     let name = path.file_name()?.to_string_lossy().into_owned();
@@ -156,11 +116,6 @@ pub fn sort(items: &mut [Item]) {
 /// whole path for a root like `/`.
 pub fn label(folder: &Path) -> String {
     folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned())
-}
-
-/// Whether two paths are the same folder, links and `..` aside.
-pub fn same(a: &Path, b: &Path) -> bool {
-    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 #[cfg(test)]
@@ -188,6 +143,9 @@ mod tests {
 
         fs::write(&path, r#"{"folders": ["/c"]}"#).expect("write");
         assert_eq!(Settings::load_from(&path).expect("load").size, DEFAULT_SIZE);
+        // The retired Pool's folder, from an older library, is let go.
+        fs::write(&path, r#"{"folders": ["/c"], "pool": "/home/me/Pool"}"#).expect("write");
+        assert_eq!(Settings::load_from(&path).expect("load").folders, [PathBuf::from("/c")]);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -207,23 +165,6 @@ mod tests {
         let names: Vec<_> = items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(names, ["a.jpg", "b.PNG", "collage.zyme", "raw.tiff"]);
         assert_eq!(items[1].kind, "png");
-    }
-
-    #[test]
-    fn caches_are_counted_by_server_and_found_from_a_picture() {
-        let dir = scratch("caches");
-        for name in [".sources/box/a.jpg", ".sources/box/b.png", ".sources/box/.zyme-pool.json", ".sources/web/notes.txt", "mine.png"] {
-            let path = dir.join(name);
-            fs::create_dir_all(path.parent().expect("parent")).expect("dir");
-            fs::write(path, "x").expect("file");
-        }
-        fs::create_dir_all(dir.join(".sources/empty")).expect("empty cache");
-        assert_eq!(caches(&dir), [("box".to_owned(), 2)], "only caches with pictures");
-        assert_eq!(cache_root(&cache_dir(&dir, "box").join("a.jpg")), Some(dir.as_path()));
-        assert_eq!(cache_root(&dir.join("mine.png")), None);
-        assert_eq!(cache_root(&dir.join(".sources/a.jpg")), None, "not in a server's folder");
-        assert!(caches(&dir.join("nowhere")).is_empty());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

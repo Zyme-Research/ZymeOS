@@ -1,5 +1,5 @@
 //! Promise: a collage tool with no undo (`apps/promise.md`). Pictures drop in
-//! blind from the Pool as layers; blur, noise, erase, smudge and warp work
+//! blind from `~/Zyme/Default` as layers; blur, noise, erase, smudge and warp work
 //! them, each with a number of strokes per composition that runs down as
 //! its button fades. Nothing can be taken back. Moving a layer and changing
 //! its blend mode are free.
@@ -22,7 +22,7 @@ use futures_channel::oneshot;
 use image::RgbaImage;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_format::Blend;
-use zyme_pool::Pool;
+use zyme_io::Draw;
 
 use piece::Piece;
 use reveal::{Effect, Reveal};
@@ -62,7 +62,7 @@ struct Studio {
     tool: Tool,
     settings: [Settings; Tool::ALL.len()],
     budgets: Budgets,
-    pool: Result<Pool, String>,
+    input: Result<Draw, String>,
     stroke: Option<Stroke>,
     importing: bool,
     /// The save dialog is open.
@@ -73,13 +73,13 @@ struct Studio {
 }
 
 impl Studio {
-    fn new(pool: Result<Pool, String>) -> Studio {
+    fn new(input: Result<Draw, String>) -> Studio {
         Studio {
             piece: Piece::new(),
             tool: Tool::Move,
             settings: Tool::ALL.map(Tool::defaults),
             budgets: Budgets::full(),
-            pool,
+            input,
             stroke: None,
             importing: false,
             asking_where: false,
@@ -282,27 +282,27 @@ fn blend_name(blend: Blend) -> &'static str {
     }
 }
 
-/// Pulls a picture from the Pool blind, reads and scales it on a thread of
+/// Draws a picture from the input folder blind, reads and scales it on a thread of
 /// its own, and drops it in as the top layer. An import is spent only when
 /// the picture lands.
 fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
-    let pull = {
+    let drawn = {
         let mut s = studio.borrow_mut();
         if s.importing || s.budgets.imports() == 0 {
             return;
         }
-        let pulled = match &mut s.pool {
-            Ok(pool) => pool.pull().map_err(|e| format!("can't read the Pool: {e}")),
+        let drawn = match &mut s.input {
+            Ok(input) => input.draw().map_err(|e| format!("can't read {}: {e}", input.root().display())),
             Err(e) => Err(e.clone()),
         };
-        match pulled {
-            Ok(Some(pull)) => {
+        match drawn {
+            Ok(Some(drawn)) => {
                 s.importing = true;
-                pull
+                drawn
             }
             Ok(None) => {
-                let place = s.pool.as_ref().map(|pool| pool.root().display().to_string()).unwrap_or_default();
-                s.status = format!("The Pool is empty: put pictures in {place}.");
+                let place = s.input.as_ref().map(|input| input.root().display().to_string()).unwrap_or_default();
+                s.status = format!("Nothing to import: put pictures in {place}.");
                 show(app, &s);
                 return;
             }
@@ -316,7 +316,7 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
     show(app, &studio.borrow());
 
     let (send, receive) = oneshot::channel();
-    let path = pull.path.clone();
+    let path = drawn.path.clone();
     std::thread::spawn(move || {
         let read = image::open(&path).map(|image| piece::fit(image.to_rgba8())).map_err(|e| e.to_string());
         let _ = send.send(read);
@@ -327,10 +327,10 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
         let Some(app) = app.upgrade() else { return };
         let mut s = studio.borrow_mut();
         s.importing = false;
-        let name = pull.path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+        let name = drawn.path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
         match read {
             Ok(pixels) if s.budgets.spend_import() => {
-                s.piece.place(name, pixels, pull.derived_from);
+                s.piece.place(name, pixels, drawn.derived_from);
                 s.status = String::new();
             }
             Ok(_) => {}
@@ -384,8 +384,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let app = App::new()?;
     app.set_canvas_width(piece::WIDTH as i32);
     app.set_canvas_height(piece::HEIGHT as i32);
-    let studio = Rc::new(RefCell::new(Studio::new(Pool::open().map_err(|e| format!("no Pool: {e}")))));
-    if let Err(e) = &studio.borrow().pool {
+    let studio = Rc::new(RefCell::new(Studio::new(Draw::open().map_err(|e| format!("no input folder: {e}")))));
+    if let Err(e) = &studio.borrow().input {
         studio.borrow_mut().status = e.clone();
     }
     {
@@ -527,7 +527,7 @@ mod tests {
     use super::*;
 
     fn studio_with_a_layer() -> Studio {
-        let mut studio = Studio::new(Err("no Pool in tests".to_owned()));
+        let mut studio = Studio::new(Err("no input folder in tests".to_owned()));
         studio.piece.place("test".to_owned(), RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])), "test.png".to_owned());
         studio
     }

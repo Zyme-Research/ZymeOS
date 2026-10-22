@@ -4,8 +4,8 @@ status: building
 priority: P1
 constraint: other
 platforms: linux, mac, windows
-connects: [file-format, library, brush-format, pool, app-template]
-updated: 2026-10-14
+connects: [file-format, library, brush-format, app-template]
+updated: 2026-10-22
 ---
 
 # Promise
@@ -26,7 +26,7 @@ A simple collage tool with no undo. Images drop in as layers, from the server or
 - **Budgets reset with each new composition.** *The tools don't age across pieces. This is Promise's own rule, not a pattern for other tools.*
 - **Running out disables that tool for the rest of the piece, and nothing more.** The piece isn't ended; you keep working with what's left and save when you choose.
 - **Changing a blend mode and moving a layer are free.** Only marks on pixels and imports use up a budget.
-- **Import is a blind random drop** from the Pool (`core/pool.md`): one image, no choosing, landing as a new layer.
+- **Import is a blind random drop** from its input folder: one image, no choosing, landing as a new layer. *Revised 22 October 2026: the Pool is retired (`decisions-log.md`); Promise draws from `~/Zyme/Default` until its input folder can be set ([34]).*
 - **Tools are menu items, all on screen, as in Photoshop.** *They aren't dealt or drawn as in Zyme Draw; the scarcity comes from the budgets, not from chance.*
 - **The tools, ported from Zyme Draw** (its algorithms and defaults; see §6):
   - **Blur:** one brush, a Gaussian blur painted in through a soft dab, with a radius setting.
@@ -35,7 +35,7 @@ A simple collage tool with no undo. Images drop in as layers, from the server or
   - **Smudge:** a pickup brush that carries colour along the stroke.
   - **Warp:** a grid warp on the current layer, not liquify.
   - **Blend modes:** set per layer.
-  - **Import:** a random image from the Pool, dropped in as a new layer.
+  - **Import:** a random image from the input folder, dropped in as a new layer.
 - **Blend modes are the format's five:** `normal`, `multiply`, `screen`, `darken`, `lighten`. *Zyme Draw also uses overlay, color and soft-light, but adding them would change `core/file-format.md`'s fixed set. Not now.*
 - **The work is a layered `.zyme`.** Each imported image is a layer with `derived_from` set to its source. *That keeps where every layer came from, which is what the library shows. Zyme Draw flattened everything into one canvas after each tool.*
 - **Brushes, smudge and warp act on the current layer.**
@@ -75,11 +75,11 @@ A simple collage tool with no undo. Images drop in as layers, from the server or
 
 ## 7. MVP
 
-A canvas and a layer list. Import drops a random image from the Pool as a new layer. The six tools sit in a menu, each with a stroke counter that runs down and a button that fades as it does; at zero the tool is disabled for the rest of the piece. Layers can be moved and given a blend mode freely. Save writes a `.zyme` with each imported layer's `derived_from` set.
+A canvas and a layer list. Import drops a random image from the input folder as a new layer. The six tools sit in a menu, each with a stroke counter that runs down and a button that fades as it does; at zero the tool is disabled for the rest of the piece. Layers can be moved and given a blend mode freely. Save writes a `.zyme` with each imported layer's `derived_from` set.
 
 **Built 14 October 2026** (`crates/zyme-promise/`, in `zyme-desktop`):
 - **The window:** the tools down the left (keys V, B, N, E, S, W), each showing its strokes left and fading as they go, unusable at zero. The canvas in the middle. On the right, the tool's settings (size, softness, strength, and blur's radius) and the layers, top first, with the current layer's blend mode as five buttons.
-- **Import** (I) pulls blind from the Pool through `zyme-pool`. It reads and scales the picture on a worker thread, and an import is only spent once the picture lands.
+- **Import** (I) draws blind from `~/Zyme/Default` (made if missing) through `zyme-io` (0.3.0, #50; it was the Pool through `zyme-pool`): no repeats until every picture has come once, never the same one twice in a row, the folder read again on each draw, `.zyme` and `.zb` bundles skipped. Lineage is the file's path. An empty folder says so and names it. It reads and scales the picture on a worker thread, and an import is only spent once the picture lands.
 - **Saving** (Ctrl+S) opens the save dialog (`zyme_app::save_file`) the first time, offering `untitled.zyme`; later saves go to the same bundle, in place. **Save As** (Ctrl+Shift+S, and the button beside Save) always opens it, offering the current name and folder; the piece then belongs to the new path, and its `derived_from` names the bundle it was saved from. `.zyme` is added to a typed name that lacks it. Saving over an existing bundle writes the new one beside it and swaps it in (`zyme_format::save_as`), so a failed save keeps the old piece. New asks twice if the piece isn't saved.
 - **How it works:** pixels are worked on the CPU a gesture at a time. Only the area a gesture changed is flattened again, through `zyme_format::flatten_area`, and shown on white.
   - Blur, noise and erase share one engine: the effect is made once when the stroke starts and the stroke reveals it.
@@ -98,5 +98,5 @@ A canvas and a layer list. Import drops a random image from the Pool as a new la
 - **file-format:** writes `.zyme`, with layers, blend modes and `derived_from`.
 - **library:** its pieces land in a library folder and give the lineage panel real chains.
 - **brush-format:** brushes could take a `.zb` mask as their dab shape later.
-- **pool:** where every import comes from.
+- **io:** `zyme-io`, the input folder every import is drawn from (was the Pool).
 - **app-template:** built on `zyme-app` with `zbuild new promise`.

@@ -358,7 +358,8 @@ fn swap_in(fresh: &Path, path: &Path) -> io::Result<()> {
 
 /// A hidden sibling of `path` for a save in progress: `.name.zyme.<pid>.<what>.zyme`.
 /// Ending in the extension makes it a bundle to everything that skips them
-/// (the Pool, the file browser), so its chunks never show on their own.
+/// (an app drawing from its input folder, the file browser), so its chunks
+/// never show on their own.
 fn beside(path: &Path, what: &str) -> PathBuf {
     let mut name = std::ffi::OsString::from(".");
     name.push(path.file_name().unwrap_or(path.as_os_str()));

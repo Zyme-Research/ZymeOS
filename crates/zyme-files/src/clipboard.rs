@@ -4,7 +4,7 @@
 //! Linux, the per-user temp folder on macOS and Windows).
 //!
 //! *Portable and no daemon: the same "files are the truth, any process can
-//! read it" idea as the Pool.* The newest cut or copy replaces the file
+//! read it" idea as the rest of the desktop.* The newest cut or copy replaces the file
 //! whole (written beside it, then moved into place), and readers read it
 //! when they need it: when a menu opens, on a tick, at a paste.
 //!

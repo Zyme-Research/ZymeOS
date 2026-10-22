@@ -7,14 +7,15 @@
 //! as text and the chain ends there. Only `.zyme` manifests are walked. A flat
 //! image records nothing, so it's where a chain starts.
 //!
-//! The Pool (`core/pool.md`) adds one more way back: a server's URL, which a
-//! layer pulled from the Pool records, links to the Pool's copy while it's
-//! still there, or to a copy in a folder the Pool's label left (its frozen
-//! cache, or what was kept there). A picture from a server, wherever its
-//! provenance record sits beside it, shows where it was fetched from.
+//! A server's URL is one more way back: it links to the copy fetched from it
+//! in one of the library's folders, found by the provenance those folders
+//! record (`provenance`), or else it's "on the server". A picture from a
+//! server shows where it was fetched from.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+
+use crate::provenance;
 
 /// Chains longer than this are cut short rather than walked forever.
 const MAX_DEPTH: usize = 32;
@@ -40,10 +41,10 @@ pub struct Strip {
 /// The piece's own chain first, then one per layer that records a source.
 /// For a picture from a server, where it was fetched from. Empty when nothing
 /// is recorded. A server's URL is looked for in each of `roots` in turn: the
-/// Pool first, then the folders that may hold a copy.
+/// library's folders.
 pub fn lineage(item: &Path, roots: &[&Path]) -> Vec<Strip> {
     let Some(manifest) = read_manifest(item) else {
-        let origin = item.parent().and_then(|dir| zyme_pool::curate::origin_of(dir, item));
+        let origin = provenance::origin(item);
         return origin.map_or_else(Vec::new, |origin| {
             let name = origin.source.unwrap_or_else(|| last_part(&origin.url));
             vec![Strip { title: "fetched from".to_owned(), steps: vec![Step { name, path: None, note: origin.url }] }]
@@ -73,7 +74,7 @@ fn walk(item: &Path, origin: &str, base: &Path, roots: &[&Path]) -> Vec<Step> {
             break;
         }
         let Some(path) = resolve(&reference, &base, roots) else {
-            let note = if is_url(&reference) { "on the server, not in the Pool" } else { "not found" };
+            let note = if is_url(&reference) { "on the server" } else { "not found" };
             let name = if is_url(&reference) { last_part(&reference) } else { reference };
             steps.push(Step { name, path: None, note: note.to_owned() });
             break;
@@ -92,13 +93,13 @@ fn walk(item: &Path, origin: &str, base: &Path, roots: &[&Path]) -> Vec<Step> {
 }
 
 /// `reference` as an existing path: absolute, or relative to `base`. A
-/// server's URL resolves to the first copy, kept or cached, in `roots`.
+/// server's URL resolves to the first copy fetched from it in `roots`.
 fn resolve(reference: &str, base: &Path, roots: &[&Path]) -> Option<PathBuf> {
     if reference.is_empty() {
         return None;
     }
     if is_url(reference) {
-        return roots.iter().find_map(|root| zyme_pool::curate::find(root, reference)).and_then(|path| path.canonicalize().ok());
+        return provenance::find(roots, reference).and_then(|path| path.canonicalize().ok());
     }
     let path = Path::new(reference);
     let path = if path.is_absolute() { path.to_owned() } else { base.join(path) };
@@ -205,37 +206,43 @@ mod tests {
     }
 
     #[test]
-    fn server_urls_lead_into_the_pool() {
-        use zyme_pool::provenance::{Origin, Provenance};
-        let scratch = Scratch::new("pool");
-        let root = scratch.0.join("Pool");
-        let cache = root.join(zyme_pool::SOURCES).join("box");
-        fs::create_dir_all(&cache).expect("cache");
-        fs::write(cache.join("a.jpg"), "x").expect("image");
-        let mut record = Provenance::new("https://box/");
-        record.images.insert(
-            "a.jpg".to_owned(),
-            Origin { url: "https://box/a.jpg".to_owned(), source: Some("may/a.jpg".to_owned()), fetched: 1, gone: false },
-        );
-        record.save(&cache).expect("record");
+    fn server_urls_lead_into_the_listed_folders() {
+        let scratch = Scratch::new("server");
+        let folder = scratch.0.join("pulled");
+        fs::create_dir_all(&folder).expect("folder");
+        fs::write(folder.join("a.jpg"), "x").expect("image");
+        let mut record = crate::tags::FolderTags::default();
+        record.fetched.insert("a.jpg".to_owned(), "https://box/a.jpg".to_owned());
+        record.save(&folder).expect("record");
 
         let piece_path = scratch.0.join("collage.zyme");
         piece(&piece_path, None, &[("a", Some("https://box/a.jpg")), ("b", Some("https://box/b.jpg"))]);
-        let strips = lineage(&piece_path, &[&root]);
-        assert_eq!(names(&strips[0]), [("b.jpg", false, "on the server, not in the Pool")]);
+        let strips = lineage(&piece_path, &[&folder]);
+        assert_eq!(names(&strips[0]), [("b.jpg", false, "on the server")]);
         assert_eq!(names(&strips[1]), [("a.jpg", true, "")]);
+        assert_eq!(names(&lineage(&piece_path, &[])[1]), [("a.jpg", false, "on the server")], "only the listed folders");
 
-        let fetched = lineage(&cache.join("a.jpg"), &[&root]);
+        let fetched = lineage(&folder.join("a.jpg"), &[]);
         assert_eq!(fetched[0].title, "fetched from");
-        assert_eq!(names(&fetched[0]), [("may/a.jpg", false, "https://box/a.jpg")]);
+        assert_eq!(names(&fetched[0]), [("a.jpg", false, "https://box/a.jpg")]);
+    }
 
-        // The Pool's label moves on: the old folder's frozen cache is still
-        // found, after the new Pool, and its pictures still know their server.
-        let moved = scratch.0.join("Moved");
-        fs::create_dir_all(&moved).expect("new pool");
-        let strips = lineage(&piece_path, &[&moved, &root]);
-        assert_eq!(names(&strips[1]), [("a.jpg", true, "")]);
-        assert_eq!(lineage(&cache.join("a.jpg"), &[&moved])[0].title, "fetched from");
+    #[test]
+    fn an_old_pools_provenance_still_leads_back() {
+        let scratch = Scratch::new("old-pool");
+        let pool = scratch.0.join("Pool");
+        let cache = pool.join(".sources/box");
+        fs::create_dir_all(&cache).expect("cache");
+        fs::write(cache.join("a.jpg"), "x").expect("image");
+        fs::write(
+            cache.join(".zyme-pool.json"),
+            r#"{"zyme_pool": 1, "url": "https://box/", "images": {"a.jpg": {"url": "https://box/a.jpg", "source": "may/a.jpg", "fetched": 1}}}"#,
+        )
+        .expect("record");
+        let piece_path = scratch.0.join("collage.zyme");
+        piece(&piece_path, None, &[("a", Some("https://box/a.jpg"))]);
+        assert_eq!(names(&lineage(&piece_path, &[&pool])[0]), [("a.jpg", true, "")]);
+        assert_eq!(names(&lineage(&cache.join("a.jpg"), &[])[0]), [("may/a.jpg", false, "https://box/a.jpg")]);
     }
 
     #[test]

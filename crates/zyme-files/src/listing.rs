@@ -102,9 +102,9 @@ impl Stamp {
     }
 
     /// Everything under `dir`, all the way down: for a view that lists a
-    /// tree, like the Pool's. Dot files are left out but dot folders are gone
-    /// into (the Pool's server caches are under `.sources`). Bundles aren't
-    /// gone into and linked folders aren't followed, so a link can't loop it.
+    /// tree. Dot files are left out but dot folders are gone into. Bundles
+    /// aren't gone into and linked folders aren't followed, so a link can't
+    /// loop it.
     pub fn tree(dir: &Path) -> Stamp {
         let mut marks = Vec::new();
         mark(dir, Path::new(""), false, true, &mut marks);
