@@ -66,11 +66,28 @@
 //! `<config>/zyme/files.json` ([`Settings`]) for the next launch; a path or
 //! `--trash` given then opens in the active pane, the other keeping its
 //! remembered folder. Split view isn't offered while picking or saving.
+//!
+//! The grid is the library's media grid: its pictures scale with the size
+//! slider (64 to 512px, one size for every folder, kept in `files.json`),
+//! each from `zyme-thumbs` at the cache size that's sharp at it, a smaller
+//! one showing until the larger arrives. A pane has rows only for the items
+//! on screen and a screen either side ([`Browser::cells`]), in the list as
+//! in the grid, and keeps only their thumbnails: a folder can hold thousands
+//! of pictures. Each folder is shown as a list or a grid as it was last set,
+//! remembered in `files.json`; one never set is a grid inside `~/Zyme` and a
+//! list elsewhere.
+//!
+//! Space or a double-click on a picture (PNG, JPEG, WebP, a `.zyme` piece
+//! flattened) shows it large over its pane, read on a thread of its own as
+//! the library does; Left and Right step to the previous or next picture in
+//! the listing's order, and Esc, Space or a click close it, leaving that
+//! picture selected. Never while picking or saving.
 
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::ops::{Range, RangeInclusive};
 use std::pin::Pin;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -83,9 +100,45 @@ use slint::{ComponentHandle, DataTransfer, Image, Model, ModelRc, SharedPixelBuf
 use zyme_files::clipboard::{self, Clip, Clipboard, Pasted};
 use zyme_files::listing::{self, Column, Entry, Stamp};
 use zyme_files::ops::{self, Paste, TrashItem};
-use zyme_thumbs::{self as thumbs, Thumbnailer};
+use zyme_thumbs::{self as thumbs, RgbaImage, Thumbnailer};
 
 slint::include_modules!();
+
+/// The grid's picture size when nothing is saved, in logical pixels: the
+/// size Files' grid always had, so the pickers look as they did.
+const DEFAULT_SIZE: u32 = 120;
+/// What the size slider goes between, as in the library.
+const SIZES: RangeInclusive<u32> = 64..=512;
+/// How many items a pane has rows for before the window says what's on
+/// screen (the library's first screen).
+const FIRST_SCREEN: usize = 120;
+/// The large view's size for a thumbnail shown while the picture loads: it
+/// isn't the picture's own, so it isn't held to it.
+const UNCAPPED: f32 = 1.0e6;
+
+/// A finished large view: the picture, or `None` when it couldn't be read.
+type View = (PathBuf, Option<RgbaImage>);
+
+/// What each pane has on screen, by place among its items, when the window
+/// said so while the panes were busy.
+type OnScreen = [Option<(usize, usize)>; 2];
+
+/// What the large view shows: PNG, JPEG, WebP and `.zyme` pieces, flattened.
+fn is_picture(entry: &Entry) -> bool {
+    !entry.dir && matches!(entry.kind.as_str(), "png" | "jpg" | "jpeg" | "webp" | "zyme")
+}
+
+fn to_image(pixels: &RgbaImage) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height()))
+}
+
+/// How a folder is shown, as `files.json` remembers it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Layout {
+    List,
+    Grid,
+}
 
 const USAGE: &str = "usage: zyme-files [PATH]\n       zyme-files --trash\n       zyme-files --pick [--title TITLE] [--kind KIND] [--ext png,jpg] [PATH]\n       zyme-files --pick --folder [--title TITLE] [PATH]\n       zyme-files --save [--title TITLE] [--name NAME] [--ext zyme] [FOLDER]";
 
@@ -287,10 +340,34 @@ struct Browser {
     replacing: Option<PathBuf>,
     /// The grid is showing, so this folder's images want thumbnails.
     grid: bool,
+    /// Browsing: each folder's list or grid as last chosen, shared by the
+    /// panes and remembered in `files.json`. `None` while picking or saving,
+    /// where the view carries from folder to folder as it always did.
+    layouts: Option<Rc<RefCell<BTreeMap<PathBuf, Layout>>>>,
+    /// `~/Zyme`: a folder in it that was never set to list opens as a grid.
+    zyme: Option<PathBuf>,
+    /// The grid's picture size (the slider, one for every folder), and
+    /// device pixels per logical pixel, so thumbnails are sharp at it.
+    size: u32,
+    scale: f32,
     thumbnailer: Thumbnailer,
-    /// This folder's thumbnails so far, and the files that had none to give.
-    thumbs: HashMap<PathBuf, Image>,
+    /// The thumbnails of the items with rows, with the size each was made
+    /// at, and the files that had none to give.
+    thumbs: HashMap<PathBuf, (thumbs::Size, Image)>,
     unthumbable: HashSet<PathBuf>,
+    /// The items on screen, by place in `shown`, as the window last said.
+    visible: Range<usize>,
+    /// The items the window has rows for: those on screen and a screen
+    /// either side, so a folder of thousands stays light. `rows` row 0 is
+    /// `shown[cells.start]`.
+    cells: Range<usize>,
+    /// The large view: the picture showing (or loading), and once read,
+    /// it with its size in pixels.
+    viewing: Option<PathBuf>,
+    view: Option<(Image, u32, u32)>,
+    /// Where pictures read for the large view go, from their thread. Without
+    /// it (in tests) they're read in place.
+    pictures: Option<futures_channel::mpsc::UnboundedSender<View>>,
     rows: Rc<VecModel<Row>>,
     /// The path along the top, and the sidebar with this folder marked in
     /// it: rebuilt with the rows.
@@ -354,9 +431,18 @@ impl Browser {
             suggested: String::new(),
             replacing: None,
             grid: false,
+            layouts: None,
+            zyme: zyme_io::home(),
+            size: DEFAULT_SIZE,
+            scale: 1.0,
             thumbnailer,
             thumbs: HashMap::new(),
             unthumbable: HashSet::new(),
+            visible: 0..FIRST_SCREEN,
+            cells: 0..0,
+            viewing: None,
+            view: None,
+            pictures: None,
             rows: Rc::new(VecModel::default()),
             crumbs_model: Rc::new(VecModel::default()),
             places_model: Rc::new(VecModel::default()),
@@ -377,6 +463,11 @@ impl Browser {
         pane.descending = self.descending;
         pane.show_hidden = self.show_hidden;
         pane.grid = self.grid;
+        pane.layouts.clone_from(&self.layouts);
+        pane.zyme.clone_from(&self.zyme);
+        pane.size = self.size;
+        pane.scale = self.scale;
+        pane.pictures.clone_from(&self.pictures);
         pane
     }
 
@@ -421,8 +512,39 @@ impl Browser {
         self.trashed.clear();
         self.entries = entries;
         self.stamp = stamp;
+        if let Some(grid) = self.layout_for(dir) {
+            self.grid = grid;
+        }
         self.opened();
         true
+    }
+
+    /// Browsing: how `dir` is shown, as last chosen for it, else a grid
+    /// inside `~/Zyme` and a list elsewhere. `None` while picking or saving.
+    fn layout_for(&self, dir: &Path) -> Option<bool> {
+        let layouts = self.layouts.as_ref()?;
+        let chosen = layouts.borrow().get(dir).copied();
+        Some(match chosen {
+            Some(layout) => layout == Layout::Grid,
+            None => self.zyme.as_deref().is_some_and(|zyme| dir.starts_with(zyme)),
+        })
+    }
+
+    /// List or grid, chosen for the folder that's open: remembered for it
+    /// when browsing. The trash's isn't remembered; it opens as a list.
+    fn set_layout(&mut self, grid: bool) {
+        if self.grid == grid {
+            return;
+        }
+        self.grid = grid;
+        if !self.in_trash
+            && let Some(layouts) = &self.layouts
+        {
+            layouts.borrow_mut().insert(self.dir.clone(), if grid { Layout::Grid } else { Layout::List });
+        }
+        // The window goes back to the top, and says what fits there.
+        self.visible = 0..self.visible.len();
+        self.stale = true;
     }
 
     /// Goes to the trash. On failure (it can't be read, or listed at all
@@ -440,6 +562,9 @@ impl Browser {
             self.forward.clear();
         }
         self.in_trash = true;
+        if self.layouts.is_some() {
+            self.grid = false;
+        }
         self.trash_stamp = trash_stamp(trashed.values().map(|item| item.id.clone()));
         self.trashed = trashed;
         self.entries = entries;
@@ -480,6 +605,9 @@ impl Browser {
     fn opened(&mut self) {
         self.thumbs.clear();
         self.unthumbable.clear();
+        self.close_view();
+        // It opens at the top, where the window will say what fits.
+        self.visible = 0..self.visible.len();
         self.filter.clear();
         self.selection.clear();
         self.cursor = None;
@@ -569,10 +697,13 @@ impl Browser {
             .collect();
         let shown: HashSet<&Path> = self.shown.iter().map(|&i| self.entries[i].path.as_path()).collect();
         self.selection.retain(|path| shown.contains(path.as_path()));
-        for mark in [&mut self.cursor, &mut self.anchor] {
+        for mark in [&mut self.cursor, &mut self.anchor, &mut self.viewing] {
             if mark.as_ref().is_some_and(|path| !shown.contains(path.as_path())) {
                 *mark = None;
             }
+        }
+        if self.viewing.is_none() {
+            self.view = None;
         }
         self.stale = true;
     }
@@ -718,7 +849,8 @@ impl Browser {
         self.selection = self.shown.iter().map(|&i| self.entries[i].path.clone()).collect();
     }
 
-    /// Double-click or Enter: into a folder, or open (or pick) a file.
+    /// Double-click or Enter: into a folder, a picture shown large, or open
+    /// (or pick) a file.
     fn activate(&mut self, index: usize) {
         let Some(&i) = self.shown.get(index) else { return };
         let entry = &self.entries[i];
@@ -737,9 +869,78 @@ impl Browser {
                 // Ends `App::run`; main prints the choice.
                 let _ = slint::quit_event_loop();
             }
+        } else if is_picture(entry) {
+            let path = entry.path.clone();
+            self.open_view(path);
         } else if let Err(err) = open::that_detached(&entry.path) {
             self.error = format!("can't open {}: {err}", entry.name);
         }
+    }
+
+    /// Space: the picture at the cursor, large. Browsing only, and not in
+    /// the trash.
+    fn view_cursor(&mut self) {
+        if self.picking.is_some() || self.in_trash {
+            return;
+        }
+        if let Some(path) = self.cursor.as_deref().and_then(|path| self.entry(path)).filter(|entry| is_picture(entry)).map(|entry| entry.path.clone()) {
+            self.open_view(path);
+        }
+    }
+
+    /// Shows `path` large, selected. It's read on a thread of its own, as
+    /// the library does: a big scan or a many-layered `.zyme` would
+    /// otherwise stall the window. Its thumbnail stands in until it's read.
+    fn open_view(&mut self, path: PathBuf) {
+        self.select_only(path.clone());
+        self.viewing = Some(path.clone());
+        self.view = None;
+        match &self.pictures {
+            Some(send) => {
+                let send = send.clone();
+                std::thread::spawn(move || {
+                    let picture = thumbs::picture(&path);
+                    let _ = send.unbounded_send((path, picture));
+                });
+            }
+            None => {
+                let picture = thumbs::picture(&path);
+                self.view_done((path, picture));
+            }
+        }
+    }
+
+    /// The large view's picture was read, or couldn't be.
+    fn view_done(&mut self, (path, picture): View) {
+        if self.viewing.as_ref() != Some(&path) {
+            return;
+        }
+        match picture {
+            Some(pixels) => self.view = Some((to_image(&pixels), pixels.width(), pixels.height())),
+            None => {
+                self.close_view();
+                let name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+                self.error = format!("can't show {name}");
+            }
+        }
+    }
+
+    /// Left or right in the large view: the previous or next picture in the
+    /// listing's order, past anything that isn't one. At either end it stays.
+    fn view_step(&mut self, forward: bool) {
+        let Some(at) = self.viewing.as_deref().and_then(|path| self.index_of(path)) else { return };
+        let picture = |&&i: &&usize| is_picture(&self.entries[i]);
+        let next = if forward { self.shown[at + 1..].iter().find(picture) } else { self.shown[..at].iter().rev().find(picture) };
+        if let Some(&i) = next {
+            let path = self.entries[i].path.clone();
+            self.open_view(path);
+        }
+    }
+
+    /// Esc, Space or a click: back to the listing, the picture still selected.
+    fn close_view(&mut self) {
+        self.viewing = None;
+        self.view = None;
     }
 
     /// The open button: the selected file, or for a folder picker the
@@ -1088,48 +1289,100 @@ impl Browser {
             kind: entry.kind.as_str().into(),
             glyph: entry.glyph().into(),
             selected: self.selection.contains(&entry.path),
-            thumb: self.thumbs.get(&entry.path).cloned().unwrap_or_default(),
+            thumb: self.thumbs.get(&entry.path).map(|(_, image)| image.clone()).unwrap_or_default(),
             has_thumb: self.thumbs.contains_key(&entry.path),
             from: self.trashed.get(&entry.path).map(|item| home_relative(&item.original_parent)).unwrap_or_default().into(),
         }
     }
 
-    /// Asks for thumbnails of the shown images that don't have one yet, in
-    /// display order. Only while the grid shows them.
+    /// The items the window has rows for, by place in `entries`. Clamped,
+    /// as the listing can shrink before the rows are made again.
+    fn cell_indices(&self) -> &[usize] {
+        let end = self.cells.end.min(self.shown.len());
+        &self.shown[self.cells.start.min(end)..end]
+    }
+
+    /// The window says which items are on screen. The rows move only when
+    /// that leaves the ones it has. True when they did.
+    fn set_visible(&mut self, first: usize, end: usize) -> bool {
+        self.visible = first..end.max(first);
+        let len = self.shown.len();
+        let on_screen = first.min(len)..end.min(len).max(first.min(len));
+        if self.stale || (self.cells.start <= on_screen.start && on_screen.end <= self.cells.end) {
+            return false;
+        }
+        self.rebuild_cells();
+        true
+    }
+
+    /// Makes the rows for the items on screen and a screen either side, lets
+    /// go of thumbnails no longer wanted, and asks for the missing ones.
+    fn rebuild_cells(&mut self) {
+        let len = self.shown.len();
+        let screen = self.visible.len().max(1);
+        let start = self.visible.start.saturating_sub(screen).min(len);
+        self.cells = start..self.visible.end.saturating_add(screen).min(len).max(start);
+        let rows: Vec<Row> = self.cell_indices().iter().map(|&i| self.row(&self.entries[i])).collect();
+        self.rows.set_vec(rows);
+        let keep: HashSet<&Path> = self.cell_indices().iter().map(|&i| self.entries[i].path.as_path()).collect();
+        self.thumbs.retain(|path, _| keep.contains(path.as_path()));
+        self.request_thumbnails();
+    }
+
+    /// The cache size that's sharp at the grid's picture size.
+    fn wanted(&self) -> thumbs::Size {
+        thumbs::Size::at_least((self.size as f32 * self.scale).ceil() as u32)
+    }
+
+    /// Asks for the thumbnails of the images with rows that are missing or
+    /// too small, those on screen first. A smaller one keeps showing until
+    /// the larger arrives. Only while the grid shows them.
     fn request_thumbnails(&mut self) {
         if !self.grid {
             return;
         }
-        let wanted = self
-            .shown
+        let want = self.wanted();
+        let cells = self.cell_indices();
+        let base = self.cells.start;
+        let on_screen = self.visible.start.saturating_sub(base).min(cells.len())..self.visible.end.saturating_sub(base).min(cells.len());
+        let on_screen = on_screen.start..on_screen.end.max(on_screen.start);
+        let wanted = cells[on_screen.clone()]
             .iter()
+            .chain(&cells[..on_screen.start])
+            .chain(&cells[on_screen.end..])
             .map(|&i| &self.entries[i])
-            .filter(|e| !e.dir && thumbs::can_thumbnail(&e.kind))
-            .filter(|e| !self.thumbs.contains_key(&e.path) && !self.unthumbable.contains(&e.path))
+            .filter(|e| !e.dir && thumbs::can_thumbnail(&e.kind) && !self.unthumbable.contains(&e.path))
+            .filter(|e| self.thumbs.get(&e.path).is_none_or(|(size, _)| *size < want))
             .map(|e| e.path.clone())
             .collect();
-        self.thumbnailer.request(wanted, thumbs::Size::Normal);
+        self.thumbnailer.request(wanted, want);
     }
 
     /// A thumbnail arrived. Results from an earlier request still count if
-    /// the file is still here; only the queue behind them was dropped.
+    /// the file still has a row; only the queue behind them was dropped. It
+    /// replaces a smaller one, never a larger.
     fn thumbnail_done(&mut self, done: &thumbs::Done) {
-        if self.entry(&done.path).is_none() {
-            return;
-        }
+        let Some(at) = self.cell_indices().iter().position(|&i| self.entries[i].path == done.path) else { return };
         let Some(pixels) = &done.pixels else {
-            self.unthumbable.insert(done.path.clone());
+            if !self.thumbs.contains_key(&done.path) {
+                self.unthumbable.insert(done.path.clone());
+            }
             return;
         };
-        let image = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height()));
-        if let Some(index) = self.index_of(&done.path)
-            && let Some(mut row) = self.rows.row_data(index)
+        if self.thumbs.get(&done.path).is_some_and(|(size, _)| *size > done.size) {
+            return;
+        }
+        let image = to_image(pixels);
+        // While the rows wait to be made again, they're out of step with
+        // `cells`; they'll be made with it.
+        if !self.stale
+            && let Some(mut row) = self.rows.row_data(at)
         {
             row.thumb = image.clone();
             row.has_thumb = true;
-            self.rows.set_row_data(index, row);
+            self.rows.set_row_data(at, row);
         }
-        self.thumbs.insert(done.path.clone(), image);
+        self.thumbs.insert(done.path.clone(), (done.size, image));
     }
 
     /// Pushes this pane's state to its slot in the window (0 or 1). Rows are
@@ -1137,8 +1390,7 @@ impl Browser {
     /// selection marks are touched.
     fn present_pane(&mut self, app: &App, slot: usize) {
         if self.stale {
-            let rows: Vec<Row> = self.shown.iter().map(|&i| self.row(&self.entries[i])).collect();
-            self.rows.set_vec(rows);
+            self.rebuild_cells();
             // Places and the path change only with the folder, which is
             // always a new listing.
             let places: Vec<Place> = self
@@ -1158,9 +1410,8 @@ impl Browser {
             let crumbs: Vec<Crumb> = self.crumbs().into_iter().map(|(crumb, _)| crumb).collect();
             self.crumbs_model.set_vec(crumbs);
             self.stale = false;
-            self.request_thumbnails();
         } else {
-            for (index, &i) in self.shown.iter().enumerate() {
+            for (index, &i) in self.cell_indices().iter().enumerate() {
                 let selected = self.selection.contains(&self.entries[i].path);
                 if let Some(mut row) = self.rows.row_data(index)
                     && row.selected != selected
@@ -1178,7 +1429,24 @@ impl Browser {
             (true, true) => "The trash is empty.",
             (true, false) => "Empty.",
         };
+        // The picture, or its thumbnail while it's read; its own size in
+        // logical pixels, so a small one stops at 100%.
+        let thumb = self.viewing.as_ref().and_then(|path| self.thumbs.get(path)).map(|(_, image)| image);
+        let (view_image, view_ready, view_width, view_height) = match (&self.view, thumb) {
+            (Some((image, width, height)), _) => (image.clone(), true, *width as f32 / self.scale, *height as f32 / self.scale),
+            (None, Some(thumb)) => (thumb.clone(), true, UNCAPPED, UNCAPPED),
+            (None, None) => (Image::default(), false, 0.0, 0.0),
+        };
+        let view_name = self.viewing.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned());
         let state = PaneState {
+            first: self.cells.start as i32,
+            total: self.shown.len() as i32,
+            viewing: self.viewing.is_some(),
+            view_ready,
+            view_name: view_name.unwrap_or_default().into(),
+            view_image,
+            view_width,
+            view_height,
             cursor: self.cursor_index(),
             sort_column: Column::ALL.iter().position(|c| *c == self.sort).unwrap_or(0) as i32,
             sort_descending: self.descending,
@@ -1213,6 +1481,9 @@ impl Browser {
         app.set_cursor(self.cursor_index());
         app.set_row_count(self.shown.len() as i32);
         app.set_grid_view(self.grid);
+        if app.get_size() != self.size as f32 {
+            app.set_size(self.size as f32);
+        }
         app.set_can_back(!self.back.is_empty());
         app.set_can_forward(!self.forward.is_empty());
         app.set_can_up(!self.in_trash && self.dir.parent().is_some());
@@ -1298,9 +1569,10 @@ impl Remembered {
 
 /// What `zyme-files` remembers between launches, in
 /// `<config>/zyme/files.json`: whether the window was split, and then where
-/// each pane was and which was active. A single window remembers nothing
-/// else: it opens where it's asked to, or at home.
-#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+/// each pane was and which was active; each folder's list or grid, for the
+/// folders it was chosen for; and the grid's picture size, one for every
+/// folder. A single window opens where it's asked to, or at home.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 struct Settings {
     #[serde(default)]
     split: bool,
@@ -1308,6 +1580,20 @@ struct Settings {
     panes: Vec<Remembered>,
     #[serde(default)]
     active: usize,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    views: BTreeMap<PathBuf, Layout>,
+    #[serde(default = "default_size")]
+    size: u32,
+}
+
+fn default_size() -> u32 {
+    DEFAULT_SIZE
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { split: false, panes: Vec::new(), active: 0, views: BTreeMap::new(), size: DEFAULT_SIZE }
+    }
 }
 
 impl Settings {
@@ -1422,15 +1708,43 @@ impl Panes {
 
     /// What's remembered of the window as it is now.
     fn snapshot(&self) -> Settings {
+        let first = &self.panes[0];
+        let views = first.layouts.as_ref().map(|layouts| layouts.borrow().clone()).unwrap_or_default();
+        let kept = Settings { views, size: first.size, ..Settings::default() };
         if !self.split() {
-            return Settings::default();
+            return kept;
         }
         let panes = self
             .panes
             .iter()
             .map(|pane| if pane.in_trash { Remembered::Trash } else { Remembered::Folder(pane.dir.clone()) })
             .collect();
-        Settings { split: true, panes, active: self.active }
+        Settings { split: true, panes, active: self.active, ..kept }
+    }
+
+    /// Browsing: the remembered folders' views and the picture size, before
+    /// anything opens.
+    fn recall(&mut self, remembered: Option<&Settings>) {
+        let pane = &mut self.panes[0];
+        pane.layouts = Some(Rc::new(RefCell::new(remembered.map(|settings| settings.views.clone()).unwrap_or_default())));
+        if let Some(settings) = remembered {
+            pane.size = settings.size.clamp(*SIZES.start(), *SIZES.end());
+        }
+    }
+
+    /// The slider: every pane's grid, at once.
+    fn set_size(&mut self, size: u32) {
+        for pane in &mut self.panes {
+            pane.size = size.clamp(*SIZES.start(), *SIZES.end());
+            pane.request_thumbnails();
+        }
+    }
+
+    /// A large view was read: to the pane showing it.
+    fn view_done(&mut self, view: View) {
+        if let Some(pane) = self.panes.iter_mut().find(|pane| pane.viewing.as_ref() == Some(&view.0)) {
+            pane.view_done(view);
+        }
     }
 
     /// Writes down the split and where the panes are, when that changed.
@@ -1495,9 +1809,16 @@ impl Panes {
 struct Ctx {
     app: slint::Weak<App>,
     panes: Rc<RefCell<Panes>>,
+    /// What's on screen in each pane, when the window said so while the
+    /// panes were busy: taken up by the next action.
+    on_screen: Rc<Cell<OnScreen>>,
 }
 
 impl Ctx {
+    fn new(app: &App, panes: Panes) -> Self {
+        Ctx { app: app.as_weak(), panes: Rc::new(RefCell::new(panes)), on_screen: Rc::default() }
+    }
+
     /// Runs one action on the panes. The last notes and errors go as it
     /// starts: the next action is what supersedes a message.
     fn with(&self, action: impl FnOnce(&mut Panes)) {
@@ -1508,8 +1829,33 @@ impl Ctx {
             pane.error.clear();
         }
         action(&mut panes);
+        for (pane, said) in panes.panes.iter_mut().zip(self.on_screen.take()) {
+            if let Some((first, end)) = said {
+                pane.set_visible(first, end);
+            }
+        }
         panes.present(&app);
         panes.remember();
+    }
+
+    /// The window says which items pane `pane` has on screen, as it scrolls
+    /// or resizes. Not an action: messages stay, and the window is only told
+    /// when the rows moved.
+    fn shown_on_screen(&self, pane: usize, first: usize, end: usize) {
+        let Some(app) = self.app.upgrade() else { return };
+        let Ok(mut panes) = self.panes.try_borrow_mut() else {
+            let mut said = self.on_screen.get();
+            if let Some(slot) = said.get_mut(pane) {
+                *slot = Some((first, end));
+            }
+            self.on_screen.set(said);
+            return;
+        };
+        if let Some(browser) = panes.panes.get_mut(pane)
+            && browser.set_visible(first, end)
+        {
+            browser.present_pane(&app, pane);
+        }
     }
 
     /// Runs one action on the active pane.
@@ -1619,7 +1965,13 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
         options.picking.then(|| if options.folder { Pick::Folder } else { Pick::File(options.extensions.clone()) })
     };
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
+    let (pictures, mut views) = futures_channel::mpsc::unbounded();
     let mut browser = Browser::new(picking, Thumbnailer::new(send.clone()));
+    browser.scale = app.window().scale_factor();
+    // The large view is for browsing; the pickers stay as they were.
+    if !choosing {
+        browser.pictures = Some(pictures);
+    }
     app.set_separator(std::path::MAIN_SEPARATOR_STR.into());
     if options.saving {
         app.set_picking(true);
@@ -1647,12 +1999,28 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     // The split is remembered only for browsing.
     panes.settings = Settings::path().filter(|_| !choosing);
     let remembered = panes.settings.as_deref().and_then(Settings::load);
+    if !choosing {
+        panes.recall(remembered.as_ref());
+    }
     panes.open(remembered.as_ref(), options.trash, options.start, choosing);
     panes.saved = remembered;
     panes.present(&app);
 
-    let ctx = Ctx { app: app.as_weak(), panes: Rc::new(RefCell::new(panes)) };
+    let ctx = Ctx::new(&app, panes);
     wire(&app, &ctx);
+
+    // Pictures read for the large view arrive here, for the pane showing
+    // them. Not actions: messages stay, but a failure to read one is said.
+    let showing = ctx.clone();
+    slint::spawn_local(async move {
+        while let Some(view) = std::future::poll_fn(|cx| Pin::new(&mut views).poll_next(cx)).await {
+            let Some(app) = showing.app.upgrade() else { return };
+            let mut panes = showing.panes.borrow_mut();
+            panes.view_done(view);
+            panes.present(&app);
+        }
+    })
+    .map_err(|err| slint::PlatformError::Other(err.to_string()))?;
 
     // Thumbnails arrive from the workers here, on the UI thread, for every
     // pane (each takes those of files it has). They update their rows
@@ -1693,6 +2061,8 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
 
     app.run()?;
 
+    // The picture size is written on the way out, not on every slider step.
+    ctx.panes.borrow_mut().remember();
     let picked = ctx.panes.borrow_mut().active_mut().picked.take();
     if !choosing {
         return Ok(ExitCode::SUCCESS);
@@ -1811,12 +2181,25 @@ fn wire(app: &App, ctx: &Ctx) {
     let c = ctx.clone();
     app.on_paste(move || c.paste());
     let c = ctx.clone();
-    app.on_view_changed(move |grid| {
-        c.act(|b| {
-            b.grid = grid;
-            b.request_thumbnails();
-        });
+    app.on_view_changed(move |grid| c.act(|b| b.set_layout(grid)));
+    let c = ctx.clone();
+    app.on_size_changed(move |size| {
+        if let Ok(mut panes) = c.panes.try_borrow_mut() {
+            panes.set_size(size.round() as u32);
+        }
     });
+    let c = ctx.clone();
+    app.on_on_screen(move |pane, first, end| {
+        if let (Ok(pane), Ok(first), Ok(end)) = (usize::try_from(pane), usize::try_from(first.max(0)), usize::try_from(end.max(0))) {
+            c.shown_on_screen(pane, first, end);
+        }
+    });
+    let c = ctx.clone();
+    app.on_view_open(move || c.act(Browser::view_cursor));
+    let c = ctx.clone();
+    app.on_view_step(move |delta| c.act(|b| b.view_step(delta > 0)));
+    let c = ctx.clone();
+    app.on_close_view(move || c.act(Browser::close_view));
     let c = ctx.clone();
     app.on_pick(move || c.act(Browser::pick));
     let c = ctx.clone();
@@ -1927,7 +2310,7 @@ mod tests {
         assert!(!browser.follow_disk(), "nothing changed");
         browser.select_only(dir.join("a.png"));
         browser.start_prompt(Prompt::Rename);
-        browser.thumbs.insert(dir.join("a.png"), Image::default());
+        browser.thumbs.insert(dir.join("a.png"), (thumbs::Size::Normal, Image::default()));
 
         fs::write(dir.join("b.png"), "x").expect("saved from Promise");
         assert!(browser.follow_disk());
@@ -2170,7 +2553,7 @@ mod tests {
             let app = App::new().expect("window");
             app.window().set_size(LogicalSize::new(980.0, 640.0));
             let (send, _receive) = futures_channel::mpsc::unbounded();
-            let ctx = Ctx { app: app.as_weak(), panes: Rc::new(RefCell::new(Panes::new(browser, send))) };
+            let ctx = Ctx::new(&app, Panes::new(browser, send));
             ctx.panes.borrow_mut().present(&app);
             wire(&app, &ctx);
             // Drops are logged, not done: doing them needs an event loop.
@@ -2233,6 +2616,8 @@ mod tests {
         /// Pressed at `from`, moved in steps to `to`, Ctrl held throughout
         /// if `ctrl`; let go there unless `hold`.
         fn sweep(&self, from: (f32, f32), to: (f32, f32), ctrl: bool, hold: bool) {
+            // Long enough after the last press that this one isn't a double-click.
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
             if ctrl {
                 self.send(WindowEvent::KeyPressed { text: Key::Control.into() });
             }
@@ -2494,6 +2879,370 @@ mod tests {
         ui.release_at((start.0, bottom + 40.0));
     }
 
+    /// A scratch `XDG_CACHE_HOME`, set once for this test process, so
+    /// thumbnails of real pictures are never written into the real cache.
+    fn scratch_cache() {
+        static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        HOME.get_or_init(|| {
+            let home = std::env::temp_dir().join(format!("zyme-files-cache-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&home);
+            fs::create_dir_all(&home).expect("scratch cache home");
+            // SAFETY: set once, and only ever to this one value.
+            unsafe { std::env::set_var("XDG_CACHE_HOME", &home) };
+            home
+        });
+    }
+
+    /// A real picture, `width` by `height`, grey.
+    fn picture(path: &Path, width: u32, height: u32) {
+        RgbaImage::from_pixel(width, height, [128, 128, 128, 255].into()).save(path).expect("picture");
+    }
+
+    #[test]
+    fn the_grid_has_rows_for_whats_on_screen_only() {
+        i_slint_backend_testing::init_no_event_loop();
+        scratch_cache();
+        let files: Vec<String> = (0..600).map(|n| format!("{n:04}.png")).collect();
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let scratch = Scratch::new("on-screen", &files, &[]);
+        let app = App::new().expect("window");
+        let mut browser = browser_at(&scratch.0, Vec::new());
+        browser.set_layout(true);
+        browser.present(&app);
+        assert_eq!(browser.rows.row_count(), FIRST_SCREEN * 2, "the first screen and one after it");
+        assert_eq!((app.get_first().first, app.get_first().total), (0, 600));
+        assert!(!browser.set_visible(0, 40), "the first screen has rows already");
+        assert!(browser.set_visible(300, 340), "scrolled away");
+        assert_eq!(browser.cells, 260..380);
+        browser.present(&app);
+        assert_eq!(app.get_first().first, 260);
+        assert_eq!(browser.rows.row_data(41).map(|row| row.name), Some("0301.png".into()));
+        assert!(!browser.set_visible(310, 350), "still within");
+        // A press reports its place among all the items.
+        browser.press(301, false, false);
+        browser.present(&app);
+        assert_eq!(browser.selected(), [scratch.0.join("0301.png")]);
+        assert!(browser.rows.row_data(41).is_some_and(|row| row.selected));
+        // Near the end, the rows stop at the last item.
+        assert!(browser.set_visible(580, 620));
+        assert_eq!(browser.cells, 540..600);
+        // A new folder starts at the top again.
+        assert!(browser.open_dir(&scratch.0, false));
+        assert_eq!(browser.visible.start, 0);
+    }
+
+    #[test]
+    fn scrolling_the_grid_makes_rows_where_it_goes() {
+        i_slint_backend_testing::init_no_event_loop();
+        scratch_cache();
+        let files: Vec<String> = (0..2000).map(|n| format!("{n:04}.png")).collect();
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let scratch = Scratch::new("scroll-grid", &files, &[]);
+        let mut browser = browser_at(&scratch.0, Vec::new());
+        browser.set_layout(true);
+        let ui = Window::new(browser);
+        assert!(ElementHandle::find_by_accessible_label(&ui.app, "0000.png").next().is_some());
+        assert!(ElementHandle::find_by_accessible_label(&ui.app, "1500.png").next().is_none(), "no cell far down");
+        // The wheel, well down the folder.
+        let (x, y) = ui.centre("0000.png");
+        for _ in 0..60 {
+            ui.send(WindowEvent::PointerScrolled { position: LogicalPosition::new(x, y), delta_x: 0.0, delta_y: -2000.0 });
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+        }
+        let first = ui.app.get_first().first;
+        assert!(first > 1000, "the rows moved down with it ({first})");
+        assert!(ElementHandle::find_by_accessible_label(&ui.app, "0000.png").next().is_none(), "nor any left at the top");
+        let pane = ui.ctx.panes.borrow();
+        assert!(pane.active().rows.row_count() < 600, "only a few screens' worth ({})", pane.active().rows.row_count());
+    }
+
+    #[test]
+    fn space_shows_a_picture_large_and_the_arrows_step_through_the_folder() {
+        i_slint_backend_testing::init_no_event_loop();
+        scratch_cache();
+        // Folders first: sub, then a.png, b.txt, c.png, d.png, in that order.
+        let scratch = Scratch::new("large", &["b.txt", "d.png"], &["sub"]);
+        picture(&scratch.0.join("a.png"), 4, 3);
+        picture(&scratch.0.join("c.png"), 3000, 2000);
+        let ui = Window::new(browser_at(&scratch.0, Vec::new()));
+        let state = || ui.app.get_first();
+
+        // Space on a picture: large, at its own size (a small one isn't
+        // scaled up past it).
+        ui.press("a.png");
+        ui.release_at(ui.grip("a.png"));
+        ui.key(Key::Space);
+        assert!(state().viewing && state().view_ready);
+        assert_eq!(state().view_name, "a.png");
+        assert_eq!((state().view_width, state().view_height), (4.0, 3.0));
+        let large = ElementHandle::find_by_accessible_label(&ui.app, "large view").next().expect("shown");
+        assert!(large.size().width > 100.0, "over the listing");
+
+        // Right: the next picture, past what isn't one, selected as it goes.
+        ui.key(Key::RightArrow);
+        assert_eq!(state().view_name, "c.png");
+        assert_eq!(ui.selected(), [scratch.0.join("c.png")]);
+        // Left at the first stays there; Up and Down don't move the listing.
+        ui.key(Key::LeftArrow);
+        ui.key(Key::LeftArrow);
+        ui.key(Key::DownArrow);
+        assert_eq!(state().view_name, "a.png");
+        assert_eq!(ui.selected(), [scratch.0.join("a.png")]);
+
+        // Esc closes, the picture still selected; so do Space and a click.
+        ui.key(Key::Escape);
+        assert!(!state().viewing);
+        assert_eq!(ui.selected(), [scratch.0.join("a.png")]);
+        ui.key(Key::Space);
+        ui.key(Key::Space);
+        assert!(!state().viewing);
+        ui.key(Key::Space);
+        let middle = ui.centre("large view");
+        ui.press_at(middle);
+        ui.release_at(middle);
+        assert!(!state().viewing);
+
+        // One that can't be read is said, and closes.
+        ui.key(Key::Space);
+        ui.key(Key::RightArrow);
+        ui.key(Key::RightArrow);
+        assert!(!state().viewing);
+        assert_eq!(ui.app.get_error(), "can't show d.png");
+        assert_eq!(ui.selected(), [scratch.0.join("d.png")]);
+
+        // Space on what isn't a picture does nothing.
+        ui.press("b.txt");
+        ui.release_at(ui.grip("b.txt"));
+        ui.key(Key::Space);
+        assert!(!state().viewing);
+
+        // A double-click on a picture shows it large, on a folder opens it.
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+        for _ in 0..2 {
+            ui.press("c.png");
+            ui.release_at(ui.grip("c.png"));
+        }
+        assert!(state().viewing);
+        assert_eq!(state().view_name, "c.png");
+        ui.key(Key::Escape);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+        for _ in 0..2 {
+            ui.press("sub");
+            ui.release_at(ui.grip("sub"));
+        }
+        assert_eq!(ui.ctx.panes.borrow().active().dir, scratch.0.join("sub"));
+    }
+
+    #[test]
+    fn the_pickers_have_no_large_view() {
+        i_slint_backend_testing::init_no_event_loop();
+        scratch_cache();
+        let scratch = Scratch::new("pick-large", &[], &[]);
+        picture(&scratch.0.join("a.png"), 4, 3);
+        let ui = Window::new(browser_at(&scratch.0, Vec::new()));
+        ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
+        ui.app.set_picking(true);
+        ui.press("a.png");
+        ui.release_at(ui.grip("a.png"));
+        ui.key(Key::Space);
+        assert!(!ui.app.get_first().viewing);
+    }
+
+    #[test]
+    fn each_folder_keeps_its_view_and_one_size_goes_for_all() {
+        let scratch = Scratch::new("layouts", &["Zyme/pics/a.png"], &["Zyme/pics", "elsewhere"]);
+        let (zyme, pics, elsewhere) = (scratch.0.join("Zyme"), scratch.0.join("Zyme/pics"), scratch.0.join("elsewhere"));
+        let path = scratch.0.join("config/files.json");
+        let launch = |remembered: Option<&Settings>, at: &Path| {
+            let (send, _receive) = futures_channel::mpsc::unbounded();
+            let mut browser = Browser::new(None, Thumbnailer::new(send.clone()));
+            browser.zyme = Some(zyme.clone());
+            let mut panes = Panes::new(browser, send);
+            panes.settings = Some(path.clone());
+            panes.recall(remembered);
+            panes.open(remembered, false, Some(at.to_owned()), false);
+            panes
+        };
+
+        // Never visited: a grid inside ~/Zyme (and ~/Zyme itself), a list elsewhere.
+        let mut panes = launch(None, &pics);
+        assert!(panes.active().grid);
+        panes.active_mut().go(elsewhere.clone());
+        assert!(!panes.active().grid);
+        panes.active_mut().go(zyme.clone());
+        assert!(panes.active().grid);
+
+        // Set to list, it's a list when it's next opened, and next launch.
+        panes.active_mut().go(pics.clone());
+        panes.active_mut().set_layout(false);
+        panes.active_mut().go(zyme.clone());
+        panes.active_mut().go(pics.clone());
+        assert!(!panes.active().grid);
+        panes.active_mut().go(elsewhere.clone());
+        panes.active_mut().set_layout(true);
+        panes.set_size(300);
+        panes.remember();
+        let saved = Settings::load(&path).expect("saved");
+        assert_eq!(saved.views, BTreeMap::from([(pics.clone(), Layout::List), (elsewhere.clone(), Layout::Grid)]));
+        assert_eq!(saved.size, 300);
+        let next = launch(Some(&saved), &pics);
+        assert!(!next.active().grid);
+        assert_eq!(next.active().size, 300);
+
+        // In split view the panes share them.
+        let mut split = launch(Some(&saved), &zyme);
+        split.toggle_split();
+        split.active = 1;
+        split.active_mut().go(elsewhere.clone());
+        assert!(split.panes[1].grid && split.panes[0].grid);
+        split.active_mut().go(pics.clone());
+        assert!(!split.panes[1].grid);
+        split.set_size(5000);
+        assert!(split.panes.iter().all(|pane| pane.size == 512), "held to the slider's range");
+
+        // The pickers keep the view they have, folder to folder.
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut picker = Browser::new(Some(Pick::File(Vec::new())), Thumbnailer::new(send));
+        picker.zyme = Some(zyme.clone());
+        assert!(picker.open_dir(&pics, false));
+        assert!(!picker.grid);
+        picker.set_layout(true);
+        picker.go(elsewhere.clone());
+        assert!(picker.grid);
+    }
+
+    #[test]
+    fn thumbnails_are_made_at_the_size_that_is_sharp_at_the_slider() {
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut browser = Browser::new(None, Thumbnailer::new(send));
+        assert_eq!(browser.wanted(), thumbs::Size::Normal);
+        browser.size = 200;
+        assert_eq!(browser.wanted(), thumbs::Size::Large);
+        browser.scale = 2.0;
+        assert_eq!(browser.wanted(), thumbs::Size::XLarge);
+        browser.size = 64;
+        assert_eq!(browser.wanted(), thumbs::Size::Normal);
+    }
+
+    /// The 5000-picture folder on the Qt backend, through its event loop,
+    /// offscreen (nothing is shown or captured): the grid scrolled from top
+    /// to bottom a wheel step every 16 ms, at the default size and then at
+    /// the smallest with a step big enough to make the rows again every
+    /// tick. Prints how long each tick's work took and how far apart the
+    /// ticks came, which is what a stall would stretch.
+    #[test]
+    #[ignore = "a measurement: QT_QPA_PLATFORM=offscreen cargo test --release -p zyme-files -- --ignored --nocapture five_thousand"]
+    fn five_thousand_pictures_scroll_on_qt() {
+        use std::time::{Duration, Instant};
+        assert_eq!(std::env::var("QT_QPA_PLATFORM").as_deref(), Ok("offscreen"), "never on the real screen");
+        scratch_cache();
+        let dir = std::env::temp_dir().join(format!("zyme-files-5000-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("folder");
+        std::thread::scope(|scope| {
+            for chunk in 0..8u32 {
+                let dir = &dir;
+                scope.spawn(move || {
+                    for n in (chunk..5000).step_by(8) {
+                        let image = RgbaImage::from_fn(1024, 768, |x, y| [(x / 4 + n) as u8, (y / 3) as u8, (n % 256) as u8, 255].into());
+                        image.save(dir.join(format!("scan {n:04}.png"))).expect("picture");
+                    }
+                });
+            }
+        });
+
+        zyme_app::init_qt("zyme-files").expect("qt");
+        let app = App::new().expect("window");
+        app.window().set_size(LogicalSize::new(980.0, 640.0));
+        let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
+        let opened = Instant::now();
+        let mut browser = Browser::new(None, Thumbnailer::new(send.clone()));
+        browser.places = Vec::new();
+        assert!(browser.open_dir(&dir, false));
+        browser.set_layout(true);
+        let ctx = Ctx::new(&app, Panes::new(browser, send));
+        ctx.panes.borrow_mut().present(&app);
+        let opening = opened.elapsed();
+        wire(&app, &ctx);
+        let panes = Rc::clone(&ctx.panes);
+        let arrived = Rc::new(Cell::new(0usize));
+        let count = Rc::clone(&arrived);
+        slint::spawn_local(async move {
+            while let Some(done) = std::future::poll_fn(|cx| Pin::new(&mut thumbnails).poll_next(cx)).await {
+                count.set(count.get() + 1);
+                for pane in &mut panes.borrow_mut().panes {
+                    pane.thumbnail_done(&done);
+                }
+            }
+        })
+        .expect("thumbnails");
+        app.show().expect("shown");
+
+        // (wheel step, picture size); the first pass waits a second first.
+        let passes = [(240.0_f32, 120.0_f32), (1200.0, 64.0)];
+        /// A tick: its pass, its work, how long since the last one, the first row.
+        type Tick = (usize, Duration, Duration, i32);
+        let ticks: Rc<RefCell<Vec<Tick>>> = Rc::default();
+        let log = Rc::clone(&ticks);
+        let (weak, c) = (app.as_weak(), ctx.clone());
+        let mut last = Instant::now();
+        let mut pass = 0;
+        let mut waited = 0;
+        let timer = Timer::default();
+        timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+            let Some(app) = weak.upgrade() else { return };
+            let gap = last.elapsed();
+            if waited < 60 {
+                waited += 1;
+                last = Instant::now();
+                return;
+            }
+            let Some(&(step, size)) = passes.get(pass) else {
+                let _ = slint::quit_event_loop();
+                return;
+            };
+            if app.get_size() != size {
+                app.set_size(size);
+                app.invoke_size_changed(size);
+            }
+            let work = Instant::now();
+            app.window().dispatch_event(WindowEvent::PointerScrolled { position: LogicalPosition::new(600.0, 300.0), delta_x: 0.0, delta_y: -step });
+            let first = app.get_first().first;
+            log.borrow_mut().push((pass, work.elapsed(), gap, first));
+            let at_end = c.panes.borrow().active().cells.end >= 5000 && log.borrow().iter().filter(|tick| tick.0 == pass && tick.3 == first).count() > 3;
+            if at_end {
+                pass += 1;
+                // Back to the top for the next pass.
+                app.window().dispatch_event(WindowEvent::PointerScrolled { position: LogicalPosition::new(600.0, 300.0), delta_x: 0.0, delta_y: 1.0e7 });
+            }
+            last = Instant::now();
+        });
+        slint::run_event_loop().expect("ran");
+
+        println!("5000 pictures: read, sorted and the first rows made in {opening:?}; {} thumbnails arrived", arrived.get());
+        for (pass, (step, size)) in passes.iter().enumerate() {
+            let ticks: Vec<_> = ticks.borrow().iter().filter(|tick| tick.0 == pass).cloned().collect();
+            let mut work: Vec<Duration> = ticks.iter().map(|tick| tick.1).collect();
+            let mut gaps: Vec<Duration> = ticks.iter().skip(1).map(|tick| tick.2).collect();
+            work.sort();
+            gaps.sort();
+            let at = |list: &[Duration], q: f64| list.get(((list.len() as f64 - 1.0) * q) as usize).copied().unwrap_or_default();
+            let moves = ticks.windows(2).filter(|pair| pair[0].3 != pair[1].3).count();
+            println!(
+                "pass {pass} (step {step}px, size {size}): {} ticks, rows made again {moves} times; tick work median {:?}, p95 {:?}, max {:?}; tick spacing median {:?}, p95 {:?}, max {:?}; over 33 ms: {}",
+                ticks.len(),
+                at(&work, 0.5),
+                at(&work, 0.95),
+                work.last().copied().unwrap_or_default(),
+                at(&gaps, 0.5),
+                at(&gaps, 0.95),
+                gaps.last().copied().unwrap_or_default(),
+                gaps.iter().filter(|gap| **gap > Duration::from_millis(33)).count(),
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// A browser at `dir` with the one place given.
     fn browser_at(dir: &Path, places: Vec<(String, Location)>) -> Browser {
         let (send, _receive) = futures_channel::mpsc::unbounded();
@@ -2683,7 +3432,7 @@ mod tests {
         panes.remember();
         let saved = Settings::load(&path).expect("saved");
         let both = vec![Remembered::Folder(one.clone()), Remembered::Folder(two.clone())];
-        assert_eq!(saved, Settings { split: true, panes: both, active: 1 });
+        assert_eq!(saved, Settings { split: true, panes: both, active: 1, ..Settings::default() });
 
         // The next launch, without a path: both panes where they were.
         let home = dirs::home_dir().expect("home");

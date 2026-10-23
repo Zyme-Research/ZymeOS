@@ -7,9 +7,13 @@
 // the trash and the pickers, the selection drags onto folders, places and
 // steps of the path (see `Drops`). F3 (or the split button) shows two folders
 // side by side, each a `Pane` with its own path, history, selection, sort and
-// view; the last one clicked is the active one, and Tab switches.
+// view; the last one clicked is the active one, and Tab switches. The grid
+// scales with the size slider at the bottom right and has cells only for
+// what's on screen and a screen either side, so a folder of thousands of
+// pictures scrolls as one of ten. Space or a double-click on a picture shows
+// it large over its pane; the arrows step through the folder's pictures.
 import { Theme, AppWindow } from "@zyme/theme.slint";
-import { ZButton, ZField, ZMenu, ZMenuItem } from "@zyme/controls.slint";
+import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 
 // One entry in the folder, labelled by the Rust side.
 export struct Row {
@@ -39,6 +43,18 @@ export struct Place {
 // What a pane shows besides its rows and its path, set as a whole by the
 // Rust side. `top` moves on when the pane should scroll back to the top.
 export struct PaneState {
+    // The rows are items `first` to `first + rows.length` of `total`: those
+    // on screen and a screen either side.
+    first: int,
+    total: int,
+    // The large view: a picture showing (or loading) over the listing, and
+    // its own size, so a small one stops at 100%.
+    viewing: bool,
+    view-ready: bool,
+    view-name: string,
+    view-image: image,
+    view-width: length,
+    view-height: length,
     cursor: int,
     sort-column: int,
     sort-descending: bool,
@@ -413,7 +429,7 @@ component GridCell inherits Selectable {
     accessible-label: root.item.name;
 
     VerticalLayout {
-        padding: 8px;
+        padding: 6px;
         spacing: 6px;
 
         Rectangle {
@@ -515,9 +531,17 @@ component Pane inherits Rectangle {
     // The box touches the items in columns `c0..=c1` and lines `r0..=r1` of
     // a listing `columns` wide (1 in the list).
     callback band(int, int, int, int, int);
+    // The grid's picture size, from the slider.
+    in property <float> size: 120;
+    // Which items are on screen, as it scrolls or resizes: only those and a
+    // screen either side get rows and thumbnails.
+    callback on-screen(int, int);
+    // A click on the large view closes it.
+    callback close-view();
 
-    property <length> cell-width: 132px;
-    property <length> cell-height: 152px;
+    // The library's cells: the picture, and its name under it.
+    property <length> cell-width: root.size * 1px + 12px;
+    property <length> cell-height: root.size * 1px + 34px;
     property <length> row-pitch: Theme.control + 2px;
     property <int> columns: max(1, floor((body.width - 16px) / root.cell-width));
     property <length> pitch: root.state.grid ? root.cell-height : root.row-pitch;
@@ -569,7 +593,14 @@ component Pane inherits Rectangle {
     property <length> band-x1;
     property <length> band-y1;
     property <length> band-vy;
-    property <length> content-total: ceil(root.rows.length / root.per-line) * root.pitch + 2 * root.lead;
+    property <length> content-total: ceil(root.state.total / root.per-line) * root.pitch + 2 * root.lead;
+
+    // What's on screen, as the library works it out: whole lines, by place
+    // among all the items.
+    property <int> visible-first: max(0, floor((-root.scroll - root.lead) / root.pitch)) * root.per-line;
+    property <int> visible-end: max(0, ceil((-root.scroll + root.view-height - root.lead) / root.pitch)) * root.per-line;
+    changed visible-first => { root.on-screen(root.visible-first, root.visible-end); }
+    changed visible-end => { root.on-screen(root.visible-first, root.visible-end); }
 
     // The list row whose blank part is at `y`, or -1 (the grid's empty space
     // is never a cell).
@@ -578,7 +609,7 @@ component Pane inherits Rectangle {
             return -1;
         }
         let index = floor(y / root.row-pitch);
-        if index >= root.rows.length || y - index * root.row-pitch >= Theme.control {
+        if index >= root.state.total || y - index * root.row-pitch >= Theme.control {
             return -1;
         }
         index
@@ -652,7 +683,7 @@ component Pane inherits Rectangle {
     // A right-click on empty space, or on a list row's blank part.
     function band-context(y: length, x: length, wy: length) {
         let row = root.row-at(y);
-        root.context(row, row >= 0 && root.rows[row].selected, x, wy);
+        root.context(row, row >= 0 && root.rows[row - root.state.first].selected, x, wy);
     }
 
     // Held past the top or bottom, the listing scrolls, faster the further
@@ -755,7 +786,7 @@ component Pane inherits Rectangle {
                         // The wheel scrolls; a mouse drag drags files, not the view.
                         mouse-drag-pan-enabled: false;
                         content-width: self.width;
-                        content-height: max(self.height, root.rows.length * root.row-pitch);
+                        content-height: max(self.height, root.state.total * root.row-pitch);
                         content-y <=> root.scroll;
 
                         // Empty space, and the rows' blank parts: a click
@@ -785,26 +816,28 @@ component Pane inherits Rectangle {
                             }
                         }
 
-                        for row[index] in root.rows: ListRow {
+                        // Row `i` is item `first + i`.
+                        for row[i] in root.rows: ListRow {
+                            property <int> at: root.state.first + i;
                             x: 0;
-                            y: index * root.row-pitch;
+                            y: self.at * root.row-pitch;
                             width: list.width;
                             item: row;
                             trash: root.state.in-trash;
                             selected: row.selected;
-                            cursor: index == root.cursor;
+                            cursor: self.at == root.cursor;
                             draggable: root.state.can-drag;
                             drag-data: row.selected ? Drops.selection : Drops.idle;
                             // A folder takes drops, unless it's being dragged.
                             accepts: root.state.can-drag && row.dir && (!row.selected || Drops.from-pane != root.pane);
                             kind: "row";
-                            index: index;
+                            index: self.at;
                             pane: root.pane;
                             touched => { root.touched(); }
-                            pressed(ctrl, shift) => { root.press(index, ctrl, shift); }
-                            activated => { root.activate(index); }
-                            context(x, y) => { root.context(index, row.selected, x, y); }
-                            hover: list-back.has-hover && !list-back.pressed && root.row-at(list-back.mouse-y) == index;
+                            pressed(ctrl, shift) => { root.press(self.at, ctrl, shift); }
+                            activated => { root.activate(self.at); }
+                            context(x, y) => { root.context(self.at, row.selected, x, y); }
+                            hover: list-back.has-hover && !list-back.pressed && root.row-at(list-back.mouse-y) == self.at;
                         }
 
                         // The box, boxed in ink over the wash, as a selection
@@ -833,7 +866,7 @@ component Pane inherits Rectangle {
                     // The wheel scrolls; a mouse drag drags files, not the view.
                     mouse-drag-pan-enabled: false;
                     content-width: self.width;
-                    content-height: max(self.height, ceil(root.rows.length / root.columns) * root.cell-height + 16px);
+                    content-height: max(self.height, ceil(root.state.total / root.columns) * root.cell-height + 16px);
                     content-y <=> root.scroll;
 
                     // Empty space: a click there selects nothing, a drag
@@ -858,24 +891,26 @@ component Pane inherits Rectangle {
                         moved => { root.band-move(self.mouse-x, self.mouse-y); }
                     }
 
-                    for row[index] in root.rows: GridCell {
-                        x: 8px + mod(index, root.columns) * root.cell-width;
-                        y: 8px + floor(index / root.columns) * root.cell-height;
+                    // Cell `i` is item `first + i`.
+                    for row[i] in root.rows: GridCell {
+                        property <int> at: root.state.first + i;
+                        x: 8px + mod(self.at, root.columns) * root.cell-width;
+                        y: 8px + floor(self.at / root.columns) * root.cell-height;
                         width: root.cell-width - 4px;
                         height: root.cell-height - 4px;
                         item: row;
                         selected: row.selected;
-                        cursor: index == root.cursor;
+                        cursor: self.at == root.cursor;
                         draggable: root.state.can-drag;
                         drag-data: row.selected ? Drops.selection : Drops.idle;
                         accepts: root.state.can-drag && row.dir && (!row.selected || Drops.from-pane != root.pane);
                         kind: "row";
-                        index: index;
+                        index: self.at;
                         pane: root.pane;
                         touched => { root.touched(); }
-                        pressed(ctrl, shift) => { root.press(index, ctrl, shift); }
-                        activated => { root.activate(index); }
-                        context(x, y) => { root.context(index, row.selected, x, y); }
+                        pressed(ctrl, shift) => { root.press(self.at, ctrl, shift); }
+                        activated => { root.activate(self.at); }
+                        context(x, y) => { root.context(self.at, row.selected, x, y); }
                     }
 
                     if root.band-shown: Rectangle {
@@ -896,12 +931,63 @@ component Pane inherits Rectangle {
                 }
             }
 
-            if root.rows.length == 0: Text {
+            if root.state.total == 0: Text {
                 text: root.state.empty-text;
                 font-size: Theme.text-sm;
                 color: Theme.muted;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+            }
+
+            // The large view, over the listing, as the library's was over its
+            // grid. A click, Esc or Space closes it; the arrows step.
+            if root.state.viewing: Rectangle {
+                background: Theme.ground;
+                accessible-role: image;
+                accessible-label: "large view";
+                TouchArea {
+                    clicked => {
+                        root.touched();
+                        root.close-view();
+                    }
+                }
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    Rectangle {
+                        vertical-stretch: 1;
+                        // A picture shows itself: the work carries the colour.
+                        // Never scaled up past its own size.
+                        if root.state.view-ready: Image {
+                            width: min(parent.width, root.state.view-width);
+                            height: min(parent.height, root.state.view-height);
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            source: root.state.view-image;
+                            image-fit: contain;
+                        }
+                        if !root.state.view-ready: Text {
+                            text: "…";
+                            font-family: Theme.mono;
+                            font-size: Theme.text-md;
+                            color: Theme.muted;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.state.view-name;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Label { text: "← → TO STEP · ESC TO CLOSE"; }
+                    }
+                }
             }
         }
     }
@@ -927,6 +1013,8 @@ export component App inherits AppWindow {
     in property <PaneState> second;
     in property <[Row]> second-rows;
     in property <[Crumb]> second-crumbs;
+    // The grid's picture size: the slider, one for every folder.
+    in-out property <float> size: 120;
     // The active pane's cursor, how many rows it shows, and its view.
     in property <int> cursor: -1;
     in property <int> row-count;
@@ -1010,6 +1098,16 @@ export component App inherits AppWindow {
     // List or grid, for the active pane. The grid shows thumbnails, so the
     // Rust side makes them only while it's on.
     callback view-changed(bool);
+    // The slider moved; every pane's grid follows.
+    callback size-changed(float);
+    // Pane `pane` has items `first` to `end` on screen.
+    callback on-screen(int, int, int);
+    // The large view, in the active pane: Space opens it on the picture at
+    // the cursor; the arrows step by -1 or 1 picture; Esc, Space or a click
+    // closes it.
+    callback view-open();
+    callback view-step(int);
+    callback close-view();
     // Split view on or off (F3), a pane pressed (it becomes the active one),
     // and Tab, which makes the other pane the active one.
     callback toggle-split();
@@ -1026,6 +1124,7 @@ export component App inherits AppWindow {
 
     property <int> per-line: root.active-pane == 1 ? second-pane.per-line : first-pane.per-line;
     property <int> page: root.active-pane == 1 ? second-pane.page : first-pane.page;
+    property <bool> viewing: root.active-pane == 1 ? root.second.viewing : root.first.viewing;
 
     // The name field goes while "Replace it?" is asked, so the keys come
     // here for Enter and Escape.
@@ -1084,6 +1183,17 @@ export component App inherits AppWindow {
         // reach here too, so the list can be steered from the filter.
         key-pressed(event) => {
             let ctrl = event.modifiers.control;
+            // The large view has the keys while it's open.
+            if root.viewing {
+                if event.text == Key.LeftArrow {
+                    root.view-step(-1);
+                } else if event.text == Key.RightArrow {
+                    root.view-step(1);
+                } else if event.text == Key.Escape || event.text == " " {
+                    root.close-view();
+                }
+                return accept;
+            }
             if event.modifiers.alt && event.text == Key.LeftArrow {
                 root.back();
             } else if event.modifiers.alt && event.text == Key.RightArrow {
@@ -1118,6 +1228,8 @@ export component App inherits AppWindow {
                 } else {
                     root.activate(root.cursor);
                 }
+            } else if event.text == " " && !root.picking && !root.in-trash {
+                root.view-open();
             } else if event.text == Key.Backspace {
                 root.up();
             } else if event.text == Key.Escape {
@@ -1310,6 +1422,9 @@ export component App inherits AppWindow {
                         can-band: !root.picking && root.prompt == "";
                         band-begin(add) => { root.band-begin(add); }
                         band(c0, r0, c1, r1, columns) => { root.band(c0, r0, c1, r1, columns); }
+                        size: root.size;
+                        on-screen(first, end) => { root.on-screen(0, first, end); }
+                        close-view => { root.close-view(); }
                     }
                     if root.split: VRule {
                         x: first-pane.width;
@@ -1337,6 +1452,9 @@ export component App inherits AppWindow {
                         can-band: !root.picking && root.prompt == "";
                         band-begin(add) => { root.band-begin(add); }
                         band(c0, r0, c1, r1, columns) => { root.band(c0, r0, c1, r1, columns); }
+                        size: root.size;
+                        on-screen(first, end) => { root.on-screen(1, first, end); }
+                        close-view => { root.close-view(); }
                     }
                 }
             }
@@ -1462,6 +1580,22 @@ export component App inherits AppWindow {
                     if root.picking && !root.saving: VerticalLayout {
                         alignment: center;
                         ZButton { text: root.pick-label; active: true; enabled: root.can-pick; clicked => { root.pick(); } }
+                    }
+
+                    // The grid's picture size, at the right as in the
+                    // library. Browsing only: the pickers keep their grid.
+                    if root.grid-view && !root.picking: Rectangle { width: 6px; }
+                    if root.grid-view && !root.picking: VerticalLayout {
+                        alignment: center;
+                        ZSlider {
+                            width: 200px;
+                            label: "SIZE";
+                            value <=> root.size;
+                            minimum: 64;
+                            maximum: 512;
+                            integer: true;
+                            changed(value) => { root.size-changed(value); }
+                        }
                     }
                 }
             }

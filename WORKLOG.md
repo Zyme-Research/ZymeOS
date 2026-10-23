@@ -10,6 +10,19 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [42] #69 — Files: the media grid, a large view with arrow keys, list or grid per folder (2026-10-23)
+What: zyme-files' grid becomes the library's media grid (SIZE slider 64–512px, sharp-size thumbnails, rows only for what's on screen and a screen either side); Space or a double-click shows a picture large over its pane, Left/Right step through the folder's pictures; list or grid remembered per folder in `files.json`.
+Where: PR #77
+Choices:
+- Slider bottom right after the action buttons (as the library), grid view only, not while picking or saving; one size for all folders, written on exit (and with the next action), not per step. Default 120 (Files' old 132px cells), library cell geometry (size+12 by size+34, padding 6).
+- On-screen-only rows in the list too (one code path): `Browser::visible`/`cells`, Pane reports `on-screen(first, end)` from `visible-first`/`visible-end`; rows carry `first`/`total` in `PaneState`, row `i` is item `first + i`. A report made while the panes are borrowed is kept in `Ctx::on_screen` and applied at the next action.
+- Large view: an overlay over its pane (fills that pane in split view), copied from the library rather than shared (retired in [47]); thumbnail stands in while it's read; unreadable: "can't show NAME", closes; takes every key while open; 100% = one picture pixel per device pixel; not in the trash. Enter stays the same as a double-click, so it opens pictures large too.
+- Per-folder views: `views` map in `files.json`, written only when a folder's view is switched; shared by both panes; not pruned or followed through renames. The trash always opens as a list, its toggle not remembered. Pickers keep the old carry-over behaviour and no slider or large view.
+- zyme-files 0.8.0 → 0.9.0. Test `sweep` now advances mock time first, so a sweep right after a click isn't a double-click (which now opened the large view).
+- Measured (ignored test `five_thousand_pictures_scroll_on_qt`, Qt offscreen, release): 5000 1024x768 PNGs open in 34 ms; scrolling top to bottom a wheel step per 16 ms, tick work median 0.36 ms (max 4.1 ms) at size 120, 1.9 ms (max 10.9 ms) at size 64 with rows remade every tick; no tick spaced over 33 ms.
+- Verified: workspace build, tests, Clippy (all targets) clean. Started zyme-files 5 s under a throwaway HOME/XDG dirs on `~/Zyme/pics` (30 pictures): no errors, 30 thumbnails made (opened as a grid). No screenshots; not run in the VM or ISO.
+Files: crates/zyme-files/{src/main.rs,ui/app.slint,Cargo.toml}, Cargo.lock, components.md, decisions-log.md
+
 ## [41] #68 — Files: box selection in list and grid (2026-10-23)
 What: In zyme-files a press on empty space and a drag draws a box that selects what it touches, live, in list and grid; Ctrl adds; the listing scrolls while the box is held past its top or bottom; a press on an item still drags it.
 Where: PR #76

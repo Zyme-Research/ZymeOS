@@ -16,6 +16,7 @@
 - **[decided]** **The inspector is shown by default inside `~/Zyme`** and hidden elsewhere until toggled. **List or grid is remembered per folder.**
 - **[decided]** **Media features appear only in your own folders** (under home, outside hidden folders): elsewhere Files is a plain file browser. **The picker and save dialogs stay lean**: no inspector, Pull, tags or badges in `--pick` and `--save`.
 - **[decided]** **The name stays Files.** The desktop's top-left icon opens Files on `~/Zyme` once the library is retired.
+- **Built (#69):** the first step. zyme-files 0.9.0: the library's media grid (size slider, sharp-size thumbnails, rows only for what's on screen and a screen either side), the large view stepped with Left/Right, and list or grid remembered per folder in `<config>/zyme/files.json` (never set: a grid inside `~/Zyme`, a list elsewhere). The library is untouched until [47]. → `components.md`
 
 ## 2026-10-22 — Connections: the I/O node graph, built
 
