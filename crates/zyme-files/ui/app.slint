@@ -147,6 +147,12 @@ component Selectable inherits Rectangle {
     in property <int> index;
     // The pane it's in.
     in property <int> pane;
+    // How much of it, from the left, takes presses (0: all of it). A list
+    // row takes them on its icon and name; the rest of the row is where a
+    // box selection can start (the pane handles presses there).
+    in property <length> grip;
+    // Hovered where the pane, not this, takes the pointer.
+    in property <bool> hover;
     // Any press on it, before anything else: its pane becomes the active one.
     callback touched();
     callback pressed(bool, bool);
@@ -161,7 +167,7 @@ component Selectable inherits Rectangle {
     property <bool> deferred;
 
     border-width: Theme.hairline;
-    border-color: root.selected || root.target ? Theme.ink : touch.has-hover || root.cursor ? Theme.line : transparent;
+    border-color: root.selected || root.target ? Theme.ink : touch.has-hover || root.hover || root.cursor ? Theme.line : transparent;
     background: root.target ? Theme.line : transparent;
     opacity: Drops.active && root.selected && root.draggable && Drops.from-pane == root.pane ? 0.5 : 1;
     animate border-color, background { duration: Theme.border-motion; }
@@ -175,6 +181,10 @@ component Selectable inherits Rectangle {
     }
 
     DragArea {
+        x: 0;
+        y: 0;
+        width: root.grip > 0 ? min(root.grip, root.width) : root.width;
+        height: root.height;
         enabled: root.draggable;
         data: root.drag-data;
         allow-move: true;
@@ -332,6 +342,8 @@ component ListRow inherits Selectable {
     in property <Row> item;
     in property <bool> trash;
     height: Theme.control;
+    // Presses land on the icon and the name, and a little past it.
+    grip: Lanes.padding + Lanes.icon + Lanes.spacing + min(name.preferred-width, name.width) + Lanes.spacing;
     accessible-role: list-item;
     accessible-label: root.item.name;
 
@@ -357,7 +369,7 @@ component ListRow inherits Selectable {
                 vertical-alignment: center;
             }
         }
-        Text {
+        name := Text {
             horizontal-stretch: 1;
             text: root.item.name;
             font-size: Theme.text-sm;
@@ -494,6 +506,15 @@ component Pane inherits Rectangle {
     callback clear-selection();
     callback sort-by(int);
     callback go-crumb(int);
+    // Box selection. A box can be drawn (not while picking, nor while a name
+    // is asked for).
+    in property <bool> can-band;
+    // A press on empty space began one: with Ctrl or Shift (true) it adds to
+    // the selection, else it replaces it.
+    callback band-begin(bool);
+    // The box touches the items in columns `c0..=c1` and lines `r0..=r1` of
+    // a listing `columns` wide (1 in the list).
+    callback band(int, int, int, int, int);
 
     property <length> cell-width: 132px;
     property <length> cell-height: 152px;
@@ -530,6 +551,124 @@ component Pane inherits Rectangle {
         root.reveal(root.cursor);
     }
     changed top => { root.scroll = 0; }
+
+    // Box selection, as on the desktop: a press on empty space, then a drag,
+    // draws a box, and what it touches is selected as it moves. In the list,
+    // empty space is below the rows and a row's blank part past its name; a
+    // click there without a drag is a click on the row. Coordinates are the
+    // listing's content's; `band-vy` is the pointer's height in the view, for
+    // scrolling while the box is held past the top or bottom.
+    property <bool> band-armed;
+    property <bool> band-moved;
+    property <bool> band-shown: root.band-moved && root.can-band;
+    property <bool> band-add;
+    property <bool> band-ctrl;
+    property <bool> band-shift;
+    property <length> band-x0;
+    property <length> band-y0;
+    property <length> band-x1;
+    property <length> band-y1;
+    property <length> band-vy;
+    property <length> content-total: ceil(root.rows.length / root.per-line) * root.pitch + 2 * root.lead;
+
+    // The list row whose blank part is at `y`, or -1 (the grid's empty space
+    // is never a cell).
+    function row-at(y: length) -> int {
+        if root.state.grid || y < 0 {
+            return -1;
+        }
+        let index = floor(y / root.row-pitch);
+        if index >= root.rows.length || y - index * root.row-pitch >= Theme.control {
+            return -1;
+        }
+        index
+    }
+
+    function report-band() {
+        root.band-moved = root.band-moved || abs(root.band-x1 - root.band-x0) > 2px || abs(root.band-y1 - root.band-y0) > 2px;
+        if !root.band-shown {
+            return;
+        }
+        let left = min(root.band-x0, root.band-x1);
+        let right = max(root.band-x0, root.band-x1);
+        let top = min(root.band-y0, root.band-y1);
+        let bottom = max(root.band-y0, root.band-y1);
+        if root.state.grid {
+            root.band(
+                ceil((left - root.lead - (root.cell-width - 4px)) / root.cell-width),
+                ceil((top - root.lead - (root.cell-height - 4px)) / root.cell-height),
+                floor((right - root.lead) / root.cell-width),
+                floor((bottom - root.lead) / root.cell-height),
+                root.columns);
+        } else {
+            root.band(0, ceil((top - Theme.control) / root.row-pitch), 0, floor(bottom / root.row-pitch), 1);
+        }
+    }
+
+    function band-press(x: length, y: length, ctrl: bool, shift: bool) {
+        root.band-add = ctrl || shift;
+        root.band-ctrl = ctrl;
+        root.band-shift = shift;
+        root.band-begin(root.band-add);
+        root.band-armed = true;
+        root.band-moved = false;
+        root.band-x0 = x;
+        root.band-y0 = y;
+        root.band-x1 = x;
+        root.band-y1 = y;
+        root.band-vy = y + root.scroll;
+    }
+
+    function band-move(x: length, y: length) {
+        if !root.band-armed {
+            return;
+        }
+        root.band-x1 = x;
+        root.band-y1 = y;
+        root.band-vy = y + root.scroll;
+        root.report-band();
+    }
+
+    // Let go: a click without a drag selects the row it was on, or else
+    // nothing (`band-begin` has already cleared, unless it adds).
+    function band-release() {
+        if root.band-armed && !root.band-moved {
+            let row = root.row-at(root.band-y0);
+            if row >= 0 {
+                root.press(row, root.band-ctrl, root.band-shift);
+            } else if !root.band-add {
+                root.clear-selection();
+            }
+        }
+        root.band-armed = false;
+        root.band-moved = false;
+    }
+
+    function band-cancel() {
+        root.band-armed = false;
+        root.band-moved = false;
+    }
+
+    // A right-click on empty space, or on a list row's blank part.
+    function band-context(y: length, x: length, wy: length) {
+        let row = root.row-at(y);
+        root.context(row, row >= 0 && root.rows[row].selected, x, wy);
+    }
+
+    // Held past the top or bottom, the listing scrolls, faster the further
+    // past, and the box follows.
+    Timer {
+        interval: 16ms;
+        running: root.band-armed && root.band-shown && (root.band-vy < 0 || root.band-vy > root.view-height);
+        triggered => {
+            let over = root.band-vy < 0 ? -root.band-vy : root.band-vy - root.view-height;
+            let step = clamp(over * 0.3, 2px, 32px);
+            let range = max(0px, root.content-total - root.view-height);
+            root.scroll = clamp(root.scroll + (root.band-vy < 0 ? step : -step), -range, 0px);
+            root.band-y1 = root.band-vy - root.scroll;
+            root.report-band();
+        }
+    }
 
     // Under everything: a drag from the other pane, or from another window
     // (`Drops.active` is false then), let go anywhere here that isn't a folder
@@ -619,17 +758,29 @@ component Pane inherits Rectangle {
                         content-height: max(self.height, root.rows.length * root.row-pitch);
                         content-y <=> root.scroll;
 
-                        // Empty space: a click there selects nothing.
-                        TouchArea {
+                        // Empty space, and the rows' blank parts: a click
+                        // there selects nothing (or the row), a drag draws a box.
+                        list-back := TouchArea {
                             width: list.width;
                             height: list.content-height;
-                            clicked => { root.clear-selection(); }
                             pointer-event(event) => {
                                 if event.kind == PointerEventKind.down {
                                     root.touched();
                                 }
-                                if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                                    root.context(-1, false, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                    root.band-press(self.mouse-x, self.mouse-y, event.modifiers.control, event.modifiers.shift);
+                                } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                                    root.band-release();
+                                } else if event.kind == PointerEventKind.cancel {
+                                    root.band-cancel();
+                                } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                    root.band-context(self.mouse-y, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                            }
+                            moved => { root.band-move(self.mouse-x, self.mouse-y); }
+                            double-clicked => {
+                                if root.row-at(self.mouse-y) >= 0 {
+                                    root.activate(root.row-at(self.mouse-y));
                                 }
                             }
                         }
@@ -653,6 +804,19 @@ component Pane inherits Rectangle {
                             pressed(ctrl, shift) => { root.press(index, ctrl, shift); }
                             activated => { root.activate(index); }
                             context(x, y) => { root.context(index, row.selected, x, y); }
+                            hover: list-back.has-hover && !list-back.pressed && root.row-at(list-back.mouse-y) == index;
+                        }
+
+                        // The box, boxed in ink over the wash, as a selection
+                        // is (the desktop's band).
+                        if root.band-shown: Rectangle {
+                            x: min(root.band-x0, root.band-x1);
+                            y: min(root.band-y0, root.band-y1);
+                            width: abs(root.band-x1 - root.band-x0);
+                            height: abs(root.band-y1 - root.band-y0);
+                            border-width: Theme.hairline;
+                            border-color: Theme.ink;
+                            background: Theme.wash;
                         }
                     }
                     ScrollRule {
@@ -672,18 +836,26 @@ component Pane inherits Rectangle {
                     content-height: max(self.height, ceil(root.rows.length / root.columns) * root.cell-height + 16px);
                     content-y <=> root.scroll;
 
+                    // Empty space: a click there selects nothing, a drag
+                    // draws a box.
                     TouchArea {
                         width: grid.width;
                         height: grid.content-height;
-                        clicked => { root.clear-selection(); }
                         pointer-event(event) => {
                             if event.kind == PointerEventKind.down {
                                 root.touched();
                             }
-                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                                root.context(-1, false, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                root.band-press(self.mouse-x, self.mouse-y, event.modifiers.control, event.modifiers.shift);
+                            } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                                root.band-release();
+                            } else if event.kind == PointerEventKind.cancel {
+                                root.band-cancel();
+                            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                root.band-context(self.mouse-y, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                             }
                         }
+                        moved => { root.band-move(self.mouse-x, self.mouse-y); }
                     }
 
                     for row[index] in root.rows: GridCell {
@@ -704,6 +876,16 @@ component Pane inherits Rectangle {
                         pressed(ctrl, shift) => { root.press(index, ctrl, shift); }
                         activated => { root.activate(index); }
                         context(x, y) => { root.context(index, row.selected, x, y); }
+                    }
+
+                    if root.band-shown: Rectangle {
+                        x: min(root.band-x0, root.band-x1);
+                        y: min(root.band-y0, root.band-y1);
+                        width: abs(root.band-x1 - root.band-x0);
+                        height: abs(root.band-y1 - root.band-y0);
+                        border-width: Theme.hairline;
+                        border-color: Theme.ink;
+                        background: Theme.wash;
                     }
                 }
                 ScrollRule {
@@ -801,6 +983,10 @@ export component App inherits AppWindow {
     callback step(int, bool);
     callback select-all();
     callback clear-selection();
+    // Box selection in the active pane: begun (adding, with Ctrl or Shift),
+    // and touching columns c0..=c1 of lines r0..=r1 of a listing so wide.
+    callback band-begin(bool);
+    callback band(int, int, int, int, int);
     callback filter-changed(string);
     callback sort-by(int);
     callback toggle-hidden();
@@ -1121,6 +1307,9 @@ export component App inherits AppWindow {
                         clear-selection => { root.clear-selection(); keys.focus(); }
                         sort-by(column) => { root.sort-by(column); }
                         go-crumb(index) => { root.go-crumb(index); keys.focus(); }
+                        can-band: !root.picking && root.prompt == "";
+                        band-begin(add) => { root.band-begin(add); }
+                        band(c0, r0, c1, r1, columns) => { root.band(c0, r0, c1, r1, columns); }
                     }
                     if root.split: VRule {
                         x: first-pane.width;
@@ -1145,6 +1334,9 @@ export component App inherits AppWindow {
                         clear-selection => { root.clear-selection(); keys.focus(); }
                         sort-by(column) => { root.sort-by(column); }
                         go-crumb(index) => { root.go-crumb(index); keys.focus(); }
+                        can-band: !root.picking && root.prompt == "";
+                        band-begin(add) => { root.band-begin(add); }
+                        band(c0, r0, c1, r1, columns) => { root.band(c0, r0, c1, r1, columns); }
                     }
                 }
             }

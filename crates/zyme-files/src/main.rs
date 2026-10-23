@@ -47,6 +47,14 @@
 //! rest, so anything that takes drops is just one more landing. Nothing is
 //! dragged in the trash, or while picking or saving.
 //!
+//! A press on empty space and a drag draws a box that selects what it
+//! touches, as the desktop's band does: the window works out which columns
+//! and lines of the listing the box covers and [`Browser::band`] selects
+//! those, with what was selected before when Ctrl or Shift was held at the
+//! press. In the list a row takes presses on its icon and name only, so its
+//! blank part past the name is empty space too (a click there is a click on
+//! the row). Not while picking, which chooses one thing.
+//!
 //! F3 (or the split button) splits the window into two panes side by side,
 //! each a [`Browser`] with its own folder, path, history, selection, sort and
 //! view, held in [`Panes`] with the one that's active: the last clicked, or
@@ -249,6 +257,8 @@ struct Browser {
     /// Where the keyboard is, and where a shift-selection starts from.
     cursor: Option<PathBuf>,
     anchor: Option<PathBuf>,
+    /// What was selected when a box selection began, which the box adds to.
+    band_base: HashSet<PathBuf>,
     back: Vec<Location>,
     forward: Vec<Location>,
     places: Vec<(String, Location)>,
@@ -324,6 +334,7 @@ impl Browser {
             selection: HashSet::new(),
             cursor: None,
             anchor: None,
+            band_base: HashSet::new(),
             back: Vec::new(),
             forward: Vec::new(),
             places: places(picking.is_none() && ops::TRASH_LISTS),
@@ -639,6 +650,36 @@ impl Browser {
         {
             self.fill = Some(entry.name.clone());
         }
+    }
+
+    /// A box selection begins on empty space: it replaces the selection, or
+    /// with Ctrl or Shift (`keep`) adds to it. A press there that never
+    /// becomes a box has cleared the selection, as a click there always did.
+    fn begin_band(&mut self, keep: bool) {
+        if !keep {
+            self.selection.clear();
+            self.anchor = None;
+        }
+        self.band_base = self.selection.clone();
+    }
+
+    /// The box touches columns `c0..=c1` of lines `r0..=r1` of the rows laid
+    /// out `columns` to a line: those are selected, with what was before it
+    /// began. Picking chooses one thing, so there's no box there.
+    fn band(&mut self, (c0, r0): (i32, i32), (c1, r1): (i32, i32), columns: i32) {
+        if self.picking.is_some() || columns < 1 {
+            return;
+        }
+        let columns = columns as usize;
+        let within = |at: usize, low: i32, high: i32| i64::try_from(at).is_ok_and(|at| i64::from(low) <= at && at <= i64::from(high));
+        let touched: Vec<PathBuf> = self
+            .shown
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| within(index % columns, c0, c1) && within(index / columns, r0, r1))
+            .map(|(_, &i)| self.entries[i].path.clone())
+            .collect();
+        self.selection = self.band_base.iter().cloned().chain(touched).collect();
     }
 
     fn select_run(&mut self, from: usize, to: usize) {
@@ -1721,6 +1762,10 @@ fn wire(app: &App, ctx: &Ctx) {
         });
     });
     let c = ctx.clone();
+    app.on_band_begin(move |keep| c.act(|b| b.begin_band(keep)));
+    let c = ctx.clone();
+    app.on_band(move |c0, r0, c1, r1, columns| c.act(|b| b.band((c0, r0), (c1, r1), columns)));
+    let c = ctx.clone();
     app.on_filter_changed(move |text| {
         c.act(|b| {
             b.filter = text.into();
@@ -2144,23 +2189,65 @@ mod tests {
             (at.x + size.width / 2.0, at.y + size.height / 2.0)
         }
 
+        /// Where the element labelled `label` takes a press: a list row on
+        /// its name (past it is where a box starts), anything else in its
+        /// middle.
+        fn grip(&self, label: &str) -> (f32, f32) {
+            let element = ElementHandle::find_by_accessible_label(&self.app, label).next().expect(label);
+            let (at, size) = (element.absolute_position(), element.size());
+            (at.x + (size.width / 2.0).min(48.0), at.y + size.height / 2.0)
+        }
+
+        /// The blank part of list row `label`, past its name.
+        fn blank_of(&self, label: &str) -> (f32, f32) {
+            let element = ElementHandle::find_by_accessible_label(&self.app, label).next().expect(label);
+            let (at, size) = (element.absolute_position(), element.size());
+            (at.x + size.width - 24.0, at.y + size.height / 2.0)
+        }
+
         fn send(&self, event: WindowEvent) {
             self.app.window().dispatch_event(event);
         }
 
         fn press(&self, label: &str) {
-            let (x, y) = self.centre(label);
+            self.press_at(self.grip(label));
+        }
+
+        fn press_at(&self, (x, y): (f32, f32)) {
             let position = LogicalPosition::new(x, y);
             self.send(WindowEvent::PointerMoved { position });
             self.send(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
         }
 
+        fn release_at(&self, (x, y): (f32, f32)) {
+            self.send(WindowEvent::PointerReleased { position: LogicalPosition::new(x, y), button: PointerEventButton::Left });
+        }
+
         fn click_with_ctrl(&self, label: &str) {
             self.send(WindowEvent::KeyPressed { text: Key::Control.into() });
             self.press(label);
-            let (x, y) = self.centre(label);
-            self.send(WindowEvent::PointerReleased { position: LogicalPosition::new(x, y), button: PointerEventButton::Left });
+            self.release_at(self.grip(label));
             self.send(WindowEvent::KeyReleased { text: Key::Control.into() });
+        }
+
+        /// Pressed at `from`, moved in steps to `to`, Ctrl held throughout
+        /// if `ctrl`; let go there unless `hold`.
+        fn sweep(&self, from: (f32, f32), to: (f32, f32), ctrl: bool, hold: bool) {
+            if ctrl {
+                self.send(WindowEvent::KeyPressed { text: Key::Control.into() });
+            }
+            self.press_at(from);
+            for step in 1..=6u8 {
+                let t = f32::from(step) / 6.0;
+                let position = LogicalPosition::new(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+                self.send(WindowEvent::PointerMoved { position });
+            }
+            if !hold {
+                self.release_at(to);
+            }
+            if ctrl {
+                self.send(WindowEvent::KeyReleased { text: Key::Control.into() });
+            }
         }
 
         /// A point near the bottom of the element labelled `label`, where a
@@ -2190,7 +2277,7 @@ mod tests {
 
         /// From the press to `to`, then let go there, Ctrl held if `ctrl`.
         fn drag_to(&self, from: &str, to: (f32, f32), ctrl: bool) {
-            let from = self.centre(from);
+            let from = self.grip(from);
             for step in 1..=6u8 {
                 let t = f32::from(step) / 6.0;
                 if ctrl && step == 3 {
@@ -2261,8 +2348,7 @@ mod tests {
 
         // A click without a drag still selects only what was clicked.
         ui.press("b.png");
-        let (x, y) = ui.centre("b.png");
-        ui.send(WindowEvent::PointerReleased { position: LogicalPosition::new(x, y), button: PointerEventButton::Left });
+        ui.release_at(ui.grip("b.png"));
         assert_eq!(ui.selected(), [work.join("b.png")]);
 
         // A selected folder isn't a target, nor is a file, nor where you are.
@@ -2288,6 +2374,124 @@ mod tests {
         ui.press("a.png");
         ui.drag_onto("a.png", "Desktop", false);
         assert!(ui.take().is_empty());
+    }
+
+    #[test]
+    fn a_box_on_empty_space_selects_what_it_touches_in_list_and_grid() {
+        i_slint_backend_testing::init_no_event_loop();
+        let files = ["work/a.png", "work/b.png", "work/c.png", "work/d.png", "work/e.png", "work/f.png", "work/g.png"];
+        // Folders first: sub, then a.png to g.png.
+        let scratch = Scratch::new("band-ui", &files, &["work/sub"]);
+        let work = scratch.0.join("work");
+        let names = |ui: &Window| -> Vec<String> {
+            ui.selected().iter().map(|path| path.file_name().expect("name").to_string_lossy().into_owned()).collect()
+        };
+        let ui = Window::new(browser_at(&work, Vec::new()));
+        let below = ui.low_in("pane 1");
+
+        // The list: from below the rows up into b.png, every row it touches.
+        ui.sweep(below, ui.blank_of("b.png"), false, false);
+        assert_eq!(names(&ui), ["b.png", "c.png", "d.png", "e.png", "f.png", "g.png"]);
+
+        // From a row's blank part: a box there replaces the selection...
+        ui.sweep(ui.blank_of("a.png"), ui.blank_of("c.png"), false, false);
+        assert_eq!(names(&ui), ["a.png", "b.png", "c.png"]);
+        // ...and with Ctrl adds to it.
+        ui.sweep(ui.blank_of("f.png"), ui.blank_of("g.png"), true, false);
+        assert_eq!(names(&ui), ["a.png", "b.png", "c.png", "f.png", "g.png"]);
+
+        // A click there is a click on the row; a click below the rows clears.
+        ui.press_at(ui.blank_of("d.png"));
+        ui.release_at(ui.blank_of("d.png"));
+        assert_eq!(names(&ui), ["d.png"]);
+        ui.press_at(below);
+        ui.release_at(below);
+        assert!(ui.selected().is_empty());
+
+        // Pressing an item still drags it, and a boxed selection drags whole.
+        ui.sweep(ui.blank_of("a.png"), ui.blank_of("b.png"), false, false);
+        ui.press("a.png");
+        ui.drag_onto("a.png", "sub", false);
+        let sub = index_named(&ui.ctx.panes.borrow().panes[0], "sub") as i32;
+        assert_eq!(ui.take(), [(0, "row".to_owned(), sub, vec![work.join("a.png"), work.join("b.png")], false)]);
+
+        // The grid, five cells to a line (sub, a.png to d.png, then e.png to
+        // g.png): from the empty space right of the first line leftwards into
+        // c.png's column and down into the second line, the cells in columns
+        // 3 and 4 of both lines.
+        ui.app.invoke_view_changed(true);
+        let (right, top) = {
+            let pane = ElementHandle::find_by_accessible_label(&ui.app, "pane 1").next().expect("pane");
+            let (at, size) = (pane.absolute_position(), pane.size());
+            (at.x + size.width - 30.0, at.y + 4.0)
+        };
+        let c = ui.centre("c.png");
+        ui.sweep((right, top), (c.0, c.1 + 152.0), false, false);
+        assert_eq!(names(&ui), ["c.png", "d.png"], "the second line's three are in columns 0 to 2");
+        ui.sweep((right, top), (ui.centre("a.png").0, c.1 + 152.0), false, false);
+        assert_eq!(names(&ui), ["a.png", "b.png", "c.png", "d.png", "f.png", "g.png"]);
+        // Ctrl adds; a plain click on empty space clears.
+        ui.press_at(below);
+        ui.release_at(below);
+        assert!(ui.selected().is_empty());
+        ui.click_with_ctrl("sub");
+        ui.sweep((right, top), c, true, false);
+        assert_eq!(names(&ui), ["sub", "c.png", "d.png"]);
+        // A cell pressed still drags (e.png, onto sub once it's let go of).
+        ui.click_with_ctrl("sub");
+        ui.press("e.png");
+        ui.drag_onto("e.png", "sub", false);
+        assert_eq!(ui.take(), [(0, "row".to_owned(), sub, vec![work.join("e.png")], false)]);
+
+        // Not while a name is asked for, nor while picking: one thing is chosen.
+        ui.app.invoke_view_changed(false);
+        ui.press_at(below);
+        ui.release_at(below);
+        ui.app.invoke_start_prompt("new folder".into());
+        ui.sweep(ui.low_in("pane 1"), ui.blank_of("a.png"), false, false);
+        assert!(ui.selected().is_empty());
+        ui.app.invoke_prompt_cancelled();
+        ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
+        ui.sweep(below, ui.blank_of("a.png"), false, false);
+        assert!(ui.selected().is_empty());
+        ui.press_at(ui.blank_of("c.png"));
+        ui.release_at(ui.blank_of("c.png"));
+        assert_eq!(names(&ui), ["c.png"], "a click still picks");
+    }
+
+    #[test]
+    fn in_split_view_a_box_selects_in_the_pane_it_started_in() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new("band-split", &["left/a.png", "left/b.png", "right/x.png", "right/y.png"], &["left", "right"]);
+        let ui = Window::new(browser_at(&scratch.0.join("left"), Vec::new()));
+        ui.ctx.with(|panes| panes.add_pane(&Location::Folder(scratch.0.join("right"))));
+        ui.press("a.png");
+        ui.release_at(ui.grip("a.png"));
+        ui.sweep(ui.low_in("pane 2"), ui.blank_of("x.png"), false, false);
+        let panes = ui.ctx.panes.borrow();
+        assert_eq!(panes.active, 1);
+        assert_eq!(panes.panes[1].selected(), [scratch.0.join("right/x.png"), scratch.0.join("right/y.png")]);
+        assert_eq!(panes.panes[0].selected(), [scratch.0.join("left/a.png")], "the other pane keeps its own");
+    }
+
+    #[test]
+    fn a_box_held_past_the_bottom_scrolls_the_listing() {
+        i_slint_backend_testing::init_no_event_loop();
+        let files: Vec<String> = (0..60).map(|n| format!("work/{n:02}.png")).collect();
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let scratch = Scratch::new("band-scroll", &files, &["work"]);
+        let ui = Window::new(browser_at(&scratch.0.join("work"), Vec::new()));
+        let pane = ElementHandle::find_by_accessible_label(&ui.app, "pane 1").next().expect("pane");
+        let bottom = pane.absolute_position().y + pane.size().height;
+        let start = ui.blank_of("00.png");
+        ui.sweep(start, (start.0, bottom + 40.0), false, true);
+        let before = ui.selected().len();
+        assert!(before < 60, "the box starts with what's on screen ({before})");
+        for _ in 0..200 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+        }
+        assert_eq!(ui.selected().len(), 60, "scrolled to the end, the box reaches the last row");
+        ui.release_at((start.0, bottom + 40.0));
     }
 
     /// A browser at `dir` with the one place given.

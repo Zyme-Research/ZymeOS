@@ -10,6 +10,20 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [41] #68 — Files: box selection in list and grid (2026-10-23)
+What: In zyme-files a press on empty space and a drag draws a box that selects what it touches, live, in list and grid; Ctrl adds; the listing scrolls while the box is held past its top or bottom; a press on an item still drags it.
+Where: PR #76
+Choices:
+- List view start: below the rows and a row's blank part past its name. A row now takes presses only on its icon and name (`Selectable.grip`: padding + icon + the name's drawn width + 8px); its DropArea stays the whole row. A click (no drag) on a blank part is a click on that row (with Ctrl/Shift as given), a double-click there opens it, a right-click there is the row's menu, and hover still lights the whole row (`Selectable.hover`, from the pane's backdrop). Matches Explorer/Dolphin details views.
+- Hit test in Slint (as the desktop's band): the window reports the columns and lines touched (`band(c0, r0, c1, r1, columns)`, columns 1 in the list); `Browser::band` selects those, plus `band_base` (the selection at the press). Shift at the press adds too, as Ctrl does, so a Shift-click on a row's blank part still extends from the anchor.
+- A press on empty space clears at once (unless Ctrl/Shift), as the desktop's band does; release without a drag (2px, the desktop's threshold) keeps that.
+- Box style: the desktop's: hairline ink border over `Theme.wash`, drawn inside the listing so it scrolls with it.
+- Autoscroll: a 16 ms timer while the pointer is past the view's top or bottom; step 0.3 x the distance past, clamped to 2..32 px per tick.
+- Picking and saving: no box at all (every pick mode chooses one thing); a press on empty space still clears, a row's blank part still picks. Not while the rename/new-folder strip is open. Split view: the press makes its pane active first, so the box acts there.
+- zyme-files 0.7.1 → 0.8.0. Test helpers now press list rows on their name (`grip`), not their middle, which is blank space now.
+- Verified: workspace build, tests, Clippy (all targets) clean. New tests: list box from below and from blank parts, Ctrl adding, click on a blank part, click below clearing, a boxed selection dragging whole, the grid's column/line hit test, a cell still dragging, no box while a name is asked for or picking, split view, autoscroll to the 60th row under mock time. Started zyme-files for 4 s under a throwaway HOME/XDG dirs: ran without errors. No screenshots; not dragged by hand; not run in the VM or ISO.
+Files: crates/zyme-files/{ui/app.slint,src/main.rs,Cargo.toml}, Cargo.lock, components.md
+
 ## [40] #66 — Connections: a view-only node graph of apps and their input/output folders (2026-10-22)
 What: New app `zyme-connections` (from `zbuild new connections`, in `zyme-desktop`) draws `io.json` as a node graph: a node per app and per folder, hairline cubic wires, laid out left to right by the longest path, nodes dragged and kept in `<config>/zyme/connections.json`, Re-arrange, empty-space pan, followed through `Watch` on a 1 s tick.
 Where: PR #67
