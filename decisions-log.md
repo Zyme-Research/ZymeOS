@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-10-23 — the library merges into Files
+
+*From a design conversation, after the live ISO's first click-through: a folder added to the library, moved away in Files and back, left the library reading a stale path. Any list of folders the library keeps for itself drifts from the disk.*
+
+- **[decided]** **There is one app for folders: Files.** The library's features become part of Files, and `zyme-library` is retired once they're in. *Eagle exists because Finder and Explorer are general-purpose; Zyme is media-first from the bottom, so the split has no reason here. Tags, pulled-picture lineage and input/output assignments are already data on folders (`.zyme-library.json`, `io.json`), so they belong to the app that shows folders. Two apps over the same folders each keep a listing, a disk check, a sidebar and a grid, and drift apart.* Files also brings native drag and drop (Qt backend), which the library on winit never had. Revises the [decided] library entries (`apps/library.md`) and "the library's sidebar" decisions of 22 October.
+- **[decided]** **What Files gains:** a media grid (the library's on-screen-only grid and size slider), a large view stepped with the arrow keys, an **inspector** panel on the right (the selection's lineage, tags and "fetched from"; with nothing selected, the open folder's Pull and its input/output assignments), a TAGS section in the sidebar (tag views gathered across `~/Zyme`), input/output badges and "Use as input/output for ▸" menus, and a sidebar section for `io.json` folders outside `~/Zyme`. `Zyme` heads the places. Box selection in list and grid.
+- **[decided]** **A folder shows its own pictures**, not its subfolders'. **Tags stay**; their interface (hotkeys for tagging) is refined later.
+- **[decided]** **The inspector is shown by default inside `~/Zyme`** and hidden elsewhere until toggled. **List or grid is remembered per folder.**
+- **[decided]** **Media features appear only in your own folders** (under home, outside hidden folders): elsewhere Files is a plain file browser. **The picker and save dialogs stay lean**: no inspector, Pull, tags or badges in `--pick` and `--save`.
+- **[decided]** **The name stays Files.** The desktop's top-left icon opens Files on `~/Zyme` once the library is retired.
+
 ## 2026-10-22 — Connections: the I/O node graph, built
 
 - **[decided]** **Its own app, Connections** (`zyme-connections`), in `zyme-desktop`, not a view inside the library. *The library shows the config folder by folder; a graph of every app needs a canvas of its own.* Drawn in Slint on winit; it has no input or output, so it isn't in `io.json`.
