@@ -14,7 +14,10 @@
 //! records each landed picture's provenance (`tags::Fetched`). A cancel is
 //! seen between downloads and inside one, and keeps what arrived.
 //!
-//! Adapted from the retired Pool's sync (`zyme-pool`, `sync.rs`).
+//! Adapted from the retired Pool's sync (`zyme-pool`, `sync.rs`). Moved here
+//! from the library as it merges into Files (`decisions-log.md`,
+//! 2026-10-23): Files pulls from its inspector, and the library uses this
+//! copy until it's retired.
 
 use std::collections::HashSet;
 use std::fs;
@@ -283,19 +286,14 @@ fn download(agent: &ureq::Agent, url: &str, staging: &Path, cancel: &AtomicBool)
     Ok(())
 }
 
-#[cfg(test)]
-pub mod tests {
-    use super::*;
+/// A stand-in server for tests, here and in the programs that pull: a
+/// local HTTP folder. Not for anything else.
+#[doc(hidden)]
+pub mod test_server {
+    use super::{percent_decode, percent_encode};
     use std::collections::BTreeMap;
-    use std::io::BufRead;
+    use std::io::{self, BufRead, Write};
     use std::net::TcpListener;
-
-    pub fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("zyme-pull-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("scratch dir");
-        dir
-    }
 
     /// A local HTTP folder: a Python-style directory listing of `files`, and
     /// each file's bytes. No `index.json`. Returns its address.
@@ -331,6 +329,19 @@ pub mod tests {
             }
         });
         address
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use test_server::serve;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zyme-pull-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch dir");
+        dir
     }
 
     fn pictures(dir: &Path) -> Vec<String> {
@@ -460,7 +471,7 @@ pub mod tests {
     }
 
     /// The Done-when check against the real server, so it's run by hand:
-    /// `cargo test -p zyme-library -- --ignored real_server`.
+    /// `cargo test -p zyme-files --lib -- --ignored real_server`.
     #[test]
     #[ignore = "uses the network and the real server"]
     fn pulls_from_the_real_server() {

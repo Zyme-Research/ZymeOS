@@ -10,11 +10,15 @@
 //! (`.zyme-library.json` beside them), where each was fetched from
 //! (`provenance`) and what each was made from (`lineage`). One copy, moved
 //! here from the library as it merges into Files (`decisions-log.md`,
-//! 2026-10-23); the library uses it until it's retired.
+//! 2026-10-23); the library uses it until it's retired. So is `pull`,
+//! fetching pictures from the server into a folder, by hand (the `pull`
+//! feature, on by default; the desktop goes without).
 
 pub mod clipboard;
 pub mod lineage;
 pub mod listing;
 pub mod ops;
 pub mod provenance;
+#[cfg(feature = "pull")]
+pub mod pull;
 pub mod tags;

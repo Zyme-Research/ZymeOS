@@ -1,6 +1,6 @@
 [package]
 name = "zyme-library"
-version = "0.10.1"
+version = "0.10.2"
 description = "Zyme OS library: the pictures in ~/Zyme and the folders you add, and where each came from"
 edition.workspace = true
 license.workspace = true
@@ -15,7 +15,8 @@ zyme-thumbs = { path = "../zyme-thumbs" }
 # How an open view notices the disk changing: the stamp the desktop and the
 # file browser poll with too. Tags, provenance and lineage are its modules,
 # one copy shared with Files. New folder, rename and Move to trash go through
-# its ops, as the desktop's do.
+# its ops, as the desktop's do. And Pull (`zyme_files::pull`), the HTTP
+# client with it.
 zyme-files = { path = "../zyme-files" }
 # Where ~/Zyme is, on every platform: the one place that names it. And every
 # app's input and output folders (io.json), for the badges and "Use as … for".
@@ -25,11 +26,6 @@ zyme-io = { path = "../zyme-io" }
 dirs = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Pull: fetching from the server over HTTPS (rustls, its own roots), blocking,
-# on a thread of its own. The library alone links an HTTP client
-# (decisions-log.md, 22 October 2026). And a random pick, seedable for tests.
-ureq = "3"
-fastrand = "2"
 # Thumbnails, large views and pulls report back to the UI thread.
 futures-channel = "0.3"
 futures-core = "0.3"

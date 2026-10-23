@@ -10,6 +10,16 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [45] #72 — Files: Pull from the server in the inspector (2026-10-23)
+What: The library's `pull` module moved into the `zyme-files` lib crate; Files' inspector, with nothing selected in your own folders, offers Pull (number 50, 1–500, and **pull**): the library's behaviour unchanged, with progress, Cancel keeping what arrived, one at a time, going on into the folder it started on ("into <folder>"). Never in the pickers.
+Where: PR #80
+Choices:
+- `zyme_files::pull` (`git mv`) behind a default-on `pull` feature carrying `ureq`/`fastrand`; zyme-shell 0.8.2 depends with `default-features = false`, so the desktop links no HTTP client. Its local test server is `pull::test_server` (`#[doc(hidden)]`, always compiled) so the library's and Files' tests share it. zyme-files 0.11.0 → 0.12.0, zyme-library 0.10.1 → 0.10.2 (drops its own `ureq`/`fastrand`).
+- New bin module `src/pulling.rs` (`Pull`, held by `Panes`): provenance written through the window's `Tagged` (fresh, `fetched`, save, `saved`); each landed picture makes every pane on its folder follow the disk at once. The event channel is given only when browsing.
+- Layout: the inspector's footer (HRule, PULL, a 48px mono field and `pull`; `cancel` while running; a status line, muted, alarm hue on failure, "New pictures from the server, into this folder." before any pull). Shown while a pull runs wherever the active pane is (with a selection, in a tag view, elsewhere) so it can always be seen and cancelled. Wording is the library's; "into <folder>" uses the folder's own name. Failures also go to the bottom bar's error and stderr.
+- Verified: workspace build, tests, Clippy (all targets) clean; lib builds without default features. Pull's tests carried over; new Files tests: pull 20 then 4 of 20 (one already in a subfolder), range and bad input, a 500 pull going on after navigating away and cancelled keeping what arrived, not offered outside home / hidden folders / tag views / pickers. Started zyme-files 5 s and `--pick` 3 s under a throwaway HOME/XDG dirs: no errors. The ignored real-server test didn't finish in 2 min (network), so not exercised against the real server. No screenshots.
+Files: crates/zyme-files/{src/pull.rs,src/pulling.rs,src/main.rs,src/lib.rs,ui/app.slint,Cargo.toml}, crates/zyme-library/{src/main.rs,Cargo.toml}, crates/zyme-shell/Cargo.toml, Cargo.lock, components.md, decisions-log.md
+
 ## [44] #71 — Files: TAGS in the sidebar, tag views across ~/Zyme (2026-10-23)
 What: zyme-files lists every tag in `~/Zyme`'s tree under the places (TAGS, with counts of existing pictures, followed once a second); a tag opens a tag view of its pictures from every folder in the media grid, with the large view and the inspector ("show in folder"), and no new folder, paste or drops.
 Where: PR #79

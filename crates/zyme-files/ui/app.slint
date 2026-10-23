@@ -16,6 +16,8 @@
 // and lineage in your own folders, plain details elsewhere. TAGS, under the
 // places, lists the tags in ~/Zyme with their counts; one opens a tag view,
 // its pictures from every folder, which takes no new folders, pastes or drops.
+// With nothing selected in a folder of your own, the inspector's PULL fetches
+// that many new pictures from the server into it.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 
@@ -1195,9 +1197,19 @@ component Inspector inherits VerticalLayout {
     in property <[SelectedTag]> tags;
     in property <bool> lineage;
     in property <[LineStep]> steps;
+    // Pull, at the bottom: offered with nothing selected in a folder of your
+    // own, and shown wherever the window is while one runs. `pull-status` is
+    // its progress, or how the last one into this folder went.
+    in property <bool> pull;
+    in property <bool> pulling;
+    in property <string> pull-status;
+    in property <bool> pull-alarm;
+    in-out property <string> pull-count: "50";
     callback add-tag(string);
     callback remove-tag(string);
     callback show-in-folder();
+    callback start-pull(string);
+    callback cancel-pull();
     callback done();
 
     accessible-role: groupbox;
@@ -1282,6 +1294,34 @@ component Inspector inherits VerticalLayout {
                 StepRow { step: step; }
             }
         }
+    }
+
+    // Pull: how many, then the button; while a pull runs, Cancel instead.
+    if root.pull: HRule { }
+    if root.pull: Label { text: "PULL"; }
+    if root.pull && !root.pulling: HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        ZField {
+            width: 48px;
+            mono: true;
+            accessible-role: text-input;
+            accessible-label: "how many to pull";
+            text <=> root.pull-count;
+            accepted(text) => { root.start-pull(text); root.done(); }
+        }
+        ZButton { text: "pull"; clicked => { root.start-pull(root.pull-count); root.done(); } }
+    }
+    if root.pull && root.pulling: HorizontalLayout {
+        alignment: start;
+        ZButton { text: "cancel"; clicked => { root.cancel-pull(); root.done(); } }
+    }
+    if root.pull: Text {
+        text: root.pull-status != "" ? root.pull-status : "New pictures from the server, into this folder.";
+        font-family: root.pull-status != "" ? Theme.mono : Theme.sans;
+        font-size: Theme.text-xs;
+        color: root.pull-alarm ? Theme.alarm : Theme.muted;
+        wrap: word-wrap;
     }
 }
 
@@ -1418,10 +1458,18 @@ export component App inherits AppWindow {
     in property <bool> info-lineage;
     in property <[LineStep]> info-steps;
     in property <string> info-folder;
+    // Pull (`Pull`): browsing only, never while picking or saving.
+    in property <bool> info-pull;
+    in property <bool> info-pulling;
+    in property <string> info-pull-status;
+    in property <bool> info-pull-alarm;
+    in-out property <string> info-pull-count: "50";
     callback toggle-inspector();
     callback add-tag(string);
     callback remove-tag(string);
     callback show-in-folder();
+    callback pull(string);
+    callback cancel-pull();
 
     // The sidebar's TAGS (browsing only), and a tag view showing in the
     // active pane: no new folder or paste there, nor drops into it.
@@ -1824,6 +1872,13 @@ export component App inherits AppWindow {
                     tags: root.info-tags;
                     lineage: root.info-lineage;
                     steps: root.info-steps;
+                    pull: root.info-pull;
+                    pulling: root.info-pulling;
+                    pull-status: root.info-pull-status;
+                    pull-alarm: root.info-pull-alarm;
+                    pull-count <=> root.info-pull-count;
+                    start-pull(typed) => { root.pull(typed); }
+                    cancel-pull => { root.cancel-pull(); }
                     add-tag(text) => { root.add-tag(text); }
                     remove-tag(tag) => { root.remove-tag(tag); }
                     show-in-folder => { root.show-in-folder(); }

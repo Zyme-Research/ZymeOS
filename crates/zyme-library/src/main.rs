@@ -36,7 +36,7 @@
 //! second (`decisions-log.md`, 22 October 2026).
 //!
 //! With a folder open, Pull fetches that many random pictures from the server
-//! that aren't in it yet into its top level (`pull`), on a thread of its own:
+//! that aren't in it yet into its top level (`zyme_files::pull`), on a thread of its own:
 //! the grid keeps working and they show as they land, and each one's server
 //! URL is recorded beside it for its lineage.
 //!
@@ -46,7 +46,6 @@
 //! threads and arrive back on the UI thread.
 
 mod folders;
-mod pull;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -64,7 +63,7 @@ use futures_core::Stream;
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, VecModel};
 use zyme_files::listing::Stamp;
 use zyme_files::ops;
-use zyme_files::{lineage, tags};
+use zyme_files::{lineage, pull, tags};
 use zyme_io::{Role, Watch};
 use zyme_thumbs::{RgbaImage, Size, Thumbnailer};
 
@@ -1732,7 +1731,7 @@ mod tests {
     #[test]
     fn pull_fills_the_open_folder_and_records_where_from() {
         let (mut library, root) = library("pull");
-        library.server = pull::tests::serve(&["one.jpg", "two.jpg", "three.jpg", "a.png"]);
+        library.server = pull::test_server::serve(&["one.jpg", "two.jpg", "three.jpg", "a.png"]);
         library.open_tag("anything".to_owned());
         library.start_pull("3");
         assert!(library.pulling.is_none(), "not on a tag view");

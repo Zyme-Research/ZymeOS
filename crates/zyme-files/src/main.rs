@@ -97,8 +97,16 @@
 //! there, but the large view, the inspector and the rest work as in a
 //! folder, and the inspector's "show in folder" goes to a picture's own.
 //! Not while picking or saving.
+//!
+//! Pull ([`pulling`]) is in the inspector with nothing selected, in your own
+//! folders: that many random pictures from the server that aren't in the
+//! folder or its subfolders yet, into its top level, on a thread of its own
+//! (`zyme_files::pull`). The listing keeps working and they show as they
+//! land; the pull goes on into the folder it started on wherever the panes
+//! go, and Cancel keeps what arrived. Not while picking or saving.
 
 mod inspector;
+mod pulling;
 mod tagged;
 
 use std::cell::{Cell, RefCell};
@@ -121,6 +129,7 @@ use zyme_files::ops::{self, Paste, TrashItem};
 use zyme_thumbs::{self as thumbs, RgbaImage, Thumbnailer};
 
 use inspector::Inspector;
+use pulling::Pull;
 use tagged::Tagged;
 
 slint::include_modules!();
@@ -1779,6 +1788,8 @@ struct Panes {
     follow_tags: bool,
     /// The sidebar's TAGS, the same model every time.
     tag_rows: Rc<VecModel<TagRow>>,
+    /// Pull, in the inspector: one at a time, for the window.
+    pull: Pull,
 }
 
 impl Panes {
@@ -1800,6 +1811,7 @@ impl Panes {
             tagged,
             follow_tags: false,
             tag_rows: Rc::new(VecModel::default()),
+            pull: Pull::new(),
         }
     }
 
@@ -1971,6 +1983,29 @@ impl Panes {
         self.regather();
     }
 
+    /// The inspector's pull button, into the active pane's folder.
+    fn start_pull(&mut self, typed: &str) {
+        let home = self.inspector.home.clone();
+        self.pull.start(&mut self.panes[self.active], home.as_deref(), typed);
+    }
+
+    /// What the pull's thread reported: a picture that landed shows at once
+    /// in every pane on its folder, a failure in the active pane's bottom
+    /// bar.
+    fn pull_event(&mut self, event: zyme_files::pull::Event) {
+        match self.pull.event(event, &self.tagged) {
+            Ok(Some(dir)) => {
+                for pane in &mut self.panes {
+                    if pane.in_folder() && pane.dir == dir {
+                        pane.follow_disk();
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(err) => self.active_mut().error = err,
+        }
+    }
+
     /// What a drop in pane `pane` on target `kind` number `index` means, for
     /// what the active pane is dragging (a drag starts with a press, which
     /// makes its pane the active one). Places belong to no pane.
@@ -2010,6 +2045,7 @@ impl Panes {
             app.set_second_crumbs(ModelRc::default());
         }
         self.inspector.present(app, &mut self.panes[self.active]);
+        self.pull.present(app, &self.panes[self.active], self.inspector.home.as_deref());
         self.active_mut().present_window(app);
         // TAGS: every tag in ~/Zyme's tree, the active pane's marked.
         let current = self.active().tag.as_deref();
@@ -2226,11 +2262,14 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     }
 
     let mut panes = Panes::new(browser, send);
-    // The split is remembered only for browsing, and only browsing has TAGS.
+    // The split is remembered only for browsing, and only browsing has TAGS
+    // and Pull.
     panes.settings = Settings::path().filter(|_| !choosing);
+    let (pulls, mut pulled) = futures_channel::mpsc::unbounded();
     if !choosing {
         panes.follow_tags = true;
         panes.tagged.borrow_mut().refresh();
+        panes.pull.send = Some(pulls);
     }
     let remembered = panes.settings.as_deref().and_then(Settings::load);
     if !choosing {
@@ -2251,6 +2290,24 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
             let Some(app) = showing.app.upgrade() else { return };
             let mut panes = showing.panes.borrow_mut();
             panes.view_done(view);
+            panes.present(&app);
+        }
+    })
+    .map_err(|err| slint::PlatformError::Other(err.to_string()))?;
+
+    // What a pull's thread reports arrives here. Not actions: messages stay,
+    // but a failure is said.
+    let pulling = ctx.clone();
+    slint::spawn_local(async move {
+        while let Some(event) = std::future::poll_fn(|cx| Pin::new(&mut pulled).poll_next(cx)).await {
+            let Some(app) = pulling.app.upgrade() else { return };
+            let mut panes = pulling.panes.borrow_mut();
+            panes.pull_event(event);
+            // A prompt's text lives in the window while it's typed.
+            let active = panes.active_mut();
+            if active.prompt != Prompt::Closed {
+                active.prompt_text = app.get_prompt_text().into();
+            }
             panes.present(&app);
         }
     })
@@ -2460,6 +2517,16 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_open_tag(move |tag| c.act(|b| _ = b.open_tag(&tag, true)));
     let c = ctx.clone();
     app.on_show_in_folder(move || c.with(Panes::show_in_folder));
+    let c = ctx.clone();
+    app.on_pull(move |typed| {
+        c.with(|panes| panes.start_pull(&typed));
+        // The field shows the number it pulled, brought into range.
+        if let Some(app) = c.app.upgrade() {
+            app.set_info_pull_count(c.panes.borrow().pull.count.to_string().into());
+        }
+    });
+    let c = ctx.clone();
+    app.on_cancel_pull(move || c.with(|panes| panes.pull.cancel()));
     let c = ctx.clone();
     app.on_pane_touched(move |pane| {
         if let Ok(pane) = usize::try_from(pane) {
@@ -4018,5 +4085,172 @@ mod tests {
         let mut panes = Panes::new(picker, send);
         assert!(panes.active().tagged.is_none());
         assert!(!panes.active_mut().open_tag("paper", true), "no tag views while picking");
+    }
+
+    /// A window on `dir` (home `home`) that pulls from a local HTTP folder
+    /// of `files`, and where its pull reports.
+    fn pulling_window(dir: &Path, home: &Path, files: &[&str]) -> (Window, futures_channel::mpsc::UnboundedReceiver<zyme_files::pull::Event>) {
+        let ui = window_with_home(dir, home);
+        let (send, events) = futures_channel::mpsc::unbounded();
+        ui.ctx.with(|panes| {
+            panes.pull.server = zyme_files::pull::test_server::serve(files);
+            panes.pull.send = Some(send);
+        });
+        (ui, events)
+    }
+
+    /// Runs the pull's reports through the panes as the UI thread does,
+    /// until `done` says so.
+    fn run_pull(ui: &Window, events: &mut futures_channel::mpsc::UnboundedReceiver<zyme_files::pull::Event>, done: impl Fn(&Panes) -> bool) {
+        let started = std::time::Instant::now();
+        while !done(&ui.ctx.panes.borrow()) {
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "the pull didn't finish");
+            match events.try_recv() {
+                Ok(event) => {
+                    let mut panes = ui.ctx.panes.borrow_mut();
+                    panes.pull_event(event);
+                    panes.present(&ui.app);
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+        }
+    }
+
+    fn top_level_files(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("read")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn pull_brings_new_pictures_into_the_open_folder_and_a_second_pull_skips_them() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new("pull", &["Zyme/pics/sorted/p00.jpg"], &["Zyme/pics/sorted"]);
+        let pics = scratch.0.join("Zyme/pics");
+        let server: Vec<String> = (0..25).map(|i| format!("p{i:02}.jpg")).collect();
+        let server: Vec<&str> = server.iter().map(String::as_str).collect();
+        let (ui, mut events) = pulling_window(&pics, &scratch.0, &server);
+
+        // Nothing selected in a folder of your own: offered, at 50.
+        assert!(ui.app.get_info_pull() && !ui.app.get_info_pulling());
+        assert_eq!(ui.app.get_info_pull_count(), "50");
+        assert!(ElementHandle::find_by_accessible_label(&ui.app, "how many to pull").next().is_some());
+
+        // Pull 20: twenty new ones, shown as they land, each with where it came from.
+        ui.app.set_info_pull_count("20".into());
+        ui.app.invoke_pull("20".into());
+        assert!(ui.app.get_info_pulling());
+        run_pull(&ui, &mut events, |panes| !panes.pull.running());
+        assert_eq!(ui.app.get_info_pull_status(), "Pulled 20");
+        assert!(!ui.app.get_info_pull_alarm());
+        let landed: Vec<String> = top_level_files(&pics).into_iter().filter(|name| name.ends_with(".jpg")).collect();
+        assert_eq!(landed.len(), 20);
+        assert!(!landed.contains(&"p00.jpg".to_owned()), "p00.jpg was in a subfolder: not pulled again");
+        let shown = ui.ctx.panes.borrow().active().entries.iter().filter(|entry| entry.kind == "jpg").count();
+        assert_eq!(shown, 20, "the listing shows them");
+        assert_eq!(ui.app.get_info_count(), "20 pictures");
+        let record = zyme_files::tags::FolderTags::load(&pics).expect("record");
+        assert_eq!(record.fetched.len(), 20);
+        let server_url = ui.ctx.panes.borrow().pull.server.clone();
+        assert_eq!(record.fetched[&landed[0]].url, format!("{server_url}{}", landed[0]));
+
+        // A second pull of 20: only the four that aren't here.
+        ui.app.invoke_pull("20".into());
+        run_pull(&ui, &mut events, |panes| !panes.pull.running());
+        assert_eq!(ui.app.get_info_pull_status(), "Pulled 4 of 20: only 4 were new");
+        assert_eq!(top_level_files(&pics).iter().filter(|name| name.ends_with(".jpg")).count(), 24);
+
+        // Out of range: brought into it.
+        ui.app.invoke_pull("900".into());
+        assert_eq!(ui.app.get_info_pull_count(), "500");
+        run_pull(&ui, &mut events, |panes| !panes.pull.running());
+        assert_eq!(ui.app.get_info_pull_status(), "Nothing new on the server");
+
+        // Not a number: said, nothing started.
+        ui.app.invoke_pull("lots".into());
+        assert!(!ui.app.get_info_pulling());
+        assert!(ui.app.get_error().contains("number"));
+
+        // With something selected it isn't offered.
+        ui.click(&landed[0]);
+        assert!(!ui.app.get_info_pull());
+    }
+
+    #[test]
+    fn a_cancelled_pull_keeps_what_arrived_and_goes_on_into_its_folder_from_elsewhere() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new("pull-cancel", &[], &["Zyme/more", "Zyme/pics"]);
+        let (more, pics) = (scratch.0.join("Zyme/more"), scratch.0.join("Zyme/pics"));
+        let server: Vec<String> = (0..500).map(|i| format!("q{i:03}.png")).collect();
+        let server: Vec<&str> = server.iter().map(String::as_str).collect();
+        let (ui, mut events) = pulling_window(&more, &scratch.0, &server);
+
+        ui.app.invoke_pull("500".into());
+        // Away to another folder: it goes on into `more`, and says so.
+        ui.ctx.act(|b| b.go(pics.clone()));
+        run_pull(&ui, &mut events, |_| !top_level_files(&more).iter().all(|name| name.starts_with('.')));
+        assert!(ui.app.get_info_pull() && ui.app.get_info_pulling(), "shown while it runs");
+        run_pull(&ui, &mut events, |_| ui.app.get_info_pull_status().ends_with(" into more"));
+        assert!(ui.app.get_info_pull_status().starts_with("Pulling "), "{}", ui.app.get_info_pull_status());
+        // One at a time: pics gets nothing.
+        ui.app.invoke_pull("5".into());
+        ui.app.invoke_cancel_pull();
+        run_pull(&ui, &mut events, |panes| !panes.pull.running());
+        assert!(top_level_files(&pics).is_empty());
+        assert_eq!(ui.app.get_info_pull_status(), "", "the note stays with its folder");
+
+        // Back in `more`: what arrived stays, nothing half-written.
+        ui.ctx.act(|b| b.go(more.clone()));
+        let status = ui.app.get_info_pull_status().to_string();
+        let kept: Vec<String> = top_level_files(&more).into_iter().filter(|name| name.ends_with(".png")).collect();
+        assert_eq!(status, format!("Cancelled: pulled {} of 500", kept.len()));
+        assert!(!kept.is_empty() && kept.len() < 500);
+        assert!(top_level_files(&more).iter().all(|name| !name.ends_with(".part")));
+        assert_eq!(zyme_files::tags::FolderTags::load(&more).expect("record").fetched.len(), kept.len());
+    }
+
+    #[test]
+    fn pull_is_only_in_your_own_folders_and_never_in_the_pickers() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new("pull-where", &[], &["home/Zyme/pics", "home/.hidden", "elsewhere"]);
+        let home = scratch.0.join("home");
+        let pics = home.join("Zyme/pics");
+        picture(&pics.join("a.png"), 4, 3);
+        let mut tags = zyme_files::tags::FolderTags::default();
+        tags.add("a.png", "paper");
+        tags.save(&pics).expect("tags");
+
+        // Outside home, and in a hidden folder: not offered, and the button does nothing.
+        for dir in [scratch.0.join("elsewhere"), home.join(".hidden")] {
+            let (ui, _events) = pulling_window(&dir, &home, &["x.jpg"]);
+            ui.app.invoke_toggle_inspector();
+            assert!(ui.app.get_info_shown());
+            assert!(!ui.app.get_info_pull());
+            ui.app.invoke_pull("5".into());
+            assert!(!ui.ctx.panes.borrow().pull.running());
+        }
+
+        // A tag view: not a folder.
+        let (ui, _events) = pulling_window(&pics, &home, &["x.jpg"]);
+        assert!(ui.app.get_info_pull());
+        ui.ctx.with(|panes| _ = panes.tagged.borrow_mut().refresh());
+        ui.ctx.act(|b| _ = b.open_tag("paper", true));
+        assert!(!ui.app.get_info_pull());
+        ui.app.invoke_pull("5".into());
+        assert!(!ui.ctx.panes.borrow().pull.running());
+        drop(ui);
+
+        // Picking: no way to start one.
+        let ui = window_with_home(&pics, &home);
+        ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
+        ui.app.set_picking(true);
+        assert!(!ui.app.get_info_pull());
+        ui.app.invoke_pull("5".into());
+        assert!(!ui.ctx.panes.borrow().pull.running());
     }
 }
