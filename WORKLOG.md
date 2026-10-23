@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [44] #71 — Files: TAGS in the sidebar, tag views across ~/Zyme (2026-10-23)
+What: zyme-files lists every tag in `~/Zyme`'s tree under the places (TAGS, with counts of existing pictures, followed once a second); a tag opens a tag view of its pictures from every folder in the media grid, with the large view and the inspector ("show in folder"), and no new folder, paste or drops.
+Where: PR #79
+Choices:
+- New bin module `src/tagged.rs` (`Tagged`, shared `Rc<RefCell>` by the panes and the inspector): walks `~/Zyme` breadth first by name, outside hidden folders and bundles, links not followed (as the inspector's walk; the library followed them), capped at 2000; re-reads a tag file only when its time or size changed; folders outside the tree that the inspector tags in are read into a separate index, not listed. The inspector's lineage roots reuse the walk. zyme-files 0.10.0 → 0.11.0.
+- Tag row: the place row with its count at the right (mono, muted), as the library's SideRow; places and tags scroll together in one Flickable. Order: the library's (`tags::Index::listed`, alphabetical, first spelling by folder path).
+- Tag view: `Location::Tag` / `Browser::tag`, in back/forward history; always a grid, its view not remembered; in list view SIZE becomes FOLDER (sorting by it sorts by folder). Not a folder: no new folder, paste, up, or drops into its space or path (`Browser::takes_drops`); rename, trash, copy/cut and dragging out stay. Follows the disk by comparing the gathered paths and their modified times. A split pane in a tag view is remembered as its last folder.
+- Inspector: tags read/written per picture's own folder through `Tagged`, so a multi-folder selection works; a typed tag takes its spelling from `~/Zyme`'s tree first. "Show in folder": a button under the details plus a FOLDER detail row, for one selected item in a tag view; opens its folder in the active pane with it selected. With nothing selected in a tag view: "TAG", the tag, "N pictures".
+- The tick's tags are followed only when browsing (`Panes::follow_tags`, set in `run`), so tests never walk the real home.
+- Verified: workspace build, tests, Clippy (all targets) clean. New tests: two folders tagged in the inspector → TAGS "Paper 2", the tag view showing both (path, marked row, hidden folder ignored, no new folder/paste/drops, large view stepping across folders, untag in view, tick following, show in folder, back); pickers have none; `tagged` walk/count/elsewhere/unreadable. Started zyme-files 5 s and `--pick` 3 s under a throwaway HOME/XDG dirs with two tagged folders: no errors. No screenshots; not clicked through by hand; not run in the VM or ISO.
+Files: crates/zyme-files/{src/tagged.rs,src/inspector.rs,src/main.rs,ui/app.slint,Cargo.toml}, Cargo.lock, components.md, decisions-log.md
+
 ## [43] #70 — Files: the inspector panel (tags, lineage, fetched from) (2026-10-23)
 What: zyme-files gets the inspector, a right-hand column (the `info` button, I) shown by default inside `~/Zyme`: the selected pictures' tags (edited for all at once) and one picture's lineage and "fetched from" in your own folders, plain name/kind/size/modified elsewhere, the folder's name and picture count with nothing selected. The library's `tags`, `provenance` and `lineage` moved into the `zyme-files` library crate, one copy for both.
 Where: PR #78

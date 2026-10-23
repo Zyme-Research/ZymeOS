@@ -15,23 +15,26 @@
 //! Elsewhere, and for a selection with no pictures in it, the panel gives
 //! only the plain details: name, kind, size and modified. With nothing
 //! selected, the open folder's name and how many pictures it holds.
+//!
+//! In a tag view the selection comes from many folders: each picture's tags
+//! are its own folder's, and one picture says which folder that is, with
+//! "show in folder" to go there. Tags are read and written through the
+//! window's one [`Tagged`], so a typed tag takes the spelling it already has
+//! anywhere in `~/Zyme`, and the sidebar's TAGS follow at once.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::fs;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::SystemTime;
 
 use slint::{Image, Model, ModelRc, VecModel};
 use zyme_files::listing::{self, Entry};
 use zyme_files::{lineage, tags};
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
-use crate::{App, Browser, LineStep, SelectedTag, count, to_image};
+use crate::tagged::{MAX_FOLDERS, Tagged};
+use crate::{App, Browser, LineStep, SelectedTag, count, home_relative, to_image};
 
-/// The most folders under `~/Zyme` a server's URL is looked for in, as the
-/// library caps its folder walk.
-const MAX_ROOTS: usize = 2000;
 /// The picture's height in the panel, in logical pixels.
 const PICTURE: f32 = 180.0;
 
@@ -52,32 +55,16 @@ fn pictures(n: usize) -> String {
     if n == 1 { "1 picture".to_owned() } else { format!("{n} pictures") }
 }
 
-/// The folders a server's URL is looked for in: the open one, then `~/Zyme`
-/// and the folders under it, breadth first, outside hidden folders and
-/// bundles, up to [`MAX_ROOTS`].
-fn roots(dir: &Path, zyme: Option<&Path>) -> Vec<PathBuf> {
-    let mut found = vec![dir.to_owned()];
-    let Some(zyme) = zyme else { return found };
-    let mut queue = VecDeque::from([zyme.to_owned()]);
-    while let Some(folder) = queue.pop_front() {
-        if found.len() >= MAX_ROOTS {
-            break;
-        }
-        if folder != dir {
-            found.push(folder.clone());
-        }
-        let Ok(read) = fs::read_dir(&folder) else { continue };
-        let mut inside: Vec<PathBuf> = read
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
-            .map(|entry| entry.path())
-            .filter(|path| !thumbs::is_bundle(path))
-            .collect();
-        inside.sort();
-        queue.extend(inside);
-    }
-    found
+/// The folders a server's URL is looked for in: the picture's own, then
+/// `~/Zyme` and the folders under it, as last walked (breadth first, outside
+/// hidden folders and bundles, up to [`MAX_FOLDERS`]).
+fn roots(dir: &Path, walked: &[PathBuf]) -> Vec<PathBuf> {
+    std::iter::once(dir.to_owned()).chain(walked.iter().filter(|folder| folder.as_path() != dir).cloned()).take(MAX_FOLDERS).collect()
+}
+
+/// The folder a picture is in.
+fn folder_of(path: &Path) -> &Path {
+    path.parent().unwrap_or(path)
 }
 
 pub struct Inspector {
@@ -86,11 +73,9 @@ pub struct Inspector {
     chosen: Option<bool>,
     /// The home folder, under which your own folders are.
     pub home: Option<PathBuf>,
-    /// The open folder's tags, and when its tag file was last read (its
-    /// folder and modification time), so it's read again only when it
-    /// changes, as when the library tags there.
-    tags: tags::Index,
-    read: Option<(PathBuf, Option<SystemTime>)>,
+    /// Every folder's tags: `~/Zyme`'s tree for the sidebar, and any other
+    /// folder tagged in. Shared with the panes' tag views.
+    tagged: Rc<RefCell<Tagged>>,
     /// The panel's thumbnails: the one picture's and its ancestors', with
     /// the size each was made at.
     thumbnailer: Thumbnailer,
@@ -107,12 +92,11 @@ pub struct Inspector {
 }
 
 impl Inspector {
-    pub fn new(thumbnailer: Thumbnailer) -> Self {
+    pub fn new(thumbnailer: Thumbnailer, tagged: Rc<RefCell<Tagged>>) -> Self {
         Inspector {
             chosen: None,
             home: dirs::home_dir(),
-            tags: tags::Index::default(),
-            read: None,
+            tagged,
             thumbnailer,
             thumbs: HashMap::new(),
             asked: None,
@@ -126,7 +110,9 @@ impl Inspector {
     /// Whether the panel shows, for the active pane `pane`.
     pub fn shown(&self, pane: &Browser) -> bool {
         pane.picking.is_none()
-            && self.chosen.unwrap_or_else(|| !pane.in_trash && pane.zyme.as_deref().is_some_and(|zyme| pane.dir.starts_with(zyme)))
+            && self.chosen.unwrap_or_else(|| {
+                pane.tag.is_some() || (!pane.in_trash && pane.zyme.as_deref().is_some_and(|zyme| pane.dir.starts_with(zyme)))
+            })
     }
 
     /// The info button and I: the other way from how it is, from now on.
@@ -143,42 +129,34 @@ impl Inspector {
         self.steps.set_vec(Vec::new());
     }
 
-    /// Whether `pane`'s folder is one of your own.
-    fn own(&self, pane: &Browser) -> bool {
-        !pane.in_trash && self.home.as_deref().is_some_and(|home| own_folder(&pane.dir, home))
+    /// Whether `path` is in one of your own folders. Nothing in the trash is.
+    fn own(&self, pane: &Browser, path: &Path) -> bool {
+        !pane.in_trash && self.home.as_deref().is_some_and(|home| own_folder(folder_of(path), home))
     }
 
-    /// The selected pictures, in the listing's order.
-    fn selected_pictures(pane: &Browser) -> Vec<&Entry> {
-        pane.entries.iter().filter(|entry| pane.selection.contains(&entry.path) && is_picture(entry)).collect()
-    }
-
-    /// Reads `dir`'s tags if its tag file changed since they were last read.
-    /// One that can't be read leaves the folder out, so it's never written
-    /// over, and says so.
-    fn fresh_tags(&mut self, dir: &Path) -> Result<(), String> {
-        let time = fs::metadata(dir.join(tags::FILE)).and_then(|meta| meta.modified()).ok();
-        let now = Some((dir.to_owned(), time));
-        if self.read == now {
-            return Ok(());
-        }
-        self.read = now;
-        self.tags.folders.clear();
-        self.tags.reload(dir).map_err(|err| format!("can't read the tags in {}: {err}", dir.display()))
+    /// The selected pictures in your own folders, in the listing's order.
+    fn selected_pictures<'a>(&self, pane: &'a Browser) -> Vec<&'a Entry> {
+        pane.entries
+            .iter()
+            .filter(|entry| pane.selection.contains(&entry.path) && is_picture(entry) && self.own(pane, &entry.path))
+            .collect()
     }
 
     /// Adds a typed tag to every selected picture, spelled as it already is
-    /// in the folder.
+    /// anywhere.
     pub fn add_tag(&mut self, pane: &mut Browser, typed: &str) {
         let Some(tag) = tags::clean(typed) else {
             pane.error = "a tag is a word or a few, up to 64 characters".to_owned();
             return;
         };
-        if let Err(err) = self.fresh_tags(&pane.dir) {
-            pane.error = err;
-            return;
+        // The folders tagged in, read as they are now, so their spellings count.
+        for dir in self.selected_folders(pane).into_keys() {
+            if let Err(err) = self.tagged.borrow_mut().fresh(&dir) {
+                pane.error = err;
+                return;
+            }
         }
-        let tag = self.tags.spelling(&tag).unwrap_or(tag);
+        let tag = self.tagged.borrow().spelling(&tag).unwrap_or(tag);
         self.edit_tags(pane, |tags, name| tags.add(name, &tag));
     }
 
@@ -187,52 +165,55 @@ impl Inspector {
         self.edit_tags(pane, |tags, name| tags.remove(name, tag));
     }
 
-    /// Applies `edit` to each selected picture's tags and saves the folder's
-    /// tag file once. Only in your own folders.
-    fn edit_tags(&mut self, pane: &mut Browser, edit: impl Fn(&mut tags::FolderTags, &str)) {
-        if !self.own(pane) {
-            return;
-        }
-        let dir = pane.dir.clone();
-        if let Err(err) = self.fresh_tags(&dir) {
-            pane.error = err;
-            return;
-        }
-        let mut names = Vec::new();
+    /// The selected pictures' names, by the folder each is in. A name that
+    /// isn't UTF-8 can't be tagged, and is said.
+    fn selected_folders(&self, pane: &mut Browser) -> BTreeMap<PathBuf, Vec<String>> {
+        let mut folders: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
         let mut unnamed = None;
-        for entry in Self::selected_pictures(pane) {
+        for entry in self.selected_pictures(pane) {
             match entry.path.file_name().and_then(|name| name.to_str()) {
-                Some(name) => names.push(name.to_owned()),
+                Some(name) => folders.entry(folder_of(&entry.path).to_owned()).or_default().push(name.to_owned()),
                 None => unnamed = Some(format!("can't tag {}: its name isn't UTF-8", entry.path.display())),
             }
         }
         if let Some(err) = unnamed {
             pane.error = err;
         }
-        if names.is_empty() {
-            return;
+        folders
+    }
+
+    /// Applies `edit` to each selected picture's tags and saves each
+    /// folder's tag file once. Only in your own folders; a folder whose tag
+    /// file can't be read is never written over.
+    fn edit_tags(&mut self, pane: &mut Browser, edit: impl Fn(&mut tags::FolderTags, &str)) {
+        let mut tagged = self.tagged.borrow_mut();
+        for (dir, names) in self.selected_folders(pane) {
+            let folder = match tagged.fresh(&dir) {
+                Ok(folder) => folder,
+                Err(err) => {
+                    pane.error = err;
+                    continue;
+                }
+            };
+            for name in &names {
+                edit(folder, name);
+            }
+            if let Err(err) = folder.save(&dir) {
+                pane.error = format!("can't save the tags in {}: {err}", dir.display());
+            }
+            // Read again: what was saved, or what's there after all.
+            tagged.saved(&dir);
         }
-        let Some(tags) = self.tags.folders.get_mut(&dir) else {
-            pane.error = format!("can't tag in {}: its tag file couldn't be read", dir.display());
-            return;
-        };
-        for name in &names {
-            edit(tags, name);
-        }
-        if let Err(err) = tags.save(&dir) {
-            pane.error = format!("can't save the tags in {}: {err}", dir.display());
-        }
-        // Read again next time: what was saved, or what's there after all.
-        self.read = None;
     }
 
     /// The selected pictures' tags: every tag any of them has, and how many
     /// of them do when not all.
-    fn selection_tags(&self, dir: &Path, selected: &[&Entry]) -> Vec<SelectedTag> {
-        let Some(folder) = self.tags.folders.get(dir) else { return Vec::new() };
+    fn selection_tags(&self, selected: &[&Entry]) -> Vec<SelectedTag> {
+        let tagged = self.tagged.borrow();
         let mut counts: BTreeMap<String, (String, usize)> = BTreeMap::new();
         for entry in selected {
             let Some(name) = entry.path.file_name().and_then(|name| name.to_str()) else { continue };
+            let Some(folder) = tagged.folder(folder_of(&entry.path)) else { continue };
             for tag in folder.of(name) {
                 counts.entry(tags::key(tag)).or_insert_with(|| (tag.clone(), 0)).1 += 1;
             }
@@ -252,9 +233,9 @@ impl Inspector {
     fn refresh_lineage(&mut self, path: Option<&Path>, pane: &Browser) {
         if self.lineage_of.as_deref() != path {
             let strips = path.map_or_else(Vec::new, |path| {
-                // A server's URL leads into the open folder and those in `~/Zyme`,
-                // by their provenance; only a piece's layers record one.
-                let roots = if thumbs::is_bundle(path) { roots(&pane.dir, pane.zyme.as_deref()) } else { Vec::new() };
+                // A server's URL leads into the picture's folder and those in
+                // `~/Zyme`, by their provenance; only a piece's layers record one.
+                let roots = if thumbs::is_bundle(path) { roots(folder_of(path), self.tagged.borrow().walked()) } else { Vec::new() };
                 let roots: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
                 lineage::lineage(path, &roots)
             });
@@ -338,17 +319,22 @@ impl Inspector {
             self.refresh_lineage(None, pane);
             return;
         }
-        let own = self.own(pane);
         let selected: Vec<&Entry> = pane.entries.iter().filter(|entry| pane.selection.contains(&entry.path)).collect();
-        let selected_pictures = if own { Self::selected_pictures(pane) } else { Vec::new() };
+        let selected_pictures = self.selected_pictures(pane);
         let media = !selected_pictures.is_empty();
         let mut error = None;
-        if media && let Err(err) = self.fresh_tags(&pane.dir) {
-            error = Some(err);
+        for picture in &selected_pictures {
+            if let Err(err) = self.tagged.borrow_mut().fresh(folder_of(&picture.path)) {
+                error = Some(err);
+            }
         }
 
         let (heading, name, kind, size, modified, info_count) = match selected.as_slice() {
             [] if pane.in_trash => ("TRASH".to_owned(), "Trash".to_owned(), String::new(), String::new(), String::new(), count(pane.shown.len())),
+            [] if pane.tag.is_some() => {
+                let tag = pane.tag.clone().unwrap_or_default();
+                ("TAG".to_owned(), tag, String::new(), String::new(), String::new(), pictures(pane.shown.len()))
+            }
             [] => {
                 let name = pane.dir.file_name().map_or_else(|| pane.dir.display().to_string(), |name| name.to_string_lossy().into_owned());
                 let held = pane.shown.iter().filter(|&&i| is_picture(&pane.entries[i])).count();
@@ -377,8 +363,14 @@ impl Inspector {
         app.set_info_modified(modified.into());
         app.set_info_count(info_count.into());
         app.set_info_media(media);
-        let tags = if media { self.selection_tags(&pane.dir, &selected_pictures) } else { Vec::new() };
+        let tags = if media { self.selection_tags(&selected_pictures) } else { Vec::new() };
         app.set_info_tags(ModelRc::from(Rc::new(VecModel::from(tags))));
+        // In a tag view, one thing's own folder, and the way there.
+        let folder = match selected.as_slice() {
+            [one] if pane.tag.is_some() => home_relative(folder_of(&one.path)),
+            _ => String::new(),
+        };
+        app.set_info_folder(folder.into());
 
         // One picture of your own: its thumbnail and its lineage.
         let only = match (selected.as_slice(), selected_pictures.as_slice()) {

@@ -18,6 +18,7 @@
 - **[decided]** **The name stays Files.** The desktop's top-left icon opens Files on `~/Zyme` once the library is retired.
 - **Built (#69):** the first step. zyme-files 0.9.0: the library's media grid (size slider, sharp-size thumbnails, rows only for what's on screen and a screen either side), the large view stepped with Left/Right, and list or grid remembered per folder in `<config>/zyme/files.json` (never set: a grid inside `~/Zyme`, a list elsewhere). The library is untouched until [47]. → `components.md`
 - **Built (#70):** the second step. zyme-files 0.10.0: the inspector, a 280px column on the right (the info button, I), shown by default inside `~/Zyme`, a toggle holding for the session; in your own folders (under home, outside hidden folders) the selected pictures' tags and one picture's lineage and "fetched from"; elsewhere name, kind, size and modified only. The library's `tags`, `provenance` and `lineage` modules moved into the `zyme-files` library crate; zyme-library 0.10.1 uses them from there. → `components.md`
+- **Built (#71):** the third step. zyme-files 0.11.0: TAGS under the places, every tag in `~/Zyme`'s tree with its count of existing pictures (the tree walked once a second, capped at 2000 folders, only changed tag files read); a tag opens a tag view, its pictures from every folder in the media grid, with the large view and the inspector ("show in folder" for one picture), and no new folder, paste or drops. Not in the pickers. → `components.md`
 
 ## 2026-10-22 — Connections: the I/O node graph, built
 

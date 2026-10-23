@@ -88,8 +88,18 @@
 //! elsewhere, and the open folder with nothing selected. The info button or
 //! I toggles it; it's shown by default inside `~/Zyme`. Not while picking or
 //! saving.
+//!
+//! TAGS, under the places, lists every tag in `~/Zyme`'s tree with how many
+//! pictures have it ([`tagged`], followed on the one-second tick by reading
+//! only the tag files that changed). Clicking one opens a tag view: its
+//! pictures from every folder, in the media grid, with the tag's name for
+//! the path. A tag view isn't a folder: nothing is made, pasted or dropped
+//! there, but the large view, the inspector and the rest work as in a
+//! folder, and the inspector's "show in folder" goes to a picture's own.
+//! Not while picking or saving.
 
 mod inspector;
+mod tagged;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -111,6 +121,7 @@ use zyme_files::ops::{self, Paste, TrashItem};
 use zyme_thumbs::{self as thumbs, RgbaImage, Thumbnailer};
 
 use inspector::Inspector;
+use tagged::Tagged;
 
 slint::include_modules!();
 
@@ -193,11 +204,13 @@ fn options() -> Result<Options, String> {
     Ok(options)
 }
 
-/// Where the browser can be: a folder, or the trash, which isn't one.
+/// Where the browser can be: a folder, the trash, or a tag's pictures from
+/// every folder; the last two aren't folders.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Location {
     Folder(PathBuf),
     Trash,
+    Tag(String),
 }
 
 /// Where dragged things can be let go: a folder (one in the listing, a
@@ -278,6 +291,23 @@ fn trash_stamp(items: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     ids
 }
 
+/// A tag view's pictures, as entries named as they are in their folders.
+fn gather(paths: &[PathBuf]) -> Vec<Entry> {
+    paths
+        .iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            listing::entry(path.clone(), name)
+        })
+        .collect()
+}
+
+/// What the poll compares in a tag view: which pictures it gathers, and
+/// when each last changed.
+fn tag_stamp(paths: &[PathBuf]) -> Vec<(PathBuf, Option<std::time::SystemTime>)> {
+    paths.iter().map(|path| (path.clone(), std::fs::metadata(path).and_then(|meta| meta.modified()).ok())).collect()
+}
+
 /// A question asked in the bottom bar before something can't be undone.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Ask {
@@ -303,6 +333,14 @@ struct Browser {
     dir: PathBuf,
     /// The trash is showing instead of `dir`.
     in_trash: bool,
+    /// A tag view is showing instead of `dir`: this tag's pictures, from
+    /// every folder in `~/Zyme`'s tree.
+    tag: Option<String>,
+    /// In a tag view: what it gathered when last read, for the poll.
+    tag_stamp: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+    /// Browsing: the tags of `~/Zyme`'s tree, shared by the panes and the
+    /// inspector. `None` while picking or saving, which have no tag views.
+    tagged: Option<Rc<RefCell<Tagged>>>,
     /// In the trash: what each entry is, by its path.
     trashed: HashMap<PathBuf, TrashItem>,
     /// In the trash: what it held when last read, for the poll.
@@ -412,6 +450,9 @@ impl Browser {
         Browser {
             dir: PathBuf::new(),
             in_trash: false,
+            tag: None,
+            tag_stamp: Vec::new(),
+            tagged: None,
             trashed: HashMap::new(),
             trash_stamp: Vec::new(),
             asking: None,
@@ -478,7 +519,18 @@ impl Browser {
         pane.size = self.size;
         pane.scale = self.scale;
         pane.pictures.clone_from(&self.pictures);
+        pane.tagged.clone_from(&self.tagged);
         pane
+    }
+
+    /// A folder is showing: not the trash, nor a tag view.
+    fn in_folder(&self) -> bool {
+        !self.in_trash && self.tag.is_none()
+    }
+
+    /// Things can be let go in this pane's own space, its folder.
+    fn takes_drops(&self) -> bool {
+        self.can_drag() && self.tag.is_none()
     }
 
     fn path(&self, index: usize) -> Option<&Path> {
@@ -513,12 +565,13 @@ impl Browser {
                 return false;
             }
         };
-        if remember && (self.in_trash || (!self.dir.as_os_str().is_empty() && self.dir != dir)) {
+        if remember && (!self.in_folder() || (!self.dir.as_os_str().is_empty() && self.dir != dir)) {
             self.back.push(self.here());
             self.forward.clear();
         }
         self.dir = dir.to_owned();
         self.in_trash = false;
+        self.tag = None;
         self.trashed.clear();
         self.entries = entries;
         self.stamp = stamp;
@@ -541,13 +594,14 @@ impl Browser {
     }
 
     /// List or grid, chosen for the folder that's open: remembered for it
-    /// when browsing. The trash's isn't remembered; it opens as a list.
+    /// when browsing. The trash's isn't remembered (it opens as a list),
+    /// nor a tag view's (it opens as a grid).
     fn set_layout(&mut self, grid: bool) {
         if self.grid == grid {
             return;
         }
         self.grid = grid;
-        if !self.in_trash
+        if self.in_folder()
             && let Some(layouts) = &self.layouts
         {
             layouts.borrow_mut().insert(self.dir.clone(), if grid { Layout::Grid } else { Layout::List });
@@ -567,11 +621,12 @@ impl Browser {
                 return false;
             }
         };
-        if remember && !self.in_trash && !self.dir.as_os_str().is_empty() {
+        if remember && !self.in_trash && (self.tag.is_some() || !self.dir.as_os_str().is_empty()) {
             self.back.push(self.here());
             self.forward.clear();
         }
         self.in_trash = true;
+        self.tag = None;
         if self.layouts.is_some() {
             self.grid = false;
         }
@@ -582,15 +637,47 @@ impl Browser {
         true
     }
 
+    /// Opens `tag`'s view: its pictures from every folder in `~/Zyme`'s
+    /// tree, in the media grid (not remembered as a folder's view is). Only
+    /// while browsing.
+    fn open_tag(&mut self, tag: &str, remember: bool) -> bool {
+        if self.tagged.is_none() {
+            return false;
+        }
+        if remember && self.tag.as_deref() != Some(tag) && (!self.in_folder() || !self.dir.as_os_str().is_empty()) {
+            self.back.push(self.here());
+            self.forward.clear();
+        }
+        self.in_trash = false;
+        self.trashed.clear();
+        self.tag = Some(tag.to_owned());
+        let paths = self.tagged_paths(tag);
+        self.tag_stamp = tag_stamp(&paths);
+        self.entries = gather(&paths);
+        self.grid = true;
+        self.opened();
+        true
+    }
+
+    /// Every existing picture in `~/Zyme`'s tree tagged `tag`.
+    fn tagged_paths(&self, tag: &str) -> Vec<PathBuf> {
+        self.tagged.as_ref().map(|tagged| tagged.borrow().tagged(tag)).unwrap_or_default()
+    }
+
     /// Where the browser is now.
     fn here(&self) -> Location {
-        if self.in_trash { Location::Trash } else { Location::Folder(self.dir.clone()) }
+        match &self.tag {
+            Some(tag) => Location::Tag(tag.clone()),
+            None if self.in_trash => Location::Trash,
+            None => Location::Folder(self.dir.clone()),
+        }
     }
 
     fn go_to(&mut self, to: &Location, remember: bool) -> bool {
         match to {
             Location::Folder(dir) => self.open_dir(dir, remember),
             Location::Trash => self.open_trash(remember),
+            Location::Tag(tag) => self.open_tag(tag, remember),
         }
     }
 
@@ -641,6 +728,10 @@ impl Browser {
                 }
                 Err(err) => self.error = err,
             }
+        } else if let Some(tag) = self.tag.clone() {
+            let paths = self.tagged_paths(&tag);
+            self.tag_stamp = tag_stamp(&paths);
+            self.entries = gather(&paths);
         } else {
             self.stamp = Stamp::of(&self.dir, self.show_hidden);
             match listing::read(&self.dir) {
@@ -668,6 +759,20 @@ impl Browser {
             self.reload(None);
             return true;
         }
+        if let Some(tag) = self.tag.clone() {
+            let now = tag_stamp(&self.tagged_paths(&tag));
+            if now == self.tag_stamp {
+                return false;
+            }
+            for (path, time) in &now {
+                if self.tag_stamp.iter().find(|(was, _)| was == path).is_some_and(|(_, was)| was != time) {
+                    self.thumbs.remove(path);
+                    self.unthumbable.remove(path);
+                }
+            }
+            self.reload(None);
+            return true;
+        }
         let stamp = Stamp::of(&self.dir, self.show_hidden);
         if stamp == self.stamp {
             return false;
@@ -684,13 +789,16 @@ impl Browser {
     /// Sorts and filters, then drops selection and cursor from anything
     /// that's no longer shown.
     fn arrange(&mut self) {
-        if self.in_trash && self.sort == Column::Size {
-            // In the trash that column is where each came from.
-            let trashed = &self.trashed;
-            let from = |entry: &Entry| trashed.get(&entry.path).map(|item| item.original_parent.as_path());
+        if !self.in_folder() && self.sort == Column::Size {
+            // In the trash that column is where each came from; in a tag
+            // view, the folder each is in.
+            fn from<'a>(entry: &'a Entry, trashed: &'a HashMap<PathBuf, TrashItem>, in_trash: bool) -> Option<&'a Path> {
+                if in_trash { trashed.get(&entry.path).map(|item| item.original_parent.as_path()) } else { entry.path.parent() }
+            }
+            let (trashed, in_trash) = (&self.trashed, self.in_trash);
             let descending = self.descending;
             self.entries.sort_by(|a, b| {
-                let order = from(a).cmp(&from(b)).then_with(|| listing::natural(&a.name, &b.name));
+                let order = from(a, trashed, in_trash).cmp(&from(b, trashed, in_trash)).then_with(|| listing::natural(&a.name, &b.name));
                 b.dir.cmp(&a.dir).then(if descending { order.reverse() } else { order })
             });
         } else {
@@ -744,10 +852,10 @@ impl Browser {
         }
     }
 
-    /// Up a level, with the folder you came out of selected. The trash has
-    /// no level above it.
+    /// Up a level, with the folder you came out of selected. The trash and
+    /// tag views have no level above them.
     fn up(&mut self) {
-        if self.in_trash {
+        if !self.in_folder() {
             return;
         }
         let from = self.dir.clone();
@@ -1030,7 +1138,8 @@ impl Browser {
     }
 
     fn start_prompt(&mut self, prompt: Prompt) {
-        if self.in_trash {
+        // Nothing is made in a tag view: it isn't a folder.
+        if self.in_trash || (prompt == Prompt::NewFolder && self.tag.is_some()) {
             return;
         }
         let text = match prompt {
@@ -1113,7 +1222,7 @@ impl Browser {
     /// Something can be pasted here: the shared clipboard holds paths and no
     /// paste is running.
     fn can_paste(&self) -> bool {
-        !self.busy && !self.in_trash && self.clipboard.has_paths()
+        !self.busy && self.in_folder() && self.clipboard.has_paths()
     }
 
     /// Rows and cells can be dragged: not in the trash, nor while picking.
@@ -1130,12 +1239,13 @@ impl Browser {
                 let entry = self.shown.get(index).map(|&i| &self.entries[i]).filter(|entry| entry.dir)?;
                 Some(Landing::Folder(entry.path.clone()))
             }
-            "place" => self.places.get(index).map(|(_, place)| match place {
-                Location::Folder(dir) => Landing::Folder(dir.clone()),
-                Location::Trash => Landing::Trash,
+            "place" => self.places.get(index).and_then(|(_, place)| match place {
+                Location::Folder(dir) => Some(Landing::Folder(dir.clone())),
+                Location::Trash => Some(Landing::Trash),
+                Location::Tag(_) => None,
             }),
-            "crumb" if !self.in_trash => self.crumbs().into_iter().nth(index).map(|(_, dir)| Landing::Folder(dir)),
-            "pane" if self.can_drag() => Some(Landing::Folder(self.dir.clone())),
+            "crumb" if self.in_folder() => self.crumbs().into_iter().nth(index).map(|(_, dir)| Landing::Folder(dir)),
+            "pane" if self.takes_drops() => Some(Landing::Folder(self.dir.clone())),
             _ => None,
         }
     }
@@ -1271,6 +1381,9 @@ impl Browser {
         if self.in_trash {
             return vec![(Crumb { name: "Trash".into(), separator: false, accepts: false }, PathBuf::new())];
         }
+        if let Some(tag) = &self.tag {
+            return vec![(Crumb { name: tag.as_str().into(), separator: false, accepts: false }, PathBuf::new())];
+        }
         let mut steps: Vec<&Path> = self.dir.ancestors().collect();
         steps.reverse();
         let root_ends_in_separator = steps.first().is_some_and(|root| {
@@ -1301,7 +1414,13 @@ impl Browser {
             selected: self.selection.contains(&entry.path),
             thumb: self.thumbs.get(&entry.path).map(|(_, image)| image.clone()).unwrap_or_default(),
             has_thumb: self.thumbs.contains_key(&entry.path),
-            from: self.trashed.get(&entry.path).map(|item| home_relative(&item.original_parent)).unwrap_or_default().into(),
+            // Where it came from in the trash; the folder it's in in a tag view.
+            from: match (&self.tag, self.trashed.get(&entry.path)) {
+                (_, Some(item)) => home_relative(&item.original_parent),
+                (Some(_), None) => entry.path.parent().map(home_relative).unwrap_or_default(),
+                (None, None) => String::new(),
+            }
+            .into(),
         }
     }
 
@@ -1409,8 +1528,9 @@ impl Browser {
                 .map(|(name, place)| Place {
                     name: name.as_str().into(),
                     current: match place {
-                        Location::Folder(dir) => !self.in_trash && *dir == self.dir,
+                        Location::Folder(dir) => self.in_folder() && *dir == self.dir,
                         Location::Trash => self.in_trash,
+                        Location::Tag(tag) => self.tag.as_ref() == Some(tag),
                     },
                     accepts: self.can_drag(),
                     trash: *place == Location::Trash,
@@ -1434,10 +1554,11 @@ impl Browser {
         if std::mem::take(&mut self.scroll_to_top) {
             self.top = self.top.wrapping_add(1);
         }
-        let empty = match (self.filter.is_empty(), self.in_trash) {
-            (false, _) => "Nothing matches.",
-            (true, true) => "The trash is empty.",
-            (true, false) => "Empty.",
+        let empty = match (self.filter.is_empty(), self.in_trash, self.tag.is_some()) {
+            (false, _, _) => "Nothing matches.",
+            (true, true, _) => "The trash is empty.",
+            (true, false, true) => "Nothing has this tag now.",
+            (true, false, false) => "Empty.",
         };
         // The picture, or its thumbnail while it's read; its own size in
         // logical pixels, so a small one stops at 100%.
@@ -1461,7 +1582,9 @@ impl Browser {
             sort_column: Column::ALL.iter().position(|c| *c == self.sort).unwrap_or(0) as i32,
             sort_descending: self.descending,
             in_trash: self.in_trash,
+            in_tag: self.tag.is_some(),
             can_drag: self.can_drag(),
+            takes_drops: self.takes_drops(),
             empty_text: empty.into(),
             grid: self.grid,
             top: self.top,
@@ -1496,9 +1619,11 @@ impl Browser {
         }
         app.set_can_back(!self.back.is_empty());
         app.set_can_forward(!self.forward.is_empty());
-        app.set_can_up(!self.in_trash && self.dir.parent().is_some());
+        app.set_can_up(self.in_folder() && self.dir.parent().is_some());
         app.set_in_trash(self.in_trash);
+        app.set_in_tag(self.tag.is_some());
         app.set_can_drag(self.can_drag());
+        app.set_takes_drops(self.takes_drops());
         let drops = app.global::<Drops>();
         let mut carried = DataTransfer::default();
         carried.set_plain_text(DRAG_MARK.into());
@@ -1647,12 +1772,35 @@ struct Panes {
     saved: Option<Settings>,
     /// The panel on the right, of the active pane.
     inspector: Inspector,
+    /// The tags of `~/Zyme`'s tree, for TAGS and the tag views, shared with
+    /// the panes and the inspector; and whether the tick follows them
+    /// (browsing only).
+    tagged: Rc<RefCell<Tagged>>,
+    follow_tags: bool,
+    /// The sidebar's TAGS, the same model every time.
+    tag_rows: Rc<VecModel<TagRow>>,
 }
 
 impl Panes {
-    fn new(first: Browser, thumbnails: futures_channel::mpsc::UnboundedSender<thumbs::Done>) -> Self {
-        let inspector = Inspector::new(Thumbnailer::new(thumbnails.clone()));
-        Panes { panes: vec![first], active: 0, thumbnails, settings: None, saved: None, inspector }
+    /// The window's panes, starting with `first`. Browsing, it shares the
+    /// tags of its `~/Zyme`; they're read when the tick follows them.
+    fn new(mut first: Browser, thumbnails: futures_channel::mpsc::UnboundedSender<thumbs::Done>) -> Self {
+        let tagged = Rc::new(RefCell::new(Tagged::new(first.zyme.clone())));
+        if first.picking.is_none() {
+            first.tagged = Some(Rc::clone(&tagged));
+        }
+        let inspector = Inspector::new(Thumbnailer::new(thumbnails.clone()), Rc::clone(&tagged));
+        Panes {
+            panes: vec![first],
+            active: 0,
+            thumbnails,
+            settings: None,
+            saved: None,
+            inspector,
+            tagged,
+            follow_tags: false,
+            tag_rows: Rc::new(VecModel::default()),
+        }
     }
 
     fn active(&self) -> &Browser {
@@ -1770,13 +1918,41 @@ impl Panes {
         }
     }
 
-    /// The poll, for every pane. True when any of them read its folder again.
+    /// The poll: the tags first, when followed, so a tag view gathers what
+    /// they say now; then every pane. True when the tag list changed or any
+    /// pane read its folder (or tag) again.
     fn follow_disk(&mut self) -> bool {
+        let listed = self.follow_tags && self.tagged.borrow_mut().refresh();
         let changed = self.panes.iter_mut().fold(false, |any, pane| pane.follow_disk() | any);
         if changed {
             self.inspector.forget();
         }
-        changed
+        changed || listed
+    }
+
+    /// The tags edited: tag views gather again, keeping their selection
+    /// where it's still there.
+    fn regather(&mut self) {
+        for pane in &mut self.panes {
+            if pane.tag.is_some() {
+                pane.reload(None);
+            }
+        }
+    }
+
+    /// The inspector's "show in folder": from a tag view, the one selected
+    /// picture's own folder, with it selected.
+    fn show_in_folder(&mut self) {
+        let pane = self.active_mut();
+        if pane.tag.is_none() {
+            return;
+        }
+        let Some(path) = pane.single_selection() else { return };
+        if let Some(dir) = path.parent()
+            && pane.open_dir(dir, true)
+        {
+            pane.select_only(path);
+        }
     }
 
     /// The info button and I: the inspector shown or hidden from now on.
@@ -1787,10 +1963,12 @@ impl Panes {
     /// A tag typed in the inspector, for the active pane's selected pictures.
     fn add_tag(&mut self, typed: &str) {
         self.inspector.add_tag(&mut self.panes[self.active], typed);
+        self.regather();
     }
 
     fn remove_tag(&mut self, tag: &str) {
         self.inspector.remove_tag(&mut self.panes[self.active], tag);
+        self.regather();
     }
 
     /// What a drop in pane `pane` on target `kind` number `index` means, for
@@ -1811,7 +1989,7 @@ impl Panes {
             if index == source {
                 continue;
             }
-            let here = !pane.in_trash && landed.first().and_then(|path| path.parent()) == Some(pane.dir.as_path());
+            let here = pane.in_folder() && landed.first().and_then(|path| path.parent()) == Some(pane.dir.as_path());
             pane.reload(here.then(|| landed.to_vec()));
         }
         if let Some(pane) = self.panes.get_mut(source) {
@@ -1833,6 +2011,26 @@ impl Panes {
         }
         self.inspector.present(app, &mut self.panes[self.active]);
         self.active_mut().present_window(app);
+        // TAGS: every tag in ~/Zyme's tree, the active pane's marked.
+        let current = self.active().tag.as_deref();
+        let rows: Vec<TagRow> = if self.follow_tags {
+            self.tagged
+                .borrow()
+                .listed()
+                .iter()
+                .map(|listed| TagRow {
+                    name: listed.name.as_str().into(),
+                    count: listed.count.to_string().into(),
+                    current: current.is_some_and(|tag| zyme_files::tags::same(tag, &listed.name)),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !self.tag_rows.iter().eq(rows.iter().cloned()) {
+            self.tag_rows.set_vec(rows);
+        }
+        app.set_tags(ModelRc::from(Rc::clone(&self.tag_rows)));
     }
 }
 
@@ -1919,7 +2117,7 @@ impl Ctx {
         self.with(|panes| {
             let source = panes.active;
             let b = panes.active_mut();
-            if b.busy || b.in_trash {
+            if b.busy || !b.in_folder() {
                 return;
             }
             if let Some(clip) = b.clipboard.read() {
@@ -2028,8 +2226,12 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     }
 
     let mut panes = Panes::new(browser, send);
-    // The split is remembered only for browsing.
+    // The split is remembered only for browsing, and only browsing has TAGS.
     panes.settings = Settings::path().filter(|_| !choosing);
+    if !choosing {
+        panes.follow_tags = true;
+        panes.tagged.borrow_mut().refresh();
+    }
     let remembered = panes.settings.as_deref().and_then(Settings::load);
     if !choosing {
         panes.recall(remembered.as_ref());
@@ -2131,7 +2333,7 @@ fn wire(app: &App, ctx: &Ctx) {
     let c = ctx.clone();
     app.on_go_crumb(move |index| {
         c.act(|b| {
-            if b.in_trash {
+            if !b.in_folder() {
                 return;
             }
             if let Some((_, path)) = b.crumbs().into_iter().nth(index as usize) {
@@ -2254,6 +2456,10 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_add_tag(move |typed| c.with(|panes| panes.add_tag(&typed)));
     let c = ctx.clone();
     app.on_remove_tag(move |tag| c.with(|panes| panes.remove_tag(&tag)));
+    let c = ctx.clone();
+    app.on_open_tag(move |tag| c.act(|b| _ = b.open_tag(&tag, true)));
+    let c = ctx.clone();
+    app.on_show_in_folder(move || c.with(Panes::show_in_folder));
     let c = ctx.clone();
     app.on_pane_touched(move |pane| {
         if let Ok(pane) = usize::try_from(pane) {
@@ -3699,5 +3905,118 @@ mod tests {
         ui.ctx.act(|b| b.go(home.clone()));
         ui.click("c.png");
         assert!(ui.app.get_info_media());
+    }
+
+    #[test]
+    fn tags_in_two_folders_show_in_the_sidebar_and_a_tag_view_gathers_them() {
+        i_slint_backend_testing::init_no_event_loop();
+        scratch_cache();
+        let scratch = Scratch::new("tag-views", &["Zyme/one/notes.txt"], &["Zyme/one", "Zyme/two", "Zyme/.hidden"]);
+        let (one, two) = (scratch.0.join("Zyme/one"), scratch.0.join("Zyme/two"));
+        picture(&one.join("a.png"), 4, 3);
+        picture(&one.join("b.png"), 4, 3);
+        picture(&two.join("c.png"), 4, 3);
+        picture(&scratch.0.join("Zyme/.hidden/d.png"), 4, 3);
+        let sidebar = |ui: &Window| -> Vec<(String, String, bool)> {
+            ui.app.get_tags().iter().map(|tag| (tag.name.to_string(), tag.count.to_string(), tag.current)).collect()
+        };
+        let crumbs = |ui: &Window| -> Vec<String> { ui.app.get_first_crumbs().iter().map(|crumb| crumb.name.to_string()).collect() };
+        let ui = window_with_home(&one, &scratch.0);
+        // Browsing follows the tags; the first tick walks ~/Zyme.
+        ui.ctx.with(|panes| {
+            panes.follow_tags = true;
+            panes.follow_disk();
+        });
+        assert!(sidebar(&ui).is_empty(), "nothing tagged yet: no TAGS");
+
+        // Tagged in two folders in the inspector: one tag, spelled as first
+        // typed, with the count of both.
+        ui.click("a.png");
+        ui.app.invoke_add_tag("Paper".into());
+        ui.ctx.act(|b| b.go(two.clone()));
+        ui.click("c.png");
+        ui.app.invoke_add_tag("paper".into());
+        assert_eq!(zyme_files::tags::FolderTags::load(&two).expect("tags").of("c.png"), ["Paper"]);
+        assert_eq!(sidebar(&ui), [("Paper".to_owned(), "2".to_owned(), false)]);
+        // A hidden folder's tags aren't gathered.
+        let mut hidden = zyme_files::tags::FolderTags::default();
+        hidden.add("d.png", "paper");
+        hidden.save(&scratch.0.join("Zyme/.hidden")).expect("hidden tags");
+        ui.ctx.with(|panes| _ = panes.follow_disk());
+        assert_eq!(sidebar(&ui), [("Paper".to_owned(), "2".to_owned(), false)]);
+
+        // Clicking it: both folders' pictures, in the grid, the path reading
+        // the tag's name, its row marked.
+        ui.click("Paper");
+        assert_eq!(names(ui.ctx.panes.borrow().active()), ["a.png", "c.png"]);
+        assert!(ui.ctx.panes.borrow().active().grid && ui.app.get_in_tag() && !ui.app.get_can_up());
+        assert_eq!(crumbs(&ui), ["Paper"]);
+        assert_eq!(sidebar(&ui), [("Paper".to_owned(), "2".to_owned(), true)]);
+        assert_eq!((ui.app.get_info_heading(), ui.app.get_info_name(), ui.app.get_info_count()), ("TAG".into(), "Paper".into(), "2 pictures".into()));
+
+        // Not a folder: no new folder, paste or drops into it.
+        ui.app.invoke_start_prompt("new folder".into());
+        assert_eq!(ui.app.get_prompt(), "");
+        ui.ctx.act(|b| {
+            b.clipboard = Clipboard::at(&scratch.0);
+            b.clipboard.write(&Clip { paths: vec![one.join("b.png")], how: Paste::Copy }).expect("clip");
+        });
+        assert!(!ui.app.get_can_paste() && !ui.app.get_takes_drops());
+        assert_eq!(ui.ctx.panes.borrow().active().landing("pane", 0), None);
+
+        // The large view and the arrows step across folders.
+        ui.click("a.png");
+        ui.type_key(" ");
+        ui.key(Key::RightArrow);
+        assert_eq!(ui.ctx.panes.borrow().active().viewing.as_deref(), Some(two.join("c.png").as_path()));
+        ui.key(Key::Escape);
+
+        // The inspector works on its pictures: c.png's folder, its tags,
+        // and the tag taken off it there leaves the view.
+        ui.click("c.png");
+        assert!(ui.app.get_info_media());
+        assert!(ui.app.get_info_folder().ends_with("Zyme/two"), "{}", ui.app.get_info_folder());
+        ui.app.invoke_remove_tag("paper".into());
+        assert_eq!(names(ui.ctx.panes.borrow().active()), ["a.png"]);
+        assert_eq!(sidebar(&ui), [("Paper".to_owned(), "1".to_owned(), true)]);
+
+        // A tag added elsewhere shows on the tick.
+        let mut more = zyme_files::tags::FolderTags::load(&one).expect("tags");
+        more.add("b.png", "PAPER");
+        more.save(&one).expect("tagged elsewhere");
+        ui.ctx.with(|panes| _ = panes.follow_disk());
+        assert_eq!(names(ui.ctx.panes.borrow().active()), ["a.png", "b.png"]);
+        assert_eq!(sidebar(&ui), [("Paper".to_owned(), "2".to_owned(), true)]);
+
+        // Show in folder: the picture's own folder, with it selected; back
+        // returns to the tag view.
+        ui.click("b.png");
+        ui.app.invoke_show_in_folder();
+        {
+            let panes = ui.ctx.panes.borrow();
+            let b = panes.active();
+            assert!(b.tag.is_none() && b.dir == one);
+            assert_eq!(b.selected(), [one.join("b.png")]);
+        }
+        assert!(!ui.app.get_in_tag());
+        ui.app.invoke_back();
+        assert_eq!(ui.ctx.panes.borrow().active().tag.as_deref(), Some("Paper"));
+    }
+
+    #[test]
+    fn the_pickers_have_no_tags() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new("tag-pickers", &[], &["Zyme/one"]);
+        let one = scratch.0.join("Zyme/one");
+        picture(&one.join("a.png"), 4, 3);
+        let mut tags = zyme_files::tags::FolderTags::default();
+        tags.add("a.png", "paper");
+        tags.save(&one).expect("tags");
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut picker = Browser::new(Some(Pick::File(Vec::new())), Thumbnailer::new(send.clone()));
+        picker.zyme = Some(scratch.0.join("Zyme"));
+        let mut panes = Panes::new(picker, send);
+        assert!(panes.active().tagged.is_none());
+        assert!(!panes.active_mut().open_tag("paper", true), "no tag views while picking");
     }
 }

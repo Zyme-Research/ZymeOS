@@ -13,7 +13,9 @@
 // pictures scrolls as one of ten. Space or a double-click on a picture shows
 // it large over its pane; the arrows step through the folder's pictures. The
 // inspector on the right (the info button, or I) shows the selection's tags
-// and lineage in your own folders, plain details elsewhere.
+// and lineage in your own folders, plain details elsewhere. TAGS, under the
+// places, lists the tags in ~/Zyme with their counts; one opens a tag view,
+// its pictures from every folder, which takes no new folders, pastes or drops.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 
@@ -42,6 +44,14 @@ export struct Place {
     trash: bool,
 }
 
+// A tag in the sidebar: how many pictures have it, and whether the active
+// pane is its tag view.
+export struct TagRow {
+    name: string,
+    count: string,
+    current: bool,
+}
+
 // What a pane shows besides its rows and its path, set as a whole by the
 // Rust side. `top` moves on when the pane should scroll back to the top.
 export struct PaneState {
@@ -61,7 +71,11 @@ export struct PaneState {
     sort-column: int,
     sort-descending: bool,
     in-trash: bool,
+    // A tag view: the list's second column is each picture's folder.
+    in-tag: bool,
     can-drag: bool,
+    // Things can be let go in its own space (its folder): not a tag view.
+    takes-drops: bool,
     empty-text: string,
     grid: bool,
     top: int,
@@ -258,20 +272,34 @@ component Selectable inherits Rectangle {
     }
 }
 
+// A place, or a tag with its count (mono, muted, at the right), as the
+// library's sidebar rows.
 component PlaceRow inherits Selectable {
     in property <string> name;
+    in property <string> count;
     height: Theme.control;
     accessible-role: list-item;
     accessible-label: root.name;
 
-    Text {
-        x: 8px;
-        width: parent.width - 16px;
-        text: root.name;
-        font-size: Theme.text-sm;
-        color: Theme.ink;
-        vertical-alignment: center;
-        overflow: elide;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.name;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.count != "": Text {
+            text: root.count;
+            font-family: Theme.mono;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
     }
 }
 
@@ -725,7 +753,7 @@ component Pane inherits Rectangle {
     // (`Drops.active` is false then), let go anywhere here that isn't a folder
     // lands in this pane's folder. A drag from this same pane does nothing.
     dropper := DropArea {
-        enabled: root.state.can-drag && (!Drops.active || Drops.from-pane != root.pane);
+        enabled: root.state.takes-drops && (!Drops.active || Drops.from-pane != root.pane);
         can-drop(event) => { return Drops.accept(false, event.data, event.proposed-action); }
         dropped(event) => { return Drops.drop(root.pane, "pane", 0, event.data, event.proposed-action); }
     }
@@ -744,7 +772,7 @@ component Pane inherits Rectangle {
                     crumbs: root.crumbs;
                     separator: root.separator;
                     pane: root.pane;
-                    can-drag: root.state.can-drag;
+                    can-drag: root.state.takes-drops;
                     go(index) => {
                         root.touched();
                         root.go-crumb(index);
@@ -774,9 +802,9 @@ component Pane inherits Rectangle {
                             clicked => { root.touched(); root.sort-by(0); }
                         }
                         Head {
-                            width: root.state.in-trash ? Lanes.from : Lanes.size;
-                            right: !root.state.in-trash;
-                            text: root.state.in-trash ? "FROM" : "SIZE";
+                            width: root.state.in-trash || root.state.in-tag ? Lanes.from : Lanes.size;
+                            right: !root.state.in-trash && !root.state.in-tag;
+                            text: root.state.in-trash ? "FROM" : root.state.in-tag ? "FOLDER" : "SIZE";
                             sorted: root.state.sort-column == 1;
                             descending: root.state.sort-descending;
                             clicked => { root.touched(); root.sort-by(1); }
@@ -843,7 +871,7 @@ component Pane inherits Rectangle {
                             y: self.at * root.row-pitch;
                             width: list.width;
                             item: row;
-                            trash: root.state.in-trash;
+                            trash: root.state.in-trash || root.state.in-tag;
                             selected: row.selected;
                             cursor: self.at == root.cursor;
                             draggable: root.state.can-drag;
@@ -1156,6 +1184,8 @@ component Inspector inherits VerticalLayout {
     in property <string> kind;
     in property <string> size;
     in property <string> modified;
+    // In a tag view, one thing's folder: shown, with the way there.
+    in property <string> folder;
     // With nothing selected: "12 pictures".
     in property <string> count;
     // One picture: its thumbnail.
@@ -1167,6 +1197,7 @@ component Inspector inherits VerticalLayout {
     in property <[LineStep]> steps;
     callback add-tag(string);
     callback remove-tag(string);
+    callback show-in-folder();
     callback done();
 
     accessible-role: groupbox;
@@ -1206,6 +1237,11 @@ component Inspector inherits VerticalLayout {
         if root.kind != "": Detail { label: "KIND"; value: root.kind; }
         if root.size != "": Detail { label: "SIZE"; value: root.size; }
         if root.modified != "": Detail { label: "MODIFIED"; value: root.modified; }
+        if root.folder != "": Detail { label: "FOLDER"; value: root.folder; }
+    }
+    if root.folder != "": HorizontalLayout {
+        alignment: start;
+        ZButton { text: "show in folder"; clicked => { root.show-in-folder(); root.done(); } }
     }
 
     if root.media: HRule { }
@@ -1381,9 +1417,18 @@ export component App inherits AppWindow {
     in property <[SelectedTag]> info-tags;
     in property <bool> info-lineage;
     in property <[LineStep]> info-steps;
+    in property <string> info-folder;
     callback toggle-inspector();
     callback add-tag(string);
     callback remove-tag(string);
+    callback show-in-folder();
+
+    // The sidebar's TAGS (browsing only), and a tag view showing in the
+    // active pane: no new folder or paste there, nor drops into it.
+    in property <[TagRow]> tags;
+    in property <bool> in-tag;
+    in property <bool> takes-drops;
+    callback open-tag(string);
 
     title: root.window-title;
     preferred-width: 980px;
@@ -1526,13 +1571,13 @@ export component App inherits AppWindow {
                 root.view-changed(false);
             } else if ctrl && event.text == "2" {
                 root.view-changed(true);
-            } else if ctrl && event.modifiers.shift && (event.text == "N" || event.text == "n") && !root.picking && !root.in-trash {
+            } else if ctrl && event.modifiers.shift && (event.text == "N" || event.text == "n") && !root.picking && !root.in-trash && !root.in-tag {
                 root.start-prompt("new folder");
             } else if ctrl && event.text == "c" && !root.picking && !root.in-trash {
                 root.copy();
             } else if ctrl && event.text == "x" && !root.picking && !root.in-trash {
                 root.cut();
-            } else if ctrl && event.text == "v" && !root.picking && !root.in-trash {
+            } else if ctrl && event.text == "v" && !root.picking && !root.in-trash && !root.in-tag {
                 root.paste();
             } else {
                 return reject;
@@ -1569,7 +1614,7 @@ export component App inherits AppWindow {
                         crumbs: root.first-crumbs;
                         separator: root.separator;
                         pane: 0;
-                        can-drag: root.can-drag;
+                        can-drag: root.takes-drops;
                         go(index) => { root.go-crumb(index); keys.focus(); }
                     }
                     if root.split: Rectangle { horizontal-stretch: 1; }
@@ -1643,29 +1688,57 @@ export component App inherits AppWindow {
             HorizontalLayout {
                 vertical-stretch: 1;
 
-                // Places.
+                // Places, then the tags in ~/Zyme, scrolling together.
                 VerticalLayout {
                     width: 200px;
-                    padding: 12px;
-                    spacing: 2px;
-                    alignment: start;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
 
-                    VerticalLayout {
-                        padding-top: 6px;
-                        padding-bottom: 4px;
-                        padding-left: 8px;
-                        Label { text: "PLACES"; }
-                    }
-                    for place[index] in root.places: PlaceRow {
-                        name: place.name;
-                        selected: place.current;
-                        accepts: place.accepts;
-                        into-trash: place.trash;
-                        kind: "place";
-                        index: index;
-                        pressed => {
-                            root.go-place(index);
-                            keys.focus();
+                    Flickable {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: start;
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 2px;
+
+                            VerticalLayout {
+                                padding-top: 6px;
+                                padding-bottom: 4px;
+                                padding-left: 8px;
+                                Label { text: "PLACES"; }
+                            }
+                            for place[index] in root.places: PlaceRow {
+                                name: place.name;
+                                selected: place.current;
+                                accepts: place.accepts;
+                                into-trash: place.trash;
+                                kind: "place";
+                                index: index;
+                                pressed => {
+                                    root.go-place(index);
+                                    keys.focus();
+                                }
+                            }
+
+                            if !root.picking && root.tags.length > 0: VerticalLayout {
+                                padding-top: 18px;
+                                padding-bottom: 4px;
+                                padding-left: 8px;
+                                Label { text: "TAGS"; }
+                            }
+                            if !root.picking: VerticalLayout {
+                                spacing: 2px;
+                                for tag in root.tags: PlaceRow {
+                                    name: tag.name;
+                                    count: tag.count;
+                                    selected: tag.current;
+                                    pressed => {
+                                        root.open-tag(tag.name);
+                                        keys.focus();
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1743,6 +1816,7 @@ export component App inherits AppWindow {
                     kind: root.info-kind;
                     size: root.info-size;
                     modified: root.info-modified;
+                    folder: root.info-folder;
                     count: root.info-count;
                     picture: root.info-picture;
                     thumb: root.info-thumb;
@@ -1752,6 +1826,7 @@ export component App inherits AppWindow {
                     steps: root.info-steps;
                     add-tag(text) => { root.add-tag(text); }
                     remove-tag(tag) => { root.remove-tag(tag); }
+                    show-in-folder => { root.show-in-folder(); }
                     done => { keys.focus(); }
                 }
             }
@@ -1812,7 +1887,7 @@ export component App inherits AppWindow {
 
                     if !root.picking && !root.in-trash: VerticalLayout {
                         alignment: center;
-                        ZButton { text: "new folder"; clicked => { root.start-prompt("new folder"); } }
+                        ZButton { text: "new folder"; enabled: !root.in-tag; clicked => { root.start-prompt("new folder"); } }
                     }
                     if !root.picking && !root.in-trash: VerticalLayout {
                         alignment: center;
@@ -1929,7 +2004,7 @@ export component App inherits AppWindow {
     }
 
     property <[ZMenuItem]> folder-items: [
-        { id: "new-folder", label: "New folder", shortcut: "Ctrl+Shift+N", enabled: true },
+        { id: "new-folder", label: "New folder", shortcut: "Ctrl+Shift+N", enabled: !root.in-tag },
         { separator: true },
         { id: "rename", label: "Rename", shortcut: "F2", enabled: root.selected-count == 1 },
         { separator: true },
