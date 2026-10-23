@@ -7,7 +7,7 @@
 //! counted.
 //!
 //! The same file records, under `fetched`, where each picture pulled into
-//! the folder came from (`pull`, `provenance`): its server URL and the
+//! the folder came from (the library's Pull, `provenance`): its server URL and the
 //! server's name for it, so its lineage reaches the server. It describes
 //! what's present: saving drops the entries whose files have gone, and keeps
 //! the rest as they are.

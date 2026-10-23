@@ -1,14 +1,14 @@
 //! Where a picture came from, read from the `derived_from` strings in its
 //! manifest.
 //!
-//! `derived_from` is a free string (`core/file-format.md` §4). The library
+//! `derived_from` is a free string (`core/file-format.md` §4). Lineage
 //! tries it as a path, relative to the picture's folder or absolute: if it
 //! names a file, the chain links to it and keeps walking; otherwise it's shown
 //! as text and the chain ends there. Only `.zyme` manifests are walked. A flat
 //! image records nothing, so it's where a chain starts.
 //!
 //! A server's URL is one more way back: it links to the copy fetched from it
-//! in one of the library's folders, found by the provenance those folders
+//! in one of the folders given (`roots`), found by the provenance those folders
 //! record (`provenance`), or else it's "on the server". A picture from a
 //! server shows where it was fetched from.
 
@@ -41,7 +41,7 @@ pub struct Strip {
 /// The piece's own chain first, then one per layer that records a source.
 /// For a picture from a server, where it was fetched from. Empty when nothing
 /// is recorded. A server's URL is looked for in each of `roots` in turn: the
-/// library's folders.
+/// library's folders; in Files, the open folder and `~/Zyme`'s.
 pub fn lineage(item: &Path, roots: &[&Path]) -> Vec<Strip> {
     let Some(manifest) = read_manifest(item) else {
         let origin = provenance::origin(item);

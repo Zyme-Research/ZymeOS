@@ -46,10 +46,7 @@
 //! threads and arrive back on the UI thread.
 
 mod folders;
-mod lineage;
-mod provenance;
 mod pull;
-mod tags;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -67,6 +64,7 @@ use futures_core::Stream;
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, VecModel};
 use zyme_files::listing::Stamp;
 use zyme_files::ops;
+use zyme_files::{lineage, tags};
 use zyme_io::{Role, Watch};
 use zyme_thumbs::{RgbaImage, Size, Thumbnailer};
 

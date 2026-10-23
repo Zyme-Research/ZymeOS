@@ -82,6 +82,14 @@
 //! the library does; Left and Right step to the previous or next picture in
 //! the listing's order, and Esc, Space or a click close it, leaving that
 //! picture selected. Never while picking or saving.
+//!
+//! The inspector on the right ([`inspector`]) shows the active pane's
+//! selection: its tags and lineage in your own folders, plain details
+//! elsewhere, and the open folder with nothing selected. The info button or
+//! I toggles it; it's shown by default inside `~/Zyme`. Not while picking or
+//! saving.
+
+mod inspector;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -101,6 +109,8 @@ use zyme_files::clipboard::{self, Clip, Clipboard, Pasted};
 use zyme_files::listing::{self, Column, Entry, Stamp};
 use zyme_files::ops::{self, Paste, TrashItem};
 use zyme_thumbs::{self as thumbs, RgbaImage, Thumbnailer};
+
+use inspector::Inspector;
 
 slint::include_modules!();
 
@@ -1635,11 +1645,14 @@ struct Panes {
     settings: Option<PathBuf>,
     /// What was last written there.
     saved: Option<Settings>,
+    /// The panel on the right, of the active pane.
+    inspector: Inspector,
 }
 
 impl Panes {
     fn new(first: Browser, thumbnails: futures_channel::mpsc::UnboundedSender<thumbs::Done>) -> Self {
-        Panes { panes: vec![first], active: 0, thumbnails, settings: None, saved: None }
+        let inspector = Inspector::new(Thumbnailer::new(thumbnails.clone()));
+        Panes { panes: vec![first], active: 0, thumbnails, settings: None, saved: None, inspector }
     }
 
     fn active(&self) -> &Browser {
@@ -1759,7 +1772,25 @@ impl Panes {
 
     /// The poll, for every pane. True when any of them read its folder again.
     fn follow_disk(&mut self) -> bool {
-        self.panes.iter_mut().fold(false, |any, pane| pane.follow_disk() | any)
+        let changed = self.panes.iter_mut().fold(false, |any, pane| pane.follow_disk() | any);
+        if changed {
+            self.inspector.forget();
+        }
+        changed
+    }
+
+    /// The info button and I: the inspector shown or hidden from now on.
+    fn toggle_inspector(&mut self) {
+        self.inspector.toggle(&self.panes[self.active]);
+    }
+
+    /// A tag typed in the inspector, for the active pane's selected pictures.
+    fn add_tag(&mut self, typed: &str) {
+        self.inspector.add_tag(&mut self.panes[self.active], typed);
+    }
+
+    fn remove_tag(&mut self, tag: &str) {
+        self.inspector.remove_tag(&mut self.panes[self.active], tag);
     }
 
     /// What a drop in pane `pane` on target `kind` number `index` means, for
@@ -1800,6 +1831,7 @@ impl Panes {
             app.set_second_rows(ModelRc::default());
             app.set_second_crumbs(ModelRc::default());
         }
+        self.inspector.present(app, &mut self.panes[self.active]);
         self.active_mut().present_window(app);
     }
 }
@@ -2023,14 +2055,17 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     .map_err(|err| slint::PlatformError::Other(err.to_string()))?;
 
     // Thumbnails arrive from the workers here, on the UI thread, for every
-    // pane (each takes those of files it has). They update their rows
-    // directly: they aren't actions, so they leave messages be.
-    let panes = Rc::clone(&ctx.panes);
+    // pane (each takes those of files it has) and the inspector. They update
+    // their rows directly: they aren't actions, so they leave messages be.
+    let thumbnailed = ctx.clone();
     slint::spawn_local(async move {
         while let Some(done) = std::future::poll_fn(|cx| Pin::new(&mut thumbnails).poll_next(cx)).await {
-            for pane in &mut panes.borrow_mut().panes {
+            let Some(app) = thumbnailed.app.upgrade() else { return };
+            let mut panes = thumbnailed.panes.borrow_mut();
+            for pane in &mut panes.panes {
                 pane.thumbnail_done(&done);
             }
+            panes.inspector.thumbnail_done(&done, &app);
         }
     })
     .map_err(|err| slint::PlatformError::Other(err.to_string()))?;
@@ -2213,6 +2248,12 @@ fn wire(app: &App, ctx: &Ctx) {
     });
     let c = ctx.clone();
     app.on_toggle_split(move || c.with(Panes::toggle_split));
+    let c = ctx.clone();
+    app.on_toggle_inspector(move || c.with(Panes::toggle_inspector));
+    let c = ctx.clone();
+    app.on_add_tag(move |typed| c.with(|panes| panes.add_tag(&typed)));
+    let c = ctx.clone();
+    app.on_remove_tag(move |tag| c.with(|panes| panes.remove_tag(&tag)));
     let c = ctx.clone();
     app.on_pane_touched(move |pane| {
         if let Ok(pane) = usize::try_from(pane) {
@@ -2683,6 +2724,19 @@ mod tests {
 
         fn selected(&self) -> Vec<PathBuf> {
             self.ctx.panes.borrow().active().selected()
+        }
+
+        /// A key that types `text`, as I does.
+        fn type_key(&self, text: &str) {
+            self.send(WindowEvent::KeyPressed { text: text.into() });
+            self.send(WindowEvent::KeyReleased { text: text.into() });
+        }
+
+        /// A click on `label`, long enough after the last not to be a double-click.
+        fn click(&self, label: &str) {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+            self.press(label);
+            self.release_at(self.grip(label));
         }
     }
 
@@ -3466,5 +3520,184 @@ mod tests {
         panes.remember();
         assert_eq!(Settings::load(&path).map(|settings| settings.split), Some(false));
         let _ = fs::remove_dir_all(config.join("zyme"));
+    }
+
+    /// A window on `dir`, with `home` as the home folder and `home/Zyme` as
+    /// `~/Zyme`.
+    fn window_with_home(dir: &Path, home: &Path) -> Window {
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut browser = Browser::new(None, Thumbnailer::new(send));
+        browser.zyme = Some(home.join("Zyme"));
+        assert!(browser.open_dir(dir, false));
+        let ui = Window::new(browser);
+        ui.ctx.with(|panes| panes.inspector.home = Some(home.to_owned()));
+        ui
+    }
+
+    fn inspector_shown(ui: &Window) -> bool {
+        let shown = ui.app.get_info_shown();
+        let laid_out = ElementHandle::find_by_accessible_label(&ui.app, "inspector").next().is_some_and(|panel| panel.size().width > 200.0);
+        assert_eq!(shown, laid_out, "the panel is there when it says it is");
+        shown
+    }
+
+    #[test]
+    fn the_inspector_shows_inside_zyme_and_i_hides_it_for_the_session() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new(
+            "inspector",
+            &["Zyme/pics/a.png", "Zyme/pics/b.jpg", "Zyme/pics/notes.txt", "Zyme/other/c.png", "elsewhere/d.png"],
+            &["Zyme/pics", "Zyme/other", "elsewhere"],
+        );
+        let (pics, other, elsewhere) = (scratch.0.join("Zyme/pics"), scratch.0.join("Zyme/other"), scratch.0.join("elsewhere"));
+
+        // Inside ~/Zyme: shown, with the folder's name and its pictures.
+        let ui = window_with_home(&pics, &scratch.0);
+        assert!(inspector_shown(&ui));
+        assert_eq!(ui.app.get_info_selected(), 0);
+        assert_eq!((ui.app.get_info_heading(), ui.app.get_info_name(), ui.app.get_info_count()), ("FOLDER".into(), "pics".into(), "2 pictures".into()));
+
+        // Split: it follows the active pane.
+        ui.key(Key::F3);
+        ui.key(Key::Tab);
+        ui.ctx.act(|b| b.go(other.clone()));
+        assert_eq!(ui.app.get_info_name(), "other");
+        ui.click("c.png");
+        assert_eq!((ui.app.get_info_selected(), ui.app.get_info_name()), (1, "c.png".into()));
+        ui.key(Key::Tab);
+        assert_eq!((ui.app.get_info_selected(), ui.app.get_info_name()), (0, "pics".into()));
+        ui.key(Key::F3);
+
+        // I hides it, and it stays hidden wherever the window goes.
+        ui.type_key("i");
+        assert!(!inspector_shown(&ui));
+        ui.ctx.act(|b| b.go(elsewhere.clone()));
+        ui.ctx.act(|b| b.go(pics.clone()));
+        assert!(!inspector_shown(&ui));
+        // The info button, or I again, shows it, elsewhere too.
+        ui.app.invoke_toggle_inspector();
+        assert!(inspector_shown(&ui));
+        ui.ctx.act(|b| b.go(elsewhere.clone()));
+        assert!(inspector_shown(&ui));
+        // Typed into a field, I is a letter.
+        ui.key_with_ctrl("f");
+        ui.type_key("i");
+        assert!(inspector_shown(&ui));
+        assert_eq!(ui.app.get_filter_text(), "i");
+        drop(ui);
+
+        // Outside ~/Zyme it starts hidden; not in the trash either.
+        let ui = window_with_home(&elsewhere, &scratch.0);
+        assert!(!inspector_shown(&ui));
+        drop(ui);
+
+        // Not while picking or saving, even inside ~/Zyme, and I does nothing.
+        let ui = window_with_home(&pics, &scratch.0);
+        ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
+        ui.app.set_picking(true);
+        assert!(!ui.app.get_info_shown());
+        ui.type_key("i");
+        ui.app.invoke_toggle_inspector();
+        assert!(!ui.app.get_info_shown());
+    }
+
+    #[test]
+    fn the_inspector_tags_the_selected_pictures_and_shows_their_lineage() {
+        i_slint_backend_testing::init_no_event_loop();
+        scratch_cache();
+        let scratch = Scratch::new("inspector-tags", &["Zyme/pics/notes.txt"], &["Zyme/pics"]);
+        let pics = scratch.0.join("Zyme/pics");
+        picture(&pics.join("a.png"), 4, 3);
+        picture(&pics.join("b.png"), 4, 3);
+        let mut doc = zyme_format::Document::new(1, 1);
+        doc.derived_from = Some("a.png".to_owned());
+        zyme_format::save(&pics.join("piece.zyme"), &mut doc).expect("piece");
+        let tags_of = |name: &str| zyme_files::tags::FolderTags::load(&pics).expect("tags").of(name).to_vec();
+        let shown_tags = |ui: &Window| -> Vec<(String, String)> {
+            ui.app.get_info_tags().iter().map(|tag| (tag.name.to_string(), tag.partial.to_string())).collect()
+        };
+        let steps = |ui: &Window| -> Vec<(String, String, bool, String)> {
+            ui.app.get_info_steps().iter().map(|step| (step.heading.to_string(), step.name.to_string(), step.found, step.note.to_string())).collect()
+        };
+        let ui = window_with_home(&pics, &scratch.0);
+
+        // One picture: its details, tags and lineage (nothing recorded).
+        ui.click("a.png");
+        assert!(ui.app.get_info_media() && ui.app.get_info_lineage() && ui.app.get_info_picture());
+        assert_eq!((ui.app.get_info_name(), ui.app.get_info_kind()), ("a.png".into(), "PNG".into()));
+        assert!(steps(&ui).is_empty());
+        ui.app.invoke_add_tag(" torn  paper ".into());
+        assert_eq!(tags_of("a.png"), ["torn paper"]);
+        assert_eq!(shown_tags(&ui), [("torn paper".to_owned(), String::new())]);
+
+        // Everything: the pictures among it are tagged, spelled as the
+        // folder already spells it, and the tag off them all at once.
+        ui.key_with_ctrl("a");
+        assert_eq!((ui.app.get_info_heading(), ui.app.get_info_name()), ("4 SELECTED".into(), "4 items".into()));
+        assert!(ui.app.get_info_media() && !ui.app.get_info_lineage() && !ui.app.get_info_picture());
+        assert_eq!(shown_tags(&ui), [("torn paper".to_owned(), "1 of 3".to_owned())]);
+        ui.app.invoke_add_tag("Torn Paper".into());
+        ui.app.invoke_add_tag("blue".into());
+        assert_eq!(tags_of("b.png"), ["torn paper", "blue"]);
+        assert_eq!(tags_of("piece.zyme"), ["torn paper", "blue"]);
+        assert!(tags_of("notes.txt").is_empty(), "only pictures are tagged");
+        assert_eq!(shown_tags(&ui), [("blue".to_owned(), String::new()), ("torn paper".to_owned(), String::new())]);
+        ui.app.invoke_remove_tag("TORN PAPER".into());
+        ui.app.invoke_remove_tag("blue".into());
+        assert!(!pics.join(zyme_files::tags::FILE).exists(), "an untagged folder is left as it was");
+        ui.app.invoke_add_tag("   ".into());
+        assert!(!ui.app.get_error().is_empty());
+
+        // A Promise piece: made from a.png, found beside it.
+        ui.click("piece.zyme");
+        assert_eq!(steps(&ui), [("MADE FROM".to_owned(), "a.png".to_owned(), true, String::new())]);
+
+        // A pulled picture: where it was fetched from.
+        let mut record = zyme_files::tags::FolderTags::default();
+        let fetched = zyme_files::tags::Fetched { url: "https://box/may/b.png".to_owned(), name: "may-b.png".to_owned() };
+        record.fetched.insert("b.png".to_owned(), fetched);
+        record.save(&pics).expect("record");
+        ui.click("b.png");
+        assert_eq!(steps(&ui), [("FETCHED FROM".to_owned(), "may-b.png".to_owned(), false, "https://box/may/b.png".to_owned())]);
+        // Tagging it keeps where it came from.
+        ui.app.invoke_add_tag("pulled".into());
+        let record = zyme_files::tags::FolderTags::load(&pics).expect("record");
+        assert_eq!((record.of("b.png"), record.fetched.contains_key("b.png")), (&["pulled".to_owned()][..], true));
+
+        // A tag file changed by another program (the library) shows at the next look.
+        let mut record = zyme_files::tags::FolderTags::load(&pics).expect("record");
+        record.add("b.png", "kept");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        record.save(&pics).expect("saved elsewhere");
+        ui.click("b.png");
+        assert_eq!(shown_tags(&ui), [("kept".to_owned(), String::new()), ("pulled".to_owned(), String::new())]);
+    }
+
+    #[test]
+    fn outside_your_own_folders_the_inspector_shows_plain_details() {
+        i_slint_backend_testing::init_no_event_loop();
+        scratch_cache();
+        let scratch = Scratch::new("inspector-plain", &["usr/share/a.png", "home/.cache/b.png", "home/c.png"], &["usr/share", "home/.cache"]);
+        let (share, home) = (scratch.0.join("usr/share"), scratch.0.join("home"));
+        let ui = window_with_home(&share, &home);
+        ui.type_key("i");
+        assert!(inspector_shown(&ui));
+        assert_eq!((ui.app.get_info_name(), ui.app.get_info_count()), ("share".into(), "1 picture".into()));
+
+        ui.click("a.png");
+        assert!(!ui.app.get_info_media() && !ui.app.get_info_lineage() && !ui.app.get_info_picture());
+        assert_eq!((ui.app.get_info_name(), ui.app.get_info_kind()), ("a.png".into(), "PNG".into()));
+        assert_eq!(ui.app.get_info_size(), listing::size_label("usr/share/a.png".len() as u64), "its contents are its name");
+        assert!(!ui.app.get_info_modified().is_empty());
+        ui.app.invoke_add_tag("paper".into());
+        assert!(!share.join(zyme_files::tags::FILE).exists(), "nothing written outside your own folders");
+
+        // A hidden folder under home isn't one of your own either; home is.
+        ui.ctx.act(|b| b.go(home.join(".cache")));
+        ui.click("b.png");
+        assert!(!ui.app.get_info_media());
+        ui.ctx.act(|b| b.go(home.clone()));
+        ui.click("c.png");
+        assert!(ui.app.get_info_media());
     }
 }

@@ -11,7 +11,9 @@
 // scales with the size slider at the bottom right and has cells only for
 // what's on screen and a screen either side, so a folder of thousands of
 // pictures scrolls as one of ten. Space or a double-click on a picture shows
-// it large over its pane; the arrows step through the folder's pictures.
+// it large over its pane; the arrows step through the folder's pictures. The
+// inspector on the right (the info button, or I) shows the selection's tags
+// and lineage in your own folders, plain details elsewhere.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 
@@ -71,6 +73,24 @@ export struct Crumb {
     separator: bool,
     // Dragged things can be let go here (a folder above this one).
     accepts: bool,
+}
+
+// A tag on the inspector's selection. `partial` is "2 of 5" when only some
+// of the selected pictures have it.
+export struct SelectedTag {
+    name: string,
+    partial: string,
+}
+
+// One ancestor in the inspector's lineage. A non-empty `heading` starts a
+// new strip: "MADE FROM", a layer's name, or "FETCHED FROM".
+export struct LineStep {
+    heading: string,
+    name: string,
+    note: string,
+    found: bool,
+    thumb: image,
+    has-thumb: bool,
 }
 
 // Dragging, with Slint's DragArea and DropArea. On the Qt backend
@@ -1000,6 +1020,235 @@ component Pane inherits Rectangle {
     }
 }
 
+// A thumbnail in the inspector, or the kind as type until it arrives.
+component Picture inherits Rectangle {
+    in property <image> source;
+    in property <bool> ready;
+    in property <string> glyph;
+    in property <length> glyph-size: Theme.text-md;
+
+    if root.ready: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.source;
+        image-fit: contain;
+    }
+    if !root.ready: Text {
+        text: root.glyph == "" ? "—" : root.glyph;
+        font-family: Theme.mono;
+        font-size: root.glyph-size;
+        font-weight: 500;
+        color: Theme.muted;
+    }
+}
+
+// A tag on the selection, with a hairline × to take it off them all.
+component TagLine inherits HorizontalLayout {
+    in property <SelectedTag> tag;
+    callback remove();
+    height: 26px;
+    spacing: 8px;
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.tag.name;
+        font-size: Theme.text-sm;
+        color: root.tag.partial == "" ? Theme.ink : Theme.muted;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.tag.partial != "": Text {
+        text: root.tag.partial;
+        font-family: Theme.mono;
+        font-size: Theme.text-xs;
+        color: Theme.muted;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        width: 22px;
+        border-width: Theme.hairline;
+        border-color: remove.has-hover ? Theme.ink : Theme.line;
+        accessible-role: button;
+        accessible-label: "untag " + root.tag.name;
+        accessible-action-default => { root.remove(); }
+        Text {
+            text: "×";
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+        }
+        remove := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.remove(); }
+        }
+    }
+}
+
+component StepRow inherits HorizontalLayout {
+    in property <LineStep> step;
+    spacing: 10px;
+    height: 44px;
+
+    Rectangle {
+        width: 44px;
+        border-width: Theme.hairline;
+        border-color: root.step.found ? Theme.line : transparent;
+        Picture {
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            source: root.step.thumb;
+            ready: root.step.has-thumb;
+            glyph: root.step.found ? "" : "?";
+            glyph-size: Theme.text-sm;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.step.name;
+            font-size: Theme.text-sm;
+            color: root.step.found ? Theme.ink : Theme.muted;
+            overflow: elide;
+        }
+        if root.step.note != "": Text {
+            text: root.step.note;
+            font-family: Theme.mono;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            overflow: elide;
+        }
+    }
+}
+
+// A label and its value, one line: SIZE 2.1 MB.
+component Detail inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 8px;
+    height: 22px;
+    Label { width: 72px; text: root.label; }
+    Text {
+        horizontal-stretch: 1;
+        text: root.value;
+        font-family: Theme.mono;
+        font-size: Theme.text-xs;
+        color: Theme.ink;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// The inspector, on the right: the active pane's selection, as the
+// library's right panel was. In your own folders (under home, outside hidden
+// folders) a selection of pictures shows its tags, edited for all of them at
+// once, and one picture its lineage: a strip for the piece and one per
+// sourced layer, or where it was fetched from. Elsewhere, and for what isn't
+// a picture, only the plain details. With nothing selected, the open
+// folder's name and how many pictures it holds.
+component Inspector inherits VerticalLayout {
+    // How many are selected; 0 shows the folder.
+    in property <int> selected;
+    // Tags and lineage, not just the details.
+    in property <bool> media;
+    in property <string> heading;
+    in property <string> name;
+    in property <string> kind;
+    in property <string> size;
+    in property <string> modified;
+    // With nothing selected: "12 pictures".
+    in property <string> count;
+    // One picture: its thumbnail.
+    in property <bool> picture;
+    in property <image> thumb;
+    in property <bool> has-thumb;
+    in property <[SelectedTag]> tags;
+    in property <bool> lineage;
+    in property <[LineStep]> steps;
+    callback add-tag(string);
+    callback remove-tag(string);
+    callback done();
+
+    accessible-role: groupbox;
+    accessible-label: "inspector";
+    padding: 16px;
+    spacing: 10px;
+
+    Label { text: root.heading; }
+    if root.selected == 0: Text {
+        text: root.name;
+        font-size: Theme.text-md;
+        color: Theme.ink;
+        overflow: elide;
+    }
+    if root.selected == 0: Text {
+        text: root.count;
+        font-family: Theme.mono;
+        font-size: Theme.text-xs;
+        color: Theme.muted;
+    }
+    if root.picture: Picture {
+        height: 180px;
+        source: root.thumb;
+        ready: root.has-thumb;
+        glyph: root.kind;
+    }
+    if root.selected > 0: VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: root.name;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            overflow: elide;
+            height: 24px;
+            vertical-alignment: center;
+        }
+        if root.kind != "": Detail { label: "KIND"; value: root.kind; }
+        if root.size != "": Detail { label: "SIZE"; value: root.size; }
+        if root.modified != "": Detail { label: "MODIFIED"; value: root.modified; }
+    }
+
+    if root.media: HRule { }
+    if root.media: Label { text: "TAGS"; }
+    if root.media: VerticalLayout {
+        spacing: 2px;
+        for tag in root.tags: TagLine {
+            tag: tag;
+            remove => { root.remove-tag(tag.name); root.done(); }
+        }
+    }
+    if root.media: ZField {
+        accessible-role: text-input;
+        accessible-label: "add a tag";
+        placeholder: "add a tag";
+        accepted(text) => {
+            root.add-tag(text);
+            self.text = "";
+        }
+    }
+
+    if root.lineage: HRule { }
+    if root.lineage: Label { text: "LINEAGE"; }
+    if root.lineage && root.steps.length == 0: Text {
+        text: "Nothing recorded: it starts here.";
+        color: Theme.muted;
+        font-size: Theme.text-sm;
+        wrap: word-wrap;
+    }
+    Flickable {
+        vertical-stretch: 1;
+        VerticalLayout {
+            alignment: start;
+            spacing: 6px;
+            for step in root.steps: VerticalLayout {
+                spacing: 6px;
+                if step.heading != "": Label { text: step.heading; height: 22px; }
+                StepRow { step: step; }
+            }
+        }
+    }
+}
+
 export component App inherits AppWindow {
     in property <[Place]> places;
     in property <string> separator: "/";
@@ -1115,6 +1364,26 @@ export component App inherits AppWindow {
     callback switch-pane();
 
     in property <string> window-title: "Files";
+    // The inspector on the right (`Inspector`): one for the window, of the
+    // active pane. Toggled by the info button and I; never while picking.
+    in property <bool> info-shown;
+    in property <int> info-selected;
+    in property <bool> info-media;
+    in property <string> info-heading;
+    in property <string> info-name;
+    in property <string> info-kind;
+    in property <string> info-size;
+    in property <string> info-modified;
+    in property <string> info-count;
+    in property <bool> info-picture;
+    in property <image> info-thumb;
+    in property <bool> info-has-thumb;
+    in property <[SelectedTag]> info-tags;
+    in property <bool> info-lineage;
+    in property <[LineStep]> info-steps;
+    callback toggle-inspector();
+    callback add-tag(string);
+    callback remove-tag(string);
 
     title: root.window-title;
     preferred-width: 980px;
@@ -1241,6 +1510,8 @@ export component App inherits AppWindow {
             } else if (event.text == Key.Tab || event.text == Key.Backtab) && root.split && self.has-focus {
                 // Only while no field has the keys: there Tab is the field's.
                 root.switch-pane();
+            } else if (event.text == "i" || event.text == "I") && !ctrl && !event.modifiers.alt && !root.picking {
+                root.toggle-inspector();
             } else if event.text == Key.F5 {
                 root.refresh();
             } else if event.text == Key.Delete && !root.picking {
@@ -1328,6 +1599,10 @@ export component App inherits AppWindow {
                     if !root.picking: VerticalLayout {
                         alignment: center;
                         ZButton { text: "split"; active: root.split; clicked => { root.toggle-split(); keys.focus(); } }
+                    }
+                    if !root.picking: VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "info"; active: root.info-shown; clicked => { root.toggle-inspector(); keys.focus(); } }
                     }
                 }
             }
@@ -1456,6 +1731,28 @@ export component App inherits AppWindow {
                         on-screen(first, end) => { root.on-screen(1, first, end); }
                         close-view => { root.close-view(); }
                     }
+                }
+
+                if root.info-shown && !root.picking: VRule { }
+                if root.info-shown && !root.picking: Inspector {
+                    width: 280px;
+                    selected: root.info-selected;
+                    media: root.info-media;
+                    heading: root.info-heading;
+                    name: root.info-name;
+                    kind: root.info-kind;
+                    size: root.info-size;
+                    modified: root.info-modified;
+                    count: root.info-count;
+                    picture: root.info-picture;
+                    thumb: root.info-thumb;
+                    has-thumb: root.info-has-thumb;
+                    tags: root.info-tags;
+                    lineage: root.info-lineage;
+                    steps: root.info-steps;
+                    add-tag(text) => { root.add-tag(text); }
+                    remove-tag(tag) => { root.remove-tag(tag); }
+                    done => { keys.focus(); }
                 }
             }
 

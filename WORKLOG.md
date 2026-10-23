@@ -10,6 +10,20 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [43] #70 — Files: the inspector panel (tags, lineage, fetched from) (2026-10-23)
+What: zyme-files gets the inspector, a right-hand column (the `info` button, I) shown by default inside `~/Zyme`: the selected pictures' tags (edited for all at once) and one picture's lineage and "fetched from" in your own folders, plain name/kind/size/modified elsewhere, the folder's name and picture count with nothing selected. The library's `tags`, `provenance` and `lineage` moved into the `zyme-files` library crate, one copy for both.
+Where: PR #78
+Choices:
+- Moved modules live in the `zyme-files` lib crate (`zyme_files::{tags, provenance, lineage}`, `git mv`, unchanged but for doc lines); zyme-files gains a `zyme-format` dependency, zyme-library drops its own. zyme-files 0.9.0 → 0.10.0, zyme-library 0.10.0 → 0.10.1.
+- "Your own folders": the open folder is under `dirs::home_dir()` and no part of the path past home starts with `.` (`inspector::own_folder`); never the trash. Pictures are what `zyme-thumbs` thumbnails (the library's definition), so a selection's folders and other files are left untagged and a selection of no pictures gets plain details.
+- Panel: 280px (the library's), after the panes with a hairline; the library's TagLine, StepRow and Picture copied into Files' slint (retired with the library in [47]); a Detail row (label + mono value) for kind/size/modified. One picture shows its thumbnail (180px, a `zyme-thumbs` size sharp at it, the grid's standing in) and LINEAGE; a multi-selection shows "N SELECTED", the count and total size, and tags with "2 of 5".
+- Visibility: `Option<bool>` in the inspector; until toggled it follows the active pane (inside `~/Zyme` and not in the trash), once toggled it holds for the session, not saved to `files.json`. I (no Ctrl/Alt) toggles only when no field has the keys. Never while picking or saving (no button, I ignored).
+- Tags: only the open folder's tag file is held, read again when its modification time changes (so the library's edits show at the next action); a typed tag takes the folder's existing spelling. Cross-folder spelling waits for [44]'s TAGS section.
+- Lineage: worked out when the one selected picture changes and again after a pane re-reads the disk; server URLs resolved in the open folder, then `~/Zyme` and its folders (breadth first, no hidden folders or bundles, capped at 2000 as the library was), walked only for a `.zyme`.
+- Inspector thumbnails come from its own `Thumbnailer` on the panes' channel; asked once per set of wanted paths, so an action doesn't restart them.
+- Verified: workspace build, tests, Clippy (all targets) clean. New tests: shown inside `~/Zyme`, following the active pane in split view, I hiding it for the session, I typed into the filter, hidden elsewhere and in the pickers; tagging one and a multi-selection (spelling, partial counts, only pictures, untag all removes the file, a bad tag said), a piece's MADE FROM, a pulled picture's FETCHED FROM, tags kept with `fetched`, a tag file changed elsewhere; plain details outside home and in a hidden folder, nothing written there; `own_folder`. Started zyme-files 5 s on `~/Zyme/pics` (5 pictures, a tag file) and zyme-library 4 s under a throwaway HOME/XDG dirs: no errors, the tag file untouched. No screenshots; not clicked through by hand; not run in the VM or ISO.
+Files: crates/zyme-files/{src/inspector.rs,src/main.rs,src/lib.rs,src/tags.rs,src/lineage.rs,src/provenance.rs,ui/app.slint,Cargo.toml}, crates/zyme-library/{src/main.rs,Cargo.toml}, Cargo.lock, components.md, decisions-log.md
+
 ## [42] #69 — Files: the media grid, a large view with arrow keys, list or grid per folder (2026-10-23)
 What: zyme-files' grid becomes the library's media grid (SIZE slider 64–512px, sharp-size thumbnails, rows only for what's on screen and a screen either side); Space or a double-click shows a picture large over its pane, Left/Right step through the folder's pictures; list or grid remembered per folder in `files.json`.
 Where: PR #77

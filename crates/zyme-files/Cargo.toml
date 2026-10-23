@@ -1,6 +1,6 @@
 [package]
 name = "zyme-files"
-version = "0.9.0"
+version = "0.10.0"
 description = "Zyme OS file browser: browse, open and choose files, in the desktop language"
 edition.workspace = true
 license.workspace = true
@@ -25,6 +25,9 @@ futures-core = "0.3"
 # Thumbnails, and which directories are bundles: shared with the library, so
 # both use one cache.
 zyme-thumbs = { path = "../zyme-thumbs" }
+# Lineage, in the inspector and the library: derived_from, read from .zyme
+# manifests.
+zyme-format = { path = "../zyme-format" }
 # A folder renamed or moved is followed in the central input/output config.
 zyme-io = { path = "../zyme-io" }
 # The shared clipboard: a small JSON file every Zyme process reads.
