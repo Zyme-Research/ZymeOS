@@ -6521,7 +6521,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "chrono",
  "dirs",

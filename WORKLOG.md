@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [46] #73 — Files: input/output badges, "Use as…" menus, outside folders in the sidebar (2026-10-23)
+What: zyme-files 0.13.0 is a view onto `io.json`: `in`/`out` badges (the library's, hover lists the apps) on your own folders in list and grid and on sidebar rows; "Use as input/output for ▸" in a folder's menu and as the inspector's buttons with nothing selected, writing one field through `Watch::set`; ELSEWHERE under the places lists the `io.json` folders outside `~/Zyme`. Followed on the 1 s tick; not in the pickers.
+Where: PR #81
+Choices:
+- New bin module `src/roles.rs` (`Roles`: `Watch`, home, `~/Zyme`), shared `Rc<RefCell>` by `Panes` and browsing panes like `Tagged`; `app_name` copied from the library. A change to `io.json` (tick or menu) marks every pane stale so rows and places are rebuilt with badges.
+- Section heading ELSEWHERE, between the places and TAGS, hidden when empty; rows named by the folder's own name, no drops. Grid badges in the picture area's top right corner. Place badges show wherever the place is; listing badges only in your own folders (under home, outside hidden folders).
+- Menu target: one selected folder, or with nothing selected (empty space) the open folder; a separate `own-items` list so the entries appear only there. Inspector: an APPS section (roles, or "No app's input or output.", then **use as input ▸** / **use as output ▸**).
+- Badges under a row's own touch area (grid cells, sidebar rows) are lit from the row's pointer position, exposed by `Selectable`, so presses and drags stay the row's; list badges sit past the name's grip and pass presses to the row. The tip is the library's overlay (`tip-text`, an out property for tests).
+- Verified: workspace build, tests, Clippy (all targets) clean. New tests: Default's `in` badge (grid and list, hover tip via pointer events), inspector roles, app lists, Use as input ▸ Promise on `~/Desktop/refs` (badge moves, only the input written, ELSEWHERE row), refused input, ELSEWHERE opens its folder, tick following an outside change; none in hidden folders, outside home, tag views, pickers. Started zyme-files 5 s and `--pick` 3 s under a throwaway HOME/XDG with an io.json: no errors, io.json untouched. No screenshots; Connections not opened (same file via `Watch`).
+Files: crates/zyme-files/{src/roles.rs,src/main.rs,ui/app.slint,Cargo.toml}, Cargo.lock, components.md, decisions-log.md
+
 ## [45] #72 — Files: Pull from the server in the inspector (2026-10-23)
 What: The library's `pull` module moved into the `zyme-files` lib crate; Files' inspector, with nothing selected in your own folders, offers Pull (number 50, 1–500, and **pull**): the library's behaviour unchanged, with progress, Cancel keeping what arrived, one at a time, going on into the folder it started on ("into <folder>"). Never in the pickers.
 Where: PR #80

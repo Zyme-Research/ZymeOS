@@ -104,9 +104,20 @@
 //! (`zyme_files::pull`). The listing keeps working and they show as they
 //! land; the pull goes on into the folder it started on wherever the panes
 //! go, and Cancel keeps what arrived. Not while picking or saving.
+//!
+//! Input and output folders ([`roles`]): a folder of your own that's some
+//! app's input or output in `io.json` carries an `in` or `out` badge after
+//! its name, in the listing and in the sidebar, and hovering one lists the
+//! apps. Its menu (one folder selected, or none, for the open folder) and
+//! the inspector with nothing selected set it: "Use as input for ▸" and
+//! "Use as output for ▸", a second menu of the apps, writing that one field.
+//! ELSEWHERE, under the places, lists the folders the file names outside
+//! `~/Zyme`. The file is followed on the one-second tick and never kept.
+//! Not while picking or saving.
 
 mod inspector;
 mod pulling;
+mod roles;
 mod tagged;
 
 use std::cell::{Cell, RefCell};
@@ -130,7 +141,9 @@ use zyme_thumbs::{self as thumbs, RgbaImage, Thumbnailer};
 
 use inspector::Inspector;
 use pulling::Pull;
+use roles::Roles;
 use tagged::Tagged;
+use zyme_io::{Role, Watch};
 
 slint::include_modules!();
 
@@ -350,6 +363,9 @@ struct Browser {
     /// Browsing: the tags of `~/Zyme`'s tree, shared by the panes and the
     /// inspector. `None` while picking or saving, which have no tag views.
     tagged: Option<Rc<RefCell<Tagged>>>,
+    /// Browsing: the apps' input and output folders (`io.json`), shared by
+    /// the panes, for the badges. `None` while picking or saving.
+    roles: Option<Rc<RefCell<Roles>>>,
     /// In the trash: what each entry is, by its path.
     trashed: HashMap<PathBuf, TrashItem>,
     /// In the trash: what it held when last read, for the poll.
@@ -462,6 +478,7 @@ impl Browser {
             tag: None,
             tag_stamp: Vec::new(),
             tagged: None,
+            roles: None,
             trashed: HashMap::new(),
             trash_stamp: Vec::new(),
             asking: None,
@@ -529,6 +546,7 @@ impl Browser {
         pane.scale = self.scale;
         pane.pictures.clone_from(&self.pictures);
         pane.tagged.clone_from(&self.tagged);
+        pane.roles.clone_from(&self.roles);
         pane
     }
 
@@ -1412,8 +1430,22 @@ impl Browser {
             .collect()
     }
 
+    /// What a folder's `in` and `out` badges say ("Input for Promise", a
+    /// line each), for a folder of your own; empty for none.
+    fn badges(&self, dir: &Path) -> (SharedString, SharedString) {
+        let Some(roles) = &self.roles else { return Default::default() };
+        let roles = roles.borrow();
+        if !roles.own(dir) {
+            return Default::default();
+        }
+        (roles.said(dir, Role::Input).into(), roles.said(dir, Role::Output).into())
+    }
+
     fn row(&self, entry: &Entry) -> Row {
+        let (inputs, outputs) = if entry.dir && self.in_folder() { self.badges(&entry.path) } else { Default::default() };
         Row {
+            inputs,
+            outputs,
             name: entry.name.as_str().into(),
             dir: entry.dir,
             size: if entry.dir { SharedString::new() } else { listing::size_label(entry.size).into() },
@@ -1534,15 +1566,27 @@ impl Browser {
             let places: Vec<Place> = self
                 .places
                 .iter()
-                .map(|(name, place)| Place {
-                    name: name.as_str().into(),
-                    current: match place {
-                        Location::Folder(dir) => self.in_folder() && *dir == self.dir,
-                        Location::Trash => self.in_trash,
-                        Location::Tag(tag) => self.tag.as_ref() == Some(tag),
-                    },
-                    accepts: self.can_drag(),
-                    trash: *place == Location::Trash,
+                .map(|(name, place)| {
+                    // A place that's some app's folder says so, wherever it is.
+                    let (inputs, outputs) = match (place, &self.roles) {
+                        (Location::Folder(dir), Some(roles)) => {
+                            let roles = roles.borrow();
+                            (roles.said(dir, Role::Input).into(), roles.said(dir, Role::Output).into())
+                        }
+                        _ => Default::default(),
+                    };
+                    Place {
+                        name: name.as_str().into(),
+                        current: match place {
+                            Location::Folder(dir) => self.in_folder() && *dir == self.dir,
+                            Location::Trash => self.in_trash,
+                            Location::Tag(tag) => self.tag.as_ref() == Some(tag),
+                        },
+                        accepts: self.can_drag(),
+                        trash: *place == Location::Trash,
+                        inputs,
+                        outputs,
+                    }
                 })
                 .collect();
             self.places_model.set_vec(places);
@@ -1790,6 +1834,12 @@ struct Panes {
     tag_rows: Rc<VecModel<TagRow>>,
     /// Pull, in the inspector: one at a time, for the window.
     pull: Pull,
+    /// The apps' input and output folders, shared with the panes; and the
+    /// sidebar's folders outside `~/Zyme` among them, as last shown, the
+    /// same model every time.
+    roles: Rc<RefCell<Roles>>,
+    elsewhere: Vec<PathBuf>,
+    elsewhere_rows: Rc<VecModel<Place>>,
 }
 
 impl Panes {
@@ -1797,8 +1847,10 @@ impl Panes {
     /// tags of its `~/Zyme`; they're read when the tick follows them.
     fn new(mut first: Browser, thumbnails: futures_channel::mpsc::UnboundedSender<thumbs::Done>) -> Self {
         let tagged = Rc::new(RefCell::new(Tagged::new(first.zyme.clone())));
+        let roles = Rc::new(RefCell::new(Roles::new(first.zyme.clone())));
         if first.picking.is_none() {
             first.tagged = Some(Rc::clone(&tagged));
+            first.roles = Some(Rc::clone(&roles));
         }
         let inspector = Inspector::new(Thumbnailer::new(thumbnails.clone()), Rc::clone(&tagged));
         Panes {
@@ -1812,6 +1864,9 @@ impl Panes {
             follow_tags: false,
             tag_rows: Rc::new(VecModel::default()),
             pull: Pull::new(),
+            roles,
+            elsewhere: Vec::new(),
+            elsewhere_rows: Rc::new(VecModel::default()),
         }
     }
 
@@ -1935,11 +1990,63 @@ impl Panes {
     /// pane read its folder (or tag) again.
     fn follow_disk(&mut self) -> bool {
         let listed = self.follow_tags && self.tagged.borrow_mut().refresh();
+        let assigned = self.roles.borrow_mut().refresh();
+        if assigned {
+            self.restyle();
+        }
         let changed = self.panes.iter_mut().fold(false, |any, pane| pane.follow_disk() | any);
         if changed {
             self.inspector.forget();
         }
-        changed || listed
+        changed || listed || assigned
+    }
+
+    /// `io.json` changed: every pane's rows and places are made again, with
+    /// the badges as they are now.
+    fn restyle(&mut self) {
+        for pane in &mut self.panes {
+            pane.stale = true;
+        }
+    }
+
+    /// The folder "Use as … for ▸" is for, in the active pane: the one
+    /// selected folder, or with nothing selected the open folder; a folder
+    /// of your own, browsing, in a folder (not the trash or a tag view).
+    fn io_target(&self) -> Option<PathBuf> {
+        let pane = self.active();
+        if pane.picking.is_some() || !pane.in_folder() {
+            return None;
+        }
+        let target = match pane.selection.len() {
+            0 => pane.dir.clone(),
+            1 => pane.single_selection().filter(|path| pane.entry(path).is_some_and(|entry| entry.dir))?,
+            _ => return None,
+        };
+        self.roles.borrow().own(&target).then_some(target)
+    }
+
+    /// The apps "Use as input (or output) for ▸" lists, as it opens.
+    fn app_items(&self, role: Role) -> Vec<ZMenuItem> {
+        self.io_target().map(|dir| self.roles.borrow().apps(&dir, role)).unwrap_or_default()
+    }
+
+    /// An app chosen there: its input (or output) is now the target folder,
+    /// and the badges move at once.
+    fn use_as(&mut self, role: Role, slug: &str) {
+        let Some(dir) = self.io_target() else { return };
+        let set = self.roles.borrow_mut().set(slug, role, dir);
+        match set {
+            Ok(()) => self.restyle(),
+            Err(err) => self.active_mut().error = err,
+        }
+    }
+
+    /// A folder in the sidebar's section of app folders outside `~/Zyme`,
+    /// opened in the active pane.
+    fn go_elsewhere(&mut self, index: usize) {
+        if let Some(dir) = self.elsewhere.get(index).cloned() {
+            self.active_mut().open_dir(&dir, true);
+        }
     }
 
     /// The tags edited: tag views gather again, keeping their selection
@@ -2067,6 +2174,41 @@ impl Panes {
             self.tag_rows.set_vec(rows);
         }
         app.set_tags(ModelRc::from(Rc::clone(&self.tag_rows)));
+        self.present_roles(app);
+    }
+
+    /// The badges' menus, the inspector's input and output with nothing
+    /// selected, and the sidebar's app folders outside `~/Zyme`.
+    fn present_roles(&mut self, app: &App) {
+        let target = self.io_target();
+        let roles = self.roles.borrow();
+        app.set_io_menu(target.is_some());
+        app.set_has_apps(roles.has_apps(Role::Output));
+        app.set_has_input_apps(roles.has_apps(Role::Input));
+        let here = target.filter(|_| self.active().selection.is_empty());
+        app.set_info_io(here.is_some());
+        let (inputs, outputs) = here.map(|dir| (roles.said(&dir, Role::Input), roles.said(&dir, Role::Output))).unwrap_or_default();
+        app.set_info_inputs(inputs.into());
+        app.set_info_outputs(outputs.into());
+        let elsewhere = roles.elsewhere();
+        let pane = self.active();
+        let rows: Vec<Place> = elsewhere
+            .iter()
+            .map(|dir| Place {
+                name: dir.file_name().map_or_else(|| dir.display().to_string(), |name| name.to_string_lossy().into_owned()).into(),
+                current: pane.in_folder() && pane.dir == *dir,
+                accepts: false,
+                trash: false,
+                inputs: roles.said(dir, Role::Input).into(),
+                outputs: roles.said(dir, Role::Output).into(),
+            })
+            .collect();
+        drop(roles);
+        self.elsewhere = elsewhere;
+        if !self.elsewhere_rows.iter().eq(rows.iter().cloned()) {
+            self.elsewhere_rows.set_vec(rows);
+        }
+        app.set_elsewhere(ModelRc::from(Rc::clone(&self.elsewhere_rows)));
     }
 }
 
@@ -2270,6 +2412,9 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
         panes.follow_tags = true;
         panes.tagged.borrow_mut().refresh();
         panes.pull.send = Some(pulls);
+        // io.json, followed on the tick: badges, menus, the sidebar's app
+        // folders outside ~/Zyme.
+        panes.roles.borrow_mut().watch = zyme_io::Config::open().map(Watch::new);
     }
     let remembered = panes.settings.as_deref().and_then(Settings::load);
     if !choosing {
@@ -2527,6 +2672,23 @@ fn wire(app: &App, ctx: &Ctx) {
     });
     let c = ctx.clone();
     app.on_cancel_pull(move || c.with(|panes| panes.pull.cancel()));
+    // The app list for "Use as … for ▸", asked for as it opens. Not an
+    // action: it changes nothing.
+    let c = ctx.clone();
+    app.on_app_menu(move |name| {
+        if let Some(app) = c.app.upgrade() {
+            let items = c.panes.borrow().app_items(roles::role(&name));
+            app.set_app_items(ModelRc::from(Rc::new(VecModel::from(items))));
+        }
+    });
+    let c = ctx.clone();
+    app.on_use_as(move |name, slug| c.with(|panes| panes.use_as(roles::role(&name), &slug)));
+    let c = ctx.clone();
+    app.on_go_elsewhere(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            c.with(|panes| panes.go_elsewhere(index));
+        }
+    });
     let c = ctx.clone();
     app.on_pane_touched(move |pane| {
         if let Ok(pane) = usize::try_from(pane) {
@@ -4252,5 +4414,186 @@ mod tests {
         assert!(!ui.app.get_info_pull());
         ui.app.invoke_pull("5".into());
         assert!(!ui.ctx.panes.borrow().pull.running());
+    }
+
+    /// A window on `dir` (home `home`, `~/Zyme` `home/Zyme`) following the
+    /// scratch `io.json` that Promise (an input and an output) and Brush
+    /// designer (an output only) have joined.
+    fn io_window(dir: &Path, home: &Path, root: &Path) -> (Window, zyme_io::Config) {
+        let config = zyme_io::Config::at(root.join("config/zyme/io.json"), home.join("Zyme"));
+        assert!(config.join("promise", true).1.is_none());
+        assert!(config.join("brush-designer", false).1.is_none());
+        let ui = window_with_home(dir, home);
+        ui.ctx.with(|panes| {
+            let mut roles = panes.roles.borrow_mut();
+            roles.home = Some(home.to_owned());
+            roles.watch = Some(Watch::new(config.clone()));
+            drop(roles);
+            panes.restyle();
+        });
+        (ui, config)
+    }
+
+    /// What row `name` of the first pane's badges say: (inputs, outputs).
+    fn badges_of(ui: &Window, name: &str) -> (String, String) {
+        let row = ui.app.get_first_rows().iter().find(|row| row.name == name).expect(name);
+        (row.inputs.to_string(), row.outputs.to_string())
+    }
+
+    fn elsewhere(ui: &Window) -> Vec<(String, String, String)> {
+        ui.app.get_elsewhere().iter().map(|place| (place.name.to_string(), place.inputs.to_string(), place.outputs.to_string())).collect()
+    }
+
+    fn hover(ui: &Window, label: &str) {
+        let (x, y) = ui.centre(label);
+        ui.send(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
+    }
+
+    #[test]
+    fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new("io", &["home/Desktop/note.txt"], &["home/Zyme/pics", "home/Desktop/refs", "home/Desktop/more"]);
+        let home = scratch.0.join("home");
+        let zyme = home.join("Zyme");
+        let (default, refs, desktop) = (zyme.join("Default"), home.join("Desktop/refs"), home.join("Desktop"));
+        let (ui, config) = io_window(&zyme, &home, &scratch.0);
+
+        // ~/Zyme as a grid: Default carries Promise's `in`, its output `out`;
+        // hovering a badge says whose it is.
+        ui.ctx.act(|b| b.set_layout(true));
+        assert_eq!(badges_of(&ui, "Default"), ("Input for Promise".to_owned(), String::new()));
+        assert_eq!(badges_of(&ui, "promise_output"), (String::new(), "Output for Promise".to_owned()));
+        assert_eq!(badges_of(&ui, "brush-designer_output"), (String::new(), "Output for Brush designer".to_owned()));
+        assert_eq!(badges_of(&ui, "pics"), Default::default());
+        hover(&ui, "in badge");
+        assert_eq!(ui.app.get_tip_text(), "Input for Promise");
+        ui.send(WindowEvent::PointerMoved { position: LogicalPosition::new(5.0, 600.0) });
+        assert_eq!(ui.app.get_tip_text(), "");
+        // In the list, after the name, the same.
+        ui.ctx.act(|b| b.set_layout(false));
+        assert_eq!(badges_of(&ui, "Default"), ("Input for Promise".to_owned(), String::new()));
+        hover(&ui, "in badge");
+        assert_eq!(ui.app.get_tip_text(), "Input for Promise");
+        assert!(elsewhere(&ui).is_empty(), "everything's in ~/Zyme");
+
+        // With nothing selected, the inspector says the open folder's roles.
+        ui.ctx.act(|b| _ = b.open_dir(&default, true));
+        assert!(ui.app.get_info_io());
+        assert_eq!(ui.app.get_info_inputs(), "Input for Promise");
+        assert_eq!(ui.app.get_info_outputs(), "");
+        assert!(ui.app.get_io_menu(), "empty space's menu is the open folder's");
+        ui.app.invoke_app_menu("input".into());
+        let items: Vec<_> = ui.app.get_app_items().iter().map(|item| (item.label.to_string(), item.shortcut.to_string())).collect();
+        assert_eq!(items, [("Promise".to_owned(), "✓".to_owned())], "only apps that take an input, the current one checked");
+        ui.app.invoke_app_menu("output".into());
+        let ids: Vec<_> = ui.app.get_app_items().iter().map(|item| item.id.to_string()).collect();
+        assert_eq!(ids, ["brush-designer", "promise"]);
+        assert!(ui.app.get_has_apps() && ui.app.get_has_input_apps());
+
+        // A folder on the Desktop: "Use as input for ▸ Promise" moves the
+        // badge, writes only Promise's input, and lists it under the places.
+        ui.ctx.act(|b| _ = b.open_dir(&desktop, true));
+        ui.ctx.act(|b| b.select_only(desktop.join("note.txt")));
+        assert!(!ui.app.get_io_menu(), "a file isn't a folder");
+        ui.ctx.act(Browser::select_all);
+        assert!(!ui.app.get_io_menu(), "nor are several things");
+        assert!(!ui.app.get_info_io());
+        ui.ctx.act(|b| b.select_only(refs.clone()));
+        assert!(ui.app.get_io_menu());
+        ui.app.invoke_app_menu("input".into());
+        assert!(ui.app.get_app_items().iter().all(|item| item.shortcut.is_empty()));
+        ui.app.invoke_use_as("input".into(), "promise".into());
+        assert_eq!(ui.app.get_error(), "");
+        let entries = config.read().expect("read");
+        assert_eq!(entries["promise"].input.as_deref(), Some(refs.as_path()));
+        assert_eq!(entries["promise"].output, zyme.join("promise_output"), "only the input changed");
+        assert_eq!(badges_of(&ui, "refs"), ("Input for Promise".to_owned(), String::new()));
+        assert_eq!(elsewhere(&ui), [("refs".to_owned(), "Input for Promise".to_owned(), String::new())]);
+        // Its output too: one row, both badges.
+        ui.app.invoke_use_as("output".into(), "brush-designer".into());
+        assert_eq!(elsewhere(&ui), [("refs".to_owned(), "Input for Promise".to_owned(), "Output for Brush designer".to_owned())]);
+        // An app that takes no input can't be given one.
+        ui.app.invoke_use_as("input".into(), "brush-designer".into());
+        assert!(!ui.app.get_error().is_empty());
+
+        // The section opens its folder, marked while it's open.
+        ui.ctx.act(|b| _ = b.open_dir(&zyme, true));
+        assert!(!ui.app.get_elsewhere().iter().any(|place| place.current));
+        ui.app.invoke_go_elsewhere(0);
+        assert_eq!(ui.ctx.panes.borrow().active().dir, refs);
+        assert!(ui.app.get_elsewhere().row_data(0).is_some_and(|place| place.current));
+        assert_eq!(ui.app.get_info_inputs(), "Input for Promise");
+
+        // Changed elsewhere (Promise's settings, Connections): the next tick
+        // follows it, badges, section and all.
+        let mut promise = config.join("promise", true).0;
+        promise.set_input(default.clone()).expect("set");
+        config.change(|entries| entries.get_mut("brush-designer").expect("joined").output = zyme.join("brush-designer_output")).expect("change");
+        assert!(ui.ctx.panes.borrow_mut().follow_disk());
+        ui.ctx.with(|_| {});
+        assert!(elsewhere(&ui).is_empty());
+        assert_eq!(ui.app.get_info_inputs(), "");
+        ui.ctx.act(|b| _ = b.open_dir(&zyme, true));
+        assert_eq!(badges_of(&ui, "Default"), ("Input for Promise".to_owned(), String::new()));
+        assert!(!ui.ctx.panes.borrow_mut().follow_disk(), "nothing more changed");
+    }
+
+    #[test]
+    fn roles_are_only_in_your_own_folders_and_never_in_the_pickers() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new("io-where", &[], &["home/Zyme/pics", "home/.hidden/in", "elsewhere/in"]);
+        let home = scratch.0.join("home");
+        let zyme = home.join("Zyme");
+        let (hidden, outside) = (home.join(".hidden/in"), scratch.0.join("elsewhere/in"));
+
+        // Outside home and in a hidden folder: no badges, no menu, nothing in
+        // the inspector; the sidebar lists the folder all the same.
+        let (ui, config) = io_window(&zyme, &home, &scratch.0);
+        let mut promise = config.join("promise", true).0;
+        promise.set_input(hidden.clone()).expect("set");
+        promise.set_output(outside.clone()).expect("set");
+        assert!(ui.ctx.panes.borrow_mut().follow_disk());
+        for dir in [&hidden, &outside] {
+            let parent = dir.parent().expect("parent");
+            ui.ctx.act(|b| _ = b.open_dir(parent, true));
+            assert_eq!(badges_of(&ui, "in"), Default::default());
+            ui.ctx.act(|b| b.select_only(dir.to_path_buf()));
+            assert!(!ui.app.get_io_menu());
+            ui.ctx.act(|b| _ = b.open_dir(dir, true));
+            assert!(!ui.app.get_io_menu());
+            assert!(!ui.app.get_info_io());
+        }
+        assert_eq!(elsewhere(&ui).len(), 2);
+        drop(ui);
+
+        // A tag view: not a folder.
+        let mut tags = zyme_files::tags::FolderTags::default();
+        tags.add("a.png", "paper");
+        picture(&zyme.join("pics/a.png"), 4, 3);
+        tags.save(&zyme.join("pics")).expect("tags");
+        let (ui, _) = io_window(&zyme, &home, &scratch.0);
+        ui.ctx.with(|panes| _ = panes.tagged.borrow_mut().refresh());
+        ui.ctx.act(|b| _ = b.open_tag("paper", true));
+        assert!(!ui.app.get_io_menu());
+        assert!(!ui.app.get_info_io());
+        drop(ui);
+
+        // Picking: no badges, no menu, however io.json reads.
+        let config = zyme_io::Config::at(scratch.0.join("config/zyme/io.json"), zyme.clone());
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut picker = Browser::new(Some(Pick::File(Vec::new())), Thumbnailer::new(send));
+        picker.zyme = Some(zyme.clone());
+        assert!(picker.open_dir(&zyme, false));
+        let ui = Window::new(picker);
+        ui.app.set_picking(true);
+        ui.ctx.with(|panes| {
+            panes.roles.borrow_mut().home = Some(home.clone());
+            panes.roles.borrow_mut().watch = Some(Watch::new(config.clone()));
+            panes.restyle();
+        });
+        assert!(ui.ctx.panes.borrow().active().roles.is_none());
+        assert_eq!(badges_of(&ui, "Default"), Default::default());
+        assert!(!ui.app.get_io_menu());
+        assert!(!ui.app.get_info_io());
     }
 }
