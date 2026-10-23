@@ -29,3 +29,4 @@ An opinionated Debian-derived Linux distribution for making images, which also s
 - Keep Clippy clean. Avoid the escape hatches: scattered `clone`, `unwrap`, bloated types.
 
 - `WORKLOG.md` contains a compact history of completed issues — read the top entries if you need recent context.
+- `WHY-LEDGER.md` (repo root, gitignored) is the author's private devlog source. Periodically (after each completed issue or batch, and after any decision that changes direction) add an entry, newest first, saying what changed and, just as much, *why*: what was wrong before, what pushed the decision, and what was given up. Follow the format at the top of the file.

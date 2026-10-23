@@ -21,3 +21,6 @@ Thumbs.db
 
 # Claude Code's per-machine settings.
 .claude/settings.local.json
+
+# The author's private devlog notes (WHY-LEDGER.md), kept out of the repo.
+/WHY-LEDGER.md
