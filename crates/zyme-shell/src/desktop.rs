@@ -1,4 +1,4 @@
-//! The desktop: the library's launcher, pinned first, the Trash after it,
+//! The desktop: the launcher (Files, on `~/Zyme`), pinned first, the Trash after it,
 //! then the
 //! contents of the platform's Desktop folder (`~/Desktop`, or the XDG user dir
 //! when one is set; the Desktop folder on macOS and Windows).
@@ -10,7 +10,7 @@
 //!
 //! The folder is watched by polling on the shell's one-second tick: a cheap
 //! stamp of names, kinds and modification times (`zyme_files::listing::Stamp`,
-//! the one `zyme-files` and the library poll with too), and a full read only
+//! the one `zyme-files` polls with too), and a full read only
 //! when that changes. *No new dependency or platform watcher, the same on
 //! every platform, and a Desktop folder is small.*
 //!
@@ -22,9 +22,10 @@
 //! An icon's own menu (and its keys) act on the selection: Open opens each
 //! selected icon as a double-click would, Rename puts the one selected entry
 //! into the same inline rename, and Move to trash sends the selected entries
-//! to the platform's trash through `zyme_files::ops::trash`. The library's
-//! launcher is never renamed, copied, cut or trashed, and takes no drops: it
-//! only opens `zyme-library`, on the folder it last had open.
+//! to the platform's trash through `zyme_files::ops::trash`. The launcher
+//! is never renamed, copied, cut or trashed, and takes no drops: it only
+//! opens `zyme-files` on `~/Zyme` (the library's launcher until [47]
+//! retired it into Files).
 //!
 //! The Trash is pinned like the launcher and moved like any icon. It opens
 //! `zyme-files --trash`, its menu adds Empty trash (asked first, by the
@@ -78,19 +79,20 @@ use crate::arrange::{Arrangement, Cell, Grid};
 /// it survives the folder changing under it.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Item {
-    /// The launcher for the library, where the Pool's folder used to be.
-    Library,
+    /// The launcher: Files on `~/Zyme`, where the library's launcher and,
+    /// before it, the Pool's folder used to be.
+    Launcher,
     Trash,
     Path(PathBuf),
 }
 
-/// The icons pinned ahead of the folder's entries: the library's launcher,
+/// The icons pinned ahead of the folder's entries: the launcher,
 /// then the Trash.
 pub const PINNED: usize = 2;
 
 /// What a double-click on an icon does.
 pub enum Open {
-    Library,
+    Launcher,
     Trash,
     Folder(PathBuf),
     File(PathBuf),
@@ -101,8 +103,8 @@ pub enum Open {
 pub struct Summary {
     /// How many icons are selected, the launcher included.
     pub selected: usize,
-    /// The library's launcher is one of them.
-    pub library: bool,
+    /// The launcher is one of them.
+    pub launcher: bool,
     /// The Trash is one of them.
     pub trash: bool,
     /// An icon's name is being edited in place.
@@ -173,12 +175,12 @@ impl Folder {
 
     /// Every icon in layout order: the launcher, the Trash, then the entries.
     pub fn items(&self) -> impl Iterator<Item = Item> + '_ {
-        [Item::Library, Item::Trash].into_iter().chain(self.entries.iter().map(|entry| Item::Path(entry.path.clone())))
+        [Item::Launcher, Item::Trash].into_iter().chain(self.entries.iter().map(|entry| Item::Path(entry.path.clone())))
     }
 
     pub fn item(&self, index: usize) -> Option<Item> {
         match index {
-            0 => Some(Item::Library),
+            0 => Some(Item::Launcher),
             1 => Some(Item::Trash),
             _ => self.entries.get(index - PINNED).map(|entry| Item::Path(entry.path.clone())),
         }
@@ -186,7 +188,7 @@ impl Folder {
 
     fn index_of(&self, item: &Item) -> Option<usize> {
         match item {
-            Item::Library => Some(0),
+            Item::Launcher => Some(0),
             Item::Trash => Some(1),
             Item::Path(path) => self.entries.iter().position(|entry| entry.path == *path).map(|i| i + PINNED),
         }
@@ -284,8 +286,8 @@ impl Folder {
         self.selection.len()
     }
 
-    pub fn library_selected(&self) -> bool {
-        self.selection.contains(&Item::Library)
+    pub fn launcher_selected(&self) -> bool {
+        self.selection.contains(&Item::Launcher)
     }
 
     pub fn trash_selected(&self) -> bool {
@@ -337,7 +339,7 @@ impl Folder {
     /// real folders (bundles are files here).
     pub fn is_folder(&self, item: &Item) -> bool {
         match item {
-            Item::Library | Item::Trash => false,
+            Item::Launcher | Item::Trash => false,
             Item::Path(path) => self.entries.iter().any(|entry| entry.path == *path && entry.dir),
         }
     }
@@ -365,7 +367,7 @@ impl Folder {
 
     pub fn opening(&self, index: usize) -> Option<Open> {
         match index {
-            0 => Some(Open::Library),
+            0 => Some(Open::Launcher),
             1 => Some(Open::Trash),
             _ => {
                 let entry = self.entries.get(index - PINNED)?;
@@ -381,7 +383,7 @@ impl Folder {
 /// itself being dragged. A dragged launcher or Trash goes into
 /// nothing, so then nothing is a target and the drop only moves cells.
 pub fn drop_target(folder: &Folder, movers: &[Item], under: &[Item]) -> Option<Item> {
-    if movers.contains(&Item::Library) || movers.contains(&Item::Trash) {
+    if movers.contains(&Item::Launcher) || movers.contains(&Item::Trash) {
         return None;
     }
     under.iter().find(|item| !movers.contains(item) && folder.takes_drops(item)).cloned()
@@ -501,7 +503,7 @@ impl Icons {
                 .iter()
                 .filter_map(|item| match item {
                     Item::Path(path) => Some(path.clone()),
-                    Item::Library | Item::Trash => None,
+                    Item::Launcher | Item::Trash => None,
                 })
                 .collect();
             return self.put_into(&target, &sources, how);
@@ -566,7 +568,7 @@ impl Icons {
     fn put_into(&mut self, target: &Item, sources: &[PathBuf], how: Paste) -> Result<(), String> {
         let dest = match target {
             // Takes no drops: `drop_target` never picks it.
-            Item::Library => return Ok(()),
+            Item::Launcher => return Ok(()),
             Item::Trash => None,
             Item::Path(path) => Some(path.clone()),
         };
@@ -755,7 +757,7 @@ impl Icons {
     pub fn summary(&self) -> Summary {
         Summary {
             selected: self.folder.selected_count(),
-            library: self.folder.library_selected(),
+            launcher: self.folder.launcher_selected(),
             trash: self.folder.trash_selected(),
             renaming: self.renaming.is_some(),
         }
@@ -803,11 +805,11 @@ impl Icons {
         (i32::try_from(cell.col).unwrap_or(i32::MAX), i32::try_from(cell.row).unwrap_or(i32::MAX))
     }
 
-    fn library_row(&self) -> DesktopItem {
-        let (col, row) = self.at(&Item::Library);
-        // Drawn with the library's own glyph (its X-Zyme-Glyph), as the
-        // start menu shows it: an app, not a folder.
-        DesktopItem { name: "Library".into(), glyph: "Li".into(), selected: self.folder.is_selected(0), col, row, ..Default::default() }
+    fn launcher_row(&self) -> DesktopItem {
+        let (col, row) = self.at(&Item::Launcher);
+        // Drawn with Files' own glyph (its X-Zyme-Glyph), as the start menu
+        // shows it: an app, not a folder.
+        DesktopItem { name: "Files".into(), glyph: "Fi".into(), selected: self.folder.is_selected(0), col, row, ..Default::default() }
     }
 
     fn trash_row(&self) -> DesktopItem {
@@ -846,7 +848,7 @@ impl Icons {
         self.arrangement.sync(self.folder.items());
         let entries = self.folder.entries();
         self.thumbs.retain(|path, _| entries.iter().any(|entry| entry.path == *path));
-        let rows: Vec<DesktopItem> = [self.library_row(), self.trash_row()]
+        let rows: Vec<DesktopItem> = [self.launcher_row(), self.trash_row()]
             .into_iter()
             .chain(entries.iter().enumerate().map(|(i, entry)| self.row(i + PINNED, entry)))
             .collect();
@@ -952,13 +954,13 @@ mod tests {
     }
 
     #[test]
-    fn opens_the_library_folders_and_files() {
+    fn opens_files_folders_and_files() {
         let dir = scratch("open");
         fs::create_dir_all(dir.join("b")).expect("folder");
         fs::write(dir.join("a.txt"), b"").expect("file");
         let mut folder = Folder::new(Some(dir.clone()));
         folder.refresh();
-        assert!(matches!(folder.opening(0), Some(Open::Library)));
+        assert!(matches!(folder.opening(0), Some(Open::Launcher)));
         assert!(matches!(folder.opening(1), Some(Open::Trash)));
         assert!(matches!(folder.opening(2), Some(Open::File(path)) if path.ends_with("a.txt")));
         assert!(matches!(folder.opening(3), Some(Open::Folder(path)) if path.ends_with("b")));
@@ -999,15 +1001,15 @@ mod tests {
         // The launcher alone: it opens, and there's nothing to rename or trash.
         folder.press(0, false, false);
         assert_eq!(folder.selected_count(), 1);
-        assert!(folder.library_selected());
-        assert!(matches!(folder.openings().as_slice(), [Open::Library]));
+        assert!(folder.launcher_selected());
+        assert!(matches!(folder.openings().as_slice(), [Open::Launcher]));
         assert!(folder.renamable().is_none());
         assert!(folder.selected_paths().is_empty());
         assert_eq!(folder.trash(), Ok(0), "the launcher can't be trashed");
 
         // The Trash alone: the same, and it opens the trash.
         folder.press(1, false, false);
-        assert!(folder.trash_selected() && !folder.library_selected());
+        assert!(folder.trash_selected() && !folder.launcher_selected());
         assert!(matches!(folder.openings().as_slice(), [Open::Trash]));
         assert!(folder.renamable().is_none());
         assert!(folder.selected_paths().is_empty());
@@ -1025,7 +1027,7 @@ mod tests {
         assert!(folder.renamable().is_none());
         assert!(matches!(
             folder.openings().as_slice(),
-            [Open::Library, Open::Trash, Open::File(a), Open::Folder(b), Open::File(c)]
+            [Open::Launcher, Open::Trash, Open::File(a), Open::Folder(b), Open::File(c)]
                 if a.ends_with("a.txt") && b.ends_with("b") && c.ends_with("c.png")
         ));
         assert_eq!(folder.selected_paths(), [dir.join("a.txt"), dir.join("b"), dir.join("c.png")]);
@@ -1064,9 +1066,9 @@ mod tests {
         folder.band([Item::Path(dir.join("c"))]);
         assert_eq!(selected(&folder), [4], "what the band leaves is let go");
         folder.begin_band(true);
-        folder.band([Item::Library]);
+        folder.band([Item::Launcher]);
         assert_eq!(selected(&folder), [0, 4]);
-        assert_eq!(folder.selected(), [Item::Library, Item::Path(dir.join("c"))]);
+        assert_eq!(folder.selected(), [Item::Launcher, Item::Path(dir.join("c"))]);
 
         // A selected file that goes away stops being selected.
         folder.press(5, false, false);
@@ -1135,14 +1137,14 @@ mod tests {
         let (a, f, bundle) = (Item::Path(dir.join("a.txt")), Item::Path(dir.join("f")), Item::Path(dir.join("x.zyme")));
 
         assert_eq!(drop_target(&folder, std::slice::from_ref(&a), std::slice::from_ref(&f)), Some(f.clone()));
-        assert_eq!(drop_target(&folder, std::slice::from_ref(&a), &[Item::Library]), None, "the launcher takes no drops");
+        assert_eq!(drop_target(&folder, std::slice::from_ref(&a), &[Item::Launcher]), None, "the launcher takes no drops");
         assert_eq!(drop_target(&folder, std::slice::from_ref(&f), std::slice::from_ref(&f)), None, "not into itself");
         assert_eq!(drop_target(&folder, std::slice::from_ref(&f), std::slice::from_ref(&a)), None, "a file isn't a folder");
         assert_eq!(drop_target(&folder, std::slice::from_ref(&a), std::slice::from_ref(&bundle)), None, "nor is a bundle");
-        assert_eq!(drop_target(&folder, &[Item::Library, a.clone()], std::slice::from_ref(&f)), None, "a dragged launcher goes nowhere");
+        assert_eq!(drop_target(&folder, &[Item::Launcher, a.clone()], std::slice::from_ref(&f)), None, "a dragged launcher goes nowhere");
         assert_eq!(drop_target(&folder, std::slice::from_ref(&a), &[]), None);
         assert_eq!(drop_target(&folder, std::slice::from_ref(&a), &[Item::Trash]), Some(Item::Trash));
-        assert_eq!(drop_target(&folder, &[Item::Library], &[Item::Trash]), None, "the launcher can't be trashed");
+        assert_eq!(drop_target(&folder, &[Item::Launcher], &[Item::Trash]), None, "the launcher can't be trashed");
         assert_eq!(drop_target(&folder, &[Item::Trash, a.clone()], std::slice::from_ref(&f)), None, "a dragged Trash goes nowhere");
         fs::remove_dir_all(&dir).expect("cleanup");
     }
@@ -1178,9 +1180,9 @@ mod tests {
 
         // Let go over the launcher: nothing goes in, the file only moves
         // cells.
-        icons.drop_selection(b, (0, -1), over(&icons, &Item::Library), Paste::Move).expect("cells");
+        icons.drop_selection(b, (0, -1), over(&icons, &Item::Launcher), Paste::Move).expect("cells");
         assert!(dir.join("b.png").exists());
-        assert_ne!(icons.at(&Item::Path(dir.join("b.png"))), icons.at(&Item::Library), "never on the launcher's cell");
+        assert_ne!(icons.at(&Item::Path(dir.join("b.png"))), icons.at(&Item::Launcher), "never on the launcher's cell");
 
         // A folder dropped on its own cell, or with the launcher in the
         // selection, only moves cells.
@@ -1323,7 +1325,7 @@ mod tests {
         let a = Item::Path(dir.join("a.txt"));
         let cell_of = |item: &Item| cell(&icons, item);
         assert_eq!(icons.aim(over(&icons, &f), cell_of(&f)), Aim::Into(index(&icons, &dir.join("f"))));
-        assert!(matches!(icons.aim(over(&icons, &Item::Library), Cell::default()), Aim::At(_)), "the launcher takes no drops");
+        assert!(matches!(icons.aim(over(&icons, &Item::Launcher), Cell::default()), Aim::At(_)), "the launcher takes no drops");
         assert_eq!(icons.aim(over(&icons, &Item::Trash), cell_of(&Item::Trash)), Aim::Into(1));
         // A file isn't a target: the drop lands at the free cell nearest it.
         let taken = cell_of(&a);

@@ -1,4 +1,4 @@
-// What sits on the desktop itself, over the wallpaper: the library's
+// What sits on the desktop itself, over the wallpaper: the
 // launcher, pinned first, the Trash after it, then whatever is in the
 // Desktop folder. Rust
 // owns the list and the selection (src/desktop.rs); this lays them out and
@@ -426,9 +426,9 @@ export component DesktopIcons inherits Rectangle {
         { separator: true },
         { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: true },
     ];
-    // The library's launcher isn't a file here: it only opens. Nor is the
+    // The launcher isn't a file here: it only opens. Nor is the
     // Trash, which also empties, once there's something in it.
-    property <[ZMenuItem]> library-items: [
+    property <[ZMenuItem]> launcher-items: [
         { id: "open", label: "Open", shortcut: "Enter", enabled: true },
     ];
     property <[ZMenuItem]> trash-items: [
@@ -455,7 +455,7 @@ export component DesktopIcons inherits Rectangle {
     }
     // Only the pinned icons are selected: the menu is theirs alone.
     property <bool> pinned-only: ShellState.desktop-selected
-        == (ShellState.desktop-library-selected ? 1 : 0) + (ShellState.desktop-trash-selected ? 1 : 0);
+        == (ShellState.desktop-launcher-selected ? 1 : 0) + (ShellState.desktop-trash-selected ? 1 : 0);
 
     // When a name stops being edited, the keyboard comes back to the desktop.
     property <bool> renaming: ShellState.desktop-renaming;
@@ -559,7 +559,7 @@ export component DesktopIcons inherits Rectangle {
         // The same rule Rust applies at the drop (desktop::drop_target).
         // Or Rust's, for files dragged from another program.
         target: (root.drag-index >= 0 && !item.selected && (item.folder || item.trash)
-            && !ShellState.desktop-library-selected && !ShellState.desktop-trash-selected
+            && !ShellState.desktop-launcher-selected && !ShellState.desktop-trash-selected
             && item.col == root.over-col && item.row == root.over-row)
             || index == ShellState.desktop-drop-target;
         x: root.margin + item.col * root.pitch + (self.lifted ? root.drag-dx : 0);
@@ -632,8 +632,8 @@ export component DesktopIcons inherits Rectangle {
         width: parent.width;
         height: parent.height;
         items: !root.on-icon ? root.wallpaper-items
-            : root.pinned-only && !ShellState.desktop-library-selected ? root.trash-items
-            : root.pinned-only ? root.library-items
+            : root.pinned-only && !ShellState.desktop-launcher-selected ? root.trash-items
+            : root.pinned-only ? root.launcher-items
             : root.icon-items;
         closed => { keys.focus(); }
         chosen(id) => {

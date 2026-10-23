@@ -42,10 +42,7 @@ slint::include_modules!();
 
 /// The shell's own app_id, so the taskbar can leave its window out.
 const SHELL_ID: &str = "zyme-shell";
-/// What the launcher on the desktop opens: the library, on the last folder
-/// it had open (or `Zyme`).
-const LIBRARY_APP: &str = "zyme-library";
-/// What a folder on the desktop opens in.
+/// What a folder on the desktop opens in, and the launcher, on `~/Zyme`.
 const FILES_APP: &str = "zyme-files";
 
 /// Without a compositor to ask, the shell tracks the processes it starts.
@@ -302,8 +299,7 @@ impl Shell {
         self.start::<&str>(id, &[]);
     }
 
-    /// A double-click on the desktop. The launcher opens the library on All
-    /// files, the Trash opens Files on the trash, a folder opens in
+    /// A double-click on the desktop. The launcher opens Files on `~/Zyme`, the Trash opens Files on the trash, a folder opens in
     /// Files, a file in the platform's default
     /// app (as zyme-files opens it).
     fn open_icon(&self, index: usize) {
@@ -323,7 +319,11 @@ impl Shell {
 
     fn open(&self, opening: Open) {
         match opening {
-            Open::Library => self.launch(&SharedString::from(LIBRARY_APP)),
+            // Files makes `~/Zyme` when it isn't there, as the session does.
+            Open::Launcher => match zyme_io::home() {
+                Some(zyme) => self.start(&SharedString::from(FILES_APP), &[zyme.as_os_str()]),
+                None => self.launch(&SharedString::from(FILES_APP)),
+            },
             // The trash isn't a folder anything else can open: only Files.
             Open::Trash => self.start(&SharedString::from(FILES_APP), &["--trash"]),
             Open::Folder(dir) if self.registry.iter().any(|app| app.id == FILES_APP) => {
@@ -345,7 +345,7 @@ impl Shell {
         let trash_full = self.desktop.borrow().trash_full();
         self.surfaces.each(|state| {
             state.set_desktop_selected(selected);
-            state.set_desktop_library_selected(summary.library);
+            state.set_desktop_launcher_selected(summary.launcher);
             state.set_desktop_trash_selected(summary.trash);
             state.set_desktop_trash_full(trash_full);
             state.set_desktop_renaming(summary.renaming);

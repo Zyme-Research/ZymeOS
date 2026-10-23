@@ -2,11 +2,12 @@
 //!
 //! The files are the truth; the layout lives beside them, in a hidden
 //! `.zyme-desktop.json` in the Desktop folder, mapping file names to cells,
-//! like the library's `.zyme-library.json`. The library's launcher and the
-//! Trash aren't files there, so each has a field of its own rather than a
-//! name a file could also have. The launcher's is `library`; a layout from
-//! before it was the Pool's, `pool`, which is read in its place and not
-//! written again.
+//! as Files keeps tags in `.zyme-library.json`. The launcher (Files, on
+//! `~/Zyme`) and the Trash aren't files there, so each has a field of its
+//! own rather than a name a file could also have. The launcher's is
+//! `library`, kept from when it opened the library (retired in [47]) so a
+//! saved cell stays where it was; a layout from before that was the Pool's,
+//! `pool`, which is read in its place and not written again.
 //!
 //! Placing is a pure function of three things: the cells the layout holds,
 //! the order icons arrived in, and the grid the screen has room for.
@@ -164,7 +165,7 @@ impl Arrangement {
                         writable = false;
                     }
                     if let Some([col, row]) = file.library.or(file.pool) {
-                        saved.insert(Item::Library, Cell::new(col, row));
+                        saved.insert(Item::Launcher, Cell::new(col, row));
                     }
                     if let Some([col, row]) = file.trash {
                         saved.insert(Item::Trash, Cell::new(col, row));
@@ -317,7 +318,7 @@ impl Arrangement {
         let mut file = File { zyme_desktop: VERSION, ..File::default() };
         for (item, cell) in &self.saved {
             match item {
-                Item::Library => file.library = Some([cell.col, cell.row]),
+                Item::Launcher => file.library = Some([cell.col, cell.row]),
                 Item::Trash => file.trash = Some([cell.col, cell.row]),
                 Item::Path(path) => {
                     if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
@@ -402,7 +403,7 @@ mod tests {
     }
 
     fn icons(dir: &Path, names: &[&str]) -> Vec<Item> {
-        std::iter::once(Item::Library).chain(names.iter().map(|name| path(dir, name))).collect()
+        std::iter::once(Item::Launcher).chain(names.iter().map(|name| path(dir, name))).collect()
     }
 
     fn at(arrangement: &Arrangement, item: &Item) -> (u32, u32) {
@@ -416,7 +417,7 @@ mod tests {
         let mut layout = Arrangement::load(Some(dir.clone()));
         layout.set_grid(Grid::new(4, 3));
         layout.sync(icons(&dir, &["b", "c", "d"]));
-        assert_eq!(at(&layout, &Item::Library), (0, 0));
+        assert_eq!(at(&layout, &Item::Launcher), (0, 0));
         assert_eq!(at(&layout, &path(&dir, "b")), (0, 1));
         assert_eq!(at(&layout, &path(&dir, "d")), (1, 0), "column-first");
 
@@ -435,7 +436,7 @@ mod tests {
         layout.set_grid(Grid::new(6, 4));
         layout.sync(icons(&dir, &["a", "b", "c"]));
         let (a, b, c) = (path(&dir, "a"), path(&dir, "b"), path(&dir, "c"));
-        // Library (0,0), a (0,1), b (0,2), c (0,3).
+        // Launcher (0,0), a (0,1), b (0,2), c (0,3).
 
         // a and b, dragged three columns right: the pair keeps its shape.
         layout.move_items(&a, (3, 0), &[a.clone(), b.clone()]);
@@ -450,15 +451,15 @@ mod tests {
         assert_eq!(layout.cell(&c).map(|cell| cell.distance(Cell::new(3, 1))), Some(1), "one cell over");
 
         // Off the edge stops at the edge.
-        layout.move_items(&Item::Library, (40, 40), &[Item::Library]);
-        assert_eq!(at(&layout, &Item::Library), (5, 3));
+        layout.move_items(&Item::Launcher, (40, 40), &[Item::Launcher]);
+        assert_eq!(at(&layout, &Item::Launcher), (5, 3));
         layout.save();
 
         // A restart reads the same places back.
         let mut again = Arrangement::load(Some(dir.clone()));
         again.set_grid(Grid::new(6, 4));
         again.sync(icons(&dir, &["a", "b", "c"]));
-        for item in [&Item::Library, &a, &b, &c] {
+        for item in [&Item::Launcher, &a, &b, &c] {
             assert_eq!(at(&again, item), at(&layout, item));
         }
         fs::remove_dir_all(&dir).expect("cleanup");
@@ -503,7 +504,7 @@ mod tests {
         layout.rename(&b, renamed.clone());
         assert_eq!(at(&layout, &renamed), (4, 3));
 
-        layout.sync(vec![Item::Library, Item::Trash, renamed.clone()]);
+        layout.sync(vec![Item::Launcher, Item::Trash, renamed.clone()]);
         layout.move_items(&Item::Trash, (2, 0), &[Item::Trash]);
         layout.save();
         let file = read(&dir).expect("readable").expect("written");
@@ -513,7 +514,7 @@ mod tests {
         assert_eq!(file.trash, Some([2, 1]), "the Trash's cell, under its own key");
         let mut again = Arrangement::load(Some(dir.clone()));
         again.set_grid(Grid::new(6, 4));
-        again.sync(vec![Item::Library, Item::Trash, renamed.clone()]);
+        again.sync(vec![Item::Launcher, Item::Trash, renamed.clone()]);
         assert_eq!(at(&again, &Item::Trash), (2, 1));
         assert_eq!(file.cells.keys().collect::<Vec<_>>(), ["z"], "a has gone, b is z now");
         assert_eq!(file.cells.get("z"), Some(&[4, 3]));
@@ -533,7 +534,7 @@ mod tests {
         let mut layout = Arrangement::load(Some(dir.clone()));
         layout.set_grid(Grid::new(4, 3));
         layout.sync(icons(&dir, &["a", "b", "c", "d"]));
-        // Library (0,0) a (0,1) b (0,2) c (1,0) d (1,1)
+        // Launcher (0,0) a (0,1) b (0,2) c (1,0) d (1,1)
         assert_eq!(layout.within((0, 0), (1, 1)), icons(&dir, &["a", "c", "d"]));
         assert_eq!(layout.within((-3, 2), (0, 9)), vec![path(&dir, "b")]);
         assert!(layout.within((3, 0), (5, 5)).is_empty());
@@ -547,8 +548,8 @@ mod tests {
         fs::write(dir.join(FILE), format!(r#"{{"zyme_desktop": {VERSION}, "pool": [3, 2]}}"#)).expect("file");
         let mut layout = Arrangement::load(Some(dir.clone()));
         layout.set_grid(Grid::new(6, 4));
-        layout.sync(vec![Item::Library, Item::Trash]);
-        assert_eq!(at(&layout, &Item::Library), (3, 2));
+        layout.sync(vec![Item::Launcher, Item::Trash]);
+        assert_eq!(at(&layout, &Item::Launcher), (3, 2));
         layout.save();
         let file = read(&dir).expect("readable").expect("written");
         assert_eq!((file.library, file.pool), (Some([3, 2]), None), "written under its own key");
@@ -561,10 +562,10 @@ mod tests {
         fs::write(dir.join(FILE), r#"{"zyme_desktop": 9, "pool": [2, 1], "cells": {"../x": [0, 0]}}"#).expect("file");
         let mut layout = Arrangement::load(Some(dir.clone()));
         layout.set_grid(Grid::new(4, 3));
-        layout.sync(vec![Item::Library]);
-        assert_eq!(at(&layout, &Item::Library), (2, 1));
-        assert!(layout.saved.keys().all(|item| *item == Item::Library), "no paths outside the folder");
-        layout.move_items(&Item::Library, (1, 0), &[Item::Library]);
+        layout.sync(vec![Item::Launcher]);
+        assert_eq!(at(&layout, &Item::Launcher), (2, 1));
+        assert!(layout.saved.keys().all(|item| *item == Item::Launcher), "no paths outside the folder");
+        layout.move_items(&Item::Launcher, (1, 0), &[Item::Launcher]);
         layout.save();
         let file = read(&dir).expect("readable").expect("still there");
         assert_eq!(file.zyme_desktop, 9);

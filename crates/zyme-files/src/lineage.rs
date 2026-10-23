@@ -40,8 +40,8 @@ pub struct Strip {
 
 /// The piece's own chain first, then one per layer that records a source.
 /// For a picture from a server, where it was fetched from. Empty when nothing
-/// is recorded. A server's URL is looked for in each of `roots` in turn: the
-/// library's folders; in Files, the open folder and `~/Zyme`'s.
+/// is recorded. A server's URL is looked for in each of `roots` in turn: in
+/// Files, the open folder and `~/Zyme`'s.
 pub fn lineage(item: &Path, roots: &[&Path]) -> Vec<Strip> {
     let Some(manifest) = read_manifest(item) else {
         let origin = provenance::origin(item);

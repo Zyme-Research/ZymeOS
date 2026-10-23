@@ -39,7 +39,7 @@ const BUNDLES: [&str; 2] = ["zyme", "zb"];
 const PIECE: &str = "zyme";
 const MANIFEST: &str = "manifest.json";
 
-/// The library's home folder, `~/Zyme`, on every platform.
+/// `~/Zyme`, where pictures live (Files' first place), on every platform.
 pub fn home() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join("Zyme"))
 }

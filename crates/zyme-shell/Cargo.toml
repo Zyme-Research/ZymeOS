@@ -1,6 +1,6 @@
 [package]
 name = "zyme-shell"
-version = "0.8.2"
+version = "0.9.0"
 description = "Zyme OS desktop shell: desktop, top bar, taskbar and start menu"
 edition.workspace = true
 license.workspace = true
@@ -13,13 +13,15 @@ slint = { workspace = true, features = ["unstable-wgpu-30"] }
 zyme-app.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The desktop: the platform's Desktop folder, read and ordered the way the
-# file browser reads it, with the thumbnails (and cache) it shares with the
-# library. Files open in the platform's default app, as in zyme-files.
+# file browser reads it, with the thumbnails (and cache) it shares with
+# Files. Files open in the platform's default app, as in zyme-files.
 # Without Files' Pull: the desktop links no HTTP client.
 dirs = "7"
 open = "5"
 zyme-files = { path = "../zyme-files", default-features = false }
 zyme-thumbs = { path = "../zyme-thumbs" }
+# Where ~/Zyme is, which the launcher opens Files on.
+zyme-io = { path = "../zyme-io" }
 # Where the icons sit, saved beside them as `.zyme-desktop.json`.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

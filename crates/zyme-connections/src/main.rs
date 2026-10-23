@@ -12,8 +12,8 @@
 //! dragged from a port to a folder, written through `Watch::set`) can be
 //! added on top.
 //!
-//! `io.json` is followed once a second through `zyme_io::Watch`, as the
-//! library does: a change made in Promise or the library shows within one.
+//! `io.json` is followed once a second through `zyme_io::Watch`, as
+//! Files does: a change made in Promise or Files shows within one.
 
 slint::include_modules!();
 

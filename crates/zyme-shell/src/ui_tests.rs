@@ -61,7 +61,7 @@ fn drags_move_the_selection_by_cells_and_bands_select_cells() {
     let ui = Desktop::new().expect("the desktop");
     ui.window().set_size(LogicalSize::new(1280.0, 800.0));
     // The launcher at (0,0), "a" selected at (0,1), "b" at (3,2).
-    let rows = VecModel::from(vec![icon("Library", 0, 0, false), icon("a", 0, 1, true), icon("b", 3, 2, false)]);
+    let rows = VecModel::from(vec![icon("Files", 0, 0, false), icon("a", 0, 1, true), icon("b", 3, 2, false)]);
     let state = ui.global::<ShellState>();
     state.set_desktop(ModelRc::new(rows));
     state.set_desktop_selected(1);
@@ -127,7 +127,7 @@ fn drops_report_the_tile_under_the_pointer_and_ctrl() {
     let ui = Desktop::new().expect("the desktop");
     ui.window().set_size(LogicalSize::new(1280.0, 800.0));
     // The launcher at (0,0), "a" selected at (0,1), the folder "f" at (2,1).
-    let rows = VecModel::from(vec![icon("Library", 0, 0, false), icon("a", 0, 1, true), folder("f", 2, 1)]);
+    let rows = VecModel::from(vec![icon("Files", 0, 0, false), icon("a", 0, 1, true), folder("f", 2, 1)]);
     let state = ui.global::<ShellState>();
     state.set_desktop(ModelRc::new(rows));
     state.set_desktop_selected(1);
@@ -190,7 +190,7 @@ fn ctrl_c_x_v_reach_the_shared_clipboard() {
     i_slint_backend_testing::init_no_event_loop();
     let ui = Desktop::new().expect("the desktop");
     ui.window().set_size(LogicalSize::new(1280.0, 800.0));
-    let rows = VecModel::from(vec![icon("Library", 0, 0, false), icon("a", 0, 1, false)]);
+    let rows = VecModel::from(vec![icon("Files", 0, 0, false), icon("a", 0, 1, false)]);
     let state = ui.global::<ShellState>();
     state.set_desktop(ModelRc::new(rows));
     let asked = Rc::new(RefCell::new(Vec::new()));
@@ -237,7 +237,7 @@ fn the_trash_menu_empties_only_once_asked() {
     let ui = Desktop::new().expect("the desktop");
     ui.window().set_size(LogicalSize::new(1280.0, 800.0));
     let trash = DesktopItem { trash: true, full: true, ..icon("Trash", 0, 1, true) };
-    let rows = VecModel::from(vec![icon("Library", 0, 0, false), trash]);
+    let rows = VecModel::from(vec![icon("Files", 0, 0, false), trash]);
     let state = ui.global::<ShellState>();
     state.set_desktop(ModelRc::new(rows));
     state.set_desktop_selected(1);

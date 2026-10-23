@@ -1,6 +1,6 @@
 //! Files: Zyme's file browser, the same on every platform.
 //!
-//! `zyme-files [PATH]` browses. `zyme-files --pick [--title T] [--kind K]
+//! `zyme-files [PATH]` browses, on `~/Zyme` when no path is given. `zyme-files --pick [--title T] [--kind K]
 //! [--ext png,jpg]` is the picker every app opens through
 //! `zyme_app::pick_file`: it prints the chosen path and exits 0, or exits 1
 //! when the person cancels. `zyme-files --pick --folder [--title T]` chooses a
@@ -23,7 +23,7 @@
 //!
 //! The open folder follows the disk on that same one-second timer: a stamp
 //! of its names, kinds and times (`zyme_files::listing::Stamp`, shared with
-//! the desktop and the library) is compared, and the folder is read again
+//! the desktop) is compared, and the folder is read again
 //! only when it changed. The selection, the scroll position, the filter and
 //! any rename or new-folder prompt stay as they are, as does a name being
 //! typed in the save dialog; a file whose time changed gets a fresh
@@ -259,13 +259,17 @@ impl Transfer {
     }
 }
 
-/// The sidebar: the usual folders that exist here, then the top of the
-/// tree, then the trash when it's offered (browsing, where it
-/// can be listed).
-fn places(trash: bool) -> Vec<(String, Location)> {
+/// The sidebar: `Zyme` (`~/Zyme`, where pictures live) when it exists,
+/// home, the usual folders that exist here, then the top of the tree, then
+/// the trash when it's offered (browsing, where it can be listed).
+fn places(zyme: Option<&Path>, trash: bool) -> Vec<(String, Location)> {
     let home = dirs::home_dir();
-    let mut places: Vec<(String, Location)> =
-        home.iter().map(|home| ("Home".to_owned(), Location::Folder(home.clone()))).collect();
+    let zyme = zyme.filter(|zyme| zyme.is_dir()).map(Path::to_owned);
+    let mut places: Vec<(String, Location)> = zyme
+        .map(|zyme| ("Zyme".to_owned(), Location::Folder(zyme)))
+        .into_iter()
+        .chain(home.iter().map(|home| ("Home".to_owned(), Location::Folder(home.clone()))))
+        .collect();
     for (name, dir) in [
         ("Desktop", dirs::desktop_dir()),
         ("Documents", dirs::document_dir()),
@@ -491,7 +495,7 @@ impl Browser {
             band_base: HashSet::new(),
             back: Vec::new(),
             forward: Vec::new(),
-            places: places(picking.is_none() && ops::TRASH_LISTS),
+            places: places(zyme_io::home().as_deref(), picking.is_none() && ops::TRASH_LISTS),
             show_hidden: false,
             filter: String::new(),
             sort: Column::Name,
@@ -710,9 +714,10 @@ impl Browser {
 
     /// Opens where the window was asked to start: a folder, or a file's
     /// folder with it selected. A picker starts in Pictures, where scans
-    /// and photos land; anything else, at home.
+    /// and photos land; browsing, in `~/Zyme`; either, at home when those
+    /// aren't there.
     fn start_at(&mut self, start: Option<PathBuf>, choosing: bool) {
-        let start = start.or_else(|| if choosing { dirs::picture_dir() } else { None });
+        let start = start.or_else(|| if choosing { dirs::picture_dir() } else { self.zyme.clone() });
         let start = start.filter(|path| path.exists()).or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("/"));
         match (start.is_dir(), start.parent()) {
             (false, Some(parent)) => {
@@ -1785,7 +1790,7 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// `<config>/zyme/files.json`, beside the library's.
+    /// `<config>/zyme/files.json`, beside the other apps' settings.
     fn path() -> Option<PathBuf> {
         dirs::config_dir().map(|config| config.join("zyme").join("files.json"))
     }
@@ -2374,6 +2379,14 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     };
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
     let (pictures, mut views) = futures_channel::mpsc::unbounded();
+    // `~/Zyme` heads the places and is where browsing starts, so it's made
+    // here as the library made it (and `zyme-session` does at login).
+    if !choosing
+        && let Some(zyme) = zyme_io::home()
+        && let Err(err) = std::fs::create_dir_all(&zyme)
+    {
+        eprintln!("zyme-files: can't make {}: {err}", zyme.display());
+    }
     let mut browser = Browser::new(picking, Thumbnailer::new(send.clone()));
     browser.scale = app.window().scale_factor();
     // The large view is for browsing; the pickers stay as they were.
@@ -2922,6 +2935,39 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn zyme_heads_the_places_and_browsing_starts_there() {
+        let scratch = Scratch::new("zyme-place", &["a.png"], &["Zyme"]);
+        let zyme = scratch.0.join("Zyme");
+        let listed = places(Some(&zyme), true);
+        assert_eq!(listed[0], ("Zyme".to_owned(), Location::Folder(zyme.clone())));
+        if let Some(home) = dirs::home_dir() {
+            assert_eq!(listed[1], ("Home".to_owned(), Location::Folder(home)), "home under it");
+        }
+        // Not offered when it isn't there.
+        let gone = scratch.0.join("gone");
+        assert!(!places(Some(&gone), true).iter().any(|(name, _)| name == "Zyme"));
+
+        // Browsing with no path opens on it; a path still wins; a picker
+        // keeps to Pictures (or home).
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut browser = Browser::new(None, Thumbnailer::new(send.clone()));
+        browser.zyme = Some(zyme.clone());
+        browser.start_at(None, false);
+        assert_eq!(browser.dir, zyme);
+        browser.start_at(Some(scratch.0.join("a.png")), false);
+        assert_eq!(browser.dir, scratch.0);
+        let mut picker = Browser::new(Some(Pick::Folder), Thumbnailer::new(send));
+        picker.zyme = Some(zyme.clone());
+        picker.start_at(None, true);
+        assert_ne!(picker.dir, zyme);
+
+        // Gone, browsing falls back to home.
+        browser.zyme = Some(gone);
+        browser.start_at(None, false);
+        assert_eq!(Some(browser.dir.clone()), dirs::home_dir());
     }
 
     fn index_named(browser: &Browser, name: &str) -> usize {

@@ -1,7 +1,7 @@
 //! The central input/output config: `<config>/zyme/io.json`, one entry per
 //! app, naming the folder it draws from and the folder its Save opens in
 //! (`decisions-log.md`, 22 October 2026). The file is the only truth. An
-//! app's own settings, the library and a future node graph are views onto
+//! app's own settings, Files, Connections and a future node graph are views onto
 //! it: each writes only its own change and follows the rest.
 //!
 //! ```json
@@ -166,8 +166,8 @@ impl Config {
     }
 }
 
-/// A folder renamed or moved by `zyme_files::ops` (Files, the desktop, the
-/// library): the user's config follows it. A failure is said on stderr; the
+/// A folder renamed or moved by `zyme_files::ops` (Files, the
+/// desktop): the user's config follows it. A failure is said on stderr; the
 /// rename itself has happened.
 pub fn follow_rename(from: &Path, to: &Path) {
     if let Some(config) = Config::open()
@@ -284,7 +284,7 @@ impl AppIo {
 }
 
 /// Every app's entry, kept in step with the file: the view a tool that
-/// shows the whole config (the library's badges, a node graph) reads. It
+/// shows the whole config (Files' badges, Connections) reads. It
 /// writes one field of one app's entry at a time, read afresh, so whatever
 /// else changed meanwhile is kept.
 #[derive(Debug)]

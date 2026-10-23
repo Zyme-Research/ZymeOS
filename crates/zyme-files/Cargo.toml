@@ -1,6 +1,6 @@
 [package]
 name = "zyme-files"
-version = "0.13.0"
+version = "0.14.0"
 description = "Zyme OS file browser: browse, open and choose files, in the desktop language"
 edition.workspace = true
 license.workspace = true
@@ -22,10 +22,10 @@ open = "5"
 # Finished copies and thumbnails report back to the UI thread.
 futures-channel = "0.3"
 futures-core = "0.3"
-# Thumbnails, and which directories are bundles: shared with the library, so
+# Thumbnails, and which directories are bundles: shared with the desktop, so
 # both use one cache.
 zyme-thumbs = { path = "../zyme-thumbs" }
-# Lineage, in the inspector and the library: derived_from, read from .zyme
+# Lineage, in the inspector: derived_from, read from .zyme
 # manifests.
 zyme-format = { path = "../zyme-format" }
 # A folder renamed or moved is followed in the central input/output config.
@@ -37,14 +37,14 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Pull, in the inspector: fetching from the server over HTTPS (rustls, its own
 # roots), blocking, on a thread of its own; and a random pick, seedable for
 # tests. Files is the one program that links an HTTP client (decisions-log.md,
-# 22 and 23 October 2026); the library uses this copy until it's retired.
+# 22 and 23 October 2026).
 # Optional so the desktop (zyme-shell), which shares the lib crate, links
 # none of it.
 ureq = { version = "3", optional = true }
 fastrand = { version = "2", optional = true }
 
 [features]
-# `zyme_files::pull`: on for Files and the library, off for the desktop.
+# `zyme_files::pull`: on for Files, off for the desktop.
 default = ["pull"]
 pull = ["dep:ureq", "dep:fastrand"]
 

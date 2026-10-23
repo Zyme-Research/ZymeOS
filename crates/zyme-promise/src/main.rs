@@ -43,7 +43,7 @@ const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend
 const SLUG: &str = "promise";
 
 /// How often a change to the config made elsewhere is looked for: the
-/// library's tick.
+/// tick Files follows it on.
 const TICK: Duration = Duration::from_secs(1);
 
 /// How near a press must be to a warp node to take it, in canvas pixels.
@@ -632,7 +632,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // A change made elsewhere (the library, Files following a rename, another
+    // A change made elsewhere (Files' menus or following a rename, another
     // Promise) shows within a second. One stat a second when nothing changed.
     let tick = slint::Timer::default();
     {

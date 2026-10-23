@@ -7,7 +7,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-# Where ~/Zyme is, made at login so the library and the apps find it.
+# Where ~/Zyme is, made at login so Files and the apps find it.
 zyme-io = { path = "../zyme-io" }
 
 # The launcher, Wayfire's config, the session entry a display manager would

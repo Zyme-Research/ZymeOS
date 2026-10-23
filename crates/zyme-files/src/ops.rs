@@ -3,8 +3,8 @@
 //!
 //! A folder renamed or moved here is followed in the central input/output
 //! config (`zyme_io::follow_rename`), so an app pointed at it keeps drawing
-//! from it, or saving to it, wherever it went. Files, the desktop and the
-//! library all rename and move through these.
+//! from it, or saving to it, wherever it went. Files and the desktop
+//! both rename and move through these.
 //!
 //! None of it overwrites. A name that's taken is refused on rename and made
 //! unique on paste (`scan 2.png`), the way every file manager does it.

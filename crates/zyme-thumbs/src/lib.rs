@@ -1,5 +1,5 @@
 //! Thumbnails for every Zyme app's grid, made on worker threads and kept on
-//! disk. `zyme-files` and the library share it, and so share one cache.
+//! disk. `zyme-files` and the desktop share it, and so share one cache.
 //!
 //! The cache follows the freedesktop thumbnail spec: a PNG in
 //! `<cache>/thumbnails/<size>/`, named by the MD5 of the file's URI, carrying
@@ -27,7 +27,7 @@ pub enum Size {
     Normal,
     /// 256px.
     Large,
-    /// 512px: the library's largest grid.
+    /// 512px: Files' largest grid.
     XLarge,
 }
 

@@ -121,6 +121,7 @@ The two shipped apps already define the house style. The polarity between them, 
 - ~~**[decided]** The library holds things *you made*, so lineage matters more than tags.~~ *Revised 14 October 2026:* **[decided]** **tags organise, lineage explains.** Both are first class (`apps/library.md`).
 - **[leaning]** The library and the provenance graph are the same object.
 - **[decided]** *14 October 2026:* **The library's truth is the files.** Lineage is read from each `.zyme` manifest's `derived_from`; any index (SQLite, say) is a cache rebuilt from the files and safe to delete. Library-only data (ratings, tags, annotations), when it arrives, lives on disk beside the files, never only in the index. *A library whose state lives in a database stops being "project = directory + manifest": copy the folder elsewhere and the history is gone. Eagle keeps its truth in its own library folder, and that's the lock-in this avoids.*
+- *23 October 2026:* **[decided]** **The library merged into Files** (`decisions-log.md`, 2026-10-23; `zyme-library` retired in #74). There is one app for folders: Files' media grid, inspector (tags, lineage, Pull, input/output), TAGS and tag views, in your own folders. "The library" in the entries above now names those features of Files; its truth is still the files (`.zyme-library.json` beside them).
 
 ### 4.4 File format
 
@@ -250,7 +251,7 @@ Kept privately by the author.
 | Zyme (desktop) | Card-deck collage. Each card is a constrained Photoshop-like operation, plus deck-building cards that bend draw order. | chance | shipped | P1 | — |
 | Zyme (iOS) | Mobile sketching. Pull a server image, manipulate it via a radial menu, pull again to commit. No layers, no undo. | time | shipped | P2 | — |
 | Brush designer | A simple shader tool that builds brush *masks* from noise or image inputs. Apps decide what a brush does (13 October 2026). | depth | idea | P1 | — |
-| Library / curatorial tool | An Eagle-like hub for things *you made*: tags organise, lineage explains. Auto-imports from the server. | depth | idea | P1 | — |
+| ~~Library / curatorial tool~~ | An Eagle-like hub for things *you made*: tags organise, lineage explains. Auto-imports from the server. *Merged into Files, 23 October 2026.* | depth | retired | P1 | `apps/library.md` |
 | Promise | Collage with no undo and a wearing-down budget per tool. Menus as in Photoshop. The first app that makes `.zyme` pieces (14 October 2026). | other | specced | P1 | `apps/promise.md` |
 | Texture engine | Paper and scan substrate textures from modulated noise seeded with real paper scans. | depth | idea | P2 | — |
 | Time-based collage tool | Collage under a clock, e.g. five seconds per action. | time | idea | P3 | — |
@@ -264,7 +265,7 @@ Blender isn't a Zyme app. *It's a known quantity and integrates in interesting w
 **Brush designer** *(probably first)*. In a reductive workflow, a brush isn't a mark-maker; it's a **lens** that decides how material gets revealed or destroyed. A brush is not just a shape and falloff but a small operator: what it samples, how it displaces, whether it erases softly or tears. It's used for erasing, blurring and smudging, not drawing. **Every other tool consumes the brush format, so it's worth designing properly.** This makes it the signature component. (See §8, item 3: the brush format has no spec yet.)
 - ⚠️ *Superseded on 13 October 2026:* a brush is **a mask, not an operator**. The brush designer is a simple shader tool that builds greyscale masks from noise or image inputs, and saves them in their own format, as Photoshop brushes are images. What a brush does (erase, smudge, displace, tear) is decided by each app that uses it, and differs between them. → `core/brush-format.md`
 
-**Library / curatorial tool.** This is a personally designed equivalent of Eagle (eagle.cool), which organises assets by subject, style, shape, colour and rating, with smart folders, queries, tags, annotations, auto-import, and search by colour, shape, size and resolution. There are two deliberate divergences, both **[decided]**:
+**Library / curatorial tool.** *Retired 23 October 2026: its features are Files' (`decisions-log.md`, 2026-10-23; `apps/library.md`). Kept as history.* This is a personally designed equivalent of Eagle (eagle.cool), which organises assets by subject, style, shape, colour and rating, with smart folders, queries, tags, annotations, auto-import, and search by colour, shape, size and resolution. There are two deliberate divergences, both **[decided]**:
 - **Steal auto-import:** a watched folder the server dumps into.
 - **Change the premise:** Eagle is for found things; this is for things you made, so lineage matters as much as tags. *Revised 14 October 2026 from "lineage beats tags": tags organise, lineage explains (`apps/library.md`).*
 - *14 October 2026:* the library is **the folders you add** to its sidebar, from anywhere on the machine; the server's auto-import folder becomes one of them.

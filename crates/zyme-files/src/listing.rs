@@ -3,8 +3,8 @@
 //! Nothing here touches the UI, so the order and the labels are tested
 //! without a window.
 //!
-//! [`Stamp`] is how an open folder follows the disk: the desktop, the file
-//! browser and the library each poll on a one-second timer they already
+//! [`Stamp`] is how an open folder follows the disk: the desktop and the
+//! file browser each poll on a one-second timer they already
 //! have, comparing a stamp of names, kinds and modification times, and read
 //! the folder again only when it changed. *No watcher dependency, the same
 //! on every platform.* Every entry's time is compared, not just the

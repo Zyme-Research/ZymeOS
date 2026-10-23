@@ -60,7 +60,20 @@ case "${1:-}" in
     rm -rf "$WORK/auto" "$WORK/config"
     cp -r "$HERE/live/auto" "$HERE/live/config" "$WORK/"
     mkdir -p "$WORK/config/packages.chroot"
-    cp "$OUT"/*.deb "$WORK/config/packages.chroot/"
+    # live-build installs every .deb in packages.chroot, so only the current
+    # version of each package the tree still builds goes in: dist/repo keeps
+    # old versions, and packages since retired (zyme-pool, zyme-library).
+    for manifest in "$REPO"/crates/*/Cargo.toml; do
+      grep -q "^\[package.metadata.deb\]" "$manifest" || continue
+      name="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$manifest" | head -n1)"
+      version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$manifest" | head -n1)"
+      cp "$OUT/${name}_${version}"-*.deb "$WORK/config/packages.chroot/"
+    done
+    for control in "$HERE"/meta/*/DEBIAN/control; do
+      name="$(sed -n 's/^Package: *//p' "$control")"
+      version="$(sed -n 's/^Version: *//p' "$control")"
+      cp "$OUT/${name}_${version}"_*.deb "$WORK/config/packages.chroot/"
+    done
     # live-build needs root: it debootstraps, mounts /proc and /sys and chroots.
     # --privileged gives container-root those powers inside your user namespace.
     podman run --rm --privileged \

@@ -146,7 +146,7 @@ impl Graph {
     }
 }
 
-/// An app's name from its slug, as the library's menus show it: `promise`
+/// An app's name from its slug, as Files' menus show it: `promise`
 /// is Promise, `brush-designer` Brush designer.
 pub fn app_name(slug: &str) -> String {
     let words = slug.replace(['-', '_'], " ");

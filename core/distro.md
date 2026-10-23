@@ -26,7 +26,7 @@ Zyme OS on Linux is a **Debian derivative**: stock Debian stable, plus a Zyme ap
   | 2. Integrate | `build/zbuild` → `.deb` in `dist/repo` → `zbuild serve` → `apt upgrade` in the VM | minutes |
   | 3. Release | ISO recipe pulls from the same repo → boot fresh in QEMU | tens of minutes |
 
-- **The ISO is built with `live-build`** from `build/live/` (`auto/config` plus `config/` overlays), via `build/zbuild iso`, inside the trixie build container. *Debian's own tool for live images, with a plain-file recipe.* Zyme `.deb`s from `dist/repo` are copied into `config/packages.chroot` for each build.
+- **The ISO is built with `live-build`** from `build/live/` (`auto/config` plus `config/` overlays), via `build/zbuild iso`, inside the trixie build container. *Debian's own tool for live images, with a plain-file recipe.* Zyme `.deb`s from `dist/repo` are copied into `config/packages.chroot` for each build: only the current version of each package the tree still builds (*#74: live-build installs every `.deb` there, so the old versions and retired packages `dist/repo` keeps, `zyme-pool` and `zyme-library`, were landing in the image*).
 - **Recommends are installed** (`--apt-recommends true`), as on a netinst install. *Without them the live user, D-Bus and logind silently go missing. They cost ~30 MB.*
 - **Boot menus time out after 3 s.** The stock GRUB (UEFI) and isolinux (BIOS) templates live in `build/live/config/bootloaders/`. *Old studio hardware may only boot BIOS, so both are kept.*
 - **No password SSH on the live system** (live-config's default). Test through the console.

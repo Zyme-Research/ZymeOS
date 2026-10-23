@@ -16,8 +16,7 @@
 //!
 //! Adapted from the retired Pool's sync (`zyme-pool`, `sync.rs`). Moved here
 //! from the library as it merges into Files (`decisions-log.md`,
-//! 2026-10-23): Files pulls from its inspector, and the library uses this
-//! copy until it's retired.
+//! 2026-10-23): Files pulls from its inspector.
 
 use std::collections::HashSet;
 use std::fs;
