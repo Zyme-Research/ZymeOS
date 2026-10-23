@@ -2380,9 +2380,9 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
     let (pictures, mut views) = futures_channel::mpsc::unbounded();
     // `~/Zyme` heads the places and is where browsing starts, so it's made
-    // here as the library made it (and `zyme-session` does at login).
+    // here with `Default` in it, as `zyme-session` does at login.
     if !choosing
-        && let Some(zyme) = zyme_io::home()
+        && let Some(zyme) = zyme_io::default_input()
         && let Err(err) = std::fs::create_dir_all(&zyme)
     {
         eprintln!("zyme-files: can't make {}: {err}", zyme.display());

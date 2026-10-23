@@ -1,7 +1,8 @@
 //! Starts the Zyme session: Wayfire, configured to manage windows and stay
 //! out of the way, which then starts `zyme-shell --panels` (`CONTEXT.md` §4.2).
 //!
-//! It makes `~/Zyme`, where pictures live, if it's missing, names the
+//! It makes `~/Zyme/Default`, where pictures live and every app draws from
+//! until pointed elsewhere, if it's missing, names the
 //! desktop for the apps that ask (portals, `OnlyShowIn=`), lets Slint apps
 //! draw without a Vulkan GPU, sends the session's output to a log file
 //! instead of the console, and then becomes Wayfire. Everything else
@@ -35,9 +36,10 @@ fn on_virtio_gpu() -> bool {
 }
 
 fn main() -> ExitCode {
-    // Where pictures live (`decisions-log.md`, 22 October 2026). Not having
-    // one isn't a reason to refuse a session.
-    if let Some(zyme) = zyme_io::home()
+    // Where pictures live and every input starts (`decisions-log.md`,
+    // 22 October 2026), there before any app is opened so pictures can be put
+    // in it first. Not having one isn't a reason to refuse a session.
+    if let Some(zyme) = zyme_io::default_input()
         && let Err(err) = fs::create_dir_all(&zyme)
     {
         eprintln!("zyme-session: can't make {}: {err}", zyme.display());

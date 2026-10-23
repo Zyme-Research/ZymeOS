@@ -10,6 +10,12 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## — Make ~/Zyme/Default at login (2026-10-23)
+What: zyme-session 0.1.10 makes `~/Zyme/Default` at login (it made only `~/Zyme`), and zyme-files 0.14.1 makes it when it starts browsing (macOS and Windows have no session). Default is there before any app opens, so pictures can go in first. Each app still makes its own `<slug>_output` when it first opens.
+Where: master (direct request, no issue)
+Choices: both use `zyme_io::default_input()`. Verified: Clippy and tests clean. zyme-files under a throwaway HOME made `~/Zyme/Default`. The session itself was not run.
+Files: crates/zyme-session/{src/main.rs,Cargo.toml}, crates/zyme-files/{src/main.rs,Cargo.toml}, components.md
+
 ## [47] #74 — Retire zyme-library: Files is the one app for folders (2026-10-23)
 What: `crates/zyme-library` (crate, package, `.desktop` entry) is gone and `zyme-desktop` 0.3.0 no longer depends on it. zyme-files 0.14.0: `Zyme` heads the places above Home and browsing with no path opens on `~/Zyme`. zyme-shell 0.9.0: the desktop's top-left launcher is labelled Files, uses Files' glyph and opens `zyme-files ~/Zyme`.
 Where: PR #82
