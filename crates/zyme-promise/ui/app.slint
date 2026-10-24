@@ -8,6 +8,10 @@
 // (src/keys.rs); a control with a key names it on hover.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZSlider } from "@zyme/controls.slint";
+import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
+
+// The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
+export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
 
 export struct ToolButton {
     name: string,
@@ -25,49 +29,6 @@ export struct LayerRow {
     name: string,
     blend: string,
     current: bool,
-}
-
-// A key-down as the dispatcher sees it. `command` is Mod: Slint reports Cmd
-// as Control on macOS. `typing`: a text field inside has the keys. `shift`
-// is filled in by Rust from winit's Shift (zyme-canvas): Slint's can stick.
-export struct KeyPress {
-    text: string,
-    command: bool,
-    shift: bool,
-    alt: bool,
-    repeat: bool,
-    typing: bool,
-}
-
-// A row of the Keys sheet.
-export struct KeyRow {
-    keys: string,
-    what: string,
-}
-
-// A warp lattice node, in canvas pixels.
-export struct Node {
-    x: float,
-    y: float,
-}
-
-// The current layer's bounds, in canvas pixels: x0..x1, y0..y1.
-export struct Bounds {
-    x0: float,
-    y0: float,
-    x1: float,
-    y1: float,
-}
-
-// A layer that hangs off the canvas: its own pixels and where it lies, in
-// canvas pixels. Only what's past the canvas's edge shows.
-export struct Loose {
-    image: image,
-    x: float,
-    y: float,
-    width: float,
-    height: float,
-    opacity: float,
 }
 
 component Label inherits Text {
@@ -170,77 +131,19 @@ export component App inherits AppWindow {
     preferred-width: 1280px;
     preferred-height: 880px;
 
-    in property <image> canvas;
-    in property <int> canvas-width: 1600;
-    in property <int> canvas-height: 2000;
     in property <[ToolButton]> tools;
     in property <string> tool-name;
     in property <string> imports-left;
     in property <bool> can-import;
-    // Which settings the current tool has.
-    in property <bool> brush;
+    // Which settings the current tool has (whether it's a brush is
+    // `CanvasState.brush`, and its size `CanvasState.size`).
     in property <bool> blur;
-    // The brush's diameter in screen pixels, 6–300.
-    in-out property <float> size;
     in-out property <float> softness;
     in-out property <float> strength;
     in-out property <float> radius;
     in property <[LayerRow]> layers;
     // The current layer's blend mode, as an index into the five, or -1.
     in property <int> blend: -1;
-    in property <[Node]> nodes;
-    // The warp lattice's lines along the bent surface, as path commands in
-    // canvas pixels; empty when there's no lattice.
-    in property <string> guides;
-    // The crop matte's hole, the canvas on screen, held to a pixel past the
-    // view on each side.
-    private property <float> hole-x0: max(root.origin-x, -1);
-    private property <float> hole-y0: max(root.origin-y, -1);
-    private property <float> hole-x1: min(root.origin-x + root.canvas-width * root.zoom, view.width / 1px + 1);
-    private property <float> hole-y1: min(root.origin-y + root.canvas-height * root.zoom, view.height / 1px + 1);
-    in property <[Loose]> overhang;
-    // Move's handles on the current layer: shown, its bounds, and the one
-    // being dragged (an index into `grip-at`), or -1.
-    in property <bool> grips;
-    in property <Bounds> bounds;
-    in property <int> scaling: -1;
-    // The eight handles, clockwise from the top left, as fractions of the
-    // bounds: the order of Rust's `Handle::ALL`.
-    property <[{fx: float, fy: float}]> grip-at: [
-        { fx: 0, fy: 0 }, { fx: 0.5, fy: 0 }, { fx: 1, fy: 0 }, { fx: 1, fy: 0.5 },
-        { fx: 1, fy: 1 }, { fx: 0.5, fy: 1 }, { fx: 0, fy: 1 }, { fx: 0, fy: 0.5 },
-    ];
-    // The bounds on screen, in screen pixels from the view's top left.
-    private property <float> grip-x0: root.origin-x + root.bounds.x0 * root.zoom;
-    private property <float> grip-y0: root.origin-y + root.bounds.y0 * root.zoom;
-    private property <float> grip-x1: root.origin-x + root.bounds.x1 * root.zoom;
-    private property <float> grip-y1: root.origin-y + root.bounds.y1 * root.zoom;
-    // The handle under the pointer, for its cursor (Rust's hit test, 14
-    // screen px, decides what a press takes), or -1.
-    private property <int> grip-under: !root.grips || !touch.has-hover ? -1
-        : root.near(0, 0) ? 0 : root.near(0.5, 0) ? 1 : root.near(1, 0) ? 2 : root.near(1, 0.5) ? 3
-        : root.near(1, 1) ? 4 : root.near(0.5, 1) ? 5 : root.near(0, 1) ? 6 : root.near(0, 0.5) ? 7 : -1;
-    private property <int> grip-cursor: root.scaling >= 0 ? root.scaling : root.grip-under;
-    pure function near(fx: float, fy: float) -> bool {
-        let hx = root.grip-x0 + (root.grip-x1 - root.grip-x0) * fx;
-        let hy = root.grip-y0 + (root.grip-y1 - root.grip-y0) * fy;
-        let dx = touch.mouse-x / 1px - hx;
-        let dy = touch.mouse-y / 1px - hy;
-        return dx * dx + dy * dy <= 14 * 14;
-    }
-    // The camera: screen pixels per canvas pixel, and where the canvas's
-    // top left corner is in the view, in screen pixels.
-    in property <float> zoom: 0.36;
-    in property <float> origin-x;
-    in property <float> origin-y;
-    // A navigation key is held, so a press pans; and a pan is under way.
-    in property <bool> hand;
-    in property <bool> panning;
-    // A Shift + drag resize is under way, and the ring stays where it was
-    // pressed, in screen pixels.
-    in property <bool> resizing;
-    in property <float> ring-x;
-    in property <float> ring-y;
     in property <string> status;
     // The Keys sheet is open, and what it lists; Mod's name ("Ctrl", "Cmd").
     in-out property <bool> keys-open;
@@ -264,22 +167,8 @@ export component App inherits AppWindow {
     callback layer-chosen(int);
     callback blend-chosen(int);
     callback settings-changed();
-    // Pointer events in the view, in screen pixels from its top left; the
-    // press says whether Ctrl/Cmd was down. Shift isn't read here: Slint's
-    // can stick on some layouts, so Promise keeps its own from the keys.
-    callback pressed(float, float, bool);
-    callback moved(float, float);
-    callback released();
-    // Ctrl/Cmd + scroll at a point, by the wheel's vertical delta.
-    callback zoomed(float, float, float);
-    callback fit();
-    callback view-resized(float, float);
     // A key-down, to the dispatcher: true if something took it.
     callback dispatch(KeyPress) -> bool;
-    // Space (true) or Ctrl/Cmd went up. Their key-downs are dispatched.
-    callback nav-key(bool, bool);
-    // The keys went elsewhere (the window lost focus): the hand drops.
-    callback keys-lost();
     callback choose-input();
     callback choose-output();
 
@@ -304,10 +193,10 @@ export component App inherits AppWindow {
 
     keys := FocusScope {
         init => { self.focus(); }
-        focus-lost(reason) => { root.keys-lost(); }
+        focus-lost(reason) => { CanvasState.keys-lost(); }
         key-released(event) => {
-            if event.text == " " { root.nav-key(true, false); return accept; }
-            if event.text == Key.Control { root.nav-key(false, false); return accept; }
+            if event.text == " " { CanvasState.nav-key(true, false); return accept; }
+            if event.text == Key.Control { CanvasState.nav-key(false, false); return accept; }
             reject
         }
         key-pressed(event) => {
@@ -411,194 +300,9 @@ export component App inherits AppWindow {
                 }
                 VRule { }
 
-                // The pasteboard: the canvas in a dark void, under the camera.
-                view := Rectangle {
-                    background: #0e0e0f;
-                    clip: true;
-                    changed width => { root.view-resized(self.width / 1px, self.height / 1px); }
-                    changed height => { root.view-resized(self.width / 1px, self.height / 1px); }
-
-                    // What hangs off the canvas, under it: the canvas covers
-                    // the rest.
-                    for loose in root.overhang: Image {
-                        source: loose.image;
-                        x: (root.origin-x + loose.x * root.zoom) * 1px;
-                        y: (root.origin-y + loose.y * root.zoom) * 1px;
-                        width: loose.width * root.zoom * 1px;
-                        height: loose.height * root.zoom * 1px;
-                        opacity: loose.opacity;
-                    }
-
-                    picture := Image {
-                        source: root.canvas;
-                        x: root.origin-x * 1px;
-                        y: root.origin-y * 1px;
-                        width: root.canvas-width * root.zoom * 1px;
-                        height: root.canvas-height * root.zoom * 1px;
-                    }
-
-                    // The crop: everything off the canvas dimmed, one
-                    // even-odd fill, and a hairline at the edge, since what
-                    // hangs over it hides the edge just when it matters.
-                    // The hole is held to a pixel past the view: FemtoVG
-                    // stops drawing every stroke in the window (borders,
-                    // the warp lattice) once it reaches far beyond it.
-                    Path {
-                        width: parent.width;
-                        height: parent.height;
-                        viewbox-width: self.width / 1px;
-                        viewbox-height: self.height / 1px;
-                        fill: rgba(18, 18, 20, 0.62);
-                        fill-rule: evenodd;
-                        MoveTo { x: 0; y: 0; }
-                        LineTo { x: view.width / 1px; y: 0; }
-                        LineTo { x: view.width / 1px; y: view.height / 1px; }
-                        LineTo { x: 0; y: view.height / 1px; }
-                        Close { }
-                        MoveTo { x: root.hole-x0; y: root.hole-y0; }
-                        LineTo { x: root.hole-x1; y: root.hole-y0; }
-                        LineTo { x: root.hole-x1; y: root.hole-y1; }
-                        LineTo { x: root.hole-x0; y: root.hole-y1; }
-                        Close { }
-                    }
-                    Rectangle {
-                        x: picture.x - Theme.hairline;
-                        y: picture.y - Theme.hairline;
-                        width: picture.width + 2 * Theme.hairline;
-                        height: picture.height + 2 * Theme.hairline;
-                        border-width: Theme.hairline;
-                        border-color: Theme.line;
-                    }
-
-                    // The lattice's lines, along the surface the warp bends,
-                    // dark under light so they show on any picture, at a
-                    // width the zoom doesn't change. The path is in canvas
-                    // pixels, fitted to the canvas on screen and not clipped
-                    // to it.
-                    if root.guides != "": Path {
-                        x: picture.x;
-                        y: picture.y;
-                        width: picture.width;
-                        height: picture.height;
-                        viewbox-width: root.canvas-width;
-                        viewbox-height: root.canvas-height;
-                        commands: root.guides;
-                        stroke: #000000a0;
-                        stroke-width: 2px;
-                    }
-                    if root.guides != "": Path {
-                        x: picture.x;
-                        y: picture.y;
-                        width: picture.width;
-                        height: picture.height;
-                        viewbox-width: root.canvas-width;
-                        viewbox-height: root.canvas-height;
-                        commands: root.guides;
-                        stroke: #ffffffc0;
-                        stroke-width: 1px;
-                    }
-
-                    for node in root.nodes: Rectangle {
-                        x: picture.x + node.x * root.zoom * 1px - 5px;
-                        y: picture.y + node.y * root.zoom * 1px - 5px;
-                        width: 10px;
-                        height: 10px;
-                        background: Theme.ground;
-                        border-width: Theme.hairline;
-                        border-color: Theme.ink;
-                    }
-
-                    // Move's handles: the layer's bounds as a hairline, light
-                    // over dark, and eight squares at its corners and edges,
-                    // their size on the screen whatever the zoom.
-                    if root.grips: Rectangle {
-                        x: (root.grip-x0 - 1) * 1px;
-                        y: (root.grip-y0 - 1) * 1px;
-                        width: (root.grip-x1 - root.grip-x0 + 2) * 1px;
-                        height: (root.grip-y1 - root.grip-y0 + 2) * 1px;
-                        border-width: Theme.hairline;
-                        border-color: #000000a0;
-                        Rectangle {
-                            x: 1px;
-                            y: 1px;
-                            width: parent.width - 2px;
-                            height: parent.height - 2px;
-                            border-width: Theme.hairline;
-                            border-color: #ffffffc0;
-                        }
-                    }
-                    if root.grips: Rectangle {
-                        x: 0;
-                        y: 0;
-                        width: parent.width;
-                        height: parent.height;
-                        for at in root.grip-at: Rectangle {
-                            x: (root.grip-x0 + (root.grip-x1 - root.grip-x0) * at.fx) * 1px - 5px;
-                            y: (root.grip-y0 + (root.grip-y1 - root.grip-y0) * at.fy) * 1px - 5px;
-                            width: 10px;
-                            height: 10px;
-                            background: #ffffff;
-                            border-width: Theme.hairline;
-                            border-color: #000000;
-                        }
-                    }
-
-                    // The brush's size, as a ring dark and light so it shows
-                    // on any picture. Its size is on the screen, whatever the
-                    // zoom; a resize holds it where it was pressed.
-                    if root.brush && (touch.has-hover || root.resizing) && !root.hand && !root.panning: Rectangle {
-                        width: root.size * 1px;
-                        height: self.width;
-                        x: (root.resizing ? root.ring-x * 1px : touch.mouse-x) - self.width / 2;
-                        y: (root.resizing ? root.ring-y * 1px : touch.mouse-y) - self.height / 2;
-                        border-radius: self.width / 2;
-                        border-width: Theme.hairline;
-                        border-color: #000000a0;
-                        Rectangle {
-                            x: 1px;
-                            y: 1px;
-                            width: parent.width - 2px;
-                            height: parent.height - 2px;
-                            border-radius: self.width / 2;
-                            border-width: Theme.hairline;
-                            border-color: #ffffffc0;
-                        }
-                    }
-
-                    // The whole view takes the pointer, so a stroke or a move
-                    // can start off the canvas.
-                    touch := TouchArea {
-                        mouse-cursor: root.panning ? MouseCursor.grabbing : root.hand ? MouseCursor.grab : root.brush ? MouseCursor.crosshair
-                            : root.grip-cursor == 0 || root.grip-cursor == 4 ? MouseCursor.nwse-resize
-                            : root.grip-cursor == 2 || root.grip-cursor == 6 ? MouseCursor.nesw-resize
-                            : root.grip-cursor == 1 || root.grip-cursor == 5 ? MouseCursor.ns-resize
-                            : root.grip-cursor == 3 || root.grip-cursor == 7 ? MouseCursor.ew-resize
-                            : MouseCursor.default;
-                        pointer-event(event) => {
-                            if event.button == PointerEventButton.left {
-                                if event.kind == PointerEventKind.down {
-                                    root.pressed(self.mouse-x / 1px, self.mouse-y / 1px, event.modifiers.control);
-                                } else if event.kind == PointerEventKind.up {
-                                    root.released();
-                                }
-                            }
-                        }
-                        moved => {
-                            if self.pressed {
-                                root.moved(self.mouse-x / 1px, self.mouse-y / 1px);
-                            }
-                        }
-                        // Ctrl/Cmd + scroll zooms toward the cursor; plain
-                        // scroll does nothing.
-                        scroll-event(event) => {
-                            if event.modifiers.control {
-                                root.zoomed(self.mouse-x / 1px, self.mouse-y / 1px, event.delta-y / 1px);
-                                return accept;
-                            }
-                            reject
-                        }
-                    }
-                }
+                // The pasteboard: the canvas in a dark void, under the camera
+                // (`@zyme/canvas.slint`, shared with Z).
+                CanvasView { }
                 VRule { }
 
                 // The tool's settings, then the layers.
@@ -611,20 +315,20 @@ export component App inherits AppWindow {
                     Label {
                         text: root.tool-name.to-uppercase();
                     }
-                    if root.brush: ZSlider {
+                    if CanvasState.brush: ZSlider {
                         label: "Size";
-                        value <=> root.size;
+                        value <=> CanvasState.size;
                         minimum: 6;
                         maximum: 300;
                         integer: true;
                         changed => { root.settings-changed(); }
                     }
-                    if root.brush: ZSlider {
+                    if CanvasState.brush: ZSlider {
                         label: "Softness";
                         value <=> root.softness;
                         changed => { root.settings-changed(); }
                     }
-                    if root.brush: ZSlider {
+                    if CanvasState.brush: ZSlider {
                         label: "Strength";
                         value <=> root.strength;
                         minimum: 0.05;

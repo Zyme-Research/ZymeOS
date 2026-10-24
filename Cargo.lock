@@ -6644,3 +6644,18 @@ dependencies = [
  "zyme-brush",
  "zyme-format",
 ]
+
+[[package]]
+name = "zyme-z"
+version = "0.1.0"
+dependencies = [
+ "futures-channel",
+ "image",
+ "slint",
+ "slint-build",
+ "zyme-app",
+ "zyme-canvas",
+ "zyme-files",
+ "zyme-format",
+ "zyme-io",
+]

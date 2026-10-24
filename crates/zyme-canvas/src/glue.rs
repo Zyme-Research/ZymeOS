@@ -1,0 +1,238 @@
+//! The window glue every app on the canvas shares: putting a `Canvas` on
+//! screen through `@zyme/canvas.slint`'s `CanvasState`, drawing the frames a
+//! drag asks for, and answering the view's own callbacks (move, zoom,
+//! resize, the navigation keys going up, focus loss, Shift from winit).
+//!
+//! It's a macro because the Slint types it fills are generated in each app
+//! (`slint::include_modules!()`): `canvas_glue!(App, Studio)` writes these
+//! functions into the app, against its own `App`, `CanvasState`, `Node`,
+//! `Bounds`, `Loose` and `KeyPress`, which its `app.slint` exports from
+//! `@zyme/canvas.slint`. `Studio` is the app's own state, with its canvas in
+//! a field named `canvas`. What a press and a release mean (the status line,
+//! a budget's word) stays the app's: it answers `CanvasState`'s `pressed` and
+//! `released` itself.
+//!
+//! The functions:
+//! - `redraw(app, canvas)`: the changed part of the piece, and what hangs off.
+//! - `show_overhang`, `show_lattice`, `show_grips`, `show_camera`,
+//!   `show_size`, `show_tool` (whether the tool has a ring, and its size).
+//! - `ask_frame(weak, studio)`: the frame a drag asked for, on the next turn.
+//! - `key_press(press)`: the window's key-down, for the dispatcher.
+//! - `wire_canvas(app, studio)`: hooks up `moved`, `zoomed`, `view-resized`,
+//!   `nav-key`, `keys-lost` and Shift. After a `moved` that changes only
+//!   the camera or the size, the app has nothing to do; one that asks for a
+//!   frame gets it.
+
+/// Writes the canvas glue into an app: see the module's doc.
+#[macro_export]
+macro_rules! canvas_glue {
+    ($app:ident, $studio:ty) => {
+        /// The changed part of the piece, and what hangs off the canvas: a
+        /// layer moved wholly off the canvas changes nothing on it, but
+        /// still shows past its edge.
+        #[allow(dead_code)]
+        fn redraw<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &mut $crate::Canvas<T, B>) {
+            use ::slint::ComponentHandle as _;
+            if let Some(image) = canvas.piece.redraw() {
+                app.global::<CanvasState>().set_canvas(image);
+            }
+            show_overhang(app, canvas);
+        }
+
+        /// The layers that hang off the canvas, shown past its edge under
+        /// the matte.
+        #[allow(dead_code)]
+        fn show_overhang<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &mut $crate::Canvas<T, B>) {
+            use ::slint::ComponentHandle as _;
+            let overhang: Vec<Loose> = canvas
+                .piece
+                .overhang()
+                .into_iter()
+                .map(|o| Loose {
+                    image: o.image,
+                    x: o.at.x0 as f32,
+                    y: o.at.y0 as f32,
+                    width: (o.at.x1 - o.at.x0) as f32,
+                    height: (o.at.y1 - o.at.y0) as f32,
+                    opacity: o.opacity,
+                })
+                .collect();
+            app.global::<CanvasState>().set_overhang(::slint::ModelRc::new(::slint::VecModel::from(overhang)));
+        }
+
+        /// The warp lattice: its nodes and its lines along the surface.
+        #[allow(dead_code)]
+        fn show_lattice<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
+            use ::slint::ComponentHandle as _;
+            let state = app.global::<CanvasState>();
+            let nodes: Vec<Node> = canvas.nodes().into_iter().map(|(x, y)| Node { x, y }).collect();
+            state.set_nodes(::slint::ModelRc::new(::slint::VecModel::from(nodes)));
+            state.set_guides(canvas.guides().into());
+        }
+
+        /// The current layer's bounds and handles, while Move is the tool,
+        /// and the handle being dragged (its index in `Handle::ALL`), or -1.
+        #[allow(dead_code)]
+        fn show_grips<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
+            use ::slint::ComponentHandle as _;
+            let state = app.global::<CanvasState>();
+            let grips = canvas.grips();
+            state.set_grips(grips.is_some());
+            let rect = grips.unwrap_or($crate::rect::Rect::sized(0, 0, 0, 0));
+            state.set_bounds(Bounds { x0: rect.x0 as f32, y0: rect.y0 as f32, x1: rect.x1 as f32, y1: rect.y1 as f32 });
+            let dragged = canvas.scaling().and_then(|handle| $crate::scale::Handle::ALL.iter().position(|&h| h == handle));
+            state.set_scaling(dragged.map_or(-1, |i| i as i32));
+        }
+
+        /// Where the camera has the canvas, and whether the hand is out.
+        #[allow(dead_code)]
+        fn show_camera<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
+            use ::slint::ComponentHandle as _;
+            let state = app.global::<CanvasState>();
+            let (x, y) = canvas.camera.origin();
+            state.set_zoom(canvas.camera.zoom());
+            state.set_origin_x(x);
+            state.set_origin_y(y);
+            state.set_hand(canvas.hand.armed());
+            state.set_panning(canvas.panning());
+        }
+
+        /// The brush's size, and where a resize holds the ring.
+        #[allow(dead_code)]
+        fn show_size<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
+            use ::slint::ComponentHandle as _;
+            let state = app.global::<CanvasState>();
+            state.set_size(canvas.settings().size);
+            let at = canvas.resizing();
+            state.set_resizing(at.is_some());
+            let (x, y) = at.unwrap_or_default();
+            state.set_ring_x(x);
+            state.set_ring_y(y);
+        }
+
+        /// Whether the tool in hand has a ring, and its size.
+        #[allow(dead_code)]
+        fn show_tool<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
+            use ::slint::ComponentHandle as _;
+            let state = app.global::<CanvasState>();
+            state.set_brush($crate::Tool::kind(canvas.tool()).is_brush());
+            state.set_size(canvas.settings().size);
+        }
+
+        /// Draws the frame a move asked for on the next turn of the event
+        /// loop, after the moves already waiting have been handled. The
+        /// borrow is taken only then; if a handler holds it, the frame waits
+        /// another turn.
+        #[allow(dead_code)]
+        fn ask_frame(weak: ::slint::Weak<$app>, studio: ::std::rc::Rc<::std::cell::RefCell<$studio>>) {
+            use ::slint::ComponentHandle as _;
+            ::slint::Timer::single_shot(::std::time::Duration::ZERO, move || {
+                let Some(app) = weak.upgrade() else { return };
+                let Ok(mut s) = studio.try_borrow_mut() else { return ask_frame(weak, ::std::rc::Rc::clone(&studio)) };
+                if let Some(image) = s.canvas.frame() {
+                    app.global::<CanvasState>().set_canvas(image);
+                }
+                show_overhang(&app, &mut s.canvas);
+                if s.canvas.warping() {
+                    show_lattice(&app, &s.canvas);
+                }
+                // A move or a resize carries the handles with the layer.
+                show_grips(&app, &s.canvas);
+            });
+        }
+
+        /// A key-down as the window built it, for the canvas's dispatcher.
+        #[allow(dead_code)]
+        fn key_press(press: KeyPress) -> $crate::keys::KeyPress {
+            $crate::keys::KeyPress {
+                text: press.text.into(),
+                command: press.command,
+                shift: press.shift,
+                alt: press.alt,
+                repeat: press.repeat,
+                typing: press.typing,
+            }
+        }
+
+        /// Hooks up the view's callbacks that are the canvas's alone: a
+        /// drag's move, Ctrl/Cmd + scroll, the view's size, Space or Ctrl/Cmd
+        /// going up, the window losing the keys, and Shift from winit's
+        /// modifier state, which sees every release that Slint's key events
+        /// miss (`zyme_canvas::keys::ShiftKey`).
+        #[allow(dead_code)]
+        fn wire_canvas(app: &$app, studio: &::std::rc::Rc<::std::cell::RefCell<$studio>>) {
+            use ::slint::ComponentHandle as _;
+            use ::std::rc::Rc;
+            let state = app.global::<CanvasState>();
+            {
+                let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+                state.on_moved(move |x, y| {
+                    let moved = studio.borrow_mut().canvas.pointer_moved(x, y);
+                    match moved {
+                        $crate::Moved::Camera => {
+                            if let Some(app) = weak.upgrade() {
+                                show_camera(&app, &studio.borrow().canvas);
+                            }
+                        }
+                        $crate::Moved::Size => {
+                            if let Some(app) = weak.upgrade() {
+                                show_size(&app, &studio.borrow().canvas);
+                            }
+                        }
+                        $crate::Moved::Frame => ask_frame(weak.clone(), Rc::clone(&studio)),
+                        $crate::Moved::Nothing => {}
+                    }
+                });
+            }
+            {
+                let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+                state.on_zoomed(move |x, y, delta| {
+                    let Some(app) = weak.upgrade() else { return };
+                    let mut s = studio.borrow_mut();
+                    s.canvas.camera.wheel((x, y), delta);
+                    if s.canvas.view_moved() {
+                        ask_frame(weak.clone(), Rc::clone(&studio));
+                    }
+                    show_camera(&app, &s.canvas);
+                });
+            }
+            {
+                let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+                state.on_view_resized(move |width, height| {
+                    let Some(app) = weak.upgrade() else { return };
+                    let mut s = studio.borrow_mut();
+                    if s.canvas.camera.set_view(width, height) {
+                        if s.canvas.view_moved() {
+                            ask_frame(weak.clone(), Rc::clone(&studio));
+                        }
+                        show_camera(&app, &s.canvas);
+                    }
+                });
+            }
+            {
+                let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+                state.on_nav_key(move |space, down| {
+                    let Some(app) = weak.upgrade() else { return };
+                    let mut s = studio.borrow_mut();
+                    let key = if space { $crate::camera::NavKey::Space } else { $crate::camera::NavKey::Control };
+                    s.canvas.hand.key(key, down);
+                    show_camera(&app, &s.canvas);
+                });
+            }
+            {
+                let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+                state.on_keys_lost(move || {
+                    let Some(app) = weak.upgrade() else { return };
+                    let mut s = studio.borrow_mut();
+                    s.canvas.hand.drop_keys();
+                    s.canvas.shift.lost();
+                    show_camera(&app, &s.canvas);
+                });
+            }
+            {
+                let studio = Rc::clone(studio);
+                $crate::keys::follow_winit_shift(app.window(), move |held| studio.borrow_mut().canvas.shift.set(held));
+            }
+        }
+    };
+}

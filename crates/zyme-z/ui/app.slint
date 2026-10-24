@@ -1,0 +1,513 @@
+// Z: the master canvas app, every canvas tool with no limits (apps/z.md).
+// Promise's window without its opinion: the tools run down the left and
+// never fade; the canvas is in the middle, a page on a pasteboard under the
+// camera (`@zyme/canvas.slint`, shared with Promise); the tool's settings
+// and the layers are on the right. Import (at random from the input folder),
+// Open image… (chosen in Files' picker), Settings, New, Save and Save As are
+// along the top; Settings opens a panel under it with the input and output
+// folders, which are Z's entry in the central io.json. Keys (and `?`) opens
+// the Keys sheet. Every key-down goes to Rust's one dispatcher
+// (src/keys.rs); a control with a key names it on hover.
+import { Theme, AppWindow } from "@zyme/theme.slint";
+import { ZButton, ZSlider } from "@zyme/controls.slint";
+import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
+
+// The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
+export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
+
+export struct ToolButton {
+    name: string,
+    key: string,
+    active: bool,
+}
+
+// Top first.
+export struct LayerRow {
+    name: string,
+    blend: string,
+    current: bool,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component HRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+component VRule inherits Rectangle {
+    width: Theme.hairline;
+    background: Theme.line;
+}
+
+// A tool: its key large, its name small. Nothing runs out.
+component ToolTile inherits Rectangle {
+    in property <ToolButton> tool;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+
+    height: 56px;
+    border-width: Theme.hairline;
+    border-color: root.tool.active ? Theme.ink : touch.has-hover ? Theme.line : transparent;
+    background: root.tool.active ? Theme.wash : transparent;
+
+    VerticalLayout {
+        padding: 6px;
+        Text {
+            text: root.tool.key;
+            font-family: Theme.mono;
+            font-size: 18px;
+            color: Theme.ink;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.tool.name;
+            font-family: Theme.mono;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            horizontal-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One folder in the settings panel: its name, the path and Choose…, and a
+// line under them.
+component FolderSetting inherits VerticalLayout {
+    in property <string> label;
+    in property <string> path;
+    in property <string> note;
+    in property <bool> alarm;
+    callback choose();
+
+    spacing: 6px;
+    Label {
+        text: root.label;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.path;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            ZButton {
+                text: "Choose…";
+                clicked => { root.choose(); }
+            }
+        }
+    }
+    Text {
+        text: root.note;
+        font-size: Theme.text-xs;
+        color: root.alarm ? Theme.alarm : Theme.muted;
+        wrap: word-wrap;
+    }
+}
+
+export component App inherits AppWindow {
+    title: "Z";
+    preferred-width: 1280px;
+    preferred-height: 880px;
+
+    in property <[ToolButton]> tools;
+    in property <string> tool-name;
+    // No picture is being read, so Import and Open image… can start one.
+    in property <bool> can-import: true;
+    // Which settings the current tool has (whether it's a brush is
+    // `CanvasState.brush`, and its size `CanvasState.size`).
+    in property <bool> blur;
+    in-out property <float> softness;
+    in-out property <float> strength;
+    in-out property <float> radius;
+    in property <[LayerRow]> layers;
+    // The current layer's blend mode, as an index into the five, or -1.
+    in property <int> blend: -1;
+    in property <string> status;
+    // The Keys sheet is open, and what it lists; Mod's name ("Ctrl", "Cmd").
+    in-out property <bool> keys-open;
+    in property <[KeyRow]> key-rows;
+    in property <string> mod-name: "Ctrl";
+    // The settings panel: the folders as set, shown with ~, and what to say
+    // under each (a missing one, where Save opens).
+    in-out property <bool> settings-open;
+    in property <string> input-folder;
+    in property <string> input-note;
+    in property <string> output-folder;
+    in property <string> output-note;
+    // Where Import draws from now: the input folder, or its fallback.
+    in property <string> draws-from: "~/Zyme/Default";
+
+    callback tool-chosen(int);
+    callback import();
+    callback open-image();
+    callback new-piece();
+    callback save();
+    callback save-as();
+    callback layer-chosen(int);
+    callback blend-chosen(int);
+    callback settings-changed();
+    // A key-down, to the dispatcher: true if something took it.
+    callback dispatch(KeyPress) -> bool;
+    callback choose-input();
+    callback choose-output();
+
+    property <[string]> blends: ["Normal", "Multiply", "Screen", "Darken", "Lighten"];
+    property <[string]> initials: ["N", "M", "S", "D", "L"];
+
+    // The hover name: the control under the pointer and its key, shown in
+    // a solid label at a point in the window. A control sets it on hover
+    // and clears it on leaving, unless another has taken it since.
+    property <string> hover-name;
+    property <length> hover-x;
+    property <length> hover-y;
+    function hover(on: bool, name: string, x: length, y: length) {
+        if on {
+            root.hover-name = name;
+            root.hover-x = x;
+            root.hover-y = y;
+        } else if root.hover-name == name {
+            root.hover-name = "";
+        }
+    }
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        focus-lost(reason) => { CanvasState.keys-lost(); }
+        key-released(event) => {
+            if event.text == " " { CanvasState.nav-key(true, false); return accept; }
+            if event.text == Key.Control { CanvasState.nav-key(false, false); return accept; }
+            reject
+        }
+        key-pressed(event) => {
+            if root.dispatch({
+                text: event.text,
+                command: event.modifiers.control,
+                shift: false,
+                alt: event.modifiers.alt,
+                repeat: event.repeat,
+                typing: !self.has-focus,
+            }) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // The top bar.
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                Label {
+                    text: "Z";
+                }
+                Rectangle { width: 16px; }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Import";
+                        enabled: root.can-import;
+                        clicked => { root.import(); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Import at random — I", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Open image…";
+                        enabled: root.can-import;
+                        clicked => { root.open-image(); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Open image… — " + root.mod-name + "+O", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                }
+                Rectangle { }
+                Text {
+                    text: root.status;
+                    font-size: Theme.text-sm;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Keys";
+                        active: root.keys-open;
+                        clicked => { root.keys-open = true; keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Keys — ?", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Settings";
+                        active: root.settings-open;
+                        clicked => { root.settings-open = !root.settings-open; keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "New";
+                        clicked => { root.new-piece(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Save";
+                        clicked => { root.save(); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Save — " + root.mod-name + "+S", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Save As";
+                        clicked => { root.save-as(); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Save As — " + root.mod-name + "+Shift+S", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                }
+            }
+            HRule { }
+
+            HorizontalLayout {
+                // The tools.
+                VerticalLayout {
+                    width: 72px;
+                    padding: 8px;
+                    spacing: 4px;
+                    alignment: start;
+                    for tool[index] in root.tools: ToolTile {
+                        tool: tool;
+                        clicked => { root.tool-chosen(index); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, tool.name + " — " + tool.key, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
+                    }
+                }
+                VRule { }
+
+                // The pasteboard: the canvas in a dark void, under the camera
+                // (`@zyme/canvas.slint`, shared with Z).
+                CanvasView { }
+                VRule { }
+
+                // The tool's settings, then the layers.
+                VerticalLayout {
+                    width: 280px;
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    Label {
+                        text: root.tool-name.to-uppercase();
+                    }
+                    if CanvasState.brush: ZSlider {
+                        label: "Size";
+                        value <=> CanvasState.size;
+                        minimum: 6;
+                        maximum: 300;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+                    if CanvasState.brush: ZSlider {
+                        label: "Softness";
+                        value <=> root.softness;
+                        changed => { root.settings-changed(); }
+                    }
+                    if CanvasState.brush: ZSlider {
+                        label: "Strength";
+                        value <=> root.strength;
+                        minimum: 0.05;
+                        changed => { root.settings-changed(); }
+                    }
+                    if root.blur: ZSlider {
+                        label: "Radius";
+                        value <=> root.radius;
+                        minimum: 2;
+                        maximum: 80;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+
+                    Rectangle { height: 12px; }
+                    Label {
+                        text: "LAYERS";
+                    }
+                    HRule { }
+                    if root.layers.length == 0: Text {
+                        text: "Import to drop in a picture at random from " + root.draws-from + ", or Open image… to choose one.";
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    for layer[index] in root.layers: Rectangle {
+                        height: Theme.control;
+                        border-width: Theme.hairline;
+                        border-color: layer.current ? Theme.ink : row-touch.has-hover ? Theme.line : transparent;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            Text {
+                                text: layer.name;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: layer.blend;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                            }
+                        }
+                        row-touch := TouchArea {
+                            clicked => { root.layer-chosen(index); keys.focus(); }
+                        }
+                    }
+
+                    if root.blend >= 0: Rectangle { height: 4px; }
+                    if root.blend >= 0: Label {
+                        text: "BLEND · " + root.blends[root.blend].to-uppercase();
+                    }
+                    if root.blend >= 0: HorizontalLayout {
+                        spacing: 4px;
+                        for _[index] in root.blends: ZButton {
+                            text: root.initials[index];
+                            active: index == root.blend;
+                            clicked => { root.blend-chosen(index); keys.focus(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The settings panel, under the top bar at the right, over the
+        // canvas. A press inside it stays inside it.
+        if root.settings-open: Rectangle {
+            x: parent.width - self.width - 16px;
+            y: 44px + 8px;
+            width: 420px;
+            height: panel.preferred-height;
+            background: Theme.ground;
+            border-width: Theme.hairline;
+            border-color: Theme.line;
+
+            TouchArea { }
+
+            panel := VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+
+                Label {
+                    text: "SETTINGS";
+                }
+                HRule { }
+                FolderSetting {
+                    label: "INPUT FOLDER";
+                    path: root.input-folder;
+                    note: root.input-note != "" ? root.input-note : "Import draws from here and its subfolders.";
+                    alarm: root.input-note != "";
+                    choose => { root.choose-input(); keys.focus(); }
+                }
+                Rectangle { height: 4px; }
+                FolderSetting {
+                    label: "OUTPUT FOLDER";
+                    path: root.output-folder;
+                    note: root.output-note;
+                    alarm: root.output-note != "Save opens here.";
+                    choose => { root.choose-output(); keys.focus(); }
+                }
+            }
+        }
+
+        // The hover name, solid, over everything but the sheet. It takes
+        // no pointer, so the pointer passes through it.
+        if root.hover-name != "" && !root.keys-open: Rectangle {
+            x: max(8px, min(root.hover-x, root.width - self.width - 8px));
+            y: root.hover-y;
+            width: tip.preferred-width + 16px;
+            height: 24px;
+            background: Theme.ground;
+            border-width: Theme.hairline;
+            border-color: Theme.line;
+            tip := Text {
+                text: root.hover-name;
+                font-family: Theme.mono;
+                font-size: Theme.text-xs;
+                color: Theme.ink;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // The Keys sheet: every binding, on a solid sheet over the middle.
+        // It's modal: the dispatcher swallows every key but Esc while it's
+        // open, and a click anywhere closes it.
+        if root.keys-open: TouchArea {
+            clicked => { root.keys-open = false; keys.focus(); }
+            scroll-event(event) => { accept }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: max(52px, (parent.height - self.height) / 2);
+                width: 460px;
+                height: sheet.preferred-height;
+                background: Theme.ground;
+                border-width: Theme.hairline;
+                border-color: Theme.line;
+
+                sheet := VerticalLayout {
+                    padding: 16px;
+                    spacing: 6px;
+
+                    Label {
+                        text: "KEYS";
+                    }
+                    HRule { }
+                    for row in root.key-rows: HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            width: 140px;
+                            text: row.keys;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                        }
+                        Text {
+                            text: row.what;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                    }
+                    HRule { }
+                    Text {
+                        text: "New has no key: it ends the piece, and asks twice if it isn't saved. Esc or a click closes this.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

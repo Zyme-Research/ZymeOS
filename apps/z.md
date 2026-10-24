@@ -1,6 +1,6 @@
 ---
 type: app
-status: specced
+status: building
 priority: P1
 constraint: depth
 platforms: linux, mac, windows
@@ -52,9 +52,19 @@ One canvas app with every canvas feature Zyme wants and no limits attached: the 
 
 ## 7. MVP
 
-1. ~~**Extract `zyme-canvas` from Promise**, with Promise unchanged on top of it.~~ *Done (#108, [66]): `crates/zyme-canvas/` 0.1.0; Promise 0.9.1 runs on it. An app wires a `Canvas<T, B>` with its own tool set (`Tool`, each mapped to a `Kind`) and an optional `Budget` (`Unlimited` for none). The canvas's overlays still live in Promise's `ui/app.slint`: Z has to share them.*
-2. **Z itself**: a new app on `zyme-canvas` with Promise's tools, no budgets.
+1. ~~**Extract `zyme-canvas` from Promise**, with Promise unchanged on top of it.~~ *Done (#108, [66]): `crates/zyme-canvas/` 0.1.0; Promise 0.9.1 runs on it. An app wires a `Canvas<T, B>` with its own tool set (`Tool`, each mapped to a `Kind`) and an optional `Budget` (`Unlimited` for none).*
+2. ~~**Z itself**: a new app on `zyme-canvas` with Promise's tools, no budgets.~~ *Done (#109, [67]): `crates/zyme-z/` 0.1.0, in `zyme-desktop`. See Built.*
 3. **Undo as a switch** in `zyme-canvas`: on in Z, off in Promise.
+
+**Built 24 October 2026** (`crates/zyme-z/` 0.1.0, in `zyme-desktop`; #109):
+- **The window:** Promise's layout without its opinion. The tools down the left (V, B, N, E, S, W, Promise's letters, named on hover), each showing its key and name and never fading. The canvas in the middle. On the right, the tool's settings (size, softness, strength, and blur's radius) and the layers, top first, with the current layer's blend mode as five buttons (Normal, Multiply, Screen, Darken, Lighten). Along the top: **Import**, **Open image…**, the status line, Keys, Settings (Z's input and output folders), New, Save and Save As. Title and label: Z.
+- **Every tool, no limits:** the canvas is `Canvas<Kind>` with no budget (`Unlimited`): Move (with its resize handles: corners free, Shift keeps the aspect, edges one axis), Blur, Noise, Erase, Smudge (Blur and Smudge reach the whole canvas), Warp (its lattice kept between drags) and the blend modes. No stroke counts, no fading, nothing spent. Undo isn't in yet (step 3).
+- **Pictures, two ways:** **Import** (I) draws one at random from the input folder (`zyme_io::Draw`, as Promise does, with no import limit); **Open image…** (Mod + O) asks Files' picker (`zyme_app::pick_file`, PNG, JPEG, WebP or a `.zyme` piece). Either way it's read and fitted on a thread of its own (a piece flattened) and lands as the top layer, named after its file, with its path as `derived_from`; the first of a piece fits the view. One at a time: both buttons wait while a picture is being chosen or read.
+- **Save and Save As** write `.zyme` as Promise does, opening in the output folder the first time; Save waits for a warp or a resize being dragged to land. New asks twice on an unsaved piece. Its folders are its own `io.json` entry, `z` (`~/Zyme/Default` in, `~/Zyme/z_output` out by default), edited in its Settings panel and followed within a second.
+- **The keys, camera, brush sizes and feel are `zyme-canvas`'s**, identical to Promise's: Ctrl/Cmd + scroll zooms to the cursor, Space or Ctrl/Cmd + drag pans, 0 fits, `[ ]` (Shift ±10) and Shift + drag size the brush, Esc backs out a press that hasn't marked, `?` the Keys sheet, Shift from winit. Z's table (`src/keys.rs`) is Promise's plus Mod + O.
+- **Shared, so the two can't drift:** the canvas on screen (the picture, the layers past the edge, the crop matte, the lattice, the handles and their cursors, the ring and the pointer) is zyme-app's `@zyme/canvas.slint` (`CanvasView`, filled through its `CanvasState` global, which also holds the `KeyPress`, `KeyRow`, `Node`, `Bounds` and `Loose` structs), and the Rust glue that fills it and answers its callbacks is `zyme_canvas::canvas_glue!(App, Studio)` (`redraw`, the `show_*`, `ask_frame`, `key_press`, `wire_canvas`). Promise (0.9.2) uses both.
+- **Tested without a window** (`src/tests.rs`): 40 strokes of each brush and 40 warp drags each start and mark; 40 moves and four handle resizes work; each blend mode flattens differently; Import draws from Z's folder and Open image… lands a picture and a `.zyme` from elsewhere, each with its path as lineage; the saved `.zyme` shows each layer's line back to its file through `zyme_files::lineage`, as Files' inspector reads it. The window itself hasn't been driven by hand yet.
+- **Gaps:** no undo (step 3); Open image… takes one picture at a time; the shell's glyph is `Z` alone (the others are two letters).
 
 ## 8. Connects to
 

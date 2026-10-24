@@ -1,0 +1,38 @@
+[package]
+name = "zyme-z"
+version = "0.1.0"
+description = "Zyme OS Z: the master canvas app, every canvas tool with no limits"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+slint.workspace = true
+zyme-app.workspace = true
+# The canvas: camera, layers, brushes, warp, resizing, keys and gestures
+# (Shift from winit comes with it). Z is the canvas with no limits on it.
+zyme-canvas.workspace = true
+zyme-format = { path = "../zyme-format" }
+# Its folders (the central io.json) and pictures drawn at random from its input.
+zyme-io = { path = "../zyme-io" }
+# A picture read on a worker thread reports back to the UI thread.
+futures-channel = "0.3"
+# The pixels a picture is read into, before it lands as a layer.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+# A saved piece's lineage as Files' inspector reads it.
+zyme-files = { path = "../zyme-files", default-features = false }
+
+[build-dependencies]
+slint-build.workspace = true
+
+# wgpu and winit load EGL, Vulkan, Wayland and xkbcommon at runtime (dlopen), so
+# $auto can't see them. The .desktop file is how the shell's start menu finds it.
+[package.metadata.deb]
+depends = "$auto, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+section = "graphics"
+assets = [
+    ["target/release/zyme-z", "usr/bin/", "755"],
+    ["zyme-z.desktop", "usr/share/applications/", "644"],
+]

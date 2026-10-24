@@ -1,0 +1,168 @@
+//! Z's keys (`core/app-feel.md` §3.4): its table over the canvas's
+//! dispatcher (`zyme_canvas::keys`), and the Keys sheet that lists what it
+//! binds. Promise's table, plus Mod + O for Open image. Every key-down in the
+//! window comes here and goes through three scopes, most specific first: an
+//! open panel (the Keys sheet, then Settings), then the tool in hand and its
+//! gesture, then the window. The first scope that acts on a key takes it;
+//! one that declines lets it fall through.
+
+use slint::platform::Key;
+use zyme_canvas::Kind;
+use zyme_canvas::keys::{self, CanvasKey, KeyPress, MOD, Scope};
+
+use crate::tools;
+
+/// What the dispatcher is told about the window when a key goes down.
+#[derive(Default, Clone, Copy)]
+pub struct Context {
+    /// The Keys sheet is open.
+    pub sheet: bool,
+    /// The Settings panel is open.
+    pub settings: bool,
+    /// The tool in hand is a brush, so it has a size.
+    pub brush: bool,
+    /// A press is under way that hasn't marked anything yet, so Esc can
+    /// abandon it (`Canvas::abandonable`).
+    pub pressing: bool,
+}
+
+/// What a key asks for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Action {
+    /// Taken, and nothing happens: the sheet swallowing a key.
+    Swallow,
+    OpenSheet,
+    CloseSheet,
+    CloseSettings,
+    /// One of the canvas's own: back out, size, fit, the hand.
+    Canvas(CanvasKey),
+    Tool(Kind),
+    /// A picture at random from the input folder.
+    Import,
+    /// A picture chosen through Files' picker.
+    Open,
+    Save,
+    SaveAs,
+}
+
+/// What a key-down does here, or `None` for a key nothing takes.
+pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
+    let scopes: [Scope<Context, Action>; 3] = [panel, tool, window];
+    keys::dispatch(press, &context, &scopes)
+}
+
+/// An open panel. The Keys sheet is modal: Esc closes it, and it swallows
+/// every other key. Settings closes on Esc and lets the rest through.
+fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
+    let escape = press.is(Key::Escape);
+    if context.sheet {
+        return Some(if escape { Action::CloseSheet } else { Action::Swallow });
+    }
+    (context.settings && escape).then_some(Action::CloseSettings)
+}
+
+/// The tool in hand: the canvas's Esc and size keys.
+fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
+    keys::gesture(press, context.pressing, context.brush).map(Action::Canvas)
+}
+
+/// The window: the canvas's navigation keys and fit, Mod + S, Mod + O, the
+/// tool letters, Import, and `?` for the sheet. New has no key: it ends the
+/// piece, so it's click only (§3.4).
+fn window(press: &KeyPress, _: &Context) -> Option<Action> {
+    if let Some(key) = keys::navigation(press) {
+        return Some(Action::Canvas(key));
+    }
+    if press.command {
+        if press.text.eq_ignore_ascii_case("o") {
+            return (!press.shift).then_some(Action::Open);
+        }
+        let save = press.text.eq_ignore_ascii_case("s");
+        return save.then_some(if press.shift { Action::SaveAs } else { Action::Save });
+    }
+    match press.text.as_str() {
+        "?" => return Some(Action::OpenSheet),
+        "i" => return Some(Action::Import),
+        _ => {}
+    }
+    tools::ALL.into_iter().find(|&tool| tools::key(tool).to_lowercase() == press.text.as_str()).map(Action::Tool)
+}
+
+/// The Keys sheet: every binding, as the keys and what they do.
+pub fn sheet() -> Vec<(String, String)> {
+    let row = |keys: &str, what: &str| (keys.to_owned(), what.to_owned());
+    let mut rows: Vec<(String, String)> = tools::ALL.into_iter().map(|tool| row(tools::key(tool), tools::name(tool))).collect();
+    rows.push(row("I", "Import a picture at random"));
+    rows.push(row(&format!("{MOD}+O"), "Open an image…"));
+    rows.extend(keys::sheet());
+    rows.extend([
+        row(&format!("{MOD}+S"), "Save"),
+        row(&format!("{MOD}+Shift+S"), "Save As"),
+        row("Esc", "Close a panel, or abandon a press that hasn't marked"),
+        row("?", "These keys"),
+    ]);
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(text: &str) -> KeyPress {
+        KeyPress { text: text.into(), ..KeyPress::default() }
+    }
+
+    fn escape() -> KeyPress {
+        press(&char::from(Key::Escape).to_string())
+    }
+
+    #[test]
+    fn the_tool_letters_are_promises() {
+        for (letter, tool) in ["v", "b", "n", "e", "s", "w"].into_iter().zip(tools::ALL) {
+            assert_eq!(dispatch(&press(letter), Context::default()), Some(Action::Tool(tool)));
+        }
+        assert_eq!(dispatch(&press("i"), Context::default()), Some(Action::Import));
+        assert_eq!(dispatch(&press("0"), Context::default()), Some(Action::Canvas(CanvasKey::Fit)));
+        assert_eq!(dispatch(&press("?"), Context::default()), Some(Action::OpenSheet));
+        assert_eq!(dispatch(&press("x"), Context::default()), None);
+    }
+
+    #[test]
+    fn mod_o_opens_and_mod_s_saves() {
+        assert_eq!(dispatch(&KeyPress { command: true, ..press("o") }, Context::default()), Some(Action::Open));
+        assert_eq!(dispatch(&KeyPress { command: true, shift: true, ..press("O") }, Context::default()), None);
+        assert_eq!(dispatch(&KeyPress { command: true, ..press("s") }, Context::default()), Some(Action::Save));
+        let save_as = KeyPress { command: true, shift: true, ..press("S") };
+        assert_eq!(dispatch(&save_as, Context::default()), Some(Action::SaveAs));
+        assert_eq!(dispatch(&press("o"), Context::default()), None, "plain O is nothing");
+        let open = Context { sheet: true, ..Context::default() };
+        assert_eq!(dispatch(&KeyPress { command: true, ..press("o") }, open), Some(Action::Swallow));
+    }
+
+    #[test]
+    fn esc_backs_out_one_level() {
+        let settings = Context { settings: true, pressing: true, ..Context::default() };
+        assert_eq!(dispatch(&escape(), settings), Some(Action::CloseSettings), "the panel first");
+        assert_eq!(dispatch(&press("b"), settings), Some(Action::Tool(Kind::Blur)));
+        let pressing = Context { pressing: true, ..Context::default() };
+        assert_eq!(dispatch(&escape(), pressing), Some(Action::Canvas(CanvasKey::BackOut)));
+        assert_eq!(dispatch(&escape(), Context { sheet: true, ..Context::default() }), Some(Action::CloseSheet));
+        assert_eq!(dispatch(&escape(), Context::default()), None, "otherwise nothing");
+    }
+
+    #[test]
+    fn the_size_keys_need_a_brush() {
+        let brush = Context { brush: true, ..Context::default() };
+        assert_eq!(dispatch(&press("["), brush), Some(Action::Canvas(CanvasKey::Size(-5.0))));
+        assert_eq!(dispatch(&KeyPress { shift: true, ..press("}") }, brush), Some(Action::Canvas(CanvasKey::Size(10.0))));
+        assert_eq!(dispatch(&press("]"), Context::default()), None);
+    }
+
+    #[test]
+    fn the_sheet_lists_every_tool() {
+        let rows = sheet();
+        for tool in tools::ALL {
+            assert!(rows.iter().any(|(keys, what)| keys == tools::key(tool) && what == tools::name(tool)), "{}", tools::name(tool));
+        }
+    }
+}

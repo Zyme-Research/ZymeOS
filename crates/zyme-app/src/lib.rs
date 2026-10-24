@@ -5,7 +5,10 @@
 //! build script maps it; `build/template/` writes that script). It provides
 //! `Theme` (the tokens), `AppWindow` (the base every app window inherits) and the
 //! embedded fonts, and in `@zyme/controls.slint` the shared controls: `ZButton`,
-//! `ZSlider`, `ZField` and `ZMenu`, the right-click menu. The Rust side is
+//! `ZSlider`, `ZField` and `ZMenu`, the right-click menu; and in
+//! `@zyme/canvas.slint` the canvas on screen for the apps on `zyme-canvas`
+//! (`CanvasView`, filled through its `CanvasState` by
+//! `zyme_canvas::canvas_glue!`). The Rust side is
 //! [`init`] (or `init_qt`, with the `qt` feature), and [`pick_file`],
 //! [`pick_folder`] and [`save_file`], which open Zyme's file browser
 //! (`zyme-files`) to choose.

@@ -16,15 +16,19 @@
 //! - `tool`: the kinds of gesture, and how an app maps its tools onto them
 //!   and limits them (`Tool`, `Budget`).
 //! - `canvas`: the gesture state machine (`Canvas`).
+//! - `glue`: `canvas_glue!`, the window glue every app shares.
 //!
-//! No `.slint` here: each app draws the canvas, its overlays and its panels
-//! in its own UI, and wires its window to a `Canvas`. Plain Rust over
-//! Slint's Rust API (images, keys) and winit, so it keeps to the portability
-//! rule.
+//! No `.slint` here: the canvas on screen (the picture, the matte, the
+//! lattice, the handles, the ring and the pointer) is zyme-app's
+//! `@zyme/canvas.slint` (`CanvasView`, filled through its `CanvasState`), and
+//! `canvas_glue!` writes the Rust that fills it into each app. Each app draws
+//! its own panels around it. Plain Rust over Slint's Rust API (images, keys)
+//! and winit, so it keeps to the portability rule.
 
 pub mod brush;
 pub mod camera;
 pub mod canvas;
+mod glue;
 pub mod keys;
 pub mod piece;
 pub mod rect;

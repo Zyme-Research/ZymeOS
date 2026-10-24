@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Z
+Exec=zyme-z
+Terminal=false
+Categories=Graphics;
+X-Zyme-Glyph=Z

@@ -21,11 +21,8 @@ use std::time::Duration;
 
 use futures_channel::oneshot;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use zyme_canvas::camera::NavKey;
 use zyme_canvas::piece;
-use zyme_canvas::rect::Rect;
-use zyme_canvas::scale::Handle;
-use zyme_canvas::{Canvas, Moved, Pressed};
+use zyme_canvas::{Canvas, Pressed};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw};
 
@@ -33,6 +30,10 @@ use keys::{Action, Context};
 use tools::{Budgets, Tool};
 
 slint::include_modules!();
+
+// The canvas on screen: `redraw`, the `show_*`, `ask_frame`, `key_press`
+// and `wire_canvas`, shared with Z.
+zyme_canvas::canvas_glue!(App, Studio);
 
 /// The blend modes, in the order of the panel's buttons.
 const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
@@ -234,10 +235,9 @@ fn show(app: &App, studio: &Studio) {
         .collect();
     app.set_tools(ModelRc::new(VecModel::from(tools)));
     app.set_tool_name(studio.canvas.tool().name().into());
-    app.set_brush(studio.canvas.tool().is_brush());
+    show_tool(app, &studio.canvas);
     app.set_blur(studio.canvas.tool() == Tool::Blur);
     let settings = studio.canvas.settings();
-    app.set_size(settings.size);
     app.set_softness(settings.softness);
     app.set_strength(settings.strength);
     app.set_radius(settings.radius);
@@ -260,8 +260,8 @@ fn show(app: &App, studio: &Studio) {
     app.set_blend(
         studio.canvas.piece.layer().and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend)).map_or(-1, |i| i as i32),
     );
-    show_lattice(app, studio);
-    show_grips(app, studio);
+    show_lattice(app, &studio.canvas);
+    show_grips(app, &studio.canvas);
     app.set_status(studio.status.as_str().into());
     show_folders(app, studio);
 }
@@ -296,103 +296,6 @@ fn pretty(path: &Path) -> String {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
-    }
-}
-
-fn redraw(app: &App, studio: &mut Studio) {
-    if let Some(image) = studio.canvas.piece.redraw() {
-        app.set_canvas(image);
-    }
-    // A layer moved wholly off the canvas changes nothing on it, but still
-    // shows past its edge.
-    show_overhang(app, studio);
-}
-
-/// The layers that hang off the canvas, shown past its edge under the matte.
-fn show_overhang(app: &App, studio: &mut Studio) {
-    let overhang: Vec<Loose> = studio
-        .canvas
-        .piece
-        .overhang()
-        .into_iter()
-        .map(|o| Loose {
-            image: o.image,
-            x: o.at.x0 as f32,
-            y: o.at.y0 as f32,
-            width: (o.at.x1 - o.at.x0) as f32,
-            height: (o.at.y1 - o.at.y0) as f32,
-            opacity: o.opacity,
-        })
-        .collect();
-    app.set_overhang(ModelRc::new(VecModel::from(overhang)));
-}
-
-/// The warp lattice: its nodes and its lines along the surface.
-fn show_lattice(app: &App, studio: &Studio) {
-    let nodes: Vec<Node> = studio.canvas.nodes().into_iter().map(|(x, y)| Node { x, y }).collect();
-    app.set_nodes(ModelRc::new(VecModel::from(nodes)));
-    app.set_guides(studio.canvas.guides().into());
-}
-
-/// The current layer's bounds and handles, while Move is the tool, and the
-/// handle being dragged (its index in `Handle::ALL`), or -1.
-fn show_grips(app: &App, studio: &Studio) {
-    let grips = studio.canvas.grips();
-    app.set_grips(grips.is_some());
-    let rect = grips.unwrap_or(Rect::sized(0, 0, 0, 0));
-    app.set_bounds(Bounds { x0: rect.x0 as f32, y0: rect.y0 as f32, x1: rect.x1 as f32, y1: rect.y1 as f32 });
-    let dragged = studio.canvas.scaling().and_then(|handle| Handle::ALL.iter().position(|&h| h == handle));
-    app.set_scaling(dragged.map_or(-1, |i| i as i32));
-}
-
-/// Where the camera has the canvas, and whether the hand is out.
-fn show_camera(app: &App, studio: &Studio) {
-    let (x, y) = studio.canvas.camera.origin();
-    app.set_zoom(studio.canvas.camera.zoom());
-    app.set_origin_x(x);
-    app.set_origin_y(y);
-    app.set_hand(studio.canvas.hand.armed());
-    app.set_panning(studio.canvas.panning());
-}
-
-/// The brush's size, and where a resize holds the ring.
-fn show_size(app: &App, studio: &Studio) {
-    app.set_size(studio.canvas.settings().size);
-    let at = studio.canvas.resizing();
-    app.set_resizing(at.is_some());
-    let (x, y) = at.unwrap_or_default();
-    app.set_ring_x(x);
-    app.set_ring_y(y);
-}
-
-/// Draws the frame a move asked for on the next turn of the event loop,
-/// after the moves already waiting have been handled. The borrow is taken
-/// only then; if a handler holds it, the frame waits another turn.
-fn ask_frame(weak: slint::Weak<App>, studio: Rc<RefCell<Studio>>) {
-    slint::Timer::single_shot(Duration::ZERO, move || {
-        let Some(app) = weak.upgrade() else { return };
-        let Ok(mut s) = studio.try_borrow_mut() else { return ask_frame(weak, Rc::clone(&studio)) };
-        if let Some(image) = s.canvas.frame() {
-            app.set_canvas(image);
-        }
-        show_overhang(&app, &mut s);
-        if s.canvas.warping() {
-            show_lattice(&app, &s);
-        }
-        // A move or a resize carries the handles with the layer.
-        show_grips(&app, &s);
-    });
-}
-
-/// A key-down as the window built it, for the canvas's dispatcher.
-fn key_press(press: KeyPress) -> zyme_canvas::keys::KeyPress {
-    zyme_canvas::keys::KeyPress {
-        text: press.text.into(),
-        command: press.command,
-        shift: press.shift,
-        alt: press.alt,
-        repeat: press.repeat,
-        typing: press.typing,
     }
 }
 
@@ -453,13 +356,13 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
                 // The first picture of a piece starts it from a fit.
                 if s.canvas.piece.doc.layers.len() == 1 {
                     s.canvas.camera.fit();
-                    show_camera(&app, &s);
+                    show_camera(&app, &s.canvas);
                 }
             }
             Ok(_) => {}
             Err(e) => s.status = format!("Couldn't read {name}: {e}"),
         }
-        redraw(&app, &mut s);
+        redraw(&app, &mut s.canvas);
         show(&app, &s);
     });
 }
@@ -528,8 +431,8 @@ fn choose_folder(app: &App, studio: &Rc<RefCell<Studio>>, input: bool) {
 fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
-    app.set_canvas_width(piece::WIDTH as i32);
-    app.set_canvas_height(piece::HEIGHT as i32);
+    app.global::<CanvasState>().set_canvas_width(piece::WIDTH as i32);
+    app.global::<CanvasState>().set_canvas_height(piece::HEIGHT as i32);
     app.set_mod_name(zyme_canvas::keys::MOD.into());
     let rows: Vec<KeyRow> = keys::sheet().into_iter().map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() }).collect();
     app.set_key_rows(ModelRc::new(VecModel::from(rows)));
@@ -549,9 +452,9 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let mut s = studio.borrow_mut();
-        redraw(&app, &mut s);
+        redraw(&app, &mut s.canvas);
         show(&app, &s);
-        show_camera(&app, &s);
+        show_camera(&app, &s.canvas);
     }
 
     {
@@ -584,10 +487,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     if s.canvas.view_moved() {
                         ask_frame(weak.clone(), Rc::clone(&studio));
                     }
-                    redraw(&app, &mut s);
+                    redraw(&app, &mut s.canvas);
                     show(&app, &s);
-                    show_camera(&app, &s);
-                    show_size(&app, &s);
+                    show_camera(&app, &s.canvas);
+                    show_size(&app, &s.canvas);
                 }
                 then
             };
@@ -607,7 +510,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             let settings = s.canvas.settings_mut();
-            settings.size = app.get_size();
+            settings.size = app.global::<CanvasState>().get_size();
             settings.softness = app.get_softness();
             settings.strength = app.get_strength();
             settings.radius = app.get_radius();
@@ -615,110 +518,31 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_pressed(move |x, y, control| {
+        app.global::<CanvasState>().on_pressed(move |x, y, control| {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.pointer_down(x, y, control);
-            redraw(&app, &mut s);
+            redraw(&app, &mut s.canvas);
             show(&app, &s);
-            show_camera(&app, &s);
-            show_size(&app, &s);
+            show_camera(&app, &s.canvas);
+            show_size(&app, &s.canvas);
         });
     }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_moved(move |x, y| {
-            let moved = studio.borrow_mut().canvas.pointer_moved(x, y);
-            match moved {
-                Moved::Camera => {
-                    if let Some(app) = weak.upgrade() {
-                        show_camera(&app, &studio.borrow());
-                    }
-                }
-                Moved::Size => {
-                    if let Some(app) = weak.upgrade() {
-                        show_size(&app, &studio.borrow());
-                    }
-                }
-                Moved::Frame => ask_frame(weak.clone(), Rc::clone(&studio)),
-                Moved::Nothing => {}
-            }
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_released(move || {
+        app.global::<CanvasState>().on_released(move || {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.pointer_up();
-            redraw(&app, &mut s);
+            redraw(&app, &mut s.canvas);
             show(&app, &s);
-            show_camera(&app, &s);
-            show_size(&app, &s);
+            show_camera(&app, &s.canvas);
+            show_size(&app, &s.canvas);
         });
     }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_zoomed(move |x, y, delta| {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.canvas.camera.wheel((x, y), delta);
-            if s.canvas.view_moved() {
-                ask_frame(weak.clone(), Rc::clone(&studio));
-            }
-            show_camera(&app, &s);
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_fit(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.canvas.camera.fit();
-            if s.canvas.view_moved() {
-                ask_frame(weak.clone(), Rc::clone(&studio));
-            }
-            show_camera(&app, &s);
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_view_resized(move |width, height| {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            if s.canvas.camera.set_view(width, height) {
-                if s.canvas.view_moved() {
-                    ask_frame(weak.clone(), Rc::clone(&studio));
-                }
-                show_camera(&app, &s);
-            }
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_nav_key(move |space, down| {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.canvas.hand.key(if space { NavKey::Space } else { NavKey::Control }, down);
-            show_camera(&app, &s);
-        });
-    }
-    {
-        // Shift from winit's modifier state, which sees every release that
-        // Slint's key events miss (`zyme_canvas::keys::ShiftKey`).
-        let studio = Rc::clone(&studio);
-        zyme_canvas::keys::follow_winit_shift(app.window(), move |held| studio.borrow_mut().canvas.shift.set(held));
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_keys_lost(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.canvas.hand.drop_keys();
-            s.canvas.shift.lost();
-            show_camera(&app, &s);
-        });
-    }
+    // The view's own callbacks (a drag's move, zoom, its size, the
+    // navigation keys going up, focus loss) and Shift from winit.
+    wire_canvas(&app, &studio);
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_layer_chosen(move |row| {
@@ -742,7 +566,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(&blend) = usize::try_from(index).ok().and_then(|i| BLENDS.get(i)) else { return };
             let mut s = studio.borrow_mut();
             s.canvas.piece.set_blend(blend);
-            redraw(&app, &mut s);
+            redraw(&app, &mut s.canvas);
             show(&app, &s);
         });
     }
@@ -776,9 +600,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.new_piece();
-            redraw(&app, &mut s);
+            redraw(&app, &mut s.canvas);
             show(&app, &s);
-            show_camera(&app, &s);
+            show_camera(&app, &s.canvas);
         });
     }
 

@@ -1,0 +1,246 @@
+//! Z's studio, driven without a window: every tool works with no limit,
+//! pictures come in both ways, and a saved piece carries its lineage as
+//! Files reads it.
+
+use super::*;
+use zyme_canvas::piece::Piece;
+use zyme_canvas::scale::Handle;
+
+/// More gestures than any Promise budget allows (its largest is 16).
+const MANY: usize = 40;
+
+/// A studio with the camera at 1× on the canvas's middle, where layers
+/// land, and an opaque noisy 300 × 240 layer there.
+fn studio_with_a_layer() -> Studio {
+    let mut studio = Studio::new(None);
+    studio.canvas.camera.set_view(900.0, 800.0);
+    studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
+    let mut rng = fastrand_rng();
+    let pixels = RgbaImage::from_fn(300, 240, |_, _| image::Rgba([rng(), rng(), rng(), 255]));
+    studio.canvas.piece.place("noisy".to_owned(), pixels, "noisy.png".to_owned());
+    studio
+}
+
+/// A small deterministic byte source, so the test needs no RNG crate.
+fn fastrand_rng() -> impl FnMut() -> u8 {
+    let mut state: u32 = 0x9e37_79b9;
+    move || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        (state >> 24) as u8
+    }
+}
+
+fn flat(studio: &mut Studio) -> RgbaImage {
+    studio.canvas.piece.redraw();
+    studio.canvas.piece.flat().clone()
+}
+
+/// The middle of the current layer, on the canvas.
+fn middle(studio: &Studio) -> (f32, f32) {
+    let rect = studio.canvas.piece.layer_rect();
+    ((rect.x0 + rect.x1) as f32 / 2.0, (rect.y0 + rect.y1) as f32 / 2.0)
+}
+
+fn scratch(name: &str) -> (Config, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("zyme-z-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch");
+    (Config::at(dir.join("config/io.json"), dir.join("Zyme")), dir)
+}
+
+#[test]
+fn every_brush_strokes_with_no_limit() {
+    for tool in [Kind::Blur, Kind::Noise, Kind::Erase, Kind::Smudge] {
+        let mut studio = studio_with_a_layer();
+        assert!(studio.choose_tool(tool), "{tool:?} taken in hand");
+        let before = flat(&mut studio);
+        let (x, y) = middle(&studio);
+        for i in 0..MANY {
+            let dy = (i % 8) as f32 * 10.0 - 40.0;
+            assert_eq!(studio.press(x - 60.0, y + dy), Pressed::Started, "{tool:?} stroke {i}");
+            studio.canvas.drag(x, y + dy);
+            studio.canvas.drag(x + 60.0, y + dy);
+            assert!(studio.canvas.release(), "{tool:?} stroke {i} marked");
+            assert!(studio.choose_tool(tool), "{tool:?} still in hand after {i}");
+        }
+        assert!(flat(&mut studio) != before, "{tool:?} changed the pixels");
+        assert!(studio.canvas.piece.unsaved);
+    }
+}
+
+#[test]
+fn warp_bends_with_no_limit() {
+    let mut studio = studio_with_a_layer();
+    assert!(studio.choose_tool(Kind::Warp));
+    let before = flat(&mut studio);
+    for i in 0..MANY {
+        let nodes = studio.canvas.nodes();
+        assert_eq!(nodes.len(), 16, "the lattice shows before drag {i}");
+        // An inner node.
+        let (x, y) = nodes[5];
+        assert_eq!(studio.press(x, y), Pressed::Started, "drag {i}");
+        let step = if i % 2 == 0 { 4.0 } else { -3.0 };
+        for t in 1..=3 {
+            studio.canvas.moved(x + step * t as f32, y + step * t as f32 / 2.0);
+            studio.canvas.frame();
+        }
+        assert!(studio.canvas.release(), "drag {i} bent");
+    }
+    assert!(flat(&mut studio) != before);
+}
+
+#[test]
+fn move_and_its_handles_work_with_no_limit() {
+    let mut studio = studio_with_a_layer();
+    assert!(studio.choose_tool(Kind::Move));
+    let start = studio.canvas.piece.layer_rect();
+    for i in 0..MANY {
+        let (x, y) = middle(&studio);
+        assert_eq!(studio.press(x, y), Pressed::Started, "move {i}");
+        studio.canvas.drag(x + 5.0, y + 3.0);
+        studio.canvas.release();
+    }
+    let moved = studio.canvas.piece.layer_rect();
+    assert_eq!((moved.x0 - start.x0, moved.y0 - start.y0), (5 * MANY as i32, 3 * MANY as i32));
+
+    // The bottom right handle, through the screen as the window has it.
+    for i in 0..4 {
+        let rect = studio.canvas.piece.layer_rect();
+        let (x, y) = Handle::BottomRight.on(rect);
+        let (sx, sy) = studio.canvas.camera.to_screen(x, y);
+        studio.pointer_down(sx, sy, false);
+        assert!(studio.canvas.scaling() == Some(Handle::BottomRight), "resize {i} took the handle");
+        for t in 1..=3 {
+            studio.canvas.pointer_moved(sx + 10.0 * t as f32, sy + 6.0 * t as f32);
+            studio.canvas.frame();
+        }
+        studio.canvas.pointer_up();
+        let resized = studio.canvas.piece.layer_rect();
+        assert_eq!((resized.x1 - resized.x0, resized.y1 - resized.y0), (rect.x1 - rect.x0 + 30, rect.y1 - rect.y0 + 18));
+    }
+}
+
+#[test]
+fn every_blend_mode_can_be_set() {
+    let mut studio = studio_with_a_layer();
+    studio.canvas.piece.place("top".to_owned(), RgbaImage::from_pixel(100, 100, image::Rgba([200, 40, 90, 255])), "top.png".to_owned());
+    let mut seen = Vec::new();
+    for blend in BLENDS {
+        studio.canvas.piece.set_blend(blend);
+        assert_eq!(studio.canvas.piece.layer().map(|layer| layer.props.blend), Some(blend));
+        seen.push(flat(&mut studio));
+    }
+    for (i, a) in seen.iter().enumerate() {
+        for b in &seen[i + 1..] {
+            assert!(a != b, "each blend mode flattens differently");
+        }
+    }
+}
+
+#[test]
+fn no_layer_says_so() {
+    let mut studio = Studio::new(None);
+    for tool in tools::ALL {
+        studio.choose_tool(tool);
+        assert_eq!(studio.press(800.0, 1000.0), Pressed::NoLayer);
+        assert_eq!(studio.status, "Import or open a picture first.");
+    }
+}
+
+/// Import draws at random from Z's own input folder; Open image… lands
+/// whatever was chosen, anywhere, a `.zyme` flattened. Both record the
+/// file's path as the layer's lineage, and the first one fits the view.
+/// Saved, Files' inspector shows each layer's line back to its file.
+#[test]
+fn imports_both_ways_and_saves_with_lineage() {
+    let (config, dir) = scratch("both");
+    let (io, error) = config.join(SLUG, true);
+    assert!(error.is_none());
+    assert_eq!(config.read().expect("read")[SLUG].input, Some(dir.join("Zyme/Default")), "Z's own entry, at the defaults");
+    let drawn_from = dir.join("Zyme/Default/drawn.png");
+    RgbaImage::from_pixel(40, 30, image::Rgba([10, 200, 30, 255])).save(&drawn_from).expect("png");
+    let elsewhere = dir.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("elsewhere");
+    let opened_from = elsewhere.join("opened.png");
+    RgbaImage::from_pixel(50, 20, image::Rgba([200, 10, 30, 255])).save(&opened_from).expect("png");
+    let mut old = zyme_format::Document::new(30, 30);
+    old.layers.push(zyme_format::Layer::new("old", RgbaImage::from_pixel(30, 30, image::Rgba([0, 0, 255, 255]))));
+    let piece_from = elsewhere.join("old.zyme");
+    zyme_format::save_as(&piece_from, &mut old).expect("save");
+
+    let mut studio = Studio::new(Some(io));
+    studio.canvas.camera.set_view(900.0, 800.0);
+
+    // At random: the folder has one picture.
+    let drawn = studio.draw().expect("draw").expect("a picture");
+    assert_eq!(drawn.path, drawn_from);
+    let read = piece::read(&drawn.path).map(piece::fit);
+    assert!(studio.land(&drawn, read), "the first picture fits the view");
+
+    // By choice: a picture and a piece from outside the input folder.
+    for path in [&opened_from, &piece_from] {
+        let from = chosen(path.clone());
+        let read = piece::read(&from.path).map(piece::fit);
+        assert!(!studio.land(&from, read));
+    }
+    let layers = &studio.canvas.piece.doc.layers;
+    assert_eq!(layers.iter().map(|l| l.props.name.as_str()).collect::<Vec<_>>(), ["drawn", "opened", "old"]);
+    assert_eq!(layers[2].pixels().get_pixel(0, 0), &image::Rgba([0, 0, 255, 255]), "the piece flattened");
+    let lineage: Vec<Option<&str>> = layers.iter().map(|l| l.props.derived_from.as_deref()).collect();
+    let paths = [&drawn_from, &opened_from, &piece_from].map(|p| p.to_str());
+    assert_eq!(lineage, paths);
+
+    // A file that won't read says so and lands nothing.
+    let broken = chosen(elsewhere.join("missing.png"));
+    let read = piece::read(&broken.path).map(piece::fit);
+    assert!(!studio.land(&broken, read));
+    assert!(studio.status.starts_with("Couldn't read missing"), "{}", studio.status);
+    assert_eq!(studio.canvas.piece.doc.layers.len(), 3);
+
+    // Save opens in Z's own output folder.
+    let output = studio.io.as_ref().map(AppIo::output).expect("io");
+    let suggested = studio.canvas.piece.suggested(Some(&output));
+    assert_eq!(suggested, dir.join("Zyme/z_output/untitled.zyme"));
+    let saved = studio.canvas.piece.save(Some(&suggested)).expect("saved");
+    assert!(!studio.canvas.piece.unsaved);
+
+    let strips = zyme_files::lineage::lineage(&saved, &[]);
+    let found = |path: &Path| path.canonicalize().ok();
+    let shown: Vec<(&str, Option<PathBuf>)> =
+        strips.iter().map(|strip| (strip.title.as_str(), strip.steps.first().and_then(|step| step.path.as_deref()).and_then(found))).collect();
+    assert_eq!(
+        shown,
+        [("old", found(&piece_from)), ("opened", found(&opened_from)), ("drawn", found(&drawn_from))],
+        "Files shows each layer's line back to its file, top first"
+    );
+}
+
+#[test]
+fn save_opens_in_its_own_output_folder() {
+    let (config, dir) = scratch("save");
+    let (mut io, _) = config.join(SLUG, true);
+    assert_eq!(Piece::new().suggested(Some(&io.output())), dir.join("Zyme/z_output/untitled.zyme"));
+    io.set_output(dir.join("gone")).expect("set");
+    assert_eq!(Some(io.output()), std::env::home_dir());
+}
+
+/// The preview stands in the layer while a node is dragged, so a save then
+/// would keep it: Save waits for the release.
+#[test]
+fn save_waits_for_a_warp_to_land() {
+    let mut studio = studio_with_a_layer();
+    studio.choose_tool(Kind::Warp);
+    let (x, y) = studio.canvas.nodes()[0];
+    studio.press(x, y);
+    assert_eq!(studio.key(Action::Save), Then::Save(false), "a node taken but not dragged");
+    studio.canvas.moved(x - 30.0, y - 30.0);
+    studio.canvas.frame();
+    assert_eq!(studio.key(Action::Save), Then::Nothing);
+    assert_eq!(studio.key(Action::SaveAs), Then::Nothing);
+    studio.canvas.release();
+    assert_eq!(studio.key(Action::Save), Then::Save(false));
+    assert_eq!(studio.key(Action::Open), Then::Open);
+    assert_eq!(studio.key(Action::Import), Then::Import);
+}

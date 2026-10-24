@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [67] #109 — Z: the master canvas app, every Promise tool with no limits (2026-10-24)
+What: new app `crates/zyme-z` (Z) 0.1.0, in `zyme-desktop` 0.3.1. It's `Canvas<Kind>` with no budget: Move with its handles, Blur, Noise, Erase, Smudge, Warp and the blend modes, none of them limited. Import (I) draws at random from its input folder; Open image… (Mod + O) picks a file through `zyme_app::pick_file`. Save and Save As write `.zyme` with lineage, and its folders are its own `io.json` entry, `z`. The canvas on screen moved out of Promise's `ui/app.slint` into zyme-app's `@zyme/canvas.slint` (`CanvasView` plus a `CanvasState` global, with `KeyPress`, `KeyRow`, `Node`, `Bounds`, `Loose`). Its Rust glue moved into `zyme_canvas::canvas_glue!(App, Studio)`: `redraw`, the `show_*`, `ask_frame`, `key_press`, `wire_canvas`. Promise 0.9.2 uses both, unchanged.
+Where: PR #113
+Choices:
+- A Slint global plus a macro: the generated types are per app, so the macro writes the glue into each app, and the global saves each `.slint` from passing ~25 properties through. The Size slider binds two-way to `CanvasState.size`. Promise's unused `fit` callback was dropped.
+- Z's tools are `Kind::ALL`; `tools.rs` adds Promise's names and letters. Its key table is Promise's plus Mod + O for Open image…. Import and Open share one "picture in flight" flag. `Studio::land` places either kind of picture, with its path as `derived_from`.
+- Title and label "Z"; glyph `Z` (zbuild wants two characters, so it was edited after; the shell takes any string). No undo yet (step 3). Versions: zyme-app 0.3.2, zyme-canvas 0.1.1, zyme-promise 0.9.2 (patch).
+- `zyme-files` (no default features) is a dev-dependency, so a test reads the saved piece's lineage the way Files' inspector does.
+- Verified: `cargo test --workspace` passes (Z 13, Promise 16, canvas 73 + 4 ignored) and `cargo clippy --workspace --all-targets` is clean. Release Z and Promise both ran 6 s under a throwaway HOME/XDG_CONFIG_HOME. Not driven by hand, and the view wasn't checked by eye.
+Files: crates/zyme-z/*, crates/zyme-app/{ui/canvas.slint,src/lib.rs,Cargo.toml}, crates/zyme-canvas/{src/glue.rs,src/lib.rs,Cargo.toml}, crates/zyme-promise/{src/main.rs,ui/app.slint,Cargo.toml}, build/meta/zyme-desktop/DEBIAN/control, Cargo.lock, apps/z.md, apps/promise.md, components.md
+
 ## [66] #108 — zyme-canvas: extract Promise's canvas into a shared crate (2026-10-24)
 What: new library `crates/zyme-canvas` 0.1.0 holds Promise's canvas: camera, piece (flatten, below-cache, off-canvas images, kept warps), brush engine (brush/reveal/smudge), warp, scale, rect, the key dispatcher's machinery and Shift from winit (`keys`), the tool kinds and hooks (`tool`), and the gesture state machine (`Canvas<T: Tool, B: Budget<T> = Unlimited>`). Promise 0.9.1 runs on it, behaviour unchanged: it keeps its tools, letters, budgets, blind import, key table, UI and wiring.
 Where: PR #112
