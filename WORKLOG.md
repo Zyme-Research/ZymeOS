@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [59] #96 — Promise: grain that survives the preview (2026-10-24)
+What: zyme-promise 0.6.1. Noise lays one ±90 grey offset per 4 × 4 cell of canvas pixels (`reveal::GRAIN_CELL`), still seeded and monochrome, so its amplitude at fit stays within a quarter of 1:1; Noise opens at strength 0.11 (was 0.15).
+Where: master
+Choices:
+- The code already used 2 × 2 cells (not one offset per pixel as the issue said). Box-averaged to the opening window's fit (0.38×), 2 × 2 keeps about 57% of its 1:1 amplitude, 3 × 3 about 71%, 4 × 4 about 78%. The margin is 25% (fit amplitude > 0.75 of 1:1), so 4 × 4 is the smallest cell that passes at 0.38; at 0.45 and 0.5 it keeps more. 3 × 3 (Zyme Draw's, at its ⅓ preview) would need a 30% margin and only just fails it at 0.38.
+- Strength 0.15 → 0.11: 0.15 was tuned by how the grain looked at fit, which with 2 × 2 cells was 0.15 × 0.57 ≈ 0.085 of the offset; 0.11 × 0.78 ≈ 0.086 keeps that look on screen, so the saved piece now has the grain you saw instead of more.
+- The test (`grain_reads_the_same_at_fit_as_at_1_to_1`) box-downsamples a 600 px mid-grey grain by area weights at 0.38, 0.45 and 0.5 and compares standard deviations; checked that 2 × 2 and 3 × 3 fail it.
+- Verified: `cargo test -p zyme-promise` (57 pass), `cargo clippy -p zyme-promise --all-targets` clean. Release build under a throwaway HOME, driven with `wtype`/`ydotool`, checked by screenshots: one Noise stroke on a dark layer read the same at fit (0.51×) and at about 1.05× (screen deviation 2.94 vs 2.95 grey levels over the same patch). Not checked by eye at 0.38× in the window (the test covers it).
+- Gaps: the grain is 4 canvas px coarse at 1:1 and beyond, a fixed cell, not one that follows the zoom; the HiDPI factor is ignored, as elsewhere.
+Files: crates/zyme-promise/{src/reveal.rs,src/tools.rs,Cargo.toml}, Cargo.lock, apps/promise.md
+
 ## [58] #95 — Promise: warp previews at display scale while dragging, full resolution on release (2026-10-24)
 What: zyme-promise 0.6.0. A warp drag bends the layer at the press's zoom (capped at 1×), only where the view is, and stands it in the layer. The release bends it once at full resolution, byte for byte the old warp, with one mesh and one set of bounds for both, so there is no settle-pop. The lattice is drawn along the bent surface, and a node takes a press within 14 screen px. Drag step, release build: 1000 px layer 63 → 4 ms at fit and 64 → 8 ms at 1×; 2000 px layer 230 → 10 ms at fit and 225 → 12 ms at 1×.
 Where: PR #99

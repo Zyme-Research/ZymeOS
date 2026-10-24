@@ -196,19 +196,28 @@ fn add(sum: &mut [f32; 4], value: &[f32; 4], sign: f32) {
     }
 }
 
+/// The side of one grain cell, in canvas pixels: each cell is one offset.
+/// The canvas is seen at its fit zoom, 0.38–0.5 depending on the window
+/// (0.38 for the opening one), and the screen averages finer grain away,
+/// so the saved piece came out grainier than the one you made
+/// (`core/app-feel.md` §3.2, "the preview must match the export"). At 0.38
+/// a 2 × 2 cell kept about 57% of its amplitude, a 3 × 3 about 71%, and a
+/// 4 × 4 about 78%: the smallest that stays within a quarter of 1:1
+/// (`grain_reads_the_same_at_fit_as_at_1_to_1`).
+pub const GRAIN_CELL: u32 = 4;
+
 /// Zyme Draw's "Dust": the same random offset, up to ±90, added to red,
-/// green and blue, so the grain is grey. One offset per 2 × 2 block, which
-/// reads as grain at the size the canvas is seen.
+/// green and blue, so the grain is grey. One offset per cell of
+/// `GRAIN_CELL` pixels a side, so it reads the same at fit as at 1:1.
 pub fn noise(image: &RgbaImage, seed: u64) -> RgbaImage {
     const STRENGTH: i32 = 90;
-    const BLOCK: u32 = 2;
     let mut rng = fastrand::Rng::with_seed(seed);
-    let columns = image.width().div_ceil(BLOCK);
+    let columns = image.width().div_ceil(GRAIN_CELL);
     let offsets: Vec<i32> =
-        (0..columns * image.height().div_ceil(BLOCK)).map(|_| rng.i32(-STRENGTH..=STRENGTH)).collect();
+        (0..columns * image.height().div_ceil(GRAIN_CELL)).map(|_| rng.i32(-STRENGTH..=STRENGTH)).collect();
     let mut grained = image.clone();
     for (x, y, pixel) in grained.enumerate_pixels_mut() {
-        let offset = offsets[((y / BLOCK) * columns + x / BLOCK) as usize];
+        let offset = offsets[((y / GRAIN_CELL) * columns + x / GRAIN_CELL) as usize];
         for channel in &mut pixel.0[..3] {
             *channel = (i32::from(*channel) + offset).clamp(0, 255) as u8;
         }
@@ -265,5 +274,57 @@ mod tests {
         assert_eq!(grained, noise(&image, 1));
         assert!(grained.pixels().all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255));
         assert!(grained.pixels().any(|p| p[0] != 128));
+    }
+
+    /// `values`, a `size` × `size` grid, box-downsampled to `scale`: each
+    /// output pixel the area-weighted mean of the pixels its box covers, as
+    /// the screen averages the canvas at that zoom.
+    fn box_down(values: &[f32], size: usize, scale: f32) -> Vec<f32> {
+        let out = (size as f32 * scale) as usize;
+        let span = 1.0 / scale;
+        // Each output column's (input index, weight) pairs; the same for rows.
+        let weights: Vec<Vec<(usize, f32)>> = (0..out)
+            .map(|i| {
+                let (a, b) = (i as f32 * span, (i + 1) as f32 * span);
+                (a as usize..(b.ceil() as usize).min(size))
+                    .map(|j| (j, ((j + 1) as f32).min(b) - (j as f32).max(a)))
+                    .filter(|&(_, w)| w > 0.0)
+                    .collect()
+            })
+            .collect();
+        let mut result = Vec::with_capacity(out * out);
+        for rows in &weights {
+            for columns in &weights {
+                let (mut sum, mut total) = (0.0, 0.0);
+                for &(y, wy) in rows {
+                    for &(x, wx) in columns {
+                        sum += values[y * size + x] * wy * wx;
+                        total += wy * wx;
+                    }
+                }
+                result.push(sum / total);
+            }
+        }
+        result
+    }
+
+    fn deviation(values: &[f32]) -> f32 {
+        let mean = values.iter().sum::<f32>() / values.len() as f32;
+        (values.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / values.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn grain_reads_the_same_at_fit_as_at_1_to_1() {
+        // Mid grey, so no offset clips and the grain is all there is.
+        const SIZE: usize = 600;
+        let image = RgbaImage::from_pixel(SIZE as u32, SIZE as u32, Rgba([128, 128, 128, 255]));
+        let grain: Vec<f32> = noise(&image, 7).pixels().map(|p| f32::from(p[0]) - 128.0).collect();
+        let full = deviation(&grain);
+        // The fit zooms of a small window, the opening one and a large one.
+        for scale in [0.38, 0.45, 0.5] {
+            let seen = deviation(&box_down(&grain, SIZE, scale));
+            let ratio = seen / full;
+            assert!(ratio > 0.75, "at {scale}× the grain keeps {ratio:.2} of its amplitude");
+        }
     }
 }

@@ -69,10 +69,16 @@ impl Tool {
     /// window (about 0.38): the footprints the tools were tuned at by using
     /// them, so a first stroke covers as much of the picture as it did.
     /// Zyme Draw's own (180, 180, 60, 120) cover more of a page this size.
+    ///
+    /// Noise opens at 0.11, not Zyme Draw's 0.15: 0.15 was the grain as it
+    /// looked at fit when its cells were 2 × 2, which the screen showed at
+    /// about 57% (0.15 × 0.57 ≈ 0.085). The 4 × 4 cells show at about 78%
+    /// (`reveal::GRAIN_CELL`), so 0.11 keeps that look on screen, and now
+    /// the saved piece has the grain you saw instead of more.
     pub fn defaults(self) -> Settings {
         let (size, strength) = match self {
             Tool::Blur => (115.0, 0.7),
-            Tool::Noise => (115.0, 0.15),
+            Tool::Noise => (115.0, 0.11),
             Tool::Erase => (45.0, 1.0),
             Tool::Smudge => (75.0, 0.6),
             Tool::Move | Tool::Warp => (0.0, 0.0),
