@@ -24,3 +24,6 @@ Thumbs.db
 
 # The author's private devlog notes (WHY-LEDGER.md), kept out of the repo.
 /WHY-LEDGER.md
+
+# Private journal (/journal), kept out of the repo.
+/swb_journal.md
