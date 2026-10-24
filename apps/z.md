@@ -14,30 +14,39 @@ updated: 2026-10-24
 
 ## 1. Purpose
 
-One canvas app with every canvas feature Zyme wants and no limits attached: the place where the feel of working in Zyme is settled before any opinion is layered on. Building Promise kept surfacing the same atoms (the camera, how a brush behaves, warp, resizing, keys) that had nothing to do with Promise's opinion and were decided while fixing it. Here they're decided once. Promise, a Rust rebuild of Zyme Draw and later apps become **derivations**: each its own app on the same canvas, adding its own constraints.
+**Z is Zyme's Photoshop, for collage.** The main workstation for making collages, used in production every day: it takes in images and lets you blur, smudge and meld them together in layers, push their colour around, and finish the whole composition with adjustments over everything. It does that one thing very well, and only that: it's built for collage, not for drawing.
+
+It's also the **master** canvas. Every other canvas app is a derivation of it: a separate app on the same canvas (`zyme-canvas`) with a different flavour of limit that compels the work (Promise's budgets and no undo; a Rust Zyme Draw's cards). Z itself carries Zyme's sensibility, not a limit. Building Promise kept surfacing the same atoms (the camera, how a brush behaves, warp, resizing, keys) that had nothing to do with Promise's opinion; Z is where they're settled once.
 
 ## 2. Decided
 
 *24 October 2026 (`decisions-log.md`).*
 
-- **A shared crate, separate apps.** The canvas is a library, `zyme-canvas`; Z and every derivation are separate binaries on top of it. *That keeps `CONTEXT.md` §4's [decided] "separate applications sharing a file layer, rather than one shared-canvas process with plugins": a derivation is its own app, not a mode.*
-- **The base has no opinions.** No budgets, no blind import, no fixed tool set as a rule. Anything that limits or shapes the work belongs to a derivation. *Each app is its own opinion; the base is where none is imposed.*
-- **Undo is a switch.** `zyme-canvas` implements undo, and each app built on it turns it on or off. Promise turns it off. *Revises `CONTEXT.md` §4.1's "recoverability is not a design goal" for canvas apps: it's available, never a default the format promises.*
+- **Z is the collage workstation**, Photoshop's capabilities for this one technique, with the author's design sensibility (`core/app-feel.md`). Collage, not drawing.
+- **No drawing brushes beyond pencils and pens.** The brushes are the collage ones: blur, noise, erase, smudge and their kin. A pencil or pen for marks is the one drawing tool.
+- **Colour is a first-class part of it:** colour changes, post-processing and modulations, on layers and over the whole composition.
+- **Finishing layers over the composition:** adjustments such as HSV and LUTs that act on everything beneath them, as Photoshop's adjustment layers do. *How they live in `.zyme` is open (§4): the format has only pixel layers today.*
+- **Z has an opinion, not a limit.** Its opinion is what it's for (collage, Zyme's feel); limits (budgets, chance, time) belong to derivations. Derivations are separate apps on `zyme-canvas`. *That keeps `CONTEXT.md` §4's [decided] "separate applications sharing a file layer, rather than one shared-canvas process with plugins".*
+- **Undo is a switch.** `zyme-canvas` implements undo, and each app turns it on or off: on in Z, the daily tool; off in Promise. *Revises `CONTEXT.md` §4.1's "recoverability is not a design goal" for canvas apps: it's available, never a default the format promises.*
 - **The feel rules are `core/app-feel.md`**, and Z is where new ones are found and tested first.
-- **Promise is parked** and keeps working as it is. `zyme-canvas` is extracted from it, and Promise is rebuilt on top later.
+- **Its sources are Zyme Draw and iOS Zyme**, the Swift app the author works in, which has a similar flow. Both are harvested for what Z should do.
+- **Promise is parked** and keeps working as it is, now on `zyme-canvas`.
 
 ## 3. Leaning
 
-- **The first Z is Promise without its opinion:** every Promise tool (move and resize, blur, noise, erase, smudge, warp, blend modes, import), no budgets, import by choice as well as at random, undo on.
-- **Grows one feature at a time.** Each new feature's feel is settled here and written into `core/app-feel.md` before a derivation adopts it. *"Every feature" is a direction, not the first build (principle 6).*
-- **Derivations, as they're known now:** Promise (budgets, no undo), a Rust Zyme Draw (cards and decks on the same canvas), later constraint packs.
+- **Grows one feature at a time.** Each new feature's feel is settled here and written into `core/app-feel.md` before a derivation adopts it.
+- **Colour brushes as well as finishing layers:** Zyme Draw's Bruise (hue, saturation and brightness painted in through the same reveal engine as blur and noise) is the obvious first colour brush.
+- **Derivations, as they're known now:** Promise (budgets, no undo), a Rust Zyme Draw (cards and decks), later constraint packs.
 
 ## 4. Open questions
 
-- **What's base and what's opinion**, case by case: is random import an opinion? The canvas size? The five blend modes? (The rumination issue holds this.)
-- **Undo's shape:** per gesture, how deep, how much memory; and does turning it off in a derivation leave any trace in the piece (`CONTEXT.md` §8, item 5's manifest flag)?
-- **How a derivation is built:** a feature flag set on `zyme-canvas`, a small app crate wiring tools and limits, or a declarative description of the opinion?
-- **Where Z ships:** in the core, or as a tool for the author only while the feel is being found?
+- **Adjustment layers in `.zyme`.** A finishing layer (HSV, a LUT) isn't pixels. Does the format gain a layer kind that holds parameters and is applied at flatten (`core/file-format.md`'s fixed layer model and five blend modes change), or are finishing adjustments baked into pixels when applied? And how does a live, editable adjustment sit with principle 2, "destruction is a value"?
+- **Which adjustments:** HSV, LUTs (`.cube`?), curves, levels, colour balance, gradient maps, posterise? Which first?
+- **Pencil and pen:** what a mark looks like (hard, textured, a `.zb` brush mask), and whether they're one tool or two.
+- **What iOS Zyme brings:** its radial menu, pull-to-commit flow and manipulations; the Swift repo isn't in reach of this machine yet.
+- **What's base and what's opinion**, case by case: random import, the canvas size, the blend modes (rumination [65]).
+- **Undo's shape:** per gesture, how deep, how much memory.
+- **Where Z ships:** with the OS, or not; and whether it's ever limited.
 
 ## 5. Ideas
 
@@ -46,8 +55,10 @@ One canvas app with every canvas feature Zyme wants and no limits attached: the 
 
 ## 6. Research
 
-- Promise (`apps/promise.md`, `crates/zyme-promise/`): the source of the canvas.
-- Zyme Draw: the source of most of the feel (`core/app-feel.md` §6).
+- **Zyme Draw** (`github.com/stewratt/zymeDraw`): the source of most of the feel (`core/app-feel.md` §6), and of the colour brushes (Bruise) and its colour adjustments with an influence slider.
+- **iOS Zyme** (Swift): the author's own working tool, with a similar flow (`CONTEXT.md` §3: pull a server image as a layer, manipulate it through a radial menu, pull again to commit). To be harvested once its source is in reach.
+- **Photoshop:** adjustment layers (Hue/Saturation, Color Lookup with LUTs, Curves), the capabilities Z keeps for collage.
+- Promise (`apps/promise.md`): the canvas Z was extracted from.
 - `CONTEXT.md` §2, principle 9: "a diversity of personalities around one purpose, plus a few robust tools that go deep in a narrow domain."
 
 ## 7. MVP
@@ -69,7 +80,7 @@ One canvas app with every canvas feature Zyme wants and no limits attached: the 
 ## 8. Connects to
 
 - **app-feel:** the rules it settles and tests.
-- **file-format:** writes `.zyme` like Promise.
+- **file-format:** writes `.zyme` like Promise; finishing layers may need a new layer kind (§4).
 - **promise:** its first derivation, rebuilt on `zyme-canvas` once that's stable.
 - **brush-format:** brushes, later.
 - **io:** its input and output folders, as every app.
