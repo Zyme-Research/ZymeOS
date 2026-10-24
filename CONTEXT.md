@@ -253,7 +253,7 @@ Kept privately by the author.
 | Brush designer | A simple shader tool that builds brush *masks* from noise or image inputs. Apps decide what a brush does (13 October 2026). | depth | idea | P1 | — |
 | ~~Library / curatorial tool~~ | An Eagle-like hub for things *you made*: tags organise, lineage explains. Auto-imports from the server. *Merged into Files, 23 October 2026.* | depth | retired | P1 | `apps/library.md` |
 | Promise | Collage with no undo and a wearing-down budget per tool. Menus as in Photoshop. The first app that makes `.zyme` pieces (14 October 2026). | other | specced | P1 | `apps/promise.md` |
-| Workbench *(working title)* | The master canvas app: every canvas feature, no limits attached. Derivations (Promise, a Rust Zyme Draw) are separate apps on its `zyme-canvas` crate, each adding an opinion (24 October 2026). | depth | specced | P1 | `apps/workbench.md` |
+| Z | The master canvas app: every canvas feature, no limits attached. Derivations (Promise, a Rust Zyme Draw) are separate apps on its `zyme-canvas` crate, each adding an opinion (24 October 2026). | depth | specced | P1 | `apps/z.md` |
 | Texture engine | Paper and scan substrate textures from modulated noise seeded with real paper scans. | depth | idea | P2 | — |
 | Time-based collage tool | Collage under a clock, e.g. five seconds per action. | time | idea | P3 | — |
 | Social time-attack | Shared deck, shared clock, then everyone votes one to five stars. Single-player first. | social | idea | P3 | — |
