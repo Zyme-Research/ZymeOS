@@ -2,8 +2,8 @@
 //! blind from its input folder (`~/Zyme/Default` unless it's set elsewhere in
 //! its settings, which are its entry in the central `io.json`) as layers; blur, noise, erase, smudge and warp work
 //! them, each with a number of strokes per composition that runs down as
-//! its button fades. Nothing can be taken back. Moving a layer and changing
-//! its blend mode are free.
+//! its button fades. Nothing can be taken back. Moving a layer, resizing it
+//! with Move's handles and changing its blend mode are free.
 //!
 //! Pixels are worked on the CPU, a gesture at a time, and only what changed
 //! is flattened again; Slint draws the result through wgpu. The canvas sits
@@ -18,6 +18,7 @@ mod keys;
 mod piece;
 mod rect;
 mod reveal;
+mod scale;
 mod smudge;
 mod tools;
 mod warp;
@@ -39,7 +40,9 @@ use zyme_io::{AppIo, Config, Draw};
 use camera::{Camera, Hand, NavKey};
 use keys::{Action, Context, ShiftKey};
 use piece::Piece;
+use rect::Rect;
 use reveal::{Effect, Reveal};
+use scale::Handle;
 use smudge::Smudge;
 use tools::{Budgets, Settings, Tool};
 use warp::{Bend, Lattice};
@@ -56,9 +59,10 @@ const SLUG: &str = "promise";
 /// tick Files follows it on.
 const TICK: Duration = Duration::from_secs(1);
 
-/// How near a press must be to a warp node to take it, in screen pixels,
-/// whatever the zoom (`core/app-feel.md` §3.6: handles get a fat hit area).
-const NODE_REACH: f32 = 14.0;
+/// How near a press must be to a warp node or a resize handle to take it,
+/// in screen pixels, whatever the zoom (`core/app-feel.md` §3.6: handles get
+/// a fat hit area).
+const HANDLE_REACH: f32 = 14.0;
 
 /// A gesture in progress.
 enum Stroke {
@@ -67,6 +71,26 @@ enum Stroke {
     Move {
         from: (f32, f32),
         start: (i32, i32),
+    },
+    /// Move's press on one of the current layer's handles: a resize, free.
+    Scale {
+        handle: Handle,
+        /// The press, on the canvas, and the layer's rectangle then.
+        from: (f32, f32),
+        start: Rect,
+        /// The layer's pixels at the press: the drag previews from them and
+        /// the release resamples them, once; Esc puts them back.
+        source: RgbaImage,
+        /// The layer's kept warp, taken out for the drag: a resize ends it,
+        /// a back-out puts it back.
+        bend: Option<Bend>,
+        /// As a warp drag's: the display scale, fixed at the press, and the
+        /// source averaged down near it.
+        scale: f32,
+        small: Option<RgbaImage>,
+        /// The rectangle under the hand, and whether the layer shows it yet.
+        to: Rect,
+        stale: bool,
     },
     Warp {
         node: usize,
@@ -277,19 +301,20 @@ impl Studio {
         }
     }
 
-    /// A press is under way and hasn't marked anything yet: a pan, a
-    /// resize, a move (moving never marks), or a warp that hasn't bent.
-    /// A brush marks at its press, so its stroke never is.
+    /// A press is under way and hasn't marked anything yet: a pan, a brush
+    /// resize, a move or a layer resize (both free, and nothing's resampled
+    /// before the release), or a warp that hasn't bent. A brush marks at its
+    /// press, so its stroke never is.
     fn abandonable(&self) -> bool {
         self.pan.is_some()
             || self.resize.is_some()
-            || matches!(self.stroke, Some(Stroke::Move { .. } | Stroke::Warp { bent: false, .. }))
+            || matches!(self.stroke, Some(Stroke::Move { .. } | Stroke::Scale { .. } | Stroke::Warp { bent: false, .. }))
     }
 
-    /// A warp is being dragged, so the current layer holds its preview, not
-    /// its pixels, until the release.
+    /// A warp or a layer resize is being dragged, so the current layer may
+    /// hold its preview, not its pixels, until the release.
     fn previewing(&self) -> bool {
-        matches!(self.stroke, Some(Stroke::Warp { bent: true, .. }))
+        matches!(self.stroke, Some(Stroke::Warp { bent: true, .. } | Stroke::Scale { .. }))
     }
 
     /// Esc during a press that hasn't marked: it's abandoned, and what it
@@ -316,9 +341,26 @@ impl Studio {
             }
             // A node taken but not moved: the lattice stays as it was.
             Some(Stroke::Warp { bend, .. }) => self.piece.keep_bend(bend),
+            // The layer as the press found it, byte for byte, and its warp.
+            Some(Stroke::Scale { start, source, bend, .. }) => self.unscale(start, source, bend),
             _ => {}
         }
         self.piece.drop_below();
+    }
+
+    /// Puts the current layer back as a resize's press found it: `source`
+    /// at `start`, with its kept warp.
+    fn unscale(&mut self, start: Rect, source: RgbaImage, bend: Option<Bend>) {
+        let old = self.piece.layer_rect();
+        if let Some(layer) = self.piece.layer_mut() {
+            layer.set_pixels(source);
+            (layer.props.x, layer.props.y) = (start.x0, start.y0);
+        }
+        self.piece.repixeled();
+        if let Some(bend) = bend {
+            self.piece.keep_bend(bend);
+        }
+        self.piece.touch(old.union(start));
     }
 
     /// The current tool's settings for a stroke that starts now, with the
@@ -354,7 +396,7 @@ impl Studio {
         let at = (layer.props.x, layer.props.y);
         let settings = self.stroke_settings();
         self.stroke = match self.tool {
-            Tool::Move => Some(Stroke::Move { from: (x, y), start: at }),
+            Tool::Move => self.grip(x, y).or(Some(Stroke::Move { from: (x, y), start: at })),
             Tool::Blur => Some(Stroke::Reveal(Reveal::begin(layer.pixels(), Effect::Blur(settings.radius), settings))),
             Tool::Noise => {
                 Some(Stroke::Reveal(Reveal::begin(layer.pixels(), Effect::Noise(fastrand::u64(..)), settings)))
@@ -383,7 +425,7 @@ impl Studio {
         let from = self.piece.bend().map_or((0, 0), |bend| bend.from);
         let at = (corner.0 + from.0, corner.1 + from.1);
         let zoom = self.camera.zoom();
-        let reach = NODE_REACH / zoom;
+        let reach = HANDLE_REACH / zoom;
         let (lx, ly) = (x - at.0 as f32, y - at.1 as f32);
         let node = match self.piece.bend() {
             Some(bend) => bend.lattice.nearest(lx, ly, reach),
@@ -398,7 +440,30 @@ impl Studio {
         Some(Stroke::Warp { node, bend, at, scale, small, bent: false, stale: false })
     }
 
+    /// A Move press at (`x`, `y`) on the canvas: the handle of the current
+    /// layer it takes, within 14 screen px, as a resize. Anywhere else it's
+    /// a move.
+    fn grip(&mut self, x: f32, y: f32) -> Option<Stroke> {
+        let start = self.grips()?;
+        let zoom = self.camera.zoom();
+        let handle = Handle::at(start, x, y, HANDLE_REACH / zoom)?;
+        let source = self.piece.layer()?.pixels().clone();
+        let bend = self.piece.take_bend();
+        let scale = zoom.min(1.0);
+        let small = warp::shrink(&source, scale);
+        Some(Stroke::Scale { handle, from: (x, y), start, source, bend, scale, small, to: start, stale: false })
+    }
+
+    /// The current layer's bounds, where its handles are, while Move is the
+    /// tool: no other tool shows them or takes a press on them.
+    fn grips(&self) -> Option<Rect> {
+        let rect = self.piece.layer_rect();
+        (self.tool == Tool::Move && self.piece.layer().is_some() && !rect.is_empty()).then_some(rect)
+    }
+
     fn drag(&mut self, x: f32, y: f32) {
+        // Shift as it is now, for a corner's aspect: it can change mid-drag.
+        let keep = self.shift.held();
         let Some(stroke) = &mut self.stroke else { return };
         let Some(layer) = self.piece.layer_mut() else { return };
         let (lx, ly) = (x - layer.props.x as f32, y - layer.props.y as f32);
@@ -421,6 +486,13 @@ impl Studio {
                     let new = self.piece.layer_rect();
                     self.piece.touch(old.union(new));
                     self.piece.unsaved = true;
+                }
+            }
+            // Only the rectangle moves here; the frame draws it.
+            Stroke::Scale { handle, from, start, to, stale, .. } => {
+                let now = handle.drag(*start, x - from.0, y - from.1, keep);
+                if now != *to {
+                    (*to, *stale) = (now, true);
                 }
             }
             // Only the node moves here; the frame draws the bend, once for
@@ -465,11 +537,75 @@ impl Studio {
         self.piece.touch(old.union(self.piece.layer_rect()));
     }
 
-    /// The camera moved: a warp being dragged draws only what's in the view,
-    /// so it's drawn again for the new one. True when that asks for a frame.
+    /// Shows the layer resize being dragged, if its rectangle has moved: the
+    /// layer resampled at the drag's display scale, only where the view is,
+    /// stretched back to the new size to stand in the layer, as a warp drag
+    /// shows its preview. The rectangle is the release's, so the release
+    /// changes only its sharpness.
+    fn preview_scale(&mut self) {
+        let Some(Stroke::Scale { source, small, scale, to, stale, .. }) = &mut self.stroke else { return };
+        if !std::mem::take(stale) {
+            return;
+        }
+        let to = *to;
+        let (width, height) = ((to.x1 - to.x0) as u32, (to.y1 - to.y0) as u32);
+        let shown = |full: u32| ((full as f32 * *scale).ceil() as u32).clamp(1, full);
+        let (pw, ph) = (shown(width), shown(height));
+        // The view, in the preview's own pixels, a pixel wider each way.
+        let window = self.camera.seen().map(|[x0, y0, x1, y1]| {
+            let at = |v: f32, from: i32, size: u32, full: u32| ((v - from as f32) * size as f32 / full as f32).max(0.0);
+            [
+                (at(x0, to.x0, pw, width).floor() as u32).saturating_sub(1),
+                (at(y0, to.y0, ph, height).floor() as u32).saturating_sub(1),
+                at(x1, to.x0, pw, width).ceil() as u32 + 1,
+                at(y1, to.y0, ph, height).ceil() as u32 + 1,
+            ]
+        });
+        let preview = scale::resample(small.as_ref().unwrap_or(source), pw, ph, window);
+        let old = self.piece.layer_rect();
+        let Some(layer) = self.piece.layer_mut() else { return };
+        if (pw, ph) == (width, height) {
+            layer.set_pixels(preview);
+            self.piece.repixeled();
+        } else {
+            let reuse = std::mem::take(layer.pixels_mut());
+            layer.set_pixels(warp::enlarge(&preview, width, height, reuse));
+            self.piece.repixeled_as(&preview);
+        }
+        if let Some(layer) = self.piece.layer_mut() {
+            (layer.props.x, layer.props.y) = (to.x0, to.y0);
+        }
+        self.piece.touch(old.union(to));
+    }
+
+    /// A layer resize ends: the layer as it was at the press, resampled once
+    /// at full resolution to the rectangle under the hand. It spends
+    /// nothing, and its kept warp ends: the resampled layer is just pixels.
+    /// A drag that ends where it started leaves the layer as it was.
+    fn commit_scale(&mut self, start: Rect, source: RgbaImage, bend: Option<Bend>, to: Rect) {
+        if to == start {
+            return self.unscale(start, source, bend);
+        }
+        let pixels = scale::resample(&source, (to.x1 - to.x0) as u32, (to.y1 - to.y0) as u32, None);
+        let old = self.piece.layer_rect();
+        if let Some(layer) = self.piece.layer_mut() {
+            layer.set_pixels(pixels);
+            (layer.props.x, layer.props.y) = (to.x0, to.y0);
+        }
+        self.piece.repixeled();
+        self.piece.touch(old.union(to));
+        self.piece.unsaved = true;
+    }
+
+    /// The camera moved: a warp or a layer resize being dragged draws only
+    /// what's in the view, so it's drawn again for the new one. True when
+    /// that asks for a frame.
     fn view_moved(&mut self) -> bool {
-        let Some(Stroke::Warp { stale, bent: true, .. }) = &mut self.stroke else { return false };
-        *stale = true;
+        match &mut self.stroke {
+            Some(Stroke::Warp { stale, bent: true, .. }) => *stale = true,
+            Some(Stroke::Scale { stale, .. }) => *stale = true,
+            _ => return false,
+        }
         !std::mem::replace(&mut self.frame_due, true)
     }
 
@@ -507,6 +643,7 @@ impl Studio {
     fn frame(&mut self) -> Option<slint::Image> {
         self.frame_due = false;
         self.preview_warp();
+        self.preview_scale();
         self.piece.redraw()
     }
 
@@ -525,6 +662,10 @@ impl Studio {
                     self.piece.keep_bend(bend);
                 }
                 bent
+            }
+            Stroke::Scale { start, source, bend, to, .. } => {
+                self.commit_scale(start, source, bend, to);
+                false
             }
             Stroke::Move { .. } => false,
         };
@@ -662,6 +803,7 @@ fn show(app: &App, studio: &Studio) {
         studio.piece.layer().and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend)).map_or(-1, |i| i as i32),
     );
     show_lattice(app, studio);
+    show_grips(app, studio);
     app.set_status(studio.status.as_str().into());
     show_folders(app, studio);
 }
@@ -732,6 +874,20 @@ fn show_lattice(app: &App, studio: &Studio) {
     app.set_guides(studio.guides().into());
 }
 
+/// The current layer's bounds and handles, while Move is the tool, and the
+/// handle being dragged (its index in `Handle::ALL`), or -1.
+fn show_grips(app: &App, studio: &Studio) {
+    let grips = studio.grips();
+    app.set_grips(grips.is_some());
+    let rect = grips.unwrap_or(Rect::sized(0, 0, 0, 0));
+    app.set_bounds(Bounds { x0: rect.x0 as f32, y0: rect.y0 as f32, x1: rect.x1 as f32, y1: rect.y1 as f32 });
+    let dragged = match &studio.stroke {
+        Some(Stroke::Scale { handle, .. }) => Handle::ALL.iter().position(|h| h == handle),
+        _ => None,
+    };
+    app.set_scaling(dragged.map_or(-1, |i| i as i32));
+}
+
 /// Where the camera has the canvas, and whether the hand is out.
 fn show_camera(app: &App, studio: &Studio) {
     let (x, y) = studio.camera.origin();
@@ -766,6 +922,8 @@ fn ask_frame(weak: slint::Weak<App>, studio: Rc<RefCell<Studio>>) {
         if matches!(s.stroke, Some(Stroke::Warp { .. })) {
             show_lattice(&app, &s);
         }
+        // A move or a resize carries the handles with the layer.
+        show_grips(&app, &s);
     });
 }
 
@@ -2065,6 +2223,260 @@ mod tests {
         assert!(studio.guides().is_empty() && studio.nodes().is_empty());
     }
 
+
+    /// A studio at `zoom` with Move in hand on a noisy 300 × 240 layer, and
+    /// its pixels.
+    fn studio_to_resize(zoom: f32) -> (Studio, RgbaImage) {
+        let mut studio = studio_at_zoom(zoom);
+        studio.tool = Tool::Move;
+        let mut rng = fastrand::Rng::with_seed(64);
+        let pixels = RgbaImage::from_fn(300, 240, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
+        studio.piece.place("noisy".to_owned(), pixels.clone(), String::new());
+        (studio, pixels)
+    }
+
+    /// Drags `handle` of the current layer by (`dx`, `dy`) canvas pixels, a
+    /// frame between each step as the window has it, through the screen.
+    fn drag_handle(studio: &mut Studio, handle: Handle, (dx, dy): (f32, f32)) {
+        let (x, y) = handle.on(studio.piece.layer_rect());
+        let zoom = studio.camera.zoom();
+        let (sx, sy) = studio.camera.to_screen(x, y);
+        studio.pointer_down(sx, sy, false);
+        assert!(matches!(studio.stroke, Some(Stroke::Scale { handle: h, .. }) if h == handle), "{handle:?} taken");
+        for step in 1..=3 {
+            let t = step as f32 / 3.0;
+            studio.pointer_moved(sx + dx * zoom * t, sy + dy * zoom * t);
+            studio.frame();
+        }
+        studio.pointer_up();
+    }
+
+    /// Each corner and each edge gives the rectangle under the hand, with the
+    /// opposite corner or edge where it was, and the layer resampled to it.
+    #[test]
+    fn a_handle_resizes_with_the_opposite_side_fixed() {
+        let cases = [
+            (Handle::BottomRight, (60.0, -40.0), (0, 0, 60, -40)),
+            (Handle::TopLeft, (-30.0, 20.0), (-30, 20, 0, 0)),
+            (Handle::TopRight, (45.0, -15.0), (0, -15, 45, 0)),
+            (Handle::BottomLeft, (25.0, 35.0), (25, 0, 0, 35)),
+            (Handle::Right, (-120.0, 77.0), (0, 0, -120, 0)),
+            (Handle::Left, (-50.0, -9.0), (-50, 0, 0, 0)),
+            (Handle::Top, (33.0, 40.0), (0, 40, 0, 0)),
+            (Handle::Bottom, (-8.0, 90.0), (0, 0, 0, 90)),
+        ];
+        for (handle, by, (dx0, dy0, dx1, dy1)) in cases {
+            let (mut studio, source) = studio_to_resize(1.0);
+            let at = studio.piece.layer_rect();
+            drag_handle(&mut studio, handle, by);
+            let now = studio.piece.layer_rect();
+            assert_eq!(now, Rect { x0: at.x0 + dx0, y0: at.y0 + dy0, x1: at.x1 + dx1, y1: at.y1 + dy1 }, "{handle:?}");
+            let (w, h) = ((now.x1 - now.x0) as u32, (now.y1 - now.y0) as u32);
+            let layer = studio.piece.layer().expect("a layer");
+            assert!(*layer.pixels() == scale::resample(&source, w, h, None), "{handle:?}: one resample of the press's pixels");
+            assert!(studio.piece.unsaved);
+        }
+    }
+
+    /// Shift keeps a corner's aspect, and dragging past the opposite side
+    /// clamps at 1 px rather than flipping the layer.
+    #[test]
+    fn shift_keeps_the_aspect_and_a_resize_never_flips() {
+        let (mut studio, _) = studio_to_resize(0.5);
+        let at = studio.piece.layer_rect();
+        studio.shift.set(true);
+        drag_handle(&mut studio, Handle::BottomRight, (150.0, 10.0));
+        let now = studio.piece.layer_rect();
+        let (w, h) = (now.x1 - now.x0, now.y1 - now.y0);
+        assert!((w * 240 - h * 300).abs() <= 300, "{w} × {h} keeps 5:4");
+        assert!(w > 300, "it grew: {w}");
+        assert_eq!((now.x0, now.y0), (at.x0, at.y0), "the opposite corner stays");
+
+        studio.shift.set(false);
+        let at = studio.piece.layer_rect();
+        drag_handle(&mut studio, Handle::Left, (5000.0, 0.0));
+        let now = studio.piece.layer_rect();
+        assert_eq!(now, Rect { x0: at.x1 - 1, ..at }, "clamped at 1 px, the right edge fixed");
+        assert_eq!(studio.piece.layer().map(|l| l.pixels().dimensions()), Some((1, (at.y1 - at.y0) as u32)));
+    }
+
+    /// A resize, however many, spends nothing.
+    #[test]
+    fn a_resize_spends_nothing() {
+        let (mut studio, _) = studio_to_resize(1.0);
+        let left = Tool::ALL.map(|tool| studio.budgets.left(tool));
+        let imports = studio.budgets.imports();
+        for handle in Handle::ALL {
+            drag_handle(&mut studio, handle, (12.0, -7.0));
+        }
+        assert_eq!(Tool::ALL.map(|tool| studio.budgets.left(tool)), left);
+        assert_eq!(studio.budgets.imports(), imports);
+    }
+
+    /// Esc during a resize drag puts the layer back, byte for byte, where it
+    /// was, with its kept warp; the rest of the drag reaches nothing.
+    #[test]
+    fn esc_puts_a_resized_layer_back() {
+        for zoom in [0.4, 1.0] {
+            let (mut studio, _) = studio_to_resize(zoom);
+            studio.tool = Tool::Warp;
+            drag_node(&mut studio, 5, (30.0, -20.0));
+            studio.tool = Tool::Move;
+            let (pixels, at) = (studio.piece.layer().map(|l| l.pixels().clone()), studio.piece.layer_rect());
+            let bend = studio.piece.bend().map(|bend| bend.lattice.clone());
+            assert!(bend.is_some());
+            let (x, y) = Handle::BottomRight.on(at);
+            let (sx, sy) = studio.camera.to_screen(x, y);
+            studio.pointer_down(sx, sy, false);
+            studio.pointer_moved(sx + 80.0, sy + 50.0);
+            studio.frame();
+            assert_ne!(studio.piece.layer_rect(), at, "the preview shows the new size");
+            assert!(studio.abandonable());
+            studio.key(Action::BackOut);
+            studio.pointer_moved(sx + 120.0, sy + 90.0);
+            studio.pointer_up();
+            studio.frame();
+            assert_eq!(studio.piece.layer_rect(), at, "at {zoom}×");
+            assert_eq!(studio.piece.layer().map(|l| l.pixels().clone()), pixels, "at {zoom}×: byte for byte");
+            assert_eq!(studio.piece.bend().map(|bend| bend.lattice.clone()), bend, "at {zoom}×: the lattice stays");
+            studio.piece.redraw();
+            assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc));
+        }
+    }
+
+    /// The handles are Move's alone: with any other tool there are none, and
+    /// a press where one would be is that tool's.
+    #[test]
+    fn the_handles_are_only_moves() {
+        for tool in Tool::ALL {
+            let (mut studio, _) = studio_to_resize(1.0);
+            studio.tool = tool;
+            assert_eq!(studio.grips().is_some(), tool == Tool::Move, "{}", tool.name());
+            let (x, y) = Handle::Right.on(studio.piece.layer_rect());
+            studio.press(x, y);
+            assert_eq!(matches!(studio.stroke, Some(Stroke::Scale { .. })), tool == Tool::Move, "{}", tool.name());
+            studio.release();
+        }
+        assert!(Studio::new(None).grips().is_none(), "no layer, no handles");
+        // A press away from them still moves the layer.
+        let (mut studio, _) = studio_to_resize(1.0);
+        let at = studio.piece.layer_rect();
+        stroke(&mut studio, (at.x0 as f32 + 150.0, at.y0 as f32 + 120.0), (at.x0 as f32 + 190.0, at.y0 as f32 + 100.0));
+        assert_eq!(studio.piece.layer_rect(), at.offset(40, -20));
+    }
+
+    /// A handle takes a press within 14 screen pixels of it, whatever the zoom.
+    #[test]
+    fn a_handle_is_14_screen_pixels_wide_at_any_zoom() {
+        for zoom in [0.25, 1.0, 4.0] {
+            for (screen, takes) in [(13.0, true), (15.0, false)] {
+                let (mut studio, _) = studio_to_resize(zoom);
+                let (x, y) = Handle::Top.on(studio.piece.layer_rect());
+                studio.press(x, y - screen / zoom);
+                let scaling = matches!(studio.stroke, Some(Stroke::Scale { .. }));
+                assert_eq!(scaling, takes, "{screen} screen px at {zoom}×");
+            }
+        }
+    }
+
+    /// A resize ends a kept warp lattice: the next Warp press starts a fresh
+    /// one over the resampled layer.
+    #[test]
+    fn a_resize_ends_the_lattice() {
+        let (mut studio, _) = studio_to_resize(1.0);
+        studio.tool = Tool::Warp;
+        drag_node(&mut studio, 5, (30.0, -20.0));
+        assert!(studio.piece.bend().is_some());
+        studio.tool = Tool::Move;
+        drag_handle(&mut studio, Handle::Bottom, (0.0, 60.0));
+        assert!(studio.piece.bend().is_none(), "the resize ended it");
+        studio.tool = Tool::Warp;
+        let rect = studio.piece.layer_rect();
+        assert_eq!(node_at(&studio, 0), (rect.x0 as f32, rect.y0 as f32));
+        assert_eq!(node_at(&studio, 15), (rect.x1 as f32, rect.y1 as f32));
+    }
+
+    /// While a handle is dragged the layer shows the press's pixels at the
+    /// press's zoom, at the rectangle the release gives it: the release
+    /// changes only the sharpness, and a save waits for it.
+    #[test]
+    fn a_resize_previews_at_the_zoom_and_commits_full_resolution() {
+        for zoom in [0.3, 1.0, 2.0] {
+            let (mut studio, source) = studio_to_resize(zoom);
+            let at = studio.piece.layer_rect();
+            let (sx, sy) = studio.camera.to_screen(at.x1 as f32, at.y1 as f32);
+            studio.pointer_down(sx, sy, false);
+            studio.pointer_moved(sx + 90.0 * zoom, sy + 60.0 * zoom);
+            assert!(studio.frame().is_some());
+            let during = studio.piece.layer_rect();
+            assert_eq!(during, Rect { x1: at.x1 + 90, y1: at.y1 + 60, ..at }, "at {zoom}×");
+            let preview = studio.piece.layer().map(|l| l.pixels().clone()).expect("a layer");
+            assert_eq!(studio.key(Action::Save), Then::Nothing, "a save waits for the release");
+            studio.pointer_up();
+            assert_eq!(studio.piece.layer_rect(), during, "at {zoom}×: no settle-pop");
+            let full = scale::resample(&source, 390, 300, None);
+            assert!(studio.piece.layer().is_some_and(|l| *l.pixels() == full), "at {zoom}×: the release is full resolution");
+            // At 1× and closer the preview is the resample itself, where
+            // it's in the view; under 1× it's coarser.
+            let [vx0, vy0, vx1, vy1] = studio.camera.seen().expect("a view");
+            let seen = |x: u32, y: u32| {
+                let (cx, cy) = ((during.x0 + x as i32) as f32, (during.y0 + y as i32) as f32);
+                cx >= vx0 && cy >= vy0 && cx + 1.0 <= vx1 && cy + 1.0 <= vy1
+            };
+            let same = preview.enumerate_pixels().filter(|&(x, y, _)| seen(x, y)).all(|(x, y, p)| p == full.get_pixel(x, y));
+            assert_eq!(same, zoom >= 1.0, "at {zoom}×: coarser only under 1×");
+            studio.piece.redraw();
+            assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc));
+        }
+    }
+
+    /// [64]'s case, measured as [58]'s warp: a corner of a noisy 1000 px and
+    /// 2000 px square layer dragged out, in a 1000 × 860 view at its fit and
+    /// at 1×: the press, one step of the drag (the move, its frame and what
+    /// hangs off the canvas) and the release. Run in release:
+    /// `cargo test --release -p zyme-promise -- --ignored --nocapture scale_timing`.
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn scale_timing() {
+        let steps = 30;
+        for side in [1000, 2000] {
+            for fit in [true, false] {
+                let mut studio = Studio::new(None);
+                studio.camera.set_view(1000.0, 860.0);
+                if !fit {
+                    studio.camera.zoom_at((500.0, 430.0), 1.0);
+                }
+                let mut rng = fastrand::Rng::with_seed(64);
+                let pixels = RgbaImage::from_fn(side, side, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+                studio.piece.place("big".to_owned(), pixels, String::new());
+                studio.piece.redraw();
+                drop(studio.piece.overhang());
+                let at = studio.piece.layer_rect();
+                let start = std::time::Instant::now();
+                studio.press(at.x1 as f32, at.y1 as f32);
+                let press = start.elapsed().as_secs_f64() * 1000.0;
+                assert!(matches!(studio.stroke, Some(Stroke::Scale { .. })));
+                let mut shown = studio.frame();
+                let start = std::time::Instant::now();
+                for i in 1..=steps {
+                    studio.moved(at.x1 as f32 + 4.0 * i as f32, at.y1 as f32 + 3.0 * i as f32);
+                    shown = studio.frame().or(shown);
+                    drop(studio.piece.overhang());
+                }
+                let step = start.elapsed().as_secs_f64() * 1000.0 / f64::from(steps);
+                let start = std::time::Instant::now();
+                studio.release();
+                shown = studio.frame().or(shown);
+                drop(studio.piece.overhang());
+                let release = start.elapsed().as_secs_f64() * 1000.0;
+                drop(shown);
+                eprintln!(
+                    "{side} px at zoom {:.2}: press {press:.1} ms, drag step {step:.1} ms, release {release:.1} ms",
+                    studio.camera.zoom()
+                );
+            }
+        }
+    }
 
     /// A warp drag on a noisy 1000 px and 2000 px square layer, centred, in a
     /// 1000 × 860 view (about the opening window's) at its fit and at 1×: what one step of the drag costs

@@ -167,6 +167,8 @@ pub fn sheet() -> Vec<(String, String)> {
         row("[  ]", "Brush size −5 / +5"),
         row("Shift + [  ]", "Brush size −10 / +10"),
         row("Shift + drag", "Resize the brush"),
+        row("Drag a handle", "Resize the layer (Move)"),
+        row("Shift + corner", "Resize it, keeping its shape"),
         row("Space + drag", "Pan"),
         row(&format!("{MOD} + drag"), "Pan"),
         row(&format!("{MOD} + scroll"), "Zoom to the cursor"),

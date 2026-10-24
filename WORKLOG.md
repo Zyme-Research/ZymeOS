@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [64] #101 — Promise: resize handles on the current layer, with Move only (2026-10-24)
+What: zyme-promise 0.9.0. While Move is the tool, the current layer shows its bounds (a hairline, light over dark) and eight 10 px handles, a screen-only overlay that follows the camera. A press within 14 screen px of a handle resizes: a corner scales freely and Shift keeps its aspect, an edge scales one axis, the opposite side stays put, clamped to 1–8192 px (no flip). A press elsewhere moves the layer. The drag previews at display scale; the release resamples the press's pixels once at full resolution. Free; Esc puts the layer back byte for byte; a resize ends a kept warp lattice; Save waits for the release.
+Where: PR #106
+Choices:
+- Filter (`scale::resample`, new `src/scale.rs`): separable, premultiplied. An exact area average where an axis shrinks, so it never aliases; Catmull-Rom where it grows, sharp and already the import filter. Colour is clamped to alpha against overshoot and edges extend. The preview draws from `warp::shrink`'s averaged copy, windowed to the view and stretched by `warp::enlarge`, as [58] does.
+- Shift comes from `Studio.shift`, read on every pointer move, so a mid-drag change applies at the next move. Edges ignore Shift: Fabric skews there, and there's no skew. Aspect is the pointer's corner projected onto the diagonal.
+- `NODE_REACH` was renamed `HANDLE_REACH` and is shared with the warp nodes. The nearest handle wins. The bend is taken out at the press, put back on Esc or a no-change release, and dropped on a real resize. A drag that ends at its start size leaves the pixels untouched. Max side 8192 (the warp's). The cursor shows the handle's resize arrow; Slint works out the hovered handle for that only, and Rust's hit test decides presses.
+- Measured (`scale_timing`, release, 24 threads, 1000 × 860 view): 1000 px drag step 4 ms at fit and 8 ms at 1×, release 8–9 ms; 2000 px step 10 / 12 ms, release 25–26 ms; press 1–7 ms. Same as the warp.
+- Verified: `cargo test -p zyme-promise` (85 pass; 8 new studio tests, 8 in `scale.rs`), clippy clean. The release build launched under a throwaway HOME/XDG_CONFIG_HOME. Not driven by hand.
+- Gaps: release is one late frame on a 2000 px layer; a Shift change mid-drag waits for a move; the preview ignores HiDPI; an import mid-drag would take the resize.
+Files: crates/zyme-promise/{src/scale.rs,src/main.rs,src/keys.rs,ui/app.slint,Cargo.toml}, Cargo.lock, apps/promise.md, components.md
+
 ## [63] #103 — Promise: Warp keeps its lattice between drags (2026-10-24)
 What: zyme-promise 0.8.0. Each layer keeps its warp in memory (`warp::Bend`, per layer in `Piece`): its pixels before its first warp, the lattice in those pixels' coordinates, and their corner relative to the layer. The next Warp press shows the nodes where the last drag left them. Every drag (the display-scale preview and the full-res release) re-renders from the source through the whole lattice, so drags never compound. Any other change to the pixels ends it; moving the layer and changing its blend keep it. Not saved.
 Where: PR #105

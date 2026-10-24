@@ -51,6 +51,14 @@ export struct Node {
     y: float,
 }
 
+// The current layer's bounds, in canvas pixels: x0..x1, y0..y1.
+export struct Bounds {
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+}
+
 // A layer that hangs off the canvas: its own pixels and where it lies, in
 // canvas pixels. Only what's past the canvas's edge shows.
 export struct Loose {
@@ -191,6 +199,35 @@ export component App inherits AppWindow {
     private property <float> hole-x1: min(root.origin-x + root.canvas-width * root.zoom, view.width / 1px + 1);
     private property <float> hole-y1: min(root.origin-y + root.canvas-height * root.zoom, view.height / 1px + 1);
     in property <[Loose]> overhang;
+    // Move's handles on the current layer: shown, its bounds, and the one
+    // being dragged (an index into `grip-at`), or -1.
+    in property <bool> grips;
+    in property <Bounds> bounds;
+    in property <int> scaling: -1;
+    // The eight handles, clockwise from the top left, as fractions of the
+    // bounds: the order of Rust's `Handle::ALL`.
+    property <[{fx: float, fy: float}]> grip-at: [
+        { fx: 0, fy: 0 }, { fx: 0.5, fy: 0 }, { fx: 1, fy: 0 }, { fx: 1, fy: 0.5 },
+        { fx: 1, fy: 1 }, { fx: 0.5, fy: 1 }, { fx: 0, fy: 1 }, { fx: 0, fy: 0.5 },
+    ];
+    // The bounds on screen, in screen pixels from the view's top left.
+    private property <float> grip-x0: root.origin-x + root.bounds.x0 * root.zoom;
+    private property <float> grip-y0: root.origin-y + root.bounds.y0 * root.zoom;
+    private property <float> grip-x1: root.origin-x + root.bounds.x1 * root.zoom;
+    private property <float> grip-y1: root.origin-y + root.bounds.y1 * root.zoom;
+    // The handle under the pointer, for its cursor (Rust's hit test, 14
+    // screen px, decides what a press takes), or -1.
+    private property <int> grip-under: !root.grips || !touch.has-hover ? -1
+        : root.near(0, 0) ? 0 : root.near(0.5, 0) ? 1 : root.near(1, 0) ? 2 : root.near(1, 0.5) ? 3
+        : root.near(1, 1) ? 4 : root.near(0.5, 1) ? 5 : root.near(0, 1) ? 6 : root.near(0, 0.5) ? 7 : -1;
+    private property <int> grip-cursor: root.scaling >= 0 ? root.scaling : root.grip-under;
+    pure function near(fx: float, fy: float) -> bool {
+        let hx = root.grip-x0 + (root.grip-x1 - root.grip-x0) * fx;
+        let hy = root.grip-y0 + (root.grip-y1 - root.grip-y0) * fy;
+        let dx = touch.mouse-x / 1px - hx;
+        let dy = touch.mouse-y / 1px - hy;
+        return dx * dx + dy * dy <= 14 * 14;
+    }
     // The camera: screen pixels per canvas pixel, and where the canvas's
     // top left corner is in the view, in screen pixels.
     in property <float> zoom: 0.36;
@@ -471,6 +508,41 @@ export component App inherits AppWindow {
                         border-color: Theme.ink;
                     }
 
+                    // Move's handles: the layer's bounds as a hairline, light
+                    // over dark, and eight squares at its corners and edges,
+                    // their size on the screen whatever the zoom.
+                    if root.grips: Rectangle {
+                        x: (root.grip-x0 - 1) * 1px;
+                        y: (root.grip-y0 - 1) * 1px;
+                        width: (root.grip-x1 - root.grip-x0 + 2) * 1px;
+                        height: (root.grip-y1 - root.grip-y0 + 2) * 1px;
+                        border-width: Theme.hairline;
+                        border-color: #000000a0;
+                        Rectangle {
+                            x: 1px;
+                            y: 1px;
+                            width: parent.width - 2px;
+                            height: parent.height - 2px;
+                            border-width: Theme.hairline;
+                            border-color: #ffffffc0;
+                        }
+                    }
+                    if root.grips: Rectangle {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        for at in root.grip-at: Rectangle {
+                            x: (root.grip-x0 + (root.grip-x1 - root.grip-x0) * at.fx) * 1px - 5px;
+                            y: (root.grip-y0 + (root.grip-y1 - root.grip-y0) * at.fy) * 1px - 5px;
+                            width: 10px;
+                            height: 10px;
+                            background: #ffffff;
+                            border-width: Theme.hairline;
+                            border-color: #000000;
+                        }
+                    }
+
                     // The brush's size, as a ring dark and light so it shows
                     // on any picture. Its size is on the screen, whatever the
                     // zoom; a resize holds it where it was pressed.
@@ -496,7 +568,12 @@ export component App inherits AppWindow {
                     // The whole view takes the pointer, so a stroke or a move
                     // can start off the canvas.
                     touch := TouchArea {
-                        mouse-cursor: root.panning ? MouseCursor.grabbing : root.hand ? MouseCursor.grab : root.brush ? MouseCursor.crosshair : MouseCursor.default;
+                        mouse-cursor: root.panning ? MouseCursor.grabbing : root.hand ? MouseCursor.grab : root.brush ? MouseCursor.crosshair
+                            : root.grip-cursor == 0 || root.grip-cursor == 4 ? MouseCursor.nwse-resize
+                            : root.grip-cursor == 2 || root.grip-cursor == 6 ? MouseCursor.nesw-resize
+                            : root.grip-cursor == 1 || root.grip-cursor == 5 ? MouseCursor.ns-resize
+                            : root.grip-cursor == 3 || root.grip-cursor == 7 ? MouseCursor.ew-resize
+                            : MouseCursor.default;
                         pointer-event(event) => {
                             if event.button == PointerEventButton.left {
                                 if event.kind == PointerEventKind.down {
