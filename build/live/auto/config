@@ -3,7 +3,18 @@
 # Everything else in config/ is plain files that live-build layers on top.
 set -e
 
+# Per-architecture options. zbuild passes ZARCH and runs this in a container of that
+# architecture. amd64 keeps live-build's defaults (amd64 kernel; GRUB for UEFI and
+# isolinux for BIOS). arm64 boots UEFI only: grub-efi, the generic arm64 kernel.
+case "${ZARCH:-amd64}" in
+  amd64) arch="--architecture amd64" ;;
+  arm64) arch="--architecture arm64 --linux-flavours arm64 --bootloaders grub-efi" ;;
+  *) echo "auto/config: unknown ZARCH ${ZARCH}" >&2; exit 1 ;;
+esac
+
+# $arch is unquoted on purpose: it is several options.
 lb config noauto \
+  $arch \
   --distribution trixie \
   --archive-areas "main contrib non-free non-free-firmware" \
   --mirror-bootstrap http://deb.debian.org/debian/ \

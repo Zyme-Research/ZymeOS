@@ -9,7 +9,7 @@
 #   zvm reset       delete the disk and UEFI vars, start over
 #   zvm screenshot  save the running VM's screen to vm/images/screen.png (add 'live' for the live VM)
 #   zvm live [ISO]  boot a Zyme live ISO with no disk, like a USB stick in a bare
-#                   machine (default: newest dist/zyme-os-*.iso; ssh on port 2223)
+#                   machine (default: newest amd64 dist/zyme-os-*.iso; ssh on port 2223)
 #
 # Env: ZVM_MEM (default 8G), ZVM_CPUS (default 4), ZVM_DISK_SIZE (default 32G),
 #      ZVM_GL=0 to fall back to plain virtio-vga if host GL misbehaves,
@@ -84,7 +84,9 @@ case "${1:-}" in
     echo "$IMAGES/screen.png"
     ;;
   live)
-    LIVE_ISO="${2:-$(ls -1 "$REPO"/dist/zyme-os-*.iso 2>/dev/null | sort | tail -1 || true)}"
+    # This VM is x86, so the newest ISO that isn't an arm64 one (zyme-os-DATE-amd64.iso,
+    # or zyme-os-DATE.iso from before arm64 builds existed).
+    LIVE_ISO="${2:-$(ls -1 "$REPO"/dist/zyme-os-*.iso 2>/dev/null | grep -v -- '-arm64\.iso$' | sort | tail -1 || true)}"
     [[ -f "$LIVE_ISO" ]] || die "no live ISO — run: build/zbuild iso"
     # Fresh UEFI vars and no disk each time: every boot is a first boot.
     VARS="$IMAGES/OVMF_VARS.live.fd"; cp "$OVMF_VARS_TEMPLATE" "$VARS"

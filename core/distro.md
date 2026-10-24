@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux
 connects: [shell, design-system, file-format, recursion-server]
-updated: 2026-10-13
+updated: 2026-10-23
 ---
 
 # Distro
@@ -27,8 +27,13 @@ Zyme OS on Linux is a **Debian derivative**: stock Debian stable, plus a Zyme ap
   | 3. Release | ISO recipe pulls from the same repo → boot fresh in QEMU | tens of minutes |
 
 - **The ISO is built with `live-build`** from `build/live/` (`auto/config` plus `config/` overlays), via `build/zbuild iso`, inside the trixie build container. *Debian's own tool for live images, with a plain-file recipe.* Zyme `.deb`s from `dist/repo` are copied into `config/packages.chroot` for each build: only the current version of each package the tree still builds (*#74: live-build installs every `.deb` there, so the old versions and retired packages `dist/repo` keeps, `zyme-pool` and `zyme-library`, were landing in the image*).
+- **arm64 too, from the same recipe** (#90). `ZARCH=arm64 build/zbuild` builds every packaged crate in an arm64 trixie container (`podman --platform linux/arm64`, image `zyme-build:trixie-arm64`, target dir `target/debian-arm64`); `ZARCH=arm64 build/zbuild iso` then builds `dist/zyme-os-DATE-arm64.iso` in that container, in its own scratch tree `target/live-arm64`. No switch means amd64, with the names it always had (`zyme-build:trixie`, `target/debian`, `target/live`); its ISO is now `zyme-os-DATE-amd64.iso`. *Steps 1 and 2 of `CONTEXT.md` §8 "ARM": the first use is a native-speed VM on an Apple Silicon Mac. The Pi's SD-card image is step 3, still open.*
+  - **One flat `dist/repo` for both.** A `.deb`'s name carries its architecture (`_amd64`, `_arm64`, `_all`), and `Packages` indexes all of them. `zbuild iso` copies only `_<arch>.deb` and the `_all.deb` meta packages into `packages.chroot`.
+  - **Emulated, not cross-compiled.** On an x86 host the arm64 container runs under qemu-user (binfmt `qemu-aarch64`, flags `PF`); on Apple Silicon it's native. *Cross-compiling Rust with Qt and Debian's libraries means a sysroot to keep in step; emulation needs nothing but time, and that's accepted for the MVP.* Cross-compiling is a later optimisation.
+  - **`auto/config` reads `ZARCH`** for the per-architecture options: arm64 adds `--architecture arm64 --linux-flavours arm64 --bootloaders grub-efi`; amd64 keeps live-build's defaults. The Containerfile installs each architecture's boot loader tools (`grub-efi-arm64-bin` on arm64; GRUB for both firmwares and isolinux on amd64). The one GRUB template serves both; its x86-only modules (UGA, Bochs and Cirrus video, the PC speaker's start-up beep) are loaded only when `grub_cpu` is x86.
+  - **`zvm` stays x86.** `zvm live` boots the newest ISO that isn't `-arm64`; an arm64 ISO is booted by hand (below) or in UTM.
 - **Recommends are installed** (`--apt-recommends true`), as on a netinst install. *Without them the live user, D-Bus and logind silently go missing. They cost ~30 MB.*
-- **Boot menus time out after 3 s.** The stock GRUB (UEFI) and isolinux (BIOS) templates live in `build/live/config/bootloaders/`. *Old studio hardware may only boot BIOS, so both are kept.*
+- **Boot menus time out after 3 s.** The stock GRUB (UEFI) and isolinux (BIOS) templates live in `build/live/config/bootloaders/`. *Old studio hardware may only boot BIOS, so both are kept.* The arm64 ISO boots UEFI only (GRUB): arm64 machines have no BIOS.
 - **No password SSH on the live system** (live-config's default). Test through the console.
 - ~~**The live ISO carries the build machine's Pool sources.**~~ *Retired 22 October 2026 with the Pool (#50): `zbuild iso` no longer copies `pool.json` and `ZBUILD_POOL_CONFIG` is gone.* `zbuild iso` copies `~/.config/zyme/pool.json` into the live user's `/etc/skel`, so the live session's Pool syncs from them at login. `ZBUILD_POOL_CONFIG` names another file, or `none` for no sources. *Sources are a machine setting, kept out of the repo (`core/pool.md`), but a test ISO wants pictures. An ISO built this way carries those addresses, so don't share it.*
 - **The Rust toolchain is pinned** in `rust-toolchain.toml` to the host's version, so native and container builds use the same compiler.
@@ -57,7 +62,8 @@ Zyme OS on Linux is a **Debian derivative**: stock Debian stable, plus a Zyme ap
 - **A display manager?** The session starts from a console login (`/etc/profile.d`), which suits the live ISO's autologin. An installed system with several users may want a greeter (`greetd` is in trixie); `zyme.desktop` is already in `wayland-sessions/` for one.
 - **Window title bars.** Wayfire's `decoration` plugin draws them for apps that ask, with its own font and buttons, which doesn't match the shell. Restyle them in the config, or drop the plugin and let apps draw their own.
 - **Restarting the shell.** Wayfire's autostart runs `zyme-shell --panels` once; if the shell crashes, the desktop is gone until the next login.
-- **ARM and the Raspberry Pi.** The hardware target includes a Pi 5 (and Pi 4Bs to test on), so packages need arm64 builds and the Pi needs an SD-card image. `zbuild` and `live-build` produce amd64 only today.
+- **The Raspberry Pi image.** The hardware target includes a Pi 5 (and Pi 4Bs to test on). arm64 packages and an arm64 live ISO exist since #90; the Pi boots from an SD-card image, not an ISO, and that image isn't built yet.
+- **Cross-compiling arm64.** An emulated arm64 build takes about an hour from scratch on the dev host (§6). If that gets in the way, cross-compile from x86 instead.
 - **How extras are offered at first install** (an installer choice, a `zyme-extras` metapackage, or both).
 - **Repository hosting and signing.** Where the public repo lives, and where its signing key is kept.
 - **Preseed scope.** How many installer questions remain (disk, user, Wi-Fi)?
@@ -80,6 +86,12 @@ Measured on 13 October 2026 (RTX 3090 Ti host, nvidia-open 610.57, QEMU 11.1, gu
 - **QEMU `screendump` returns "no surface" while the guest renders through virgl.** Screenshots need `ZVM_GL=0`.
 - Prior art: Debian Live Manual (`live-build`), `debos`, Debian Pure Blends (Debian's own pattern for metapackage-based derivatives).
 
+- **arm64, 23 October 2026** (Ryzen 9 3900X, 24 threads, qemu-user 11.1):
+  - From nothing: the arm64 image (rustup, `cargo-deb` built emulated in ~4 min) plus every package, **56 min**. The first crate (Brush Designer, most of the dependency tree) took 17 min, Files (Qt) 12.5 min, Promise 5.5, the shell 4; the others about a minute each. A no-change rebuild takes seconds per crate.
+  - `ZARCH=arm64 zbuild iso` with the packages already built: **48 min**, mostly debootstrap and package installs under emulation (amd64: ~7 min). The ISO is 1.1 GB, 465 packages; it differs from amd64's 467 only in microcode and firmware.
+  - **Booted under `qemu-system-aarch64 -machine virt`, TCG** (`-cpu max -smp 8 -m 6G`, AAVMF firmware, the ISO on `virtio-scsi`/`scsi-cd`, `-device virtio-gpu-pci`, `usb-kbd` and `usb-tablet`): GRUB, kernel at ~22 s, and the Zyme session about 2.5 min after power-on, the serial console reaching `zyme login:` on `ttyAMA0`. A screendump shows the shell's panels and desktop; Hello and Files (Qt) open from the start menu and draw. Hello sees llvmpipe for both Vulkan (lavapipe) and GL: with no virgl there's no GPU.
+  - **With virgl** (`-device virtio-gpu-gl-pci -display egl-headless`, what UTM gives a Linux guest): the guest gets OpenGL 4.2 / GLES 3.2 through virgl (`eglinfo`), and no Vulkan. Wayfire and the shell's panels run on it; Hello and Files open and draw (captured in the guest with `grim`, since screendump has no surface under virgl, as on amd64). Hello lists `Vulkan · llvmpipe` and `Gl · virgl`, so the setup is the amd64 VM's exactly: the panels draw on the GL backend, Slint's windows on lavapipe (`SLINT_WGPU_CPU=1`, §2). **No change to `zyme-app`'s renderer choice was needed.**
+
 ## 7. MVP
 
 An ISO built with `live-build` in the build container: trixie + the local Zyme repo + `zyme-hello`. It boots in `zvm`, and `zyme-hello` lists a GPU. *That proves loop 3 end to end before any real app or session depends on it.*
@@ -97,6 +109,35 @@ An ISO built with `live-build` in the build container: trixie + the local Zyme r
   - Promise imported pictures from the Pool as layers.
 - **Not tested:** the double-click on the Pool folder. The QEMU monitor's `mouse_move` didn't reach the guest's pointer, so the guest was driven by keyboard only.
 - **Screendumps come out sheared** at the VM's 1261 px width. It's a capture artifact, not what the screen shows.
+
+**arm64, 23 October 2026 (#90).** `ZARCH=arm64 build/zbuild iso` builds every package and a 1.1 GB UEFI-only ISO, which boots to the Zyme session in an emulated arm64 VM (§6). Not yet booted in UTM on a real Mac.
+
+### Booting the arm64 ISO
+
+On this x86 host, emulated (slow, but enough to check it boots):
+
+```sh
+cp /usr/share/AAVMF/AAVMF_VARS.fd /tmp/vars.fd
+qemu-system-aarch64 -machine virt -accel tcg,thread=multi -cpu max -smp 8 -m 6G \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.fd \
+  -drive if=pflash,format=raw,file=/tmp/vars.fd \
+  -device virtio-scsi-pci -drive file=dist/zyme-os-DATE-arm64.iso,media=cdrom,if=none,id=cd -device scsi-cd,drive=cd \
+  -device virtio-gpu-pci -display gtk -device qemu-xhci -device usb-kbd -device usb-tablet \
+  -nic user,model=virtio-net-pci -serial stdio
+```
+
+`-device virtio-gpu-gl-pci -display gtk,gl=on` gives the guest virgl, as UTM does. The serial console has a getty (user `zyme`, password `live`).
+
+In **UTM on an Apple Silicon Mac**, at native speed:
+
+1. **Create a New Virtual Machine → Virtualize → Linux.** Not *Emulate*: Virtualize runs arm64 guests natively.
+2. **Boot ISO Image:** `zyme-os-DATE-arm64.iso`. Leave *Use Apple Virtualization* **off**, so UTM uses QEMU, which has virgl. Apple's framework has no GL for Linux guests.
+3. **Hardware:** 4 or more CPU cores, 8 GB of memory. Leave *Enable display output* and *Enable hardware OpenGL acceleration* on.
+4. **Storage:** any size. The live system doesn't touch the disk; delete the drive in the VM's settings if you like.
+5. Save, then in the VM's settings check **Display → Emulated Display Card: `virtio-gpu-gl-pci`** (GPU supported) and **System → UEFI boot** on (the defaults for a Linux guest).
+6. Start it. GRUB boots the live system after 3 s, and tty1 auto-logs in to the Zyme session.
+
+The guest sees OpenGL through virgl and no Vulkan, which is how the session is set up to run (§6). *These settings follow UTM's Linux defaults and the emulated virgl test above; they haven't been tried on the M2 Max yet. Record what differs here.*
 
 ## 8. Connects to
 

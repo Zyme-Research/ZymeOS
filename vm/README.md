@@ -64,8 +64,8 @@ The guest has `/etc/apt/sources.list.d/zyme.sources` pointing at `http://10.0.2.
 ## Booting a Zyme ISO
 
 ```sh
-../build/zbuild iso       # → dist/zyme-os-YYYYMMDD.iso
-./zvm live                # boots the newest one with no disk, fresh UEFI vars; ssh on 2223
+../build/zbuild iso       # → dist/zyme-os-YYYYMMDD-amd64.iso
+./zvm live                # boots the newest amd64 one with no disk, fresh UEFI vars; ssh on 2223
 ```
 
 The live system auto-logs in as `zyme` on tty1, which starts the Zyme session (Wayfire + the shell). For a shell, switch to tty2 (`sendkey ctrl-alt-f2`, user `zyme`, password `live`); the session's log is `~/.local/state/zyme/session.log`. SSH only accepts keys (live-config refuses passwords, because every live image shares the password "live"). To test without a keyboard:

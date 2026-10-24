@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-10-23 — arm64 builds and an arm64 live ISO
+
+*Issue #90, steps 1 and 2 of `CONTEXT.md` §8 "ARM": the first use is booting Zyme at native speed in UTM on an Apple Silicon Mac.*
+
+- **[decided]** **One switch, amd64 the default:** `ZARCH=arm64 build/zbuild [iso]`. *An environment variable, like `ZVM_*` for `zvm`, so every subcommand takes it without argument parsing.* arm64 gets its own container image (`zyme-build:trixie-arm64`), cargo target dir (`target/debian-arm64`) and live-build tree (`target/live-arm64`); amd64 keeps its old names, so its caches carry over.
+- **[decided]** **Emulated arm64 builds** (qemu-user on x86, native on Apple Silicon), not cross-compiled. *No sysroot to keep in step with Qt and Debian's libraries. The cost is time: ~56 min for the packages from scratch on the dev host, ~48 min for the ISO.* Cross-compiling stays a later optimisation.
+- **[decided]** **One flat `dist/repo` for both architectures.** File names carry the architecture, `Packages` indexes both, and `zbuild iso` takes only `_<arch>.deb` and `_all.deb`.
+- **[decided]** **ISO names carry the architecture:** `zyme-os-DATE-amd64.iso` and `zyme-os-DATE-arm64.iso`. *Unambiguous when both sit in `dist/` or a release.* `zvm live` picks the newest one that isn't `-arm64`.
+- **[decided]** **The arm64 ISO boots UEFI only (GRUB).** Per-architecture live-build options live in `auto/config`, keyed on `ZARCH`; the one GRUB template guards its x86-only modules.
+- **Graphics:** a virgl guest (UTM's) gets OpenGL, no Vulkan, exactly as the amd64 VM does, so the existing setup holds: the shell's panels on wgpu's GL backend, Slint windows on lavapipe (`SLINT_WGPU_CPU=1`). No renderer change. Checked under emulated `qemu-system-aarch64` with and without virgl; not yet on a Mac. → `core/distro.md` §2, §6, §7
+- **[open]** The Raspberry Pi SD-card image (step 3). → `CONTEXT.md` §8
+
 ## 2026-10-23 — the library merges into Files
 
 *From a design conversation, after the live ISO's first click-through: a folder added to the library, moved away in Files and back, left the library reading a stale path. Any list of folders the library keeps for itself drifts from the disk.*

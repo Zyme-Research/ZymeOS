@@ -12,9 +12,14 @@ RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-too
     && cargo install --locked cargo-deb
 
 # ISO building (zbuild iso). A separate layer, so the Rust layers above stay cached.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        live-build debootstrap squashfs-tools xorriso mtools dosfstools cpio \
-        grub-efi-amd64-bin grub-pc-bin isolinux syslinux-common \
+# The boot loaders are per-architecture: amd64 boots UEFI and BIOS (GRUB, isolinux),
+# arm64 boots UEFI only (zbuild ZARCH=arm64 builds this file in an arm64 container).
+RUN case "$(dpkg --print-architecture)" in \
+        amd64) boot="grub-efi-amd64-bin grub-pc-bin isolinux syslinux-common" ;; \
+        arm64) boot="grub-efi-arm64-bin" ;; \
+    esac \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        live-build debootstrap squashfs-tools xorriso mtools dosfstools cpio $boot \
     && rm -rf /var/lib/apt/lists/*
 
 # Headers for crates that link system libraries at build time. Slint's text

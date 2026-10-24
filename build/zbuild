@@ -5,20 +5,32 @@
 #   zbuild           build all packages and refresh the repo index
 #   zbuild image     (re)build the container image only
 #   zbuild serve     serve dist/repo on :8000 (the VM sees it at 10.0.2.2:8000)
-#   zbuild iso       build the packages, then the live ISO from build/live → dist/zyme-os-DATE.iso
+#   zbuild iso       build the packages, then the live ISO from build/live → dist/zyme-os-DATE-ARCH.iso
 #   zbuild new SLUG [NAME] [GLYPH]
 #                    start a new app: crates/zyme-SLUG from build/template, on zyme-app
+#
+# ZARCH=arm64 builds for arm64 instead of amd64 (the default), in an arm64 container:
+# native on Apple Silicon, emulated by qemu-user on an x86 host (slow, see core/distro.md).
 
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(dirname "$HERE")"
+ARCH="${ZARCH:-amd64}"
+[[ "$ARCH" == amd64 || "$ARCH" == arm64 ]] || { echo "ZARCH is amd64 or arm64" >&2; exit 1; }
+# Each architecture has its own image, cargo target dir and live-build scratch tree;
+# amd64 keeps the names it had before arm64 existed, so its caches carry over.
 IMAGE=zyme-build:trixie
+TARGET=target/debian
+WORK="$REPO/target/live"
+if [[ "$ARCH" != amd64 ]]; then
+  IMAGE+="-$ARCH"; TARGET+="-$ARCH"; WORK+="-$ARCH"
+fi
 RUST_VERSION="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO/rust-toolchain.toml")"
 OUT="$REPO/dist/repo"
 
 image() {
-  podman build -t "$IMAGE" --build-arg RUST_VERSION="$RUST_VERSION" -f "$HERE/Containerfile" "$HERE"
+  podman build --platform "linux/$ARCH" -t "$IMAGE" --build-arg RUST_VERSION="$RUST_VERSION" -f "$HERE/Containerfile" "$HERE"
 }
 
 case "${1:-}" in
@@ -31,10 +43,12 @@ case "${1:-}" in
     # Debian builds get their own target dir so they never mix with native Arch builds.
     # ZYME_REQUIRE_QT: a crate with zyme-app's qt feature fails to build if Qt
     # isn't found, rather than quietly shipping without it (crates/zyme-app/build.rs).
-    podman run --rm \
+    # The arm64 .debs land in the same flat repo: their names carry the
+    # architecture, and Packages indexes both.
+    podman run --rm --platform "linux/$ARCH" \
       -v "$REPO":/src:Z -w /src \
       -v zyme-cargo-registry:/opt/cargo/registry \
-      -e CARGO_TARGET_DIR=/src/target/debian \
+      -e CARGO_TARGET_DIR="/src/$TARGET" \
       -e ZYME_REQUIRE_QT=1 \
       "$IMAGE" bash -euc '
         for manifest in crates/*/Cargo.toml; do
@@ -55,32 +69,34 @@ case "${1:-}" in
     "$0"
     # live-build works in target/live, a scratch copy of the recipe. Its apt cache
     # survives between builds (lb clean without --purge), so rebuilds are much faster.
-    WORK="$REPO/target/live"
     mkdir -p "$WORK"
     rm -rf "$WORK/auto" "$WORK/config"
     cp -r "$HERE/live/auto" "$HERE/live/config" "$WORK/"
     mkdir -p "$WORK/config/packages.chroot"
     # live-build installs every .deb in packages.chroot, so only the current
     # version of each package the tree still builds goes in: dist/repo keeps
-    # old versions, and packages since retired (zyme-pool, zyme-library).
+    # old versions, and packages since retired (zyme-pool, zyme-library). Only
+    # this architecture's build of each: dist/repo holds both.
     for manifest in "$REPO"/crates/*/Cargo.toml; do
       grep -q "^\[package.metadata.deb\]" "$manifest" || continue
       name="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$manifest" | head -n1)"
       version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$manifest" | head -n1)"
-      cp "$OUT/${name}_${version}"-*.deb "$WORK/config/packages.chroot/"
+      cp "$OUT/${name}_${version}"-*_"$ARCH".deb "$WORK/config/packages.chroot/"
     done
     for control in "$HERE"/meta/*/DEBIAN/control; do
       name="$(sed -n 's/^Package: *//p' "$control")"
       version="$(sed -n 's/^Version: *//p' "$control")"
-      cp "$OUT/${name}_${version}"_*.deb "$WORK/config/packages.chroot/"
+      cp "$OUT/${name}_${version}"_all.deb "$WORK/config/packages.chroot/"
     done
     # live-build needs root: it debootstraps, mounts /proc and /sys and chroots.
     # --privileged gives container-root those powers inside your user namespace.
-    podman run --rm --privileged \
+    # auto/config reads ZARCH for the per-architecture options (kernel, boot loader).
+    podman run --rm --privileged --platform "linux/$ARCH" \
       -v "$WORK":/live:Z -w /live \
+      -e ZARCH="$ARCH" \
       "$IMAGE" bash -euc 'lb clean && lb config && lb build'
-    ISO="$REPO/dist/zyme-os-$(date +%Y%m%d).iso"
-    mv "$WORK/live-image-amd64.hybrid.iso" "$ISO"
+    ISO="$REPO/dist/zyme-os-$(date +%Y%m%d)-$ARCH.iso"
+    mv "$WORK/live-image-$ARCH.hybrid.iso" "$ISO"
     ls -lh "$ISO"
     ;;
   new)
@@ -105,5 +121,5 @@ case "${1:-}" in
     echo "  cargo run -p $PACKAGE            # or open it from: cargo run -p zyme-shell"
     echo "  add a row to components.md, and to build/meta/zyme-desktop if it's a core app"
     ;;
-  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

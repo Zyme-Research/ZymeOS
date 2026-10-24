@@ -71,9 +71,9 @@ One shell, built in-house, for both the Linux session and the contained world on
 | Smoke test | `zyme-hello`: lists the GPUs wgpu can see. Proves the build-to-VM pipeline works. With `--window` it opens a window, and its `.desktop` file makes it the first app the start menu launches. | building | — | — | `crates/zyme-hello/` |
 | Metapackage | `zyme-desktop`: the **core** tier. It pulls in the session, the shell, the core Zyme apps and the terminal, light enough for cheap hardware (`CONTEXT.md` §4.2). The ISO installs only this. SANE/CUPS join later; Blender doesn't (it's an extra). | building | unranked | 7 | `build/meta/`, `core/distro.md` |
 | Extras | GPU- or ONNX-heavy Zyme apps and third-party apps (Blender), offered at first install on machines that can run them. Never a dependency of the core. | idea | unranked | 7 | `CONTEXT.md` §4.2 |
-| arm64 / Raspberry Pi image | arm64 package builds and an SD-card image, for a Pi 5 bundle and Pi 4B testing. | idea | unranked | 7 | `core/distro.md` |
+| arm64 / Raspberry Pi image | arm64 package builds and an SD-card image, for a Pi 5 bundle and Pi 4B testing. arm64 packages and a UEFI-only arm64 live ISO are built (`ZARCH=arm64 build/zbuild iso`, #90): an arm64 VM, UTM on Apple Silicon included, boots it to the session. The Pi's SD-card image is still to do. | building | unranked | 7 | `build/zbuild`, `core/distro.md` |
 | Preseeded install | An installer that doesn't ask questions. | idea | unranked | 7 | `core/distro.md` |
-| ISO recipe | `live-build` recipe; `build/zbuild iso` produces the live ISO. The MVP boots in the VM. | building | unranked | 7 | `build/live/`, `core/distro.md` |
+| ISO recipe | `live-build` recipe; `build/zbuild iso` produces the live ISO, `dist/zyme-os-DATE-amd64.iso` (`ZARCH=arm64`: `-arm64.iso`, UEFI only). The MVP boots in the VM. | building | unranked | 7 | `build/live/`, `core/distro.md` |
 | Scan and print support | SANE and CUPS. Smoke-test them before writing a brush (§8, item 4). | idea | unranked | — | — |
 
 ## Material and network
