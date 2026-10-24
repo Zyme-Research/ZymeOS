@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-10-24 — a master canvas app, and its derivations
+
+*The author's idea after the Promise fixes ([55]–[64]): most of what was settled while building Promise had nothing to do with its opinion. Build one canvas app with everything, and derive the opinionated apps from it.*
+
+- **[decided]** **A master canvas app** (working title **Workbench**): every canvas feature Zyme wants, no limits attached, where the feel is settled first. Promise, a Rust Zyme Draw and later apps are **derivations** that add constraints. → `apps/workbench.md`, `components.md`
+- **[decided]** **A shared crate, separate apps:** `zyme-canvas` holds the canvas; the Workbench and every derivation are separate binaries on it. *Keeps `CONTEXT.md` §4's [decided] "separate applications sharing a file layer"; the rejected alternative was one app with opinion presets.*
+- **[decided]** **Undo is a switch** in `zyme-canvas`, implemented once, turned on or off per app; Promise off. *Revises `CONTEXT.md` §4.1's "recoverability is not a design goal" for canvas apps (available, never a default the format promises), and answers §8 item 5 for now: app behaviour, not a format flag. The rejected alternatives were no undo in the base, and undo in the master only.* → `CONTEXT.md` §4.1, §8
+- **[decided]** **Promise is parked:** it keeps working as it is; `zyme-canvas` is extracted from it, and it's rebuilt as a thin layer on top later. → `apps/promise.md`
+- **[open]** What's base and what's opinion, how a derivation is built, undo's shape, the name, and where Zyme Draw's rebuild fits: rumination [65] (#107). Spawned, proposed: [66] extract `zyme-canvas` (#108), [67] the Workbench MVP (#109), [68] undo as a switch (#110); and [69] the noise brush's feel (#111).
+
+---
+
 ## 2026-10-24 — how apps feel, harvested from Zyme Draw
 
 *Phase 1 of rebuilding Zyme Draw in Rust: before porting code, pull out the design decisions that took months of back-and-forth, so no app has to rediscover them.*

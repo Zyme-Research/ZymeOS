@@ -1,6 +1,6 @@
 ---
 type: app
-status: building
+status: parked
 priority: P1
 constraint: other
 platforms: linux, mac, windows
@@ -11,6 +11,8 @@ updated: 2026-10-24
 # Promise
 
 *Working title.*
+
+> **Parked, 24 October 2026.** Promise stays as it is and keeps working. Its canvas becomes `zyme-canvas`, the base of the master canvas app (`apps/workbench.md`); once that's stable, Promise is rebuilt as a thin layer on it: stroke budgets, no undo, its own tool set.
 
 ## 1. Purpose
 

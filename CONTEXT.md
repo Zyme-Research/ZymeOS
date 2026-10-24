@@ -92,8 +92,8 @@ The two shipped apps already define the house style. The polarity between them, 
 - **[decided]** No social feed, timeline or attention economy ships by default. It's not technically enforced, since anyone can `apt install` a browser. *Not shipping it is enough.*
 - **[decided]** Printing, not sharing online, is the default terminal state of a piece of work.
 - **[decided]** Destructive workflow is a named value of the system, not a limitation to apologise for.
-- **[leaning]** Switching undo off entirely should be available as a creative choice, per tool and possibly OS-wide. *This generalises iOS Zyme's existing no-undo behaviour.* The mechanism isn't designed yet (see §8).
-- **[decided]** Provenance splits into two jobs. **Genealogy** (the family tree: what is this made of, what did it descend from) is first-class. **Recoverability** (undo, revert, restore points) is not a design goal; where it falls out of the format for free, it's a convenience. *Recoverability is a facet of computing, not of art.*
+- **[leaning]** Switching undo off entirely should be available as a creative choice, per tool and possibly OS-wide. *This generalises iOS Zyme's existing no-undo behaviour.* The mechanism isn't designed yet (see §8). *24 October 2026:* **[decided]** for canvas apps: **undo is a switch** in `zyme-canvas`, implemented once and turned on or off by each app built on it (Promise: off). OS-wide stays **[open]**.
+- **[decided]** Provenance splits into two jobs. **Genealogy** (the family tree: what is this made of, what did it descend from) is first-class. **Recoverability** (undo, revert, restore points) is not a design goal; where it falls out of the format for free, it's a convenience. *Recoverability is a facet of computing, not of art.* *Revised 24 October 2026: the canvas base (`zyme-canvas`) implements undo as a switch, so recoverability is available to an app that turns it on; it's still never a default the format promises, and the no-undo apps turn it off (`decisions-log.md`).*
 - **[decided]** Broken lineage is aesthetically legitimate. A flatten, a destructive tool or the Composter may sever a line. Genealogy doesn't aim for completeness. *Gaps lost to time are part of the family tree.*
 - ⚠️ *Superseded on 25 September:* the earlier wording that lineage "should be recoverable rather than lost on flatten", and an earlier leaning toward "last-write-wins with full recoverable history". History is a side effect, not a guarantee.
 
@@ -253,6 +253,7 @@ Kept privately by the author.
 | Brush designer | A simple shader tool that builds brush *masks* from noise or image inputs. Apps decide what a brush does (13 October 2026). | depth | idea | P1 | — |
 | ~~Library / curatorial tool~~ | An Eagle-like hub for things *you made*: tags organise, lineage explains. Auto-imports from the server. *Merged into Files, 23 October 2026.* | depth | retired | P1 | `apps/library.md` |
 | Promise | Collage with no undo and a wearing-down budget per tool. Menus as in Photoshop. The first app that makes `.zyme` pieces (14 October 2026). | other | specced | P1 | `apps/promise.md` |
+| Workbench *(working title)* | The master canvas app: every canvas feature, no limits attached. Derivations (Promise, a Rust Zyme Draw) are separate apps on its `zyme-canvas` crate, each adding an opinion (24 October 2026). | depth | specced | P1 | `apps/workbench.md` |
 | Texture engine | Paper and scan substrate textures from modulated noise seeded with real paper scans. | depth | idea | P2 | — |
 | Time-based collage tool | Collage under a clock, e.g. five seconds per action. | time | idea | P3 | — |
 | Social time-attack | Shared deck, shared clock, then everyone votes one to five stars. Single-player first. | social | idea | P3 | — |
@@ -345,7 +346,7 @@ The notes establish that a brush is an *operator* (what it samples, how it displ
 **4. Scan and print smoke test.** **[suggested]**
 §7 says to test SANE and CUPS "before writing a single brush". It costs an afternoon: a Debian stable live USB with your actual scanner and printer. If it fails badly, it changes the pass-through story before any code depends on it.
 
-**5. The no-undo switch: format flag or tool behaviour?** **[open]**
+**5. The no-undo switch: format flag or tool behaviour?** **[open]** *24 October 2026: app behaviour, through `zyme-canvas`'s undo switch; the manifest flag stays an idea.*
 **[suggested]** Make it tool behaviour only for the MVP. *The format records state, not policy, and that keeps the MVP small.* There is an interesting later idea, though: a manifest flag meaning *this piece was made without undo, and stays that way wherever it's opened*. That would turn a tool setting into a property of the work.
 
 **6. Repo conventions.** **[open]** See §10. Decide these before the second commit, not the fiftieth.
