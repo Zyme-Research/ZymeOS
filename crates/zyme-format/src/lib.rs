@@ -21,7 +21,7 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, Cursor};
 use std::path::{Path, PathBuf};
 
-use image::{ImageFormat, Rgb, RgbImage, Rgba};
+use image::{ImageFormat, Rgb, RgbImage};
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use image::RgbaImage;
@@ -400,14 +400,53 @@ pub fn flatten_area(doc: &Document, canvas: &mut RgbaImage, area: Area) {
     let x1 = area.x.saturating_add(area.width).min(canvas.width());
     let y1 = area.y.saturating_add(area.height).min(canvas.height());
     let (x0, y0) = (area.x.min(x1), area.y.min(y1));
-    for y in y0..y1 {
-        for x in x0..x1 {
-            canvas.put_pixel(x, y, Rgba([0; 4]));
-        }
+    if x0 == x1 || y0 == y1 {
+        return;
     }
-    let clip = (i64::from(x0), i64::from(y0), i64::from(x1), i64::from(y1));
-    for layer in doc.layers.iter().filter(|layer| layer.props.visible && layer.props.opacity > 0.0) {
-        composite(canvas, layer, clip);
+    let layers: Vec<_> = doc
+        .layers
+        .iter()
+        .filter(|layer| layer.props.visible && layer.props.opacity > 0.0)
+        .map(|layer| (layer, Paint::new(layer)))
+        .collect();
+    let stride = canvas.width() as usize * 4;
+    let columns = (i64::from(x0), i64::from(x1));
+    let rows = &mut canvas.as_mut()[y0 as usize * stride..y1 as usize * stride];
+    // Rows don't depend on each other, so bands of them flatten on their own
+    // threads. Each band is big enough to be worth a thread; a small area
+    // (a brush dab, a thumbnail) is one band, drawn here.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS));
+    let band = (y1 - y0).div_ceil(threads as u32).max(BAND_PIXELS.div_ceil(x1 - x0)) as usize * stride;
+    if rows.len() <= band {
+        flatten_band(rows, i64::from(y0), stride, columns, &layers);
+        return;
+    }
+    std::thread::scope(|scope| {
+        for (i, rows) in rows.chunks_mut(band).enumerate() {
+            let top = i64::from(y0) + (i * band / stride) as i64;
+            let layers = &layers;
+            scope.spawn(move || flatten_band(rows, top, stride, columns, layers));
+        }
+    });
+}
+
+/// The most threads a flatten splits into: past this it waits on memory, not
+/// arithmetic.
+const MAX_THREADS: usize = 8;
+
+/// The fewest pixels a band of a flatten gets, so a thread is worth starting.
+const BAND_PIXELS: u32 = 64 * 1024;
+
+/// Clears and flattens a band of whole canvas rows, `rows`, whose first row is
+/// canvas row `top`, within `columns` (x0, x1).
+fn flatten_band(rows: &mut [u8], top: i64, stride: usize, columns: (i64, i64), layers: &[(&Layer, Paint)]) {
+    let span = columns.0 as usize * 4..columns.1 as usize * 4;
+    for row in rows.chunks_exact_mut(stride) {
+        row[span.clone()].fill(0);
+    }
+    let clip = (columns.0, top, columns.1, top + (rows.len() / stride) as i64);
+    for (layer, paint) in layers {
+        composite(rows, stride, layer, paint, clip);
     }
 }
 
@@ -423,40 +462,108 @@ pub fn export(doc: &Document, path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// Composites `layer` onto `canvas` within `clip` (x0, y0, x1, y1).
-fn composite(canvas: &mut RgbaImage, layer: &Layer, clip: (i64, i64, i64, i64)) {
+/// Composites `layer` onto `rows` (whole canvas rows, `stride` bytes each,
+/// the first at canvas row `clip.1`) within `clip` (x0, y0, x1, y1), a row
+/// slice at a time. The blend mode is matched once here, so each mode gets its
+/// own inner loop with the blend function inlined.
+fn composite(rows: &mut [u8], stride: usize, layer: &Layer, paint: &Paint, clip: (i64, i64, i64, i64)) {
     let (x, y) = (i64::from(layer.props.x), i64::from(layer.props.y));
     let (width, height) = (i64::from(layer.pixels.width()), i64::from(layer.pixels.height()));
-    let opacity = layer.props.opacity.clamp(0.0, 1.0);
     let columns = x.max(clip.0)..(x + width).min(clip.2);
-    for cy in y.max(clip.1)..(y + height).min(clip.3) {
-        for cx in columns.clone() {
-            // Both are inside their images: the ranges are the intersection.
-            let source = *layer.pixels.get_pixel((cx - x) as u32, (cy - y) as u32);
-            let backdrop = canvas.get_pixel_mut(cx as u32, cy as u32);
-            *backdrop = blend_pixel(layer.props.blend, source, *backdrop, opacity);
+    let lines = y.max(clip.1)..(y + height).min(clip.3);
+    if columns.is_empty() || lines.is_empty() {
+        return;
+    }
+    // Both are inside their images: the ranges are the intersection.
+    let onto = columns.start as usize * 4..columns.end as usize * 4;
+    let from = (columns.start - x) as usize * 4..(columns.end - x) as usize * 4;
+    let backdrops = rows.chunks_exact_mut(stride).skip((lines.start - clip.1) as usize).take((lines.end - lines.start) as usize);
+    let sources = layer.pixels.chunks_exact(width as usize * 4).skip((lines.start - y) as usize);
+    for (backdrop, source) in backdrops.zip(sources) {
+        let (backdrop, source) = (&mut backdrop[onto.clone()], &source[from.clone()]);
+        match paint.mode {
+            Blend::Normal => paint.row(backdrop, source, |cb, cs| Blend::Normal.apply(cb, cs)),
+            Blend::Multiply => paint.row(backdrop, source, |cb, cs| Blend::Multiply.apply(cb, cs)),
+            Blend::Screen => paint.row(backdrop, source, |cb, cs| Blend::Screen.apply(cb, cs)),
+            Blend::Darken => paint.row(backdrop, source, |cb, cs| Blend::Darken.apply(cb, cs)),
+            Blend::Lighten => paint.row(backdrop, source, |cb, cs| Blend::Lighten.apply(cb, cs)),
         }
     }
 }
 
-/// One pixel of W3C "source-over with a blend mode", straight alpha in and out.
-fn blend_pixel(mode: Blend, source: Rgba<u8>, backdrop: Rgba<u8>, opacity: f32) -> Rgba<u8> {
-    let alpha_s = unit(source[3]) * opacity;
-    if alpha_s == 0.0 {
-        return backdrop;
-    }
-    let alpha_b = unit(backdrop[3]);
-    let alpha_o = alpha_s + alpha_b * (1.0 - alpha_s);
-    Rgba(std::array::from_fn(|i| {
-        if i == 3 {
-            return byte(alpha_o);
-        }
-        let (cs, cb) = (unit(source[i]), unit(backdrop[i]));
-        // Where there's no backdrop, the source shows unblended.
-        let mixed = (1.0 - alpha_b) * cs + alpha_b * mode.apply(cb, cs);
-        byte((alpha_s * mixed + (1.0 - alpha_s) * alpha_b * cb) / alpha_o)
-    }))
+/// What a layer paints with, worked out once per layer: W3C "source-over with
+/// a blend mode", straight alpha in and out, in f32. The shortcuts in
+/// [`Paint::row`] give the same bytes as the full sum, not near ones: saved
+/// pieces and thumbnails must not shift (the tests check every case).
+struct Paint {
+    mode: Blend,
+    opacity: f32,
+    /// A source pixel at full alpha replaces the backdrop: `Normal` at
+    /// opacity 1.
+    copies: bool,
+    /// Onto an empty backdrop the sum reduces to the source's colour over
+    /// `alpha_s / alpha_s`, which rounds back to the source's byte as long as
+    /// `alpha_s` isn't so small that `alpha_s · cs` loses precision. From an
+    /// opacity of 1e-30 up it never is; below that, the full sum runs.
+    onto_empty: bool,
+    /// `byte(unit(a) · opacity)` for each source alpha `a`.
+    alpha: [u8; 256],
 }
+
+impl Paint {
+    fn new(layer: &Layer) -> Self {
+        let opacity = layer.props.opacity.clamp(0.0, 1.0);
+        Paint {
+            mode: layer.props.blend,
+            opacity,
+            copies: layer.props.blend == Blend::Normal && opacity == 1.0,
+            onto_empty: opacity >= 1e-30,
+            alpha: std::array::from_fn(|a| byte(UNIT[a] * opacity)),
+        }
+    }
+
+    /// Paints one row of `source` onto the matching row of `backdrop`, both
+    /// RGBA bytes, with `mix` the blend function B(backdrop, source).
+    #[inline(always)]
+    fn row(&self, backdrop: &mut [u8], source: &[u8], mix: impl Fn(f32, f32) -> f32) {
+        for (b, s) in backdrop.as_chunks_mut::<4>().0.iter_mut().zip(source.as_chunks::<4>().0) {
+            let alpha_s = UNIT[usize::from(s[3])] * self.opacity;
+            if alpha_s == 0.0 {
+                continue;
+            }
+            if self.copies && s[3] == u8::MAX {
+                *b = *s;
+                continue;
+            }
+            if self.onto_empty && b[3] == 0 {
+                b[..3].copy_from_slice(&s[..3]);
+                b[3] = self.alpha[usize::from(s[3])];
+                continue;
+            }
+            let alpha_b = UNIT[usize::from(b[3])];
+            let alpha_o = alpha_s + alpha_b * (1.0 - alpha_s);
+            let (bare, under) = (1.0 - alpha_b, (1.0 - alpha_s) * alpha_b);
+            for i in 0..3 {
+                let (cs, cb) = (UNIT[usize::from(s[i])], UNIT[usize::from(b[i])]);
+                // Where there's no backdrop, the source shows unblended.
+                let mixed = bare * cs + alpha_b * mix(cb, cs);
+                b[i] = byte((alpha_s * mixed + under * cb) / alpha_o);
+            }
+            b[3] = byte(alpha_o);
+        }
+    }
+}
+
+/// `unit` of every byte, so the inner loops look it up instead of dividing.
+static UNIT: [f32; 256] = {
+    let mut table = [0.0; 256];
+    let mut i = 0;
+    while i < 256 {
+        table[i] = unit(i as u8);
+        i += 1;
+    }
+    table
+};
 
 fn onto_white(flat: &RgbaImage) -> RgbImage {
     RgbImage::from_fn(flat.width(), flat.height(), |x, y| {
@@ -466,12 +573,15 @@ fn onto_white(flat: &RgbaImage) -> RgbImage {
     })
 }
 
-fn unit(value: u8) -> f32 {
-    f32::from(value) / 255.0
+const fn unit(value: u8) -> f32 {
+    value as f32 / 255.0
 }
 
+/// `value · 255`, rounded half away from zero as `f32::round` does, but
+/// without its libm call, which cost more than the rest of a blend. Adding a
+/// half in f64 is exact for every f32 from 0 to 255, so truncating rounds.
 fn byte(value: f32) -> u8 {
-    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+    (f64::from(value.clamp(0.0, 1.0) * 255.0) + 0.5) as u8
 }
 
 fn is_hash(name: &str) -> bool {
@@ -527,6 +637,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Rgba;
 
     /// A fresh bundle path, removed when dropped.
     struct Scratch(PathBuf);
@@ -799,5 +910,239 @@ mod tests {
         let pixel = *image::open(&path).expect("read jpeg").to_rgb8().get_pixel(4, 4);
         assert!(pixel.0.iter().all(|&c| c > 250), "{pixel:?}");
         assert!(matches!(export(&doc, &scratch.0.join("out.bmp")), Err(Error::Unsupported(_))));
+    }
+
+    /// The flatten before [52], a pixel at a time through [`blend_pixel`]:
+    /// the reference the fast one must match byte for byte.
+    fn flatten_area_reference(doc: &Document, canvas: &mut RgbaImage, area: Area) {
+        let x1 = area.x.saturating_add(area.width).min(canvas.width());
+        let y1 = area.y.saturating_add(area.height).min(canvas.height());
+        let (x0, y0) = (area.x.min(x1), area.y.min(y1));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                canvas.put_pixel(x, y, Rgba([0; 4]));
+            }
+        }
+        let clip = (i64::from(x0), i64::from(y0), i64::from(x1), i64::from(y1));
+        for layer in doc.layers.iter().filter(|layer| layer.props.visible && layer.props.opacity > 0.0) {
+            let (x, y) = (i64::from(layer.props.x), i64::from(layer.props.y));
+            let (width, height) = (i64::from(layer.pixels.width()), i64::from(layer.pixels.height()));
+            let opacity = layer.props.opacity.clamp(0.0, 1.0);
+            for cy in y.max(clip.1)..(y + height).min(clip.3) {
+                for cx in x.max(clip.0)..(x + width).min(clip.2) {
+                    let source = *layer.pixels.get_pixel((cx - x) as u32, (cy - y) as u32);
+                    let backdrop = canvas.get_pixel_mut(cx as u32, cy as u32);
+                    *backdrop = blend_pixel(layer.props.blend, source, *backdrop, opacity);
+                }
+            }
+        }
+    }
+
+    /// One pixel of W3C "source-over with a blend mode", straight alpha in and out.
+    fn blend_pixel(mode: Blend, source: Rgba<u8>, backdrop: Rgba<u8>, opacity: f32) -> Rgba<u8> {
+        let alpha_s = unit(source[3]) * opacity;
+        if alpha_s == 0.0 {
+            return backdrop;
+        }
+        let alpha_b = unit(backdrop[3]);
+        let alpha_o = alpha_s + alpha_b * (1.0 - alpha_s);
+        Rgba(std::array::from_fn(|i| {
+            if i == 3 {
+                return byte_reference(alpha_o);
+            }
+            let (cs, cb) = (unit(source[i]), unit(backdrop[i]));
+            let mixed = (1.0 - alpha_b) * cs + alpha_b * mode.apply(cb, cs);
+            byte_reference((alpha_s * mixed + (1.0 - alpha_s) * alpha_b * cb) / alpha_o)
+        }))
+    }
+
+    /// [`byte`] before [52].
+    fn byte_reference(value: f32) -> u8 {
+        (value.clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+
+    /// Every f32 from 0 to 1 (and past both ends) rounds to the same byte as
+    /// `f32::round` did.
+    #[test]
+    fn byte_rounds_as_round_did() {
+        for bits in 0..=1f32.to_bits() {
+            let value = f32::from_bits(bits);
+            assert_eq!(byte(value), byte_reference(value), "{value:e}");
+        }
+        for value in [-0.0, -1e-30, -1.0, 1.0000001, 2.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            assert_eq!(byte(value), byte_reference(value), "{value:e}");
+        }
+    }
+
+    const MODES: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
+
+    /// Opacities at the edges: none, the smallest float, around where the
+    /// empty-backdrop shortcut starts, tiny, nearly and fully opaque.
+    const OPACITIES: [f32; 9] = [0.0, 1e-45, 9.9e-31, 1e-30, 1e-6, 0.5, 0.73, 0.999, 1.0];
+
+    /// xorshift64*, so the test needs no dependency and always runs the same.
+    struct Dice(u64);
+
+    impl Dice {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+
+        fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+            from[self.below(from.len() as u64) as usize]
+        }
+
+        /// A byte, often an edge value.
+        fn byte(&mut self) -> u8 {
+            match self.below(3) {
+                0 => self.pick(&[0, 1, 254, 255]),
+                _ => self.next() as u8,
+            }
+        }
+    }
+
+    /// Pairs every source pixel in `sources` with every backdrop in
+    /// `backdrops`, in every mode and edge opacity, and checks the fast
+    /// composite against [`blend_pixel`].
+    fn check_every_pair(sources: &[[u8; 4]], backdrops: &[[u8; 4]]) {
+        let width = sources.len() as u32;
+        for mode in MODES {
+            for opacity in OPACITIES {
+                let mut source = Layer::new("s", RgbaImage::from_fn(width, 1, |x, _| Rgba(sources[x as usize])));
+                source.props.blend = mode;
+                source.props.opacity = opacity;
+                for &backdrop in backdrops {
+                    let mut canvas = solid(width, 1, backdrop);
+                    composite(&mut canvas, width as usize * 4, &source, &Paint::new(&source), (0, 0, i64::from(width), 1));
+                    for (x, pixel) in canvas.pixels().enumerate() {
+                        let expected = blend_pixel(mode, Rgba(sources[x]), Rgba(backdrop), opacity);
+                        assert_eq!(*pixel, expected, "{mode:?} at {opacity}: {:?} onto {backdrop:?}", sources[x]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every source byte and alpha onto an empty backdrop, and every source
+    /// byte at full alpha onto every backdrop byte and alpha: where the
+    /// shortcuts run.
+    #[test]
+    fn the_shortcuts_give_the_same_bytes() {
+        let every: Vec<[u8; 4]> = (0..=u16::MAX).map(|v| [(v >> 8) as u8, v as u8, (v >> 8) as u8 ^ 0x5a, v as u8]).collect();
+        check_every_pair(&every, &[[0; 4], [255, 0, 128, 0]]);
+        let opaque: Vec<[u8; 4]> = (0..=u8::MAX).map(|c| [c, 255 - c, c ^ 0x5a, 255]).collect();
+        let backdrops: Vec<[u8; 4]> = (0..=u16::MAX).step_by(7).map(|v| [(v >> 8) as u8, v as u8, v as u8 ^ 0xa5, v as u8]).collect();
+        check_every_pair(&opaque, &backdrops);
+    }
+
+    /// Random documents (every mode, partial alphas, edge opacities, layers
+    /// that clip on every side, hidden ones), flattened whole and in random
+    /// areas, the fast way and the reference way.
+    #[test]
+    fn flatten_matches_the_per_pixel_reference() {
+        let mut dice = Dice(0x5eed_cafe_f00d_d00d);
+        for _ in 0..200 {
+            let (width, height) = (1 + dice.below(24) as u32, 1 + dice.below(24) as u32);
+            let mut doc = Document::new(width, height);
+            for _ in 0..dice.below(6) {
+                let (w, h) = (dice.below(30) as u32, dice.below(30) as u32);
+                let mut layer = Layer::new("l", RgbaImage::from_fn(w, h, |_, _| Rgba(std::array::from_fn(|_| dice.byte()))));
+                layer.props.x = dice.below(40) as i32 - 15;
+                layer.props.y = dice.below(40) as i32 - 15;
+                layer.props.blend = dice.pick(&MODES);
+                layer.props.opacity = dice.pick(&OPACITIES);
+                layer.props.visible = dice.below(8) != 0;
+                doc.layers.push(layer);
+            }
+            let whole = RgbaImage::new(width, height);
+            let (mut fast, mut reference) = (whole.clone(), whole);
+            let all = Area { x: 0, y: 0, width, height };
+            flatten_area(&doc, &mut fast, all);
+            flatten_area_reference(&doc, &mut reference, all);
+            assert_eq!(fast, reference);
+            assert_eq!(flatten(&doc), reference);
+            let area = Area {
+                x: dice.below(u64::from(width) + 2) as u32,
+                y: dice.below(u64::from(height) + 2) as u32,
+                width: dice.below(u64::from(width) + 2) as u32,
+                height: dice.below(u64::from(height) + 2) as u32,
+            };
+            let mut fast = RgbaImage::from_fn(width, height, |_, _| Rgba(std::array::from_fn(|_| dice.byte())));
+            let mut reference = fast.clone();
+            flatten_area(&doc, &mut fast, area);
+            flatten_area_reference(&doc, &mut reference, area);
+            assert_eq!(fast, reference, "{area:?}");
+        }
+    }
+
+    /// An area big enough to split into bands on several threads flattens as
+    /// the reference does, band edges and all.
+    #[test]
+    fn bands_flatten_as_one() {
+        let mut dice = Dice(0xba4d_5eed);
+        let mut doc = Document::new(700, 500);
+        for (i, mode) in MODES.into_iter().enumerate() {
+            let (w, h) = (300 + dice.below(500) as u32, 200 + dice.below(400) as u32);
+            let mut layer = Layer::new("l", RgbaImage::from_fn(w, h, |_, _| Rgba(std::array::from_fn(|_| dice.byte()))));
+            layer.props.x = dice.below(300) as i32 - 150;
+            layer.props.y = dice.below(300) as i32 - 150;
+            layer.props.blend = mode;
+            layer.props.opacity = OPACITIES[i + 4];
+            doc.layers.push(layer);
+        }
+        let mut reference = RgbaImage::new(700, 500);
+        flatten_area_reference(&doc, &mut reference, Area { x: 0, y: 0, width: 700, height: 500 });
+        assert_eq!(flatten(&doc), reference);
+        let area = Area { x: 13, y: 7, width: 650, height: 480 };
+        let mut fast = RgbaImage::from_pixel(700, 500, Rgba([9, 8, 7, 6]));
+        let mut reference = fast.clone();
+        flatten_area(&doc, &mut fast, area);
+        flatten_area_reference(&doc, &mut reference, area);
+        assert_eq!(fast, reference);
+    }
+
+    /// [51]'s case: four 1040×832 layers on a 1600×2000 canvas, flattened over
+    /// the area they cover. Run in release:
+    /// `cargo test --release -p zyme-format -- --ignored --nocapture timing`.
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn timing() {
+        let cases: [(&str, [u8; 4], [Blend; 4], f32); 2] = [
+            ("opaque, normal", [180, 120, 60, 255], [Blend::Normal; 4], 1.0),
+            (
+                "partial alpha, blends",
+                [180, 120, 60, 200],
+                [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken],
+                0.8,
+            ),
+        ];
+        for (name, rgba, modes, opacity) in cases {
+            let mut doc = Document::new(1600, 2000);
+            for (i, blend) in modes.into_iter().enumerate() {
+                let shade = rgba.map(|c| c.wrapping_add(i as u8 * 17));
+                let mut layer = Layer::new("l", solid(1040, 832, [shade[0], shade[1], shade[2], rgba[3]]));
+                layer.props.x = 280;
+                layer.props.y = 584;
+                layer.props.blend = blend;
+                layer.props.opacity = if i == 0 { 1.0 } else { opacity };
+                doc.layers.push(layer);
+            }
+            let mut canvas = RgbaImage::new(1600, 2000);
+            let area = Area { x: 280, y: 584, width: 1043, height: 834 };
+            flatten_area(&doc, &mut canvas, area);
+            let runs = 20;
+            let start = std::time::Instant::now();
+            for _ in 0..runs {
+                flatten_area(&doc, &mut canvas, area);
+            }
+            eprintln!("{name}: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0 / f64::from(runs));
+        }
     }
 }
