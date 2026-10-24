@@ -28,7 +28,15 @@ pub struct Piece {
     /// Changed since it was last saved.
     pub unsaved: bool,
     flat: RgbaImage,
-    view: SharedPixelBuffer<Rgb8Pixel>,
+    /// The view, on white, twice: each redraw paints the one not shown last
+    /// and shows it. Slint holds the image it shows, so painting that one
+    /// would copy the whole view first; by the time a view comes round again,
+    /// its image has been let go.
+    views: [SharedPixelBuffer<Rgb8Pixel>; 2],
+    /// The view shown last.
+    shown: usize,
+    /// How far behind `flat` each view is, on the canvas.
+    behind: [Rect; 2],
     /// What's changed since the view was last drawn, on the canvas.
     dirty: Rect,
     /// The flatten of every layer under the current one, the canvas's size,
@@ -61,7 +69,9 @@ impl Piece {
             saved_to: None,
             unsaved: false,
             flat: RgbaImage::new(WIDTH, HEIGHT),
-            view: SharedPixelBuffer::new(WIDTH, HEIGHT),
+            views: [SharedPixelBuffer::new(WIDTH, HEIGHT), SharedPixelBuffer::new(WIDTH, HEIGHT)],
+            shown: 0,
+            behind: [Rect::sized(0, 0, 0, 0); 2],
             dirty: Rect::sized(0, 0, WIDTH, HEIGHT),
             below: RgbaImage::new(0, 0),
             below_of: None,
@@ -166,6 +176,21 @@ impl Piece {
         }
     }
 
+    /// The current layer's pixels changed and stand for `shown`, which is
+    /// what shows of it past the canvas's edge, stretched to its size: a warp
+    /// being dragged shows its preview there as it is, without making an
+    /// image of the whole layer.
+    pub fn repixeled_as(&mut self, shown: &RgbaImage) {
+        let Some(current) = self.current else { return };
+        if self.loose.len() < self.doc.layers.len() {
+            self.loose.resize(self.doc.layers.len(), None);
+        }
+        let image = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(shown.as_raw(), shown.width(), shown.height()));
+        if let Some(loose) = self.loose.get_mut(current) {
+            *loose = Some(image);
+        }
+    }
+
     /// The visible layers that hang off the canvas, bottom first. Off the
     /// canvas they're shown as they are, at their opacity, without their
     /// blend modes: there's no paper there to blend with, and the matte
@@ -213,8 +238,12 @@ impl Piece {
             return None;
         }
         self.flatten(changed);
-        self.paint_view(changed);
-        Some(Image::from_rgb8(self.view.clone()))
+        let next = 1 - self.shown;
+        self.behind = self.behind.map(|behind| behind.union(changed));
+        self.paint_view(next, self.behind[next]);
+        self.behind[next] = Rect::sized(0, 0, 0, 0);
+        self.shown = next;
+        Some(Image::from_rgb8(self.views[next].clone()))
     }
 
     /// Flattens `changed` (inside the canvas) into `flat`: from `below` and
@@ -233,16 +262,36 @@ impl Piece {
         }
     }
 
-    /// Lays `changed` (inside the canvas) of `flat` onto white, into the view.
-    fn paint_view(&mut self, changed: Rect) {
-        let view = self.view.make_mut_slice();
-        for y in changed.y0 as u32..changed.y1 as u32 {
-            for x in changed.x0 as u32..changed.x1 as u32 {
-                let pixel = self.flat.get_pixel(x, y);
-                let alpha = u32::from(pixel[3]);
-                let over_white = |c: u8| ((u32::from(c) * alpha + 255 * (255 - alpha) + 127) / 255) as u8;
-                view[(y * WIDTH + x) as usize] = Rgb8Pixel::new(over_white(pixel[0]), over_white(pixel[1]), over_white(pixel[2]));
+    /// Lays `changed` (inside the canvas) of `flat` onto white, into view
+    /// `which`.
+    /// Rows don't depend on each other, so a large area is laid down in bands
+    /// on threads of their own, as a flatten is.
+    fn paint_view(&mut self, which: usize, changed: Rect) {
+        let (width, columns) = (WIDTH as usize, changed.x0 as usize..changed.x1 as usize);
+        let (y0, y1) = (changed.y0 as usize, changed.y1 as usize);
+        let view = &mut self.views[which].make_mut_slice()[y0 * width..y1 * width];
+        let flat = &self.flat.as_raw()[y0 * width * 4..y1 * width * 4];
+        let paint = |(view, flat): (&mut [Rgb8Pixel], &[u8])| {
+            for (view, flat) in view.chunks_exact_mut(width).zip(flat.chunks_exact(width * 4)) {
+                let pixels = flat[columns.start * 4..columns.end * 4].as_chunks::<4>().0;
+                for (out, pixel) in view[columns.clone()].iter_mut().zip(pixels) {
+                    let alpha = u32::from(pixel[3]);
+                    let over_white = |c: u8| ((u32::from(c) * alpha + 255 * (255 - alpha) + 127) / 255) as u8;
+                    *out = Rgb8Pixel::new(over_white(pixel[0]), over_white(pixel[1]), over_white(pixel[2]));
+                }
             }
+        };
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(PAINT_THREADS));
+        let rows = (y1 - y0).div_ceil(threads).max(PAINT_PIXELS.div_ceil(columns.len().max(1)));
+        let bands = view.chunks_mut(rows * width).zip(flat.chunks(rows * width * 4));
+        if y1 - y0 <= rows {
+            bands.for_each(paint);
+        } else {
+            std::thread::scope(|scope| {
+                for band in bands {
+                    scope.spawn(move || paint(band));
+                }
+            });
         }
     }
 
@@ -280,6 +329,12 @@ impl Piece {
         })
     }
 }
+
+/// The most threads laying the view onto white splits into.
+const PAINT_THREADS: usize = 8;
+
+/// The fewest pixels a band of that gets, so a thread is worth starting.
+const PAINT_PIXELS: usize = 64 * 1024;
 
 /// `rect`, clipped to the canvas, as zyme-format's `Area`; empty if it's
 /// off the canvas.
@@ -371,6 +426,32 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Whichever of the two views a redraw shows, it's the whole flatten on
+    /// white, however the changes fell between them.
+    #[test]
+    fn each_view_shows_the_whole_flatten() {
+        let mut piece = Piece::new();
+        let mut rng = fastrand::Rng::with_seed(58);
+        let pixels = RgbaImage::from_fn(300, 200, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
+        piece.place("one".to_owned(), pixels, String::new());
+        let mut held = Vec::new();
+        for step in 0..5 {
+            let old = piece.layer_rect();
+            if let Some(layer) = piece.layer_mut() {
+                (layer.props.x, layer.props.y) = (40 * step, 300 + 70 * step);
+            }
+            piece.touch(old.union(piece.layer_rect()));
+            let shown = piece.redraw().and_then(|image| image.to_rgb8()).expect("a frame");
+            let flat = zyme_format::flatten(&piece.doc);
+            let white = |c: u8, a: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a)) + 127) / 255) as u8;
+            let expected: Vec<Rgb8Pixel> =
+                flat.pixels().map(|p| Rgb8Pixel::new(white(p[0], p[3]), white(p[1], p[3]), white(p[2], p[3]))).collect();
+            assert!(shown.as_slice() == expected.as_slice(), "step {step}");
+            // As Slint holds the image it shows.
+            held.push(shown);
+        }
+    }
+
     #[test]
     fn only_layers_that_hang_off_the_canvas_show_past_it() {
         let mut piece = Piece::new();
@@ -398,8 +479,9 @@ mod tests {
     /// the first, the blend modes in turn), the current one on top or in the
     /// middle, moved a pixel a frame, without and with the layers below held
     /// flat. Times the press's hold, a whole Move frame, a frame while the last
-    /// frame's image is still held, as Slint holds it, so the view is copied on
-    /// write, and the full flatten alone. Run in release:
+    /// frame's image is still held, as Slint holds it (since [58] the other of
+    /// the two views is painted, so nothing is copied), and the full flatten
+    /// alone. Run in release:
     /// `cargo test --release -p zyme-promise -- --ignored --nocapture timing`.
     #[test]
     #[ignore = "a timing, not a check"]
@@ -465,7 +547,7 @@ mod tests {
                 let changed = Rect::sized(279, 584, 1042, 832);
                 let start = std::time::Instant::now();
                 for _ in 0..runs {
-                    piece.paint_view(changed);
+                    piece.paint_view(0, changed);
                 }
                 eprintln!("  onto white {:.2} ms", ms(start));
             }

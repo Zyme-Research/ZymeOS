@@ -54,8 +54,9 @@ const SLUG: &str = "promise";
 /// tick Files follows it on.
 const TICK: Duration = Duration::from_secs(1);
 
-/// How near a press must be to a warp node to take it, in canvas pixels.
-const NODE_REACH: f32 = 48.0;
+/// How near a press must be to a warp node to take it, in screen pixels,
+/// whatever the zoom (`core/app-feel.md` §3.6: handles get a fat hit area).
+const NODE_REACH: f32 = 14.0;
 
 /// A gesture in progress.
 enum Stroke {
@@ -72,7 +73,15 @@ enum Stroke {
         /// is warped from, so the drag bends it once, not over and over.
         before: RgbaImage,
         at: (i32, i32),
+        /// The display scale the drag previews at, the zoom at the press (at
+        /// most 1), and `before` averaged down near it (`None` at a scale
+        /// that doesn't gain from it, where `before` is sampled). Fixed for
+        /// the gesture: only the release is at full resolution.
+        scale: f32,
+        small: Option<RgbaImage>,
         bent: bool,
+        /// The lattice has moved since the layer last showed it.
+        stale: bool,
     },
 }
 
@@ -249,6 +258,9 @@ impl Studio {
                 self.camera.fit();
                 Then::Show
             }
+            // A warp being dragged has its preview standing in the layer,
+            // and a save reads the layer: it waits for the release.
+            Action::Save | Action::SaveAs if self.previewing() => Then::Nothing,
             Action::Save => Then::Save(false),
             Action::SaveAs => Then::Save(true),
             Action::Hand(key) => {
@@ -265,6 +277,12 @@ impl Studio {
         self.pan.is_some()
             || self.resize.is_some()
             || matches!(self.stroke, Some(Stroke::Move { .. } | Stroke::Warp { bent: false, .. }))
+    }
+
+    /// A warp is being dragged, so the current layer holds its preview, not
+    /// its pixels, until the release.
+    fn previewing(&self) -> bool {
+        matches!(self.stroke, Some(Stroke::Warp { bent: true, .. }))
     }
 
     /// Esc during a press that hasn't marked: it's abandoned, and what it
@@ -323,12 +341,20 @@ impl Studio {
             Tool::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, fastrand::u64(..)))),
             Tool::Warp => {
                 let lattice = Lattice::new(layer.pixels().width(), layer.pixels().height());
-                lattice.nearest(lx, ly, NODE_REACH).map(|node| Stroke::Warp {
-                    node,
-                    lattice,
-                    before: layer.pixels().clone(),
-                    at,
-                    bent: false,
+                let zoom = self.camera.zoom();
+                // A press away from every node is nothing, and costs nothing.
+                lattice.nearest(lx, ly, NODE_REACH / zoom).map(|node| {
+                    let scale = zoom.min(1.0);
+                    Stroke::Warp {
+                        node,
+                        lattice,
+                        before: layer.pixels().clone(),
+                        at,
+                        scale,
+                        small: warp::shrink(layer.pixels(), scale),
+                        bent: false,
+                        stale: false,
+                    }
                 })
             }
         };
@@ -367,19 +393,68 @@ impl Studio {
                     self.piece.unsaved = true;
                 }
             }
-            Stroke::Warp { node, lattice, before, at, bent } => {
+            // Only the node moves here; the frame draws the bend, once for
+            // every move that came before it.
+            Stroke::Warp { node, lattice, at, bent, stale, .. } => {
                 lattice.set(*node, x - at.0 as f32, y - at.1 as f32);
-                let (pixels, dx, dy) = warp::warp(before, lattice);
-                let old = self.piece.layer_rect();
-                if let Some(layer) = self.piece.layer_mut() {
-                    layer.set_pixels(pixels);
-                    (layer.props.x, layer.props.y) = (at.0 + dx, at.1 + dy);
-                }
-                self.piece.repixeled();
-                self.piece.touch(old.union(self.piece.layer_rect()));
-                *bent = true;
+                (*bent, *stale) = (true, true);
             }
         }
+    }
+
+    /// Shows the warp being dragged, if its lattice has moved: the layer bent
+    /// at the drag's display scale (`core/app-feel.md` §3.2, preview cheap,
+    /// commit once), stretched back to full size to stand in the layer so it
+    /// flattens with the rest, and shown as it is past the canvas's edge.
+    /// It has the full warp's mesh and bounds, so the release changes only
+    /// its sharpness. Only the part in the view is drawn.
+    fn preview_warp(&mut self) {
+        let Some(Stroke::Warp { lattice, before, at, scale, small, stale, .. }) = &mut self.stroke else { return };
+        if !std::mem::take(stale) {
+            return;
+        }
+        let seen = self.camera.seen().map(|[x0, y0, x1, y1]| {
+            let (ax, ay) = (at.0 as f32, at.1 as f32);
+            [x0 - ax, y0 - ay, x1 - ax, y1 - ay]
+        });
+        let (shown, (width, height), dx, dy) = warp::preview(small.as_ref().unwrap_or(before), lattice, *scale, seen);
+        let old = self.piece.layer_rect();
+        let Some(layer) = self.piece.layer_mut() else { return };
+        if shown.dimensions() == (width, height) {
+            // At full scale the preview is the warp itself.
+            layer.set_pixels(shown);
+            self.piece.repixeled();
+        } else {
+            let reuse = std::mem::take(layer.pixels_mut());
+            layer.set_pixels(warp::enlarge(&shown, width, height, reuse));
+            self.piece.repixeled_as(&shown);
+        }
+        if let Some(layer) = self.piece.layer_mut() {
+            (layer.props.x, layer.props.y) = (at.0 + dx, at.1 + dy);
+        }
+        self.piece.touch(old.union(self.piece.layer_rect()));
+    }
+
+    /// The camera moved: a warp being dragged draws only what's in the view,
+    /// so it's drawn again for the new one. True when that asks for a frame.
+    fn view_moved(&mut self) -> bool {
+        let Some(Stroke::Warp { stale, bent: true, .. }) = &mut self.stroke else { return false };
+        *stale = true;
+        !std::mem::replace(&mut self.frame_due, true)
+    }
+
+    /// A warp drag ends: the layer is bent once at full resolution, from the
+    /// layer as it was, into the layer. Called at the release, before the
+    /// frame that shows it.
+    fn commit_warp(&mut self, before: &RgbaImage, lattice: &Lattice, at: (i32, i32)) {
+        let (pixels, dx, dy) = warp::warp(before, lattice);
+        let old = self.piece.layer_rect();
+        if let Some(layer) = self.piece.layer_mut() {
+            layer.set_pixels(pixels);
+            (layer.props.x, layer.props.y) = (at.0 + dx, at.1 + dy);
+        }
+        self.piece.repixeled();
+        self.piece.touch(old.union(self.piece.layer_rect()));
     }
 
     /// A pointer move during a gesture. Moving the layer or stamping is cheap
@@ -398,6 +473,7 @@ impl Studio {
     /// flattened once.
     fn frame(&mut self) -> Option<slint::Image> {
         self.frame_due = false;
+        self.preview_warp();
         self.piece.redraw()
     }
 
@@ -407,7 +483,12 @@ impl Studio {
         let Some(stroke) = self.stroke.take() else { return };
         let spent = match stroke {
             Stroke::Reveal(_) | Stroke::Smudge(_) => true,
-            Stroke::Warp { bent, .. } => bent,
+            Stroke::Warp { bent, lattice, before, at, .. } => {
+                if bent {
+                    self.commit_warp(&before, &lattice, at);
+                }
+                bent
+            }
             Stroke::Move { .. } => false,
         };
         if spent {
@@ -420,19 +501,40 @@ impl Studio {
         }
     }
 
-    /// The nodes to show: the lattice being dragged, or an unbent one over
-    /// the current layer while Warp is the tool and can still be used.
-    fn nodes(&self) -> Vec<Node> {
-        let (lattice, at) = match &self.stroke {
-            Some(Stroke::Warp { lattice, at, .. }) => (lattice.clone(), *at),
+    /// The lattice to show and where its layer sat: the one being dragged,
+    /// or an unbent one over the current layer while Warp is the tool and can
+    /// still be used.
+    fn lattice(&self) -> Option<(Lattice, (i32, i32))> {
+        match &self.stroke {
+            Some(Stroke::Warp { lattice, at, .. }) => Some((lattice.clone(), *at)),
             _ => match self.piece.layer() {
-                Some(layer) if self.tool == Tool::Warp && self.budgets.can_use(Tool::Warp) => {
-                    (Lattice::new(layer.pixels().width(), layer.pixels().height()), (layer.props.x, layer.props.y))
-                }
-                _ => return Vec::new(),
+                Some(layer) if self.tool == Tool::Warp && self.budgets.can_use(Tool::Warp) => Some((
+                    Lattice::new(layer.pixels().width(), layer.pixels().height()),
+                    (layer.props.x, layer.props.y),
+                )),
+                _ => None,
             },
-        };
+        }
+    }
+
+    /// The lattice's nodes, in canvas pixels.
+    fn nodes(&self) -> Vec<Node> {
+        let Some((lattice, at)) = self.lattice() else { return Vec::new() };
         lattice.nodes().iter().map(|&(x, y)| Node { x: x + at.0 as f32, y: y + at.1 as f32 }).collect()
+    }
+
+    /// The lattice's lines along the bent surface, as path commands in
+    /// canvas pixels; empty when there's no lattice to show.
+    fn guides(&self) -> String {
+        let Some((lattice, at)) = self.lattice() else { return String::new() };
+        let mut path = String::new();
+        for line in lattice.guides() {
+            for (i, (x, y)) in line.into_iter().enumerate() {
+                let command = if i == 0 { 'M' } else { 'L' };
+                path.push_str(&format!("{command} {:.1} {:.1} ", x + at.0 as f32, y + at.1 as f32));
+            }
+        }
+        path
     }
 
     /// Draws a picture from the input folder as `io.json` has it now (read
@@ -519,7 +621,7 @@ fn show(app: &App, studio: &Studio) {
     app.set_blend(
         studio.piece.layer().and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend)).map_or(-1, |i| i as i32),
     );
-    app.set_nodes(ModelRc::new(VecModel::from(studio.nodes())));
+    show_lattice(app, studio);
     app.set_status(studio.status.as_str().into());
     show_folders(app, studio);
 }
@@ -584,6 +686,12 @@ fn show_overhang(app: &App, studio: &mut Studio) {
     app.set_overhang(ModelRc::new(VecModel::from(overhang)));
 }
 
+/// The warp lattice: its nodes and its lines along the surface.
+fn show_lattice(app: &App, studio: &Studio) {
+    app.set_nodes(ModelRc::new(VecModel::from(studio.nodes())));
+    app.set_guides(studio.guides().into());
+}
+
 /// Where the camera has the canvas, and whether the hand is out.
 fn show_camera(app: &App, studio: &Studio) {
     let (x, y) = studio.camera.origin();
@@ -616,7 +724,7 @@ fn ask_frame(weak: slint::Weak<App>, studio: Rc<RefCell<Studio>>) {
         }
         show_overhang(&app, &mut s);
         if matches!(s.stroke, Some(Stroke::Warp { .. })) {
-            app.set_nodes(ModelRc::new(VecModel::from(s.nodes())));
+            show_lattice(&app, &s);
         }
     });
 }
@@ -802,6 +910,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 };
                 let then = s.key(action);
                 if then == Then::Show {
+                    // `0` may have moved the view under a warp being dragged.
+                    if s.view_moved() {
+                        ask_frame(weak.clone(), Rc::clone(&studio));
+                    }
                     redraw(&app, &mut s);
                     show(&app, &s);
                     show_camera(&app, &s);
@@ -882,6 +994,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.camera.wheel((x, y), delta);
+            if s.view_moved() {
+                ask_frame(weak.clone(), Rc::clone(&studio));
+            }
             show_camera(&app, &s);
         });
     }
@@ -891,6 +1006,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.camera.fit();
+            if s.view_moved() {
+                ask_frame(weak.clone(), Rc::clone(&studio));
+            }
             show_camera(&app, &s);
         });
     }
@@ -900,6 +1018,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             if s.camera.set_view(width, height) {
+                if s.view_moved() {
+                    ask_frame(weak.clone(), Rc::clone(&studio));
+                }
                 show_camera(&app, &s);
             }
         });
@@ -1448,5 +1569,176 @@ mod tests {
         stroke(&mut studio, (x, y), (x - 30.0, y - 30.0));
         assert_eq!(studio.budgets.left(Tool::Warp), budget.map(|b| b - 1));
         assert!(studio.piece.layer().is_some_and(|layer| layer.pixels().width() > 200));
+    }
+
+    /// A studio with Warp in hand and the camera at `zoom`, on the canvas's
+    /// middle, where the layers land.
+    fn studio_at_zoom(zoom: f32) -> Studio {
+        let mut studio = studio_with_a_layer();
+        studio.camera.set_view(900.0, 800.0);
+        studio.camera.zoom_at((450.0, 400.0), zoom);
+        assert_eq!(studio.camera.zoom(), zoom);
+        studio.tool = Tool::Warp;
+        studio
+    }
+
+    /// A node takes a press within 14 screen pixels of it, whatever the zoom.
+    #[test]
+    fn a_node_is_14_screen_pixels_wide_at_any_zoom() {
+        for zoom in [0.25, 1.0, 4.0] {
+            let corner = |studio: &Studio| studio.piece.layer().map(|l| (l.props.x as f32, l.props.y as f32)).unwrap_or_default();
+            for (screen, takes) in [(13.0, true), (15.0, false)] {
+                let mut studio = studio_at_zoom(zoom);
+                let (x, y) = corner(&studio);
+                studio.press(x - screen / zoom, y);
+                assert_eq!(studio.stroke.is_some(), takes, "{screen} screen px at {zoom}×");
+            }
+        }
+    }
+
+    /// While a node is dragged the layer shows a preview at the press's zoom,
+    /// already the shape and the place the release gives it; the release
+    /// makes it once at full resolution, the same as warping the layer as it
+    /// was, and spends one.
+    #[test]
+    fn a_warp_previews_at_the_zoom_and_commits_the_full_warp() {
+        for zoom in [0.3, 1.0, 2.0] {
+            let mut studio = studio_at_zoom(zoom);
+            let mut rng = fastrand::Rng::with_seed(58);
+            let pixels = RgbaImage::from_fn(300, 240, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+            studio.piece.place("noisy".to_owned(), pixels, String::new());
+            let before = studio.piece.layer().map(|l| l.pixels().clone()).expect("a layer");
+            let (x, y) = studio.piece.layer().map(|l| (l.props.x as f32, l.props.y as f32)).unwrap_or_default();
+            studio.press(x + 100.0, y);
+            assert!(studio.stroke.is_some(), "the top row's second node");
+            for i in 1..=3 {
+                studio.moved(x + 100.0 + 20.0 * i as f32, y - 25.0 * i as f32);
+                assert!(studio.frame().is_some());
+            }
+            let during = studio.piece.layer_rect();
+            let preview = studio.piece.layer().map(|l| l.pixels().clone()).expect("a layer");
+            studio.release();
+
+            let mut lattice = Lattice::new(before.width(), before.height());
+            lattice.set(1, 160.0, -75.0);
+            let (full, dx, dy) = warp::warp(&before, &lattice);
+            let layer = studio.piece.layer().expect("a layer");
+            assert!(*layer.pixels() == full, "at {zoom}×: the release is the full warp");
+            assert_eq!(during, studio.piece.layer_rect(), "at {zoom}×: no settle-pop");
+            assert_eq!((layer.props.x, layer.props.y), (x as i32 + dx, y as i32 + dy));
+            assert_eq!(preview == full, zoom >= 1.0, "at {zoom}×: coarser only under 1×");
+            assert_eq!(studio.budgets.left(Tool::Warp), Tool::Warp.budget().map(|b| b - 1));
+        }
+    }
+
+    /// A big layer at a close zoom: only what's in the view is drawn while
+    /// the node is dragged, and the release is the whole warp. A zoom
+    /// during the drag draws it again for the new view.
+    #[test]
+    fn a_warp_previews_only_the_view() {
+        let mut studio = studio_at_zoom(2.0);
+        let pixels = RgbaImage::from_pixel(1000, 1000, image::Rgba([200, 60, 30, 255]));
+        studio.piece.place("big".to_owned(), pixels, String::new());
+        let before = studio.piece.layer().map(|l| l.pixels().clone()).expect("a layer");
+        let at = studio.piece.layer().map(|l| (l.props.x as f32, l.props.y as f32)).unwrap_or_default();
+        // A middle node of the layer, near the middle of the canvas and the view.
+        let (x, y) = (at.0 + 333.3, at.1 + 333.3);
+        studio.press(x, y);
+        assert!(studio.stroke.is_some());
+        studio.moved(x + 10.0, y + 10.0);
+        studio.frame();
+        let opaque = |studio: &Studio| studio.piece.layer().map_or(0, |l| l.pixels().pixels().filter(|p| p[3] > 0).count());
+        let seen = opaque(&studio);
+        assert!(seen > 0 && seen < 400_000, "{seen} pixels drawn of a million");
+        assert!(studio.view_moved(), "a zoom out asks for a frame");
+        studio.camera.zoom_at((450.0, 400.0), 0.5);
+        studio.frame();
+        assert!(opaque(&studio) > 900_000, "all of it in view now");
+        studio.release();
+        let mut lattice = Lattice::new(1000, 1000);
+        lattice.set(5, x + 10.0 - at.0, y + 10.0 - at.1);
+        let (full, ..) = warp::warp(&before, &lattice);
+        assert!(studio.piece.layer().is_some_and(|l| *l.pixels() == full), "the release is the whole warp");
+    }
+
+    /// The preview stands in the layer while the node is dragged, so a save
+    /// then would keep it: Save waits for the release.
+    #[test]
+    fn save_waits_for_a_warp_to_land() {
+        let mut studio = studio_at_zoom(0.4);
+        let (x, y) = studio.piece.layer().map(|l| (l.props.x as f32, l.props.y as f32)).unwrap_or_default();
+        studio.press(x, y);
+        assert_eq!(studio.key(Action::Save), Then::Save(false), "a node taken but not dragged");
+        studio.moved(x - 30.0, y - 30.0);
+        studio.frame();
+        assert_eq!(studio.key(Action::Save), Then::Nothing);
+        assert_eq!(studio.key(Action::SaveAs), Then::Nothing);
+        studio.release();
+        assert_eq!(studio.key(Action::Save), Then::Save(false));
+    }
+
+    /// The lattice's lines follow the bent surface through every node.
+    #[test]
+    fn the_lattice_is_drawn_along_the_surface() {
+        let mut studio = studio_at_zoom(1.0);
+        assert_eq!(studio.guides().matches('M').count(), 2 * (warp::CELLS + 1));
+        let (x, y) = studio.piece.layer().map(|l| (l.props.x as f32, l.props.y as f32)).unwrap_or_default();
+        studio.press(x, y);
+        studio.moved(x - 40.0, y - 20.0);
+        let guides = studio.guides();
+        assert!(guides.starts_with(&format!("M {:.1} {:.1} ", x - 40.0, y - 20.0)), "{guides}");
+        studio.release();
+        studio.tool = Tool::Move;
+        assert!(studio.guides().is_empty() && studio.nodes().is_empty());
+    }
+
+
+    /// A warp drag on a noisy 1000 px and 2000 px square layer, centred, in a
+    /// 1000 × 860 view (about the opening window's) at its fit and at 1×: what one step of the drag costs
+    /// (the move, its frame, and what hangs off the canvas), and the release.
+    /// Run in release:
+    /// `cargo test --release -p zyme-promise -- --ignored --nocapture warp_timing`.
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn warp_timing() {
+        let steps = 30;
+        for side in [1000, 2000] {
+            for fit in [true, false] {
+                let mut studio = Studio::new(None);
+                studio.camera.set_view(1000.0, 860.0);
+                if !fit {
+                    studio.camera.zoom_at((500.0, 430.0), 1.0);
+                }
+                let mut rng = fastrand::Rng::with_seed(58);
+                let pixels = RgbaImage::from_fn(side, side, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+                studio.piece.place("big".to_owned(), pixels, String::new());
+                studio.piece.redraw();
+                drop(studio.piece.overhang());
+                studio.tool = Tool::Warp;
+                let (x, y) = studio.piece.layer().map(|l| (l.props.x as f32, l.props.y as f32)).unwrap_or_default();
+                let start = std::time::Instant::now();
+                studio.press(x, y);
+                let press = start.elapsed().as_secs_f64() * 1000.0;
+                assert!(studio.stroke.is_some());
+                let mut shown = studio.frame();
+                let start = std::time::Instant::now();
+                for i in 1..=steps {
+                    studio.moved(x - 2.0 * i as f32, y - 3.0 * i as f32);
+                    shown = studio.frame().or(shown);
+                    drop(studio.piece.overhang());
+                }
+                let step = start.elapsed().as_secs_f64() * 1000.0 / f64::from(steps);
+                let start = std::time::Instant::now();
+                studio.release();
+                shown = studio.frame().or(shown);
+                drop(studio.piece.overhang());
+                let release = start.elapsed().as_secs_f64() * 1000.0;
+                drop(shown);
+                eprintln!(
+                    "{side} px at zoom {:.2}: press {press:.1} ms, drag step {step:.1} ms, release {release:.1} ms",
+                    studio.camera.zoom()
+                );
+            }
+        }
     }
 }

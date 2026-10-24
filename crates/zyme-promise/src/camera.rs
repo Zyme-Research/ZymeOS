@@ -111,6 +111,18 @@ impl Camera {
         ((x - self.origin.0) / self.zoom, (y - self.origin.1) / self.zoom)
     }
 
+    /// The part of the canvas's plane in the view (x0, y0, x1, y1, in canvas
+    /// pixels, reaching past the canvas where the view does), or `None`
+    /// before the view has a size.
+    pub fn seen(&self) -> Option<[f32; 4]> {
+        let (vw, vh) = self.view;
+        if vw <= 0.0 || vh <= 0.0 {
+            return None;
+        }
+        let ((x0, y0), (x1, y1)) = (self.to_canvas(0.0, 0.0), self.to_canvas(vw, vh));
+        Some([x0, y0, x1, y1])
+    }
+
     /// The screen point over the canvas point (`x`, `y`).
     #[cfg(test)]
     pub fn to_screen(&self, x: f32, y: f32) -> (f32, f32) {

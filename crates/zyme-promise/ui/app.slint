@@ -180,6 +180,15 @@ export component App inherits AppWindow {
     // The current layer's blend mode, as an index into the five, or -1.
     in property <int> blend: -1;
     in property <[Node]> nodes;
+    // The warp lattice's lines along the bent surface, as path commands in
+    // canvas pixels; empty when there's no lattice.
+    in property <string> guides;
+    // The crop matte's hole, the canvas on screen, held to a pixel past the
+    // view on each side.
+    private property <float> hole-x0: max(root.origin-x, -1);
+    private property <float> hole-y0: max(root.origin-y, -1);
+    private property <float> hole-x1: min(root.origin-x + root.canvas-width * root.zoom, view.width / 1px + 1);
+    private property <float> hole-y1: min(root.origin-y + root.canvas-height * root.zoom, view.height / 1px + 1);
     in property <[Loose]> overhang;
     // The camera: screen pixels per canvas pixel, and where the canvas's
     // top left corner is in the view, in screen pixels.
@@ -392,6 +401,9 @@ export component App inherits AppWindow {
                     // The crop: everything off the canvas dimmed, one
                     // even-odd fill, and a hairline at the edge, since what
                     // hangs over it hides the edge just when it matters.
+                    // The hole is held to a pixel past the view: FemtoVG
+                    // stops drawing every stroke in the window (borders,
+                    // the warp lattice) once it reaches far beyond it.
                     Path {
                         width: parent.width;
                         height: parent.height;
@@ -404,10 +416,10 @@ export component App inherits AppWindow {
                         LineTo { x: view.width / 1px; y: view.height / 1px; }
                         LineTo { x: 0; y: view.height / 1px; }
                         Close { }
-                        MoveTo { x: picture.x / 1px; y: picture.y / 1px; }
-                        LineTo { x: (picture.x + picture.width) / 1px; y: picture.y / 1px; }
-                        LineTo { x: (picture.x + picture.width) / 1px; y: (picture.y + picture.height) / 1px; }
-                        LineTo { x: picture.x / 1px; y: (picture.y + picture.height) / 1px; }
+                        MoveTo { x: root.hole-x0; y: root.hole-y0; }
+                        LineTo { x: root.hole-x1; y: root.hole-y0; }
+                        LineTo { x: root.hole-x1; y: root.hole-y1; }
+                        LineTo { x: root.hole-x0; y: root.hole-y1; }
                         Close { }
                     }
                     Rectangle {
@@ -417,6 +429,34 @@ export component App inherits AppWindow {
                         height: picture.height + 2 * Theme.hairline;
                         border-width: Theme.hairline;
                         border-color: Theme.line;
+                    }
+
+                    // The lattice's lines, along the surface the warp bends,
+                    // dark under light so they show on any picture, at a
+                    // width the zoom doesn't change. The path is in canvas
+                    // pixels, fitted to the canvas on screen and not clipped
+                    // to it.
+                    if root.guides != "": Path {
+                        x: picture.x;
+                        y: picture.y;
+                        width: picture.width;
+                        height: picture.height;
+                        viewbox-width: root.canvas-width;
+                        viewbox-height: root.canvas-height;
+                        commands: root.guides;
+                        stroke: #000000a0;
+                        stroke-width: 2px;
+                    }
+                    if root.guides != "": Path {
+                        x: picture.x;
+                        y: picture.y;
+                        width: picture.width;
+                        height: picture.height;
+                        viewbox-width: root.canvas-width;
+                        viewbox-height: root.canvas-height;
+                        commands: root.guides;
+                        stroke: #ffffffc0;
+                        stroke-width: 1px;
                     }
 
                     for node in root.nodes: Rectangle {

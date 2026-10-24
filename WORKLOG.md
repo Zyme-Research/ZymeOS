@@ -10,6 +10,24 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [58] #95 — Promise: warp previews at display scale while dragging, full resolution on release (2026-10-24)
+What: zyme-promise 0.6.0. A warp drag bends the layer at the press's zoom (capped at 1×), only where the view is, and stands it in the layer. The release bends it once at full resolution, byte for byte the old warp, with one mesh and one set of bounds for both, so there is no settle-pop. The lattice is drawn along the bent surface, and a node takes a press within 14 screen px. Drag step, release build: 1000 px layer 63 → 4 ms at fit and 64 → 8 ms at 1×; 2000 px layer 230 → 10 ms at fit and 225 → 12 ms at 1×.
+Where: PR #99
+Choices:
+- Display scale is `zoom.min(1.0)`, fixed at the press, ignoring the HiDPI factor.
+- The preview samples a premultiplied box average of the layer by `floor(1 / scale)`, made at the press (none under 2×).
+- The preview is enlarged by nearest pixel into the layer's previous buffer to stand in the layer, so blend modes and the layers above stay right. At 1× the preview is the warp itself. The current layer's overhang image is the small preview (`Piece::repixeled_as`).
+- The preview is drawn once a frame, not once a pointer move, and only inside the view (`Camera::seen`, a pixel of margin). This is what brought 2000 px at 1× from 30 to 12 ms. A zoom, fit or resize mid-drag marks it stale and asks for a frame (`Studio::view_moved`).
+- The warp is drawn in bands of rows on up to 16 threads, every band taking the triangles in the same order, so it stays byte-identical (`the_full_warp_is_the_warp_it_was` checks against a copy of the old code).
+- Measuring showed two shared frame costs beyond the warp: a single-threaded pass onto white, and a 3–5 ms copy of the whole view each frame because Slint holds the last image. The pass now runs in bands, and the view is kept twice and painted in turn, each copy tracking how far behind it is. This helps every gesture, and the output is unchanged (`each_view_shows_the_whole_flatten`). The in-app copy-on-write fell to about 0.3 µs.
+- Save and Save As do nothing while a bent warp is held, because the layer holds the preview then.
+- The 14 px hit area is read as a radius, divided by the zoom at the press (it was 48 canvas px).
+- The guides are two Slint `Path`s (dark 2 px under light 1 px) in canvas pixels, fitted to the canvas, along the mesh's own edges.
+- An out-of-scope fix, needed for the guides: with the canvas zoomed past the view, FemtoVG dropped every stroke in the window (borders too, seen on master). I traced it to the crop matte's even-odd hole reaching far past the view; the hole is now held to one pixel past the view.
+- Verified: `cargo test -p zyme-promise` (56 pass), `cargo clippy -p zyme-promise --all-targets` clean. Release build under a throwaway HOME, driven with `wtype`/`ydotool`, checked by screenshots: a 1040 px layer at 0.51× drew a frame every 10–14 ms (pointer-paced) with 3–5 ms of work; the shape held on release; the preview showed past the edge; Esc on a grabbed node spent nothing; borders and lattice showed at 0.94×, 2.5× and 8×.
+- Gaps: the release costs about 30 ms on a 2000 px layer; the preview ignores HiDPI; a picture imported mid-drag becomes the current layer and the gesture goes on in it (already true of every tool).
+Files: crates/zyme-promise/{src/warp.rs,src/main.rs,src/piece.rs,src/camera.rs,ui/app.slint,Cargo.toml}, Cargo.lock, apps/promise.md
+
 ## [57] #94 — Promise: keys — one dispatcher, hovers that name them, a Keys sheet, Esc backs out (2026-10-24)
 What: zyme-promise 0.5.2: every key-down goes to one scoped dispatcher in Rust (`src/keys.rs`: an open panel, then the tool, then the window; a scope can decline), Esc backs out one level (closes the sheet or Settings, else abandons a press that hasn't marked, putting back what it moved), the tools, Import, Save, Save As and Keys name their keys on hover, and a modal Keys sheet (Keys button, `?`) lists every binding. Every [55]/[56] binding kept (Space/Ctrl hand, `0`, `[ ]` and Shift, Shift + drag).
 Where: master
