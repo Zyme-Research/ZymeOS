@@ -6544,7 +6544,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-format"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "blake3",
  "image",
@@ -6575,7 +6575,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "fastrand",
  "futures-channel",

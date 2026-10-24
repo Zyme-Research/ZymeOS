@@ -142,6 +142,11 @@ impl Studio {
                 })
             }
         };
+        // Every tool changes only the current layer, so the ones under it
+        // stay flat for the whole gesture.
+        if self.stroke.is_some() {
+            self.piece.hold_below();
+        }
         if self.tool.is_brush() {
             self.drag(x, y);
         }
@@ -207,6 +212,7 @@ impl Studio {
 
     /// Ends the gesture. A stroke that marked pixels spends one of its tool's.
     fn release(&mut self) {
+        self.piece.drop_below();
         let Some(stroke) = self.stroke.take() else { return };
         let spent = match stroke {
             Stroke::Reveal(_) | Stroke::Smudge(_) => true,
@@ -312,7 +318,7 @@ fn show(app: &App, studio: &Studio) {
         .map(|(index, layer)| LayerRow {
             name: layer.props.name.as_str().into(),
             blend: blend_name(layer.props.blend).into(),
-            current: studio.piece.current == Some(index),
+            current: studio.piece.current() == Some(index),
         })
         .collect();
     app.set_layers(ModelRc::new(VecModel::from(rows)));
@@ -593,7 +599,7 @@ fn main() -> Result<(), slint::PlatformError> {
             // Rows are top first; layers bottom first.
             let count = s.piece.doc.layers.len();
             if let Some(index) = usize::try_from(row).ok().filter(|&row| row < count).map(|row| count - 1 - row) {
-                s.piece.current = Some(index);
+                s.piece.choose(index);
             }
             show(&app, &s);
         });
@@ -604,12 +610,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let Some(&blend) = usize::try_from(index).ok().and_then(|i| BLENDS.get(i)) else { return };
             let mut s = studio.borrow_mut();
-            let area = s.piece.layer_rect();
-            if let Some(layer) = s.piece.layer_mut().filter(|layer| layer.props.blend != blend) {
-                layer.props.blend = blend;
-                s.piece.touch(area);
-                s.piece.unsaved = true;
-            }
+            s.piece.set_blend(blend);
             redraw(&app, &mut s);
             show(&app, &s);
         });
@@ -799,6 +800,72 @@ mod tests {
         studio.press(800.0, 1000.0);
         (1..=5).for_each(|i| _ = studio.moved(800.0 + 10.0 * i as f32, 1000.0));
         assert_eq!(studio.piece.layer().map(|layer| layer.props.x), x.map(|x| x + 50));
+    }
+
+    /// Five noisy layers, partly transparent, in every blend mode from the
+    /// bottom up, so non-`Normal` modes lie above whichever layer is worked.
+    fn studio_with_a_stack() -> Studio {
+        let mut studio = Studio::new(None);
+        let mut rng = fastrand::Rng::with_seed(53);
+        for (i, blend) in BLENDS.into_iter().enumerate() {
+            let pixels = RgbaImage::from_fn(240, 200, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
+            studio.piece.place(format!("l{i}"), pixels, "test.png".to_owned());
+            let layer = studio.piece.layer_mut().expect("placed");
+            layer.props.x += 37 * i as i32 - 70;
+            layer.props.y += 23 * i as i32 - 40;
+            layer.props.blend = blend;
+            layer.props.opacity = [1.0, 0.8, 0.6, 1.0, 0.45][i];
+        }
+        studio.piece.redraw();
+        studio
+    }
+
+    /// While a gesture holds the layers below flat, every frame is the same,
+    /// byte for byte, as flattening the whole stack, on the bottom, a middle
+    /// and the top layer and for every tool; and the hold ends with the
+    /// gesture, or when the stack changes during it.
+    #[test]
+    fn frames_from_the_layers_below_are_the_whole_flatten() {
+        for current in [0, 2, BLENDS.len() - 1] {
+            for tool in Tool::ALL {
+                let mut studio = studio_with_a_stack();
+                studio.piece.choose(current);
+                studio.tool = tool;
+                // Warp grabs its corner node; the others work from there too.
+                let (x, y) = studio.piece.layer().map_or((0.0, 0.0), |layer| (layer.props.x as f32, layer.props.y as f32));
+                studio.press(x, y);
+                assert!(studio.piece.holds_below(), "{} on {current}", tool.name());
+                let mut drawn = 0;
+                for i in 1..=4 {
+                    studio.moved(x + 15.0 * i as f32, y + 9.0 * i as f32);
+                    // A brush stamps only every so far, so a frame may find nothing.
+                    drawn += usize::from(studio.frame().is_some());
+                    let whole = zyme_format::flatten(&studio.piece.doc);
+                    assert!(*studio.piece.flat() == whole, "{} on {current}: frame {i} is the whole flatten", tool.name());
+                }
+                assert!(drawn > 0, "{} on {current}: the gesture drew", tool.name());
+                studio.release();
+                assert!(!studio.piece.holds_below(), "{} on {current}: released", tool.name());
+            }
+        }
+        // The stack changing mid-gesture drops the hold, and frames go on
+        // flattening every layer.
+        let mut studio = studio_with_a_stack();
+        studio.piece.choose(1);
+        studio.press(800.0, 1000.0);
+        studio.piece.set_blend(Blend::Lighten);
+        assert!(!studio.piece.holds_below());
+        studio.moved(830.0, 1010.0);
+        studio.frame();
+        assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc));
+        studio.release();
+        studio.press(800.0, 1000.0);
+        studio.piece.place("new".to_owned(), RgbaImage::from_pixel(50, 50, image::Rgba([1, 2, 3, 200])), "n.png".to_owned());
+        assert!(!studio.piece.holds_below(), "an import lands");
+        studio.release();
+        studio.press(800.0, 1000.0);
+        studio.piece.choose(0);
+        assert!(!studio.piece.holds_below(), "another layer is chosen");
     }
 
     #[test]

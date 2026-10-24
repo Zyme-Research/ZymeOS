@@ -1,13 +1,14 @@
 //! The composition: a `.zyme` document, which layer is being worked on, and
 //! the view of it on screen. Only what a gesture changed is flattened again,
-//! onto white, the paper.
+//! onto white, the paper, and during a gesture the layers under the one it
+//! changes are kept flat, so only that one and those above it are composited.
 
 use std::path::{Path, PathBuf};
 
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
-use zyme_format::{Area, Document, Layer};
+use zyme_format::{Area, Blend, Document, Layer};
 
 use crate::rect::Rect;
 
@@ -21,7 +22,7 @@ const PLACED: f32 = 0.65;
 pub struct Piece {
     pub doc: Document,
     /// Index into `doc.layers` (bottom to top) of the layer being worked on.
-    pub current: Option<usize>,
+    current: Option<usize>,
     /// Where it was last saved: saving again writes there.
     pub saved_to: Option<PathBuf>,
     /// Changed since it was last saved.
@@ -30,6 +31,13 @@ pub struct Piece {
     view: SharedPixelBuffer<Rgb8Pixel>,
     /// What's changed since the view was last drawn, on the canvas.
     dirty: Rect,
+    /// The flatten of every layer under the current one, the canvas's size,
+    /// while a gesture runs: it changes only the current layer, so a redraw
+    /// copies this in and composites from the current layer up. Allocated at
+    /// the first gesture and reused for every later one.
+    below: RgbaImage,
+    /// The layer `below` lies under, while it's kept.
+    below_of: Option<usize>,
 }
 
 impl Piece {
@@ -42,7 +50,69 @@ impl Piece {
             flat: RgbaImage::new(WIDTH, HEIGHT),
             view: SharedPixelBuffer::new(WIDTH, HEIGHT),
             dirty: Rect::sized(0, 0, WIDTH, HEIGHT),
+            below: RgbaImage::new(0, 0),
+            below_of: None,
         }
+    }
+
+    pub fn current(&self) -> Option<usize> {
+        self.current
+    }
+
+    /// Works on layer `index`, if there is one.
+    pub fn choose(&mut self, index: usize) {
+        if index < self.doc.layers.len() {
+            self.current = Some(index);
+            self.drop_below();
+        }
+    }
+
+    /// Sets the current layer's blend mode, if it's a change.
+    pub fn set_blend(&mut self, blend: Blend) {
+        let area = self.layer_rect();
+        if let Some(layer) = self.layer_mut().filter(|layer| layer.props.blend != blend) {
+            layer.props.blend = blend;
+            self.touch(area);
+            self.unsaved = true;
+            self.drop_below();
+        }
+    }
+
+    /// Flattens the layers under the current one into `below`, for a gesture
+    /// that's about to change only the current layer. It costs one flatten of
+    /// those layers, once, at the press.
+    pub fn hold_below(&mut self) {
+        let Some(current) = self.current.filter(|&current| current < self.doc.layers.len()) else { return };
+        if self.below.dimensions() == (WIDTH, HEIGHT) {
+            self.below.fill(0);
+        } else {
+            self.below = RgbaImage::new(WIDTH, HEIGHT);
+        }
+        // Only where those layers are: there the flatten splits into bands
+        // that all have work, and everywhere else stays clear.
+        let under = &self.doc.layers[..current];
+        let covered = under.iter().fold(Rect::sized(0, 0, 0, 0), |covered, layer| {
+            covered.union(Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height()))
+        });
+        zyme_format::composite_area(under, &mut self.below, area(covered));
+        self.below_of = Some(current);
+    }
+
+    /// Stops using `below`: at the end of a gesture, or when the stack changes
+    /// under it. Its buffer stays for the next gesture.
+    pub fn drop_below(&mut self) {
+        self.below_of = None;
+    }
+
+    /// What's been flattened so far, for tests to hold against a whole flatten.
+    #[cfg(test)]
+    pub fn flat(&self) -> &RgbaImage {
+        &self.flat
+    }
+
+    #[cfg(test)]
+    pub fn holds_below(&self) -> bool {
+        self.below_of.is_some()
     }
 
     pub fn layer(&self) -> Option<&Layer> {
@@ -79,29 +149,50 @@ impl Piece {
         layer.props.derived_from = Some(derived_from);
         self.doc.layers.push(layer);
         self.current = Some(self.doc.layers.len() - 1);
+        self.drop_below();
         self.touch(self.layer_rect());
         self.unsaved = true;
     }
 
     /// The view, if anything has changed since it was last drawn.
     pub fn redraw(&mut self) -> Option<Image> {
-        let area = self.dirty.clip(WIDTH, HEIGHT);
+        let changed = self.dirty.clip(WIDTH, HEIGHT);
         self.dirty = Rect::sized(0, 0, 0, 0);
-        if area.is_empty() {
+        if changed.is_empty() {
             return None;
         }
-        let (x0, y0, x1, y1) = (area.x0 as u32, area.y0 as u32, area.x1 as u32, area.y1 as u32);
-        zyme_format::flatten_area(&self.doc, &mut self.flat, Area { x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+        self.flatten(changed);
+        self.paint_view(changed);
+        Some(Image::from_rgb8(self.view.clone()))
+    }
+
+    /// Flattens `changed` (inside the canvas) into `flat`: from `below` and
+    /// the current layer up while a gesture holds it, else every layer.
+    fn flatten(&mut self, changed: Rect) {
+        match self.below_of.filter(|&below_of| Some(below_of) == self.current) {
+            Some(current) => {
+                let (stride, span) = (WIDTH as usize * 4, changed.x0 as usize * 4..changed.x1 as usize * 4);
+                let rows = self.flat.chunks_exact_mut(stride).zip(self.below.chunks_exact(stride));
+                for (onto, from) in rows.skip(changed.y0 as usize).take((changed.y1 - changed.y0) as usize) {
+                    onto[span.clone()].copy_from_slice(&from[span.clone()]);
+                }
+                zyme_format::composite_area(&self.doc.layers[current..], &mut self.flat, area(changed));
+            }
+            None => zyme_format::flatten_area(&self.doc, &mut self.flat, area(changed)),
+        }
+    }
+
+    /// Lays `changed` (inside the canvas) of `flat` onto white, into the view.
+    fn paint_view(&mut self, changed: Rect) {
         let view = self.view.make_mut_slice();
-        for y in y0..y1 {
-            for x in x0..x1 {
+        for y in changed.y0 as u32..changed.y1 as u32 {
+            for x in changed.x0 as u32..changed.x1 as u32 {
                 let pixel = self.flat.get_pixel(x, y);
                 let alpha = u32::from(pixel[3]);
                 let over_white = |c: u8| ((u32::from(c) * alpha + 255 * (255 - alpha) + 127) / 255) as u8;
                 view[(y * WIDTH + x) as usize] = Rgb8Pixel::new(over_white(pixel[0]), over_white(pixel[1]), over_white(pixel[2]));
             }
         }
-        Some(Image::from_rgb8(self.view.clone()))
     }
 
     /// Saves in place, where it was saved before (`to` is `None`), or as a
@@ -137,6 +228,14 @@ impl Piece {
             folder.map_or_else(|| PathBuf::from(&name), |folder| folder.join(&name))
         })
     }
+}
+
+/// `rect`, clipped to the canvas, as zyme-format's `Area`; empty if it's
+/// off the canvas.
+fn area(rect: Rect) -> Area {
+    let rect = rect.clip(WIDTH, HEIGHT);
+    let (width, height) = ((rect.x1 - rect.x0).max(0) as u32, (rect.y1 - rect.y0).max(0) as u32);
+    Area { x: rect.x0 as u32, y: rect.y0 as u32, width, height }
 }
 
 /// A new piece's name in the save dialog.
@@ -219,5 +318,83 @@ mod tests {
         piece.save(Some(&first)).expect("replace");
         assert_eq!(zyme_format::load(&first).expect("first").layers.len(), 2);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// [53]'s case: 4 and 8 layers of 1040×832 (alpha 200, opacity 0.8 above
+    /// the first, the blend modes in turn), the current one on top or in the
+    /// middle, moved a pixel a frame, without and with the layers below held
+    /// flat. Times the press's hold, a whole Move frame, a frame while the last
+    /// frame's image is still held, as Slint holds it, so the view is copied on
+    /// write, and the full flatten alone. Run in release:
+    /// `cargo test --release -p zyme-promise -- --ignored --nocapture timing`.
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn timing() {
+        const MODES: [Blend; 4] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken];
+        let runs = 30;
+        let ms = |start: std::time::Instant| start.elapsed().as_secs_f64() * 1000.0 / f64::from(runs);
+        let step = |piece: &mut Piece, i: u32| {
+            let old = piece.layer_rect();
+            if let Some(layer) = piece.layer_mut() {
+                layer.props.x += if i.is_multiple_of(2) { 1 } else { -1 };
+            }
+            piece.touch(old.union(piece.layer_rect()));
+        };
+        for count in [4, 8] {
+            for (place, current) in [("top", count - 1), ("middle", count / 2)] {
+                let mut piece = Piece::new();
+                for i in 0..count {
+                    let shade = [180u8, 120, 60].map(|c| c.wrapping_add(i as u8 * 17));
+                    let pixels = RgbaImage::from_pixel(1040, 832, image::Rgba([shade[0], shade[1], shade[2], 200]));
+                    piece.place(format!("l{i}"), pixels, String::new());
+                    let layer = &mut piece.doc.layers[i];
+                    layer.props.blend = MODES[i % MODES.len()];
+                    layer.props.opacity = if i == 0 { 1.0 } else { 0.8 };
+                }
+                piece.choose(current);
+                piece.redraw();
+                for held_below in [false, true] {
+                    let start = std::time::Instant::now();
+                    for _ in 0..runs {
+                        piece.hold_below();
+                    }
+                    let hold = ms(start);
+                    if !held_below {
+                        piece.drop_below();
+                    }
+                    let start = std::time::Instant::now();
+                    for i in 0..runs {
+                        step(&mut piece, i);
+                        drop(piece.redraw());
+                    }
+                    let frame = ms(start);
+                    let mut shown = piece.redraw();
+                    let start = std::time::Instant::now();
+                    for i in 0..runs {
+                        step(&mut piece, i);
+                        shown = piece.redraw().or(shown);
+                    }
+                    let cow = ms(start);
+                    drop(shown);
+                    let changed = Rect::sized(279, 584, 1042, 832);
+                    let start = std::time::Instant::now();
+                    for _ in 0..runs {
+                        piece.flatten(changed);
+                    }
+                    let flatten = ms(start);
+                    let label = if held_below { format!("held below (hold {hold:.2} ms)") } else { "every layer".to_owned() };
+                    eprintln!(
+                        "{count} layers, current {place}, {label}: frame {frame:.2} ms (flatten {flatten:.2}), image held {cow:.2} ms"
+                    );
+                }
+                piece.drop_below();
+                let changed = Rect::sized(279, 584, 1042, 832);
+                let start = std::time::Instant::now();
+                for _ in 0..runs {
+                    piece.paint_view(changed);
+                }
+                eprintln!("  onto white {:.2} ms", ms(start));
+            }
+        }
     }
 }

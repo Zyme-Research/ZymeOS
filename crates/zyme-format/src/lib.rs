@@ -397,14 +397,27 @@ pub struct Area {
 /// size), leaving the rest of it as it was. An app redraws just what a stroke
 /// changed this way, and gets the same pixels as [`flatten`].
 pub fn flatten_area(doc: &Document, canvas: &mut RgbaImage, area: Area) {
+    paint_area(&doc.layers, canvas, area, true);
+}
+
+/// Composites `layers`, bottom to top, onto what `area` of `canvas` already
+/// holds, leaving the rest of it as it was. Flattening a stack's lower layers
+/// with [`flatten_area`] and compositing the rest onto them with this gives
+/// the same pixels as flattening the whole stack, so an app can keep the
+/// layers under the one it's working on flat while that one changes.
+pub fn composite_area(layers: &[Layer], canvas: &mut RgbaImage, area: Area) {
+    paint_area(layers, canvas, area, false);
+}
+
+/// [`flatten_area`] (`clear`) or [`composite_area`] of `layers`.
+fn paint_area(layers: &[Layer], canvas: &mut RgbaImage, area: Area, clear: bool) {
     let x1 = area.x.saturating_add(area.width).min(canvas.width());
     let y1 = area.y.saturating_add(area.height).min(canvas.height());
     let (x0, y0) = (area.x.min(x1), area.y.min(y1));
     if x0 == x1 || y0 == y1 {
         return;
     }
-    let layers: Vec<_> = doc
-        .layers
+    let layers: Vec<_> = layers
         .iter()
         .filter(|layer| layer.props.visible && layer.props.opacity > 0.0)
         .map(|layer| (layer, Paint::new(layer)))
@@ -418,14 +431,14 @@ pub fn flatten_area(doc: &Document, canvas: &mut RgbaImage, area: Area) {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS));
     let band = (y1 - y0).div_ceil(threads as u32).max(BAND_PIXELS.div_ceil(x1 - x0)) as usize * stride;
     if rows.len() <= band {
-        flatten_band(rows, i64::from(y0), stride, columns, &layers);
+        paint_band(rows, i64::from(y0), stride, columns, &layers, clear);
         return;
     }
     std::thread::scope(|scope| {
         for (i, rows) in rows.chunks_mut(band).enumerate() {
             let top = i64::from(y0) + (i * band / stride) as i64;
             let layers = &layers;
-            scope.spawn(move || flatten_band(rows, top, stride, columns, layers));
+            scope.spawn(move || paint_band(rows, top, stride, columns, layers, clear));
         }
     });
 }
@@ -437,12 +450,14 @@ const MAX_THREADS: usize = 8;
 /// The fewest pixels a band of a flatten gets, so a thread is worth starting.
 const BAND_PIXELS: u32 = 64 * 1024;
 
-/// Clears and flattens a band of whole canvas rows, `rows`, whose first row is
-/// canvas row `top`, within `columns` (x0, x1).
-fn flatten_band(rows: &mut [u8], top: i64, stride: usize, columns: (i64, i64), layers: &[(&Layer, Paint)]) {
-    let span = columns.0 as usize * 4..columns.1 as usize * 4;
-    for row in rows.chunks_exact_mut(stride) {
-        row[span.clone()].fill(0);
+/// Clears (`clear`) and composites onto a band of whole canvas rows, `rows`,
+/// whose first row is canvas row `top`, within `columns` (x0, x1).
+fn paint_band(rows: &mut [u8], top: i64, stride: usize, columns: (i64, i64), layers: &[(&Layer, Paint)], clear: bool) {
+    if clear {
+        let span = columns.0 as usize * 4..columns.1 as usize * 4;
+        for row in rows.chunks_exact_mut(stride) {
+            row[span.clone()].fill(0);
+        }
     }
     let clip = (columns.0, top, columns.1, top + (rows.len() / stride) as i64);
     for (layer, paint) in layers {
@@ -1106,6 +1121,71 @@ mod tests {
         flatten_area(&doc, &mut fast, area);
         flatten_area_reference(&doc, &mut reference, area);
         assert_eq!(fast, reference);
+    }
+
+    /// Flattening the layers under each split point and compositing the rest
+    /// onto them with [`composite_area`] gives the reference's bytes, in the
+    /// area and outside it, for the random documents and the banded one.
+    #[test]
+    fn below_and_above_composite_as_the_whole_does() {
+        let mut dice = Dice(0xb310_ca5e);
+        let mut docs: Vec<(Document, Option<Area>)> = (0..120)
+            .map(|_| {
+                let (width, height) = (1 + dice.below(24) as u32, 1 + dice.below(24) as u32);
+                let mut doc = Document::new(width, height);
+                for _ in 0..dice.below(7) {
+                    let (w, h) = (dice.below(30) as u32, dice.below(30) as u32);
+                    let mut layer = Layer::new("l", RgbaImage::from_fn(w, h, |_, _| Rgba(std::array::from_fn(|_| dice.byte()))));
+                    layer.props.x = dice.below(40) as i32 - 15;
+                    layer.props.y = dice.below(40) as i32 - 15;
+                    layer.props.blend = dice.pick(&MODES);
+                    layer.props.opacity = dice.pick(&OPACITIES);
+                    layer.props.visible = dice.below(8) != 0;
+                    doc.layers.push(layer);
+                }
+                (doc, None)
+            })
+            .collect();
+        let mut banded = Document::new(700, 500);
+        for (i, mode) in MODES.into_iter().enumerate() {
+            let (w, h) = (300 + dice.below(500) as u32, 200 + dice.below(400) as u32);
+            let mut layer = Layer::new("l", RgbaImage::from_fn(w, h, |_, _| Rgba(std::array::from_fn(|_| dice.byte()))));
+            layer.props.x = dice.below(300) as i32 - 150;
+            layer.props.y = dice.below(300) as i32 - 150;
+            layer.props.blend = mode;
+            layer.props.opacity = OPACITIES[i + 4];
+            banded.layers.push(layer);
+        }
+        // Big enough to split into bands on several threads.
+        docs.push((banded, Some(Area { x: 13, y: 7, width: 650, height: 480 })));
+        for (doc, area) in &docs {
+            let (width, height) = (doc.width, doc.height);
+            let noise = RgbaImage::from_fn(width, height, |_, _| Rgba(std::array::from_fn(|_| dice.byte())));
+            let area = area.unwrap_or(Area {
+                x: dice.below(u64::from(width) / 2 + 2) as u32,
+                y: dice.below(u64::from(height) / 2 + 2) as u32,
+                width: dice.below(u64::from(width) + 2) as u32,
+                height: dice.below(u64::from(height) + 2) as u32,
+            });
+            let mut reference = noise.clone();
+            flatten_area_reference(doc, &mut reference, area);
+            for split in 0..=doc.layers.len() {
+                let (under, over) = doc.layers.split_at(split);
+                let mut below = RgbaImage::from_pixel(width, height, Rgba([3, 1, 4, 1]));
+                let lower = Document { layers: under.to_vec(), ..Document::new(width, height) };
+                flatten_area(&lower, &mut below, Area { x: 0, y: 0, width, height });
+                // The view as the app keeps it: noise outside the area, the
+                // lower layers' flatten copied in, the rest composited over.
+                let mut view = noise.clone();
+                for (x, y, pixel) in below.enumerate_pixels() {
+                    if (area.x..area.x.saturating_add(area.width)).contains(&x) && (area.y..area.y.saturating_add(area.height)).contains(&y) {
+                        view.put_pixel(x, y, *pixel);
+                    }
+                }
+                composite_area(over, &mut view, area);
+                assert_eq!(view, reference, "split at {split} of {}, {area:?}", doc.layers.len());
+            }
+        }
     }
 
     /// [51]'s case: four 1040×832 layers on a 1600×2000 canvas, flattened over
