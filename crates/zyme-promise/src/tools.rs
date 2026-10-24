@@ -62,6 +62,13 @@ impl Tool {
         matches!(self, Tool::Blur | Tool::Noise | Tool::Erase | Tool::Smudge)
     }
 
+    /// A stroke of it can reach past the layer's edge, anywhere on the
+    /// canvas, so the layer grows to cover the canvas for it. Noise and Erase
+    /// don't: grain on transparent pixels and erasing nothing change nothing.
+    pub fn reaches_the_canvas(self) -> bool {
+        matches!(self, Tool::Blur | Tool::Smudge)
+    }
+
     /// Zyme Draw's defaults, with sizes in screen pixels
     /// (`core/app-feel.md` §3.3: open each tool at the size it's used at).
     /// The sizes are what each tool was opened at in canvas pixels before

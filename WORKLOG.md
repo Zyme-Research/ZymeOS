@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [62] #102 — Promise: Smudge and Blur reach past the layer's edge, onto the whole canvas (2026-10-24)
+What: zyme-promise 0.7.0. At a Smudge or Blur press the current layer grows to cover the union of its rectangle and the canvas (transparent, `x`/`y` shifted; `Piece::grow_to_canvas`, the one place a layer grows, for [63] to hook). At the release it's trimmed to the union of its rectangle at the press and its non-transparent bounding box (`Piece::trim`). Noise and Erase never grow it; one stroke, one use. Blur's effect is made on the grown layer, so edges blur out into the margin.
+Where: PR #104
+Choices:
+- Grows at every Smudge/Blur press, not lazily: lazy would mean rebuilding Blur's effect, mask and `before` mid-stroke. To keep the press within two frames the blur was restructured: three row passes per row in cache, then 32-column strips gathered into their own buffers for the three column passes, rows in bands and strips on up to 16 threads. Blur effect on 1600 × 2000: 117 → 19 ms (banding each pass alone only reached 52 ms: every pass was memory-bound). Release build, 24 threads: Blur press on a 1600 × 2000 layer ~27 ms, on a 1040 × 832 one grown to the canvas ~24 ms; Smudge press 6–9 ms; trim ~3 ms (`grow_timing`, ignored).
+- Rows first, then columns, rather than alternating per radius: zero-padded box filters commute; `the_banded_blur_is_the_blur_it_was` holds it within 1 level of the old single-thread code.
+- `Piece` remembers which layer index was grown, so the trim hits that layer even if an import lands mid-stroke; growing first trims any grow still pending; an empty layer or one already covering the canvas isn't grown. `Tool::reaches_the_canvas` names Blur and Smudge.
+- Tests: smudge carries past the edge (and the trim keeps the press rectangle plus the stroke), blur leaves partly transparent pixels just past an opaque edge, a stroke inside (every brush, on a layer inside the canvas and one hanging off) and Noise/Erase past the edge leave the bounds unchanged, frames and the overhang during and after a growing stroke match the saved flatten. The first two fail with growth off.
+- Verified: `cargo test -p zyme-promise` (65 pass), `cargo clippy -p zyme-promise --all-targets` clean, the release build ran under a throwaway HOME/XDG_CONFIG_HOME. Not driven by hand (no input injected into the live desktop).
+- Gaps: a save mid-stroke writes the canvas-sized layer (same flatten); a layer hanging off copies its grown image each frame; strokes still stop at the canvas's own edge.
+Files: crates/zyme-promise/{src/piece.rs,src/reveal.rs,src/main.rs,src/tools.rs,Cargo.toml}, Cargo.lock, apps/promise.md
+
 ## [61] #100 — Promise: Shift sticks, take two (2026-10-24)
 What: zyme-promise 0.6.4. The 0.6.3 fix didn't hold on the author's machine. A key logger there showed Slint never delivers Shift's key-up at all on `shift:both_capslock_cancel` (neither Shift nor Caps Lock text: winit's release fails to translate and Slint drops it), while winit's `ModifiersChanged` reported shift=false on every release. `keys::ShiftKey` is now set from `ModifiersChanged` (Slint's `unstable-winit-030`, `on_winit_window_event`, enabled for Promise only) and cleared on focus loss; the key-text tracking and the `key-up` callback are gone.
 Where: master

@@ -66,6 +66,16 @@ pub struct Piece {
     loose: Vec<Option<Image>>,
     /// Where the last import landed, for the next one to cascade from.
     landed: Option<Landing>,
+    /// The layer a stroke grew to cover the canvas, until it's trimmed.
+    grown: Option<Grown>,
+}
+
+/// A layer grown to cover the canvas for a stroke (`Piece::grow_to_canvas`):
+/// which one, and the rectangle it covered before, which the trim keeps.
+#[derive(Clone, Copy)]
+struct Grown {
+    index: usize,
+    at: Rect,
 }
 
 /// A layer that hangs off the canvas, as the view shows it: its own pixels,
@@ -93,6 +103,7 @@ impl Piece {
             below_of: None,
             loose: Vec::new(),
             landed: None,
+            grown: None,
         }
     }
 
@@ -189,6 +200,51 @@ impl Piece {
     /// again the next time it's shown.
     pub fn repixeled(&mut self) {
         if let Some(loose) = self.current.and_then(|index| self.loose.get_mut(index)) {
+            *loose = None;
+        }
+    }
+
+    /// Grows the current layer to cover the canvas as well as itself, with
+    /// transparent pixels, so a stroke can carry colour, or blur an edge, out
+    /// into what was empty (Smudge and Blur). Its `x` and `y` shift with its
+    /// corner; the flatten doesn't change. The one place a layer grows, and
+    /// `trim` the one place it shrinks back. True if it grew.
+    pub fn grow_to_canvas(&mut self) -> bool {
+        self.trim();
+        let (Some(index), at) = (self.current, self.layer_rect()) else { return false };
+        let to = at.union(Rect::sized(0, 0, WIDTH, HEIGHT));
+        let Some(layer) = self.doc.layers.get_mut(index).filter(|_| to != at && !at.is_empty()) else { return false };
+        let (width, height) = ((to.x1 - to.x0) as u32, (to.y1 - to.y0) as u32);
+        let mut grown = RgbaImage::new(width, height);
+        let (from, into) = ((at.x1 - at.x0) as usize * 4, width as usize * 4);
+        let (dx, dy) = ((at.x0 - to.x0) as usize * 4, (at.y0 - to.y0) as usize);
+        for (row, old) in grown.chunks_exact_mut(into).skip(dy).zip(layer.pixels().chunks_exact(from)) {
+            row[dx..dx + from].copy_from_slice(old);
+        }
+        layer.set_pixels(grown);
+        (layer.props.x, layer.props.y) = (to.x0, to.y0);
+        self.grown = Some(Grown { index, at });
+        self.repixeled();
+        true
+    }
+
+    /// Trims a layer `grow_to_canvas` grew back to what it covered before and
+    /// whatever the stroke left past that, so it doesn't stay the canvas's
+    /// size. A part that hung off the canvas before stays. Only transparent
+    /// pixels go, so the flatten doesn't change.
+    pub fn trim(&mut self) {
+        let Some(Grown { index, at }) = self.grown.take() else { return };
+        let Some(layer) = self.doc.layers.get_mut(index) else { return };
+        let (x, y) = (layer.props.x, layer.props.y);
+        let keep = at.union(opaque_bounds(layer.pixels()).offset(x, y));
+        let (width, height) = ((keep.x1 - keep.x0) as u32, (keep.y1 - keep.y0) as u32);
+        if (width, height) == layer.pixels().dimensions() {
+            return;
+        }
+        let trimmed = imageops::crop_imm(layer.pixels(), (keep.x0 - x) as u32, (keep.y0 - y) as u32, width, height);
+        layer.set_pixels(trimmed.to_image());
+        (layer.props.x, layer.props.y) = (keep.x0, keep.y0);
+        if let Some(loose) = self.loose.get_mut(index) {
             *loose = None;
         }
     }
@@ -377,6 +433,20 @@ fn area(rect: Rect) -> Area {
     let rect = rect.clip(WIDTH, HEIGHT);
     let (width, height) = ((rect.x1 - rect.x0).max(0) as u32, (rect.y1 - rect.y0).max(0) as u32);
     Area { x: rect.x0 as u32, y: rect.y0 as u32, width, height }
+}
+
+/// Where `image` has pixels that aren't wholly transparent, in its own
+/// pixels; empty if it has none.
+fn opaque_bounds(image: &RgbaImage) -> Rect {
+    let width = image.width() as usize;
+    let mut bounds = Rect::sized(0, 0, 0, 0);
+    for (y, row) in (0..).zip(image.as_raw().chunks_exact(width * 4)) {
+        let pixels = row.as_chunks::<4>().0;
+        let Some(first) = pixels.iter().position(|pixel| pixel[3] != 0) else { continue };
+        let last = pixels.iter().rposition(|pixel| pixel[3] != 0).unwrap_or(first);
+        bounds = bounds.union(Rect { x0: first as i32, y0: y, x1: last as i32 + 1, y1: y + 1 });
+    }
+    bounds
 }
 
 /// A new piece's name in the save dialog.

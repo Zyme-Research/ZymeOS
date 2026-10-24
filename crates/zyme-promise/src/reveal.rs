@@ -131,27 +131,121 @@ pub fn unpremultiply(pixel: [f32; 4]) -> Rgba<u8> {
 /// A Gaussian blur of `sigma` pixels, approximated by three box blurs each
 /// way, which costs the same at any radius. Beyond the layer's edge is
 /// transparent, so a layer's edge softens as it's blurred.
+///
+/// Since [62] a stroke's layer can be the whole canvas, and blurring that a
+/// pass at a time took 117 ms on one thread, seven frames at the press;
+/// banding each pass onto threads only halved it, since every pass took the
+/// whole image through memory. So each row has its three passes while it's
+/// in the cache, and then each strip of columns is gathered into a buffer of
+/// its own and has its three, the rows in bands and the strips on threads.
+/// The image goes through memory about twice.
 pub fn blur(image: &RgbaImage, sigma: f32) -> RgbaImage {
     let (width, height) = (image.width() as usize, image.height() as usize);
-    let mut pixels: Vec<[f32; 4]> = image.pixels().map(|pixel| premultiply(*pixel)).collect();
-    let mut line = Vec::new();
-    for radius in box_radii(sigma) {
-        for y in 0..height {
-            line.clear();
-            line.extend((0..width).map(|x| pixels[y * width + x]));
-            box_line(&line, radius, |x, value| pixels[y * width + x] = value);
-        }
-        for x in 0..width {
-            line.clear();
-            line.extend((0..height).map(|y| pixels[y * width + x]));
-            box_line(&line, radius, |y, value| pixels[y * width + x] = value);
-        }
-    }
     let mut blurred = RgbaImage::new(image.width(), image.height());
-    for (pixel, value) in blurred.pixels_mut().zip(pixels) {
-        *pixel = unpremultiply(value);
+    if width == 0 || height == 0 {
+        return blurred;
     }
+    let radii = box_radii(sigma);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(BLUR_THREADS));
+    let rows = height.div_ceil(threads);
+    let raw = image.as_raw();
+    let mut pixels = vec![[0.0f32; 4]; width * height];
+    in_bands(&mut pixels, width, rows, |y0, band| {
+        let mut line = Vec::with_capacity(width);
+        for (y, row) in (y0..).zip(band.chunks_exact_mut(width)) {
+            let from = raw[y * width * 4..(y + 1) * width * 4].as_chunks::<4>().0;
+            for (pixel, from) in row.iter_mut().zip(from) {
+                *pixel = premultiply(Rgba(*from));
+            }
+            for radius in radii {
+                line.clear();
+                line.extend_from_slice(row);
+                box_line(&line, radius, |x, value| row[x] = value);
+            }
+        }
+    });
+    // Each strip comes back as its own rows, `STRIP` pixels wide or less.
+    let strips: Vec<usize> = (0..width).step_by(STRIP).collect();
+    let mut blurred_strips: Vec<Vec<[u8; 4]>> = vec![Vec::new(); strips.len()];
+    let per_thread = strips.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        for (starts, outs) in strips.chunks(per_thread).zip(blurred_strips.chunks_mut(per_thread)) {
+            let pixels = &pixels;
+            scope.spawn(move || {
+                for (&x0, out) in starts.iter().zip(outs) {
+                    *out = blur_strip(pixels, width, height, x0..(x0 + STRIP).min(width), radii);
+                }
+            });
+        }
+    });
+    in_bands(blurred.as_mut(), width * 4, rows, |y0, band| {
+        for (y, row) in (y0..).zip(band.chunks_exact_mut(width * 4)) {
+            let row = row.as_chunks_mut::<4>().0;
+            for (&x0, strip) in strips.iter().zip(&blurred_strips) {
+                let side = (x0 + STRIP).min(width) - x0;
+                row[x0..x0 + side].copy_from_slice(&strip[y * side..(y + 1) * side]);
+            }
+        }
+    });
     blurred
+}
+
+/// The most threads a blur splits into.
+const BLUR_THREADS: usize = 16;
+
+/// How many columns a blur takes down the image at once: 2000 rows of 32 are
+/// 1 MB of premultiplied pixels, which stays in the cache for three passes.
+const STRIP: usize = 32;
+
+/// Runs `work` on `out` in bands of `rows` rows of `stride` items, each on a
+/// thread of its own, with the row each band starts at.
+fn in_bands<T: Send>(out: &mut [T], stride: usize, rows: usize, work: impl Fn(usize, &mut [T]) + Sync) {
+    let size = (rows * stride).max(1);
+    if out.len() <= size {
+        work(0, out);
+        return;
+    }
+    std::thread::scope(|scope| {
+        for (i, band) in out.chunks_mut(size).enumerate() {
+            let work = &work;
+            scope.spawn(move || work(i * rows, band));
+        }
+    });
+}
+
+/// The columns `columns` of `pixels` (`width` × `height`, premultiplied, their
+/// rows blurred), box blurred down by each of `radii` and unpremultiplied:
+/// their own rows, `columns.len()` wide.
+fn blur_strip(
+    pixels: &[[f32; 4]],
+    width: usize,
+    height: usize,
+    columns: std::ops::Range<usize>,
+    radii: [usize; 3],
+) -> Vec<[u8; 4]> {
+    let side = columns.len();
+    // Column by column, so each column is one run.
+    let mut strip = vec![[0.0f32; 4]; side * height];
+    for (y, row) in pixels.chunks_exact(width).enumerate() {
+        for (i, pixel) in row[columns.clone()].iter().enumerate() {
+            strip[i * height + y] = *pixel;
+        }
+    }
+    let mut line = Vec::with_capacity(height);
+    for column in strip.chunks_exact_mut(height) {
+        for radius in radii {
+            line.clear();
+            line.extend_from_slice(column);
+            box_line(&line, radius, |y, value| column[y] = value);
+        }
+    }
+    let mut out = vec![[0u8; 4]; side * height];
+    for (i, column) in strip.chunks_exact(height).enumerate() {
+        for (y, value) in column.iter().enumerate() {
+            out[y * side + i] = unpremultiply(*value).0;
+        }
+    }
+    out
 }
 
 /// The radii of three box blurs that together approximate a Gaussian of
@@ -249,6 +343,45 @@ mod tests {
         assert!(blurred.get_pixel(10, 10)[0] < 255);
         assert!(blurred.get_pixel(12, 10)[0] > 0);
         assert_eq!(blurred.get_pixel(20, 10)[0], 0);
+    }
+
+    /// The blur as it was before [62], on one thread, column by column.
+    fn blur_on_one_thread(image: &RgbaImage, sigma: f32) -> RgbaImage {
+        let (width, height) = (image.width() as usize, image.height() as usize);
+        let mut pixels: Vec<[f32; 4]> = image.pixels().map(|pixel| premultiply(*pixel)).collect();
+        let mut line = Vec::new();
+        for radius in box_radii(sigma) {
+            for y in 0..height {
+                line.clear();
+                line.extend((0..width).map(|x| pixels[y * width + x]));
+                box_line(&line, radius, |x, value| pixels[y * width + x] = value);
+            }
+            for x in 0..width {
+                line.clear();
+                line.extend((0..height).map(|y| pixels[y * width + x]));
+                box_line(&line, radius, |y, value| pixels[y * width + x] = value);
+            }
+        }
+        let mut blurred = RgbaImage::new(image.width(), image.height());
+        for (pixel, value) in blurred.pixels_mut().zip(pixels) {
+            *pixel = unpremultiply(value);
+        }
+        blurred
+    }
+
+    /// Split into bands, the blur is the one it was, to rounding: the sums
+    /// down a column start at each band, not at the top.
+    #[test]
+    fn the_banded_blur_is_the_blur_it_was() {
+        let mut rng = fastrand::Rng::with_seed(62);
+        let image = RgbaImage::from_fn(97, 413, |_, _| Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
+        for sigma in [1.0, 6.0, 20.0] {
+            let (banded, one) = (blur(&image, sigma), blur_on_one_thread(&image, sigma));
+            let most = banded.as_raw().iter().zip(one.as_raw()).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(most <= Some(1), "sigma {sigma}: off by {most:?}");
+        }
+        let tiny = RgbaImage::from_pixel(1, 3, Rgba([9, 9, 9, 255]));
+        assert_eq!(blur(&tiny, 4.0), blur_on_one_thread(&tiny, 4.0));
     }
 
     #[test]

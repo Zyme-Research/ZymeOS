@@ -325,14 +325,20 @@ impl Studio {
 
     fn press(&mut self, x: f32, y: f32) {
         self.confirm_new = false;
-        let Some(layer) = self.piece.layer() else {
+        if self.piece.layer().is_none() {
             self.status = "Import a picture first.".to_owned();
             return;
-        };
+        }
         if !self.budgets.can_use(self.tool) {
             self.status = format!("{} is spent.", self.tool.name());
             return;
         }
+        // Smudge and Blur reach the whole canvas: the layer grows to cover
+        // it for the stroke, and is trimmed at the release.
+        if self.tool.reaches_the_canvas() {
+            self.piece.grow_to_canvas();
+        }
+        let Some(layer) = self.piece.layer() else { return };
         let at = (layer.props.x, layer.props.y);
         let (lx, ly) = (x - at.0 as f32, y - at.1 as f32);
         let settings = self.stroke_settings();
@@ -485,6 +491,8 @@ impl Studio {
     /// Ends the gesture. A stroke that marked pixels spends one of its tool's.
     fn release(&mut self) {
         self.piece.drop_below();
+        // A layer grown for the stroke goes back to what it covers.
+        self.piece.trim();
         let Some(stroke) = self.stroke.take() else { return };
         let spent = match stroke {
             Stroke::Reveal(_) | Stroke::Smudge(_) => true,
@@ -1163,6 +1171,7 @@ fn main() -> Result<(), slint::PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rect::Rect;
 
     fn studio_with_a_layer() -> Studio {
         let mut studio = Studio::new(None);
@@ -1341,6 +1350,160 @@ mod tests {
         studio.press(800.0, 1000.0);
         studio.piece.choose(0);
         assert!(!studio.piece.holds_below(), "another layer is chosen");
+    }
+
+    /// `tool` in hand at `size` canvas pixels, whatever the zoom.
+    fn brush(studio: &mut Studio, tool: Tool, size: f32) {
+        studio.tool = tool;
+        studio.settings[tool as usize].size = size * studio.camera.zoom();
+    }
+
+    /// A stroke from `from` to `to` in canvas pixels, in `steps` moves.
+    fn drag_stroke(studio: &mut Studio, from: (f32, f32), to: (f32, f32), steps: u32) {
+        studio.press(from.0, from.1);
+        for i in 1..=steps {
+            let t = i as f32 / steps as f32;
+            studio.drag(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+        }
+        studio.release();
+    }
+
+    /// The current layer's alpha at (`x`, `y`) on the canvas; 0 off it.
+    fn alpha_at(studio: &Studio, x: i32, y: i32) -> u8 {
+        let Some(layer) = studio.piece.layer() else { return 0 };
+        let (lx, ly) = (x - layer.props.x, y - layer.props.y);
+        let pixels = layer.pixels();
+        if lx < 0 || ly < 0 || lx >= pixels.width() as i32 || ly >= pixels.height() as i32 {
+            return 0;
+        }
+        pixels.get_pixel(lx as u32, ly as u32)[3]
+    }
+
+    /// Smudge carries colour past the layer's edge, into what was empty, and
+    /// the layer is trimmed to what it covered and what the stroke left.
+    #[test]
+    fn a_smudge_reaches_past_the_layer() {
+        // The layer covers 700..900 × 900..1100.
+        let mut studio = studio_with_a_layer();
+        let at = studio.piece.layer_rect();
+        brush(&mut studio, Tool::Smudge, 40.0);
+        drag_stroke(&mut studio, (860.0, 1000.0), (980.0, 1000.0), 30);
+        let past = (901..1000).filter(|&x| alpha_at(&studio, x, 1000) > 0).count();
+        assert!(past > 20, "{past} pixels carried past the edge");
+        // The stroke stayed within the layer's rows and right of its left
+        // edge, so only the right edge moves, to about where it ended.
+        let now = studio.piece.layer_rect();
+        assert_eq!((now.x0, now.y0, now.y1), (at.x0, at.y0, at.y1), "trimmed: {now:?}");
+        assert!(now.x1 > 960 && now.x1 <= 1002, "trimmed to the stroke: {now:?}");
+        assert_eq!(studio.budgets.left(Tool::Smudge), Tool::Smudge.budget().map(|b| b - 1), "one stroke, one use");
+    }
+
+    /// Blur spreads an opaque layer's edge out into the margin around it.
+    #[test]
+    fn a_blur_spreads_the_edge_out() {
+        let mut studio = studio_with_a_layer();
+        brush(&mut studio, Tool::Blur, 60.0);
+        drag_stroke(&mut studio, (900.0, 960.0), (900.0, 1040.0), 10);
+        let just_outside = alpha_at(&studio, 903, 1000);
+        assert!(just_outside > 0 && just_outside < 255, "alpha {just_outside} just past the edge");
+        assert!(studio.piece.layer_rect().x1 > 903);
+    }
+
+    /// A stroke that stays inside the layer leaves it its size and place,
+    /// and so does Noise or Erase going past it; on a layer hanging off the
+    /// canvas too, which keeps its part off it.
+    #[test]
+    fn a_layer_keeps_its_bounds_unless_a_stroke_leaves_it() {
+        for tool in Tool::ALL.into_iter().filter(|tool| tool.is_brush()) {
+            for hanging in [false, true] {
+                let mut studio = studio_with_a_layer();
+                if hanging && let Some(layer) = studio.piece.layer_mut() {
+                    (layer.props.x, layer.props.y) = (-120, 1900);
+                }
+                let at = studio.piece.layer_rect();
+                let (cx, cy) = ((at.x0 + at.x1) as f32 / 2.0, (at.y0 + at.y1) as f32 / 2.0);
+                brush(&mut studio, tool, 20.0);
+                drag_stroke(&mut studio, (cx - 30.0, cy), (cx + 30.0, cy + 20.0), 12);
+                let name = tool.name();
+                assert_eq!(studio.piece.layer_rect(), at, "{name} inside, hanging {hanging}");
+                assert_eq!(studio.piece.layer().map(|layer| layer.pixels().dimensions()), Some((200, 200)));
+                if !tool.reaches_the_canvas() {
+                    drag_stroke(&mut studio, (cx, cy), (cx + 300.0, cy + 260.0), 20);
+                    assert_eq!(studio.piece.layer_rect(), at, "{name} past the edge, hanging {hanging}");
+                }
+            }
+        }
+    }
+
+    /// Through a stroke that grows the layer and the trim at its release,
+    /// what's on the canvas is the saved piece's flatten, and a layer that
+    /// hangs off shows past the edge at its own place and size.
+    #[test]
+    fn growing_and_trimming_show_what_is_saved() {
+        for current in [0, 2] {
+            for tool in [Tool::Smudge, Tool::Blur] {
+                let mut studio = studio_with_a_stack();
+                studio.piece.choose(current);
+                if let Some(layer) = studio.piece.layer_mut() {
+                    layer.props.x = -60;
+                }
+                studio.piece.touch(Rect::sized(0, 0, piece::WIDTH, piece::HEIGHT));
+                studio.piece.redraw();
+                brush(&mut studio, tool, 50.0);
+                let at = studio.piece.layer_rect();
+                let y = (at.y0 + at.y1) as f32 / 2.0;
+                studio.press(at.x1 as f32 - 40.0, y);
+                for i in 1..=6 {
+                    studio.moved(at.x1 as f32 - 40.0 + 25.0 * i as f32, y);
+                    studio.frame();
+                    assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc), "{} frame {i}", tool.name());
+                }
+                studio.release();
+                studio.piece.redraw();
+                assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc), "{} released", tool.name());
+                let rect = studio.piece.layer_rect();
+                assert_eq!(rect.x0, -60, "the part off the canvas stays");
+                let shown = studio.piece.overhang();
+                assert!(shown.iter().any(|o| o.at == rect && o.image.size().width == (rect.x1 - rect.x0) as u32));
+            }
+        }
+    }
+
+    /// [62]'s case: the press and the release of a stroke that grows the
+    /// layer to the canvas, Blur and Smudge, on a 1600 × 2000 layer and on a
+    /// 1040 × 832 one grown to 1600 × 2000, and Blur's effect alone. Run in
+    /// release: `cargo test --release -p zyme-promise -- --ignored --nocapture grow_timing`.
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn grow_timing() {
+        let runs = 10;
+        let ms = |start: std::time::Instant| start.elapsed().as_secs_f64() * 1000.0 / f64::from(runs);
+        for (width, height) in [(piece::WIDTH, piece::HEIGHT), (1040, 832)] {
+            for tool in [Tool::Blur, Tool::Smudge] {
+                let (mut press, mut release) = (0.0, 0.0);
+                for _ in 0..runs {
+                    let mut studio = Studio::new(None);
+                    let pixels = RgbaImage::from_pixel(width, height, image::Rgba([90, 120, 60, 255]));
+                    studio.piece.place("big".to_owned(), pixels, String::new());
+                    studio.piece.redraw();
+                    brush(&mut studio, tool, 300.0);
+                    let start = std::time::Instant::now();
+                    studio.press(800.0, 1000.0);
+                    press += ms(start);
+                    studio.drag(900.0, 1000.0);
+                    let start = std::time::Instant::now();
+                    studio.release();
+                    release += ms(start);
+                }
+                eprintln!("{} on {width} × {height}: press {press:.1} ms, release {release:.1} ms", tool.name());
+            }
+        }
+        let canvas = RgbaImage::from_pixel(piece::WIDTH, piece::HEIGHT, image::Rgba([90, 120, 60, 255]));
+        let start = std::time::Instant::now();
+        for _ in 0..runs {
+            drop(reveal::blur(&canvas, 20.0));
+        }
+        eprintln!("blur alone on the canvas: {:.1} ms", ms(start));
     }
 
     /// With the hand armed, by Space, by Ctrl/Cmd or by Ctrl/Cmd held at the
