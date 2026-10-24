@@ -110,6 +110,34 @@ impl Lattice {
     }
 }
 
+/// A layer's warp, kept between drags so the next one goes on bending the
+/// same surface ([63]): the layer's pixels as they were before its first
+/// warp, the lattice in those pixels' own coordinates, and where their
+/// top-left corner sits relative to the layer's. Every drag warps `source`
+/// through `lattice` afresh, so drags never resample a resample; and since
+/// it's all relative to the layer, moving the layer keeps it. In memory
+/// only: a saved layer is its pixels.
+#[derive(Debug, Clone)]
+pub struct Bend {
+    pub source: RgbaImage,
+    pub lattice: Lattice,
+    pub from: (i32, i32),
+}
+
+impl Bend {
+    /// A fresh, unbent lattice over `pixels`, as they are.
+    pub fn new(pixels: RgbaImage) -> Bend {
+        let lattice = Lattice::new(pixels.width(), pixels.height());
+        Bend { source: pixels, lattice, from: (0, 0) }
+    }
+
+    /// The lattice is still unbent: the warp is the source as it is, and
+    /// there's nothing worth keeping.
+    pub fn is_flat(&self) -> bool {
+        self.lattice == Lattice::new(self.source.width(), self.source.height())
+    }
+}
+
 /// The cell holding a coordinate along one axis, and how far into it.
 fn cell(t: f32) -> (isize, f32) {
     let index = (t.floor() as isize).clamp(0, CELLS as isize - 1);

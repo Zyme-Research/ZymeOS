@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [63] #103 — Promise: Warp keeps its lattice between drags (2026-10-24)
+What: zyme-promise 0.8.0. Each layer keeps its warp in memory (`warp::Bend`, per layer in `Piece`): its pixels before its first warp, the lattice in those pixels' coordinates, and their corner relative to the layer. The next Warp press shows the nodes where the last drag left them. Every drag (the display-scale preview and the full-res release) re-renders from the source through the whole lattice, so drags never compound. Any other change to the pixels ends it; moving the layer and changing its blend keep it. Not saved.
+Where: PR #105
+Choices:
+- One hook: `Piece::repixeled` ends the bend. Brush strokes (`touch_layer`) and a growing Smudge/Blur (`grow_to_canvas`, [62]) already call it, so [64]'s resize only has to call it too. A brush press also calls `unbend`, so a stroke that changes no pixels still ends the lattice.
+- The drag takes the bend out (`take_bend`) into `Stroke::Warp { bend, at }`, with `at` the source's canvas corner, and the release keeps it again with `from = (-dx, -dy)`. A drag never copies the source; only the first warp clones the pixels, as before. A flat lattice isn't kept (`Bend::is_flat`). Esc on an unmoved node, and a press away from every node, put the bend back as it was. Node picking moved to `Studio::grab`.
+- Tests: `warp_keeps_its_lattice_between_drags` (both bends kept, the second drag starts from the first's nodes, the result equals one render of the source and isn't a warp of a warp, one use per drag), `a_brush_stroke_ends_the_lattice` (each brush), `moving_the_layer_keeps_the_lattice` (with a blend change), `backing_out_of_a_warp_leaves_the_lattice`. With keeping disabled, the first three fail.
+- Verified: `cargo test -p zyme-promise` (69 pass), `cargo clippy -p zyme-promise --all-targets` clean. The release build ran under a throwaway HOME/XDG_CONFIG_HOME. Not driven by hand. `warp_timing` is unchanged from [58]: drag step 4–13 ms, release 9–33 ms.
+- Gaps: a warped layer holds a second copy of its pixels until something else changes them; the lattice isn't saved.
+Files: crates/zyme-promise/{src/warp.rs,src/piece.rs,src/main.rs,Cargo.toml}, Cargo.lock, apps/promise.md
+
 ## [62] #102 — Promise: Smudge and Blur reach past the layer's edge, onto the whole canvas (2026-10-24)
 What: zyme-promise 0.7.0. At a Smudge or Blur press the current layer grows to cover the union of its rectangle and the canvas (transparent, `x`/`y` shifted; `Piece::grow_to_canvas`, the one place a layer grows, for [63] to hook). At the release it's trimmed to the union of its rectangle at the press and its non-transparent bounding box (`Piece::trim`). Noise and Erase never grow it; one stroke, one use. Blur's effect is made on the grown layer, so edges blur out into the margin.
 Where: PR #104

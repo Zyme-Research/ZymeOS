@@ -42,7 +42,7 @@ use piece::Piece;
 use reveal::{Effect, Reveal};
 use smudge::Smudge;
 use tools::{Budgets, Settings, Tool};
-use warp::Lattice;
+use warp::{Bend, Lattice};
 
 slint::include_modules!();
 
@@ -70,14 +70,16 @@ enum Stroke {
     },
     Warp {
         node: usize,
-        lattice: Lattice,
-        /// The layer as it was and where it sat, which every step of the drag
-        /// is warped from, so the drag bends it once, not over and over.
-        before: RgbaImage,
+        /// The layer's warp, taken out of the piece for the drag: its pixels
+        /// before its first warp, which every step of the drag is warped
+        /// from, so it's bent once, not over and over, and the lattice the
+        /// drag goes on bending. Kept again at the release.
+        bend: Bend,
+        /// Where the source's corner sits on the canvas: the lattice's origin.
         at: (i32, i32),
         /// The display scale the drag previews at, the zoom at the press (at
-        /// most 1), and `before` averaged down near it (`None` at a scale
-        /// that doesn't gain from it, where `before` is sampled). Fixed for
+        /// most 1), and the source averaged down near it (`None` at a scale
+        /// that doesn't gain from it, where the source is sampled). Fixed for
         /// the gesture: only the release is at full resolution.
         scale: f32,
         small: Option<RgbaImage>,
@@ -304,12 +306,17 @@ impl Studio {
         if let Some(resize) = self.resize.take() {
             self.settings[self.tool as usize].size = resize.from;
         }
-        if let Some(Stroke::Move { start, .. }) = self.stroke.take() {
-            let old = self.piece.layer_rect();
-            if let Some(layer) = self.piece.layer_mut() {
-                (layer.props.x, layer.props.y) = start;
+        match self.stroke.take() {
+            Some(Stroke::Move { start, .. }) => {
+                let old = self.piece.layer_rect();
+                if let Some(layer) = self.piece.layer_mut() {
+                    (layer.props.x, layer.props.y) = start;
+                }
+                self.piece.touch(old.union(self.piece.layer_rect()));
             }
-            self.piece.touch(old.union(self.piece.layer_rect()));
+            // A node taken but not moved: the lattice stays as it was.
+            Some(Stroke::Warp { bend, .. }) => self.piece.keep_bend(bend),
+            _ => {}
         }
         self.piece.drop_below();
     }
@@ -338,9 +345,13 @@ impl Studio {
         if self.tool.reaches_the_canvas() {
             self.piece.grow_to_canvas();
         }
+        // A brush changes the layer's pixels: its kept warp ends, even if
+        // this stroke happens to change none.
+        if self.tool.is_brush() {
+            self.piece.unbend();
+        }
         let Some(layer) = self.piece.layer() else { return };
         let at = (layer.props.x, layer.props.y);
-        let (lx, ly) = (x - at.0 as f32, y - at.1 as f32);
         let settings = self.stroke_settings();
         self.stroke = match self.tool {
             Tool::Move => Some(Stroke::Move { from: (x, y), start: at }),
@@ -350,24 +361,7 @@ impl Studio {
             }
             Tool::Erase => Some(Stroke::Reveal(Reveal::begin(layer.pixels(), Effect::Erase, settings))),
             Tool::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, fastrand::u64(..)))),
-            Tool::Warp => {
-                let lattice = Lattice::new(layer.pixels().width(), layer.pixels().height());
-                let zoom = self.camera.zoom();
-                // A press away from every node is nothing, and costs nothing.
-                lattice.nearest(lx, ly, NODE_REACH / zoom).map(|node| {
-                    let scale = zoom.min(1.0);
-                    Stroke::Warp {
-                        node,
-                        lattice,
-                        before: layer.pixels().clone(),
-                        at,
-                        scale,
-                        small: warp::shrink(layer.pixels(), scale),
-                        bent: false,
-                        stale: false,
-                    }
-                })
-            }
+            Tool::Warp => self.grab(x, y),
         };
         // Every tool changes only the current layer, so the ones under it
         // stay flat for the whole gesture.
@@ -377,6 +371,31 @@ impl Studio {
         if self.tool.is_brush() {
             self.drag(x, y);
         }
+    }
+
+    /// A Warp press at (`x`, `y`) on the canvas: the node of the current
+    /// layer's lattice it takes, its kept one or a fresh one over it, as a
+    /// drag. A press away from every node is nothing, costs nothing, and
+    /// leaves the lattice where it is.
+    fn grab(&mut self, x: f32, y: f32) -> Option<Stroke> {
+        let layer = self.piece.layer()?;
+        let corner = (layer.props.x, layer.props.y);
+        let from = self.piece.bend().map_or((0, 0), |bend| bend.from);
+        let at = (corner.0 + from.0, corner.1 + from.1);
+        let zoom = self.camera.zoom();
+        let reach = NODE_REACH / zoom;
+        let (lx, ly) = (x - at.0 as f32, y - at.1 as f32);
+        let node = match self.piece.bend() {
+            Some(bend) => bend.lattice.nearest(lx, ly, reach),
+            None => Lattice::new(layer.pixels().width(), layer.pixels().height()).nearest(lx, ly, reach),
+        }?;
+        let bend = match self.piece.take_bend() {
+            Some(bend) => bend,
+            None => Bend::new(self.piece.layer()?.pixels().clone()),
+        };
+        let scale = zoom.min(1.0);
+        let small = warp::shrink(&bend.source, scale);
+        Some(Stroke::Warp { node, bend, at, scale, small, bent: false, stale: false })
     }
 
     fn drag(&mut self, x: f32, y: f32) {
@@ -406,8 +425,8 @@ impl Studio {
             }
             // Only the node moves here; the frame draws the bend, once for
             // every move that came before it.
-            Stroke::Warp { node, lattice, at, bent, stale, .. } => {
-                lattice.set(*node, x - at.0 as f32, y - at.1 as f32);
+            Stroke::Warp { node, bend, at, bent, stale, .. } => {
+                bend.lattice.set(*node, x - at.0 as f32, y - at.1 as f32);
                 (*bent, *stale) = (true, true);
             }
         }
@@ -420,7 +439,7 @@ impl Studio {
     /// It has the full warp's mesh and bounds, so the release changes only
     /// its sharpness. Only the part in the view is drawn.
     fn preview_warp(&mut self) {
-        let Some(Stroke::Warp { lattice, before, at, scale, small, stale, .. }) = &mut self.stroke else { return };
+        let Some(Stroke::Warp { bend, at, scale, small, stale, .. }) = &mut self.stroke else { return };
         if !std::mem::take(stale) {
             return;
         }
@@ -428,7 +447,7 @@ impl Studio {
             let (ax, ay) = (at.0 as f32, at.1 as f32);
             [x0 - ax, y0 - ay, x1 - ax, y1 - ay]
         });
-        let (shown, (width, height), dx, dy) = warp::preview(small.as_ref().unwrap_or(before), lattice, *scale, seen);
+        let (shown, (width, height), dx, dy) = warp::preview(small.as_ref().unwrap_or(&bend.source), &bend.lattice, *scale, seen);
         let old = self.piece.layer_rect();
         let Some(layer) = self.piece.layer_mut() else { return };
         if shown.dimensions() == (width, height) {
@@ -454,11 +473,12 @@ impl Studio {
         !std::mem::replace(&mut self.frame_due, true)
     }
 
-    /// A warp drag ends: the layer is bent once at full resolution, from the
-    /// layer as it was, into the layer. Called at the release, before the
-    /// frame that shows it.
-    fn commit_warp(&mut self, before: &RgbaImage, lattice: &Lattice, at: (i32, i32)) {
-        let (pixels, dx, dy) = warp::warp(before, lattice);
+    /// A warp drag ends: the layer is bent once at full resolution, from its
+    /// source through the whole lattice, into the layer. Called at the
+    /// release, before the frame that shows it. The bend is kept, with the
+    /// source's corner now relative to the bent layer's.
+    fn commit_warp(&mut self, mut bend: Bend, at: (i32, i32)) {
+        let (pixels, dx, dy) = warp::warp(&bend.source, &bend.lattice);
         let old = self.piece.layer_rect();
         if let Some(layer) = self.piece.layer_mut() {
             layer.set_pixels(pixels);
@@ -466,6 +486,8 @@ impl Studio {
         }
         self.piece.repixeled();
         self.piece.touch(old.union(self.piece.layer_rect()));
+        bend.from = (-dx, -dy);
+        self.piece.keep_bend(bend);
     }
 
     /// A pointer move during a gesture. Moving the layer or stamping is cheap
@@ -496,9 +518,11 @@ impl Studio {
         let Some(stroke) = self.stroke.take() else { return };
         let spent = match stroke {
             Stroke::Reveal(_) | Stroke::Smudge(_) => true,
-            Stroke::Warp { bent, lattice, before, at, .. } => {
+            Stroke::Warp { bent, bend, at, .. } => {
                 if bent {
-                    self.commit_warp(&before, &lattice, at);
+                    self.commit_warp(bend, at);
+                } else {
+                    self.piece.keep_bend(bend);
                 }
                 bent
             }
@@ -514,17 +538,20 @@ impl Studio {
         }
     }
 
-    /// The lattice to show and where its layer sat: the one being dragged,
-    /// or an unbent one over the current layer while Warp is the tool and can
-    /// still be used.
+    /// The lattice to show and where its origin sits on the canvas: the one
+    /// being dragged, or, while Warp is the tool and can still be used, the
+    /// current layer's kept one, or an unbent one over it.
     fn lattice(&self) -> Option<(Lattice, (i32, i32))> {
         match &self.stroke {
-            Some(Stroke::Warp { lattice, at, .. }) => Some((lattice.clone(), *at)),
+            Some(Stroke::Warp { bend, at, .. }) => Some((bend.lattice.clone(), *at)),
             _ => match self.piece.layer() {
-                Some(layer) if self.tool == Tool::Warp && self.budgets.can_use(Tool::Warp) => Some((
-                    Lattice::new(layer.pixels().width(), layer.pixels().height()),
-                    (layer.props.x, layer.props.y),
-                )),
+                Some(layer) if self.tool == Tool::Warp && self.budgets.can_use(Tool::Warp) => {
+                    let corner = (layer.props.x, layer.props.y);
+                    Some(match self.piece.bend() {
+                        Some(bend) => (bend.lattice.clone(), (corner.0 + bend.from.0, corner.1 + bend.from.1)),
+                        None => (Lattice::new(layer.pixels().width(), layer.pixels().height()), corner),
+                    })
+                }
                 _ => None,
             },
         }
@@ -1777,6 +1804,144 @@ mod tests {
         stroke(&mut studio, (x, y), (x - 30.0, y - 30.0));
         assert_eq!(studio.budgets.left(Tool::Warp), budget.map(|b| b - 1));
         assert!(studio.piece.layer().is_some_and(|layer| layer.pixels().width() > 200));
+    }
+
+    /// A studio at 1× with Warp in hand on a noisy 300 × 240 layer, which it
+    /// returns as it was, with its corner on the canvas.
+    fn studio_with_a_noisy_layer() -> (Studio, RgbaImage, (f32, f32)) {
+        let mut studio = studio_at_zoom(1.0);
+        let mut rng = fastrand::Rng::with_seed(63);
+        let pixels = RgbaImage::from_fn(300, 240, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+        studio.piece.place("noisy".to_owned(), pixels.clone(), String::new());
+        let corner = studio.piece.layer().map(|l| (l.props.x as f32, l.props.y as f32)).unwrap_or_default();
+        (studio, pixels, corner)
+    }
+
+    /// Where node `index` of the lattice shown is, on the canvas.
+    fn node_at(studio: &Studio, index: usize) -> (f32, f32) {
+        studio.nodes().get(index).map(|node| (node.x, node.y)).expect("a lattice")
+    }
+
+    /// Drags node `index` by (`dx`, `dy`), a frame between each step as the
+    /// window has it.
+    fn drag_node(studio: &mut Studio, index: usize, (dx, dy): (f32, f32)) {
+        let (x, y) = node_at(studio, index);
+        studio.press(x, y);
+        assert!(matches!(studio.stroke, Some(Stroke::Warp { node, .. }) if node == index), "node {index} taken");
+        for step in 1..=3 {
+            let t = step as f32 / 3.0;
+            studio.moved(x + dx * t, y + dy * t);
+            studio.frame();
+        }
+        studio.release();
+    }
+
+    /// Two drags of different nodes leave both bends, the second starting
+    /// from where the first left the lattice; the result is one warp of the
+    /// layer as it was through the final lattice, not a warp of a warp; and
+    /// each drag spends one.
+    #[test]
+    fn warp_keeps_its_lattice_between_drags() {
+        let (mut studio, source, (x, y)) = studio_with_a_noisy_layer();
+        let budget = Tool::Warp.budget();
+        drag_node(&mut studio, 0, (-30.0, -20.0));
+        assert_eq!(studio.budgets.left(Tool::Warp), budget.map(|b| b - 1));
+        // The next press finds the corner node where the drag left it, not on
+        // a fresh grid over the bent layer's new bounds.
+        assert_eq!(node_at(&studio, 0), (x - 30.0, y - 20.0));
+        assert_eq!(node_at(&studio, 3), (x + 300.0, y));
+        drag_node(&mut studio, 3, (25.0, 15.0));
+        assert_eq!(studio.budgets.left(Tool::Warp), budget.map(|b| b - 2));
+        assert_eq!(node_at(&studio, 0), (x - 30.0, y - 20.0), "the second drag kept the first's bend");
+
+        let mut both = Lattice::new(300, 240);
+        both.set(0, -30.0, -20.0);
+        both.set(3, 325.0, 15.0);
+        let (once, dx, dy) = warp::warp(&source, &both);
+        let layer = studio.piece.layer().expect("a layer");
+        assert!(*layer.pixels() == once, "two drags are one warp of the source through the final lattice");
+        assert_eq!((layer.props.x, layer.props.y), (x as i32 + dx, y as i32 + dy));
+        let mut second = Lattice::new(300, 240);
+        second.set(3, 325.0, 15.0);
+        assert!(warp::warp(&source, &second).0 != once, "the first bend is still there");
+
+        // Warping the first result again would compound: it isn't what was made.
+        let mut first = Lattice::new(300, 240);
+        first.set(0, -30.0, -20.0);
+        let (bent, ..) = warp::warp(&source, &first);
+        let mut on = Lattice::new(bent.width(), bent.height());
+        on.set(3, bent.width() as f32 + 25.0, 15.0);
+        assert!(warp::warp(&bent, &on).0 != once);
+    }
+
+    /// A brush stroke (Smudge and Blur grow the layer, the others don't)
+    /// between two warps ends the lattice: the next Warp press starts a
+    /// fresh one over the layer's new bounds.
+    #[test]
+    fn a_brush_stroke_ends_the_lattice() {
+        for brush in [Tool::Erase, Tool::Noise, Tool::Smudge, Tool::Blur] {
+            let (mut studio, _, (x, y)) = studio_with_a_noisy_layer();
+            drag_node(&mut studio, 5, (40.0, -30.0));
+            assert!(studio.piece.bend().is_some());
+            studio.tool = brush;
+            stroke(&mut studio, (x + 150.0, y + 120.0), (x + 170.0, y + 130.0));
+            studio.tool = Tool::Warp;
+            assert!(studio.piece.bend().is_none(), "{brush:?} ended the lattice");
+            let rect = studio.piece.layer_rect();
+            assert_eq!(node_at(&studio, 0), (rect.x0 as f32, rect.y0 as f32), "{brush:?}");
+            assert_eq!(node_at(&studio, 15), (rect.x1 as f32, rect.y1 as f32), "{brush:?}");
+            // And the next warp bends the layer's pixels as they are now.
+            let now = studio.piece.layer().map(|l| l.pixels().clone()).expect("a layer");
+            drag_node(&mut studio, 0, (-10.0, -10.0));
+            let mut lattice = Lattice::new(now.width(), now.height());
+            lattice.set(0, -10.0, -10.0);
+            assert!(studio.piece.layer().is_some_and(|l| *l.pixels() == warp::warp(&now, &lattice).0), "{brush:?}");
+        }
+    }
+
+    /// Moving the layer and changing its blend mode keep the lattice: it
+    /// lives in the layer's own coordinates and moves with it.
+    #[test]
+    fn moving_the_layer_keeps_the_lattice() {
+        let (mut studio, source, (x, y)) = studio_with_a_noisy_layer();
+        drag_node(&mut studio, 0, (-30.0, -20.0));
+        studio.tool = Tool::Move;
+        let (lx, ly) = studio.piece.layer().map(|l| (l.props.x as f32, l.props.y as f32)).unwrap_or_default();
+        stroke(&mut studio, (lx + 100.0, ly + 100.0), (lx + 150.0, ly + 70.0));
+        studio.piece.set_blend(Blend::Multiply);
+        studio.tool = Tool::Warp;
+        assert_eq!(node_at(&studio, 0), (x + 20.0, y - 50.0), "the lattice moved with the layer");
+        drag_node(&mut studio, 15, (20.0, 20.0));
+        let mut lattice = Lattice::new(300, 240);
+        lattice.set(0, -30.0, -20.0);
+        lattice.set(15, 320.0, 260.0);
+        let (once, dx, dy) = warp::warp(&source, &lattice);
+        let layer = studio.piece.layer().expect("a layer");
+        assert!(*layer.pixels() == once);
+        assert_eq!((layer.props.x, layer.props.y), (x as i32 + 50 + dx, y as i32 - 30 + dy));
+        assert_eq!(studio.budgets.left(Tool::Warp), Tool::Warp.budget().map(|b| b - 2));
+    }
+
+    /// Esc on a node taken but not moved, or a press away from every node,
+    /// spends nothing and leaves the lattice as it was.
+    #[test]
+    fn backing_out_of_a_warp_leaves_the_lattice() {
+        let (mut studio, ..) = studio_with_a_noisy_layer();
+        drag_node(&mut studio, 5, (40.0, -30.0));
+        let nodes = studio.piece.bend().map(|bend| bend.lattice.clone());
+        assert!(nodes.is_some(), "the first drag's lattice is kept");
+        let pixels = studio.piece.layer().map(|l| l.pixels().clone());
+        let left = studio.budgets.left(Tool::Warp);
+        let (x, y) = node_at(&studio, 10);
+        studio.press(x, y);
+        assert!(studio.stroke.is_some());
+        studio.key(Action::BackOut);
+        studio.moved(x + 50.0, y + 50.0);
+        studio.release();
+        stroke(&mut studio, (5.0, 5.0), (40.0, 40.0));
+        assert_eq!(studio.piece.bend().map(|bend| bend.lattice.clone()), nodes);
+        assert_eq!(studio.piece.layer().map(|l| l.pixels().clone()), pixels);
+        assert_eq!(studio.budgets.left(Tool::Warp), left);
     }
 
     /// A studio with Warp in hand and the camera at `zoom`, on the canvas's

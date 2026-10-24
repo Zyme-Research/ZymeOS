@@ -11,6 +11,7 @@ use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
 use zyme_format::{Area, Blend, Document, Layer};
 
 use crate::rect::Rect;
+use crate::warp::Bend;
 
 /// The canvas, in pixels: 4:5, as Zyme Draw's.
 pub const WIDTH: u32 = 1600;
@@ -68,6 +69,9 @@ pub struct Piece {
     landed: Option<Landing>,
     /// The layer a stroke grew to cover the canvas, until it's trimmed.
     grown: Option<Grown>,
+    /// Each layer's kept warp, by index, from its first warp until something
+    /// else changes its pixels (`repixeled`). In memory only, never saved.
+    bends: Vec<Option<Bend>>,
 }
 
 /// A layer grown to cover the canvas for a stroke (`Piece::grow_to_canvas`):
@@ -104,6 +108,7 @@ impl Piece {
             loose: Vec::new(),
             landed: None,
             grown: None,
+            bends: Vec::new(),
         }
     }
 
@@ -197,11 +202,39 @@ impl Piece {
     }
 
     /// The current layer's pixels changed: what hangs off the canvas is made
-    /// again the next time it's shown.
+    /// again the next time it's shown, and its kept warp ends: the warp is
+    /// now simply its pixels, and the next one starts a fresh lattice. (A
+    /// warp drag takes the bend out for itself and keeps it again after.)
     pub fn repixeled(&mut self) {
         if let Some(loose) = self.current.and_then(|index| self.loose.get_mut(index)) {
             *loose = None;
         }
+        self.unbend();
+    }
+
+    /// The current layer's kept warp, if it has one.
+    pub fn bend(&self) -> Option<&Bend> {
+        self.current.and_then(|index| self.bends.get(index)).and_then(Option::as_ref)
+    }
+
+    /// Takes the current layer's kept warp out, for a drag to go on with.
+    pub fn take_bend(&mut self) -> Option<Bend> {
+        self.current.and_then(|index| self.bends.get_mut(index)).and_then(Option::take)
+    }
+
+    /// Keeps `bend` as the current layer's warp; a flat one isn't worth its
+    /// copy of the pixels.
+    pub fn keep_bend(&mut self, bend: Bend) {
+        let Some(index) = self.current.filter(|_| !bend.is_flat()) else { return };
+        if self.bends.len() <= index {
+            self.bends.resize_with(index + 1, || None);
+        }
+        self.bends[index] = Some(bend);
+    }
+
+    /// Ends the current layer's kept warp.
+    pub fn unbend(&mut self) {
+        drop(self.take_bend());
     }
 
     /// Grows the current layer to cover the canvas as well as itself, with
