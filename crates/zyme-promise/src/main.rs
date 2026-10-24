@@ -35,7 +35,7 @@ use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw};
 
 use camera::{Camera, Hand, NavKey};
-use keys::{Action, Context};
+use keys::{Action, Context, ShiftKey};
 use piece::Piece;
 use reveal::{Effect, Reveal};
 use smudge::Smudge;
@@ -105,6 +105,8 @@ struct Studio {
     status: String,
     camera: Camera,
     hand: Hand,
+    /// Shift, as Promise tracks it (`keys::ShiftKey`): never Slint's.
+    shift: ShiftKey,
     /// A pan in progress: the screen point it was pressed at, and where the
     /// canvas's corner was then.
     pan: Option<((f32, f32), (f32, f32))>,
@@ -164,6 +166,7 @@ impl Studio {
             status: String::new(),
             camera: Camera::new(piece::WIDTH, piece::HEIGHT),
             hand: Hand::default(),
+            shift: ShiftKey::default(),
             pan: None,
             resize: None,
         }
@@ -172,15 +175,15 @@ impl Studio {
     /// A press in the view at the screen point (`x`, `y`). With a navigation
     /// key held (`control`: Ctrl/Cmd was down at the press, in case its
     /// key-down went to another window) it starts a pan, which no tool sees
-    /// and which spends nothing. With Shift held (`shift`) and a brush in
-    /// hand it starts a resize, which spends nothing either. Otherwise it's
+    /// and which spends nothing. With Shift held (Promise's own, `shift`)
+    /// and a brush in hand it starts a resize, which spends nothing either. Otherwise it's
     /// the tool's, in canvas pixels.
-    fn pointer_down(&mut self, x: f32, y: f32, control: bool, shift: bool) {
+    fn pointer_down(&mut self, x: f32, y: f32, control: bool) {
         if self.hand.armed() || control {
             self.pan = Some(((x, y), self.camera.origin()));
             return;
         }
-        if shift && self.tool.is_brush() {
+        if self.shift.held() && self.tool.is_brush() {
             self.resize = Some(Resize { at: (x, y), from: self.settings().size });
             return;
         }
@@ -900,10 +903,13 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         // Every key-down in the window, through the one dispatcher.
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_dispatch(move |press| {
+        app.on_dispatch(move |mut press| {
             let Some(app) = weak.upgrade() else { return false };
             let then = {
                 let mut s = studio.borrow_mut();
+                // Shift is Promise's own, never Slint's (`keys::ShiftKey`).
+                s.shift.key(&press.text, true);
+                press.shift = s.shift.held();
                 let Some(action) = keys::dispatch(&press, s.context(app.get_keys_open(), app.get_settings_open()))
                 else {
                     return false;
@@ -946,10 +952,10 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_pressed(move |x, y, control, shift| {
+        app.on_pressed(move |x, y, control| {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
-            s.pointer_down(x, y, control, shift);
+            s.pointer_down(x, y, control);
             redraw(&app, &mut s);
             show(&app, &s);
             show_camera(&app, &s);
@@ -1035,11 +1041,17 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
+        // Every key-up in the window, for Promise's own Shift.
+        let studio = Rc::clone(&studio);
+        app.on_key_up(move |text| studio.borrow_mut().shift.key(&text, false));
+    }
+    {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_keys_lost(move || {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.hand.drop_keys();
+            s.shift.lost();
             show_camera(&app, &s);
         });
     }
@@ -1144,6 +1156,12 @@ fn main() -> Result<(), slint::PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use slint::platform::Key;
+
+    /// Slint's text for a named key.
+    fn key_text(key: Key) -> String {
+        char::from(key).to_string()
+    }
 
     fn studio_with_a_layer() -> Studio {
         let mut studio = Studio::new(None);
@@ -1342,7 +1360,7 @@ mod tests {
                 if let Some(key) = how {
                     studio.hand.key(key, true);
                 }
-                studio.pointer_down(corner.0, corner.1, how.is_none(), false);
+                studio.pointer_down(corner.0, corner.1, how.is_none());
                 assert!(studio.stroke.is_none(), "{}: no tool took the press", tool.name());
                 for i in 1..=4 {
                     assert_eq!(studio.pointer_moved(corner.0 + 20.0 * i as f32, corner.1 + 9.0 * i as f32), Moved::Camera);
@@ -1358,7 +1376,7 @@ mod tests {
                 studio.hand.drop_keys();
                 let (x, y) = studio.camera.origin();
                 let corner = (x + at.x0 as f32 * studio.camera.zoom(), y + at.y0 as f32 * studio.camera.zoom());
-                studio.pointer_down(corner.0, corner.1, false, false);
+                studio.pointer_down(corner.0, corner.1, false);
                 assert!(studio.stroke.is_some(), "{}: the tool takes it", tool.name());
                 studio.pointer_up();
             }
@@ -1379,7 +1397,7 @@ mod tests {
         let x = studio.piece.layer().map(|layer| layer.props.x);
         // Left of the canvas, in the void.
         let (ox, oy) = studio.camera.origin();
-        studio.pointer_down(ox - 40.0, oy + 300.0, false, false);
+        studio.pointer_down(ox - 40.0, oy + 300.0, false);
         studio.pointer_moved(ox - 40.0 - 36.0, oy + 300.0);
         studio.pointer_up();
         // 36 screen pixels at 0.36 is 100 canvas pixels.
@@ -1413,7 +1431,7 @@ mod tests {
             studio.settings[tool].softness = 0.0;
             studio.camera.zoom_at(studio.camera.to_screen(800.0, 1000.0), zoom);
             let (x, y) = studio.camera.to_screen(800.0, 1000.0);
-            studio.pointer_down(x, y, false, false);
+            studio.pointer_down(x, y, false);
             studio.pointer_up();
             let layer = studio.piece.layer().expect("a layer");
             let row = (1000 - layer.props.y) as u32;
@@ -1434,7 +1452,8 @@ mod tests {
             studio.piece.redraw();
             let (before, left, from) = (studio.piece.flat().clone(), studio.budgets.left(tool), studio.settings().size);
             let (x, y) = studio.camera.to_screen(800.0, 1000.0);
-            studio.pointer_down(x, y, false, true);
+            studio.shift.key(&key_text(Key::Shift), true);
+            studio.pointer_down(x, y, false);
             assert!(studio.stroke.is_none(), "{}: not a stroke", tool.name());
             assert_eq!(studio.pointer_moved(x + 30.0, y + 50.0), Moved::Size);
             assert_eq!(studio.settings().size, from + 30.0, "{}: right grows", tool.name());
@@ -1449,6 +1468,33 @@ mod tests {
             assert!(studio.resize.is_none());
             assert_eq!(studio.budgets.left(tool), left, "{}: nothing spent", tool.name());
             assert!(*studio.piece.flat() == before, "{}: nothing marked", tool.name());
+        }
+    }
+
+    /// Shift's release can reach Promise as Caps Lock's
+    /// (`shift:both_capslock_cancel`): after a Shift + drag resize let go
+    /// that way, a plain press paints, and so it does after focus is lost.
+    #[test]
+    fn a_plain_press_after_a_shift_drag_resize_paints() {
+        for release in [Some(Key::CapsLock), Some(Key::Shift), None] {
+            let mut studio = studio_with_a_layer();
+            studio.camera.set_view(900.0, 800.0);
+            studio.tool = Tool::Erase;
+            let (x, y) = studio.camera.to_screen(800.0, 1000.0);
+            studio.shift.key(&key_text(Key::Shift), true);
+            studio.pointer_down(x, y, false);
+            studio.pointer_moved(x + 20.0, y);
+            studio.pointer_up();
+            match release {
+                Some(key) => studio.shift.key(&key_text(key), false),
+                None => studio.shift.lost(),
+            }
+            let left = studio.budgets.left(Tool::Erase);
+            studio.pointer_down(x, y, false);
+            assert!(studio.resize.is_none(), "{release:?}: not a resize");
+            assert!(studio.stroke.is_some(), "{release:?}: a stroke");
+            studio.pointer_up();
+            assert_eq!(studio.budgets.left(Tool::Erase), left.map(|left| left - 1), "{release:?}");
         }
     }
 
@@ -1484,7 +1530,7 @@ mod tests {
 
         let origin = studio.camera.origin();
         studio.hand.key(NavKey::Space, true);
-        studio.pointer_down(300.0, 300.0, false, false);
+        studio.pointer_down(300.0, 300.0, false);
         studio.pointer_moved(380.0, 340.0);
         studio.key(Action::BackOut);
         assert!(close(studio.camera.origin(), origin), "the view goes back");
@@ -1495,11 +1541,13 @@ mod tests {
 
         studio.tool = Tool::Erase;
         let size = studio.settings().size;
-        studio.pointer_down(300.0, 300.0, false, true);
+        studio.shift.key(&key_text(Key::Shift), true);
+        studio.pointer_down(300.0, 300.0, false);
         studio.pointer_moved(340.0, 300.0);
         studio.key(Action::BackOut);
         assert_eq!(studio.settings().size, size, "the size goes back");
         studio.pointer_up();
+        studio.shift.key(&key_text(Key::Shift), false);
 
         let left = studio.budgets.left(Tool::Erase);
         studio.press(800.0, 1000.0);

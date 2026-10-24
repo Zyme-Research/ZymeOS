@@ -1,5 +1,5 @@
 //! Promise's keys (`core/app-feel.md` §3.4): one dispatcher, and the Keys
-//! sheet that lists what it binds. Every key-down in the window comes here
+//! sheet that lists what it binds, and Promise's own Shift (`ShiftKey`). Every key-down in the window comes here
 //! and goes through three scopes, most specific first: an open panel (the
 //! Keys sheet, then Settings), then the tool in hand and its gesture, then
 //! the window. The first scope that acts on a key takes it; one that declines
@@ -59,6 +59,48 @@ pub enum Action {
 fn is(press: &KeyPress, key: Key) -> bool {
     let mut chars = press.text.chars();
     chars.next() == Some(char::from(key)) && chars.next().is_none()
+}
+
+/// Whether Shift is held, kept by Promise from its own key events instead of
+/// read from Slint's modifiers. Slint 1.18 tracks a modifier by the key's
+/// logical text and forgets it only when the window loses focus, so a
+/// release reported as another key leaves it held for good. That happens
+/// under xkb's `shift:both_capslock_cancel`, where a Shift key has Caps Lock
+/// at its second level and its release is read while Shift is still down:
+/// Caps Lock, not Shift. So Shift or ShiftR goes down, Shift, ShiftR or Caps
+/// Lock comes up, and losing focus lets go. It starts up.
+///
+/// Given up: Caps Lock's own key released while Shift is held lets go of
+/// Shift too, and so does the second Shift of a pair (both read as Caps Lock
+/// there); Slint names keys, not key positions, so they can't be told apart.
+#[derive(Debug, Default)]
+pub struct ShiftKey {
+    held: bool,
+}
+
+impl ShiftKey {
+    /// A key, by Slint's text, went down (`down`) or up.
+    pub fn key(&mut self, text: &str, down: bool) {
+        let named = |key: Key| {
+            let mut chars = text.chars();
+            chars.next() == Some(char::from(key)) && chars.next().is_none()
+        };
+        let shift = named(Key::Shift) || named(Key::ShiftR);
+        if down && shift {
+            self.held = true;
+        } else if !down && (shift || named(Key::CapsLock)) {
+            self.held = false;
+        }
+    }
+
+    /// The window lost the keys: whatever was held went up elsewhere.
+    pub fn lost(&mut self) {
+        self.held = false;
+    }
+
+    pub fn held(&self) -> bool {
+        self.held
+    }
 }
 
 /// What a key-down does here, or `None` for a key nothing takes. A focused
@@ -238,6 +280,32 @@ mod tests {
         assert_eq!(dispatch(&held, Context::default()), Some(Action::Hand(NavKey::Control)), "Ctrl reports itself held");
         let repeat = KeyPress { repeat: true, ..press(" ") };
         assert_eq!(dispatch(&repeat, Context::default()), Some(Action::Swallow));
+    }
+
+    /// Shift's release can come as Caps Lock's (`shift:both_capslock_cancel`)
+    /// and still lets go; losing focus lets go; nothing else moves it.
+    #[test]
+    fn shift_lets_go_on_its_own_caps_lock_release_and_on_focus_loss() {
+        let name = |key: Key| char::from(key).to_string();
+        let mut shift = ShiftKey::default();
+        assert!(!shift.held(), "it starts up");
+        shift.key(&name(Key::Shift), true);
+        assert!(shift.held());
+        shift.key("S", true);
+        shift.key("S", false);
+        shift.key(&name(Key::Control), false);
+        assert!(shift.held(), "other keys leave it");
+        shift.key(&name(Key::CapsLock), false);
+        assert!(!shift.held(), "Caps Lock up is Shift up");
+        shift.key(&name(Key::CapsLock), true);
+        assert!(!shift.held(), "Caps Lock down isn't Shift");
+        shift.key(&name(Key::ShiftR), true);
+        assert!(shift.held());
+        shift.key(&name(Key::ShiftR), false);
+        assert!(!shift.held());
+        shift.key(&name(Key::Shift), true);
+        shift.lost();
+        assert!(!shift.held(), "focus loss lets go");
     }
 
     #[test]

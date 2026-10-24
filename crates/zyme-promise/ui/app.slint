@@ -28,7 +28,8 @@ export struct LayerRow {
 }
 
 // A key-down as the dispatcher sees it. `command` is Mod: Slint reports Cmd
-// as Control on macOS. `typing`: a text field inside has the keys.
+// as Control on macOS. `typing`: a text field inside has the keys. `shift`
+// is filled in by Rust from Promise's own Shift: Slint's can stick.
 export struct KeyPress {
     text: string,
     command: bool,
@@ -227,8 +228,9 @@ export component App inherits AppWindow {
     callback blend-chosen(int);
     callback settings-changed();
     // Pointer events in the view, in screen pixels from its top left; the
-    // press says whether Ctrl/Cmd and Shift were down.
-    callback pressed(float, float, bool, bool);
+    // press says whether Ctrl/Cmd was down. Shift isn't read here: Slint's
+    // can stick on some layouts, so Promise keeps its own from the keys.
+    callback pressed(float, float, bool);
     callback moved(float, float);
     callback released();
     // Ctrl/Cmd + scroll at a point, by the wheel's vertical delta.
@@ -237,6 +239,8 @@ export component App inherits AppWindow {
     callback view-resized(float, float);
     // A key-down, to the dispatcher: true if something took it.
     callback dispatch(KeyPress) -> bool;
+    // Every key-up, by its text, for Promise's own Shift.
+    callback key-up(string);
     // Space (true) or Ctrl/Cmd went up. Their key-downs are dispatched.
     callback nav-key(bool, bool);
     // The keys went elsewhere (the window lost focus): the hand drops.
@@ -267,6 +271,7 @@ export component App inherits AppWindow {
         init => { self.focus(); }
         focus-lost(reason) => { root.keys-lost(); }
         key-released(event) => {
+            root.key-up(event.text);
             if event.text == " " { root.nav-key(true, false); return accept; }
             if event.text == Key.Control { root.nav-key(false, false); return accept; }
             reject
@@ -275,7 +280,7 @@ export component App inherits AppWindow {
             if root.dispatch({
                 text: event.text,
                 command: event.modifiers.control,
-                shift: event.modifiers.shift,
+                shift: false,
                 alt: event.modifiers.alt,
                 repeat: event.repeat,
                 typing: !self.has-focus,
@@ -498,7 +503,7 @@ export component App inherits AppWindow {
                         pointer-event(event) => {
                             if event.button == PointerEventButton.left {
                                 if event.kind == PointerEventKind.down {
-                                    root.pressed(self.mouse-x / 1px, self.mouse-y / 1px, event.modifiers.control, event.modifiers.shift);
+                                    root.pressed(self.mouse-x / 1px, self.mouse-y / 1px, event.modifiers.control);
                                 } else if event.kind == PointerEventKind.up {
                                     root.released();
                                 }
