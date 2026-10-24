@@ -9,9 +9,12 @@
 //! is flattened again; Slint draws the result through wgpu. The canvas sits
 //! on a pasteboard under a camera (Ctrl/Cmd + scroll zooms, Space or Ctrl/Cmd
 //! + drag pans, `0` fits), which moves the view and never the piece.
+//!
+//! Every key goes through one dispatcher (`keys`), and `?` lists them.
 
 mod brush;
 mod camera;
+mod keys;
 mod piece;
 mod rect;
 mod reveal;
@@ -32,6 +35,7 @@ use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw};
 
 use camera::{Camera, Hand, NavKey};
+use keys::{Action, Context};
 use piece::Piece;
 use reveal::{Effect, Reveal};
 use smudge::Smudge;
@@ -105,6 +109,20 @@ struct Studio {
 struct Resize {
     at: (f32, f32),
     from: f32,
+}
+
+/// What a key's action leaves for the window to do.
+#[derive(Debug, PartialEq, Eq)]
+enum Then {
+    /// The studio changed: show it.
+    Show,
+    Import,
+    /// Save, or Save As (`true`).
+    Save(bool),
+    /// Open (`true`) or close the Keys sheet.
+    Sheet(bool),
+    CloseSettings,
+    Nothing,
 }
 
 /// What a pointer move during a press asks of the window.
@@ -184,6 +202,93 @@ impl Studio {
 
     fn settings(&self) -> Settings {
         self.settings[self.tool as usize]
+    }
+
+    /// Takes `tool` in hand, unless a gesture is under way or it's spent.
+    fn choose_tool(&mut self, tool: Tool) -> bool {
+        if self.stroke.is_some() || self.resize.is_some() || !self.budgets.can_use(tool) {
+            return false;
+        }
+        self.tool = tool;
+        self.status = String::new();
+        true
+    }
+
+    /// What the key dispatcher needs to know of the studio.
+    fn context(&self, sheet: bool, settings: bool) -> Context {
+        Context { sheet, settings, brush: self.tool.is_brush(), pressing: self.abandonable() }
+    }
+
+    /// Does what a key asks, as far as the studio can, and says what's left
+    /// for the window. No key spends a use: the ones that reach a tool only
+    /// choose it, size it or back out of it.
+    fn key(&mut self, action: Action) -> Then {
+        match action {
+            Action::Swallow => Then::Nothing,
+            Action::OpenSheet => Then::Sheet(true),
+            Action::CloseSheet => Then::Sheet(false),
+            Action::CloseSettings => Then::CloseSettings,
+            Action::BackOut => {
+                self.back_out();
+                Then::Show
+            }
+            Action::Size(step) => {
+                let settings = &mut self.settings[self.tool as usize];
+                settings.size = (settings.size + step).clamp(tools::MIN_SIZE, tools::MAX_SIZE);
+                Then::Show
+            }
+            Action::Tool(tool) => {
+                if self.choose_tool(tool) {
+                    Then::Show
+                } else {
+                    Then::Nothing
+                }
+            }
+            Action::Import => Then::Import,
+            Action::Fit => {
+                self.camera.fit();
+                Then::Show
+            }
+            Action::Save => Then::Save(false),
+            Action::SaveAs => Then::Save(true),
+            Action::Hand(key) => {
+                self.hand.key(key, true);
+                Then::Show
+            }
+        }
+    }
+
+    /// A press is under way and hasn't marked anything yet: a pan, a
+    /// resize, a move (moving never marks), or a warp that hasn't bent.
+    /// A brush marks at its press, so its stroke never is.
+    fn abandonable(&self) -> bool {
+        self.pan.is_some()
+            || self.resize.is_some()
+            || matches!(self.stroke, Some(Stroke::Move { .. } | Stroke::Warp { bent: false, .. }))
+    }
+
+    /// Esc during a press that hasn't marked: it's abandoned, and what it
+    /// moved goes back where the press found it (the view, the size, the
+    /// layer). The rest of the drag reaches nothing, and its release spends
+    /// nothing.
+    fn back_out(&mut self) {
+        if !self.abandonable() {
+            return;
+        }
+        if let Some((_, origin)) = self.pan.take() {
+            self.camera.pan(origin, 0.0, 0.0);
+        }
+        if let Some(resize) = self.resize.take() {
+            self.settings[self.tool as usize].size = resize.from;
+        }
+        if let Some(Stroke::Move { start, .. }) = self.stroke.take() {
+            let old = self.piece.layer_rect();
+            if let Some(layer) = self.piece.layer_mut() {
+                (layer.props.x, layer.props.y) = start;
+            }
+            self.piece.touch(old.union(self.piece.layer_rect()));
+        }
+        self.piece.drop_below();
     }
 
     /// The current tool's settings for a stroke that starts now, with the
@@ -650,6 +755,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let app = App::new()?;
     app.set_canvas_width(piece::WIDTH as i32);
     app.set_canvas_height(piece::HEIGHT as i32);
+    app.set_mod_name(keys::MOD.into());
+    let rows: Vec<KeyRow> = keys::sheet().into_iter().map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() }).collect();
+    app.set_key_rows(ModelRc::new(VecModel::from(rows)));
     // Joining adds Promise's entry at the defaults the first time, and makes
     // its folders.
     let (io, error) = match Config::open() {
@@ -676,12 +784,39 @@ fn main() -> Result<(), slint::PlatformError> {
         app.on_tool_chosen(move |index| {
             let (Some(app), Some(tool)) = (weak.upgrade(), Tool::from_index(index)) else { return };
             let mut s = studio.borrow_mut();
-            if s.stroke.is_some() || s.resize.is_some() || !s.budgets.can_use(tool) {
-                return;
+            if s.choose_tool(tool) {
+                show(&app, &s);
             }
-            s.tool = tool;
-            s.status = String::new();
-            show(&app, &s);
+        });
+    }
+    {
+        // Every key-down in the window, through the one dispatcher.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_dispatch(move |press| {
+            let Some(app) = weak.upgrade() else { return false };
+            let then = {
+                let mut s = studio.borrow_mut();
+                let Some(action) = keys::dispatch(&press, s.context(app.get_keys_open(), app.get_settings_open()))
+                else {
+                    return false;
+                };
+                let then = s.key(action);
+                if then == Then::Show {
+                    redraw(&app, &mut s);
+                    show(&app, &s);
+                    show_camera(&app, &s);
+                    show_size(&app, &s);
+                }
+                then
+            };
+            match then {
+                Then::Import => import(&app, &studio),
+                Then::Save(ask) => save(&app, &studio, ask),
+                Then::Sheet(open) => app.set_keys_open(open),
+                Then::CloseSettings => app.set_settings_open(false),
+                Then::Show | Then::Nothing => {}
+            }
+            true
         });
     }
     {
@@ -1193,6 +1328,101 @@ mod tests {
             assert!(studio.resize.is_none());
             assert_eq!(studio.budgets.left(tool), left, "{}: nothing spent", tool.name());
             assert!(*studio.piece.flat() == before, "{}: nothing marked", tool.name());
+        }
+    }
+
+    /// Esc backs out of a press that hasn't marked and puts back what it
+    /// moved: a move, a warp node not yet dragged, a pan, a resize. A brush
+    /// has marked at its press, so its stroke goes on. Nothing is spent.
+    #[test]
+    fn esc_abandons_a_press_that_has_not_marked() {
+        let mut studio = studio_with_a_layer();
+        studio.camera.set_view(900.0, 800.0);
+        let x = studio.piece.layer().map(|layer| layer.props.x);
+        studio.press(800.0, 1000.0);
+        studio.drag(860.0, 1000.0);
+        assert!(studio.abandonable());
+        assert_eq!(studio.key(Action::BackOut), Then::Show);
+        assert_eq!(studio.piece.layer().map(|layer| layer.props.x), x, "the layer goes back");
+        assert!(studio.stroke.is_none() && !studio.piece.holds_below());
+        studio.drag(900.0, 1000.0);
+        studio.release();
+        assert_eq!(studio.piece.layer().map(|layer| layer.props.x), x, "the rest of the drag reaches nothing");
+
+        studio.tool = Tool::Warp;
+        let (wx, wy) = studio.piece.layer().map(|layer| (layer.props.x as f32, layer.props.y as f32)).unwrap_or_default();
+        studio.press(wx, wy);
+        assert!(studio.abandonable(), "a node taken but not dragged");
+        studio.key(Action::BackOut);
+        studio.release();
+        assert_eq!(studio.budgets.left(Tool::Warp), Tool::Warp.budget());
+        studio.press(wx, wy);
+        studio.drag(wx - 30.0, wy);
+        assert!(!studio.abandonable(), "a bent warp has marked");
+        studio.release();
+
+        let origin = studio.camera.origin();
+        studio.hand.key(NavKey::Space, true);
+        studio.pointer_down(300.0, 300.0, false, false);
+        studio.pointer_moved(380.0, 340.0);
+        studio.key(Action::BackOut);
+        assert!(close(studio.camera.origin(), origin), "the view goes back");
+        studio.pointer_moved(420.0, 340.0);
+        assert!(close(studio.camera.origin(), origin));
+        studio.pointer_up();
+        studio.hand.drop_keys();
+
+        studio.tool = Tool::Erase;
+        let size = studio.settings().size;
+        studio.pointer_down(300.0, 300.0, false, true);
+        studio.pointer_moved(340.0, 300.0);
+        studio.key(Action::BackOut);
+        assert_eq!(studio.settings().size, size, "the size goes back");
+        studio.pointer_up();
+
+        let left = studio.budgets.left(Tool::Erase);
+        studio.press(800.0, 1000.0);
+        assert!(!studio.abandonable(), "a brush marks at its press");
+        studio.key(Action::BackOut);
+        assert!(studio.stroke.is_some());
+        studio.release();
+        assert_eq!(studio.budgets.left(Tool::Erase), left.map(|left| left - 1));
+    }
+
+    /// No key spends a use by itself: every key the dispatcher takes, with
+    /// every tool in hand, mid-press or not, leaves every budget and the
+    /// pixels as they were.
+    #[test]
+    fn no_key_spends_a_use() {
+        let texts = ["v", "b", "n", "e", "s", "w", "i", "0", "?", "[", "]", "{", "}", " ", "\u{1b}", "\u{11}"];
+        for tool in Tool::ALL {
+            for pressing in [false, true] {
+                let mut studio = studio_with_a_layer();
+                studio.camera.set_view(900.0, 800.0);
+                studio.tool = tool;
+                if pressing {
+                    let (x, y) = studio.piece.layer().map_or((0.0, 0.0), |layer| (layer.props.x as f32, layer.props.y as f32));
+                    studio.press(x, y);
+                }
+                let left = Tool::ALL.map(|tool| studio.budgets.left(tool));
+                let imports = studio.budgets.imports();
+                studio.piece.redraw();
+                let before = studio.piece.flat().clone();
+                for text in texts {
+                    for (shift, command) in [(false, false), (true, false), (false, true), (true, true)] {
+                        let press = KeyPress { text: text.into(), shift, command, ..KeyPress::default() };
+                        let context = studio.context(false, false);
+                        if let Some(action) = keys::dispatch(&press, context) {
+                            studio.key(action);
+                        }
+                    }
+                }
+                studio.hand.drop_keys();
+                studio.piece.redraw();
+                assert_eq!(Tool::ALL.map(|tool| studio.budgets.left(tool)), left, "{}", tool.name());
+                assert_eq!(studio.budgets.imports(), imports);
+                assert!(*studio.piece.flat() == before, "{}: nothing marked", tool.name());
+            }
         }
     }
 

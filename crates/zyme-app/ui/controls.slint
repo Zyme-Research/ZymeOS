@@ -7,6 +7,8 @@ export component ZButton inherits Rectangle {
     in property <string> text;
     in property <bool> active;
     in property <bool> enabled: true;
+    // The pointer is over it, for an app that names the button's key on hover.
+    out property <bool> hovered: touch.has-hover;
     callback clicked();
 
     height: Theme.control;

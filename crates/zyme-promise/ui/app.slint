@@ -3,7 +3,9 @@
 // pasteboard under the camera; the tool's
 // settings and the layers are on the right. Import, Settings, New, Save and Save As
 // are along the top; Settings opens a panel under it with the input and output
-// folders, which are Promise's entry in the central io.json.
+// folders, which are Promise's entry in the central io.json. Keys (and `?`)
+// opens the Keys sheet. Every key-down goes to Rust's one dispatcher
+// (src/keys.rs); a control with a key names it on hover.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZSlider } from "@zyme/controls.slint";
 
@@ -23,6 +25,23 @@ export struct LayerRow {
     name: string,
     blend: string,
     current: bool,
+}
+
+// A key-down as the dispatcher sees it. `command` is Mod: Slint reports Cmd
+// as Control on macOS. `typing`: a text field inside has the keys.
+export struct KeyPress {
+    text: string,
+    command: bool,
+    shift: bool,
+    alt: bool,
+    repeat: bool,
+    typing: bool,
+}
+
+// A row of the Keys sheet.
+export struct KeyRow {
+    keys: string,
+    what: string,
 }
 
 // A warp lattice node, in canvas pixels.
@@ -63,6 +82,7 @@ component VRule inherits Rectangle {
 // can't be chosen once it's spent.
 component ToolTile inherits Rectangle {
     in property <ToolButton> tool;
+    out property <bool> hovered: touch.has-hover;
     callback clicked();
 
     height: 56px;
@@ -175,6 +195,10 @@ export component App inherits AppWindow {
     in property <float> ring-x;
     in property <float> ring-y;
     in property <string> status;
+    // The Keys sheet is open, and what it lists; Mod's name ("Ctrl", "Cmd").
+    in-out property <bool> keys-open;
+    in property <[KeyRow]> key-rows;
+    in property <string> mod-name: "Ctrl";
     // The settings panel: the folders as set, shown with ~, and what to say
     // under each (a missing one, where Save opens).
     in-out property <bool> settings-open;
@@ -202,7 +226,9 @@ export component App inherits AppWindow {
     callback zoomed(float, float, float);
     callback fit();
     callback view-resized(float, float);
-    // Space (true) or Ctrl/Cmd went down or up; key-repeats aren't passed.
+    // A key-down, to the dispatcher: true if something took it.
+    callback dispatch(KeyPress) -> bool;
+    // Space (true) or Ctrl/Cmd went up. Their key-downs are dispatched.
     callback nav-key(bool, bool);
     // The keys went elsewhere (the window lost focus): the hand drops.
     callback keys-lost();
@@ -211,6 +237,22 @@ export component App inherits AppWindow {
 
     property <[string]> blends: ["Normal", "Multiply", "Screen", "Darken", "Lighten"];
     property <[string]> initials: ["N", "M", "S", "D", "L"];
+
+    // The hover name: the control under the pointer and its key, shown in
+    // a solid label at a point in the window. A control sets it on hover
+    // and clears it on leaving, unless another has taken it since.
+    property <string> hover-name;
+    property <length> hover-x;
+    property <length> hover-y;
+    function hover(on: bool, name: string, x: length, y: length) {
+        if on {
+            root.hover-name = name;
+            root.hover-x = x;
+            root.hover-y = y;
+        } else if root.hover-name == name {
+            root.hover-name = "";
+        }
+    }
 
     keys := FocusScope {
         init => { self.focus(); }
@@ -221,44 +263,14 @@ export component App inherits AppWindow {
             reject
         }
         key-pressed(event) => {
-            // The navigation keys arm the hand on their way down; holding
-            // them changes nothing until a drag.
-            if event.text == " " {
-                if !event.repeat { root.nav-key(true, true); }
-                return accept;
-            }
-            if event.text == Key.Control {
-                if !event.repeat { root.nav-key(false, true); }
-                return accept;
-            }
-            if event.modifiers.control && (event.text == "s" || event.text == "S") {
-                if event.modifiers.shift {
-                    root.save-as();
-                } else {
-                    root.save();
-                }
-                return accept;
-            }
-            if event.modifiers.control || event.modifiers.alt {
-                return reject;
-            }
-            if root.settings-open && event.text == Key.Escape {
-                root.settings-open = false;
-                return accept;
-            }
-            if event.text == "v" { root.tool-chosen(0); return accept; }
-            if event.text == "b" { root.tool-chosen(1); return accept; }
-            if event.text == "n" { root.tool-chosen(2); return accept; }
-            if event.text == "e" { root.tool-chosen(3); return accept; }
-            if event.text == "s" { root.tool-chosen(4); return accept; }
-            if event.text == "w" { root.tool-chosen(5); return accept; }
-            if event.text == "i" { root.import(); return accept; }
-            if event.text == "0" { root.fit(); return accept; }
-            // The size keys, ±5 and with Shift ±10 screen pixels. Slint has
-            // no physical keys, so Shift's `{` and `}` are matched too.
-            if root.brush && (event.text == "[" || event.text == "]" || event.text == "{" || event.text == "}") {
-                root.size = clamp(root.size + (event.text == "]" || event.text == "}" ? 1 : -1) * (event.modifiers.shift ? 10 : 5), 6, 300);
-                root.settings-changed();
+            if root.dispatch({
+                text: event.text,
+                command: event.modifiers.control,
+                shift: event.modifiers.shift,
+                alt: event.modifiers.alt,
+                repeat: event.repeat,
+                typing: !self.has-focus,
+            }) {
                 return accept;
             }
             reject
@@ -282,6 +294,7 @@ export component App inherits AppWindow {
                         text: "Import · " + root.imports-left;
                         enabled: root.can-import;
                         clicked => { root.import(); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Import — I", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                     }
                 }
                 Rectangle { }
@@ -291,6 +304,15 @@ export component App inherits AppWindow {
                     color: Theme.muted;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Keys";
+                        active: root.keys-open;
+                        clicked => { root.keys-open = true; keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Keys — ?", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
                 }
                 VerticalLayout {
                     alignment: center;
@@ -312,6 +334,7 @@ export component App inherits AppWindow {
                     ZButton {
                         text: "Save";
                         clicked => { root.save(); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Save — " + root.mod-name + "+S", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                     }
                 }
                 VerticalLayout {
@@ -319,6 +342,7 @@ export component App inherits AppWindow {
                     ZButton {
                         text: "Save As";
                         clicked => { root.save-as(); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Save As — " + root.mod-name + "+Shift+S", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                     }
                 }
             }
@@ -334,6 +358,7 @@ export component App inherits AppWindow {
                     for tool[index] in root.tools: ToolTile {
                         tool: tool;
                         clicked => { root.tool-chosen(index); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, tool.name + " — " + tool.key, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
                     }
                 }
                 VRule { }
@@ -584,6 +609,77 @@ export component App inherits AppWindow {
                     note: root.output-note;
                     alarm: root.output-note != "Save opens here.";
                     choose => { root.choose-output(); keys.focus(); }
+                }
+            }
+        }
+
+        // The hover name, solid, over everything but the sheet. It takes
+        // no pointer, so the pointer passes through it.
+        if root.hover-name != "" && !root.keys-open: Rectangle {
+            x: max(8px, min(root.hover-x, root.width - self.width - 8px));
+            y: root.hover-y;
+            width: tip.preferred-width + 16px;
+            height: 24px;
+            background: Theme.ground;
+            border-width: Theme.hairline;
+            border-color: Theme.line;
+            tip := Text {
+                text: root.hover-name;
+                font-family: Theme.mono;
+                font-size: Theme.text-xs;
+                color: Theme.ink;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // The Keys sheet: every binding, on a solid sheet over the middle.
+        // It's modal: the dispatcher swallows every key but Esc while it's
+        // open, and a click anywhere closes it.
+        if root.keys-open: TouchArea {
+            clicked => { root.keys-open = false; keys.focus(); }
+            scroll-event(event) => { accept }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: max(52px, (parent.height - self.height) / 2);
+                width: 460px;
+                height: sheet.preferred-height;
+                background: Theme.ground;
+                border-width: Theme.hairline;
+                border-color: Theme.line;
+
+                sheet := VerticalLayout {
+                    padding: 16px;
+                    spacing: 6px;
+
+                    Label {
+                        text: "KEYS";
+                    }
+                    HRule { }
+                    for row in root.key-rows: HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            width: 140px;
+                            text: row.keys;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                        }
+                        Text {
+                            text: row.what;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                    }
+                    HRule { }
+                    Text {
+                        text: "New has no key: it ends the piece, and asks twice if it isn't saved. Esc or a click closes this.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
                 }
             }
         }

@@ -10,6 +10,21 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [57] #94 — Promise: keys — one dispatcher, hovers that name them, a Keys sheet, Esc backs out (2026-10-24)
+What: zyme-promise 0.5.2: every key-down goes to one scoped dispatcher in Rust (`src/keys.rs`: an open panel, then the tool, then the window; a scope can decline), Esc backs out one level (closes the sheet or Settings, else abandons a press that hasn't marked, putting back what it moved), the tools, Import, Save, Save As and Keys name their keys on hover, and a modal Keys sheet (Keys button, `?`) lists every binding. Every [55]/[56] binding kept (Space/Ctrl hand, `0`, `[ ]` and Shift, Shift + drag).
+Where: master
+Choices:
+- The dispatcher is plain Rust over a `KeyPress` struct the `.slint` forwards (`dispatch(KeyPress) -> bool`), so the table is unit-tested; key-ups stay in Slint and only drop the hand. Scopes return an `Action`; `Studio::key` applies the studio's part and returns a `Then` for the window (import, save, open/close the sheet, close Settings).
+- Mod = Slint's `modifiers.control`, which Slint already maps to Cmd on macOS; `keys::MOD` only names it ("Cmd"/"Ctrl") for hovers and the sheet. Other Mod combinations and every Alt combination decline.
+- "A focused text field gets every key": `typing` is `!keys.has-focus` (a key reaching the window's FocusScope while it doesn't hold focus came from a field inside it). Promise has no field yet; checked by hand that keys still dispatch after canvas and button clicks.
+- What Esc can abandon: a pan (view back to the press), a Shift + drag resize (size back), a Move (layer back: moving never marks), a Warp press on a node not yet dragged. A brush stamps at its press, so its stroke has marked and Esc leaves it alone. With nothing to back out, Esc declines (does nothing).
+- Settings isn't modal: only Esc stops there; the sheet swallows every key but Esc, including Space/Ctrl and Mod+S. `?` doesn't close the sheet (Esc or a click does), as the spec says.
+- Hovers: Slint 1.18 has no tooltip, so `ZButton` gained `out property <bool> hovered` (zyme-app 0.3.1) and Promise draws one solid label at the window's top level (above every panel, taking no pointer), set by each control's `changed hovered` and cleared only by the control that set it. No delay. Placed under top-bar buttons (clamped inside the window) and to the right of tool tiles. Save As ("Save As — Ctrl+Shift+S") and Keys ("Keys — ?") got hovers too; Settings and New have no key, so no hover.
+- The sheet: a 460 px solid sheet centred over a window-wide TouchArea (a click anywhere closes it; scroll is swallowed); rows come from `keys::sheet()`, built from `Tool::key`/`name`, plus a muted line that New has no key. No scrim (no translucent chrome).
+- Tests: the dispatch table (tool letters, Alt and typing never dispatch, Mod+S / Mod+Shift+S, the sheet swallowing and Esc closing it, Esc's order, size keys need a brush, nav keys arm once), `esc_abandons_a_press_that_has_not_marked`, `no_key_spends_a_use` (every bound key × Shift/Mod, every tool, mid-press or not: budgets and pixels unchanged).
+- Verified: `cargo test -p zyme-promise` (45 pass), `cargo clippy -p zyme-promise --all-targets` clean. Release build under a throwaway HOME on Hyprland, driven with `wtype`/`ydotool`, checked by screenshots: `?` opens the sheet, `b` swallowed, Esc closes; `b`, `]` `]` (115 → 125), `i` imports; hover labels on Erase and Save; Esc mid-Move puts the layer back and the rest of the drag does nothing; Settings closes on Esc; Ctrl+S opens the save dialog (with `wtype -P Control_L`; `wtype -M ctrl` doesn't reach winit as a held Ctrl).
+Files: crates/zyme-promise/{src/keys.rs,src/main.rs,ui/app.slint,Cargo.toml}, crates/zyme-app/{ui/controls.slint,Cargo.toml}, Cargo.lock, apps/promise.md
+
 ## [56] #93 — Promise: brush size in screen pixels, 6–300, Shift+drag to resize (2026-10-24)
 What: zyme-promise 0.5.1: brush size is in screen pixels, 6–300 for the slider, the keys and the drag; the ring is drawn at that size whatever the zoom, and `Studio::stroke_settings` divides the zoom out once, at the press, so the stroke's footprint is the ring's. `[` / `]` ±5 (Shift ±10); Shift + drag with a brush resizes from the press, the ring held there, spending nothing.
 Where: master
