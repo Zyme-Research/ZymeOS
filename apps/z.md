@@ -34,18 +34,18 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **Zyme's Photoshop, for collage.** The main workstation for making collages, used in production every day, with the author's design sensibility (`core/app-feel.md`). Collage, not drawing.
 - **Brushes that work the pictures, not drawing tools.** Blending, blurring, smudging, erasing and their kin; no pencil, pen or paintbrush. *Z makes collages from images rather than marks of its own.*
 - **Colour as a big part of it:** colour changes, post-processing and modulations, on layers and over the whole composition.
-- **Finishing the composition with layers over everything,** in the spirit of Photoshop's adjustment layers (HSV, LUTs and the like). *How, and whether live or baked, is open (§4).*
+- **Adjustment layers, as in Photoshop, any time:** whole-canvas blur and noise, colour, hue/saturation/value, brightness/contrast, added anywhere in the stack whenever you want them. *Not "finishing layers" applied once the composition is committed: that's a constraint, iOS Zyme's, and Z has none. A derivation could take it up.*
 - **Its sources are Zyme Draw and iOS Zyme**, the Swift app the author works in, which has a similar flow.
 
 ## 3. Leaning
 
 - **Grows one feature at a time.** Each new feature's feel is settled here and written into `core/app-feel.md` before a derivation adopts it.
-- **Colour brushes as well as finishing layers:** Zyme Draw's Bruise (hue, saturation and brightness painted in through the same reveal engine as blur and noise) is the obvious first colour brush.
+- **Colour brushes as well as adjustment layers:** Zyme Draw's Bruise (hue, saturation and brightness painted in through the same reveal engine as blur and noise) is the obvious first colour brush.
 - **Derivations, as they're known now:** Promise (budgets, no undo), a Rust Zyme Draw (cards and decks), later constraint packs.
 
 ## 4. Open questions
 
-- ~~**Adjustment layers in `.zyme`.**~~ *Settled 24 October 2026 (rumination [70], #114): live **finishing layers** in the format (`core/file-format.md` §2), acting on everything below, with a mask every brush paints (restore included), unknown kinds skipped and a `preview.png` in every save; the engine in `zyme-canvas`, turned on by Z. Built through [73]–[75] (#117–#119).*
+- **Adjustment layers in `.zyme`** *(parked, 24 October 2026)*. Rumination [70] (#114) worked out a design (a live layer of settings applied to everything below, with an amount and a mask every brush paints; `core/file-format.md` §3), framed as "finishing layers". The author then parked it: the finishing idea is iOS Zyme's constraint, and Z wants plain adjustment layers usable any time. The design is a starting point, not a decision; #117–#119 hold it, proposed.
 - **Which adjustments:** hue/saturation/value, a colour wash and curves/levels first (direction); LUTs, colour balance, gradient maps later if production asks for them.
 - **What iOS Zyme brings:** its radial menu, pull-to-commit flow and manipulations; the Swift repo isn't in reach of this machine yet.
 - **What's base and what's opinion**, case by case: random import, the canvas size, the blend modes (rumination [65]).
@@ -84,7 +84,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 ## 8. Connects to
 
 - **app-feel:** the rules it settles and tests.
-- **file-format:** writes `.zyme` like Promise; finishing layers may need a new layer kind (§4).
+- **file-format:** writes `.zyme` like Promise; adjustment layers would need a new layer kind (§4).
 - **promise:** its first derivation, rebuilt on `zyme-canvas` once that's stable.
 - **brush-format:** brushes, later.
 - **io:** its input and output folders, as every app.

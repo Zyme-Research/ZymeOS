@@ -8,6 +8,7 @@ What: Rumination with the author. Finishing layers are live layers in `.zyme` (`
 Where: spawned #117 ([73] format), #118 ([74] canvas engine), #119 ([75] Z's UI), all proposed.
 Choices: opacity doubles as the amount (Zyme Draw's influence slider); a colour wash is a fill composited through the layer's blend mode (Zyme Draw's Steep).
 Files: core/file-format.md, core/app-feel.md, apps/z.md, decisions-log.md
+Revised the same day: the author parked it. Z wants plain Photoshop adjustment layers usable any time (whole-canvas blur and noise, colour, HSV, brightness/contrast); "finishing" is iOS Zyme's constraint. The design moved to `core/file-format.md` §3 as leaning; #117–#119 stay proposed, retitled.
 
 ## [NN] #<issue> — <title> (<date>)
 What: 1–2 lines on what was done.

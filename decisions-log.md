@@ -6,7 +6,17 @@
 
 ---
 
-## 2026-10-24 — finishing layers (rumination [70])
+## 2026-10-24 — adjustment layers, not finishing layers (parked)
+
+*The author, right after [70]: "i am not so sure about the finishing layer concept just yet … you should be able to just add adjustment layers and do total canvas blurs and noise layers and color and hsv and brightness contrast to the canvas like normal photoshop … the idea of a 'finishing layer' is something that happens at the very end when you have committed to the composition … this doesnt make sense for Z, which is designed to have no constraints. the ios app has constraints of its own, of which this is one."*
+
+- **[leaning]** **Z has ordinary adjustment layers, as Photoshop's, usable any time:** whole-canvas blur and noise, colour, HSV, brightness/contrast. → `apps/z.md` §2a
+- **[decided]** **"Finishing layers" are not Z's.** A layer applied only once the composition is committed is a constraint (iOS Zyme's); a derivation could take it up.
+- **Parked:** the [70] design below and its issues #117–#119 (kept proposed, retitled to adjustment layers). The [decided] items below revert to a starting point, not decisions. → `core/file-format.md` §3
+
+---
+
+## 2026-10-24 — finishing layers (rumination [70]) *(parked the same day; see above)*
 
 *Talked through with the author, from #114.*
 
