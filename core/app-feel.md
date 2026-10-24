@@ -237,15 +237,15 @@ Zyme Draw, where each part came from:
 
 **Promise first.** Each rule that touches a component Promise already has becomes Promise's, built in Promise and lifted into a shared crate only when a second app needs it (*simplest viable first*):
 
-| Issue | Rules | Promise today |
-|---|---|---|
-| [55] The camera | §3.1 | A fixed fit at 0.94; no zoom, no pan; strokes start only on the canvas; layers clipped at its edge |
-| [56] Brush size in screen pixels | §3.3, §3.4 size keys | Canvas px 10–600; `[ ]` ±20; no Shift + drag |
-| [57] Keys | §3.4 | Bare letters in one `key-pressed`; no Keys sheet; hovers don't name keys; Esc only closes Settings |
-| [58] Warp previews at display scale | §3.2, §3.3 lattice, §3.6 handles | ~60 ms per drag step on a 1000 px layer; nodes drawn without the surface |
-| [59] Grain that survives the preview | §3.2 | Grain per canvas pixel, softened on screen at fit |
-| [60] Imports cascade | §3.2 | Each import lands at the same centre |
-| — | §3.8 notices, §3.4 New click-only | Already: "Blur is spent." on the status line, cleared by the next mark; New is a button, asked twice on an unsaved piece |
+| Issue | Rules | Promise before | Landed |
+|---|---|---|---|
+| [55] The camera | §3.1 | A fixed fit at 0.94; no zoom, no pan; strokes start only on the canvas; layers clipped at its edge | PR #98, 0.5.0 |
+| [56] Brush size in screen pixels | §3.3, §3.4 size keys | Canvas px 10–600; `[ ]` ±20; no Shift + drag | 47ceccd, 0.5.1 |
+| [57] Keys | §3.4 | Bare letters in one `key-pressed`; no Keys sheet; hovers don't name keys; Esc only closes Settings | b66ab26, 0.5.2 |
+| [58] Warp previews at display scale | §3.2, §3.3 lattice, §3.6 handles | ~60 ms per drag step on a 1000 px layer; nodes drawn without the surface | PR #99, 0.6.0 |
+| [59] Grain that survives the preview | §3.2 | Grain per canvas pixel, softened on screen at fit | 01e4813, 0.6.1 (4 × 4 cells) |
+| [60] Imports cascade | §3.2 | Each import lands at the same centre | 8de8578, 0.6.2 |
+| — | §3.8 notices, §3.4 New click-only | Already: "Blur is spent." on the status line, cleared by the next mark; New is a button, asked twice on an unsaved piece | already |
 
 The card app is rebuilt later, on top of what these leave behind.
 
