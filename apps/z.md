@@ -23,7 +23,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 *24 October 2026 (`decisions-log.md`).*
 
 - **Z is the collage workstation**, Photoshop's capabilities for this one technique, with the author's design sensibility (`core/app-feel.md`). Collage, not drawing.
-- **No drawing brushes beyond pencils and pens.** The brushes are the collage ones: blur, noise, erase, smudge and their kin. A pencil or pen for marks is the one drawing tool.
+- **No drawing tools at all.** No pencil, pen or paintbrush: every brush blends, blurs, smudges, erases or otherwise works the pictures already there (blur, noise, erase, smudge and their kin). *Z makes collages from images; it never makes marks of its own.*
 - **Colour is a first-class part of it:** colour changes, post-processing and modulations, on layers and over the whole composition.
 - **Finishing layers over the composition:** adjustments such as HSV and LUTs that act on everything beneath them, as Photoshop's adjustment layers do. *How they live in `.zyme` is open (§4): the format has only pixel layers today.*
 - **Z has an opinion, not a limit.** Its opinion is what it's for (collage, Zyme's feel); limits (budgets, chance, time) belong to derivations. Derivations are separate apps on `zyme-canvas`. *That keeps `CONTEXT.md` §4's [decided] "separate applications sharing a file layer, rather than one shared-canvas process with plugins".*
@@ -42,7 +42,6 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 - **Adjustment layers in `.zyme`.** A finishing layer (HSV, a LUT) isn't pixels. Does the format gain a layer kind that holds parameters and is applied at flatten (`core/file-format.md`'s fixed layer model and five blend modes change), or are finishing adjustments baked into pixels when applied? And how does a live, editable adjustment sit with principle 2, "destruction is a value"?
 - **Which adjustments:** HSV, LUTs (`.cube`?), curves, levels, colour balance, gradient maps, posterise? Which first?
-- **Pencil and pen:** what a mark looks like (hard, textured, a `.zb` brush mask), and whether they're one tool or two.
 - **What iOS Zyme brings:** its radial menu, pull-to-commit flow and manipulations; the Swift repo isn't in reach of this machine yet.
 - **What's base and what's opinion**, case by case: random import, the canvas size, the blend modes (rumination [65]).
 - **Undo's shape:** per gesture, how deep, how much memory.

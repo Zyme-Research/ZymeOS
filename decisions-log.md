@@ -11,7 +11,7 @@
 *The author, describing Z's purpose beyond being the master canvas.*
 
 - **[decided]** **Z is Zyme's Photoshop, for collage:** the main workstation for making collages, used in production daily. It takes in images and blurs, smudges and melds them in layers, with colour changes, post-processing and modulations. Collage, not drawing. → `apps/z.md` §1, §2
-- **[decided]** **No drawing brushes beyond pencils and pens;** the brushes are the collage ones (blur, noise, erase, smudge and their kin).
+- **[decided]** **No drawing tools at all**, no pencil or pen: only brushes that blend, blur, smudge, erase and the like. *Corrected the same day: an earlier reading allowed pencils and pens.*
 - **[decided]** **Finishing layers over the whole composition** (HSV, LUTs and the like), as Photoshop's adjustment layers. **[open]** How they live in `.zyme`, whose layers are only pixels today, and how a live adjustment sits with principle 2, "destruction is a value". → `apps/z.md` §4, `core/file-format.md`
 - **[decided]** **Z has an opinion, not a limit:** what it's for, and Zyme's feel. Limits belong to derivations. *Refines the earlier "the base has no opinions".* Undo is on in Z.
 - **[decided]** **Z's sources are Zyme Draw and iOS Zyme** (the author's Swift app, with a similar flow). **[open]** The iOS source isn't on this machine yet.
