@@ -3,6 +3,12 @@
 A compact history of completed GitHub issues, newest first. Each entry:
 
 ```
+## [70] #114 — Z: finishing layers (HSV, LUTs) and what they mean for .zyme (2026-10-24)
+What: Rumination with the author. Finishing layers are live layers in `.zyme` (`kind: "adjust"`) acting on everything below, with `blend`, `opacity` as the amount and `visible`; a mask every brush paints, restore included (Z's call); unknown kinds skipped and `preview.png` written on every save; the engine in `zyme-canvas`, turned on by Z. First adjustments, as direction: HSV, a colour wash, curves/levels.
+Where: spawned #117 ([73] format), #118 ([74] canvas engine), #119 ([75] Z's UI), all proposed.
+Choices: opacity doubles as the amount (Zyme Draw's influence slider); a colour wash is a fill composited through the layer's blend mode (Zyme Draw's Steep).
+Files: core/file-format.md, core/app-feel.md, apps/z.md, decisions-log.md
+
 ## [NN] #<issue> — <title> (<date>)
 What: 1–2 lines on what was done.
 Where: master / PR #N (merged) / spawned #N, #N / closed-no-action.

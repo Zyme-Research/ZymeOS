@@ -75,7 +75,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **A warp lattice keeps the gesture:** guides drawn along the real surface, not node to node, *or they promise a crease the warp doesn't have*; a change of density resamples the current shape rather than resetting it. Keep the Catmull-Rom surface and the normal-direction skirt (`warpMesh.js`).
 - **No pressure, smoothing or stabiliser.** Raw points joined by straight segments. Left out on purpose until an app asks for them.
 - *Zyme Draw only:* **the brush circle chooses the target** (topmost layer within the radius). *Promise works on the current layer, which is its own decided rule.*
-- *Zyme Draw only:* **mask erasing with conceal, restore and soften.** *Restore is an undo by another name; Promise's erase writes pixels for good.*
+- *Zyme Draw only:* **mask erasing with conceal, restore and soften.** *Restore is an undo by another name; Promise's erase writes pixels for good.* **Exception (24 October 2026):** a finishing layer's mask in Z takes every brush, restore included, since Z has undo and no limits; a derivation may leave restore out.
 - *Zyme Draw only:* **tools opening on a random setting** (a hue ±20°, a seed).
 
 ### 3.4 Keys

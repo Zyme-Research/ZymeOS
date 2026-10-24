@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [library, brush-designer, file-browser, composter, brush-format]
-updated: 2026-10-14
+updated: 2026-10-24
 ---
 
 # File format
@@ -29,6 +29,8 @@ updated: 2026-10-14
 - **Chunks are named by their BLAKE3 hash.** *Fast on a Pi, a small pure-Rust crate, ports exist for Swift and TypeScript.*
 - **Layers are positioned:** each has its own size and an `x`/`y` offset on the canvas. *A small cut-out stays small on disk, and moving a layer rewrites only the manifest, never a chunk. That suits collage.*
 - **Blend modes are a small fixed set:** `normal`, `multiply`, `screen`, `darken`, `lighten`. A reader treats a mode it doesn't know as `normal`. *These are the modes that matter for paper and print.*
+- **Finishing layers** *(24 October 2026, rumination [70], #114)*: a layer can be a **finishing layer** (`"kind": "adjust"`) that holds settings instead of pixels: an adjustment applied, at flatten, to the composite of **everything below it**. It keeps a pixel layer's `blend`, `opacity` (its amount: Zyme Draw's influence slider) and `visible`, and may carry a **mask**, a greyscale chunk that scales the effect pixel by pixel. *Still state, not policy: the format records the adjustment; whether an app keeps it live or bakes it is the app's call.* The first kinds of adjustment are hue/saturation/value, a colour wash (a flat colour through the layer's blend mode) and curves/levels; LUTs may follow. A layer with no `kind` is a pixel layer, as before.
+- **A reader skips a layer kind it doesn't know**, as it reads an unknown blend mode as `normal`; and **every save also writes `preview.png`**, the piece flattened, so any reader can show it exactly even when it can't apply every layer.
 
 ## 3. Leaning
 

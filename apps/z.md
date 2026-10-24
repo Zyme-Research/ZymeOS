@@ -45,8 +45,8 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 ## 4. Open questions
 
-- **Adjustment layers in `.zyme`.** A finishing layer (HSV, a LUT) isn't pixels. Does the format gain a layer kind that holds parameters and is applied at flatten (`core/file-format.md`'s fixed layer model and five blend modes change), or are finishing adjustments baked into pixels when applied? And how does a live, editable adjustment sit with principle 2, "destruction is a value"?
-- **Which adjustments:** HSV, LUTs (`.cube`?), curves, levels, colour balance, gradient maps, posterise? Which first?
+- ~~**Adjustment layers in `.zyme`.**~~ *Settled 24 October 2026 (rumination [70], #114): live **finishing layers** in the format (`core/file-format.md` §2), acting on everything below, with a mask every brush paints (restore included), unknown kinds skipped and a `preview.png` in every save; the engine in `zyme-canvas`, turned on by Z. Built through [73]–[75] (#117–#119).*
+- **Which adjustments:** hue/saturation/value, a colour wash and curves/levels first (direction); LUTs, colour balance, gradient maps later if production asks for them.
 - **What iOS Zyme brings:** its radial menu, pull-to-commit flow and manipulations; the Swift repo isn't in reach of this machine yet.
 - **What's base and what's opinion**, case by case: random import, the canvas size, the blend modes (rumination [65]).
 - **Undo's shape:** per gesture, how deep, how much memory.

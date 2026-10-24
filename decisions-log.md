@@ -6,6 +6,19 @@
 
 ---
 
+## 2026-10-24 — finishing layers (rumination [70])
+
+*Talked through with the author, from #114.*
+
+- **[decided]** **Finishing layers are live layers in `.zyme`** (`"kind": "adjust"`): settings, not pixels, applied at flatten to the composite of **everything below**, editable forever. *Rejected: baking Zyme Draw-style, which in a layered piece means merging everything beneath; and live-plus-bake.* They keep `blend`, `opacity` (the amount) and `visible`. → `core/file-format.md` §2
+- **[decided]** **Every brush paints their mask**, erase, blur (feathering), noise, smudge, **and a restore op** that paints the effect back in. *Allowed in Z, which has undo and no limits; a derivation may leave restore out.* → `core/app-feel.md` §3.3
+- **[decided]** **Unknown layer kinds are skipped, and every save writes `preview.png`**, the flattened piece, so any reader can show it exactly. *Rejected: bumping the manifest version so old readers refuse the file.*
+- **[decided]** **The engine lives in `zyme-canvas`;** Z turns it on, and derivations choose. *Rejected: Z only, lifted later.*
+- **[leaning]** First adjustments, as direction: hue/saturation/value, a colour wash, curves/levels. LUTs not first.
+- Spawned, proposed: [73] the format (#117), [74] the canvas engine (#118), [75] Z's UI (#119).
+
+---
+
 ## 2026-10-24 — what Z is for (north stars)
 
 *The author, describing Z's purpose beyond being the master canvas, and then: "don't take my words as hard-coded … these are the North Stars." Directional, not a spec; decisions come feature by feature in production.* → `apps/z.md` §2a
