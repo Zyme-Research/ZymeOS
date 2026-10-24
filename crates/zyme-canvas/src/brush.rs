@@ -1,5 +1,5 @@
-//! What every brush shares: the dab's shape and where dabs fall along a
-//! stroke. Ported from Zyme Draw's stroke engine (`brushCore.js`).
+//! What every brush shares: its settings, the dab's shape and where dabs
+//! fall along a stroke. Ported from Zyme Draw's stroke engine (`brushCore.js`).
 
 /// A dab's alpha at distance `d` from its centre, for radius `r`. Soft dabs
 /// keep a solid core of `0.25 × (1 − softness)` of the radius and fall off
@@ -56,6 +56,27 @@ impl Spacing {
         self.since = length - (at - self.interval);
         self.last = Some((x, y));
     }
+}
+
+/// The brush sizes, in screen pixels: one range for the slider, the keys and
+/// Shift + drag (`core/app-feel.md` §3.3). An app's size slider carries the
+/// same two numbers.
+pub const MIN_SIZE: f32 = 6.0;
+pub const MAX_SIZE: f32 = 300.0;
+
+/// A brush's settings, fixed for the length of a stroke.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Settings {
+    /// Diameter: in screen pixels as the panel holds it, in canvas pixels
+    /// once a stroke has taken it (`Canvas::stroke_settings`).
+    pub size: f32,
+    /// 0 is a hard edge, 1 a soft falloff from near the centre.
+    pub softness: f32,
+    /// How far a stroke goes towards its effect: blur's and noise's
+    /// intensity, erase's depth, smudge's pickup.
+    pub strength: f32,
+    /// Blur only: the blur's radius (its Gaussian sigma) in canvas pixels.
+    pub radius: f32,
 }
 
 #[cfg(test)]

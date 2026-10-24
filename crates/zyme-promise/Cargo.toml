@@ -1,25 +1,25 @@
 [package]
 name = "zyme-promise"
-version = "0.9.0"
+version = "0.9.1"
 description = "Zyme OS Promise: a collage tool with no undo, where every tool runs out"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
 [dependencies]
-# winit's own modifier state: Slint drops a Shift key-up on some layouts
-# (`shift:both_capslock_cancel`), so its `modifiers.shift` sticks.
-slint = { workspace = true, features = ["unstable-winit-030"] }
+slint.workspace = true
 zyme-app.workspace = true
+# The canvas: camera, layers, brushes, warp, resizing, keys and gestures
+# (Shift from winit comes with it). Promise is its tools and budgets on top.
+zyme-canvas.workspace = true
 zyme-format = { path = "../zyme-format" }
 # Its folders (the central io.json) and pictures drawn at random from its input.
 zyme-io = { path = "../zyme-io" }
-# What scanners, cameras and the web produce.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 # A picture read on a worker thread reports back to the UI thread.
 futures-channel = "0.3"
-# Seeds for noise and smudge jitter.
-fastrand = "2"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [build-dependencies]
 slint-build.workspace = true

@@ -19,6 +19,7 @@ slint = { version = "1.18", default-features = false, features = [
 ] }
 slint-build = "1.18"
 zyme-app = { path = "crates/zyme-app" }
+zyme-canvas = { path = "crates/zyme-canvas" }
 
 # Debug builds optimise every dependency, and the image-heavy path crates the
 # apps share, so `cargo run` flattens and decodes near release speed while the
@@ -28,4 +29,7 @@ zyme-app = { path = "crates/zyme-app" }
 opt-level = 3
 
 [profile.dev.package.zyme-format]
+opt-level = 3
+
+[profile.dev.package.zyme-canvas]
 opt-level = 3

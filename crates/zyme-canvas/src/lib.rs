@@ -1,0 +1,39 @@
+//! The canvas every Zyme image-making app is built on (`apps/z.md`),
+//! extracted from Promise: everything in it that isn't an opinion.
+//!
+//! - `camera`: the canvas as a page on a pasteboard, zoom and pan, and the
+//!   hand (the navigation keys).
+//! - `piece`: the `.zyme` document being worked, which layer is current, the
+//!   flatten of only what changed, the layers under a gesture held flat, and
+//!   what hangs off the canvas.
+//! - `brush`, `reveal`, `smudge`: the brush engine (blur, noise and erase
+//!   reveal an effect made once; smudge picks up and lays down).
+//! - `warp`: a 3 × 3 lattice per layer, kept between drags.
+//! - `scale`: the resize handles and the resample.
+//! - `rect`: rectangles of changed pixels.
+//! - `keys`: the key dispatcher's machinery, the canvas's own keys, and
+//!   Shift from winit.
+//! - `tool`: the kinds of gesture, and how an app maps its tools onto them
+//!   and limits them (`Tool`, `Budget`).
+//! - `canvas`: the gesture state machine (`Canvas`).
+//!
+//! No `.slint` here: each app draws the canvas, its overlays and its panels
+//! in its own UI, and wires its window to a `Canvas`. Plain Rust over
+//! Slint's Rust API (images, keys) and winit, so it keeps to the portability
+//! rule.
+
+pub mod brush;
+pub mod camera;
+pub mod canvas;
+pub mod keys;
+pub mod piece;
+pub mod rect;
+pub mod reveal;
+pub mod scale;
+pub mod smudge;
+pub mod tool;
+pub mod warp;
+
+pub use brush::Settings;
+pub use canvas::{Canvas, Moved, Pressed};
+pub use tool::{Budget, Kind, Tool, Unlimited};

@@ -52,7 +52,7 @@ One canvas app with every canvas feature Zyme wants and no limits attached: the 
 
 ## 7. MVP
 
-1. **Extract `zyme-canvas` from Promise**, with Promise unchanged on top of it.
+1. ~~**Extract `zyme-canvas` from Promise**, with Promise unchanged on top of it.~~ *Done (#108, [66]): `crates/zyme-canvas/` 0.1.0; Promise 0.9.1 runs on it. An app wires a `Canvas<T, B>` with its own tool set (`Tool`, each mapped to a `Kind`) and an optional `Budget` (`Unlimited` for none). The canvas's overlays still live in Promise's `ui/app.slint`: Z has to share them.*
 2. **Z itself**: a new app on `zyme-canvas` with Promise's tools, no budgets.
 3. **Undo as a switch** in `zyme-canvas`: on in Z, off in Promise.
 

@@ -3,8 +3,7 @@
 //! fixed in a dark void and the camera roams over it, so a zoom or a pan
 //! moves the view, never the piece, and nothing of it reaches a save.
 //!
-//! Plain Rust, no Slint, so it can move to a shared crate when a second app
-//! needs a camera. Screen points are logical pixels from the view's top left;
+//! Plain Rust, no Slint. Screen points are logical pixels from the view's top left;
 //! canvas points are the canvas's own pixels.
 
 /// The zoom range, in screen pixels per canvas pixel.
@@ -124,7 +123,6 @@ impl Camera {
     }
 
     /// The screen point over the canvas point (`x`, `y`).
-    #[cfg(test)]
     pub fn to_screen(&self, x: f32, y: f32) -> (f32, f32) {
         (self.origin.0 + x * self.zoom, self.origin.1 + y * self.zoom)
     }

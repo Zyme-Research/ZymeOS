@@ -1,5 +1,9 @@
-//! The tools, how many strokes each is allowed per composition, and their
-//! settings. A stroke is one press, drag and release (`apps/promise.md` §2).
+//! Promise's tools, their letters, and how many strokes each is allowed per
+//! composition: its opinion on top of `zyme-canvas`, which knows what each
+//! tool does (`Kind`). A stroke is one press, drag and release
+//! (`apps/promise.md` §2).
+
+use zyme_canvas::{Budget, Kind, Tool as _};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -59,60 +63,22 @@ impl Tool {
     }
 
     pub fn is_brush(self) -> bool {
-        matches!(self, Tool::Blur | Tool::Noise | Tool::Erase | Tool::Smudge)
-    }
-
-    /// A stroke of it can reach past the layer's edge, anywhere on the
-    /// canvas, so the layer grows to cover the canvas for it. Noise and Erase
-    /// don't: grain on transparent pixels and erasing nothing change nothing.
-    pub fn reaches_the_canvas(self) -> bool {
-        matches!(self, Tool::Blur | Tool::Smudge)
-    }
-
-    /// Zyme Draw's defaults, with sizes in screen pixels
-    /// (`core/app-feel.md` §3.3: open each tool at the size it's used at).
-    /// The sizes are what each tool was opened at in canvas pixels before
-    /// the camera (300, 300, 120, 200), seen at the fit zoom of the opening
-    /// window (about 0.38): the footprints the tools were tuned at by using
-    /// them, so a first stroke covers as much of the picture as it did.
-    /// Zyme Draw's own (180, 180, 60, 120) cover more of a page this size.
-    ///
-    /// Noise opens at 0.11, not Zyme Draw's 0.15: 0.15 was the grain as it
-    /// looked at fit when its cells were 2 × 2, which the screen showed at
-    /// about 57% (0.15 × 0.57 ≈ 0.085). The 4 × 4 cells show at about 78%
-    /// (`reveal::GRAIN_CELL`), so 0.11 keeps that look on screen, and now
-    /// the saved piece has the grain you saw instead of more.
-    pub fn defaults(self) -> Settings {
-        let (size, strength) = match self {
-            Tool::Blur => (115.0, 0.7),
-            Tool::Noise => (115.0, 0.11),
-            Tool::Erase => (45.0, 1.0),
-            Tool::Smudge => (75.0, 0.6),
-            Tool::Move | Tool::Warp => (0.0, 0.0),
-        };
-        Settings { size, softness: 0.5, strength, radius: 20.0 }
+        self.kind().is_brush()
     }
 }
 
-/// The brush sizes, in screen pixels: one range for the slider, the keys and
-/// Shift + drag (`core/app-feel.md` §3.3). The slider in `ui/app.slint`
-/// carries the same two numbers.
-pub const MIN_SIZE: f32 = 6.0;
-pub const MAX_SIZE: f32 = 300.0;
-
-/// A brush's settings, fixed for the length of a stroke.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Settings {
-    /// Diameter: in screen pixels as the panel holds it, in canvas pixels
-    /// once a stroke has taken it (`Studio::stroke_settings`).
-    pub size: f32,
-    /// 0 is a hard edge, 1 a soft falloff from near the centre.
-    pub softness: f32,
-    /// How far a stroke goes towards its effect: blur's and noise's
-    /// intensity, erase's depth, smudge's pickup.
-    pub strength: f32,
-    /// Blur only: the blur's radius (its Gaussian sigma) in canvas pixels.
-    pub radius: f32,
+/// Each of Promise's tools is one of the canvas's kinds, at its defaults.
+impl zyme_canvas::Tool for Tool {
+    fn kind(self) -> Kind {
+        match self {
+            Tool::Move => Kind::Move,
+            Tool::Blur => Kind::Blur,
+            Tool::Noise => Kind::Noise,
+            Tool::Erase => Kind::Erase,
+            Tool::Smudge => Kind::Smudge,
+            Tool::Warp => Kind::Warp,
+        }
+    }
 }
 
 /// What's left of each tool, and of imports, in this composition.
@@ -150,6 +116,18 @@ impl Budgets {
         let spent = self.imports > 0;
         self.imports = self.imports.saturating_sub(1);
         spent
+    }
+}
+
+/// The canvas asks before a tool is taken in hand or pressed, and spends at
+/// the release of a stroke that marked.
+impl Budget<Tool> for Budgets {
+    fn can_use(&self, tool: Tool) -> bool {
+        Budgets::can_use(self, tool)
+    }
+
+    fn spend(&mut self, tool: Tool) {
+        Budgets::spend(self, tool);
     }
 }
 

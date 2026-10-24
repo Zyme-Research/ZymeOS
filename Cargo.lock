@@ -6508,6 +6508,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "zyme-canvas"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "image",
+ "slint",
+ "zyme-format",
+ "zyme-io",
+]
+
+[[package]]
 name = "zyme-connections"
 version = "0.1.0"
 dependencies = [
@@ -6576,14 +6587,14 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
- "fastrand",
  "futures-channel",
  "image",
  "slint",
  "slint-build",
  "zyme-app",
+ "zyme-canvas",
  "zyme-format",
  "zyme-io",
 ]

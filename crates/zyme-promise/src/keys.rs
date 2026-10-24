@@ -1,23 +1,15 @@
-//! Promise's keys (`core/app-feel.md` §3.4): one dispatcher, and the Keys
-//! sheet that lists what it binds, and Promise's own Shift (`ShiftKey`). Every key-down in the window comes here
-//! and goes through three scopes, most specific first: an open panel (the
-//! Keys sheet, then Settings), then the tool in hand and its gesture, then
-//! the window. The first scope that acts on a key takes it; one that declines
-//! lets it fall through. Key-ups aren't dispatched: they only drop the hand
-//! (`camera::Hand`), which is safe whatever has the keys.
-//!
-//! Plain Rust over the window's `KeyPress`, so the whole table is testable;
-//! it moves to `zyme-app` when a second app needs it.
+//! Promise's keys (`core/app-feel.md` §3.4): its table over the canvas's
+//! dispatcher (`zyme_canvas::keys`), and the Keys sheet that lists what it
+//! binds. Every key-down in the window comes here and goes through three
+//! scopes, most specific first: an open panel (the Keys sheet, then
+//! Settings), then the tool in hand and its gesture, then the window. The
+//! first scope that acts on a key takes it; one that declines lets it fall
+//! through.
 
 use slint::platform::Key;
+use zyme_canvas::keys::{self, CanvasKey, KeyPress, MOD, Scope};
 
-use crate::KeyPress;
-use crate::camera::NavKey;
 use crate::tools::Tool;
-
-/// The name of Mod, the key Save is on: Cmd on macOS, Ctrl elsewhere. Slint
-/// already reports Cmd as Control on macOS, so only the name differs.
-pub const MOD: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
 
 /// What the dispatcher is told about the window when a key goes down.
 #[derive(Default, Clone, Copy)]
@@ -29,121 +21,53 @@ pub struct Context {
     /// The tool in hand is a brush, so it has a size.
     pub brush: bool,
     /// A press is under way that hasn't marked anything yet, so Esc can
-    /// abandon it (`Studio::abandonable`).
+    /// abandon it (`Canvas::abandonable`).
     pub pressing: bool,
 }
 
 /// What a key asks for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {
-    /// Taken, and nothing happens: the sheet swallowing a key, or a
-    /// navigation key's repeat.
+    /// Taken, and nothing happens: the sheet swallowing a key.
     Swallow,
     OpenSheet,
     CloseSheet,
     CloseSettings,
-    /// Esc during a press that hasn't marked: abandon it.
-    BackOut,
-    /// The brush's size by this many screen pixels.
-    Size(f32),
+    /// One of the canvas's own: back out, size, fit, the hand.
+    Canvas(CanvasKey),
     Tool(Tool),
     Import,
-    Fit,
     Save,
     SaveAs,
-    /// A navigation key went down: the hand is out.
-    Hand(NavKey),
 }
 
-/// The key `press` is, if it's the one key `key` names (Escape, Control).
-fn is(press: &KeyPress, key: Key) -> bool {
-    let mut chars = press.text.chars();
-    chars.next() == Some(char::from(key)) && chars.next().is_none()
-}
-
-/// Whether Shift is held, from winit's own modifier state, never from
-/// Slint's. Slint 1.18 tracks a modifier from key events alone and forgets it
-/// only when the window loses focus. Under xkb's `shift:both_capslock_cancel`
-/// a Shift key's release doesn't translate into any Slint key at all (a key
-/// logger on the author's machine saw Shift go down and never come up), so
-/// Slint's `modifiers.shift` sticks after the first Shift. winit's
-/// `ModifiersChanged`, which comes from the compositor's modifier state,
-/// reports every release. Losing focus lets go too. It starts up.
-#[derive(Debug, Default)]
-pub struct ShiftKey {
-    held: bool,
-}
-
-impl ShiftKey {
-    /// winit reported the modifiers: Shift is `held` or not.
-    pub fn set(&mut self, held: bool) {
-        self.held = held;
-    }
-
-    /// The window lost the keys: whatever was held went up elsewhere.
-    pub fn lost(&mut self) {
-        self.held = false;
-    }
-
-    pub fn held(&self) -> bool {
-        self.held
-    }
-}
-
-/// What a key-down does here, or `None` for a key nothing takes. A focused
-/// text field gets every key, and an Alt combination never dispatches
-/// (on macOS Option types characters).
+/// What a key-down does here, or `None` for a key nothing takes.
 pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
-    if press.typing || press.alt {
-        return None;
-    }
-    let scopes: [fn(&KeyPress, Context) -> Option<Action>; 3] = [panel, tool, window];
-    scopes.into_iter().find_map(|scope| scope(press, context))
+    let scopes: [Scope<Context, Action>; 3] = [panel, tool, window];
+    keys::dispatch(press, &context, &scopes)
 }
 
 /// An open panel. The Keys sheet is modal: Esc closes it, and it swallows
 /// every other key. Settings closes on Esc and lets the rest through.
-fn panel(press: &KeyPress, context: Context) -> Option<Action> {
-    let escape = is(press, Key::Escape);
+fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
+    let escape = press.is(Key::Escape);
     if context.sheet {
         return Some(if escape { Action::CloseSheet } else { Action::Swallow });
     }
     (context.settings && escape).then_some(Action::CloseSettings)
 }
 
-/// The tool in hand: Esc backs out of a press that hasn't marked, and a
-/// brush's size keys, `[` / `]` ±5 and with Shift ±10. Slint has no physical
-/// keys, so Shift's `{` and `}` are matched too.
-fn tool(press: &KeyPress, context: Context) -> Option<Action> {
-    if is(press, Key::Escape) {
-        return context.pressing.then_some(Action::BackOut);
-    }
-    if !context.brush || press.command {
-        return None;
-    }
-    let sign = match press.text.as_str() {
-        "[" | "{" => -1.0,
-        "]" | "}" => 1.0,
-        _ => return None,
-    };
-    Some(Action::Size(sign * if press.shift { 10.0 } else { 5.0 }))
+/// The tool in hand: the canvas's Esc and size keys.
+fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
+    keys::gesture(press, context.pressing, context.brush).map(Action::Canvas)
 }
 
-/// The window: the navigation keys, Mod + S, the tool letters, Import, fit,
-/// and `?` for the sheet. New has no key: it ends the piece, so it's click
-/// only (§3.4).
-fn window(press: &KeyPress, _: Context) -> Option<Action> {
-    // The navigation keys arm the hand on their way down; holding them
-    // changes nothing until a drag.
-    let nav = if press.text == " " {
-        Some(NavKey::Space)
-    } else if is(press, Key::Control) {
-        Some(NavKey::Control)
-    } else {
-        None
-    };
-    if let Some(nav) = nav {
-        return Some(if press.repeat { Action::Swallow } else { Action::Hand(nav) });
+/// The window: the canvas's navigation keys and fit, Mod + S, the tool
+/// letters, Import, and `?` for the sheet. New has no key: it ends the
+/// piece, so it's click only (§3.4).
+fn window(press: &KeyPress, _: &Context) -> Option<Action> {
+    if let Some(key) = keys::navigation(press) {
+        return Some(Action::Canvas(key));
     }
     if press.command {
         let save = press.text.eq_ignore_ascii_case("s");
@@ -152,7 +76,6 @@ fn window(press: &KeyPress, _: Context) -> Option<Action> {
     match press.text.as_str() {
         "?" => return Some(Action::OpenSheet),
         "i" => return Some(Action::Import),
-        "0" => return Some(Action::Fit),
         _ => {}
     }
     Tool::ALL.into_iter().find(|tool| tool.key().to_lowercase() == press.text.as_str()).map(Action::Tool)
@@ -162,17 +85,9 @@ fn window(press: &KeyPress, _: Context) -> Option<Action> {
 pub fn sheet() -> Vec<(String, String)> {
     let row = |keys: &str, what: &str| (keys.to_owned(), what.to_owned());
     let mut rows: Vec<(String, String)> = Tool::ALL.into_iter().map(|tool| row(tool.key(), tool.name())).collect();
+    rows.push(row("I", "Import a picture"));
+    rows.extend(keys::sheet());
     rows.extend([
-        row("I", "Import a picture"),
-        row("[  ]", "Brush size −5 / +5"),
-        row("Shift + [  ]", "Brush size −10 / +10"),
-        row("Shift + drag", "Resize the brush"),
-        row("Drag a handle", "Resize the layer (Move)"),
-        row("Shift + corner", "Resize it, keeping its shape"),
-        row("Space + drag", "Pan"),
-        row(&format!("{MOD} + drag"), "Pan"),
-        row(&format!("{MOD} + scroll"), "Zoom to the cursor"),
-        row("0", "Fit the canvas"),
         row(&format!("{MOD}+S"), "Save"),
         row(&format!("{MOD}+Shift+S"), "Save As"),
         row("Esc", "Close a panel, or abandon a press that hasn't marked"),
@@ -184,6 +99,7 @@ pub fn sheet() -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zyme_canvas::camera::NavKey;
 
     fn press(text: &str) -> KeyPress {
         KeyPress { text: text.into(), ..KeyPress::default() }
@@ -199,7 +115,7 @@ mod tests {
             assert_eq!(dispatch(&press(letter), Context::default()), Some(Action::Tool(tool)));
         }
         assert_eq!(dispatch(&press("i"), Context::default()), Some(Action::Import));
-        assert_eq!(dispatch(&press("0"), Context::default()), Some(Action::Fit));
+        assert_eq!(dispatch(&press("0"), Context::default()), Some(Action::Canvas(CanvasKey::Fit)));
         assert_eq!(dispatch(&press("?"), Context::default()), Some(Action::OpenSheet));
         assert_eq!(dispatch(&press("x"), Context::default()), None);
     }
@@ -246,44 +162,31 @@ mod tests {
         // Settings isn't modal: the rest falls through it.
         assert_eq!(dispatch(&press("b"), settings), Some(Action::Tool(Tool::Blur)));
         let pressing = Context { pressing: true, ..Context::default() };
-        assert_eq!(dispatch(&escape(), pressing), Some(Action::BackOut));
+        assert_eq!(dispatch(&escape(), pressing), Some(Action::Canvas(CanvasKey::BackOut)));
         assert_eq!(dispatch(&escape(), Context::default()), None, "otherwise nothing");
     }
 
     #[test]
     fn the_size_keys_need_a_brush() {
         let brush = Context { brush: true, ..Context::default() };
-        assert_eq!(dispatch(&press("["), brush), Some(Action::Size(-5.0)));
-        assert_eq!(dispatch(&press("]"), brush), Some(Action::Size(5.0)));
-        assert_eq!(dispatch(&KeyPress { shift: true, ..press("{") }, brush), Some(Action::Size(-10.0)));
-        assert_eq!(dispatch(&KeyPress { shift: true, ..press("}") }, brush), Some(Action::Size(10.0)));
+        let size = |step| Some(Action::Canvas(CanvasKey::Size(step)));
+        assert_eq!(dispatch(&press("["), brush), size(-5.0));
+        assert_eq!(dispatch(&press("]"), brush), size(5.0));
+        assert_eq!(dispatch(&KeyPress { shift: true, ..press("{") }, brush), size(-10.0));
+        assert_eq!(dispatch(&KeyPress { shift: true, ..press("}") }, brush), size(10.0));
         assert_eq!(dispatch(&press("]"), Context::default()), None);
     }
 
     #[test]
     fn the_navigation_keys_arm_once() {
+        let hand = |key| Some(Action::Canvas(CanvasKey::Hand(key)));
         let control = press(&char::from(Key::Control).to_string());
-        assert_eq!(dispatch(&press(" "), Context::default()), Some(Action::Hand(NavKey::Space)));
-        assert_eq!(dispatch(&control, Context::default()), Some(Action::Hand(NavKey::Control)));
+        assert_eq!(dispatch(&press(" "), Context::default()), hand(NavKey::Space));
+        assert_eq!(dispatch(&control, Context::default()), hand(NavKey::Control));
         let held = KeyPress { command: true, ..control };
-        assert_eq!(dispatch(&held, Context::default()), Some(Action::Hand(NavKey::Control)), "Ctrl reports itself held");
+        assert_eq!(dispatch(&held, Context::default()), hand(NavKey::Control), "Ctrl reports itself held");
         let repeat = KeyPress { repeat: true, ..press(" ") };
-        assert_eq!(dispatch(&repeat, Context::default()), Some(Action::Swallow));
-    }
-
-    /// Shift's release can come as Caps Lock's (`shift:both_capslock_cancel`)
-    /// and still lets go; losing focus lets go; nothing else moves it.
-    #[test]
-    fn shift_follows_the_modifiers_and_lets_go_on_focus_loss() {
-        let mut shift = ShiftKey::default();
-        assert!(!shift.held(), "it starts up");
-        shift.set(true);
-        assert!(shift.held());
-        shift.set(false);
-        assert!(!shift.held());
-        shift.set(true);
-        shift.lost();
-        assert!(!shift.held(), "focus loss lets go");
+        assert_eq!(dispatch(&repeat, Context::default()), Some(Action::Canvas(CanvasKey::Swallow)));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use image::RgbaImage;
 use crate::brush::{Spacing, dab_alpha};
 use crate::rect::Rect;
 use crate::reveal::{premultiply, unpremultiply};
-use crate::tools::Settings;
+use crate::brush::Settings;
 
 /// Dabs fall every 8% of the radius: closer stalls in 8-bit pixels, wider
 /// bands.

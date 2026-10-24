@@ -1,0 +1,24 @@
+[package]
+name = "zyme-canvas"
+version = "0.1.0"
+description = "The canvas every Zyme image-making app is built on: camera, layers, brushes, warp, resize, keys and the gesture state machine"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# Plain Rust over Slint's Rust API (images, keys, the window) and no .slint of
+# its own: each app draws the canvas in its own UI (`apps/z.md`).
+[dependencies]
+# winit's own modifier state, for `follow_winit_shift`: Slint drops a Shift
+# key-up on some layouts (`shift:both_capslock_cancel`), so its
+# `modifiers.shift` sticks. An unstable Slint API, so only this crate names it.
+slint = { workspace = true, features = ["unstable-winit-030"] }
+zyme-format = { path = "../zyme-format" }
+# `is_piece`: a drawn `.zyme` is read flattened (`piece::read`).
+zyme-io = { path = "../zyme-io" }
+# What scanners, cameras and the web produce.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# Seeds for noise and smudge jitter.
+fastrand = "2"
+
+# A library, not a package: zbuild only packages crates with [package.metadata.deb].

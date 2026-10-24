@@ -91,6 +91,12 @@ pub struct Overhang {
     pub opacity: f32,
 }
 
+impl Default for Piece {
+    fn default() -> Piece {
+        Piece::new()
+    }
+}
+
 impl Piece {
     pub fn new() -> Piece {
         Piece {
@@ -161,13 +167,12 @@ impl Piece {
         self.below_of = None;
     }
 
-    /// What's been flattened so far, for tests to hold against a whole flatten.
-    #[cfg(test)]
+    /// What's been flattened so far: what the view shows, on the canvas.
     pub fn flat(&self) -> &RgbaImage {
         &self.flat
     }
 
-    #[cfg(test)]
+    /// The layers under the current one are held flat for a gesture.
     pub fn holds_below(&self) -> bool {
         self.below_of.is_some()
     }
@@ -498,7 +503,7 @@ pub fn zyme_path(path: &Path) -> PathBuf {
 }
 
 /// Reads a drawn picture: a raster, or a `.zyme` piece flattened onto a
-/// transparent canvas its size, since Promise works one layer at a time.
+/// transparent canvas its size, since the canvas works one layer at a time.
 pub fn read(path: &Path) -> Result<RgbaImage, String> {
     if zyme_io::is_piece(path) {
         return zyme_format::load(path).map(|doc| zyme_format::flatten(&doc)).map_err(|e| e.to_string());
@@ -535,7 +540,7 @@ mod tests {
 
     #[test]
     fn save_as_makes_a_second_copy_and_later_saves_go_to_it() {
-        let dir = std::env::temp_dir().join(format!("zyme-promise-save-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zyme-canvas-save-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch");
         let mut piece = Piece::new();
@@ -651,7 +656,7 @@ mod tests {
     /// frame's image is still held, as Slint holds it (since [58] the other of
     /// the two views is painted, so nothing is copied), and the full flatten
     /// alone. Run in release:
-    /// `cargo test --release -p zyme-promise -- --ignored --nocapture timing`.
+    /// `cargo test --release -p zyme-canvas -- --ignored --nocapture timing`.
     #[test]
     #[ignore = "a timing, not a check"]
     fn timing() {

@@ -29,7 +29,7 @@ export struct LayerRow {
 
 // A key-down as the dispatcher sees it. `command` is Mod: Slint reports Cmd
 // as Control on macOS. `typing`: a text field inside has the keys. `shift`
-// is filled in by Rust from Promise's own Shift: Slint's can stick.
+// is filled in by Rust from winit's Shift (zyme-canvas): Slint's can stick.
 export struct KeyPress {
     text: string,
     command: bool,

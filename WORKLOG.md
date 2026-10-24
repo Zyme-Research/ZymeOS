@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [66] #108 — zyme-canvas: extract Promise's canvas into a shared crate (2026-10-24)
+What: new library `crates/zyme-canvas` 0.1.0 holds Promise's canvas: camera, piece (flatten, below-cache, off-canvas images, kept warps), brush engine (brush/reveal/smudge), warp, scale, rect, the key dispatcher's machinery and Shift from winit (`keys`), the tool kinds and hooks (`tool`), and the gesture state machine (`Canvas<T: Tool, B: Budget<T> = Unlimited>`). Promise 0.9.1 runs on it, behaviour unchanged: it keeps its tools, letters, budgets, blind import, key table, UI and wiring.
+Where: PR #112
+Choices:
+- Budgets go through a trait, `Budget<T>` (`can_use`, `spend`). The canvas holds it as `canvas.budget`, asks it before choosing a tool, before a press and before showing a lattice, and spends at a release that marked. `Unlimited` means no limits. Tools are any `T: Tool` mapped to a `Kind`; `Kind` is a tool set of its own, so Z can do `Canvas::new(&Kind::ALL, Unlimited)`.
+- `press` → `Pressed` (Started/NoLayer/Spent/Missed) and `release` → marked: these are the gesture boundaries for [68]'s undo. The status text stays Promise's.
+- Keys: a plain `KeyPress`, `Scope<C, A>`, generic `dispatch`, the canvas's own scopes `gesture` (Esc, `[ ]`) and `navigation` (Space, Ctrl, `0`) returning `CanvasKey`, plus `sheet()` rows. Promise's `Action` wraps them as `Action::Canvas`. The winit hook is `keys::follow_winit_shift(window, f)`; the `unstable-winit-030` feature moved to zyme-canvas.
+- **Overlays left in Promise's `ui/app.slint`** (ring, lattice, handles, matte, off-canvas images): [67] must share them, most simply as a canvas-view component in zyme-app's `@zyme` library.
+- Gesture tests moved to `canvas.rs` over `Kind` with a counting test budget; Promise keeps io/save/budget/key-table tests. `Piece: Default` (Clippy). `zyme-canvas` is in workspace deps with dev `opt-level = 3`. zbuild needs nothing (no `[package.metadata.deb]`).
+- Verified: `cargo test --workspace` (canvas 73 + 4 ignored, promise 16), `cargo clippy --workspace --all-targets` clean, warp_timing unchanged, release Promise launched under a throwaway HOME/XDG_CONFIG_HOME. Not driven by hand.
+Files: crates/zyme-canvas/*, crates/zyme-promise/{src/main.rs,src/keys.rs,src/tools.rs,ui/app.slint,Cargo.toml}, Cargo.toml, Cargo.lock, apps/promise.md, apps/z.md, components.md
+
 ## [64] #101 — Promise: resize handles on the current layer, with Move only (2026-10-24)
 What: zyme-promise 0.9.0. While Move is the tool, the current layer shows its bounds (a hairline, light over dark) and eight 10 px handles, a screen-only overlay that follows the camera. A press within 14 screen px of a handle resizes: a corner scales freely and Shift keeps its aspect, an edge scales one axis, the opposite side stays put, clamped to 1–8192 px (no flip). A press elsewhere moves the layer. The drag previews at display scale; the release resamples the press's pixels once at full resolution. Free; Esc puts the layer back byte for byte; a resize ends a kept warp lattice; Save waits for the release.
 Where: PR #106
