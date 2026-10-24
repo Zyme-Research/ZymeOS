@@ -5,7 +5,7 @@ priority: P1
 constraint: other
 platforms: linux, mac, windows
 connects: [file-format, file-browser, brush-format, app-template]
-updated: 2026-10-22
+updated: 2026-10-24
 ---
 
 # Promise
@@ -44,7 +44,7 @@ A simple collage tool with no undo. Images drop in as layers, from the server or
 ## 3. Leaning
 
 - **No-undo is tool behaviour, not a format flag** (`CONTEXT.md` §8, item 5). The later idea still applies: the manifest could record that a piece was made without undo, and with what budgets, so the constraint becomes a property of the work.
-- **Brush engine as in Zyme Draw:** a softness setting (0 is a hard edge), a dab every 35% of the radius, settings fixed for the length of a stroke, dabs piling up within a stroke but never past its strength. Sizes are in canvas pixels, 10–600. No pen pressure in the MVP.
+- **Brush engine as in Zyme Draw:** a softness setting (0 is a hard edge), a dab every 35% of the radius, settings fixed for the length of a stroke, dabs piling up within a stroke but never past its strength. Sizes are in canvas pixels, 10–600, *until [56] moves them to screen pixels, 6–300 (`core/app-feel.md` §3.3, decided 24 October 2026)*. No pen pressure in the MVP.
 - **First budgets, to be tuned by using it:** blur 12, noise 6, erase 16, smudge 10, warp 5, imports 8 (`crates/zyme-promise/src/tools.rs`).
 - **The canvas is 1600 × 2000**, 4:5 as Zyme Draw's, shown on white paper. The saved `.zyme` keeps its transparency.
 
@@ -102,3 +102,4 @@ A canvas and a layer list. Import drops a random image from the input folder as 
 - **brush-format:** brushes could take a `.zb` mask as their dab shape later.
 - **io:** `zyme-io`, the central input/output config (`io.json`) and the draw every import comes from (was the Pool).
 - **app-template:** built on `zyme-app` with `zbuild new promise`.
+- **app-feel:** `core/app-feel.md`, the rules harvested from Zyme Draw; Promise takes each one that touches a component it has ([55]–[60]).

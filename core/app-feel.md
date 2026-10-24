@@ -1,0 +1,258 @@
+---
+type: core
+status: specced
+priority: P1
+platforms: linux, mac, windows
+connects: [design-system, app-template, promise, brush-format, file-browser, io]
+updated: 2026-10-24
+---
+
+# How apps feel
+
+*Harvested from Zyme Draw (`github.com/stewratt/zymeDraw`: its docs, its design history in `archive/`, 183 commits and the editor code) on 24 October 2026, and settled the same day. The author confirmed the camera and pixel rules one by one and struck two; for the rest, the author asked for the rules that hold for both Zyme Draw and Promise, with **Promise's ethos winning wherever they conflict**: commitment to a destructive workflow, no undo, a finite number of uses per tool.*
+
+*So: every rule in §3 is **[decided]** for every app, unless it's marked **Zyme Draw only** (an opinion of that app, not carried over) or listed as struck (§3.15). Where Promise already has the component a rule is about, the rule is Promise's to adopt, through the issues in §7.*
+
+## 1. Purpose
+
+Zyme Draw took months of back-and-forth to feel right: how the canvas moves, how a brush behaves, which key does what, where the commit button sits, what a notice says. Most of those answers aren't about cards. They're about how any image-making app should behave in the hand. This file holds those answers once, so a new app starts from them instead of rediscovering them, and so the crates that carry them have a spec to be checked against.
+
+It covers **behaviour and feel**: input, camera, brushes, keys, commitment, panels, feedback, words, files. It does not cover the look: colours, type, line weights and radii are Desktop language v0, in `zyme-app/ui/theme.slint` (§2).
+
+**What stays out.** Zyme Draw is one opinion of one tool. Cards, decks, draw order, chance, acts and the Coda stay with it (§3.14). Where a card mechanic hides a general principle, the principle is stated here on its own terms.
+
+## 2. Decided elsewhere
+
+- **The look is Desktop language v0** (`decisions-log.md`, 13 October 2026): ground `#1A1A1A`, ink `#E9E9E3`, one 1px line, zero radius, interaction on the border, one alarm hue `#A9FF00`, Inter and JetBrains Mono, in `crates/zyme-app/ui/theme.slint`. *Zyme Draw's own values (`#252527`, Work Sans, DM Mono, a paper texture under translucent panels) are not imported. Its methods are: every value a named token, colour only where it carries meaning.*
+- **The portability rule** (`CONTEXT.md` §4.5): everything below is written for wgpu/Slint on three platforms. Where Zyme Draw's answer was a browser workaround, the port note says what replaces it.
+- **Undo is each app's own call, and there's no house rule.** Promise has none, as its point (`apps/promise.md` §2). Zyme Draw had undo inside a tool and none across a commit. Rules here never assume an undo exists.
+
+## 3. The rules
+
+*Each rule carries its reason in italics. **Hard-won** marks one Zyme Draw reached only after trying something else first. Sources are in Zyme Draw unless they say otherwise.*
+
+### 3.1 The canvas and the camera
+
+*Confirmed by the author, rule by rule.*
+
+- **A pasteboard, not a porthole.** The artboard sits fixed in a dark void and the camera roams over it. The camera moves the view, never the document. *The Photoshop and PureRef feel: drag it around, zoom it to fill, never lose it.* **Hard-won:** a fixed canvas, then a lens clamped to 0.5–8×, then this (`canvasNav.js`, b6b7265).
+- **Zoom with Ctrl/Cmd + scroll, toward the cursor.** Plain scroll does nothing. Zoom is multiplicative and continuous (`zoom *= 1 − Δy × 0.0018`, tuned for a trackpad), from **0.1× to 8×** of the canvas's own pixels. The point kept still is the cursor's *screen* point, not its scene point. *Using the scene point was a latent bug that only matched at 1×.* **Port note:** winit gives line deltas for a mouse wheel and pixel deltas for a trackpad; normalise them before the 0.0018.
+- **Pan with Space + drag or Ctrl/Cmd + drag.** One modifier is the navigation key for zoom and pan both. *Space is Photoshop's hand; Ctrl is already the zoom key, so one habit covers both.* **Hard-won** (f2fbb28), with these details, each one a bug first:
+  - **Arm on key-down, not mouse-down.** By the press, the hit test has already chosen what you grabbed.
+  - **Holding the key changes nothing.** Only a drag pans.
+  - **While armed, every other pointer consumer stands down:** a pan never also paints, moves or warps, and never spends a use.
+  - **Ignore Space's key-repeat**, and stay armed until *both* keys are up.
+  - **Losing window focus disarms.** *Alt-Tab and Cmd-Tab swallow the key-up and leave a stuck hand.*
+  - **On macOS, suppress the context menu only while the modifier is held** (Ctrl+click opens it).
+- **A soft clamp keeps the artboard findable:** at least **96 screen px** of it stay in the window on each axis. *It replaced a hard edge-pin, so the void around the page is usable.* Tune the feel by using it; don't ship the first constant.
+- **`0` fits and centres** the artboard at **0.9** of the window (*"a breath of void, so it reads as a floating page"*). It's the one re-fit entry point: the key, a window resize and every change of context (New, opening a piece) all call it.
+- **Content off the artboard shows the crop live:** the outside dimmed (`rgba(18,18,20,0.62)`, one even-odd fill so no seams) plus a hairline edge. Never hard-clip. *The edge line matters because overhanging content covers the page's edge exactly when the boundary matters most.*
+- **Overlays are a screen-only pass.** The crop matte, the brush ring, guides and lattice nodes are drawn over the scene and never reach a save or an export.
+
+### 3.2 Pixels: what you see and what you keep
+
+*Confirmed by the author, rule by rule.*
+
+- **A full-resolution master is the truth; the screen is a proxy.** Saves and exports read the master, never the screen, and every one goes through one choke point. *Zyme Draw's first export upscaled the screen 3×, which went blurry after the first flatten.* Promise already works this way: the canvas buffer is the master, and Save flattens from the layers.
+- **Preview cheap, commit once.** While a gesture runs, preview at display scale (sharper at rest, coarser under the hand); the full-resolution result is made once, at release. The shape never changes on release, only its sharpness. *Mid-drag you're steering, and frame rate is worth more than sharpness.*
+- **The preview must match the export.** Detail generated finer than the preview shows gets averaged away on screen, so the saved piece looks different from the one you made. Generate detail at a scale that survives the preview, and test that preview equals output. **Hard-won** (7cb44d3: grain per master pixel, shown at ⅓ scale, made exports grainier than the editor).
+- **A commit and the next state land in one frame.** Never paint the empty in-between.
+- **New images land fitted within 65% of the artboard**, aspect kept, centred; when several land, each cascades 36 px down and right of the last *so every one stays grabbable*. Each keeps its native-resolution source however small it's shown.
+- **Snap pixel copies to the master grid** (marquees, stamps) so a commit lands 1:1 without resampling. A drag under 6 px a side is a click, not a selection.
+
+### 3.3 Brushes
+
+*Promise already carries the engine's numbers (`apps/promise.md` §3, §6): 35% dab spacing, dabs piling up within a stroke but never past its strength, one falloff curve. These are the rules around them.*
+
+- **Brush size is in screen pixels; zoom is the precision control.** The zoom is divided out in exactly one place. *"Zoom is the precision control, the slider the coarse one." Before, zooming in grew the stroke, defeating the reason to zoom.* **Hard-won** (0e59b42). Promise moves to this when it gets a camera.
+- **Size from 6 to 300**, one range for the slider, the keys and the drag-resize. Open each tool at the size it's actually used at.
+- **The sliders describe the brush in your hand, not the picture:** settings snapshot at the press and lock at release.
+- **One falloff curve everywhere.** Solid core `0.25 × (1 − softness)` of the radius, then alpha `(1 − t)^(1 + 2 × softness)`. *Otherwise "soft" means two things.* One seeded generator for anything random in a stroke.
+- **Dabs are ellipses in the target's space** (radius ÷ scale on each axis), wherever a layer can be scaled: *a squashed image must not squash the brush.*
+- **Express rates per radius travelled**, converted to per-dab in one place, so spacing can be retuned without changing the feel. Deposit a **fraction** per dab. **Hard-won:** full-strength dabs banded at the dab interval (6a6ebe8). Floor smudge spacing at 0.08 of the radius in 8-bit (*below ~0.05 the change rounds away*).
+- **A brush's cost scales with the brush, not the canvas:** dab-sized work, no full-canvas reads per dab. An expensive effect is made once per stroke and warmed at the defaults, so the first stroke doesn't pay at the press.
+- **Open faint and let strokes build.** **Hard-won:** an influence went 15% → 30% (*"too faint"*) → back to 15% (*"30% settles too much grain on the first stroke to build up from"*). Every tuning commit says the felt reason. *This matters more with a budget: a stroke that overshoots can't be taken back, and it cost a use.*
+- **A warp lattice keeps the gesture:** guides drawn along the real surface, not node to node, *or they promise a crease the warp doesn't have*; a change of density resamples the current shape rather than resetting it. Keep the Catmull-Rom surface and the normal-direction skirt (`warpMesh.js`).
+- **No pressure, smoothing or stabiliser.** Raw points joined by straight segments. Left out on purpose until an app asks for them.
+- *Zyme Draw only:* **the brush circle chooses the target** (topmost layer within the radius). *Promise works on the current layer, which is its own decided rule.*
+- *Zyme Draw only:* **mask erasing with conceal, restore and soften.** *Restore is an undo by another name; Promise's erase writes pixels for good.*
+- *Zyme Draw only:* **tools opening on a random setting** (a hue ±20°, a seed).
+
+### 3.4 Keys
+
+- **One hand on the keys, one on the mouse.** The mouse makes the art; keys change tools and fire the primary action. No key should need a look away from the canvas.
+- **One dispatcher, scoped:** most specific scope first (an open panel, then the tool, then global). No key has two meanings in one context. A handler can decline a key so it falls through; only the one that acts consumes it.
+- **Borrow artists' conventions over logical first letters**, and never steal keys the shell or the compositor owns.
+- **Mod is Cmd on macOS and Ctrl elsewhere.** Match keys that change under Shift by physical key where the toolkit allows (`[`, `]`). Never dispatch Alt combinations (macOS Option characters).
+- **A focused text field gets every key**; the check lives in the dispatcher, not in each handler.
+- **Shift + a key is the bigger or inverse version of it**, never something unrelated.
+- **Brush size keys, everywhere a brush exists:** `[` / `]` size ±5 (Shift ±10, in screen px). **Shift + drag** on the canvas resizes: the ring anchored at the press, 1 px dragged = 1 size unit, right grows, the slider following. A resize is never a stroke and never spends a use.
+- **Keys and the panel share one setter**, so the panel always shows what the keys did.
+- **Esc backs out one level and never commits.** A panel open: it closes. A drag in progress that hasn't marked anything: it's abandoned. Otherwise the key falls through.
+- **Destructive actions never sit on a bare letter.** **Hard-won:** Restart on R was *"too cheap"* for something that destroys the piece and moved to Shift+R. *"It destroys the piece, so it takes two keys."*
+- **Weighty, irreversible choices are click-only**, never Enter, *so a fast double-press can't confirm them* (1addaa8). In Promise: New, which ends the piece and its budgets.
+- **Leave ceremonial moments unbound**, and don't bind keys nobody asked for (digits for strength were proposed and rejected).
+- **Discoverable without a tutorial:** every control's hover names its key ("Blur — B"), and one Keys sheet lists them. The sheet is modal and swallows keys; Esc or a click closes it.
+- *Zyme Draw only:* **the mask grammar** (E erase, R restore, S soften, W arrange, X swap, H hard/soft). *Promise's tools keep their own letters (V, B, N, E, S, W, I).*
+- *Zyme Draw only:* **arranging keys** (arrows nudge, `,` `.` rotate, `-` `=` scale). *Promise moves layers freely by hand; add these only if layers gain rotation and scale.*
+
+### 3.5 Commitment and the irreversible
+
+*The most relitigated area in Zyme Draw, and the heart of Promise. The card version ("the deck is the button") stays with Zyme Draw; these are the principles under it.*
+
+- **A destructive step needs a felt boundary, and it can be motion rather than friction.** *Zyme Draw tried a second press, then nothing, then a reveal overlay, before the flip itself became the boundary.* In Promise the boundary is the release: the stroke is in the pixels, and the tool's button wears down as it's spent.
+- **Every unit of work ends the same way.** A tool never inverts the universal gesture. **Hard-won** (942030e, f608f4b, f7c8e89). In Promise every mark ends at release.
+- **Spend only what was used.** A press that never moved, a press away from a warp node, a pan, a resize: none of them is a gesture, and none costs a use. An import is spent only once its picture lands (Promise already does both).
+- **The primary action sits in one fixed place**, and stays physically away from other controls. **Hard-won:** a commit button a few px from another made a near-miss fire the wrong one (4ec02f8).
+- **A slow step shows its correct partial result at once** and says, beside the canvas, what it's still waiting for. No spinner.
+- *Zyme Draw only:* one action that commits and deals the next card; Enter as "advance"; the review beat held after a commit; previewing a returning image before it goes live; pulling prints of earlier states. *Promise has no rounds to advance and no earlier states to show.*
+
+### 3.6 Panels and controls
+
+- **Canvas takes the elastic space; a fixed side panel holds the controls.** Its order: a small uppercase header, the tool's name, its controls. The panel never scrolls as a whole; one region inside it does.
+- **The panel knows nothing about specific tools.** Each tool declares its controls and defaults, and the panel renders what it's given. A tool never flattens the image itself; the host does.
+- **One shared brush block**, never copied into a tool: *"a private copy would be the same block, drifting."* A shared component takes plain props, with no "which app am I in" flag.
+- **A control row is three columns:** label, control, value (mono, with its unit: `40px`, `15%`, `12°`). Values from 0 to 1 show and edit as whole percentages.
+- **Hide controls that don't apply; don't disable them.** But a disabled control that still carries information stays readable. *A spent tool in Promise is the decided exception: it stays, faded, as the record of what was spent.*
+- **Modes are icons with hover names**, plus a hint line saying what the active one does. *"The words were hard to teach."*
+- **One behaviour is one tool**, not a mode in a dropdown. A global effect always has an amount control.
+- **A reset appears only once its value has moved off the default.**
+- **Keep the work visible while deciding anything about it.** Resolve the choice beside the canvas. If an overlay must cover it, the overlay shows the current work.
+- **A full-screen decision owns its one action;** the other primary controls go rather than sitting inert.
+- **Captions go outside the art**, never on it under a scrim. **Reading surfaces are solid.**
+- **Handles get a fat hit area:** 14 screen px.
+- **On-canvas guides read on any ground:** a light line over a dark one, at a width independent of zoom. (Promise's brush ring already does this.)
+- **Mark a selected swatch with an outline outside it**, not a border change: *the chip is its colour.*
+- *Zyme Draw only:* undo and redo as the last row of a tool's controls.
+
+### 3.7 Choosing images
+
+*Zyme Draw only, for now: Promise's import is blind. Kept for the next app that shows images to choose from.*
+
+- Images being chosen get the largest cells the area allows and never scroll; the shape follows the count (≤ 3: one row; ≤ 8: two; else three). *"The images are the entire decision."*
+- Things that must stay legible scroll instead of shrinking past a minimum size.
+- Click to take, click again to put back, then confirm; selected tiles carry a small uppercase badge; a footer reads the selection back.
+- A preview with nothing to compare shows the image whole.
+
+### 3.8 Feedback, notices, motion
+
+- **Nothing changes out of sight.** When something is used up or goes, a one-line notice says so. **Hard-won:** a quietly spent token read as a bug (*"the thumbnail was gone"*). In Promise: a tool running out.
+- **A notice is one-shot and cleared by the user's next action, not a timer**, *so it can't be missed*. One slot; the newest wins. It slides in over 320 ms from −6 px.
+- **Motion has weight: a press, a print. Never arcade.** No confetti, no bounce, 0% overshoot: *"motion that flatters is wrong."* 120–150 ms for hover and borders (`Theme.border-motion`), ~320 ms for a notice, ~400–560 ms for the one big transition. Every animation has a reduced-motion version with none.
+- **The commit is the moment that most needs choreography.** *The most consequential moment in the app was visually a no-op.* Play it after the frame is drawn, never over a half-drawn one.
+- **Sound, if any, rides the motion, not the input**, attached to the animation so every surface gets it.
+- **Things arriving stay quiet:** *a supply line, not a feed with badges.*
+
+### 3.9 Words
+
+- **Plain mechanics first, then at most one short clause of flavour.** **Hard-won:** "poetic, not literal" overshot, and 44 strings were rewritten.
+- **The legibility clause: the register isn't total.** Creative surfaces can carry flavour; utility and navigation are named plainly. **Hard-won:** "Fitting the machine tools" *actively obscured an error*.
+- **Pick one register and hold it.** Name tools for the gesture, not the algorithm. A name should be understood from watching someone use it once. Design-conversation vocabulary never reaches the UI.
+- **Commitments take active verbs:** "Keep it", not "Leave it". Buttons are verbs.
+- **Busy labels are a verb and a real ellipsis** ("Importing…"). Never personify (*"The folder is empty"*, not *"…has nothing to offer"*). Degraded copy says what failed and what to do next.
+- **Titles are short and uppercase; hints are full sentences about what happens next.** Lists use a middle dot. One name per moment. Tooltips are literal.
+- **Ids are permanent; display names are free.** A rename of an id is its own commit, ending with a grep for the old id that comes back empty.
+- **All of an app's copy in one place**, with `{token}` placeholders. *How, in Slint, is open (§4).*
+
+### 3.10 Files, folders and settings
+
+*Mostly Zyme OS's already (`zyme-io`, `io.json`, Files' pickers); where Zyme OS has its own answer, it wins.*
+
+- **Never hard-code folders.** Keep them per machine; a missing settings file means "nothing saved yet". A partial save merges. Store the resolved path.
+- **Settings are hot:** re-read at the next boundary, never mid-gesture, never needing a restart.
+- **Validate per field, in plain words, under the field.**
+- **Re-read input folders on every draw**, *so a folder still filling feeds later picks.* A dead source fails as one broken item, never a dead session.
+- **Saves never overwrite by surprise**, and the output folder is checked when it's written to. A done state says where the file went.
+- **A stale saved file degrades:** unknown ids dropped, never a crash.
+- **State you can `ls` is state you can trust.**
+
+### 3.11 Optional machinery, loading and errors
+
+- **Optional heavy dependencies degrade; they never block.** Offer them, install in the background, let declining be fine. Mark them installed only after every step succeeded.
+- **Nothing hangs forever on "Loading…".** Every surface has an error state that prints the error.
+- **Load heavy pieces when they're first needed**, and say the first use is slow.
+
+### 3.12 Performance and measuring
+
+- **Measure before adding a degraded mode.** Rendering the same way at every moment avoids a *settle-pop on release*.
+- **Coalesce input to one render per frame** (Promise: #51).
+- **Measure where the work actually happens.** On Canvas2D, per-stage timings lied twice. **Port note:** on wgpu, time GPU work with timestamp queries.
+- **Keep scaling near 1:1:** downscale once per size (a mip level) and draw at about its own size.
+- **Ship compressed assets, keep originals** (`pngquant --quality=70-95`, lower only after a visual check).
+
+### 3.13 Working method
+
+- **Fill in a spec sheet before code.** The lines that resist an answer are the remaining design work.
+- **Build hollow end-to-end first** so pacing is cheap to tune; put the risky technology early.
+- **Tuning knobs live in one place** (Promise: `tools.rs`), and every tuning commit says the felt reason. Change one thing per try.
+- **The debug loop:** health check → drive the real app → triage (crash > error > broken behaviour > visual > cosmetic) → fix the root cause → prove it with before/after pixels → log it. It never "fixes" a designed mechanic.
+- **Read-audit shared code for one-app assumptions.**
+- **Release checks assert what was published.** *Exit 0 proves nothing.*
+
+### 3.14 Stays with Zyme Draw
+
+- The deck as the button; dealing; the flip as the turn separator; the opening pick of two; Stash Return; acts, death cards and the Coda; Delay tokens; deck sizes.
+- No undo across commits as a *mechanic of rounds*, history cleared at commit.
+- "Not a game": the ban on play, win, score and turn exists because Zyme Draw borrows game mechanics. The general part is §3.9's "pick one register".
+- Set knowledge free, order never shown.
+- Place green and stash amber, the card corner, the flip and its sound.
+
+### 3.15 Struck
+
+- **A tool constrains the shared camera with a zoom band** rather than owning the view (Zyme Draw's `focusRect`, `setZoomBounds`). *Struck by the author, 24 October 2026.*
+- **The artboard is not the buffer: pass the document size explicitly to all geometry.** *Struck by the author, 24 October 2026.*
+- **No standing progress meters.** *Promise's wearing buttons are a standing meter of what's left, and that's decided.*
+- **Errors need no colour.** *Zyme OS has the alarm hue for exactly that.*
+- **Translucent chrome over the canvas.** *Desktop language v0 is opaque.*
+
+## 4. Open questions
+
+- **The copy file in Slint.** One place for an app's strings: Slint's `@tr` translations, a TOML file loaded by `zyme-app`, or Fluent? Not needed until a second app shares wording.
+- **Sound.** Does Zyme OS have sound at all, and is it the shell's or each app's?
+- **Machine-readable.** The design system is decided to be machine-readable (`CONTEXT.md` §4). Is this file its behaviour half, beside the Paper page's visual half, and in what form?
+- **Where the camera lives** once a second app has one: `zyme-app`, or a canvas crate of its own.
+
+*Settled 24 October 2026:* brush size is in screen pixels (§3.3); Promise keeps its own tool letters and takes only the size keys from the brush grammar (§3.4); undo is each app's call (§2); zoom runs 0.1–8× of the canvas's own pixels (§3.1); no translucent chrome (§3.15); pressure, smoothing and the rest stay out until an app asks (§3.3).
+
+## 5. Ideas
+
+- **Each rule gets a check:** a test in the crate that carries it (the preview equals the save, Esc never marks, a pan never spends), so the doc and the code can't drift.
+- **A `zyme-app` keymap** with scopes and the focused-field check built in, once a second app needs one.
+- **A copy editor for Slint apps**, Zyme Draw's `tools/copy-editor.html` rebuilt over the one copy file.
+- **The debug loop as a skill**, driving apps through the same paths their tests use.
+
+## 6. Research
+
+Zyme Draw, where each part came from:
+
+- `hotkeys.md` (the key system and its reversals), `ui_design_notes.md`, `CLAUDE.md` (tone and the legibility clause), `WORKLOG.md`.
+- `to_do/canvas_pasteboard_plan.md` (the camera), `to_do/copy_audit.md` (the copy rewrite), `to_do/app_plan.md`, `to_do/server_plan.md`.
+- `archive/` (v3, v4 and the redesign; `ui_flexibility_audit.md`; `debug_loop.md`), `card_anatomy.md` (the spec sheet).
+- Code: `frontend/src/editor/canvasNav.js`, `brushCore.js`, `smieerSession.js`, `warpMesh.js`, `masterRaster.js`, `artboardMatte.js`, `keymap.js`, `sessionBindings.js`, `cards/maskControls.jsx`, `cards/registry.jsx`, `GridPicker.jsx`, `copy/uiText.js`, `backend/image-source.js`.
+- The commits most often cited: 1fbf955 (one action commits), f2fbb28 (one navigation modifier), b6b7265 (the pasteboard), 0e59b42 (screen-constant brush), b619793 (preview resolution, measuring, warp), 7cb44d3 (preview equals export), f7c8e89 (every unit ends the same way).
+
+## 7. MVP
+
+**How this file is used.** A new app starts by reading §3 and saying, per section, where it differs and why; those differences go in its own piece file. A shared crate cites the rules it implements.
+
+**Promise first.** Each rule that touches a component Promise already has becomes Promise's, built in Promise and lifted into a shared crate only when a second app needs it (*simplest viable first*):
+
+| Issue | Rules | Promise today |
+|---|---|---|
+| [55] The camera | §3.1 | A fixed fit at 0.94; no zoom, no pan; strokes start only on the canvas; layers clipped at its edge |
+| [56] Brush size in screen pixels | §3.3, §3.4 size keys | Canvas px 10–600; `[ ]` ±20; no Shift + drag |
+| [57] Keys | §3.4 | Bare letters in one `key-pressed`; no Keys sheet; hovers don't name keys; Esc only closes Settings |
+| [58] Warp previews at display scale | §3.2, §3.3 lattice, §3.6 handles | ~60 ms per drag step on a 1000 px layer; nodes drawn without the surface |
+| [59] Grain that survives the preview | §3.2 | Grain per canvas pixel, softened on screen at fit |
+| [60] Imports cascade | §3.2 | Each import lands at the same centre |
+| — | §3.8 notices, §3.4 New click-only | Already: "Blur is spent." on the status line, cleared by the next mark; New is a button, asked twice on an unsaved piece |
+
+The card app is rebuilt later, on top of what these leave behind.
+
+## 8. Connects to
+
+- **design-system:** the behaviour half of it; the visual half is Desktop language v0 (`theme.slint`, the Paper file).
+- **app-template:** `build/template/` should carry the keymap, the camera and the copy file once they're shared.
+- **promise:** the first app to take each rule (§7).
+- **brush-format:** brushes and their size keys.
+- **file-browser, io:** §3.10 is mostly theirs already.

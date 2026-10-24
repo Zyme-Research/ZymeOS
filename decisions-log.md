@@ -6,6 +6,19 @@
 
 ---
 
+## 2026-10-24 — how apps feel, harvested from Zyme Draw
+
+*Phase 1 of rebuilding Zyme Draw in Rust: before porting code, pull out the design decisions that took months of back-and-forth, so no app has to rediscover them.*
+
+- **[decided]** **`core/app-feel.md` holds the behaviour and feel rules for every app**, harvested from Zyme Draw's docs, history, commits and code: the camera, preview vs master, brushes, keys, commitment, panels, feedback, words, files, performance, working method. The look stays Desktop language v0 (`theme.slint`); Zyme Draw's colours and fonts are not imported. *Most of Zyme Draw's hard-won answers are about any image-making app, not about cards.*
+- **[decided]** **Promise's ethos wins where the two apps conflict:** a destructive workflow, no undo, finite uses per tool. Undo-shaped rules (undo inside a tool, the restore brush), dealing and advancing, and image grids are marked Zyme Draw only; "no standing progress meters" is struck, since Promise's wearing buttons are one. The author confirmed the camera and pixel rules one by one and struck two (tool zoom bands; passing the artboard size explicitly), then delegated the rest on that principle.
+- **[decided]** **Undo is each app's call; there's no house rule.** **Brush size is in screen pixels** (6–300) once an app has a camera. **Promise keeps its own tool letters** and takes only the size keys and Shift + drag from Zyme Draw's brush grammar.
+- **[decided]** **Promise takes each rule that touches a component it has**, built in Promise and lifted into a shared crate only when a second app needs it: issues [55]–[60] (#92–#97), proposed.
+- **[open]** The copy file in Slint, sound, the machine-readable form, and where the camera lives once shared. → `core/app-feel.md` §4
+- **Not yet decided:** the Rust rebuild of Zyme Draw itself, which reverses two [decided] items in `CONTEXT.md` §4 ("don't refactor desktop Zyme now"; "migrates to Tauri"). It needs its own entry when it starts.
+
+---
+
 ## 2026-10-23 — arm64 builds and an arm64 live ISO
 
 *Issue #90, steps 1 and 2 of `CONTEXT.md` §8 "ARM": the first use is booting Zyme at native speed in UTM on an Apple Silicon Mac.*
