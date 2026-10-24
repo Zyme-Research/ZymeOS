@@ -6,9 +6,12 @@
 //! its blend mode are free.
 //!
 //! Pixels are worked on the CPU, a gesture at a time, and only what changed
-//! is flattened again; Slint draws the result through wgpu.
+//! is flattened again; Slint draws the result through wgpu. The canvas sits
+//! on a pasteboard under a camera (Ctrl/Cmd + scroll zooms, Space or Ctrl/Cmd
+//! + drag pans, `0` fits), which moves the view and never the piece.
 
 mod brush;
+mod camera;
 mod piece;
 mod rect;
 mod reveal;
@@ -28,6 +31,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw};
 
+use camera::{Camera, Hand, NavKey};
 use piece::Piece;
 use reveal::{Effect, Reveal};
 use smudge::Smudge;
@@ -86,6 +90,22 @@ struct Studio {
     /// A redraw is waiting for the next turn of the event loop.
     frame_due: bool,
     status: String,
+    camera: Camera,
+    hand: Hand,
+    /// A pan in progress: the screen point it was pressed at, and where the
+    /// canvas's corner was then.
+    pan: Option<((f32, f32), (f32, f32))>,
+}
+
+/// What a pointer move during a press asks of the window.
+#[derive(Debug, PartialEq, Eq)]
+enum Moved {
+    /// The camera moved: show it.
+    Camera,
+    /// A tool's gesture moved, and asks for a frame.
+    Frame,
+    /// Nothing new to show yet.
+    Nothing,
 }
 
 impl Studio {
@@ -103,6 +123,37 @@ impl Studio {
             confirm_new: false,
             frame_due: false,
             status: String::new(),
+            camera: Camera::new(piece::WIDTH, piece::HEIGHT),
+            hand: Hand::default(),
+            pan: None,
+        }
+    }
+
+    /// A press in the view at the screen point (`x`, `y`). With a navigation
+    /// key held (`control`: Ctrl/Cmd was down at the press, in case its
+    /// key-down went to another window) it starts a pan, which no tool sees
+    /// and which spends nothing; otherwise it's the tool's, in canvas pixels.
+    fn pointer_down(&mut self, x: f32, y: f32, control: bool) {
+        if self.hand.armed() || control {
+            self.pan = Some(((x, y), self.camera.origin()));
+            return;
+        }
+        let (x, y) = self.camera.to_canvas(x, y);
+        self.press(x, y);
+    }
+
+    fn pointer_moved(&mut self, x: f32, y: f32) -> Moved {
+        if let Some((at, origin)) = self.pan {
+            self.camera.pan(origin, x - at.0, y - at.1);
+            return Moved::Camera;
+        }
+        let (x, y) = self.camera.to_canvas(x, y);
+        if self.moved(x, y) { Moved::Frame } else { Moved::Nothing }
+    }
+
+    fn pointer_up(&mut self) {
+        if self.pan.take().is_none() {
+            self.release();
         }
     }
 
@@ -185,6 +236,7 @@ impl Studio {
                     layer.set_pixels(pixels);
                     (layer.props.x, layer.props.y) = (at.0 + dx, at.1 + dy);
                 }
+                self.piece.repixeled();
                 self.piece.touch(old.union(self.piece.layer_rect()));
                 *bent = true;
             }
@@ -273,8 +325,10 @@ impl Studio {
         self.piece = Piece::new();
         self.budgets = Budgets::full();
         self.stroke = None;
+        self.pan = None;
         self.confirm_new = false;
         self.status = String::new();
+        self.camera.fit();
     }
 }
 
@@ -367,6 +421,37 @@ fn redraw(app: &App, studio: &mut Studio) {
     if let Some(image) = studio.piece.redraw() {
         app.set_canvas(image);
     }
+    // A layer moved wholly off the canvas changes nothing on it, but still
+    // shows past its edge.
+    show_overhang(app, studio);
+}
+
+/// The layers that hang off the canvas, shown past its edge under the matte.
+fn show_overhang(app: &App, studio: &mut Studio) {
+    let overhang: Vec<Loose> = studio
+        .piece
+        .overhang()
+        .into_iter()
+        .map(|o| Loose {
+            image: o.image,
+            x: o.at.x0 as f32,
+            y: o.at.y0 as f32,
+            width: (o.at.x1 - o.at.x0) as f32,
+            height: (o.at.y1 - o.at.y0) as f32,
+            opacity: o.opacity,
+        })
+        .collect();
+    app.set_overhang(ModelRc::new(VecModel::from(overhang)));
+}
+
+/// Where the camera has the canvas, and whether the hand is out.
+fn show_camera(app: &App, studio: &Studio) {
+    let (x, y) = studio.camera.origin();
+    app.set_zoom(studio.camera.zoom());
+    app.set_origin_x(x);
+    app.set_origin_y(y);
+    app.set_hand(studio.hand.armed());
+    app.set_panning(studio.pan.is_some());
 }
 
 /// Draws the frame a move asked for on the next turn of the event loop,
@@ -379,6 +464,7 @@ fn ask_frame(weak: slint::Weak<App>, studio: Rc<RefCell<Studio>>) {
         if let Some(image) = s.frame() {
             app.set_canvas(image);
         }
+        show_overhang(&app, &mut s);
         if matches!(s.stroke, Some(Stroke::Warp { .. })) {
             app.set_nodes(ModelRc::new(VecModel::from(s.nodes())));
         }
@@ -439,6 +525,11 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
             Ok(pixels) if s.budgets.spend_import() => {
                 // A fallback note from the draw stays; anything else clears.
                 s.piece.place(name, pixels, drawn.derived_from);
+                // The first picture of a piece starts it from a fit.
+                if s.piece.doc.layers.len() == 1 {
+                    s.camera.fit();
+                    show_camera(&app, &s);
+                }
             }
             Ok(_) => {}
             Err(e) => s.status = format!("Couldn't read {name}: {e}"),
@@ -532,6 +623,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut s = studio.borrow_mut();
         redraw(&app, &mut s);
         show(&app, &s);
+        show_camera(&app, &s);
     }
 
     {
@@ -562,19 +654,27 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_pressed(move |x, y| {
+        app.on_pressed(move |x, y, control| {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
-            s.press(x, y);
+            s.pointer_down(x, y, control);
             redraw(&app, &mut s);
             show(&app, &s);
+            show_camera(&app, &s);
         });
     }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_moved(move |x, y| {
-            if studio.borrow_mut().moved(x, y) {
-                ask_frame(weak.clone(), Rc::clone(&studio));
+            let moved = studio.borrow_mut().pointer_moved(x, y);
+            match moved {
+                Moved::Camera => {
+                    if let Some(app) = weak.upgrade() {
+                        show_camera(&app, &studio.borrow());
+                    }
+                }
+                Moved::Frame => ask_frame(weak.clone(), Rc::clone(&studio)),
+                Moved::Nothing => {}
             }
         });
     }
@@ -583,9 +683,56 @@ fn main() -> Result<(), slint::PlatformError> {
         app.on_released(move || {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
-            s.release();
+            s.pointer_up();
             redraw(&app, &mut s);
             show(&app, &s);
+            show_camera(&app, &s);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_zoomed(move |x, y, delta| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.camera.wheel((x, y), delta);
+            show_camera(&app, &s);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_fit(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.camera.fit();
+            show_camera(&app, &s);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_view_resized(move |width, height| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            if s.camera.set_view(width, height) {
+                show_camera(&app, &s);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_nav_key(move |space, down| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.hand.key(if space { NavKey::Space } else { NavKey::Control }, down);
+            show_camera(&app, &s);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_keys_lost(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.hand.drop_keys();
+            show_camera(&app, &s);
         });
     }
     {
@@ -647,6 +794,7 @@ fn main() -> Result<(), slint::PlatformError> {
             s.new_piece();
             redraw(&app, &mut s);
             show(&app, &s);
+            show_camera(&app, &s);
         });
     }
 
@@ -866,6 +1014,68 @@ mod tests {
         studio.press(800.0, 1000.0);
         studio.piece.choose(0);
         assert!(!studio.piece.holds_below(), "another layer is chosen");
+    }
+
+    /// With the hand armed, by Space, by Ctrl/Cmd or by Ctrl/Cmd held at the
+    /// press, a press and a drag pan the view: no tool sees them, nothing is
+    /// marked or moved, nothing is spent. Released, the next press is the tool's.
+    #[test]
+    fn a_pan_never_spends_a_use() {
+        for tool in Tool::ALL {
+            for how in [Some(NavKey::Space), Some(NavKey::Control), None] {
+                let mut studio = studio_with_a_layer();
+                studio.camera.set_view(900.0, 800.0);
+                studio.tool = tool;
+                studio.piece.redraw();
+                let (before, at, left) = (studio.piece.flat().clone(), studio.piece.layer_rect(), studio.budgets.left(tool));
+                // The layer's corner, where Warp has a node and every tool works.
+                let (x, y) = studio.camera.origin();
+                let corner = (x + at.x0 as f32 * studio.camera.zoom(), y + at.y0 as f32 * studio.camera.zoom());
+                if let Some(key) = how {
+                    studio.hand.key(key, true);
+                }
+                studio.pointer_down(corner.0, corner.1, how.is_none());
+                assert!(studio.stroke.is_none(), "{}: no tool took the press", tool.name());
+                for i in 1..=4 {
+                    assert_eq!(studio.pointer_moved(corner.0 + 20.0 * i as f32, corner.1 + 9.0 * i as f32), Moved::Camera);
+                }
+                studio.pointer_up();
+                studio.frame();
+                assert!(close(studio.camera.origin(), (x + 80.0, y + 36.0)), "{}: the view moved", tool.name());
+                assert_eq!(studio.budgets.left(tool), left, "{}: nothing spent", tool.name());
+                assert_eq!(studio.piece.layer_rect(), at, "{}: the layer stayed", tool.name());
+                assert!(*studio.piece.flat() == before, "{}: nothing marked", tool.name());
+
+                // Disarmed, the same press is the tool's again, in canvas pixels.
+                studio.hand.drop_keys();
+                let (x, y) = studio.camera.origin();
+                let corner = (x + at.x0 as f32 * studio.camera.zoom(), y + at.y0 as f32 * studio.camera.zoom());
+                studio.pointer_down(corner.0, corner.1, false);
+                assert!(studio.stroke.is_some(), "{}: the tool takes it", tool.name());
+                studio.pointer_up();
+            }
+        }
+    }
+
+    fn close(a: (f32, f32), b: (f32, f32)) -> bool {
+        (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3
+    }
+
+    /// A press off the canvas still reaches the tool: a move or a stroke can
+    /// start in the void.
+    #[test]
+    fn a_stroke_can_start_off_the_canvas() {
+        let mut studio = studio_with_a_layer();
+        studio.camera.set_view(900.0, 800.0);
+        studio.tool = Tool::Move;
+        let x = studio.piece.layer().map(|layer| layer.props.x);
+        // Left of the canvas, in the void.
+        let (ox, oy) = studio.camera.origin();
+        studio.pointer_down(ox - 40.0, oy + 300.0, false);
+        studio.pointer_moved(ox - 40.0 - 36.0, oy + 300.0);
+        studio.pointer_up();
+        // 36 screen pixels at 0.36 is 100 canvas pixels.
+        assert_eq!(studio.piece.layer().map(|layer| layer.props.x), x.map(|x| x - 100));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 // Promise: a collage tool with no undo. The tools run down the left, each
-// fading as its strokes are spent; the canvas is in the middle; the tool's
+// fading as its strokes are spent; the canvas is in the middle, a page on a
+// pasteboard under the camera; the tool's
 // settings and the layers are on the right. Import, Settings, New, Save and Save As
 // are along the top; Settings opens a panel under it with the input and output
 // folders, which are Promise's entry in the central io.json.
@@ -28,6 +29,17 @@ export struct LayerRow {
 export struct Node {
     x: float,
     y: float,
+}
+
+// A layer that hangs off the canvas: its own pixels and where it lies, in
+// canvas pixels. Only what's past the canvas's edge shows.
+export struct Loose {
+    image: image,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    opacity: float,
 }
 
 component Label inherits Text {
@@ -147,6 +159,15 @@ export component App inherits AppWindow {
     // The current layer's blend mode, as an index into the five, or -1.
     in property <int> blend: -1;
     in property <[Node]> nodes;
+    in property <[Loose]> overhang;
+    // The camera: screen pixels per canvas pixel, and where the canvas's
+    // top left corner is in the view, in screen pixels.
+    in property <float> zoom: 0.36;
+    in property <float> origin-x;
+    in property <float> origin-y;
+    // A navigation key is held, so a press pans; and a pan is under way.
+    in property <bool> hand;
+    in property <bool> panning;
     in property <string> status;
     // The settings panel: the folders as set, shown with ~, and what to say
     // under each (a missing one, where Save opens).
@@ -166,9 +187,19 @@ export component App inherits AppWindow {
     callback layer-chosen(int);
     callback blend-chosen(int);
     callback settings-changed();
-    callback pressed(float, float);
+    // Pointer events in the view, in screen pixels from its top left; the
+    // press says whether Ctrl/Cmd was down.
+    callback pressed(float, float, bool);
     callback moved(float, float);
     callback released();
+    // Ctrl/Cmd + scroll at a point, by the wheel's vertical delta.
+    callback zoomed(float, float, float);
+    callback fit();
+    callback view-resized(float, float);
+    // Space (true) or Ctrl/Cmd went down or up; key-repeats aren't passed.
+    callback nav-key(bool, bool);
+    // The keys went elsewhere (the window lost focus): the hand drops.
+    callback keys-lost();
     callback choose-input();
     callback choose-output();
 
@@ -177,7 +208,23 @@ export component App inherits AppWindow {
 
     keys := FocusScope {
         init => { self.focus(); }
+        focus-lost(reason) => { root.keys-lost(); }
+        key-released(event) => {
+            if event.text == " " { root.nav-key(true, false); return accept; }
+            if event.text == Key.Control { root.nav-key(false, false); return accept; }
+            reject
+        }
         key-pressed(event) => {
+            // The navigation keys arm the hand on their way down; holding
+            // them changes nothing until a drag.
+            if event.text == " " {
+                if !event.repeat { root.nav-key(true, true); }
+                return accept;
+            }
+            if event.text == Key.Control {
+                if !event.repeat { root.nav-key(false, true); }
+                return accept;
+            }
             if event.modifiers.control && (event.text == "s" || event.text == "S") {
                 if event.modifiers.shift {
                     root.save-as();
@@ -200,6 +247,7 @@ export component App inherits AppWindow {
             if event.text == "s" { root.tool-chosen(4); return accept; }
             if event.text == "w" { root.tool-chosen(5); return accept; }
             if event.text == "i" { root.import(); return accept; }
+            if event.text == "0" { root.fit(); return accept; }
             if root.brush && (event.text == "[" || event.text == "]") {
                 root.size = clamp(root.size + (event.text == "]" ? 20 : -20), 10, 600);
                 root.settings-changed();
@@ -282,22 +330,65 @@ export component App inherits AppWindow {
                 }
                 VRule { }
 
-                // The canvas, as large as fits.
+                // The pasteboard: the canvas in a dark void, under the camera.
                 view := Rectangle {
-                    property <float> scale: min(self.width / 1px / root.canvas-width, self.height / 1px / root.canvas-height) * 0.94;
+                    background: #0e0e0f;
                     clip: true;
+                    changed width => { root.view-resized(self.width / 1px, self.height / 1px); }
+                    changed height => { root.view-resized(self.width / 1px, self.height / 1px); }
+
+                    // What hangs off the canvas, under it: the canvas covers
+                    // the rest.
+                    for loose in root.overhang: Image {
+                        source: loose.image;
+                        x: (root.origin-x + loose.x * root.zoom) * 1px;
+                        y: (root.origin-y + loose.y * root.zoom) * 1px;
+                        width: loose.width * root.zoom * 1px;
+                        height: loose.height * root.zoom * 1px;
+                        opacity: loose.opacity;
+                    }
 
                     picture := Image {
                         source: root.canvas;
-                        width: root.canvas-width * view.scale * 1px;
-                        height: root.canvas-height * view.scale * 1px;
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
+                        x: root.origin-x * 1px;
+                        y: root.origin-y * 1px;
+                        width: root.canvas-width * root.zoom * 1px;
+                        height: root.canvas-height * root.zoom * 1px;
+                    }
+
+                    // The crop: everything off the canvas dimmed, one
+                    // even-odd fill, and a hairline at the edge, since what
+                    // hangs over it hides the edge just when it matters.
+                    Path {
+                        width: parent.width;
+                        height: parent.height;
+                        viewbox-width: self.width / 1px;
+                        viewbox-height: self.height / 1px;
+                        fill: rgba(18, 18, 20, 0.62);
+                        fill-rule: evenodd;
+                        MoveTo { x: 0; y: 0; }
+                        LineTo { x: view.width / 1px; y: 0; }
+                        LineTo { x: view.width / 1px; y: view.height / 1px; }
+                        LineTo { x: 0; y: view.height / 1px; }
+                        Close { }
+                        MoveTo { x: picture.x / 1px; y: picture.y / 1px; }
+                        LineTo { x: (picture.x + picture.width) / 1px; y: picture.y / 1px; }
+                        LineTo { x: (picture.x + picture.width) / 1px; y: (picture.y + picture.height) / 1px; }
+                        LineTo { x: picture.x / 1px; y: (picture.y + picture.height) / 1px; }
+                        Close { }
+                    }
+                    Rectangle {
+                        x: picture.x - Theme.hairline;
+                        y: picture.y - Theme.hairline;
+                        width: picture.width + 2 * Theme.hairline;
+                        height: picture.height + 2 * Theme.hairline;
+                        border-width: Theme.hairline;
+                        border-color: Theme.line;
                     }
 
                     for node in root.nodes: Rectangle {
-                        x: picture.x + node.x * view.scale * 1px - 5px;
-                        y: picture.y + node.y * view.scale * 1px - 5px;
+                        x: picture.x + node.x * root.zoom * 1px - 5px;
+                        y: picture.y + node.y * root.zoom * 1px - 5px;
                         width: 10px;
                         height: 10px;
                         background: Theme.ground;
@@ -307,11 +398,11 @@ export component App inherits AppWindow {
 
                     // The brush's size, as a ring dark and light so it shows
                     // on any picture.
-                    if root.brush && touch.has-hover: Rectangle {
-                        width: root.size * view.scale * 1px;
+                    if root.brush && touch.has-hover && !root.hand && !root.panning: Rectangle {
+                        width: root.size * root.zoom * 1px;
                         height: self.width;
-                        x: picture.x + touch.mouse-x - self.width / 2;
-                        y: picture.y + touch.mouse-y - self.height / 2;
+                        x: touch.mouse-x - self.width / 2;
+                        y: touch.mouse-y - self.height / 2;
                         border-radius: self.width / 2;
                         border-width: Theme.hairline;
                         border-color: #000000a0;
@@ -326,16 +417,14 @@ export component App inherits AppWindow {
                         }
                     }
 
+                    // The whole view takes the pointer, so a stroke or a move
+                    // can start off the canvas.
                     touch := TouchArea {
-                        x: picture.x;
-                        y: picture.y;
-                        width: picture.width;
-                        height: picture.height;
-                        mouse-cursor: root.brush ? MouseCursor.crosshair : MouseCursor.default;
+                        mouse-cursor: root.panning ? MouseCursor.grabbing : root.hand ? MouseCursor.grab : root.brush ? MouseCursor.crosshair : MouseCursor.default;
                         pointer-event(event) => {
                             if event.button == PointerEventButton.left {
                                 if event.kind == PointerEventKind.down {
-                                    root.pressed(self.mouse-x / 1px / view.scale, self.mouse-y / 1px / view.scale);
+                                    root.pressed(self.mouse-x / 1px, self.mouse-y / 1px, event.modifiers.control);
                                 } else if event.kind == PointerEventKind.up {
                                     root.released();
                                 }
@@ -343,8 +432,17 @@ export component App inherits AppWindow {
                         }
                         moved => {
                             if self.pressed {
-                                root.moved(self.mouse-x / 1px / view.scale, self.mouse-y / 1px / view.scale);
+                                root.moved(self.mouse-x / 1px, self.mouse-y / 1px);
                             }
+                        }
+                        // Ctrl/Cmd + scroll zooms toward the cursor; plain
+                        // scroll does nothing.
+                        scroll-event(event) => {
+                            if event.modifiers.control {
+                                root.zoomed(self.mouse-x / 1px, self.mouse-y / 1px, event.delta-y / 1px);
+                                return accept;
+                            }
+                            reject
                         }
                     }
                 }

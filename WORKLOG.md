@@ -10,6 +10,19 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [55] #92 — Promise: a camera — pasteboard, zoom to the cursor, Space/Ctrl pan (2026-10-24)
+What: zyme-promise 0.5.0: the canvas sits in a dark void under a camera (`src/camera.rs`, plain Rust). Ctrl/Cmd + scroll zooms toward the cursor's screen point (0.1–8×), Space or Ctrl/Cmd + drag pans without reaching a tool or spending a use, a soft clamp keeps 96 px of the canvas in view, and `0`, a resize, New and the first import fit it at 0.9. The whole view takes the pointer. A crop matte (one even-odd `Path`, `rgba(18,18,20,0.62)`, a hairline edge) dims what hangs off the canvas, which stays visible.
+Where: PR #98
+Choices:
+- Off-canvas layers: each layer that hangs off is a Slint `Image` of its own pixels under the opaque canvas image, at its opacity but drawn `Normal` (no paper to blend with out there). It's made when the layer first hangs off and remade after its pixels change (`Piece::repixeled`, from brush strokes and warp). Layers inside the canvas cost nothing; the flatten is unchanged.
+- Wheel: Slint's winit backend already turns a mouse line into 60 px and passes trackpad pixels through, so both arrive in one unit (a notch is an 11% step). One event is capped at ±120 px. Slint's sign (positive = away) is negated to match the formula's web sign.
+- The pan is measured from the press (origin at press + drag), as Move is, not accumulated per move, so dragging back from the clamp brings the canvas back under the hand. This came out of a by-hand test: `ydotool`'s absolute moves pass through (0,0), and the per-move version piled up the clamp.
+- A press with Ctrl/Cmd held pans too, in case the key-down went to another window. Zoom is in logical px per canvas px. Void `#0e0e0f`, hairline `Theme.line`. The canvas is drawn smooth at every zoom. The macOS context-menu rule doesn't apply (Promise has no context menu).
+- Tests: camera (zoom keeps the cursor's point still; the clamp holds at every zoom and pan extreme; the zoom range; fit; resize re-fits; the hand stays armed until both keys are up, and dropping focus disarms), `a_pan_never_spends_a_use` (every tool, armed by Space, by Ctrl, and by Ctrl held at the press), `a_stroke_can_start_off_the_canvas`, `only_layers_that_hang_off_the_canvas_show_past_it`.
+- Verified: `cargo test -p zyme-promise` (33 pass), `cargo clippy -p zyme-promise --all-targets` clean. Release build run under a throwaway HOME and driven with `wtype`/`ydotool` on Hyprland, checked by screenshots: centred fit, import, a layer moved past the edge showing dimmed, Ctrl+wheel zooming to the cursor, Space+drag panning with Erase selected and spending nothing, an Erase stroke started in the void.
+- Gaps: blend modes aren't applied off the canvas; a stroke on a layer that hangs off copies the whole layer into its image each frame; brush size stays in canvas px ([56]).
+Files: crates/zyme-promise/{src/camera.rs,src/main.rs,src/piece.rs,ui/app.slint,Cargo.toml}, Cargo.lock, apps/promise.md, components.md
+
 ## [54] #90 — Build for arm64: packages and a live ISO that boots on Apple Silicon (2026-10-23)
 What: `ZARCH=arm64 build/zbuild [iso]` builds every packaged crate in an arm64 trixie container (`--platform linux/arm64`, image `zyme-build:trixie-arm64`, `target/debian-arm64`, emulated by qemu-user here) into the same flat `dist/repo`, and a UEFI-only live ISO (`--architecture arm64 --linux-flavours arm64 --bootloaders grub-efi`, scratch tree `target/live-arm64`) → `dist/zyme-os-DATE-arm64.iso`. No switch = amd64 as before, except that its ISO is now `zyme-os-DATE-amd64.iso`. `zbuild iso` copies only `_<arch>.deb` and `_all.deb`. `zvm live` skips `-arm64` ISOs.
 Where: PR #91

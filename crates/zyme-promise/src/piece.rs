@@ -38,6 +38,19 @@ pub struct Piece {
     below: RgbaImage,
     /// The layer `below` lies under, while it's kept.
     below_of: Option<usize>,
+    /// Each layer's pixels as an image of their own, by index, made when the
+    /// layer first hangs off the canvas and again after its pixels change:
+    /// what shows of it past the edge, under the crop matte.
+    loose: Vec<Option<Image>>,
+}
+
+/// A layer that hangs off the canvas, as the view shows it: its own pixels,
+/// where it lies on the canvas and how opaque. The canvas covers the part on
+/// it, so only what hangs off is seen.
+pub struct Overhang {
+    pub image: Image,
+    pub at: Rect,
+    pub opacity: f32,
 }
 
 impl Piece {
@@ -52,6 +65,7 @@ impl Piece {
             dirty: Rect::sized(0, 0, WIDTH, HEIGHT),
             below: RgbaImage::new(0, 0),
             below_of: None,
+            loose: Vec::new(),
         }
     }
 
@@ -139,6 +153,43 @@ impl Piece {
     pub fn touch_layer(&mut self, area: Rect) {
         let origin = self.layer().map_or((0, 0), |layer| (layer.props.x, layer.props.y));
         self.touch(area.offset(origin.0, origin.1));
+        if !area.is_empty() {
+            self.repixeled();
+        }
+    }
+
+    /// The current layer's pixels changed: what hangs off the canvas is made
+    /// again the next time it's shown.
+    pub fn repixeled(&mut self) {
+        if let Some(loose) = self.current.and_then(|index| self.loose.get_mut(index)) {
+            *loose = None;
+        }
+    }
+
+    /// The visible layers that hang off the canvas, bottom first. Off the
+    /// canvas they're shown as they are, at their opacity, without their
+    /// blend modes: there's no paper there to blend with, and the matte
+    /// dims them anyway. A layer inside the canvas costs nothing here.
+    pub fn overhang(&mut self) -> Vec<Overhang> {
+        self.loose.resize(self.doc.layers.len(), None);
+        let canvas = Rect::sized(0, 0, WIDTH, HEIGHT);
+        self.doc
+            .layers
+            .iter()
+            .zip(&mut self.loose)
+            .filter(|(layer, _)| layer.props.visible && layer.props.opacity > 0.0)
+            .filter_map(|(layer, loose)| {
+                let pixels = layer.pixels();
+                let at = Rect::sized(layer.props.x, layer.props.y, pixels.width(), pixels.height());
+                if at.is_empty() || canvas.union(at) == canvas {
+                    return None;
+                }
+                let image = loose.get_or_insert_with(|| {
+                    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height()))
+                });
+                Some(Overhang { image: image.clone(), at, opacity: layer.props.opacity })
+            })
+            .collect()
     }
 
     /// Adds an imported image as the top layer, centred, and works on it.
@@ -318,6 +369,29 @@ mod tests {
         piece.save(Some(&first)).expect("replace");
         assert_eq!(zyme_format::load(&first).expect("first").layers.len(), 2);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_layers_that_hang_off_the_canvas_show_past_it() {
+        let mut piece = Piece::new();
+        piece.place("inside".to_owned(), RgbaImage::from_pixel(100, 100, image::Rgba([1, 2, 3, 255])), String::new());
+        piece.place("hidden".to_owned(), RgbaImage::new(100, 100), String::new());
+        if let Some(layer) = piece.layer_mut() {
+            (layer.props.x, layer.props.visible) = (-50, false);
+        }
+        piece.place("off".to_owned(), RgbaImage::from_pixel(100, 100, image::Rgba([9, 9, 9, 255])), String::new());
+        if let Some(layer) = piece.layer_mut() {
+            (layer.props.x, layer.props.y, layer.props.opacity) = (WIDTH as i32 - 40, -10, 0.5);
+        }
+        let shown = piece.overhang();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].at, Rect::sized(WIDTH as i32 - 40, -10, 100, 100));
+        assert_eq!(shown[0].opacity, 0.5);
+        // Made once, kept until its pixels change.
+        let first = shown[0].image.clone();
+        assert!(piece.overhang()[0].image == first);
+        piece.touch_layer(Rect::sized(0, 0, 4, 4));
+        assert!(piece.overhang()[0].image != first, "made again after a stroke");
     }
 
     /// [53]'s case: 4 and 8 layers of 1040×832 (alpha 200, opacity 0.8 above
