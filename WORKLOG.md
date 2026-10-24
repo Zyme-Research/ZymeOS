@@ -10,6 +10,19 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [56] #93 — Promise: brush size in screen pixels, 6–300, Shift+drag to resize (2026-10-24)
+What: zyme-promise 0.5.1: brush size is in screen pixels, 6–300 for the slider, the keys and the drag; the ring is drawn at that size whatever the zoom, and `Studio::stroke_settings` divides the zoom out once, at the press, so the stroke's footprint is the ring's. `[` / `]` ±5 (Shift ±10); Shift + drag with a brush resizes from the press, the ring held there, spending nothing.
+Where: master
+Choices:
+- Opening sizes: blur 115, noise 115, erase 45, smudge 75 screen px — the old canvas defaults (300, 300, 120, 200) seen at the fit zoom of the opening 1280 × 880 window (about 0.38×), i.e. the footprints the tools were tuned at by using them; Zyme Draw's own (180/180/60/120) would cover more of a 1600 × 2000 page. Reasoning recorded on `Tool::defaults`. Checked by hand at fit: the erase stroke matched its ring.
+- Shift + drag only resizes with a brush in hand; with Move or Warp the press is the tool's as before. A navigation key (Space, Ctrl/Cmd) wins over Shift. A resize works even when the tool is spent or there's no layer (it isn't a use). Choosing a tool is ignored mid-resize. Sizes from the drag are rounded to whole pixels, as Zyme Draw's.
+- Shift + `[` / `]`: Slint has no physical key codes, so `{` / `}` are matched as well as `[` / `]` with Shift. Steps clamp to 6–300 (from 6, `]` gives 11, not 10).
+- Blur's radius stays in canvas pixels; the issue only moves the size.
+- `tools::MIN_SIZE`/`MAX_SIZE` hold the range in Rust; the slider and the keys in `app.slint` carry the same two numbers literally (Slint can't import Rust consts).
+- Tests: `a_size_is_on_the_screen_whatever_the_zoom` (canvas size halves when the zoom doubles; a dab of Erase clears a run as wide as size ÷ zoom at 1× and 2×), `shift_drag_resizes_and_spends_nothing` (every brush: no stroke, nothing marked or spent, right grows, clamps at 6 and 300, whole sizes).
+- Verified: `cargo test -p zyme-promise` (35 pass), `cargo clippy -p zyme-promise --all-targets` clean. Release build under a throwaway HOME on Hyprland, driven with `wtype`/`ydotool`, checked by screenshots: opening size 45, `[`/`]` ±5, held Shift + `]`/`{` ±10, Shift + drag 45→68 with the ring held at the press and Erase still 15, then a stroke at 68 spending one and matching its ring. (ydotool's own Shift key events left Slint seeing Shift as held; `wtype -P Shift_L` behaves, so it's a tool artefact, not the app.)
+Files: crates/zyme-promise/{src/main.rs,src/tools.rs,ui/app.slint,Cargo.toml}, Cargo.lock, apps/promise.md
+
 ## [55] #92 — Promise: a camera — pasteboard, zoom to the cursor, Space/Ctrl pan (2026-10-24)
 What: zyme-promise 0.5.0: the canvas sits in a dark void under a camera (`src/camera.rs`, plain Rust). Ctrl/Cmd + scroll zooms toward the cursor's screen point (0.1–8×), Space or Ctrl/Cmd + drag pans without reaching a tool or spending a use, a soft clamp keeps 96 px of the canvas in view, and `0`, a resize, New and the first import fit it at 0.9. The whole view takes the pointer. A crop matte (one even-odd `Path`, `rgba(18,18,20,0.62)`, a hairline edge) dims what hangs off the canvas, which stays visible.
 Where: PR #98

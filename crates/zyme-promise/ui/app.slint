@@ -151,6 +151,7 @@ export component App inherits AppWindow {
     // Which settings the current tool has.
     in property <bool> brush;
     in property <bool> blur;
+    // The brush's diameter in screen pixels, 6–300.
     in-out property <float> size;
     in-out property <float> softness;
     in-out property <float> strength;
@@ -168,6 +169,11 @@ export component App inherits AppWindow {
     // A navigation key is held, so a press pans; and a pan is under way.
     in property <bool> hand;
     in property <bool> panning;
+    // A Shift + drag resize is under way, and the ring stays where it was
+    // pressed, in screen pixels.
+    in property <bool> resizing;
+    in property <float> ring-x;
+    in property <float> ring-y;
     in property <string> status;
     // The settings panel: the folders as set, shown with ~, and what to say
     // under each (a missing one, where Save opens).
@@ -188,8 +194,8 @@ export component App inherits AppWindow {
     callback blend-chosen(int);
     callback settings-changed();
     // Pointer events in the view, in screen pixels from its top left; the
-    // press says whether Ctrl/Cmd was down.
-    callback pressed(float, float, bool);
+    // press says whether Ctrl/Cmd and Shift were down.
+    callback pressed(float, float, bool, bool);
     callback moved(float, float);
     callback released();
     // Ctrl/Cmd + scroll at a point, by the wheel's vertical delta.
@@ -248,8 +254,10 @@ export component App inherits AppWindow {
             if event.text == "w" { root.tool-chosen(5); return accept; }
             if event.text == "i" { root.import(); return accept; }
             if event.text == "0" { root.fit(); return accept; }
-            if root.brush && (event.text == "[" || event.text == "]") {
-                root.size = clamp(root.size + (event.text == "]" ? 20 : -20), 10, 600);
+            // The size keys, ±5 and with Shift ±10 screen pixels. Slint has
+            // no physical keys, so Shift's `{` and `}` are matched too.
+            if root.brush && (event.text == "[" || event.text == "]" || event.text == "{" || event.text == "}") {
+                root.size = clamp(root.size + (event.text == "]" || event.text == "}" ? 1 : -1) * (event.modifiers.shift ? 10 : 5), 6, 300);
                 root.settings-changed();
                 return accept;
             }
@@ -397,12 +405,13 @@ export component App inherits AppWindow {
                     }
 
                     // The brush's size, as a ring dark and light so it shows
-                    // on any picture.
-                    if root.brush && touch.has-hover && !root.hand && !root.panning: Rectangle {
-                        width: root.size * root.zoom * 1px;
+                    // on any picture. Its size is on the screen, whatever the
+                    // zoom; a resize holds it where it was pressed.
+                    if root.brush && (touch.has-hover || root.resizing) && !root.hand && !root.panning: Rectangle {
+                        width: root.size * 1px;
                         height: self.width;
-                        x: touch.mouse-x - self.width / 2;
-                        y: touch.mouse-y - self.height / 2;
+                        x: (root.resizing ? root.ring-x * 1px : touch.mouse-x) - self.width / 2;
+                        y: (root.resizing ? root.ring-y * 1px : touch.mouse-y) - self.height / 2;
                         border-radius: self.width / 2;
                         border-width: Theme.hairline;
                         border-color: #000000a0;
@@ -424,7 +433,7 @@ export component App inherits AppWindow {
                         pointer-event(event) => {
                             if event.button == PointerEventButton.left {
                                 if event.kind == PointerEventKind.down {
-                                    root.pressed(self.mouse-x / 1px, self.mouse-y / 1px, event.modifiers.control);
+                                    root.pressed(self.mouse-x / 1px, self.mouse-y / 1px, event.modifiers.control, event.modifiers.shift);
                                 } else if event.kind == PointerEventKind.up {
                                     root.released();
                                 }
@@ -461,8 +470,8 @@ export component App inherits AppWindow {
                     if root.brush: ZSlider {
                         label: "Size";
                         value <=> root.size;
-                        minimum: 10;
-                        maximum: 600;
+                        minimum: 6;
+                        maximum: 300;
                         integer: true;
                         changed => { root.settings-changed(); }
                     }

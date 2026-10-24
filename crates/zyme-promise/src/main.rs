@@ -95,6 +95,16 @@ struct Studio {
     /// A pan in progress: the screen point it was pressed at, and where the
     /// canvas's corner was then.
     pan: Option<((f32, f32), (f32, f32))>,
+    /// A Shift + drag resize in progress.
+    resize: Option<Resize>,
+}
+
+/// Shift + drag on the canvas resizing the brush (`core/app-feel.md` §3.4):
+/// the screen point it was pressed at, where the ring stays, and the size
+/// then. Never a stroke, so it spends nothing.
+struct Resize {
+    at: (f32, f32),
+    from: f32,
 }
 
 /// What a pointer move during a press asks of the window.
@@ -102,6 +112,8 @@ struct Studio {
 enum Moved {
     /// The camera moved: show it.
     Camera,
+    /// A resize changed the brush's size: show it.
+    Size,
     /// A tool's gesture moved, and asks for a frame.
     Frame,
     /// Nothing new to show yet.
@@ -126,16 +138,23 @@ impl Studio {
             camera: Camera::new(piece::WIDTH, piece::HEIGHT),
             hand: Hand::default(),
             pan: None,
+            resize: None,
         }
     }
 
     /// A press in the view at the screen point (`x`, `y`). With a navigation
     /// key held (`control`: Ctrl/Cmd was down at the press, in case its
     /// key-down went to another window) it starts a pan, which no tool sees
-    /// and which spends nothing; otherwise it's the tool's, in canvas pixels.
-    fn pointer_down(&mut self, x: f32, y: f32, control: bool) {
+    /// and which spends nothing. With Shift held (`shift`) and a brush in
+    /// hand it starts a resize, which spends nothing either. Otherwise it's
+    /// the tool's, in canvas pixels.
+    fn pointer_down(&mut self, x: f32, y: f32, control: bool, shift: bool) {
         if self.hand.armed() || control {
             self.pan = Some(((x, y), self.camera.origin()));
+            return;
+        }
+        if shift && self.tool.is_brush() {
+            self.resize = Some(Resize { at: (x, y), from: self.settings().size });
             return;
         }
         let (x, y) = self.camera.to_canvas(x, y);
@@ -147,18 +166,33 @@ impl Studio {
             self.camera.pan(origin, x - at.0, y - at.1);
             return Moved::Camera;
         }
+        if let Some(resize) = &self.resize {
+            // 1 px dragged is 1 size unit, right grows.
+            let size = (resize.from + x - resize.at.0).round().clamp(tools::MIN_SIZE, tools::MAX_SIZE);
+            self.settings[self.tool as usize].size = size;
+            return Moved::Size;
+        }
         let (x, y) = self.camera.to_canvas(x, y);
         if self.moved(x, y) { Moved::Frame } else { Moved::Nothing }
     }
 
     fn pointer_up(&mut self) {
-        if self.pan.take().is_none() {
+        if self.pan.take().is_none() && self.resize.take().is_none() {
             self.release();
         }
     }
 
     fn settings(&self) -> Settings {
         self.settings[self.tool as usize]
+    }
+
+    /// The current tool's settings for a stroke that starts now, with the
+    /// size in canvas pixels: the one place the zoom is divided out, so a
+    /// stroke's footprint on screen is the ring at its press, at any zoom.
+    /// The stroke keeps them to its release.
+    fn stroke_settings(&self) -> Settings {
+        let settings = self.settings();
+        Settings { size: settings.size / self.camera.zoom(), ..settings }
     }
 
     fn press(&mut self, x: f32, y: f32) {
@@ -173,7 +207,7 @@ impl Studio {
         }
         let at = (layer.props.x, layer.props.y);
         let (lx, ly) = (x - at.0 as f32, y - at.1 as f32);
-        let settings = self.settings();
+        let settings = self.stroke_settings();
         self.stroke = match self.tool {
             Tool::Move => Some(Stroke::Move { from: (x, y), start: at }),
             Tool::Blur => Some(Stroke::Reveal(Reveal::begin(layer.pixels(), Effect::Blur(settings.radius), settings))),
@@ -326,6 +360,7 @@ impl Studio {
         self.budgets = Budgets::full();
         self.stroke = None;
         self.pan = None;
+        self.resize = None;
         self.confirm_new = false;
         self.status = String::new();
         self.camera.fit();
@@ -452,6 +487,16 @@ fn show_camera(app: &App, studio: &Studio) {
     app.set_origin_y(y);
     app.set_hand(studio.hand.armed());
     app.set_panning(studio.pan.is_some());
+}
+
+/// The brush's size, and where a resize holds the ring.
+fn show_size(app: &App, studio: &Studio) {
+    app.set_size(studio.settings().size);
+    let at = studio.resize.as_ref().map(|resize| resize.at);
+    app.set_resizing(at.is_some());
+    let (x, y) = at.unwrap_or_default();
+    app.set_ring_x(x);
+    app.set_ring_y(y);
 }
 
 /// Draws the frame a move asked for on the next turn of the event loop,
@@ -631,7 +676,7 @@ fn main() -> Result<(), slint::PlatformError> {
         app.on_tool_chosen(move |index| {
             let (Some(app), Some(tool)) = (weak.upgrade(), Tool::from_index(index)) else { return };
             let mut s = studio.borrow_mut();
-            if s.stroke.is_some() || !s.budgets.can_use(tool) {
+            if s.stroke.is_some() || s.resize.is_some() || !s.budgets.can_use(tool) {
                 return;
             }
             s.tool = tool;
@@ -654,13 +699,14 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_pressed(move |x, y, control| {
+        app.on_pressed(move |x, y, control, shift| {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
-            s.pointer_down(x, y, control);
+            s.pointer_down(x, y, control, shift);
             redraw(&app, &mut s);
             show(&app, &s);
             show_camera(&app, &s);
+            show_size(&app, &s);
         });
     }
     {
@@ -671,6 +717,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 Moved::Camera => {
                     if let Some(app) = weak.upgrade() {
                         show_camera(&app, &studio.borrow());
+                    }
+                }
+                Moved::Size => {
+                    if let Some(app) = weak.upgrade() {
+                        show_size(&app, &studio.borrow());
                     }
                 }
                 Moved::Frame => ask_frame(weak.clone(), Rc::clone(&studio)),
@@ -687,6 +738,7 @@ fn main() -> Result<(), slint::PlatformError> {
             redraw(&app, &mut s);
             show(&app, &s);
             show_camera(&app, &s);
+            show_size(&app, &s);
         });
     }
     {
@@ -1034,7 +1086,7 @@ mod tests {
                 if let Some(key) = how {
                     studio.hand.key(key, true);
                 }
-                studio.pointer_down(corner.0, corner.1, how.is_none());
+                studio.pointer_down(corner.0, corner.1, how.is_none(), false);
                 assert!(studio.stroke.is_none(), "{}: no tool took the press", tool.name());
                 for i in 1..=4 {
                     assert_eq!(studio.pointer_moved(corner.0 + 20.0 * i as f32, corner.1 + 9.0 * i as f32), Moved::Camera);
@@ -1050,7 +1102,7 @@ mod tests {
                 studio.hand.drop_keys();
                 let (x, y) = studio.camera.origin();
                 let corner = (x + at.x0 as f32 * studio.camera.zoom(), y + at.y0 as f32 * studio.camera.zoom());
-                studio.pointer_down(corner.0, corner.1, false);
+                studio.pointer_down(corner.0, corner.1, false, false);
                 assert!(studio.stroke.is_some(), "{}: the tool takes it", tool.name());
                 studio.pointer_up();
             }
@@ -1071,11 +1123,77 @@ mod tests {
         let x = studio.piece.layer().map(|layer| layer.props.x);
         // Left of the canvas, in the void.
         let (ox, oy) = studio.camera.origin();
-        studio.pointer_down(ox - 40.0, oy + 300.0, false);
+        studio.pointer_down(ox - 40.0, oy + 300.0, false, false);
         studio.pointer_moved(ox - 40.0 - 36.0, oy + 300.0);
         studio.pointer_up();
         // 36 screen pixels at 0.36 is 100 canvas pixels.
         assert_eq!(studio.piece.layer().map(|layer| layer.props.x), x.map(|x| x - 100));
+    }
+
+    /// The same size on screen at two zooms gives canvas sizes in the ratio
+    /// of the zooms, and the stroke's footprint in the piece is the ring's:
+    /// a dab of Erase clears a run as wide as the size, divided by the zoom.
+    #[test]
+    fn a_size_is_on_the_screen_whatever_the_zoom() {
+        let mut studio = studio_with_a_layer();
+        studio.camera.set_view(900.0, 800.0);
+        studio.tool = Tool::Erase;
+        let tool = Tool::Erase as usize;
+        studio.settings[tool].size = 40.0;
+        studio.settings[tool].softness = 0.0;
+        let (centre, zoom) = (studio.camera.to_screen(800.0, 1000.0), studio.camera.zoom());
+        let near = studio.stroke_settings().size;
+        studio.camera.zoom_at(centre, zoom * 2.0);
+        let far = studio.stroke_settings().size;
+        assert!((near / far - 2.0).abs() < 1e-4, "{near} at {zoom}, {far} at twice that");
+        assert!((near - 40.0 / zoom).abs() < 1e-3);
+        assert_eq!(studio.settings().size, 40.0, "the panel's size doesn't move");
+
+        for zoom in [1.0, 2.0] {
+            let mut studio = studio_with_a_layer();
+            studio.camera.set_view(900.0, 800.0);
+            studio.tool = Tool::Erase;
+            studio.settings[tool].size = 40.0;
+            studio.settings[tool].softness = 0.0;
+            studio.camera.zoom_at(studio.camera.to_screen(800.0, 1000.0), zoom);
+            let (x, y) = studio.camera.to_screen(800.0, 1000.0);
+            studio.pointer_down(x, y, false, false);
+            studio.pointer_up();
+            let layer = studio.piece.layer().expect("a layer");
+            let row = (1000 - layer.props.y) as u32;
+            let cleared = (0..layer.pixels().width()).filter(|&x| layer.pixels().get_pixel(x, row)[3] < 255).count();
+            let wide = 40.0 / zoom;
+            assert!((cleared as f32 - wide).abs() <= 2.0, "at {zoom}: {cleared} cleared, the ring is {wide}");
+        }
+    }
+
+    /// Shift + drag with a brush resizes it, 1 px to 1 size unit within
+    /// 6–300: no stroke, nothing marked, nothing spent, the panel following.
+    #[test]
+    fn shift_drag_resizes_and_spends_nothing() {
+        for tool in Tool::ALL.into_iter().filter(|tool| tool.is_brush()) {
+            let mut studio = studio_with_a_layer();
+            studio.camera.set_view(900.0, 800.0);
+            studio.tool = tool;
+            studio.piece.redraw();
+            let (before, left, from) = (studio.piece.flat().clone(), studio.budgets.left(tool), studio.settings().size);
+            let (x, y) = studio.camera.to_screen(800.0, 1000.0);
+            studio.pointer_down(x, y, false, true);
+            assert!(studio.stroke.is_none(), "{}: not a stroke", tool.name());
+            assert_eq!(studio.pointer_moved(x + 30.0, y + 50.0), Moved::Size);
+            assert_eq!(studio.settings().size, from + 30.0, "{}: right grows", tool.name());
+            studio.pointer_moved(x - 1000.0, y);
+            assert_eq!(studio.settings().size, tools::MIN_SIZE, "{}", tool.name());
+            studio.pointer_moved(x + 1000.0, y);
+            assert_eq!(studio.settings().size, tools::MAX_SIZE, "{}", tool.name());
+            studio.pointer_moved(x - 12.4, y);
+            studio.pointer_up();
+            studio.frame();
+            assert_eq!(studio.settings().size, from - 12.0, "{}: whole sizes", tool.name());
+            assert!(studio.resize.is_none());
+            assert_eq!(studio.budgets.left(tool), left, "{}: nothing spent", tool.name());
+            assert!(*studio.piece.flat() == before, "{}: nothing marked", tool.name());
+        }
     }
 
     #[test]

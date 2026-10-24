@@ -62,23 +62,36 @@ impl Tool {
         matches!(self, Tool::Blur | Tool::Noise | Tool::Erase | Tool::Smudge)
     }
 
-    /// Zyme Draw's defaults, with sizes in canvas pixels.
+    /// Zyme Draw's defaults, with sizes in screen pixels
+    /// (`core/app-feel.md` §3.3: open each tool at the size it's used at).
+    /// The sizes are what each tool was opened at in canvas pixels before
+    /// the camera (300, 300, 120, 200), seen at the fit zoom of the opening
+    /// window (about 0.38): the footprints the tools were tuned at by using
+    /// them, so a first stroke covers as much of the picture as it did.
+    /// Zyme Draw's own (180, 180, 60, 120) cover more of a page this size.
     pub fn defaults(self) -> Settings {
         let (size, strength) = match self {
-            Tool::Blur => (300.0, 0.7),
-            Tool::Noise => (300.0, 0.15),
-            Tool::Erase => (120.0, 1.0),
-            Tool::Smudge => (200.0, 0.6),
+            Tool::Blur => (115.0, 0.7),
+            Tool::Noise => (115.0, 0.15),
+            Tool::Erase => (45.0, 1.0),
+            Tool::Smudge => (75.0, 0.6),
             Tool::Move | Tool::Warp => (0.0, 0.0),
         };
         Settings { size, softness: 0.5, strength, radius: 20.0 }
     }
 }
 
+/// The brush sizes, in screen pixels: one range for the slider, the keys and
+/// Shift + drag (`core/app-feel.md` §3.3). The slider in `ui/app.slint`
+/// carries the same two numbers.
+pub const MIN_SIZE: f32 = 6.0;
+pub const MAX_SIZE: f32 = 300.0;
+
 /// A brush's settings, fixed for the length of a stroke.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
-    /// Diameter in canvas pixels.
+    /// Diameter: in screen pixels as the panel holds it, in canvas pixels
+    /// once a stroke has taken it (`Studio::stroke_settings`).
     pub size: f32,
     /// 0 is a hard edge, 1 a soft falloff from near the centre.
     pub softness: f32,
