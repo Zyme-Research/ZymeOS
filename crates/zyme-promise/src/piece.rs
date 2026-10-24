@@ -19,6 +19,20 @@ pub const HEIGHT: u32 = 2000;
 /// An import lands this large, at most, on each side of the canvas.
 const PLACED: f32 = 0.65;
 
+/// How far each import cascades, down and right, from one still where it
+/// landed, so every one stays grabbable (`core/app-feel.md` §3.2).
+const CASCADE: i32 = 36;
+
+/// Where the top layer landed: the centre of its landing slot and the
+/// rectangle it covered then. While it still covers that, it hasn't been
+/// moved, and the next import cascades from that slot.
+#[derive(Clone, Copy)]
+struct Landing {
+    index: usize,
+    centre: (i32, i32),
+    at: Rect,
+}
+
 pub struct Piece {
     pub doc: Document,
     /// Index into `doc.layers` (bottom to top) of the layer being worked on.
@@ -50,6 +64,8 @@ pub struct Piece {
     /// layer first hangs off the canvas and again after its pixels change:
     /// what shows of it past the edge, under the crop matte.
     loose: Vec<Option<Image>>,
+    /// Where the last import landed, for the next one to cascade from.
+    landed: Option<Landing>,
 }
 
 /// A layer that hangs off the canvas, as the view shows it: its own pixels,
@@ -76,6 +92,7 @@ impl Piece {
             below: RgbaImage::new(0, 0),
             below_of: None,
             loose: Vec::new(),
+            landed: None,
         }
     }
 
@@ -217,12 +234,30 @@ impl Piece {
             .collect()
     }
 
-    /// Adds an imported image as the top layer, centred, and works on it.
+    /// Adds an imported image as the top layer and works on it: centred, or
+    /// 36 px down and right of the layer below while that one is still where
+    /// it landed, back to the centre once the cascade would carry the centre
+    /// past the canvas's edge.
     pub fn place(&mut self, name: String, pixels: RgbaImage, derived_from: String) {
         let mut layer = Layer::new(name, pixels);
-        layer.props.x = (WIDTH as i32 - layer.pixels().width() as i32) / 2;
-        layer.props.y = (HEIGHT as i32 - layer.pixels().height() as i32) / 2;
+        let (width, height) = (layer.pixels().width(), layer.pixels().height());
+        let centre = self
+            .landed
+            .filter(|landed| landed.index + 1 == self.doc.layers.len())
+            .filter(|landed| {
+                let below = &self.doc.layers[landed.index];
+                Rect::sized(below.props.x, below.props.y, below.pixels().width(), below.pixels().height()) == landed.at
+            })
+            .map(|landed| (landed.centre.0 + CASCADE, landed.centre.1 + CASCADE))
+            .filter(|&(x, y)| x < WIDTH as i32 && y < HEIGHT as i32)
+            .unwrap_or((WIDTH as i32 / 2, HEIGHT as i32 / 2));
+        // Twice the centre less the size, halved, so a centred import lands
+        // where it always has, odd sizes included.
+        layer.props.x = (2 * centre.0 - width as i32) / 2;
+        layer.props.y = (2 * centre.1 - height as i32) / 2;
         layer.props.derived_from = Some(derived_from);
+        let at = Rect::sized(layer.props.x, layer.props.y, width, height);
+        self.landed = Some(Landing { index: self.doc.layers.len(), centre, at });
         self.doc.layers.push(layer);
         self.current = Some(self.doc.layers.len() - 1);
         self.drop_below();
@@ -424,6 +459,37 @@ mod tests {
         piece.save(Some(&first)).expect("replace");
         assert_eq!(zyme_format::load(&first).expect("first").layers.len(), 2);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Imports in a row cascade 36 px down and right of the one below while
+    /// it hasn't moved, whatever their sizes; one after a move lands centred,
+    /// and the cascade wraps to the centre before leaving the canvas.
+    #[test]
+    fn imports_cascade_until_one_is_moved() {
+        let mut piece = Piece::new();
+        let centre = |piece: &Piece| {
+            let layer = piece.layer().expect("placed");
+            (layer.props.x + layer.pixels().width() as i32 / 2, layer.props.y + layer.pixels().height() as i32 / 2)
+        };
+        piece.place("a".to_owned(), RgbaImage::new(100, 100), String::new());
+        assert_eq!(centre(&piece), (800, 1000));
+        piece.place("b".to_owned(), RgbaImage::new(60, 200), String::new());
+        assert_eq!(centre(&piece), (836, 1036));
+        piece.place("c".to_owned(), RgbaImage::new(100, 100), String::new());
+        assert_eq!(centre(&piece), (872, 1072));
+
+        piece.layer_mut().expect("c").props.x += 5;
+        piece.place("d".to_owned(), RgbaImage::new(100, 100), String::new());
+        assert_eq!(centre(&piece), (800, 1000), "after a move, centred");
+
+        // From the centre, x reaches the edge first: 800 + 22 × 36 = 1592,
+        // and one more step would put the centre past 1600.
+        for i in 0..22 {
+            piece.place(format!("e{i}"), RgbaImage::new(100, 100), String::new());
+        }
+        assert_eq!(centre(&piece), (1592, 1792));
+        piece.place("f".to_owned(), RgbaImage::new(100, 100), String::new());
+        assert_eq!(centre(&piece), (800, 1000), "wrapped back to the centre");
     }
 
     /// Whichever of the two views a redraw shows, it's the whole flatten on

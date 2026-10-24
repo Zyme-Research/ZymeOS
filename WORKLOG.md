@@ -10,6 +10,16 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [60] #97 — Promise: several imports cascade instead of stacking (2026-10-24)
+What: zyme-promise 0.6.2. An import lands centred unless the layer below is still where its own import put it; then it lands 36 px down and right of that layer's landing centre, wrapping to the centre when the cascade would carry the centre past the canvas edge.
+Where: master
+Choices:
+- "The same place" is the landing slot, not the rectangle: `Piece` keeps one `Landing` (layer index, slot centre, the rectangle it covered). The next import cascades only if that layer is still the top one and still covers exactly that rectangle, so a move, or a warp that changes its bounds, sends the next one back to the centre; painting on it doesn't.
+- The offset is from the slot's centre, so pictures of different sizes cascade by their centres. A centred import is placed by `(2 × centre − size) / 2`, the same pixel as before for odd sizes too.
+- Wrap: back to the canvas centre when the next centre would be at or past the right or bottom edge (x reaches it first: 22 steps from the centre). New starts a fresh `Piece`, so the cascade resets with it. The camera re-fit on a piece's first import ([55]) is untouched.
+- Verified: `cargo test -p zyme-promise` (58 pass, new `imports_cascade_until_one_is_moved`: centre, +36, +72 with mixed sizes, centred after a move, wraps at the edge), `cargo clippy -p zyme-promise --all-targets` clean; release build launches and runs under a throwaway HOME. Not driven by hand in the window.
+Files: crates/zyme-promise/{src/piece.rs,Cargo.toml}, Cargo.lock, apps/promise.md
+
 ## [59] #96 — Promise: grain that survives the preview (2026-10-24)
 What: zyme-promise 0.6.1. Noise lays one ±90 grey offset per 4 × 4 cell of canvas pixels (`reveal::GRAIN_CELL`), still seeded and monochrome, so its amplitude at fit stays within a quarter of 1:1; Noise opens at strength 0.11 (was 0.15).
 Where: master
