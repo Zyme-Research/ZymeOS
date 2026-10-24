@@ -6,15 +6,15 @@
 
 ---
 
-## 2026-10-24 — what Z is for
+## 2026-10-24 — what Z is for (north stars)
 
-*The author, describing Z's purpose beyond being the master canvas.*
+*The author, describing Z's purpose beyond being the master canvas, and then: "don't take my words as hard-coded … these are the North Stars." Directional, not a spec; decisions come feature by feature in production.* → `apps/z.md` §2a
 
-- **[decided]** **Z is Zyme's Photoshop, for collage:** the main workstation for making collages, used in production daily. It takes in images and blurs, smudges and melds them in layers, with colour changes, post-processing and modulations. Collage, not drawing. → `apps/z.md` §1, §2
-- **[decided]** **No drawing tools at all**, no pencil or pen: only brushes that blend, blur, smudge, erase and the like. *Corrected the same day: an earlier reading allowed pencils and pens.*
-- **[decided]** **Finishing layers over the whole composition** (HSV, LUTs and the like), as Photoshop's adjustment layers. **[open]** How they live in `.zyme`, whose layers are only pixels today, and how a live adjustment sits with principle 2, "destruction is a value". → `apps/z.md` §4, `core/file-format.md`
-- **[decided]** **Z has an opinion, not a limit:** what it's for, and Zyme's feel. Limits belong to derivations. *Refines the earlier "the base has no opinions".* Undo is on in Z.
-- **[decided]** **Z's sources are Zyme Draw and iOS Zyme** (the author's Swift app, with a similar flow). **[open]** The iOS source isn't on this machine yet.
+- **[leaning]** **Zyme's Photoshop, for collage:** the main workstation for making collages, used daily. It takes in images and blurs, smudges and melds them in layers, with colour changes, post-processing and modulations. Collage, not drawing.
+- **[leaning]** **Brushes that work the pictures, no drawing tools:** blending, blurring, smudging, erasing; no pencil or pen. *An earlier reading allowed pencils and pens; the author corrected it.*
+- **[leaning]** **Finishing layers over the whole composition** (HSV, LUTs and the like), in the spirit of Photoshop's adjustment layers. **[open]** How they'd live in `.zyme`, whose layers are only pixels today, and how a live adjustment sits with principle 2, "destruction is a value". → `apps/z.md` §4, rumination [70] (#114)
+- **[decided]** **Z has no limits;** limits belong to derivations. Undo is on in Z.
+- **[leaning]** **Z's sources are Zyme Draw and iOS Zyme** (the author's Swift app, with a similar flow). **[open]** The iOS source isn't on this machine yet (#115).
 - **[open]** Whether Z ships with the OS, and whether it's ever limited.
 
 ---

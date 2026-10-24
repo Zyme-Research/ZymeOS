@@ -14,23 +14,28 @@ updated: 2026-10-24
 
 ## 1. Purpose
 
-**Z is Zyme's Photoshop, for collage.** The main workstation for making collages, used in production every day: it takes in images and lets you blur, smudge and meld them together in layers, push their colour around, and finish the whole composition with adjustments over everything. It does that one thing very well, and only that: it's built for collage, not for drawing.
+**Z is meant to be Zyme's Photoshop, for collage** (the north stars are §2a). The main workstation for making collages, used in production every day: it takes in images and lets you blur, smudge and meld them together in layers, push their colour around, and finish the whole composition with adjustments over everything. It does that one thing very well, and only that: it's built for collage, not for drawing.
 
 It's also the **master** canvas. Every other canvas app is a derivation of it: a separate app on the same canvas (`zyme-canvas`) with a different flavour of limit that compels the work (Promise's budgets and no undo; a Rust Zyme Draw's cards). Z itself carries Zyme's sensibility, not a limit. Building Promise kept surfacing the same atoms (the camera, how a brush behaves, warp, resizing, keys) that had nothing to do with Promise's opinion; Z is where they're settled once.
 
 ## 2. Decided
 
-*24 October 2026 (`decisions-log.md`).*
+*24 October 2026 (`decisions-log.md`). Only the structural calls; what Z should become is §2a.*
 
-- **Z is the collage workstation**, Photoshop's capabilities for this one technique, with the author's design sensibility (`core/app-feel.md`). Collage, not drawing.
-- **No drawing tools at all.** No pencil, pen or paintbrush: every brush blends, blurs, smudges, erases or otherwise works the pictures already there (blur, noise, erase, smudge and their kin). *Z makes collages from images; it never makes marks of its own.*
-- **Colour is a first-class part of it:** colour changes, post-processing and modulations, on layers and over the whole composition.
-- **Finishing layers over the composition:** adjustments such as HSV and LUTs that act on everything beneath them, as Photoshop's adjustment layers do. *How they live in `.zyme` is open (§4): the format has only pixel layers today.*
-- **Z has an opinion, not a limit.** Its opinion is what it's for (collage, Zyme's feel); limits (budgets, chance, time) belong to derivations. Derivations are separate apps on `zyme-canvas`. *That keeps `CONTEXT.md` §4's [decided] "separate applications sharing a file layer, rather than one shared-canvas process with plugins".*
-- **Undo is a switch.** `zyme-canvas` implements undo, and each app turns it on or off: on in Z, the daily tool; off in Promise. *Revises `CONTEXT.md` §4.1's "recoverability is not a design goal" for canvas apps: it's available, never a default the format promises.*
+- **Z is the master canvas, and derivations are separate apps on `zyme-canvas`.** *That keeps `CONTEXT.md` §4's [decided] "separate applications sharing a file layer, rather than one shared-canvas process with plugins".* Limits (budgets, chance, time) belong to derivations, not to Z.
+- **Undo is a switch.** `zyme-canvas` implements undo, and each app turns it on or off: on in Z, off in Promise. *Revises `CONTEXT.md` §4.1's "recoverability is not a design goal" for canvas apps: it's available, never a default the format promises.*
 - **The feel rules are `core/app-feel.md`**, and Z is where new ones are found and tested first.
-- **Its sources are Zyme Draw and iOS Zyme**, the Swift app the author works in, which has a similar flow. Both are harvested for what Z should do.
 - **Promise is parked** and keeps working as it is, now on `zyme-canvas`.
+
+## 2a. North stars
+
+*The author, 24 October 2026: an impression of what Z is meant to be, to steer by. Directional, not a spec: none of it is a commitment that a feature exists, and most of the real decisions come one feature at a time, in production.*
+
+- **Zyme's Photoshop, for collage.** The main workstation for making collages, used in production every day, with the author's design sensibility (`core/app-feel.md`). Collage, not drawing.
+- **Brushes that work the pictures, not drawing tools.** Blending, blurring, smudging, erasing and their kin; no pencil, pen or paintbrush. *Z makes collages from images rather than marks of its own.*
+- **Colour as a big part of it:** colour changes, post-processing and modulations, on layers and over the whole composition.
+- **Finishing the composition with layers over everything,** in the spirit of Photoshop's adjustment layers (HSV, LUTs and the like). *How, and whether live or baked, is open (§4).*
+- **Its sources are Zyme Draw and iOS Zyme**, the Swift app the author works in, which has a similar flow.
 
 ## 3. Leaning
 
