@@ -10,6 +10,16 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [51] #85 — Promise: redraw once per frame while dragging, not once per pointer event (2026-10-23)
+What: zyme-promise 0.4.1: a pointer move only moves the layer or stamps (`Studio::moved`), then asks for one frame on the next turn of the event loop (`Timer::single_shot(Duration::ZERO)`); moves arriving before it just go further and the frame flattens once, at the last position. Move, brushes and Warp alike. The workspace's dev profile builds every dependency, and `zyme-format`, at opt-level 3.
+Where: master
+Choices:
+- The "frame due" flag lives in `Studio` (`frame_due`) so the test drives the same `moved`/`frame` methods the window does. `ask_frame` takes the borrow only when it fires, with `try_borrow_mut`; if a handler holds it, it waits another turn. Warp's nodes are set in the frame too, not per move. Press and release still redraw at once, as before; a frame left pending after release finds nothing dirty.
+- Test brush is Erase, not Blur: blur on the test's flat grey layer changes nothing and marks nothing.
+- Clean dev build of the workspace: 64 s before, 172 s after (fresh target dirs, same machine). It is a one-off: deps are cached afterwards, and the app crates still build at opt-level 0 (an incremental zyme-promise build took 6 s). A debug `Piece::redraw` of four 1040×832 layers after one Move step went from the issue's 740 ms to 116 ms (throwaway test, not kept); the onto-white loop is still in the debug-built app crate.
+- Verified: zyme-promise tests (new: `several_moves_between_frames_flatten_once`, five moves ask for exactly one frame, which draws once and leaves nothing, for Move, Erase and Warp) and workspace Clippy (all targets) clean. Started zyme-promise 5 s under a throwaway HOME/XDG dirs: no errors. Not dragged by hand.
+Files: crates/zyme-promise/{src/main.rs,Cargo.toml}, Cargo.toml, Cargo.lock
+
 ## — Make ~/Zyme/Default at login (2026-10-23)
 What: zyme-session 0.1.10 makes `~/Zyme/Default` at login (it made only `~/Zyme`), and zyme-files 0.14.1 makes it when it starts browsing (macOS and Windows have no session). Default is there before any app opens, so pictures can go in first. Each app still makes its own `<slug>_output` when it first opens.
 Where: master (direct request, no issue)

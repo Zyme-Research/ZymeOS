@@ -83,6 +83,8 @@ struct Studio {
     asking_where: bool,
     /// New was pressed once on an unsaved piece.
     confirm_new: bool,
+    /// A redraw is waiting for the next turn of the event loop.
+    frame_due: bool,
     status: String,
 }
 
@@ -99,6 +101,7 @@ impl Studio {
             importing: false,
             asking_where: false,
             confirm_new: false,
+            frame_due: false,
             status: String::new(),
         }
     }
@@ -181,6 +184,25 @@ impl Studio {
                 *bent = true;
             }
         }
+    }
+
+    /// A pointer move during a gesture. Moving the layer or stamping is cheap
+    /// and happens for every move, so strokes stay continuous; flattening
+    /// what changed is not (tens of milliseconds), and the moves come faster
+    /// than that. So the flatten waits for the next turn of the event loop
+    /// and runs once for every move that arrived before it, drawing only the
+    /// last position. True for the first move since the last frame, when the
+    /// caller asks for that frame.
+    fn moved(&mut self, x: f32, y: f32) -> bool {
+        self.drag(x, y);
+        !std::mem::replace(&mut self.frame_due, true)
+    }
+
+    /// The frame `moved` asked for: everything changed since the last one,
+    /// flattened once.
+    fn frame(&mut self) -> Option<slint::Image> {
+        self.frame_due = false;
+        self.piece.redraw()
     }
 
     /// Ends the gesture. A stroke that marked pixels spends one of its tool's.
@@ -339,6 +361,22 @@ fn redraw(app: &App, studio: &mut Studio) {
     if let Some(image) = studio.piece.redraw() {
         app.set_canvas(image);
     }
+}
+
+/// Draws the frame a move asked for on the next turn of the event loop,
+/// after the moves already waiting have been handled. The borrow is taken
+/// only then; if a handler holds it, the frame waits another turn.
+fn ask_frame(weak: slint::Weak<App>, studio: Rc<RefCell<Studio>>) {
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        let Some(app) = weak.upgrade() else { return };
+        let Ok(mut s) = studio.try_borrow_mut() else { return ask_frame(weak, Rc::clone(&studio)) };
+        if let Some(image) = s.frame() {
+            app.set_canvas(image);
+        }
+        if matches!(s.stroke, Some(Stroke::Warp { .. })) {
+            app.set_nodes(ModelRc::new(VecModel::from(s.nodes())));
+        }
+    });
 }
 
 fn blend_name(blend: Blend) -> &'static str {
@@ -529,12 +567,8 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_moved(move |x, y| {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.drag(x, y);
-            redraw(&app, &mut s);
-            if matches!(s.stroke, Some(Stroke::Warp { .. })) {
-                app.set_nodes(ModelRc::new(VecModel::from(s.nodes())));
+            if studio.borrow_mut().moved(x, y) {
+                ask_frame(weak.clone(), Rc::clone(&studio));
             }
         });
     }
@@ -741,6 +775,30 @@ mod tests {
         assert_eq!(studio.budgets.left(Tool::Erase), Some(0));
         studio.press(800.0, 1000.0);
         assert!(studio.stroke.is_none());
+    }
+
+    #[test]
+    fn several_moves_between_frames_flatten_once() {
+        for tool in [Tool::Move, Tool::Erase, Tool::Warp] {
+            let mut studio = studio_with_a_layer();
+            studio.tool = tool;
+            // Warp grabs its corner node; Move and Erase work from there too.
+            let (x, y) = studio.piece.layer().map_or((0.0, 0.0), |layer| (layer.props.x as f32, layer.props.y as f32));
+            studio.press(x, y);
+            assert!(studio.stroke.is_some(), "{}", tool.name());
+            studio.frame();
+            let asked = (1..=5).filter(|&i| studio.moved(x + 10.0 * i as f32, y)).count();
+            assert_eq!(asked, 1, "{}: one frame asked for", tool.name());
+            assert!(studio.frame().is_some(), "{}: the frame draws", tool.name());
+            assert!(studio.frame().is_none(), "{}: and nothing is left over", tool.name());
+            assert!(studio.moved(x + 60.0, y), "{}: the next move asks again", tool.name());
+        }
+        // Only the last position is drawn, and the layer is there.
+        let mut studio = studio_with_a_layer();
+        let x = studio.piece.layer().map(|layer| layer.props.x);
+        studio.press(800.0, 1000.0);
+        (1..=5).for_each(|i| _ = studio.moved(800.0 + 10.0 * i as f32, 1000.0));
+        assert_eq!(studio.piece.layer().map(|layer| layer.props.x), x.map(|x| x + 50));
     }
 
     #[test]

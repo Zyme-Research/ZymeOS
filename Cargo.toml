@@ -19,3 +19,13 @@ slint = { version = "1.18", default-features = false, features = [
 ] }
 slint-build = "1.18"
 zyme-app = { path = "crates/zyme-app" }
+
+# Debug builds optimise every dependency, and the image-heavy path crates the
+# apps share, so `cargo run` flattens and decodes near release speed while the
+# app crates themselves stay quick to compile. Path crates aren't covered by
+# "*", so each is named.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.zyme-format]
+opt-level = 3
