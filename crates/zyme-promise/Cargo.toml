@@ -1,13 +1,15 @@
 [package]
 name = "zyme-promise"
-version = "0.6.3"
+version = "0.6.4"
 description = "Zyme OS Promise: a collage tool with no undo, where every tool runs out"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
 [dependencies]
-slint.workspace = true
+# winit's own modifier state: Slint drops a Shift key-up on some layouts
+# (`shift:both_capslock_cancel`), so its `modifiers.shift` sticks.
+slint = { workspace = true, features = ["unstable-winit-030"] }
 zyme-app.workspace = true
 zyme-format = { path = "../zyme-format" }
 # Its folders (the central io.json) and pictures drawn at random from its input.

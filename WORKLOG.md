@@ -10,6 +10,14 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [61] #100 — Promise: Shift sticks, take two (2026-10-24)
+What: zyme-promise 0.6.4. The 0.6.3 fix didn't hold on the author's machine. A key logger there showed Slint never delivers Shift's key-up at all on `shift:both_capslock_cancel` (neither Shift nor Caps Lock text: winit's release fails to translate and Slint drops it), while winit's `ModifiersChanged` reported shift=false on every release. `keys::ShiftKey` is now set from `ModifiersChanged` (Slint's `unstable-winit-030`, `on_winit_window_event`, enabled for Promise only) and cleared on focus loss; the key-text tracking and the `key-up` callback are gone.
+Where: master
+Choices:
+- The feature is turned on in Promise's own Cargo.toml, not the workspace, so only Promise depends on an unstable Slint API. Ctrl is left to Slint: the logger shows its key-up arrives.
+- Verified by the author by hand (Shift + drag, release, plain drag paints). `cargo test -p zyme-promise` 60 pass, clippy clean.
+Files: crates/zyme-promise/{Cargo.toml, src/keys.rs, src/main.rs, ui/app.slint}, apps/promise.md
+
 ## [61] #100 — Promise: Shift sticks after a Shift + drag resize (2026-10-24)
 What: zyme-promise 0.6.3. Promise keeps its own Shift (`keys::ShiftKey`): down on a Shift/ShiftR key-down, up on a Shift, ShiftR or Caps Lock key-up, up on focus loss (`keys-lost`), starting up. The Shift + drag resize and the dispatcher's `KeyPress.shift` read it; Slint's `modifiers.shift` is no longer read anywhere in Promise.
 Where: master (2cddf8a; this entry followed in its own commit)

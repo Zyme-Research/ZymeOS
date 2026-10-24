@@ -239,8 +239,6 @@ export component App inherits AppWindow {
     callback view-resized(float, float);
     // A key-down, to the dispatcher: true if something took it.
     callback dispatch(KeyPress) -> bool;
-    // Every key-up, by its text, for Promise's own Shift.
-    callback key-up(string);
     // Space (true) or Ctrl/Cmd went up. Their key-downs are dispatched.
     callback nav-key(bool, bool);
     // The keys went elsewhere (the window lost focus): the hand drops.
@@ -271,7 +269,6 @@ export component App inherits AppWindow {
         init => { self.focus(); }
         focus-lost(reason) => { root.keys-lost(); }
         key-released(event) => {
-            root.key-up(event.text);
             if event.text == " " { root.nav-key(true, false); return accept; }
             if event.text == Key.Control { root.nav-key(false, false); return accept; }
             reject

@@ -30,6 +30,8 @@ use std::time::Duration;
 
 use futures_channel::oneshot;
 use image::RgbaImage;
+use slint::winit_030::winit::event::WindowEvent;
+use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw};
@@ -907,8 +909,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return false };
             let then = {
                 let mut s = studio.borrow_mut();
-                // Shift is Promise's own, never Slint's (`keys::ShiftKey`).
-                s.shift.key(&press.text, true);
+                // Shift is winit's, never Slint's (`keys::ShiftKey`).
                 press.shift = s.shift.held();
                 let Some(action) = keys::dispatch(&press, s.context(app.get_keys_open(), app.get_settings_open()))
                 else {
@@ -1041,9 +1042,15 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
-        // Every key-up in the window, for Promise's own Shift.
+        // Shift from winit's modifier state, which sees every release that
+        // Slint's key events miss (`keys::ShiftKey`).
         let studio = Rc::clone(&studio);
-        app.on_key_up(move |text| studio.borrow_mut().shift.key(&text, false));
+        app.window().on_winit_window_event(move |_, event| {
+            if let WindowEvent::ModifiersChanged(modifiers) = event {
+                studio.borrow_mut().shift.set(modifiers.state().shift_key());
+            }
+            EventResult::Propagate
+        });
     }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
@@ -1156,12 +1163,6 @@ fn main() -> Result<(), slint::PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slint::platform::Key;
-
-    /// Slint's text for a named key.
-    fn key_text(key: Key) -> String {
-        char::from(key).to_string()
-    }
 
     fn studio_with_a_layer() -> Studio {
         let mut studio = Studio::new(None);
@@ -1452,7 +1453,7 @@ mod tests {
             studio.piece.redraw();
             let (before, left, from) = (studio.piece.flat().clone(), studio.budgets.left(tool), studio.settings().size);
             let (x, y) = studio.camera.to_screen(800.0, 1000.0);
-            studio.shift.key(&key_text(Key::Shift), true);
+            studio.shift.set(true);
             studio.pointer_down(x, y, false);
             assert!(studio.stroke.is_none(), "{}: not a stroke", tool.name());
             assert_eq!(studio.pointer_moved(x + 30.0, y + 50.0), Moved::Size);
@@ -1471,24 +1472,20 @@ mod tests {
         }
     }
 
-    /// Shift's release can reach Promise as Caps Lock's
-    /// (`shift:both_capslock_cancel`): after a Shift + drag resize let go
-    /// that way, a plain press paints, and so it does after focus is lost.
+    /// After a Shift + drag resize, once winit reports Shift up (or focus is
+    /// lost), a plain press paints.
     #[test]
     fn a_plain_press_after_a_shift_drag_resize_paints() {
-        for release in [Some(Key::CapsLock), Some(Key::Shift), None] {
+        for release in [true, false] {
             let mut studio = studio_with_a_layer();
             studio.camera.set_view(900.0, 800.0);
             studio.tool = Tool::Erase;
             let (x, y) = studio.camera.to_screen(800.0, 1000.0);
-            studio.shift.key(&key_text(Key::Shift), true);
+            studio.shift.set(true);
             studio.pointer_down(x, y, false);
             studio.pointer_moved(x + 20.0, y);
             studio.pointer_up();
-            match release {
-                Some(key) => studio.shift.key(&key_text(key), false),
-                None => studio.shift.lost(),
-            }
+            if release { studio.shift.set(false) } else { studio.shift.lost() }
             let left = studio.budgets.left(Tool::Erase);
             studio.pointer_down(x, y, false);
             assert!(studio.resize.is_none(), "{release:?}: not a resize");
@@ -1541,13 +1538,13 @@ mod tests {
 
         studio.tool = Tool::Erase;
         let size = studio.settings().size;
-        studio.shift.key(&key_text(Key::Shift), true);
+        studio.shift.set(true);
         studio.pointer_down(300.0, 300.0, false);
         studio.pointer_moved(340.0, 300.0);
         studio.key(Action::BackOut);
         assert_eq!(studio.settings().size, size, "the size goes back");
         studio.pointer_up();
-        studio.shift.key(&key_text(Key::Shift), false);
+        studio.shift.set(false);
 
         let left = studio.budgets.left(Tool::Erase);
         studio.press(800.0, 1000.0);
