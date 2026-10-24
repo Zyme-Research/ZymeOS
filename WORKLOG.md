@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [61] #100 — Promise: Shift sticks after a Shift + drag resize (2026-10-24)
+What: zyme-promise 0.6.3. Promise keeps its own Shift (`keys::ShiftKey`): down on a Shift/ShiftR key-down, up on a Shift, ShiftR or Caps Lock key-up, up on focus loss (`keys-lost`), starting up. The Shift + drag resize and the dispatcher's `KeyPress.shift` read it; Slint's `modifiers.shift` is no longer read anywhere in Promise.
+Where: master (2cddf8a; this entry followed in its own commit)
+Choices:
+- The tracker is plain Rust in `keys.rs`, held by `Studio`. Every key-down already reaches Rust through `dispatch`, which feeds the tracker first and overwrites `press.shift` (the `.slint` now passes `shift: false`); key-ups reach it through a new `key-up(string)` callback at the top of the FocusScope's `key-released`. `pressed` lost its Shift argument (`pointer_down(x, y, control)`).
+- Ctrl/Cmd isn't tracked: under this layout the Ctrl key has Control at every level, so its release still comes as Control and Slint's control clears. Only a layout that put another key on Ctrl's second level would lose it.
+- Startup: winit sends synthetic key-downs on focus gain for held keys, and Slint forwards the modifier ones. Launched with Shift down (a Shift keybinding), Slint saw Shift go down and its release as Caps Lock, so Shift stuck from launch: the likely cause of the author's launch report. The tracker takes the same synthetic down and lets go on the Caps Lock up; it starts up.
+- Given up: Caps Lock's own key released while Shift is held, or the second Shift of a pair (Caps Lock there), lets go of Shift with a Shift key still down; Slint names keys, not positions.
+- Verified: `cargo test -p zyme-promise` (60 pass; new `shift_lets_go_on_its_own_caps_lock_release_and_on_focus_loss` and `a_plain_press_after_a_shift_drag_resize_paints`, which checks Caps Lock up, Shift up and focus loss), `cargo clippy -p zyme-promise --all-targets` clean; the release build launches and runs under a throwaway HOME. Not reproduced by hand: the window opened off the focused workspace with the author's own windows focused, so I didn't inject `wtype`/`ydotool` input into the live desktop.
+- Follow-up noted in apps/promise.md §7 Gaps: any Slint app reading `modifiers.shift` (Files' selection) has the same bug; the tracker belongs in `zyme-app`.
+Files: crates/zyme-promise/{src/keys.rs,src/main.rs,ui/app.slint,Cargo.toml}, Cargo.lock, apps/promise.md
+
 ## [60] #97 — Promise: several imports cascade instead of stacking (2026-10-24)
 What: zyme-promise 0.6.2. An import lands centred unless the layer below is still where its own import put it; then it lands 36 px down and right of that layer's landing centre, wrapping to the centre when the cascade would carry the centre past the canvas edge.
 Where: master
