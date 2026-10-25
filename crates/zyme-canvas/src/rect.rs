@@ -43,6 +43,28 @@ impl Rect {
         }
     }
 
+    /// The part both cover; empty (`is_empty`) if they don't meet.
+    pub fn intersect(self, other: Rect) -> Rect {
+        Rect { x0: self.x0.max(other.x0), y0: self.y0.max(other.y0), x1: self.x1.min(other.x1), y1: self.y1.min(other.y1) }
+    }
+
+    /// The bounding box of what `self` covers and `other` doesn't: empty if
+    /// `other` covers all of it.
+    pub fn minus(self, other: Rect) -> Rect {
+        if self.is_empty() {
+            return self;
+        }
+        let (y0, y1) = (self.y0.max(other.y0), self.y1.min(other.y1));
+        [
+            Rect { y1: self.y1.min(other.y0), ..self },
+            Rect { y0: self.y0.max(other.y1), ..self },
+            Rect { x0: self.x0, y0, x1: self.x1.min(other.x0), y1 },
+            Rect { x0: self.x0.max(other.x1), y0, x1: self.x1, y1 },
+        ]
+        .into_iter()
+        .fold(Rect::sized(0, 0, 0, 0), Rect::union)
+    }
+
     pub fn offset(self, dx: i32, dy: i32) -> Rect {
         Rect { x0: self.x0 + dx, y0: self.y0 + dy, x1: self.x1 + dx, y1: self.y1 + dy }
     }

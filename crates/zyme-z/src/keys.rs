@@ -1,6 +1,7 @@
 //! Z's keys (`core/app-feel.md` §3.4): its table over the canvas's
 //! dispatcher (`zyme_canvas::keys`), and the Keys sheet that lists what it
-//! binds. Promise's table, plus Mod + O for Open image. Every key-down in the
+//! binds. Promise's table, plus Mod + O for Open image and Mod + Z and Mod +
+//! Shift + Z for undo and redo. Every key-down in the
 //! window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
 //! gesture, then the window. The first scope that acts on a key takes it;
@@ -66,11 +67,11 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
     keys::gesture(press, context.pressing, context.brush).map(Action::Canvas)
 }
 
-/// The window: the canvas's navigation keys and fit, Mod + S, Mod + O, the
-/// tool letters, Import, and `?` for the sheet. New has no key: it ends the
+/// The window: the canvas's navigation keys and fit, undo and redo, Mod +
+/// S, Mod + O, the tool letters, Import, and `?` for the sheet. New has no key: it ends the
 /// piece, so it's click only (§3.4).
 fn window(press: &KeyPress, _: &Context) -> Option<Action> {
-    if let Some(key) = keys::navigation(press) {
+    if let Some(key) = keys::navigation(press).or_else(|| keys::history(press)) {
         return Some(Action::Canvas(key));
     }
     if press.command {
@@ -95,6 +96,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row("I", "Import a picture at random"));
     rows.push(row(&format!("{MOD}+O"), "Open an image…"));
     rows.extend(keys::sheet());
+    rows.extend(keys::history_sheet());
     rows.extend([
         row(&format!("{MOD}+S"), "Save"),
         row(&format!("{MOD}+Shift+S"), "Save As"),
@@ -137,6 +139,20 @@ mod tests {
         assert_eq!(dispatch(&press("o"), Context::default()), None, "plain O is nothing");
         let open = Context { sheet: true, ..Context::default() };
         assert_eq!(dispatch(&KeyPress { command: true, ..press("o") }, open), Some(Action::Swallow));
+    }
+
+    #[test]
+    fn mod_z_undoes_and_mod_shift_z_redoes() {
+        let undo = KeyPress { command: true, ..press("z") };
+        assert_eq!(dispatch(&undo, Context::default()), Some(Action::Canvas(CanvasKey::Undo)));
+        let redo = KeyPress { command: true, shift: true, ..press("Z") };
+        assert_eq!(dispatch(&redo, Context::default()), Some(Action::Canvas(CanvasKey::Redo)));
+        let brush = Context { brush: true, pressing: true, ..Context::default() };
+        assert_eq!(dispatch(&undo, brush), Some(Action::Canvas(CanvasKey::Undo)), "past the tool's scope");
+        assert_eq!(dispatch(&undo, Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+        let rows = sheet();
+        assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+Z") && what == "Undo"));
+        assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+Shift+Z") && what == "Redo"));
     }
 
     #[test]

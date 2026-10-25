@@ -1,6 +1,7 @@
 //! Z: the master canvas app (`apps/z.md`). Every tool the canvas has, with no
 //! limits attached: Move (with its resize handles), Blur, Noise, Erase,
-//! Smudge and Warp, the five blend modes, and pictures brought in two ways,
+//! Smudge and Warp, the five blend modes, undo and redo (the canvas's switch,
+//! on here: Mod + Z, Mod + Shift + Z), and pictures brought in two ways,
 //! at random from its input folder (Import, I, as Promise does) or chosen
 //! (Open image…, Mod + O, through Files' picker). Save and Save As write
 //! `.zyme` with each layer's lineage. Its folders are its own entry in the
@@ -24,7 +25,7 @@ use std::time::Duration;
 use futures_channel::oneshot;
 use image::RgbaImage;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use zyme_canvas::{Canvas, Kind, Pressed, piece};
+use zyme_canvas::{Canvas, Cap, Kind, Pressed, piece};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw, Drawn};
 
@@ -51,7 +52,8 @@ const OPENS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "zyme"];
 const TICK: Duration = Duration::from_secs(1);
 
 struct Studio {
-    /// The piece, the camera, the tool in hand and the gesture. No budget.
+    /// The piece, the camera, the tool in hand and the gesture. No budget,
+    /// and undo on.
     canvas: Canvas<Kind>,
     /// Its entry in `io.json`: where Import draws from and where Save opens.
     /// `None` without a home folder.
@@ -84,7 +86,7 @@ enum Then {
 impl Studio {
     fn new(io: Option<AppIo>) -> Studio {
         Studio {
-            canvas: Canvas::new(&tools::ALL, zyme_canvas::Unlimited),
+            canvas: Canvas::new(&tools::ALL, zyme_canvas::Unlimited).with_undo(Cap::DEFAULT),
             io,
             draw: Draw::new(),
             importing: false,

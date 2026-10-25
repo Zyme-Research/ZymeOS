@@ -70,6 +70,10 @@ pub enum CanvasKey {
     Fit,
     /// A navigation key went down: the hand is out.
     Hand(NavKey),
+    /// Undo the last step, or redo the last undone (`Canvas::undo`), with
+    /// undo on.
+    Undo,
+    Redo,
 }
 
 /// The tool in hand: Esc backs out of a press that hasn't marked
@@ -106,6 +110,17 @@ pub fn navigation(press: &KeyPress) -> Option<CanvasKey> {
         return Some(if press.repeat { CanvasKey::Swallow } else { CanvasKey::Hand(nav) });
     }
     (!press.command && press.text == "0").then_some(CanvasKey::Fit)
+}
+
+/// Undo and redo, Mod + Z and Mod + Shift + Z, for an app that turns undo
+/// on to put in its window's scope. Slint reports Shift + Z as `Z`.
+pub fn history(press: &KeyPress) -> Option<CanvasKey> {
+    (press.command && press.text.eq_ignore_ascii_case("z")).then_some(if press.shift { CanvasKey::Redo } else { CanvasKey::Undo })
+}
+
+/// The Keys sheet's rows for undo and redo, for an app that binds them.
+pub fn history_sheet() -> Vec<(String, String)> {
+    vec![(format!("{MOD}+Z"), "Undo".to_owned()), (format!("{MOD}+Shift+Z"), "Redo".to_owned())]
 }
 
 /// The Keys sheet's rows for what the canvas binds, for an app's sheet to
@@ -205,6 +220,13 @@ mod tests {
         assert_eq!(navigation(&repeat), Some(CanvasKey::Swallow));
         assert_eq!(navigation(&press("0")), Some(CanvasKey::Fit));
         assert_eq!(navigation(&KeyPress { command: true, ..press("0") }), None, "Mod + 0 falls through");
+    }
+
+    #[test]
+    fn mod_z_undoes_and_with_shift_redoes() {
+        assert_eq!(history(&KeyPress { command: true, ..press("z") }), Some(CanvasKey::Undo));
+        assert_eq!(history(&KeyPress { command: true, shift: true, ..press("Z") }), Some(CanvasKey::Redo));
+        assert_eq!(history(&press("z")), None, "plain Z is nothing");
     }
 
     #[test]

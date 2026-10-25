@@ -11,12 +11,16 @@
 //!
 //! The gesture boundaries are `press` and `release`: nothing changes the
 //! piece's pixels outside a gesture except what an app does to it directly
-//! (an import, a blend mode). Undo hooks there (`apps/z.md` §7, step 3).
+//! (an import, a blend mode). Undo hooks there: with it on
+//! (`Canvas::with_undo`), the press takes the layer as it is and the release
+//! records what changed as one step (`history`); the piece records an
+//! import and a blend change itself.
 
 use image::RgbaImage;
 
 use crate::brush::{self, Settings};
 use crate::camera::{Camera, Hand};
+use crate::history::Cap;
 use crate::keys::{CanvasKey, ShiftKey};
 use crate::piece::{self, Piece};
 use crate::rect::Rect;
@@ -161,10 +165,22 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
     }
 
-    /// Starts a new, empty piece, refitted. The tools keep their settings;
-    /// the budget is the app's to reset.
+    /// Turns undo on, keeping as much history as `cap`: the switch an app
+    /// throws when it builds its canvas. Without it the canvas records
+    /// nothing and spends no memory on it. Undo never touches the budget,
+    /// so an app with one leaves it off.
+    pub fn with_undo(mut self, cap: Cap) -> Canvas<T, B> {
+        self.piece.set_undo(Some(cap));
+        self
+    }
+
+    /// Starts a new, empty piece, refitted, with no history (undo stays on
+    /// or off). The tools keep their settings; the budget is the app's to
+    /// reset.
     pub fn clear(&mut self) {
+        let undo = self.piece.undo_cap();
         self.piece = Piece::new();
+        self.piece.set_undo(undo);
         self.stroke = None;
         self.pan = None;
         self.resize = None;
@@ -256,8 +272,27 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
             CanvasKey::Fit => self.camera.fit(),
             CanvasKey::Hand(key) => self.hand.key(key, true),
+            CanvasKey::Undo => return self.undo(),
+            CanvasKey::Redo => return self.redo(),
         }
         true
+    }
+
+    /// Undoes the last step, unless undo is off, there's none, or a press
+    /// is under way (a gesture, a pan or a brush resize). True when the
+    /// piece changed. Nothing is spent or given back.
+    pub fn undo(&mut self) -> bool {
+        !self.pressing() && self.piece.undo()
+    }
+
+    /// Redoes the last step undone, as `undo`.
+    pub fn redo(&mut self) -> bool {
+        !self.pressing() && self.piece.redo()
+    }
+
+    /// A press of any kind is under way.
+    fn pressing(&self) -> bool {
+        self.stroke.is_some() || self.pan.is_some() || self.resize.is_some()
     }
 
     /// A gesture of the tool's is under way (not a pan or a brush resize).
@@ -326,6 +361,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             _ => {}
         }
         self.piece.drop_below();
+        // Put back as it was, so a step only if something didn't go back.
+        self.piece.end_step();
     }
 
     /// Puts the current layer back as a resize's press found it: `source`
@@ -362,6 +399,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             return Pressed::Spent;
         }
         let kind = self.tool.kind();
+        // With undo on, the layer as the press finds it, before it grows.
+        self.piece.begin_step();
         // Smudge and Blur reach the whole canvas: the layer grows to cover
         // it for the stroke, and is trimmed at the release.
         if kind.reaches_the_canvas() {
@@ -386,6 +425,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             Kind::Warp => self.grab(x, y),
         };
         if self.stroke.is_none() {
+            self.piece.end_step();
             return Pressed::Missed;
         }
         // Every tool changes only the current layer, so the ones under it
@@ -662,6 +702,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
             Stroke::Move { .. } => false,
         };
+        self.piece.end_step();
         if marked {
             self.budget.spend(self.tool);
             self.piece.unsaved = true;
@@ -1740,6 +1781,245 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every layer's props and pixels: the piece, for comparing byte for
+    /// byte.
+    type State = Vec<(zyme_format::LayerProps, RgbaImage)>;
+
+    fn state(studio: &Studio) -> State {
+        studio.piece.doc.layers.iter().map(|layer| (layer.props.clone(), layer.pixels().clone())).collect()
+    }
+
+    /// A named gesture on a studio.
+    type Gesture = (&'static str, Box<dyn Fn(&mut Studio)>);
+
+    /// `new_studio` with undo on.
+    fn undoable(cap: Cap) -> Studio {
+        new_studio().with_undo(cap)
+    }
+
+    /// One of every gesture that changes the piece, on a stack with a layer
+    /// hanging off the canvas: an import, each brush (Blur and Smudge grow
+    /// the layer past its edge and trim it back), two warp drags, a resize,
+    /// a move and a blend change. Undone one by one, the piece is what it
+    /// was before each, byte for byte, its bounds and overhang included, and
+    /// the view is the whole flatten; redone, what it was after. Nothing is
+    /// spent or given back by either.
+    #[test]
+    fn every_gesture_undoes_and_redoes_exactly() {
+        let mut studio = undoable(Cap::DEFAULT);
+        studio.camera.set_view(900.0, 800.0);
+        studio.camera.zoom_at((450.0, 400.0), 1.0);
+        let mut rng = fastrand::Rng::with_seed(68);
+        let mut states = vec![state(&studio)];
+        let mut noisy = |w: u32, h: u32| RgbaImage::from_fn(w, h, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
+        studio.piece.place("low".to_owned(), noisy(400, 300), String::new());
+        states.push(state(&studio));
+        studio.piece.place("hanging".to_owned(), noisy(300, 240), String::new());
+        if let Some(layer) = studio.piece.layer_mut() {
+            (layer.props.x, layer.props.y) = (-120, 700);
+        }
+        // Placed and put off the edge as one: an app never moves a layer by
+        // hand, so the move is folded into the import here.
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        let mut states = vec![state(&studio)];
+        let gestures: [Gesture; 11] = [
+            ("erase", Box::new(|s| { brush(s, Kind::Erase, 30.0); drag_stroke(s, (-50.0, 800.0), (60.0, 840.0), 10) })),
+            ("noise", Box::new(|s| { brush(s, Kind::Noise, 40.0); drag_stroke(s, (0.0, 760.0), (100.0, 820.0), 10) })),
+            ("blur", Box::new(|s| { brush(s, Kind::Blur, 50.0); drag_stroke(s, (150.0, 800.0), (260.0, 820.0), 12) })),
+            ("smudge", Box::new(|s| { brush(s, Kind::Smudge, 40.0); drag_stroke(s, (140.0, 760.0), (240.0, 700.0), 20) })),
+            ("warp", Box::new(|s| { s.tool = Kind::Warp; drag_node(s, 5, (40.0, -30.0)) })),
+            ("warp again", Box::new(|s| { s.tool = Kind::Warp; drag_node(s, 0, (-30.0, -20.0)) })),
+            ("resize", Box::new(|s| { s.tool = Kind::Move; drag_handle(s, Handle::BottomRight, (60.0, 25.0)) })),
+            ("move", Box::new(|s| {
+                s.tool = Kind::Move;
+                let r = s.piece.layer_rect();
+                let (x, y) = ((r.x0 + r.x1) as f32 / 2.0, (r.y0 + r.y1) as f32 / 2.0);
+                stroke(s, (x, y), (x + 70.0, y - 45.0));
+            })),
+            ("blend", Box::new(|s| s.piece.set_blend(Blend::Multiply))),
+            ("import", Box::new(|s| s.piece.place("top".to_owned(), RgbaImage::from_pixel(90, 70, image::Rgba([200, 30, 60, 180])), String::new()))),
+            ("erase the bottom", Box::new(|s| { s.piece.choose(0); brush(s, Kind::Erase, 40.0); drag_stroke(s, (700.0, 900.0), (800.0, 1000.0), 10) })),
+        ];
+        for (name, gesture) in &gestures {
+            gesture(&mut studio);
+            let now = state(&studio);
+            assert!(now != *states.last().expect("a state"), "{name} changed the piece");
+            states.push(now);
+        }
+        let spent = Kind::ALL.map(|kind| studio.budget.spent(kind));
+        let shown = |studio: &mut Studio| {
+            studio.piece.redraw();
+            *studio.piece.flat() == zyme_format::flatten(&studio.piece.doc)
+        };
+        for (i, (name, _)) in gestures.iter().enumerate().rev() {
+            assert!(studio.key(CanvasKey::Undo), "{name} undoes");
+            assert!(state(&studio) == states[i], "{name} undone, byte for byte");
+            assert!(shown(&mut studio), "{name} undone: the view is the flatten");
+            if i == gestures.len() - 1 {
+                assert_eq!(studio.piece.current(), Some(0), "the layer it worked is current");
+            }
+        }
+        assert!(!studio.undo(), "the import and its move came before undo was on");
+        for (i, (name, _)) in gestures.iter().enumerate() {
+            assert!(studio.key(CanvasKey::Redo), "{name} redoes");
+            assert!(state(&studio) == states[i + 1], "{name} redone, byte for byte");
+            assert!(shown(&mut studio), "{name} redone: the view is the flatten");
+        }
+        assert!(!studio.redo());
+        assert_eq!(Kind::ALL.map(|kind| studio.budget.spent(kind)), spent, "undo never touches the budget");
+        // The hanging layer still shows past the edge at its own bounds.
+        studio.piece.choose(1);
+        let rect = studio.piece.layer_rect();
+        assert!(studio.piece.overhang().iter().any(|o| o.at == rect));
+    }
+
+    /// With undo off, as Promise has it, nothing is recorded and nothing
+    /// is held: Mod + Z does nothing.
+    #[test]
+    fn with_undo_off_nothing_is_kept() {
+        let mut studio = studio_with_a_layer();
+        brush(&mut studio, Kind::Blur, 60.0);
+        drag_stroke(&mut studio, (750.0, 950.0), (850.0, 1050.0), 10);
+        studio.piece.set_blend(Blend::Screen);
+        assert_eq!(studio.piece.history_bytes(), 0);
+        let before = state(&studio);
+        assert!(!studio.key(CanvasKey::Undo) && !studio.key(CanvasKey::Redo));
+        assert!(state(&studio) == before);
+        studio.clear();
+        assert!(studio.piece.undo_cap().is_none(), "New keeps it off");
+    }
+
+    /// A long session stays within the cap, the oldest steps going first,
+    /// and what's kept still undoes exactly.
+    #[test]
+    fn a_long_session_stays_within_the_cap() {
+        let cap = Cap { steps: 1000, bytes: 3 << 20 };
+        let mut studio = undoable(cap);
+        studio.piece.place("test".to_owned(), RgbaImage::from_pixel(600, 600, image::Rgba([90, 120, 60, 255])), String::new());
+        let mut states = vec![state(&studio)];
+        for i in 0..80 {
+            let tool = [Kind::Blur, Kind::Erase, Kind::Noise, Kind::Smudge][i % 4];
+            brush(&mut studio, tool, 60.0);
+            let y = 750.0 + (i % 20) as f32 * 25.0;
+            drag_stroke(&mut studio, (550.0, y), (1050.0, y + 10.0), 12);
+            assert!(studio.piece.history_bytes() <= cap.bytes, "stroke {i}: {} bytes", studio.piece.history_bytes());
+            states.push(state(&studio));
+        }
+        let mut undone = 0;
+        while studio.undo() {
+            undone += 1;
+            assert!(state(&studio) == states[states.len() - 1 - undone]);
+        }
+        assert!(undone > 3 && undone < 80, "{undone} kept of 80");
+    }
+
+    /// A new gesture after an undo ends the redos, and undo waits for a
+    /// press to end.
+    #[test]
+    fn a_new_gesture_ends_the_redos_and_undo_waits_for_the_release() {
+        let mut studio = undoable(Cap::DEFAULT);
+        studio.piece.place("test".to_owned(), RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])), String::new());
+        stroke(&mut studio, (800.0, 1000.0), (850.0, 1000.0));
+        stroke(&mut studio, (850.0, 1000.0), (870.0, 1010.0));
+        assert!(studio.undo());
+        assert!(studio.piece.can_redo());
+        stroke(&mut studio, (820.0, 1000.0), (800.0, 900.0));
+        assert!(!studio.piece.can_redo(), "a new gesture ends the redos");
+        studio.press(800.0, 900.0);
+        studio.drag(810.0, 900.0);
+        assert!(!studio.undo(), "not mid-gesture");
+        studio.release();
+        assert!(studio.undo());
+        // A move back to where it started, or a press that misses, is no
+        // step, so the redo is still there.
+        stroke(&mut studio, (800.0, 1000.0), (800.0, 1000.0));
+        studio.tool = Kind::Warp;
+        stroke(&mut studio, (5.0, 5.0), (40.0, 40.0));
+        assert!(studio.piece.can_redo(), "nothing changed, nothing recorded");
+    }
+
+    /// What undo adds to a stroke across the whole canvas on a 1600 × 2000
+    /// layer (the press's copy of the layer, the release's comparison and
+    /// crops), against the same stroke with undo off. Run in release:
+    /// `cargo test --release -p zyme-canvas -- --ignored --nocapture undo_timing`.
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn undo_timing() {
+        let runs = 10;
+        for on in [false, true] {
+            let mut studio = if on { undoable(Cap::DEFAULT) } else { new_studio() };
+            let mut rng = fastrand::Rng::with_seed(68);
+            let pixels = RgbaImage::from_fn(piece::WIDTH, piece::HEIGHT, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+            studio.piece.place("big".to_owned(), pixels, String::new());
+            brush(&mut studio, Kind::Erase, 80.0);
+            let (mut press, mut release, mut undo) = (0.0, 0.0, 0.0);
+            for i in 0..runs {
+                let y = 200.0 + 150.0 * i as f32;
+                let start = std::time::Instant::now();
+                studio.press(100.0, y);
+                press += start.elapsed().as_secs_f64() * 1000.0;
+                studio.drag(1500.0, y + 40.0);
+                let start = std::time::Instant::now();
+                studio.release();
+                release += start.elapsed().as_secs_f64() * 1000.0;
+            }
+            let start = std::time::Instant::now();
+            for _ in 0..runs {
+                studio.undo();
+            }
+            undo += start.elapsed().as_secs_f64() * 1000.0;
+            let n = f64::from(runs);
+            eprintln!(
+                "undo {}: press {:.1} ms, release {:.1} ms, undo {:.1} ms; {} MB held",
+                if on { "on" } else { "off" },
+                press / n,
+                release / n,
+                undo / n,
+                studio.piece.history_bytes() >> 20
+            );
+        }
+    }
+
+    /// Undoing a warp drag drops the kept lattice: the next warp starts a
+    /// fresh one over the layer as it's back to. Undoing a move keeps it.
+    #[test]
+    fn undo_and_the_kept_lattice() {
+        let (studio, ..) = studio_with_a_noisy_layer();
+        let mut studio = studio.with_undo(Cap::DEFAULT);
+        drag_node(&mut studio, 5, (40.0, -30.0));
+        drag_node(&mut studio, 0, (-20.0, -20.0));
+        studio.tool = Kind::Move;
+        let r = studio.piece.layer_rect();
+        stroke(&mut studio, (r.x0 as f32 + 100.0, r.y0 as f32 + 100.0), (r.x0 as f32 + 130.0, r.y0 as f32 + 90.0));
+        let kept = studio.piece.bend().map(|bend| bend.lattice.clone());
+        assert!(studio.undo(), "the move");
+        assert_eq!(studio.piece.bend().map(|bend| bend.lattice.clone()), kept, "a move's undo keeps it");
+        assert!(studio.undo(), "the second warp");
+        assert!(studio.piece.bend().is_none(), "the lattice is dropped");
+        studio.tool = Kind::Warp;
+        let rect = studio.piece.layer_rect();
+        assert_eq!(node_at(&studio, 0), (rect.x0 as f32, rect.y0 as f32));
+        assert_eq!(node_at(&studio, 15), (rect.x1 as f32, rect.y1 as f32));
+    }
+
+    /// A whole-document change (Canvas size, [79]) is one step that swaps
+    /// the document back and forth.
+    #[test]
+    fn a_whole_document_change_is_one_step() {
+        let mut studio = undoable(Cap::DEFAULT);
+        studio.piece.place("test".to_owned(), RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])), String::new());
+        let before = state(&studio);
+        let (doc, current) = (studio.piece.doc.clone(), studio.piece.current());
+        studio.piece.doc.layers.clear();
+        studio.piece.choose(0);
+        studio.piece.record_whole(doc, current);
+        let after = state(&studio);
+        assert!(studio.undo());
+        assert!(state(&studio) == before);
+        assert!(studio.redo());
+        assert!(state(&studio) == after);
     }
 
     /// A warp drag on a noisy 1000 px and 2000 px square layer, centred, in a

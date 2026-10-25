@@ -10,6 +10,20 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [68] #110 — zyme-canvas: undo as a switch, on in Z, off in Promise (2026-10-25)
+What: `zyme-canvas` 0.2.0 gains undo (`history.rs`): one step per gesture (brush stroke, warp drag, resize, move, import, blend change), undone and redone byte for byte. An app turns it on with `Canvas::with_undo(Cap)`; without it `Piece` holds no history and records nothing. Z 0.2.0 turns it on (Mod + Z, Mod + Shift + Z through its dispatcher via `keys::history`, two Keys sheet rows); Promise untouched.
+Where: PR #125
+Choices:
+- Steps are found by comparison, not by each tool reporting what it touched: the press copies the current layer (props + pixels, held for the gesture only), the release diffs it with the layer and keeps the bounding box of differing pixels before and after, plus the layer's props. Same-size layers line up pixel for pixel (a move costs only its props); resized ones line up on the canvas (grow-to-canvas + trim keeps its new bounds and overhang exactly). One mechanism for every gesture, so new tools are undoable for free. Cost on a 1600 × 2000 layer: about +1 ms press, +1.5 ms release (`undo_timing`, ignored).
+- An import step holds nothing while done and takes the layer out of the document when undone. A blend change is a props-only step (folded into the gesture's step if one is under way). `Step::Whole` swaps the whole document, with `Piece::record_whole`, for Canvas size ([79]); tested, not used yet.
+- Cap: 100 steps in 256 MiB (`Cap::DEFAULT`), oldest first. A whole-canvas stroke is ~25 MB, so ten of the worst still fit; usual strokes are well under 1 MB. A step too big for the cap alone clears the history (nothing older can be undone past it). Bytes counted over done and undone steps; enforced on each new step.
+- A new gesture clears redo. Undo and redo wait for any press (gesture, pan, brush resize) to end. New (`Canvas::clear`) starts a fresh history and keeps the switch.
+- Kept warp lattice: undo or redo that changes a layer's pixels drops its kept lattice (the next warp starts fresh over the restored pixels); a props-only step (move, blend) keeps it. Restoring the lattice would need the bend's source pixels in the step. The below-cache is dropped on every undo/redo; the overhang image is remade.
+- Undo/redo restores the current layer as the step had it, marks the piece unsaved, and never touches a budget. A layer not as a step expects (changed outside the history) clears the history rather than applying a wrong patch.
+- New `Rect::intersect` and `Rect::minus`. Undo has keys only, no button (recorded as a gap in `apps/z.md`).
+- Verified: `cargo test --workspace` and `cargo clippy --workspace --all-targets` clean; Z and Promise release builds each ran 6 s under a throwaway HOME/XDG_CONFIG_HOME. The window wasn't driven by hand.
+Files: crates/zyme-canvas/src/{history,canvas,piece,keys,rect,lib}.rs, crates/zyme-canvas/Cargo.toml, crates/zyme-z/src/{main,keys,tests}.rs, crates/zyme-z/Cargo.toml, Cargo.lock, apps/z.md, components.md
+
 ## [49] #83 — Shotgun: scatter square crops of an image into the output folder (2026-10-25)
 What: new app `crates/zyme-shotgun` (Shotgun) 0.1.0, in `zyme-desktop` 0.3.2. Load a picture (Import, I, at random from its input; Open image…, Mod + O, through `zyme_app::pick_file`; a `.zyme` flattened with `zyme_format::flatten`), Fire (F) lays 1–64 square holes over it, Reroll (R) shoots again, a click aims the blast (Gaussian round the point, with a choke; Esc back to the whole picture), Export (Mod + E) writes each crop resampled to 512/1024/2048² as a PNG into `~/Zyme/shotgun_output`. Joins `io.json` as `shotgun`. The blast logic is `src/blast.rs`, with no window.
 Where: PR #124

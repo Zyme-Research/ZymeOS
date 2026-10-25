@@ -10,6 +10,7 @@ use image::imageops::{self, FilterType};
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
 use zyme_format::{Area, Blend, Document, Layer};
 
+use crate::history::{Cap, Change, History, Snapshot, Step};
 use crate::rect::Rect;
 use crate::warp::Bend;
 
@@ -72,6 +73,11 @@ pub struct Piece {
     /// Each layer's kept warp, by index, from its first warp until something
     /// else changes its pixels (`repixeled`). In memory only, never saved.
     bends: Vec<Option<Bend>>,
+    /// Undo, when the app turned it on (`Canvas::with_undo`); `None` keeps
+    /// nothing and costs nothing.
+    history: Option<History>,
+    /// The current layer as the gesture under way found it, while undo is on.
+    pending: Option<Snapshot>,
 }
 
 /// A layer grown to cover the canvas for a stroke (`Piece::grow_to_canvas`):
@@ -115,6 +121,8 @@ impl Piece {
             landed: None,
             grown: None,
             bends: Vec::new(),
+            history: None,
+            pending: None,
         }
     }
 
@@ -132,9 +140,15 @@ impl Piece {
 
     /// Sets the current layer's blend mode, if it's a change.
     pub fn set_blend(&mut self, blend: Blend) {
-        let area = self.layer_rect();
+        let (area, current) = (self.layer_rect(), self.current);
         if let Some(layer) = self.layer_mut().filter(|layer| layer.props.blend != blend) {
+            let before = layer.props.clone();
             layer.props.blend = blend;
+            let (after, size) = (layer.props.clone(), layer.pixels().dimensions());
+            // During a gesture, its own step takes the change in.
+            if let (Some(history), None, Some(index)) = (&mut self.history, &self.pending, current) {
+                history.push(Step::Layer(Change::props(index, current, before, after, size)));
+            }
             self.touch(area);
             self.unsaved = true;
             self.drop_below();
@@ -240,6 +254,177 @@ impl Piece {
     /// Ends the current layer's kept warp.
     pub fn unbend(&mut self) {
         drop(self.take_bend());
+    }
+
+    /// Turns undo on, keeping as much as `cap`, or off (`None`); either way
+    /// the history so far is forgotten.
+    pub fn set_undo(&mut self, cap: Option<Cap>) {
+        self.history = cap.map(History::new);
+        self.pending = None;
+    }
+
+    /// Undo's cap, while it's on.
+    pub fn undo_cap(&self) -> Option<Cap> {
+        self.history.as_ref().map(History::cap)
+    }
+
+    /// There's a step to undo, and no gesture under way.
+    pub fn can_undo(&self) -> bool {
+        self.pending.is_none() && self.history.as_ref().is_some_and(History::can_undo)
+    }
+
+    /// There's a step to redo, and no gesture under way.
+    pub fn can_redo(&self) -> bool {
+        self.pending.is_none() && self.history.as_ref().is_some_and(History::can_redo)
+    }
+
+    /// The bytes of pixels the history holds; none with undo off.
+    pub fn history_bytes(&self) -> usize {
+        self.history.as_ref().map_or(0, History::bytes)
+    }
+
+    /// A gesture starts on the current layer: with undo on, it's taken as
+    /// it is, for the release to compare with (`end_step`). Held for the
+    /// gesture only.
+    pub(crate) fn begin_step(&mut self) {
+        if self.history.is_none() {
+            return;
+        }
+        self.pending = self.current.and_then(|index| {
+            let layer = self.doc.layers.get(index)?;
+            Some(Snapshot { index, current: self.current, props: layer.props.clone(), pixels: layer.pixels().clone() })
+        });
+    }
+
+    /// The gesture ends: whatever it changed in its layer, if anything, is
+    /// one step.
+    pub(crate) fn end_step(&mut self) {
+        let Some(snapshot) = self.pending.take() else { return };
+        let Some(layer) = self.doc.layers.get(snapshot.index) else { return };
+        if let (Some(change), Some(history)) = (Change::between(snapshot, layer, self.current), &mut self.history) {
+            history.push(Step::Layer(change));
+        }
+    }
+
+    /// The whole document was replaced, and `before` is what it was, with
+    /// `current` its current layer then: one step, for a change no layer's
+    /// step can hold (Canvas size, [79]). It's the one step that keeps a
+    /// whole document.
+    pub fn record_whole(&mut self, before: Document, current: Option<usize>) {
+        if let (Some(history), None) = (&mut self.history, &self.pending) {
+            history.push(Step::Whole { doc: Box::new(before), current });
+        }
+    }
+
+    /// Undoes the last step, if there is one and no gesture is under way.
+    /// True when the piece changed.
+    pub fn undo(&mut self) -> bool {
+        self.step(false)
+    }
+
+    /// Redoes the last step undone, as `undo`.
+    pub fn redo(&mut self) -> bool {
+        self.step(true)
+    }
+
+    fn step(&mut self, forward: bool) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        let Some(history) = &mut self.history else { return false };
+        let Some(step) = (if forward { history.take_redo() } else { history.take_undo() }) else { return false };
+        let applied = self.apply(step, forward);
+        let Some(history) = &mut self.history else { return false };
+        match applied {
+            Some(step) if forward => history.redone(step),
+            Some(step) => history.undone(step),
+            // The piece isn't what the step left: nothing in the history
+            // can be trusted to fit it any more.
+            None => {
+                history.clear();
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Takes the piece across `step`, forward (redo) or back (undo), and
+    /// gives the step back to go on the other stack; `None`, with nothing
+    /// changed, if the piece isn't as the step expects. A layer whose pixels
+    /// change loses its kept warp, as after any change of its pixels: the
+    /// next warp starts a fresh lattice over them.
+    fn apply(&mut self, step: Step, forward: bool) -> Option<Step> {
+        self.drop_below();
+        let step = match step {
+            Step::Layer(change) => {
+                let old = self.rect_of(change.index);
+                let layer = self.doc.layers.get_mut(change.index)?;
+                let repixeled = change.apply(layer, forward).ok()?;
+                let count = self.doc.layers.len();
+                self.current = change.current(forward).filter(|&current| current < count);
+                if repixeled {
+                    self.forget_caches(change.index);
+                }
+                self.touch(old.union(self.rect_of(change.index)));
+                Step::Layer(change)
+            }
+            Step::Added { index, current, layer: Some(layer) } if forward && index <= self.doc.layers.len() => {
+                self.doc.layers.insert(index, layer);
+                if index <= self.loose.len() {
+                    self.loose.insert(index, None);
+                }
+                if index <= self.bends.len() {
+                    self.bends.insert(index, None);
+                }
+                self.current = Some(index);
+                self.touch(self.rect_of(index));
+                Step::Added { index, current, layer: None }
+            }
+            Step::Added { index, current, layer: None } if !forward && index < self.doc.layers.len() => {
+                let area = self.rect_of(index);
+                let layer = self.doc.layers.remove(index);
+                if index < self.loose.len() {
+                    self.loose.remove(index);
+                }
+                if index < self.bends.len() {
+                    self.bends.remove(index);
+                }
+                let count = self.doc.layers.len();
+                self.current = current.filter(|&current| current < count);
+                self.touch(area);
+                Step::Added { index, current, layer: Some(layer) }
+            }
+            Step::Added { .. } => return None,
+            Step::Whole { mut doc, current } => {
+                std::mem::swap(&mut self.doc, &mut doc);
+                let current = std::mem::replace(&mut self.current, current);
+                self.loose.clear();
+                self.bends.clear();
+                self.landed = None;
+                self.touch(Rect::sized(0, 0, WIDTH, HEIGHT));
+                Step::Whole { doc, current }
+            }
+        };
+        self.unsaved = true;
+        Some(step)
+    }
+
+    /// Where layer `index` covers the canvas; empty if there's no such layer.
+    fn rect_of(&self, index: usize) -> Rect {
+        self.doc.layers.get(index).map_or(Rect::sized(0, 0, 0, 0), |layer| {
+            Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height())
+        })
+    }
+
+    /// Layer `index`'s pixels changed: what shows of it past the edge is
+    /// made again, and its kept warp ends.
+    fn forget_caches(&mut self, index: usize) {
+        if let Some(loose) = self.loose.get_mut(index) {
+            *loose = None;
+        }
+        if let Some(bend) = self.bends.get_mut(index) {
+            *bend = None;
+        }
     }
 
     /// Grows the current layer to cover the canvas as well as itself, with
@@ -352,6 +537,9 @@ impl Piece {
         layer.props.derived_from = Some(derived_from);
         let at = Rect::sized(layer.props.x, layer.props.y, width, height);
         self.landed = Some(Landing { index: self.doc.layers.len(), centre, at });
+        if let Some(history) = &mut self.history {
+            history.push(Step::Added { index: self.doc.layers.len(), current: self.current, layer: None });
+        }
         self.doc.layers.push(layer);
         self.current = Some(self.doc.layers.len() - 1);
         self.drop_below();

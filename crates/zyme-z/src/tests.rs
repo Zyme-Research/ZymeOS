@@ -244,3 +244,62 @@ fn save_waits_for_a_warp_to_land() {
     assert_eq!(studio.key(Action::Open), Then::Open);
     assert_eq!(studio.key(Action::Import), Then::Import);
 }
+
+/// Undo is on in Z: every gesture undoes through the key dispatcher, Mod +
+/// Z, back to the empty piece, byte for byte, and Mod + Shift + Z redoes it
+/// all. New starts a fresh history with undo still on.
+#[test]
+fn undo_and_redo_every_gesture_through_the_keys() {
+    let layers = |studio: &Studio| -> Vec<(zyme_format::LayerProps, RgbaImage)> {
+        studio.canvas.piece.doc.layers.iter().map(|layer| (layer.props.clone(), layer.pixels().clone())).collect()
+    };
+    let mut studio = Studio::new(None);
+    studio.canvas.camera.set_view(900.0, 800.0);
+    studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
+    let mut states = vec![layers(&studio)];
+    let mut rng = fastrand_rng();
+    let pixels = RgbaImage::from_fn(300, 240, |_, _| image::Rgba([rng(), rng(), rng(), 255]));
+    studio.canvas.piece.place("noisy".to_owned(), pixels, "noisy.png".to_owned());
+    states.push(layers(&studio));
+    for tool in [Kind::Blur, Kind::Noise, Kind::Erase, Kind::Smudge] {
+        studio.choose_tool(tool);
+        let (x, y) = middle(&studio);
+        studio.press(x - 60.0, y);
+        studio.canvas.drag(x + 200.0, y + 20.0);
+        studio.canvas.release();
+        states.push(layers(&studio));
+    }
+    studio.choose_tool(Kind::Warp);
+    let (x, y) = studio.canvas.nodes()[5];
+    studio.press(x, y);
+    studio.canvas.moved(x + 30.0, y - 20.0);
+    studio.canvas.frame();
+    studio.canvas.release();
+    states.push(layers(&studio));
+    studio.choose_tool(Kind::Move);
+    let (x, y) = middle(&studio);
+    studio.press(x, y);
+    studio.canvas.drag(x + 40.0, y + 25.0);
+    studio.canvas.release();
+    states.push(layers(&studio));
+    studio.canvas.piece.set_blend(Blend::Darken);
+    states.push(layers(&studio));
+
+    let key = |studio: &mut Studio, text: &str, shift: bool| {
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), command: true, shift, ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false)).expect("taken");
+        studio.key(action)
+    };
+    for i in (0..states.len() - 1).rev() {
+        assert_eq!(key(&mut studio, "z", false), Then::Show, "undo {i}");
+        assert!(layers(&studio) == states[i], "undone to {i}, byte for byte");
+    }
+    assert_eq!(key(&mut studio, "z", false), Then::Nothing, "nothing left to undo");
+    for (i, state) in states.iter().enumerate().skip(1) {
+        assert_eq!(key(&mut studio, "Z", true), Then::Show, "redo {i}");
+        assert!(layers(&studio) == *state, "redone to {i}, byte for byte");
+    }
+    studio.canvas.piece.unsaved = false;
+    studio.new_piece();
+    assert!(!studio.canvas.piece.can_undo() && studio.canvas.piece.undo_cap().is_some(), "New: a fresh history, still on");
+}
