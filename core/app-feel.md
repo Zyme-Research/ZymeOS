@@ -47,7 +47,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **A soft clamp keeps the artboard findable:** at least **96 screen px** of it stay in the window on each axis. *It replaced a hard edge-pin, so the void around the page is usable.* Tune the feel by using it; don't ship the first constant.
 - **`0` fits and centres** the artboard at **0.9** of the window (*"a breath of void, so it reads as a floating page"*). It's the one re-fit entry point: the key, a window resize and every change of context (New, opening a piece) all call it.
 - **Content off the artboard shows the crop live:** the outside dimmed (`rgba(18,18,20,0.62)`, one even-odd fill so no seams) plus a hairline edge. Never hard-clip. *The edge line matters because overhanging content covers the page's edge exactly when the boundary matters most.*
-- **Overlays are a screen-only pass.** The crop matte, the brush ring, guides and lattice nodes are drawn over the scene and never reach a save or an export.
+- **Overlays are a screen-only pass.** *What hangs off the canvas shows, under the matte, only with Move (#123, [76]); other tools see the piece clipped.* The crop matte, the brush ring, guides and lattice nodes are drawn over the scene and never reach a save or an export.
 
 ### 3.2 Pixels: what you see and what you keep
 

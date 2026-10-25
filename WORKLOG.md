@@ -3,19 +3,25 @@
 A compact history of completed GitHub issues, newest first. Each entry:
 
 ```
-## [70] #114 — Z: finishing layers (HSV, LUTs) and what they mean for .zyme (2026-10-24)
-What: Rumination with the author. Finishing layers are live layers in `.zyme` (`kind: "adjust"`) acting on everything below, with `blend`, `opacity` as the amount and `visible`; a mask every brush paints, restore included (Z's call); unknown kinds skipped and `preview.png` written on every save; the engine in `zyme-canvas`, turned on by Z. First adjustments, as direction: HSV, a colour wash, curves/levels.
-Where: spawned #117 ([73] format), #118 ([74] canvas engine), #119 ([75] Z's UI), all proposed.
-Choices: opacity doubles as the amount (Zyme Draw's influence slider); a colour wash is a fill composited through the layer's blend mode (Zyme Draw's Steep).
-Files: core/file-format.md, core/app-feel.md, apps/z.md, decisions-log.md
-Revised the same day: the author parked it. Z wants plain Photoshop adjustment layers usable any time (whole-canvas blur and noise, colour, HSV, brightness/contrast); "finishing" is iOS Zyme's constraint. The design moved to `core/file-format.md` §3 as leaning; #117–#119 stay proposed, retitled.
-
 ## [NN] #<issue> — <title> (<date>)
 What: 1–2 lines on what was done.
 Where: master / PR #N (merged) / spawned #N, #N / closed-no-action.
 Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
+
+## [76] #123 — Off-canvas parts of layers show only with Move (2026-10-25)
+What: what hangs past the canvas edge is drawn only while Move is the tool, where placing and resizing need it; every other tool sees the piece clipped to the canvas, as it saves. In the shared canvas view, so Z and Promise both.
+Where: master.
+Choices: a `CanvasState.overhang-shown` flag set by `show_tool` in the glue, rather than per app.
+Files: crates/zyme-app/ui/canvas.slint, crates/zyme-canvas/src/glue.rs
+
+## [70] #114 — Z: finishing layers (HSV, LUTs) and what they mean for .zyme (2026-10-24)
+What: Rumination with the author. Finishing layers are live layers in `.zyme` (`kind: "adjust"`) acting on everything below, with `blend`, `opacity` as the amount and `visible`; a mask every brush paints, restore included (Z's call); unknown kinds skipped and `preview.png` written on every save; the engine in `zyme-canvas`, turned on by Z. First adjustments, as direction: HSV, a colour wash, curves/levels.
+Where: spawned #117 ([73] format), #118 ([74] canvas engine), #119 ([75] Z's UI), all proposed.
+Choices: opacity doubles as the amount (Zyme Draw's influence slider); a colour wash is a fill composited through the layer's blend mode (Zyme Draw's Steep).
+Files: core/file-format.md, core/app-feel.md, apps/z.md, decisions-log.md
+Revised the same day: the author parked it. Z wants plain Photoshop adjustment layers usable any time (whole-canvas blur and noise, colour, HSV, brightness/contrast); "finishing" is iOS Zyme's constraint. The design moved to `core/file-format.md` §3 as leaning; #117–#119 stay proposed, retitled.
 
 ## [67] #109 — Z: the master canvas app, every Promise tool with no limits (2026-10-24)
 What: new app `crates/zyme-z` (Z) 0.1.0, in `zyme-desktop` 0.3.1. It's `Canvas<Kind>` with no budget: Move with its handles, Blur, Noise, Erase, Smudge, Warp and the blend modes, none of them limited. Import (I) draws at random from its input folder; Open image… (Mod + O) picks a file through `zyme_app::pick_file`. Save and Save As write `.zyme` with lineage, and its folders are its own `io.json` entry, `z`. The canvas on screen moved out of Promise's `ui/app.slint` into zyme-app's `@zyme/canvas.slint` (`CanvasView` plus a `CanvasState` global, with `KeyPress`, `KeyRow`, `Node`, `Bounds`, `Loose`). Its Rust glue moved into `zyme_canvas::canvas_glue!(App, Studio)`: `redraw`, the `show_*`, `ask_frame`, `key_press`, `wire_canvas`. Promise 0.9.2 uses both, unchanged.

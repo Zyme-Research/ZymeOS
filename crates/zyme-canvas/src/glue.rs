@@ -110,12 +110,15 @@ macro_rules! canvas_glue {
             state.set_ring_y(y);
         }
 
-        /// Whether the tool in hand has a ring, and its size.
+        /// Whether the tool in hand has a ring, and its size; and whether
+        /// what hangs off the canvas shows, which is Move's alone.
         #[allow(dead_code)]
         fn show_tool<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
             use ::slint::ComponentHandle as _;
             let state = app.global::<CanvasState>();
-            state.set_brush($crate::Tool::kind(canvas.tool()).is_brush());
+            let kind = $crate::Tool::kind(canvas.tool());
+            state.set_brush(kind.is_brush());
+            state.set_overhang_shown(kind == $crate::Kind::Move);
             state.set_size(canvas.settings().size);
         }
 
