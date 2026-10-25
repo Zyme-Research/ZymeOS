@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-10-25 — any canvas size in Z
+
+*The author: "there's no particular reason why I chose that as the canonical aspect ratio … the choice to have a sort of fixed aspect ratio was due to the fact that the image server generates 1024 squares", and stray batch images of odd shapes gunked it up. "I don't think that that's a problem anymore." Then, asked: decided for Z.*
+
+- **[decided]** **Z's canvas is any size, Photoshop's way.** New asks for width × height, with presets (4:5 1600 × 2000 among them) and the last choice remembered; a **Canvas size** command changes it at any point, around an anchor, layers keeping their pixels and what falls off overhanging as it does now. *The 4:5 came from Zyme Draw and was kept for being near enough square to crop into one; it was never a principle.* → `apps/z.md` §2
+- **[decided]** **Promise keeps 1600 × 2000 as one of its limits.** *Limits belong to derivations (24 October).* → `apps/promise.md` §3
+- The format already stores each piece's size (`core/file-format.md`); the fixed size is `zyme-canvas`'s constants. Spawned, proposed: [79] (part of rumination [65]).
+
+---
+
 ## 2026-10-24 — adjustment layers, not finishing layers (parked)
 
 *The author, right after [70]: "i am not so sure about the finishing layer concept just yet … you should be able to just add adjustment layers and do total canvas blurs and noise layers and color and hsv and brightness contrast to the canvas like normal photoshop … the idea of a 'finishing layer' is something that happens at the very end when you have committed to the composition … this doesnt make sense for Z, which is designed to have no constraints. the ios app has constraints of its own, of which this is one."*

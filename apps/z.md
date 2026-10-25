@@ -5,7 +5,7 @@ priority: P1
 constraint: depth
 platforms: linux, mac, windows
 connects: [app-feel, file-format, brush-format, promise, io, app-template]
-updated: 2026-10-24
+updated: 2026-10-25
 ---
 
 # Z
@@ -24,6 +24,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 - **Z is the master canvas, and derivations are separate apps on `zyme-canvas`.** *That keeps `CONTEXT.md` §4's [decided] "separate applications sharing a file layer, rather than one shared-canvas process with plugins".* Limits (budgets, chance, time) belong to derivations, not to Z.
 - **Undo is a switch.** `zyme-canvas` implements undo, and each app turns it on or off: on in Z, off in Promise. *Revises `CONTEXT.md` §4.1's "recoverability is not a design goal" for canvas apps: it's available, never a default the format promises.*
+- **Any canvas size** *(25 October 2026)*. New asks for width × height, with presets (4:5 1600 × 2000 among them) and the last choice remembered; **Canvas size** changes it at any point, around an anchor, with what falls off overhanging. *The fixed 4:5 came from Zyme Draw and the server's 1024 squares, and was never a principle; a fixed size is a derivation's limit (Promise keeps it).*
 - **The feel rules are `core/app-feel.md`**, and Z is where new ones are found and tested first.
 - **Promise is parked** and keeps working as it is, now on `zyme-canvas`.
 
@@ -48,7 +49,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **Adjustment layers in `.zyme`** *(parked, 24 October 2026)*. Rumination [70] (#114) worked out a design (a live layer of settings applied to everything below, with an amount and a mask every brush paints; `core/file-format.md` §3), framed as "finishing layers". The author then parked it: the finishing idea is iOS Zyme's constraint, and Z wants plain adjustment layers usable any time. The design is a starting point, not a decision; #117–#119 hold it, proposed.
 - **Which adjustments:** hue/saturation/value, a colour wash and curves/levels first (direction); LUTs, colour balance, gradient maps later if production asks for them.
 - **What iOS Zyme brings:** its radial menu, pull-to-commit flow and manipulations; the Swift repo isn't in reach of this machine yet.
-- **What's base and what's opinion**, case by case: random import, the canvas size, the blend modes (rumination [65]).
+- **What's base and what's opinion**, case by case: random import, the blend modes (the canvas size is settled: any, in Z) (rumination [65]).
 - **Undo's shape:** per gesture, how deep, how much memory.
 - **Where Z ships:** with the OS, or not; and whether it's ever limited.
 
@@ -70,6 +71,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 1. ~~**Extract `zyme-canvas` from Promise**, with Promise unchanged on top of it.~~ *Done (#108, [66]): `crates/zyme-canvas/` 0.1.0; Promise 0.9.1 runs on it. An app wires a `Canvas<T, B>` with its own tool set (`Tool`, each mapped to a `Kind`) and an optional `Budget` (`Unlimited` for none).*
 2. ~~**Z itself**: a new app on `zyme-canvas` with Promise's tools, no budgets.~~ *Done (#109, [67]): `crates/zyme-z/` 0.1.0, in `zyme-desktop`. See Built.*
 3. **Undo as a switch** in `zyme-canvas`: on in Z, off in Promise.
+4. **Any canvas size** ([79]): the size a piece's own, New's sheet and Canvas size.
 
 **Built 24 October 2026** (`crates/zyme-z/` 0.1.0, in `zyme-desktop`; #109):
 - **The window:** Promise's layout without its opinion. The tools down the left (V, B, N, E, S, W, Promise's letters, named on hover), each showing its key and name and never fading. The canvas in the middle. On the right, the tool's settings (size, softness, strength, and blur's radius) and the layers, top first, with the current layer's blend mode as five buttons (Normal, Multiply, Screen, Darken, Lighten). Along the top: **Import**, **Open image…**, the status line, Keys, Settings (Z's input and output folders), New, Save and Save As. Title and label: Z.
