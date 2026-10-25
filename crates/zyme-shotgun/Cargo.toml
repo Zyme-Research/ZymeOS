@@ -1,0 +1,34 @@
+[package]
+name = "zyme-shotgun"
+version = "0.1.0"
+description = "Zyme OS Shotgun: scatters square crops of an image into its output folder"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+slint.workspace = true
+zyme-app.workspace = true
+# A `.zyme` piece is flattened before it's shot.
+zyme-format = { path = "../zyme-format" }
+# Its folders (the central io.json) and pictures drawn at random from its input.
+zyme-io = { path = "../zyme-io" }
+# A picture read, or a blast exported, on a worker thread reports back to the UI thread.
+futures-channel = "0.3"
+# Reads what the input folder holds, crops and resamples the holes, writes PNGs.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# The blast's seed: small, no system dependencies, as zyme-io draws with.
+fastrand = "2"
+
+[build-dependencies]
+slint-build.workspace = true
+
+# wgpu and winit load EGL, Vulkan, Wayland and xkbcommon at runtime (dlopen), so
+# $auto can't see them. The .desktop file is how the shell's start menu finds it.
+[package.metadata.deb]
+depends = "$auto, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+section = "graphics"
+assets = [
+    ["target/release/zyme-shotgun", "usr/bin/", "755"],
+    ["zyme-shotgun.desktop", "usr/share/applications/", "644"],
+]

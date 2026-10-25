@@ -6633,6 +6633,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "zyme-shotgun"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "futures-channel",
+ "image",
+ "slint",
+ "slint-build",
+ "zyme-app",
+ "zyme-format",
+ "zyme-io",
+]
+
+[[package]]
 name = "zyme-thumbs"
 version = "0.1.0"
 dependencies = [

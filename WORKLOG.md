@@ -10,6 +10,20 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [49] #83 — Shotgun: scatter square crops of an image into the output folder (2026-10-25)
+What: new app `crates/zyme-shotgun` (Shotgun) 0.1.0, in `zyme-desktop` 0.3.2. Load a picture (Import, I, at random from its input; Open image…, Mod + O, through `zyme_app::pick_file`; a `.zyme` flattened with `zyme_format::flatten`), Fire (F) lays 1–64 square holes over it, Reroll (R) shoots again, a click aims the blast (Gaussian round the point, with a choke; Esc back to the whole picture), Export (Mod + E) writes each crop resampled to 512/1024/2048² as a PNG into `~/Zyme/shotgun_output`. Joins `io.json` as `shotgun`. The blast logic is `src/blast.rs`, with no window.
+Where: PR #124
+Choices:
+- Fire shows the blast the current seed lays; Reroll and a click-to-aim take a new seed; moving a slider after firing re-lays the same seed (so the shot is tuned, not lost); Esc scatters with the same seed. A new picture takes a new seed, unfired.
+- Choke 0–1 (default 0.5) maps to a spread σ from half the short side to a twentieth; an aimed hole that would leave the picture is redrawn up to 8 times, then clamped inside. Hole sizes default 10–35% of the short side (sliders 2–100%, either way round).
+- File names `<source>-<YYYYMMDD-HHMMSS>-NN.png`, UTC (no time-zone crate in the workspace), NN from 01; a stamp already taken in the folder becomes `<stamp>-2`, so a second export in the same second never overwrites.
+- Export writes into the output folder as `io.json` names it and makes it if missing, rather than `AppIo::output`'s fallback to the home folder (that fallback is for where a save dialog opens; dumping PNGs into ~ would be wrong).
+- Export and loading run on worker threads (`futures-channel` oneshot, as Z). Resampling is CatmullRom, as `zyme-canvas` fits pictures. Seeds from `fastrand` (as zyme-io and zyme-canvas).
+- A Settings panel for its folders, copied from Z's; no Keys sheet: the keys are listed in the side panel. Hole outlines are a white hairline with a dark one inside, numbered as their files will be. Glyph `Sh`; constraint `chance` in components.md, priority unranked.
+- Drag-in from other apps: not built, a gap (winit; `core/drag-and-drop.md`), recorded in `apps/shotgun.md` §4.
+- Verified: `cargo test --workspace` passes (Shotgun 8), `cargo clippy --workspace --all-targets` is clean; the release build ran 6 s under a throwaway HOME/XDG_CONFIG_HOME and joined io.json there. The window wasn't driven or checked by eye.
+Files: crates/zyme-shotgun/*, build/meta/zyme-desktop/DEBIAN/control, Cargo.lock, apps/shotgun.md, components.md
+
 ## [76] #123 — Off-canvas parts of layers show only with Move (2026-10-25)
 What: what hangs past the canvas edge is drawn only while Move is the tool, where placing and resizing need it; every other tool sees the piece clipped to the canvas, as it saves. In the shared canvas view, so Z and Promise both.
 Where: master.

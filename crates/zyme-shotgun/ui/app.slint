@@ -1,0 +1,457 @@
+// Shotgun: scatters square crops of an image into its output folder
+// (apps/shotgun.md). The picture sits in the middle on the dark void the
+// canvas apps use; Fire draws the holes over it as hairline squares, each
+// with the number its file will carry, and a click on the picture aims a
+// blast there. The blast's settings are on the right: count, the hole sizes,
+// choke, and the size the crops are exported at. Along the top: Import (a
+// random picture from the input folder), Open image… (Files' picker), Fire,
+// Reroll, Export, the status line and Settings, which opens the input and
+// output folders, Shotgun's entry in the central io.json. Every key-down
+// goes to Rust (`key` in src/main.rs).
+import { Theme, AppWindow } from "@zyme/theme.slint";
+import { ZButton, ZSlider } from "@zyme/controls.slint";
+
+// A hole, in image pixels, and its number.
+export struct HoleBox {
+    x: float,
+    y: float,
+    side: float,
+    number: string,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component HRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+component VRule inherits Rectangle {
+    width: Theme.hairline;
+    background: Theme.line;
+}
+
+component Hint inherits Text {
+    font-size: Theme.text-sm;
+    color: Theme.muted;
+    wrap: word-wrap;
+}
+
+// One folder in the settings panel: its name, the path and Choose…, and a
+// line under them.
+component FolderSetting inherits VerticalLayout {
+    in property <string> label;
+    in property <string> path;
+    in property <string> note;
+    in property <bool> alarm;
+    callback choose();
+
+    spacing: 6px;
+    Label {
+        text: root.label;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.path;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            ZButton {
+                text: "Choose…";
+                clicked => { root.choose(); }
+            }
+        }
+    }
+    Text {
+        text: root.note;
+        font-size: Theme.text-xs;
+        color: root.alarm ? Theme.alarm : Theme.muted;
+        wrap: word-wrap;
+    }
+}
+
+export component App inherits AppWindow {
+    title: "Shotgun";
+    preferred-width: 1180px;
+    preferred-height: 800px;
+
+    // The picture being shot, and its size in pixels.
+    in property <image> picture;
+    in property <int> picture-width;
+    in property <int> picture-height;
+    in property <bool> has-picture;
+    in property <string> source-name;
+    // The blast on screen (empty until Fire), and where it's aimed.
+    in property <[HoleBox]> holes;
+    in property <bool> fired;
+    in property <bool> aimed;
+    in property <float> aim-x;
+    in property <float> aim-y;
+    // The blast's settings.
+    in-out property <float> count: 12;
+    in-out property <float> min-size: 10;
+    in-out property <float> max-size: 35;
+    in-out property <float> choke: 0.5;
+    in property <[int]> sizes: [512, 1024, 2048];
+    in property <int> size-index: 1;
+    // A picture can be chosen or drawn now; the blast can be exported now.
+    in property <bool> can-load: true;
+    in property <bool> can-export;
+    in property <string> status;
+    in property <string> mod-name: "Ctrl";
+    // The settings panel: the folders as set, shown with ~, and what to say
+    // under each.
+    in-out property <bool> settings-open;
+    in property <string> input-folder;
+    in property <string> input-note;
+    in property <string> output-folder;
+    in property <string> output-note;
+    in property <bool> output-alarm;
+    // Where Import draws from now: the input folder, or its fallback.
+    in property <string> draws-from: "~/Zyme/Default";
+
+    callback import();
+    callback open-image();
+    callback fire();
+    callback reroll();
+    callback export();
+    // A click on the picture, in image pixels.
+    callback aim(float, float);
+    callback scatter();
+    callback settings-changed();
+    callback size-chosen(int);
+    // A key-down, to Rust: true if something took it.
+    callback dispatch(string, bool) -> bool;
+    callback choose-input();
+    callback choose-output();
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if root.dispatch(event.text, event.modifiers.control) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // The top bar.
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                Label {
+                    text: "SHOTGUN";
+                }
+                Rectangle { width: 16px; }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Import";
+                        enabled: root.can-load;
+                        clicked => { root.import(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Open image…";
+                        enabled: root.can-load;
+                        clicked => { root.open-image(); keys.focus(); }
+                    }
+                }
+                Rectangle { width: 8px; }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Fire";
+                        enabled: root.has-picture;
+                        active: root.fired;
+                        clicked => { root.fire(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Reroll";
+                        enabled: root.has-picture;
+                        clicked => { root.reroll(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Export";
+                        enabled: root.can-export;
+                        clicked => { root.export(); keys.focus(); }
+                    }
+                }
+                Rectangle { }
+                Text {
+                    text: root.status;
+                    font-size: Theme.text-sm;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Settings";
+                        active: root.settings-open;
+                        clicked => { root.settings-open = !root.settings-open; keys.focus(); }
+                    }
+                }
+            }
+            HRule { }
+
+            HorizontalLayout {
+                // The picture, fitted in the void, with the blast over it.
+                void := Rectangle {
+                    background: #0e0e0f;
+                    clip: true;
+
+                    property <length> pad: 24px;
+                    property <float> scale: root.has-picture
+                        ? min((self.width - 2 * self.pad) / 1px / max(root.picture-width, 1), (self.height - 2 * self.pad) / 1px / max(root.picture-height, 1))
+                        : 1;
+
+                    if !root.has-picture: Hint {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: min(parent.width - 48px, 420px);
+                        horizontal-alignment: center;
+                        text: "Import (I) draws a picture at random from " + root.draws-from + "; Open image… (" + root.mod-name + "+O) chooses one, a .zyme flattened.";
+                    }
+
+                    if root.has-picture: Rectangle {
+                        width: root.picture-width * void.scale * 1px;
+                        height: root.picture-height * void.scale * 1px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.picture;
+                            image-fit: fill;
+                        }
+
+                        for hole in root.holes: Rectangle {
+                            x: hole.x * void.scale * 1px;
+                            y: hole.y * void.scale * 1px;
+                            width: hole.side * void.scale * 1px;
+                            height: hole.side * void.scale * 1px;
+                            border-width: Theme.hairline;
+                            border-color: #ffffff;
+                            // A dark hairline inside the light one, so a
+                            // hole shows on any picture.
+                            Rectangle {
+                                x: Theme.hairline;
+                                y: Theme.hairline;
+                                width: parent.width - 2 * Theme.hairline;
+                                height: parent.height - 2 * Theme.hairline;
+                                border-width: Theme.hairline;
+                                border-color: #00000099;
+                            }
+                            Rectangle {
+                                x: 2px;
+                                y: 2px;
+                                width: number.preferred-width + 6px;
+                                height: number.preferred-height + 2px;
+                                background: #000000aa;
+                                number := Text {
+                                    text: hole.number;
+                                    font-family: Theme.mono;
+                                    font-size: Theme.text-xs;
+                                    color: #ffffff;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // Where the blast is aimed: a small cross.
+                        if root.aimed: Rectangle {
+                            x: root.aim-x * void.scale * 1px - 8px;
+                            y: root.aim-y * void.scale * 1px - 8px;
+                            width: 16px;
+                            height: 16px;
+                            Rectangle { x: 7px; width: 2px; height: 16px; background: Theme.alarm; }
+                            Rectangle { y: 7px; width: 16px; height: 2px; background: Theme.alarm; }
+                        }
+
+                        TouchArea {
+                            mouse-cursor: crosshair;
+                            clicked => {
+                                root.aim(self.mouse-x / 1px / void.scale, self.mouse-y / 1px / void.scale);
+                                keys.focus();
+                            }
+                        }
+                    }
+                }
+                VRule { }
+
+                // The blast's settings.
+                VerticalLayout {
+                    width: 300px;
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    Label {
+                        text: root.has-picture ? root.source-name.to-uppercase() : "NO PICTURE";
+                        overflow: elide;
+                    }
+                    if root.has-picture: Text {
+                        text: root.picture-width + " × " + root.picture-height;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                    }
+                    Rectangle { height: 6px; }
+                    Label {
+                        text: "BLAST";
+                    }
+                    HRule { }
+                    ZSlider {
+                        label: "Count";
+                        value <=> root.count;
+                        minimum: 1;
+                        maximum: 64;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+                    ZSlider {
+                        label: "Min size %";
+                        value <=> root.min-size;
+                        minimum: 2;
+                        maximum: 100;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+                    ZSlider {
+                        label: "Max size %";
+                        value <=> root.max-size;
+                        minimum: 2;
+                        maximum: 100;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+                    Hint {
+                        font-size: Theme.text-xs;
+                        text: "Each hole's side, as a share of the picture's short side.";
+                    }
+
+                    Rectangle { height: 6px; }
+                    Label {
+                        text: root.aimed ? "SPREAD · AIMED" : "SPREAD · WHOLE PICTURE";
+                    }
+                    HRule { }
+                    ZSlider {
+                        label: "Choke";
+                        value <=> root.choke;
+                        changed => { root.settings-changed(); }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        ZButton {
+                            text: "Whole picture";
+                            enabled: root.aimed;
+                            clicked => { root.scatter(); keys.focus(); }
+                        }
+                    }
+                    Hint {
+                        font-size: Theme.text-xs;
+                        text: root.aimed
+                            ? "The holes cluster around the cross; choke tightens them. Esc scatters them over the whole picture again."
+                            : "Click the picture to aim a blast there; choke sets how tight it is.";
+                    }
+
+                    Rectangle { height: 6px; }
+                    Label {
+                        text: "EXPORT SIZE";
+                    }
+                    HRule { }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        for size[index] in root.sizes: ZButton {
+                            text: size + "²";
+                            active: index == root.size-index;
+                            clicked => { root.size-chosen(index); keys.focus(); }
+                        }
+                    }
+                    Hint {
+                        font-size: Theme.text-xs;
+                        text: "Every crop is resampled to this and written as a PNG into " + root.output-folder + ".";
+                    }
+
+                    Rectangle { height: 6px; }
+                    Label {
+                        text: "KEYS";
+                    }
+                    HRule { }
+                    Text {
+                        text: "I  import at random\n" + root.mod-name + "+O  open image…\nF  fire\nR  reroll\nEsc  whole picture\n" + root.mod-name + "+E  export";
+                        font-family: Theme.mono;
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                    }
+                }
+            }
+        }
+
+        // The settings panel, under the top bar at the right. A press
+        // inside it stays inside it.
+        if root.settings-open: Rectangle {
+            x: parent.width - self.width - 16px;
+            y: 44px + 8px;
+            width: 420px;
+            height: panel.preferred-height;
+            background: Theme.ground;
+            border-width: Theme.hairline;
+            border-color: Theme.line;
+
+            TouchArea { }
+
+            panel := VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+
+                Label {
+                    text: "SETTINGS";
+                }
+                HRule { }
+                FolderSetting {
+                    label: "INPUT FOLDER";
+                    path: root.input-folder;
+                    note: root.input-note != "" ? root.input-note : "Import draws from here and its subfolders.";
+                    alarm: root.input-note != "";
+                    choose => { root.choose-input(); keys.focus(); }
+                }
+                Rectangle { height: 4px; }
+                FolderSetting {
+                    label: "OUTPUT FOLDER";
+                    path: root.output-folder;
+                    note: root.output-note;
+                    alarm: root.output-alarm;
+                    choose => { root.choose-output(); keys.focus(); }
+                }
+            }
+        }
+    }
+}

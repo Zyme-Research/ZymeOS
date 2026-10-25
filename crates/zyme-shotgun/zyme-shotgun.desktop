@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Shotgun
+Exec=zyme-shotgun
+Terminal=false
+Categories=Graphics;
+X-Zyme-Glyph=Sh
