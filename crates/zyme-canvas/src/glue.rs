@@ -13,7 +13,8 @@
 //! `released` itself.
 //!
 //! The functions:
-//! - `redraw(app, canvas)`: the changed part of the piece, and what hangs off.
+//! - `redraw(app, canvas)`: the changed part of the piece, and what hangs
+//!   off; it also keeps `CanvasState.canvas-width/height` on the piece's size.
 //! - `show_overhang`, `show_lattice`, `show_grips`, `show_camera`,
 //!   `show_size`, `show_tool` (whether the tool has a ring, and its size).
 //! - `ask_frame(weak, studio)`: the frame a drag asked for, on the next turn.
@@ -29,12 +30,18 @@ macro_rules! canvas_glue {
     ($app:ident, $studio:ty) => {
         /// The changed part of the piece, and what hangs off the canvas: a
         /// layer moved wholly off the canvas changes nothing on it, but
-        /// still shows past its edge.
+        /// still shows past its edge. The canvas's size on screen follows
+        /// the piece's, set with the picture so the two never disagree
+        /// (New at another size, Canvas size, an undo of it).
         #[allow(dead_code)]
         fn redraw<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &mut $crate::Canvas<T, B>) {
             use ::slint::ComponentHandle as _;
+            let state = app.global::<CanvasState>();
             if let Some(image) = canvas.piece.redraw() {
-                app.global::<CanvasState>().set_canvas(image);
+                let (width, height) = canvas.piece.size();
+                state.set_canvas_width(width as i32);
+                state.set_canvas_height(height as i32);
+                state.set_canvas(image);
             }
             show_overhang(app, canvas);
         }

@@ -38,6 +38,10 @@ zyme_canvas::canvas_glue!(App, Studio);
 /// The blend modes, in the order of the panel's buttons.
 const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
 
+/// Every piece's size, in pixels: 4:5, 1600 × 2000, always. One of
+/// Promise's limits (`apps/promise.md`); Z's canvas is any size.
+const SIZE: (u32, u32) = (1600, 2000);
+
 /// Promise's name in the central input/output config.
 const SLUG: &str = "promise";
 
@@ -78,7 +82,7 @@ enum Then {
 impl Studio {
     fn new(io: Option<AppIo>) -> Studio {
         Studio {
-            canvas: Canvas::new(&Tool::ALL, Budgets::full()),
+            canvas: Canvas::new(&Tool::ALL, Budgets::full(), SIZE),
             io,
             draw: Draw::new(),
             importing: false,
@@ -207,7 +211,7 @@ impl Studio {
             self.status = "This piece isn't saved. New again to start over.".to_owned();
             return;
         }
-        self.canvas.clear();
+        self.canvas.clear(SIZE);
         self.canvas.budget = Budgets::full();
         self.confirm_new = false;
         self.status = String::new();
@@ -339,7 +343,7 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
     let (send, receive) = oneshot::channel();
     let path = drawn.path.clone();
     std::thread::spawn(move || {
-        let read = piece::read(&path).map(piece::fit);
+        let read = piece::read(&path).map(|pixels| piece::fit(pixels, SIZE));
         let _ = send.send(read);
     });
     let (app, studio) = (app.as_weak(), Rc::clone(studio));
@@ -431,8 +435,6 @@ fn choose_folder(app: &App, studio: &Rc<RefCell<Studio>>, input: bool) {
 fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
-    app.global::<CanvasState>().set_canvas_width(piece::WIDTH as i32);
-    app.global::<CanvasState>().set_canvas_height(piece::HEIGHT as i32);
     app.set_mod_name(zyme_canvas::keys::MOD.into());
     let rows: Vec<KeyRow> = keys::sheet().into_iter().map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() }).collect();
     app.set_key_rows(ModelRc::new(VecModel::from(rows)));
@@ -709,7 +711,7 @@ mod tests {
         assert_eq!(pixels.dimensions(), (40, 50));
         assert_eq!(pixels.get_pixel(0, 0), &image::Rgba([0, 0, 255, 255]));
         assert_eq!(pixels.get_pixel(20, 20), &image::Rgba([255, 0, 0, 255]));
-        studio.canvas.piece.place("old".to_owned(), piece::fit(pixels), drawn.derived_from);
+        studio.canvas.piece.place("old".to_owned(), piece::fit(pixels, SIZE), drawn.derived_from);
         assert_eq!(studio.canvas.piece.doc.layers.len(), 1);
         assert_eq!(studio.canvas.piece.doc.layers[0].props.derived_from.as_deref(), Some(path.to_str().expect("utf-8")));
     }
@@ -718,9 +720,23 @@ mod tests {
     fn save_opens_in_the_output_folder() {
         let (config, dir) = scratch("save");
         let (mut io, _) = config.join(SLUG, true);
-        assert_eq!(Piece::new().suggested(Some(&io.output())), dir.join("Zyme/promise_output/untitled.zyme"));
+        assert_eq!(Piece::new(SIZE.0, SIZE.1).suggested(Some(&io.output())), dir.join("Zyme/promise_output/untitled.zyme"));
         io.set_output(dir.join("gone")).expect("set");
         assert_eq!(Some(io.output()), std::env::home_dir());
+    }
+
+    /// Promise's size is one of its limits: every piece is 1600 × 2000,
+    /// from the start and after New, and a picture is fitted to it.
+    #[test]
+    fn every_piece_is_1600_by_2000() {
+        let mut studio = studio_with_a_layer();
+        assert_eq!(studio.canvas.piece.size(), (1600, 2000));
+        studio.canvas.piece.unsaved = false;
+        studio.new_piece();
+        assert_eq!(studio.canvas.piece.size(), (1600, 2000));
+        assert_eq!(studio.canvas.camera.canvas(), (1600.0, 2000.0));
+        let fitted = piece::fit(RgbaImage::new(4000, 4000), SIZE);
+        assert_eq!(fitted.dimensions(), (1040, 1040), "65% of the narrower side");
     }
 
     #[test]

@@ -44,6 +44,23 @@ impl Camera {
         Camera { canvas: (width as f32, height as f32), view: (0.0, 0.0), zoom: 1.0, origin: (0.0, 0.0) }
     }
 
+    /// The canvas has a new size (Canvas size, or New at another): the
+    /// camera fits it again. True if it changed.
+    pub fn set_canvas(&mut self, width: u32, height: u32) -> bool {
+        let canvas = (width as f32, height as f32);
+        if canvas == self.canvas {
+            return false;
+        }
+        self.canvas = canvas;
+        self.fit();
+        true
+    }
+
+    /// The canvas's size, in its own pixels, as the camera has it.
+    pub fn canvas(&self) -> (f32, f32) {
+        self.canvas
+    }
+
     pub fn zoom(&self) -> f32 {
         self.zoom
     }
@@ -273,6 +290,29 @@ mod tests {
         assert!(camera.set_view(1200.0, 1000.0));
         assert!((camera.zoom() - 0.45).abs() < 1e-6);
         assert!(!camera.set_view(1200.0, 1000.0), "the same size is no change");
+    }
+
+    /// Any size fits at nine tenths of the view, centred, landscape and
+    /// portrait, and a new canvas size refits.
+    #[test]
+    fn any_canvas_size_fits_and_centres() {
+        for (width, height) in [(1600, 2000), (2400, 1600), (1600, 2400), (2048, 2048), (2560, 1440), (64, 8192)] {
+            let mut camera = Camera::new(width, height);
+            camera.set_view(900.0, 800.0);
+            let zoom = ((900.0 / width as f32).min(800.0 / height as f32) * FIT).clamp(MIN_ZOOM, MAX_ZOOM);
+            assert!((camera.zoom() - zoom).abs() < 1e-6, "{width} × {height}: {}", camera.zoom());
+            if zoom > MIN_ZOOM {
+                let middle = camera.to_screen(width as f32 / 2.0, height as f32 / 2.0);
+                assert!(close(middle, (450.0, 400.0)), "{width} × {height}: {middle:?}");
+            }
+        }
+        let mut camera = camera();
+        camera.wheel((100.0, 100.0), 120.0);
+        assert!(camera.set_canvas(2400, 1600));
+        assert!((camera.zoom() - 0.3375).abs() < 1e-6, "{}", camera.zoom());
+        assert!(close(camera.to_screen(1200.0, 800.0), (450.0, 400.0)));
+        assert!(!camera.set_canvas(2400, 1600), "the same size is no change");
+        assert_eq!(camera.canvas(), (2400.0, 1600.0));
     }
 
     #[test]

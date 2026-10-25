@@ -14,10 +14,6 @@ use crate::history::{Cap, Change, History, Snapshot, Step};
 use crate::rect::Rect;
 use crate::warp::Bend;
 
-/// The canvas, in pixels: 4:5, as Zyme Draw's.
-pub const WIDTH: u32 = 1600;
-pub const HEIGHT: u32 = 2000;
-
 /// An import lands this large, at most, on each side of the canvas.
 const PLACED: f32 = 0.65;
 
@@ -97,24 +93,71 @@ pub struct Overhang {
     pub opacity: f32,
 }
 
-impl Default for Piece {
-    fn default() -> Piece {
-        Piece::new()
+/// Where Canvas size holds the piece while the canvas grows or shrinks
+/// around it: one of nine points, its `column` and `row` each 0, 1 or 2
+/// (left, middle, right; top, middle, bottom). The layers keep their
+/// pixels and their places relative to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Anchor {
+    pub column: u8,
+    pub row: u8,
+}
+
+impl Anchor {
+    /// The middle: Canvas size's default.
+    pub const CENTRE: Anchor = Anchor { column: 1, row: 1 };
+
+    /// The nine, row by row from the top left.
+    pub const ALL: [Anchor; 9] = {
+        let mut all = [Anchor::CENTRE; 9];
+        let mut i = 0;
+        while i < 9 {
+            all[i] = Anchor { column: (i % 3) as u8, row: (i / 3) as u8 };
+            i += 1;
+        }
+        all
+    };
+
+    /// The anchor at `index` in `ALL`, if there is one.
+    pub fn from_index(index: usize) -> Option<Anchor> {
+        Anchor::ALL.get(index).copied()
+    }
+
+    /// Its index in `ALL`.
+    pub fn index(self) -> usize {
+        usize::from(self.row) * 3 + usize::from(self.column)
+    }
+
+    /// How far everything moves, in canvas pixels, when the canvas goes
+    /// from `from` to `to` around this anchor: none at the left or top, the
+    /// whole change at the right or bottom, half of it (rounded down) in the
+    /// middle.
+    pub fn shift(self, from: (u32, u32), to: (u32, u32)) -> (i32, i32) {
+        let along = |part: u8, from: u32, to: u32| ((i64::from(to) - i64::from(from)) * i64::from(part.min(2))).div_euclid(2) as i32;
+        (along(self.column, from.0, to.0), along(self.row, from.1, to.1))
+    }
+}
+
+impl Default for Anchor {
+    fn default() -> Anchor {
+        Anchor::CENTRE
     }
 }
 
 impl Piece {
-    pub fn new() -> Piece {
+    /// An empty piece `width` × `height` pixels: the size belongs to the
+    /// piece, and the app chooses it (Z asks; Promise is always 1600 × 2000).
+    pub fn new(width: u32, height: u32) -> Piece {
         Piece {
-            doc: Document::new(WIDTH, HEIGHT),
+            doc: Document::new(width, height),
             current: None,
             saved_to: None,
             unsaved: false,
-            flat: RgbaImage::new(WIDTH, HEIGHT),
-            views: [SharedPixelBuffer::new(WIDTH, HEIGHT), SharedPixelBuffer::new(WIDTH, HEIGHT)],
+            flat: RgbaImage::new(width, height),
+            views: [SharedPixelBuffer::new(width, height), SharedPixelBuffer::new(width, height)],
             shown: 0,
             behind: [Rect::sized(0, 0, 0, 0); 2],
-            dirty: Rect::sized(0, 0, WIDTH, HEIGHT),
+            dirty: Rect::sized(0, 0, width, height),
             below: RgbaImage::new(0, 0),
             below_of: None,
             loose: Vec::new(),
@@ -128,6 +171,63 @@ impl Piece {
 
     pub fn current(&self) -> Option<usize> {
         self.current
+    }
+
+    /// The canvas's size, in its own pixels: the document's.
+    pub fn size(&self) -> (u32, u32) {
+        (self.doc.width, self.doc.height)
+    }
+
+    /// The whole canvas, as a rectangle.
+    pub fn bounds(&self) -> Rect {
+        Rect::sized(0, 0, self.doc.width, self.doc.height)
+    }
+
+    /// Canvas size: the canvas becomes `size`, held at `anchor`. Every layer
+    /// keeps its pixels and moves with the anchor; what falls past the new
+    /// edge hangs off it, as a layer moved there does. With undo on it's one
+    /// step, which keeps only the two sizes and the shift. Nothing happens
+    /// during a gesture, or for the size it already is. True if it changed.
+    pub fn resize(&mut self, size: (u32, u32), anchor: Anchor) -> bool {
+        let before = self.size();
+        if self.pending.is_some() || size == before || size.0 == 0 || size.1 == 0 {
+            return false;
+        }
+        let shift = anchor.shift(before, size);
+        self.reshape(size, shift);
+        if let Some(history) = &mut self.history {
+            history.push(Step::Canvas { before, after: size, shift });
+        }
+        self.unsaved = true;
+        true
+    }
+
+    /// The canvas becomes `size` with every layer moved by `shift`: the
+    /// work of Canvas size, done and undone.
+    fn reshape(&mut self, size: (u32, u32), shift: (i32, i32)) {
+        for layer in &mut self.doc.layers {
+            layer.props.x += shift.0;
+            layer.props.y += shift.1;
+        }
+        (self.doc.width, self.doc.height) = size;
+        // The cascade's slot was on the old canvas.
+        self.landed = None;
+        self.drop_below();
+        self.reframe();
+    }
+
+    /// The flatten and the two views made again at the document's size, if
+    /// it changed, and all of it drawn again.
+    fn reframe(&mut self) {
+        let (width, height) = self.size();
+        if self.flat.dimensions() != (width, height) {
+            self.flat = RgbaImage::new(width, height);
+            self.views = [SharedPixelBuffer::new(width, height), SharedPixelBuffer::new(width, height)];
+            self.below = RgbaImage::new(0, 0);
+        }
+        let all = self.bounds();
+        self.behind = [all; 2];
+        self.dirty = all;
     }
 
     /// Works on layer `index`, if there is one.
@@ -160,10 +260,11 @@ impl Piece {
     /// those layers, once, at the press.
     pub fn hold_below(&mut self) {
         let Some(current) = self.current.filter(|&current| current < self.doc.layers.len()) else { return };
-        if self.below.dimensions() == (WIDTH, HEIGHT) {
+        let size = self.size();
+        if self.below.dimensions() == size {
             self.below.fill(0);
         } else {
-            self.below = RgbaImage::new(WIDTH, HEIGHT);
+            self.below = RgbaImage::new(size.0, size.1);
         }
         // Only where those layers are: there the flatten splits into bands
         // that all have work, and everywhere else stays clear.
@@ -171,7 +272,7 @@ impl Piece {
         let covered = under.iter().fold(Rect::sized(0, 0, 0, 0), |covered, layer| {
             covered.union(Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height()))
         });
-        zyme_format::composite_area(under, &mut self.below, area(covered));
+        zyme_format::composite_area(under, &mut self.below, area(covered, size));
         self.below_of = Some(current);
     }
 
@@ -308,8 +409,8 @@ impl Piece {
 
     /// The whole document was replaced, and `before` is what it was, with
     /// `current` its current layer then: one step, for a change no layer's
-    /// step can hold (Canvas size, [79]). It's the one step that keeps a
-    /// whole document.
+    /// step can hold. It's the one step that keeps a whole document (Canvas
+    /// size needs less: `resize`).
     pub fn record_whole(&mut self, before: Document, current: Option<usize>) {
         if let (Some(history), None) = (&mut self.history, &self.pending) {
             history.push(Step::Whole { doc: Box::new(before), current });
@@ -401,8 +502,17 @@ impl Piece {
                 self.loose.clear();
                 self.bends.clear();
                 self.landed = None;
-                self.touch(Rect::sized(0, 0, WIDTH, HEIGHT));
+                // The other document may be another size.
+                self.reframe();
                 Step::Whole { doc, current }
+            }
+            Step::Canvas { before, after, shift } => {
+                if forward {
+                    self.reshape(after, shift);
+                } else {
+                    self.reshape(before, (-shift.0, -shift.1));
+                }
+                Step::Canvas { before, after, shift }
             }
         };
         self.unsaved = true;
@@ -435,7 +545,7 @@ impl Piece {
     pub fn grow_to_canvas(&mut self) -> bool {
         self.trim();
         let (Some(index), at) = (self.current, self.layer_rect()) else { return false };
-        let to = at.union(Rect::sized(0, 0, WIDTH, HEIGHT));
+        let to = at.union(self.bounds());
         let Some(layer) = self.doc.layers.get_mut(index).filter(|_| to != at && !at.is_empty()) else { return false };
         let (width, height) = ((to.x1 - to.x0) as u32, (to.y1 - to.y0) as u32);
         let mut grown = RgbaImage::new(width, height);
@@ -493,7 +603,7 @@ impl Piece {
     /// dims them anyway. A layer inside the canvas costs nothing here.
     pub fn overhang(&mut self) -> Vec<Overhang> {
         self.loose.resize(self.doc.layers.len(), None);
-        let canvas = Rect::sized(0, 0, WIDTH, HEIGHT);
+        let canvas = self.bounds();
         self.doc
             .layers
             .iter()
@@ -520,6 +630,7 @@ impl Piece {
     pub fn place(&mut self, name: String, pixels: RgbaImage, derived_from: String) {
         let mut layer = Layer::new(name, pixels);
         let (width, height) = (layer.pixels().width(), layer.pixels().height());
+        let (canvas_width, canvas_height) = (self.doc.width as i32, self.doc.height as i32);
         let centre = self
             .landed
             .filter(|landed| landed.index + 1 == self.doc.layers.len())
@@ -528,8 +639,8 @@ impl Piece {
                 Rect::sized(below.props.x, below.props.y, below.pixels().width(), below.pixels().height()) == landed.at
             })
             .map(|landed| (landed.centre.0 + CASCADE, landed.centre.1 + CASCADE))
-            .filter(|&(x, y)| x < WIDTH as i32 && y < HEIGHT as i32)
-            .unwrap_or((WIDTH as i32 / 2, HEIGHT as i32 / 2));
+            .filter(|&(x, y)| x < canvas_width && y < canvas_height)
+            .unwrap_or((canvas_width / 2, canvas_height / 2));
         // Twice the centre less the size, halved, so a centred import lands
         // where it always has, odd sizes included.
         layer.props.x = (2 * centre.0 - width as i32) / 2;
@@ -549,7 +660,7 @@ impl Piece {
 
     /// The view, if anything has changed since it was last drawn.
     pub fn redraw(&mut self) -> Option<Image> {
-        let changed = self.dirty.clip(WIDTH, HEIGHT);
+        let changed = self.dirty.clip(self.doc.width, self.doc.height);
         self.dirty = Rect::sized(0, 0, 0, 0);
         if changed.is_empty() {
             return None;
@@ -566,16 +677,18 @@ impl Piece {
     /// Flattens `changed` (inside the canvas) into `flat`: from `below` and
     /// the current layer up while a gesture holds it, else every layer.
     fn flatten(&mut self, changed: Rect) {
+        let changed = area(changed, self.size());
         match self.below_of.filter(|&below_of| Some(below_of) == self.current) {
             Some(current) => {
-                let (stride, span) = (WIDTH as usize * 4, changed.x0 as usize * 4..changed.x1 as usize * 4);
+                let (x0, x1) = (changed.x as usize, (changed.x + changed.width) as usize);
+                let (stride, span) = (self.doc.width as usize * 4, x0 * 4..x1 * 4);
                 let rows = self.flat.chunks_exact_mut(stride).zip(self.below.chunks_exact(stride));
-                for (onto, from) in rows.skip(changed.y0 as usize).take((changed.y1 - changed.y0) as usize) {
+                for (onto, from) in rows.skip(changed.y as usize).take(changed.height as usize) {
                     onto[span.clone()].copy_from_slice(&from[span.clone()]);
                 }
-                zyme_format::composite_area(&self.doc.layers[current..], &mut self.flat, area(changed));
+                zyme_format::composite_area(&self.doc.layers[current..], &mut self.flat, changed);
             }
-            None => zyme_format::flatten_area(&self.doc, &mut self.flat, area(changed)),
+            None => zyme_format::flatten_area(&self.doc, &mut self.flat, changed),
         }
     }
 
@@ -584,7 +697,7 @@ impl Piece {
     /// Rows don't depend on each other, so a large area is laid down in bands
     /// on threads of their own, as a flatten is.
     fn paint_view(&mut self, which: usize, changed: Rect) {
-        let (width, columns) = (WIDTH as usize, changed.x0 as usize..changed.x1 as usize);
+        let (width, columns) = (self.doc.width as usize, changed.x0 as usize..changed.x1 as usize);
         let (y0, y1) = (changed.y0 as usize, changed.y1 as usize);
         let view = &mut self.views[which].make_mut_slice()[y0 * width..y1 * width];
         let flat = &self.flat.as_raw()[y0 * width * 4..y1 * width * 4];
@@ -653,10 +766,10 @@ const PAINT_THREADS: usize = 8;
 /// The fewest pixels a band of that gets, so a thread is worth starting.
 const PAINT_PIXELS: usize = 64 * 1024;
 
-/// `rect`, clipped to the canvas, as zyme-format's `Area`; empty if it's
-/// off the canvas.
-fn area(rect: Rect) -> Area {
-    let rect = rect.clip(WIDTH, HEIGHT);
+/// `rect`, clipped to a canvas `size`, as zyme-format's `Area`; empty if
+/// it's off the canvas.
+fn area(rect: Rect, size: (u32, u32)) -> Area {
+    let rect = rect.clip(size.0, size.1);
     let (width, height) = ((rect.x1 - rect.x0).max(0) as u32, (rect.y1 - rect.y0).max(0) as u32);
     Area { x: rect.x0 as u32, y: rect.y0 as u32, width, height }
 }
@@ -699,11 +812,12 @@ pub fn read(path: &Path) -> Result<RgbaImage, String> {
     image::open(path).map(|image| image.to_rgba8()).map_err(|e| e.to_string())
 }
 
-/// Scales an imported image to land at most 65% of the canvas on each side,
-/// as Zyme Draw places them, keeping its proportions.
-pub fn fit(pixels: RgbaImage) -> RgbaImage {
+/// Scales an imported image to land at most 65% of a canvas `size` on each
+/// side, as Zyme Draw places them, keeping its proportions. A free function,
+/// so a picture can be read and fitted on a thread of its own.
+pub fn fit(pixels: RgbaImage, size: (u32, u32)) -> RgbaImage {
     let (width, height) = (pixels.width() as f32, pixels.height() as f32);
-    let scale = (PLACED * WIDTH as f32 / width).min(PLACED * HEIGHT as f32 / height);
+    let scale = (PLACED * size.0 as f32 / width).min(PLACED * size.1 as f32 / height);
     let (to_width, to_height) = ((width * scale).round().max(1.0) as u32, (height * scale).round().max(1.0) as u32);
     if (to_width, to_height) == pixels.dimensions() {
         return pixels;
@@ -722,8 +836,27 @@ mod tests {
         assert_eq!(zyme_path(Path::new("/p/collage.zyme")), Path::new("/p/collage.zyme"));
         assert_eq!(zyme_path(Path::new("/p/collage.ZYME")), Path::new("/p/collage.ZYME"));
         assert_eq!(zyme_path(Path::new("/p/collage.png")), Path::new("/p/collage.png.zyme"));
-        assert_eq!(Piece::new().suggested(None), Path::new("untitled.zyme"));
-        assert_eq!(Piece::new().suggested(Some(Path::new("/z/out"))), Path::new("/z/out/untitled.zyme"));
+        assert_eq!(Piece::new(1600, 2000).suggested(None), Path::new("untitled.zyme"));
+        assert_eq!(Piece::new(1600, 2000).suggested(Some(Path::new("/z/out"))), Path::new("/z/out/untitled.zyme"));
+    }
+
+    /// The nine anchors: nothing moves at the left or top, the whole change
+    /// at the right or bottom, half of it, rounded down, in the middle;
+    /// growing or shrinking alike.
+    #[test]
+    fn an_anchor_shifts_by_its_share_of_the_change() {
+        assert_eq!(Anchor::default(), Anchor::CENTRE);
+        assert_eq!(Anchor::ALL[4], Anchor::CENTRE);
+        for (i, anchor) in Anchor::ALL.into_iter().enumerate() {
+            assert_eq!(anchor.index(), i);
+            assert_eq!(Anchor::from_index(i), Some(anchor));
+        }
+        assert_eq!(Anchor::from_index(9), None);
+        let grow = ((1600, 2000), (2401, 2600));
+        assert_eq!(Anchor { column: 0, row: 0 }.shift(grow.0, grow.1), (0, 0));
+        assert_eq!(Anchor::CENTRE.shift(grow.0, grow.1), (400, 300));
+        assert_eq!(Anchor { column: 2, row: 2 }.shift(grow.0, grow.1), (801, 600));
+        assert_eq!(Anchor { column: 1, row: 2 }.shift((1600, 2000), (1599, 1000)), (-1, -1000));
     }
 
     #[test]
@@ -731,7 +864,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zyme-canvas-save-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch");
-        let mut piece = Piece::new();
+        let mut piece = Piece::new(1600, 2000);
         assert!(piece.save(None).is_err(), "nowhere yet");
 
         piece.place("one".to_owned(), RgbaImage::new(4, 4), "one.png".to_owned());
@@ -762,7 +895,7 @@ mod tests {
     /// and the cascade wraps to the centre before leaving the canvas.
     #[test]
     fn imports_cascade_until_one_is_moved() {
-        let mut piece = Piece::new();
+        let mut piece = Piece::new(1600, 2000);
         let centre = |piece: &Piece| {
             let layer = piece.layer().expect("placed");
             (layer.props.x + layer.pixels().width() as i32 / 2, layer.props.y + layer.pixels().height() as i32 / 2)
@@ -792,7 +925,7 @@ mod tests {
     /// white, however the changes fell between them.
     #[test]
     fn each_view_shows_the_whole_flatten() {
-        let mut piece = Piece::new();
+        let mut piece = Piece::new(1600, 2000);
         let mut rng = fastrand::Rng::with_seed(58);
         let pixels = RgbaImage::from_fn(300, 200, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
         piece.place("one".to_owned(), pixels, String::new());
@@ -816,7 +949,7 @@ mod tests {
 
     #[test]
     fn only_layers_that_hang_off_the_canvas_show_past_it() {
-        let mut piece = Piece::new();
+        let mut piece = Piece::new(1600, 2000);
         piece.place("inside".to_owned(), RgbaImage::from_pixel(100, 100, image::Rgba([1, 2, 3, 255])), String::new());
         piece.place("hidden".to_owned(), RgbaImage::new(100, 100), String::new());
         if let Some(layer) = piece.layer_mut() {
@@ -824,11 +957,11 @@ mod tests {
         }
         piece.place("off".to_owned(), RgbaImage::from_pixel(100, 100, image::Rgba([9, 9, 9, 255])), String::new());
         if let Some(layer) = piece.layer_mut() {
-            (layer.props.x, layer.props.y, layer.props.opacity) = (WIDTH as i32 - 40, -10, 0.5);
+            (layer.props.x, layer.props.y, layer.props.opacity) = (1600 - 40, -10, 0.5);
         }
         let shown = piece.overhang();
         assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].at, Rect::sized(WIDTH as i32 - 40, -10, 100, 100));
+        assert_eq!(shown[0].at, Rect::sized(1600 - 40, -10, 100, 100));
         assert_eq!(shown[0].opacity, 0.5);
         // Made once, kept until its pixels change.
         let first = shown[0].image.clone();
@@ -860,7 +993,7 @@ mod tests {
         };
         for count in [4, 8] {
             for (place, current) in [("top", count - 1), ("middle", count / 2)] {
-                let mut piece = Piece::new();
+                let mut piece = Piece::new(1600, 2000);
                 for i in 0..count {
                     let shade = [180u8, 120, 60].map(|c| c.wrapping_add(i as u8 * 17));
                     let pixels = RgbaImage::from_pixel(1040, 832, image::Rgba([shade[0], shade[1], shade[2], 200]));

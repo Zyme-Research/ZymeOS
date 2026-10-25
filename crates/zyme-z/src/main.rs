@@ -3,9 +3,11 @@
 //! Smudge and Warp, the five blend modes, undo and redo (the canvas's switch,
 //! on here: Mod + Z, Mod + Shift + Z), and pictures brought in two ways,
 //! at random from its input folder (Import, I, as Promise does) or chosen
-//! (Open image…, Mod + O, through Files' picker). Save and Save As write
-//! `.zyme` with each layer's lineage. Its folders are its own entry in the
-//! central `io.json` (`z`).
+//! (Open image…, Mod + O, through Files' picker). The canvas is any size:
+//! New asks for it (the last one remembered in Z's own `z.json`), and
+//! Canvas size… (Mod + Shift + C) changes it around an anchor (`size`).
+//! Save and Save As write `.zyme` with each layer's lineage, at the piece's
+//! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
 //! The canvas is `zyme-canvas` (`Canvas<Kind>`, no budget): the camera, the
 //! layers and their flatten, the brushes, warp, resizing, the keys and the
@@ -15,6 +17,7 @@
 //! (`keys`).
 
 mod keys;
+mod size;
 mod tools;
 
 use std::cell::RefCell;
@@ -25,11 +28,13 @@ use std::time::Duration;
 use futures_channel::oneshot;
 use image::RgbaImage;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use zyme_canvas::{Canvas, Cap, Kind, Pressed, piece};
+use zyme_canvas::piece::{self, Anchor};
+use zyme_canvas::{Canvas, Cap, Kind, Pressed};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw, Drawn};
 
 use keys::{Action, Context};
+use size::Remembered;
 
 slint::include_modules!();
 
@@ -65,6 +70,8 @@ struct Studio {
     asking_where: bool,
     /// New was pressed once on an unsaved piece.
     confirm_new: bool,
+    /// The size New offers: the last one it made.
+    sizes: Remembered,
     status: String,
 }
 
@@ -79,19 +86,23 @@ enum Then {
     Save(bool),
     /// Open (`true`) or close the Keys sheet.
     Sheet(bool),
+    /// Open the size sheet for Canvas size (`true`), or close it.
+    SizeSheet(bool),
     CloseSettings,
     Nothing,
 }
 
 impl Studio {
-    fn new(io: Option<AppIo>) -> Studio {
+    /// A studio on a new piece at the size New last made (`sizes`).
+    fn new(io: Option<AppIo>, sizes: Remembered) -> Studio {
         Studio {
-            canvas: Canvas::new(&tools::ALL, zyme_canvas::Unlimited).with_undo(Cap::DEFAULT),
+            canvas: Canvas::new(&tools::ALL, zyme_canvas::Unlimited, sizes.size()).with_undo(Cap::DEFAULT),
             io,
             draw: Draw::new(),
             importing: false,
             asking_where: false,
             confirm_new: false,
+            sizes,
             status: String::new(),
         }
     }
@@ -132,8 +143,8 @@ impl Studio {
     }
 
     /// What the key dispatcher needs to know of the studio.
-    fn context(&self, sheet: bool, settings: bool) -> Context {
-        Context { sheet, settings, brush: self.canvas.tool().is_brush(), pressing: self.canvas.abandonable() }
+    fn context(&self, sheet: bool, size_sheet: bool, settings: bool) -> Context {
+        Context { sheet, size_sheet, settings, brush: self.canvas.tool().is_brush(), pressing: self.canvas.abandonable() }
     }
 
     /// Does what a key asks, as far as the studio can, and says what's left
@@ -143,6 +154,7 @@ impl Studio {
             Action::Swallow => Then::Nothing,
             Action::OpenSheet => Then::Sheet(true),
             Action::CloseSheet => Then::Sheet(false),
+            Action::CloseSizeSheet => Then::SizeSheet(false),
             Action::CloseSettings => Then::CloseSettings,
             Action::Canvas(key) => {
                 if self.canvas.key(key) {
@@ -165,6 +177,9 @@ impl Studio {
             Action::Save | Action::SaveAs if self.canvas.previewing() => Then::Nothing,
             Action::Save => Then::Save(false),
             Action::SaveAs => Then::Save(true),
+            // As a save waits, so does Canvas size: a drag lands first.
+            Action::CanvasSize if self.canvas.pressing() => Then::Nothing,
+            Action::CanvasSize => Then::SizeSheet(true),
         }
     }
 
@@ -208,15 +223,38 @@ impl Studio {
         false
     }
 
-    fn new_piece(&mut self) {
+    /// New: on an unsaved piece the first press only warns; otherwise
+    /// it's time to ask for the size. True when the size sheet should open.
+    fn new_piece(&mut self) -> bool {
         if self.canvas.piece.unsaved && !self.confirm_new {
             self.confirm_new = true;
             self.status = "This piece isn't saved. New again to start over.".to_owned();
-            return;
+            return false;
         }
-        self.canvas.clear();
+        true
+    }
+
+    /// The size sheet made a new piece `size`: the old one ends, the camera
+    /// fits the new one, and New offers this size next time.
+    fn make_new(&mut self, size: (u32, u32)) {
+        self.canvas.clear(size);
         self.confirm_new = false;
-        self.status = String::new();
+        self.status = match self.sizes.remember(size) {
+            Ok(()) => String::new(),
+            Err(e) => format!("Couldn't remember the size: {e}"),
+        };
+    }
+
+    /// Canvas size: the piece becomes `size`, held at `anchor`, one undo
+    /// step. Not while a press is under way. True if it changed.
+    fn canvas_size(&mut self, size: (u32, u32), anchor: Anchor) -> bool {
+        let before = self.canvas.piece.size();
+        let changed = self.canvas.resize_canvas(size, anchor);
+        if changed {
+            self.confirm_new = false;
+            self.status = format!("Canvas {} → {}", size::label(before), size::label(size));
+        }
+        changed
     }
 }
 
@@ -264,7 +302,20 @@ fn show(app: &App, studio: &Studio) {
     show_lattice(app, &studio.canvas);
     show_grips(app, &studio.canvas);
     app.set_status(studio.status.as_str().into());
+    app.set_size_label(size::label(studio.canvas.piece.size()).into());
     show_folders(app, studio);
+}
+
+/// Opens the size sheet: for Canvas size (`anchored`), at the piece's size
+/// with the anchor in the middle; for New, at the size New last made.
+fn open_size_sheet(app: &App, studio: &Studio, anchored: bool) {
+    let (width, height) = if anchored { studio.canvas.piece.size() } else { studio.sizes.size() };
+    app.set_size_anchored(anchored);
+    app.set_size_width(width.to_string().into());
+    app.set_size_height(height.to_string().into());
+    app.set_size_anchor(Anchor::CENTRE.index() as i32);
+    app.set_size_note(SharedString::new());
+    app.set_size_open(true);
 }
 
 /// The settings panel's folders, and where the layers' hint says Import
@@ -367,8 +418,10 @@ fn open_image(app: &App, studio: &Rc<RefCell<Studio>>) {
 fn load(app: &App, studio: &Rc<RefCell<Studio>>, from: Drawn) {
     let (send, receive) = oneshot::channel();
     let path = from.path.clone();
+    // Fitted to the canvas as it is now.
+    let size = studio.borrow().canvas.piece.size();
     std::thread::spawn(move || {
-        let read = piece::read(&path).map(piece::fit);
+        let read = piece::read(&path).map(|pixels| piece::fit(pixels, size));
         let _ = send.send(read);
     });
     let (app, studio) = (app.as_weak(), Rc::clone(studio));
@@ -450,11 +503,18 @@ fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
     let state = app.global::<CanvasState>();
-    state.set_canvas_width(piece::WIDTH as i32);
-    state.set_canvas_height(piece::HEIGHT as i32);
     app.set_mod_name(zyme_canvas::keys::MOD.into());
     let rows: Vec<KeyRow> = keys::sheet().into_iter().map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() }).collect();
     app.set_key_rows(ModelRc::new(VecModel::from(rows)));
+    let presets: Vec<SizePreset> = size::PRESETS
+        .iter()
+        .map(|&(name, (width, height))| SizePreset {
+            name: name.into(),
+            width: width.to_string().into(),
+            height: height.to_string().into(),
+        })
+        .collect();
+    app.set_presets(ModelRc::new(VecModel::from(presets)));
     // Joining adds Z's entry at the defaults the first time, and makes its
     // folders.
     let (io, error) = match Config::open() {
@@ -464,7 +524,9 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         None => (None, Some("No home folder: nothing to import.".to_owned())),
     };
-    let studio = Rc::new(RefCell::new(Studio::new(io)));
+    // The size New offers is Z's own, in z.json beside io.json.
+    let sizes = Remembered::open(io.as_ref().and_then(|io| Remembered::beside(io.config().file())));
+    let studio = Rc::new(RefCell::new(Studio::new(io, sizes)));
     if let Some(e) = error {
         eprintln!("zyme-z: {e}");
         studio.borrow_mut().status = e;
@@ -496,7 +558,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 // Shift is winit's, never Slint's (`zyme_canvas::keys::ShiftKey`).
                 press.shift = s.canvas.shift.held();
                 let press = key_press(press);
-                let Some(action) = keys::dispatch(&press, s.context(app.get_keys_open(), app.get_settings_open()))
+                let context = s.context(app.get_keys_open(), app.get_size_open(), app.get_settings_open());
+                let Some(action) = keys::dispatch(&press, context)
                 else {
                     return false;
                 };
@@ -518,6 +581,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 Then::Open => open_image(&app, &studio),
                 Then::Save(ask) => save(&app, &studio, ask),
                 Then::Sheet(open) => app.set_keys_open(open),
+                Then::SizeSheet(true) => open_size_sheet(&app, &studio.borrow(), true),
+                Then::SizeSheet(false) => app.invoke_close_size_sheet(),
                 Then::CloseSettings => app.set_settings_open(false),
                 Then::Show | Then::Nothing => {}
             }
@@ -628,10 +693,47 @@ fn main() -> Result<(), slint::PlatformError> {
         app.on_new_piece(move || {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
-            s.new_piece();
+            if s.new_piece() {
+                open_size_sheet(&app, &s, false);
+            }
+            show(&app, &s);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_canvas_size(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let s = studio.borrow();
+            // A drag lands first.
+            if !s.canvas.pressing() {
+                open_size_sheet(&app, &s, true);
+            }
+        });
+    }
+    {
+        // The size sheet's Make or Resize: true when it took the size, and
+        // the sheet closes; false keeps it open with what's wrong.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_size_accepted(move |width, height, anchor| {
+            let Some(app) = weak.upgrade() else { return false };
+            let size = match size::parse(&width, &height) {
+                Ok(size) => size,
+                Err(e) => {
+                    app.set_size_note(e.into());
+                    return false;
+                }
+            };
+            let mut s = studio.borrow_mut();
+            if app.get_size_anchored() {
+                let anchor = usize::try_from(anchor).ok().and_then(Anchor::from_index).unwrap_or_default();
+                s.canvas_size(size, anchor);
+            } else {
+                s.make_new(size);
+            }
             redraw(&app, &mut s.canvas);
             show(&app, &s);
             show_camera(&app, &s.canvas);
+            true
         });
     }
     {

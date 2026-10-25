@@ -54,6 +54,8 @@ export struct Loose {
 // What the canvas view shows and what it reports. One canvas per window.
 export global CanvasState {
     in property <image> canvas;
+    // The piece's size, in its own pixels: set with each picture by
+    // `canvas_glue!`'s `redraw`, so it follows New and Canvas size.
     in property <int> canvas-width: 1600;
     in property <int> canvas-height: 2000;
     // The tool in hand is a brush (it has a ring), and its diameter in

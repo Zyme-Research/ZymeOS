@@ -22,7 +22,7 @@ use crate::brush::{self, Settings};
 use crate::camera::{Camera, Hand};
 use crate::history::Cap;
 use crate::keys::{CanvasKey, ShiftKey};
-use crate::piece::{self, Piece};
+use crate::piece::{Anchor, Piece};
 use crate::rect::Rect;
 use crate::reveal::{Effect, Reveal};
 use crate::scale::{self, Handle};
@@ -142,16 +142,17 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
 }
 
 impl<T: Tool, B: Budget<T>> Canvas<T, B> {
-    /// An empty piece with `tools` (the first in hand, each at its defaults)
-    /// and `budget` on them.
+    /// An empty piece `size` pixels (width, height) with `tools` (the first
+    /// in hand, each at its defaults) and `budget` on them. The size is the
+    /// app's to choose.
     ///
     /// # Panics
     /// With no tools.
-    pub fn new(tools: &[T], budget: B) -> Canvas<T, B> {
+    pub fn new(tools: &[T], budget: B, size: (u32, u32)) -> Canvas<T, B> {
         let tool = *tools.first().expect("a canvas needs at least one tool");
         Canvas {
-            piece: Piece::new(),
-            camera: Camera::new(piece::WIDTH, piece::HEIGHT),
+            piece: Piece::new(size.0, size.1),
+            camera: Camera::new(size.0, size.1),
             hand: Hand::default(),
             shift: ShiftKey::default(),
             budget,
@@ -174,17 +175,37 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self
     }
 
-    /// Starts a new, empty piece, refitted, with no history (undo stays on
-    /// or off). The tools keep their settings; the budget is the app's to
-    /// reset.
-    pub fn clear(&mut self) {
+    /// Starts a new, empty piece `size` pixels, refitted, with no history
+    /// (undo stays on or off). The tools keep their settings; the budget is
+    /// the app's to reset.
+    pub fn clear(&mut self, size: (u32, u32)) {
         let undo = self.piece.undo_cap();
-        self.piece = Piece::new();
+        self.piece = Piece::new(size.0, size.1);
         self.piece.set_undo(undo);
         self.stroke = None;
         self.pan = None;
         self.resize = None;
+        self.camera.set_canvas(size.0, size.1);
         self.camera.fit();
+    }
+
+    /// Canvas size: the canvas becomes `size`, held at `anchor`, the layers
+    /// keeping their pixels and their places relative to it
+    /// (`Piece::resize`), and the camera refits. One undo step, with undo
+    /// on. Not while a press is under way: the app lets a drag land first,
+    /// as a save waits. True if it changed.
+    pub fn resize_canvas(&mut self, size: (u32, u32), anchor: Anchor) -> bool {
+        if self.pressing() || !self.piece.resize(size, anchor) {
+            return false;
+        }
+        self.follow_size();
+        true
+    }
+
+    /// The camera takes the piece's size if it's another, and refits.
+    fn follow_size(&mut self) {
+        let (width, height) = self.piece.size();
+        self.camera.set_canvas(width, height);
     }
 
     pub fn tool(&self) -> T {
@@ -282,16 +303,22 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// is under way (a gesture, a pan or a brush resize). True when the
     /// piece changed. Nothing is spent or given back.
     pub fn undo(&mut self) -> bool {
-        !self.pressing() && self.piece.undo()
+        let undone = !self.pressing() && self.piece.undo();
+        // Undoing a Canvas size puts the camera back on the old size.
+        self.follow_size();
+        undone
     }
 
     /// Redoes the last step undone, as `undo`.
     pub fn redo(&mut self) -> bool {
-        !self.pressing() && self.piece.redo()
+        let redone = !self.pressing() && self.piece.redo();
+        self.follow_size();
+        redone
     }
 
-    /// A press of any kind is under way.
-    fn pressing(&self) -> bool {
+    /// A press of any kind is under way (a gesture, a pan or a brush
+    /// resize).
+    pub fn pressing(&self) -> bool {
         self.stroke.is_some() || self.pan.is_some() || self.resize.is_some()
     }
 
@@ -756,6 +783,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
 mod tests {
     use super::*;
     use crate::camera::NavKey;
+    use crate::piece;
     use crate::reveal;
     use zyme_format::Blend;
 
@@ -786,9 +814,13 @@ mod tests {
 
     type Studio = Canvas<Kind, Counted>;
 
+    /// The size most of these tests work at, Promise's: 4:5. The tests of
+    /// any size (`sized`) run at others too.
+    const SIZE: (u32, u32) = (1600, 2000);
+
     /// Every kind as a tool, Move in hand, nothing spent.
     fn new_studio() -> Studio {
-        Canvas::new(&Kind::ALL, Counted::default())
+        Canvas::new(&Kind::ALL, Counted::default(), SIZE)
     }
 
     fn name(kind: Kind) -> String {
@@ -993,7 +1025,7 @@ mod tests {
                 if let Some(layer) = studio.piece.layer_mut() {
                     layer.props.x = -60;
                 }
-                studio.piece.touch(Rect::sized(0, 0, piece::WIDTH, piece::HEIGHT));
+                studio.piece.touch(Rect::sized(0, 0, SIZE.0, SIZE.1));
                 studio.piece.redraw();
                 brush(&mut studio, tool, 50.0);
                 let at = studio.piece.layer_rect();
@@ -1024,7 +1056,7 @@ mod tests {
     fn grow_timing() {
         let runs = 10;
         let ms = |start: std::time::Instant| start.elapsed().as_secs_f64() * 1000.0 / f64::from(runs);
-        for (width, height) in [(piece::WIDTH, piece::HEIGHT), (1040, 832)] {
+        for (width, height) in [(SIZE.0, SIZE.1), (1040, 832)] {
             for tool in [Kind::Blur, Kind::Smudge] {
                 let (mut press, mut release) = (0.0, 0.0);
                 for _ in 0..runs {
@@ -1044,7 +1076,7 @@ mod tests {
                 eprintln!("{} on {width} × {height}: press {press:.1} ms, release {release:.1} ms", name(tool));
             }
         }
-        let canvas = RgbaImage::from_pixel(piece::WIDTH, piece::HEIGHT, image::Rgba([90, 120, 60, 255]));
+        let canvas = RgbaImage::from_pixel(SIZE.0, SIZE.1, image::Rgba([90, 120, 60, 255]));
         let start = std::time::Instant::now();
         for _ in 0..runs {
             drop(reveal::blur(&canvas, 20.0));
@@ -1887,7 +1919,7 @@ mod tests {
         let before = state(&studio);
         assert!(!studio.key(CanvasKey::Undo) && !studio.key(CanvasKey::Redo));
         assert!(state(&studio) == before);
-        studio.clear();
+        studio.clear(SIZE);
         assert!(studio.piece.undo_cap().is_none(), "New keeps it off");
     }
 
@@ -1951,7 +1983,7 @@ mod tests {
         for on in [false, true] {
             let mut studio = if on { undoable(Cap::DEFAULT) } else { new_studio() };
             let mut rng = fastrand::Rng::with_seed(68);
-            let pixels = RgbaImage::from_fn(piece::WIDTH, piece::HEIGHT, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+            let pixels = RgbaImage::from_fn(SIZE.0, SIZE.1, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
             studio.piece.place("big".to_owned(), pixels, String::new());
             brush(&mut studio, Kind::Erase, 80.0);
             let (mut press, mut release, mut undo) = (0.0, 0.0, 0.0);
@@ -2071,4 +2103,156 @@ mod tests {
         }
     }
 
+    /// The sizes the tests of any size run at: Promise's 4:5, landscape and
+    /// portrait the other way, and an odd small one.
+    const SIZES: [(u32, u32); 4] = [(1600, 2000), (2400, 1600), (1200, 2400), (777, 333)];
+
+    /// A studio `size` pixels, undo on, the camera fitted in a 900 × 800 view.
+    fn sized(size: (u32, u32)) -> Studio {
+        let mut studio = Canvas::new(&Kind::ALL, Counted::default(), size).with_undo(Cap::DEFAULT);
+        studio.camera.set_view(900.0, 800.0);
+        studio
+    }
+
+    /// The view as shown: its size and its pixels, on white.
+    fn shown(studio: &mut Studio) -> (u32, u32, bool) {
+        let image = studio.piece.redraw().and_then(|image| image.to_rgb8()).expect("a frame");
+        let flat = zyme_format::flatten(&studio.piece.doc);
+        let white = |c: u8, a: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a)) + 127) / 255) as u8;
+        let same = image.as_slice().iter().zip(flat.pixels()).all(|(shown, p)| {
+            (shown.r, shown.g, shown.b) == (white(p[0], p[3]), white(p[1], p[3]), white(p[2], p[3]))
+        });
+        (image.width(), image.height(), same && *studio.piece.flat() == flat)
+    }
+
+    /// At every size, a picture lands centred and fitted within 65% of it,
+    /// the view is the piece's size and its flatten, the camera fits it, a
+    /// Blur reaches the whole canvas, what hangs off its edge shows past it,
+    /// and Save writes the piece at its own size.
+    #[test]
+    fn any_size_places_draws_reaches_and_saves() {
+        let dir = std::env::temp_dir().join(format!("zyme-canvas-sizes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        for size in SIZES {
+            let (width, height) = size;
+            let mut studio = sized(size);
+            assert_eq!(studio.piece.size(), size);
+            assert!(close(studio.camera.to_screen(width as f32 / 2.0, height as f32 / 2.0), (450.0, 400.0)), "{size:?} centred");
+            let picture = piece::fit(RgbaImage::from_pixel(5000, 3000, image::Rgba([40, 90, 160, 255])), size);
+            let (pw, ph) = picture.dimensions();
+            assert!(pw as f32 <= 0.65 * width as f32 + 0.5 && ph as f32 <= 0.65 * height as f32 + 0.5, "{size:?}: {pw} × {ph}");
+            assert!(pw as f32 >= 0.65 * width as f32 - 1.0 || ph as f32 >= 0.65 * height as f32 - 1.0, "{size:?}: as large as fits");
+            studio.piece.place("picture".to_owned(), picture, String::new());
+            let at = studio.piece.layer_rect();
+            // Centred, to the pixel an odd size allows.
+            assert!((at.x0 + at.x1 - width as i32).abs() <= 2 && (at.y0 + at.y1 - height as i32).abs() <= 2, "{size:?}: {at:?}");
+            assert_eq!(shown(&mut studio), (width, height, true), "{size:?}: the view");
+
+            // Blur grows the layer to cover the whole canvas for the stroke.
+            brush(&mut studio, Kind::Blur, 40.0);
+            studio.press(at.x0 as f32 + 10.0, at.y0 as f32 + 10.0);
+            assert_eq!(studio.piece.layer_rect(), at.union(studio.piece.bounds()), "{size:?}: Blur reaches the canvas");
+            studio.drag(at.x0 as f32 - 30.0, at.y0 as f32 + 10.0);
+            studio.release();
+            assert_eq!(shown(&mut studio), (width, height, true), "{size:?}: after the blur");
+
+            // Off the right edge, it hangs off and shows past it.
+            if let Some(layer) = studio.piece.layer_mut() {
+                layer.props.x = width as i32 - 40;
+            }
+            studio.piece.touch(studio.piece.bounds());
+            let rect = studio.piece.layer_rect();
+            assert!(studio.piece.overhang().iter().any(|o| o.at == rect), "{size:?}: overhang");
+            assert_eq!(shown(&mut studio), (width, height, true), "{size:?}: hanging");
+
+            let path = studio.piece.save(Some(&dir.join(format!("{width}x{height}")))).expect("saved");
+            let doc = zyme_format::load(&path).expect("loaded");
+            assert_eq!((doc.width, doc.height), size, "saved at its size");
+            assert_eq!(zyme_format::flatten(&doc), zyme_format::flatten(&studio.piece.doc));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Canvas size, at every size, grown and shrunk around each of the nine
+    /// anchors: the layers keep their pixels and move with the anchor (what
+    /// falls past the new edge hangs off), the view and the camera follow,
+    /// and it's one undo step that puts back the size, the fit, the view and
+    /// every layer exactly, and redoes as exactly.
+    #[test]
+    fn canvas_size_grows_and_shrinks_around_each_anchor() {
+        for size in SIZES {
+            for to in [(size.0 + 301, size.1 + 120), (size.0 / 2, size.1 * 2 / 3), (size.1, size.0)] {
+                for anchor in piece::Anchor::ALL {
+                    let mut studio = sized(size);
+                    let mut rng = fastrand::Rng::with_seed(79);
+                    let mut noisy = |w: u32, h: u32| RgbaImage::from_fn(w, h, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
+                    studio.piece.place("low".to_owned(), noisy(size.0 / 2, size.1 / 3), String::new());
+                    studio.piece.place("hanging".to_owned(), noisy(200, 150), String::new());
+                    if let Some(layer) = studio.piece.layer_mut() {
+                        (layer.props.x, layer.props.y) = (-60, size.1 as i32 - 100);
+                    }
+                    studio.piece.touch(studio.piece.bounds());
+                    shown(&mut studio);
+                    // The imports came before: only Canvas size is a step.
+                    studio.piece.set_undo(Some(Cap::DEFAULT));
+                    let (before, fit) = (state(&studio), (studio.camera.zoom(), studio.camera.origin()));
+                    let label = format!("{size:?} to {to:?} at {anchor:?}");
+
+                    assert!(studio.resize_canvas(to, anchor), "{label}");
+                    assert_eq!(studio.piece.size(), to, "{label}");
+                    let along = |part: u8, from: u32, to: u32| match part {
+                        0 => 0,
+                        1 => (to as i32 - from as i32).div_euclid(2),
+                        _ => to as i32 - from as i32,
+                    };
+                    let (dx, dy) = (along(anchor.column, size.0, to.0), along(anchor.row, size.1, to.1));
+                    let after = state(&studio);
+                    for ((was, pixels), (now, kept)) in before.iter().zip(&after) {
+                        assert!(pixels == kept, "{label}: pixels kept");
+                        assert_eq!((now.x, now.y), (was.x + dx, was.y + dy), "{label}: moved with the anchor");
+                    }
+                    assert_eq!(studio.camera.canvas(), (to.0 as f32, to.1 as f32), "{label}");
+                    assert!(close(studio.camera.to_screen(to.0 as f32 / 2.0, to.1 as f32 / 2.0), (450.0, 400.0)), "{label}: refitted");
+                    assert_eq!(shown(&mut studio), (to.0, to.1, true), "{label}: the view");
+                    let canvas = studio.piece.bounds();
+                    let hanging = studio.piece.doc.layers.iter().filter(|layer| {
+                        let at = Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height());
+                        canvas.union(at) != canvas
+                    }).count();
+                    assert_eq!(studio.piece.overhang().len(), hanging, "{label}: what falls off hangs off");
+                    assert!(studio.piece.unsaved);
+
+                    assert!(studio.undo(), "{label}: undoes");
+                    assert!(state(&studio) == before, "{label}: undone, byte for byte");
+                    assert_eq!(studio.piece.size(), size);
+                    assert_eq!((studio.camera.zoom(), studio.camera.origin()), fit, "{label}: the old fit");
+                    assert_eq!(shown(&mut studio), (size.0, size.1, true), "{label}: undone view");
+                    assert!(!studio.undo(), "{label}: one step");
+                    assert!(studio.redo(), "{label}: redoes");
+                    assert!(state(&studio) == after, "{label}: redone, byte for byte");
+                    assert_eq!(studio.camera.canvas(), (to.0 as f32, to.1 as f32));
+                    assert_eq!(shown(&mut studio), (to.0, to.1, true), "{label}: redone view");
+                    assert_eq!(studio.piece.history_bytes(), 0, "{label}: it keeps no pixels");
+                }
+            }
+        }
+    }
+
+    /// Canvas size waits for a press to end, and the same size is no change.
+    #[test]
+    fn canvas_size_waits_for_the_press() {
+        let mut studio = sized((1600, 2000));
+        studio.piece.place("test".to_owned(), RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])), String::new());
+        assert!(!studio.resize_canvas((1600, 2000), piece::Anchor::CENTRE), "the same size");
+        studio.press(800.0, 1000.0);
+        assert!(!studio.resize_canvas((2000, 2000), piece::Anchor::CENTRE), "not mid-drag");
+        studio.release();
+        assert!(studio.resize_canvas((2000, 2000), piece::Anchor::CENTRE));
+        assert_eq!(studio.piece.size(), (2000, 2000));
+        // New at another size starts there, refitted, with no history.
+        studio.clear((2560, 1440));
+        assert_eq!((studio.piece.size(), studio.camera.canvas()), ((2560, 1440), (2560.0, 1440.0)));
+        assert!(!studio.piece.can_undo());
+    }
 }

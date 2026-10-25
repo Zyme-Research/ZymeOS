@@ -1,7 +1,7 @@
 //! Z's keys (`core/app-feel.md` §3.4): its table over the canvas's
 //! dispatcher (`zyme_canvas::keys`), and the Keys sheet that lists what it
-//! binds. Promise's table, plus Mod + O for Open image and Mod + Z and Mod +
-//! Shift + Z for undo and redo. Every key-down in the
+//! binds. Promise's table, plus Mod + O for Open image, Mod + Z and Mod +
+//! Shift + Z for undo and redo, and Mod + Shift + C for Canvas size. Every key-down in the
 //! window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
 //! gesture, then the window. The first scope that acts on a key takes it;
@@ -18,6 +18,8 @@ use crate::tools;
 pub struct Context {
     /// The Keys sheet is open.
     pub sheet: bool,
+    /// The size sheet (New's or Canvas size's) is open.
+    pub size_sheet: bool,
     /// The Settings panel is open.
     pub settings: bool,
     /// The tool in hand is a brush, so it has a size.
@@ -34,6 +36,7 @@ pub enum Action {
     Swallow,
     OpenSheet,
     CloseSheet,
+    CloseSizeSheet,
     CloseSettings,
     /// One of the canvas's own: back out, size, fit, the hand.
     Canvas(CanvasKey),
@@ -44,6 +47,8 @@ pub enum Action {
     Open,
     Save,
     SaveAs,
+    /// The size sheet, for Canvas size.
+    CanvasSize,
 }
 
 /// What a key-down does here, or `None` for a key nothing takes.
@@ -52,10 +57,15 @@ pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
     keys::dispatch(press, &context, &scopes)
 }
 
-/// An open panel. The Keys sheet is modal: Esc closes it, and it swallows
-/// every other key. Settings closes on Esc and lets the rest through.
+/// An open panel. The Keys sheet and the size sheet are modal: Esc closes
+/// them, and they swallow every other key (the size sheet's fields take
+/// their own keys before the dispatcher, and Esc there closes it in the
+/// sheet itself). Settings closes on Esc and lets the rest through.
 fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     let escape = press.is(Key::Escape);
+    if context.size_sheet {
+        return Some(if escape { Action::CloseSizeSheet } else { Action::Swallow });
+    }
     if context.sheet {
         return Some(if escape { Action::CloseSheet } else { Action::Swallow });
     }
@@ -68,8 +78,8 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 }
 
 /// The window: the canvas's navigation keys and fit, undo and redo, Mod +
-/// S, Mod + O, the tool letters, Import, and `?` for the sheet. New has no key: it ends the
-/// piece, so it's click only (§3.4).
+/// S, Mod + O, Mod + Shift + C, the tool letters, Import, and `?` for the
+/// sheet. New has no key: it ends the piece, so it's click only (§3.4).
 fn window(press: &KeyPress, _: &Context) -> Option<Action> {
     if let Some(key) = keys::navigation(press).or_else(|| keys::history(press)) {
         return Some(Action::Canvas(key));
@@ -77,6 +87,9 @@ fn window(press: &KeyPress, _: &Context) -> Option<Action> {
     if press.command {
         if press.text.eq_ignore_ascii_case("o") {
             return (!press.shift).then_some(Action::Open);
+        }
+        if press.text.eq_ignore_ascii_case("c") {
+            return press.shift.then_some(Action::CanvasSize);
         }
         let save = press.text.eq_ignore_ascii_case("s");
         return save.then_some(if press.shift { Action::SaveAs } else { Action::Save });
@@ -97,6 +110,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row(&format!("{MOD}+O"), "Open an image…"));
     rows.extend(keys::sheet());
     rows.extend(keys::history_sheet());
+    rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
     rows.extend([
         row(&format!("{MOD}+S"), "Save"),
         row(&format!("{MOD}+Shift+S"), "Save As"),
@@ -153,6 +167,19 @@ mod tests {
         let rows = sheet();
         assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+Z") && what == "Undo"));
         assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+Shift+Z") && what == "Redo"));
+    }
+
+    #[test]
+    fn mod_shift_c_is_canvas_size_and_the_size_sheet_is_modal() {
+        let canvas_size = KeyPress { command: true, shift: true, ..press("C") };
+        assert_eq!(dispatch(&canvas_size, Context::default()), Some(Action::CanvasSize));
+        assert_eq!(dispatch(&KeyPress { command: true, ..press("c") }, Context::default()), None, "Mod + C is nothing");
+        assert_eq!(dispatch(&press("c"), Context::default()), None, "plain C is nothing");
+        let open = Context { size_sheet: true, ..Context::default() };
+        assert_eq!(dispatch(&escape(), open), Some(Action::CloseSizeSheet));
+        assert_eq!(dispatch(&press("b"), open), Some(Action::Swallow), "no tool behind it");
+        assert_eq!(dispatch(&canvas_size, open), Some(Action::Swallow));
+        assert!(sheet().iter().any(|(keys, what)| *keys == format!("{MOD}+Shift+C") && what == "Canvas size…"));
     }
 
     #[test]

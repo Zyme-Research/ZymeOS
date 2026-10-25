@@ -6475,7 +6475,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "futures-channel",
  "qttypes",
@@ -6509,7 +6509,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-canvas"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fastrand",
  "image",
@@ -6587,7 +6587,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "futures-channel",
  "image",
@@ -6661,10 +6661,11 @@ dependencies = [
 
 [[package]]
 name = "zyme-z"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures-channel",
  "image",
+ "serde_json",
  "slint",
  "slint-build",
  "zyme-app",

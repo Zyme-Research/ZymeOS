@@ -7,8 +7,9 @@
 //! A step keeps only what it changed: a layer's props, and the rectangle of
 //! its pixels that differs, before and after (`Change`); an import keeps the
 //! layer it added only once it's undone, taken out of the document
-//! (`Step::Added`). The one exception is `Step::Whole`, for a change to the
-//! whole document (Canvas size, [79]), which keeps the other document.
+//! (`Step::Added`). Canvas size (`Step::Canvas`) keeps only the two sizes
+//! and how far the layers moved. The one exception is `Step::Whole`, for a
+//! change to the whole document, which keeps the other document.
 //!
 //! A step is found by comparing, not by each tool reporting what it touched:
 //! a gesture's press takes the current layer as it is (`Snapshot`), and its
@@ -162,6 +163,10 @@ pub(crate) enum Step {
     /// The whole document replaced: the other one, and the layer current in
     /// it. Undo and redo swap it with the piece's.
     Whole { doc: Box<Document>, current: Option<usize> },
+    /// Canvas size: the canvas went from `before` to `after`, every layer
+    /// moved by `shift`. Its pixels don't change, so it keeps nothing but
+    /// the numbers.
+    Canvas { before: (u32, u32), after: (u32, u32), shift: (i32, i32) },
 }
 
 impl Step {
@@ -170,6 +175,7 @@ impl Step {
             Step::Layer(change) => change.bytes(),
             Step::Added { layer, .. } => layer.as_ref().map_or(0, |layer| layer.pixels().as_raw().len()),
             Step::Whole { doc, .. } => doc.layers.iter().map(|layer| layer.pixels().as_raw().len()).sum(),
+            Step::Canvas { .. } => 0,
         }
     }
 }

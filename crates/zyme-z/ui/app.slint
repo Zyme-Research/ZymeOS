@@ -3,13 +3,14 @@
 // never fade; the canvas is in the middle, a page on a pasteboard under the
 // camera (`@zyme/canvas.slint`, shared with Promise); the tool's settings
 // and the layers are on the right. Import (at random from the input folder),
-// Open image… (chosen in Files' picker), Settings, New, Save and Save As are
-// along the top; Settings opens a panel under it with the input and output
+// Open image… (chosen in Files' picker), Settings, Canvas size…, New, Save
+// and Save As are along the top; New and Canvas size… open the size sheet
+// (width × height, presets, and for Canvas size a nine-point anchor); Settings opens a panel under it with the input and output
 // folders, which are Z's entry in the central io.json. Keys (and `?`) opens
 // the Keys sheet. Every key-down goes to Rust's one dispatcher
 // (src/keys.rs); a control with a key names it on hover.
 import { Theme, AppWindow } from "@zyme/theme.slint";
-import { ZButton, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZField, ZSlider } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -19,6 +20,14 @@ export struct ToolButton {
     name: string,
     key: string,
     active: bool,
+}
+
+// One of the size sheet's presets: its name and its size, as the fields
+// write it.
+export struct SizePreset {
+    name: string,
+    width: string,
+    height: string,
 }
 
 // Top first.
@@ -151,6 +160,19 @@ export component App inherits AppWindow {
     in property <string> output-note;
     // Where Import draws from now: the input folder, or its fallback.
     in property <string> draws-from: "~/Zyme/Default";
+    // The piece's size, "1600 × 2000", shown on Canvas size… and the sheet.
+    in property <string> size-label;
+    // The size sheet: open, for Canvas size (with an anchor) or New, the
+    // size typed in each field, the anchor (0–8, row by row from the top
+    // left; 4 the middle), what's wrong with the size if anything, and the
+    // presets.
+    in-out property <bool> size-open;
+    in property <bool> size-anchored;
+    in-out property <string> size-width;
+    in-out property <string> size-height;
+    in-out property <int> size-anchor: 4;
+    in property <string> size-note;
+    in property <[SizePreset]> presets;
 
     callback tool-chosen(int);
     callback import();
@@ -165,6 +187,20 @@ export component App inherits AppWindow {
     callback dispatch(KeyPress) -> bool;
     callback choose-input();
     callback choose-output();
+    callback canvas-size();
+    // The sheet's Make or Resize, with the fields and the anchor: true when
+    // the size was taken, and the sheet closes.
+    callback size-accepted(string, string, int) -> bool;
+    callback close-size-sheet();
+    close-size-sheet => {
+        root.size-open = false;
+        keys.focus();
+    }
+    function accept-size() {
+        if root.size-accepted(root.size-width, root.size-height, root.size-anchor) {
+            root.close-size-sheet();
+        }
+    }
 
     property <[string]> blends: ["Normal", "Multiply", "Screen", "Darken", "Lighten"];
     property <[string]> initials: ["N", "M", "S", "D", "L"];
@@ -260,6 +296,14 @@ export component App inherits AppWindow {
                         text: "Settings";
                         active: root.settings-open;
                         clicked => { root.settings-open = !root.settings-open; keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Canvas size…";
+                        clicked => { root.canvas-size(); }
+                        changed hovered => { root.hover(self.hovered, "Canvas size… " + root.size-label + " — " + root.mod-name + "+Shift+C", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                     }
                 }
                 VerticalLayout {
@@ -456,6 +500,145 @@ export component App inherits AppWindow {
                 color: Theme.ink;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+            }
+        }
+
+        // The size sheet: New's (width × height) or Canvas size's (and the
+        // anchor), solid over the middle. Modal: a press outside it does
+        // nothing, the dispatcher swallows every key but Esc, and its fields
+        // take their own keys (Enter makes, Esc cancels).
+        if root.size-open: TouchArea {
+            scroll-event(event) => { accept }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: max(52px, (parent.height - self.height) / 2);
+                width: 420px;
+                height: size-sheet.preferred-height;
+                background: Theme.ground;
+                border-width: Theme.hairline;
+                border-color: Theme.line;
+
+                TouchArea { }
+
+                FocusScope {
+                    key-pressed(event) => {
+                        if event.text == Key.Escape {
+                            root.close-size-sheet();
+                            return accept;
+                        }
+                        reject
+                    }
+
+                    size-sheet := VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        init => { width-field.focus-input(); }
+
+                        Label {
+                            text: root.size-anchored ? "CANVAS SIZE · NOW " + root.size-label : "NEW PIECE";
+                        }
+                        HRule { }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            for preset in root.presets: ZButton {
+                                text: preset.name;
+                                active: root.size-width == preset.width && root.size-height == preset.height;
+                                clicked => {
+                                    root.size-width = preset.width;
+                                    root.size-height = preset.height;
+                                    width-field.focus-input();
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Label {
+                                width: 52px;
+                                text: "SIZE";
+                            }
+                            width-field := ZField {
+                                width: 72px;
+                                mono: true;
+                                text <=> root.size-width;
+                                placeholder: "width";
+                                accepted => { root.accept-size(); }
+                            }
+                            Text {
+                                text: "×";
+                                font-family: Theme.mono;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            ZField {
+                                width: 72px;
+                                mono: true;
+                                text <=> root.size-height;
+                                placeholder: "height";
+                                accepted => { root.accept-size(); }
+                            }
+                            Label {
+                                text: "PX";
+                            }
+                        }
+                        if root.size-anchored: HorizontalLayout {
+                            spacing: 10px;
+                            Label {
+                                width: 52px;
+                                text: "ANCHOR";
+                                vertical-alignment: top;
+                            }
+                            VerticalLayout {
+                                spacing: 2px;
+                                for row in 3: HorizontalLayout {
+                                    spacing: 2px;
+                                    alignment: start;
+                                    for column in 3: Rectangle {
+                                        width: 22px;
+                                        height: 22px;
+                                        border-width: Theme.hairline;
+                                        border-color: root.size-anchor == row * 3 + column ? Theme.ink : Theme.line;
+                                        background: root.size-anchor == row * 3 + column ? Theme.ink : anchor-touch.has-hover ? Theme.wash : transparent;
+                                        anchor-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.size-anchor = row * 3 + column;
+                                                width-field.focus-input();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "The layers keep their pixels and their places around it; what falls outside hangs off, shown with Move.";
+                                font-size: Theme.text-xs;
+                                color: Theme.muted;
+                                wrap: word-wrap;
+                                vertical-alignment: top;
+                            }
+                        }
+                        Text {
+                            text: root.size-note != "" ? root.size-note : "64 to 8192 px a side.";
+                            font-size: Theme.text-xs;
+                            color: root.size-note != "" ? Theme.alarm : Theme.muted;
+                            wrap: word-wrap;
+                        }
+                        HRule { }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+                            ZButton {
+                                text: "Cancel";
+                                clicked => { root.close-size-sheet(); }
+                            }
+                            ZButton {
+                                text: root.size-anchored ? "Resize" : "Make";
+                                active: true;
+                                clicked => { root.accept-size(); }
+                            }
+                        }
+                    }
+                }
             }
         }
 

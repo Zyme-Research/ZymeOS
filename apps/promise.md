@@ -49,7 +49,7 @@ A simple collage tool with no undo. Images drop in as layers, from the server or
 - **No-undo is tool behaviour, not a format flag** (`CONTEXT.md` §8, item 5). The later idea still applies: the manifest could record that a piece was made without undo, and with what budgets, so the constraint becomes a property of the work.
 - **Brush engine as in Zyme Draw:** a softness setting (0 is a hard edge), a dab every 35% of the radius, settings fixed for the length of a stroke, dabs piling up within a stroke but never past its strength. Sizes are in screen pixels, 6–300, so zooming in is the precision control and the slider the coarse one (`core/app-feel.md` §3.3, decided 24 October 2026; built in #93). No pen pressure in the MVP.
 - **First budgets, to be tuned by using it:** blur 12, noise 6, erase 16, smudge 10, warp 5, imports 8 (`crates/zyme-promise/src/tools.rs`).
-- **The canvas is 1600 × 2000**, 4:5 as Zyme Draw's, shown on white paper. *25 October 2026: one of Promise's limits now, since Z takes any size (`decisions-log.md`).* The saved `.zyme` keeps its transparency.
+- **The canvas is 1600 × 2000**, 4:5 as Zyme Draw's, shown on white paper. *25 October 2026: one of Promise's limits now, since Z takes any size (`decisions-log.md`).* Since #122 the size is the piece's own in `zyme-canvas`, and Promise passes 1600 × 2000 for every piece (its `SIZE`, 0.9.4): no size sheet, no Canvas size. The saved `.zyme` keeps its transparency.
 
 ## 4. Open questions
 

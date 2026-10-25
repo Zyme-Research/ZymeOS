@@ -12,7 +12,7 @@ const MANY: usize = 40;
 /// A studio with the camera at 1× on the canvas's middle, where layers
 /// land, and an opaque noisy 300 × 240 layer there.
 fn studio_with_a_layer() -> Studio {
-    let mut studio = Studio::new(None);
+    let mut studio = Studio::new(None, Remembered::open(None));
     studio.canvas.camera.set_view(900.0, 800.0);
     studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
     let mut rng = fastrand_rng();
@@ -141,7 +141,7 @@ fn every_blend_mode_can_be_set() {
 
 #[test]
 fn no_layer_says_so() {
-    let mut studio = Studio::new(None);
+    let mut studio = Studio::new(None, Remembered::open(None));
     for tool in tools::ALL {
         studio.choose_tool(tool);
         assert_eq!(studio.press(800.0, 1000.0), Pressed::NoLayer);
@@ -170,19 +170,19 @@ fn imports_both_ways_and_saves_with_lineage() {
     let piece_from = elsewhere.join("old.zyme");
     zyme_format::save_as(&piece_from, &mut old).expect("save");
 
-    let mut studio = Studio::new(Some(io));
+    let mut studio = Studio::new(Some(io), Remembered::open(None));
     studio.canvas.camera.set_view(900.0, 800.0);
 
     // At random: the folder has one picture.
     let drawn = studio.draw().expect("draw").expect("a picture");
     assert_eq!(drawn.path, drawn_from);
-    let read = piece::read(&drawn.path).map(piece::fit);
+    let read = piece::read(&drawn.path).map(|p| piece::fit(p, studio.canvas.piece.size()));
     assert!(studio.land(&drawn, read), "the first picture fits the view");
 
     // By choice: a picture and a piece from outside the input folder.
     for path in [&opened_from, &piece_from] {
         let from = chosen(path.clone());
-        let read = piece::read(&from.path).map(piece::fit);
+        let read = piece::read(&from.path).map(|p| piece::fit(p, studio.canvas.piece.size()));
         assert!(!studio.land(&from, read));
     }
     let layers = &studio.canvas.piece.doc.layers;
@@ -194,7 +194,7 @@ fn imports_both_ways_and_saves_with_lineage() {
 
     // A file that won't read says so and lands nothing.
     let broken = chosen(elsewhere.join("missing.png"));
-    let read = piece::read(&broken.path).map(piece::fit);
+    let read = piece::read(&broken.path).map(|p| piece::fit(p, studio.canvas.piece.size()));
     assert!(!studio.land(&broken, read));
     assert!(studio.status.starts_with("Couldn't read missing"), "{}", studio.status);
     assert_eq!(studio.canvas.piece.doc.layers.len(), 3);
@@ -221,7 +221,7 @@ fn imports_both_ways_and_saves_with_lineage() {
 fn save_opens_in_its_own_output_folder() {
     let (config, dir) = scratch("save");
     let (mut io, _) = config.join(SLUG, true);
-    assert_eq!(Piece::new().suggested(Some(&io.output())), dir.join("Zyme/z_output/untitled.zyme"));
+    assert_eq!(Piece::new(1600, 2000).suggested(Some(&io.output())), dir.join("Zyme/z_output/untitled.zyme"));
     io.set_output(dir.join("gone")).expect("set");
     assert_eq!(Some(io.output()), std::env::home_dir());
 }
@@ -253,7 +253,7 @@ fn undo_and_redo_every_gesture_through_the_keys() {
     let layers = |studio: &Studio| -> Vec<(zyme_format::LayerProps, RgbaImage)> {
         studio.canvas.piece.doc.layers.iter().map(|layer| (layer.props.clone(), layer.pixels().clone())).collect()
     };
-    let mut studio = Studio::new(None);
+    let mut studio = Studio::new(None, Remembered::open(None));
     studio.canvas.camera.set_view(900.0, 800.0);
     studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
     let mut states = vec![layers(&studio)];
@@ -287,7 +287,7 @@ fn undo_and_redo_every_gesture_through_the_keys() {
 
     let key = |studio: &mut Studio, text: &str, shift: bool| {
         let press = zyme_canvas::keys::KeyPress { text: text.into(), command: true, shift, ..Default::default() };
-        let action = keys::dispatch(&press, studio.context(false, false)).expect("taken");
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
         studio.key(action)
     };
     for i in (0..states.len() - 1).rev() {
@@ -300,6 +300,111 @@ fn undo_and_redo_every_gesture_through_the_keys() {
         assert!(layers(&studio) == *state, "redone to {i}, byte for byte");
     }
     studio.canvas.piece.unsaved = false;
-    studio.new_piece();
+    assert!(studio.new_piece(), "the size sheet opens");
+    studio.make_new(size::DEFAULT);
     assert!(!studio.canvas.piece.can_undo() && studio.canvas.piece.undo_cap().is_some(), "New: a fresh history, still on");
+}
+
+/// New asks twice on an unsaved piece before the size sheet opens, makes
+/// the piece at the size chosen, and remembers it in Z's own `z.json`
+/// (never `io.json`) for the next New and the next start.
+#[test]
+fn new_asks_for_the_size_and_remembers_it() {
+    let (config, dir) = scratch("new-size");
+    let (io, _) = config.join(SLUG, true);
+    let file = Remembered::beside(config.file()).expect("beside");
+    let mut studio = Studio::new(Some(io), Remembered::open(Some(file.clone())));
+    assert_eq!(studio.canvas.piece.size(), size::DEFAULT, "nothing remembered yet");
+    assert!(studio.new_piece(), "an empty piece asks for the size at once");
+    studio.make_new((2560, 1440));
+    assert_eq!(studio.canvas.piece.size(), (2560, 1440));
+    studio.canvas.piece.place("one".to_owned(), RgbaImage::new(10, 10), String::new());
+    assert!(!studio.new_piece(), "unsaved: a warning first");
+    assert!(studio.status.contains("isn't saved"));
+    assert!(studio.new_piece(), "then the sheet");
+    studio.make_new((777, 333));
+    assert_eq!(studio.canvas.piece.size(), (777, 333));
+    assert!(studio.canvas.piece.doc.layers.is_empty());
+    assert_eq!(Remembered::open(Some(file.clone())).size(), (777, 333), "remembered in z.json");
+    let entries = std::fs::read_to_string(config.file()).expect("io.json");
+    assert!(!entries.contains("777"), "io.json holds folders only");
+    // The next start opens at it.
+    let (io, _) = config.join(SLUG, true);
+    let studio = Studio::new(Some(io), Remembered::open(Some(file)));
+    assert_eq!(studio.canvas.piece.size(), (777, 333));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Z makes, edits and saves a piece at each preset and at a typed size:
+/// a picture lands fitted to it and centred, every brush works it (Blur and
+/// Smudge reaching past the picture to the whole canvas), and the saved
+/// `.zyme` is that size.
+#[test]
+fn every_preset_and_a_typed_size_make_edit_and_save() {
+    let (_, dir) = scratch("presets");
+    let typed = size::parse("1234", " 777").expect("typed");
+    let sizes = size::PRESETS.iter().map(|&(_, size)| size).chain([typed]);
+    for size in sizes {
+        let mut studio = Studio::new(None, Remembered::open(None));
+        studio.make_new(size);
+        studio.canvas.camera.set_view(900.0, 800.0);
+        let picture = piece::fit(RgbaImage::from_pixel(3000, 3000, image::Rgba([30, 160, 90, 255])), size);
+        assert!(studio.land(&chosen(dir.join("big.png")), Ok(picture)), "{size:?}: the first fits the view");
+        let at = studio.canvas.piece.layer_rect();
+        assert!(at.x0 >= 0 && at.y0 >= 0 && at.x1 <= size.0 as i32 && at.y1 <= size.1 as i32, "{size:?}: {at:?}");
+        let before = flat(&mut studio);
+        assert_eq!(before.dimensions(), size);
+        studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
+        for tool in [Kind::Blur, Kind::Smudge, Kind::Noise, Kind::Erase] {
+            assert!(studio.choose_tool(tool));
+            let (x, y) = middle(&studio);
+            assert_eq!(studio.press(x, y), Pressed::Started, "{size:?} {tool:?}");
+            if tool.reaches_the_canvas() {
+                let canvas = studio.canvas.piece.bounds();
+                assert_eq!(studio.canvas.piece.layer_rect(), at.union(canvas), "{size:?}: {tool:?} reaches the whole canvas");
+            }
+            studio.canvas.drag(x + 80.0, y + 30.0);
+            assert!(studio.canvas.release());
+        }
+        assert!(flat(&mut studio) != before, "{size:?}: edited");
+        let saved = studio.canvas.piece.save(Some(&dir.join(format!("{}x{}", size.0, size.1)))).expect("saved");
+        let doc = zyme_format::load(&saved).expect("loaded");
+        assert_eq!((doc.width, doc.height), size, "saved at its size");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Canvas size, through Z: Mod + Shift + C opens the sheet (and waits for
+/// a drag to land, as a save does), it grows and shrinks the piece around
+/// each anchor with its layers kept, and it's one step Mod + Z undoes.
+#[test]
+fn canvas_size_grows_and_shrinks_around_each_anchor_with_layers_kept() {
+    for anchor in Anchor::ALL {
+        for to in [(2400, 2400), (900, 1100)] {
+            let mut studio = studio_with_a_layer();
+            let before: Vec<(i32, i32, RgbaImage)> =
+                studio.canvas.piece.doc.layers.iter().map(|l| (l.props.x, l.props.y, l.pixels().clone())).collect();
+            assert_eq!(studio.key(Action::CanvasSize), Then::SizeSheet(true));
+            assert!(studio.canvas_size(to, anchor), "{to:?} at {anchor:?}");
+            assert_eq!(studio.canvas.piece.size(), to);
+            let shift = anchor.shift((1600, 2000), to);
+            for ((x, y, pixels), layer) in before.iter().zip(&studio.canvas.piece.doc.layers) {
+                assert_eq!((layer.props.x, layer.props.y), (x + shift.0, y + shift.1), "{to:?} at {anchor:?}");
+                assert!(layer.pixels() == pixels, "the layer keeps its pixels");
+            }
+            assert_eq!(flat(&mut studio).dimensions(), to);
+            assert!(studio.status.contains("1600 × 2000"), "{}", studio.status);
+            assert_eq!(studio.key(Action::Canvas(zyme_canvas::keys::CanvasKey::Undo)), Then::Show);
+            assert_eq!(studio.canvas.piece.size(), (1600, 2000), "one step back");
+            assert_eq!(studio.canvas.piece.doc.layers[0].props.x, before[0].0);
+        }
+    }
+    // A drag in progress lands first.
+    let mut studio = studio_with_a_layer();
+    let (x, y) = middle(&studio);
+    studio.press(x, y);
+    assert_eq!(studio.key(Action::CanvasSize), Then::Nothing);
+    assert!(!studio.canvas_size((2000, 2000), Anchor::CENTRE));
+    studio.canvas.release();
+    assert_eq!(studio.key(Action::CanvasSize), Then::SizeSheet(true));
 }
