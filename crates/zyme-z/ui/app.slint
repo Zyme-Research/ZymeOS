@@ -3,6 +3,8 @@
 // never fade; the canvas is in the middle, a page on a pasteboard under the
 // camera (`@zyme/canvas.slint`, shared with Promise); the tool's settings
 // and the layers are on the right. Import (at random from the input folder),
+// Marquee and Lasso have a mode switch (rectangle or ellipse; freehand or
+// polygon), a feather and anti-alias in the tool's settings.
 // The SELECTION panel, under the tool's settings, runs the selection's
 // operations (All, None, Invert, Feather with its radius; Delete, Copy and
 // Cut to a new layer); the ants are the canvas view's.
@@ -146,6 +148,14 @@ export component App inherits AppWindow {
     in-out property <float> softness;
     in-out property <float> strength;
     in-out property <float> radius;
+    // A selection tool's (`CanvasState.selector`): its modes by name, the
+    // one it's in, whether that's the polygon lasso, and the feather (canvas
+    // pixels) and anti-alias of the mask it makes.
+    in property <[string]> modes;
+    in property <int> mode: -1;
+    in property <bool> polygon;
+    in-out property <float> edge-feather;
+    in-out property <bool> anti-alias: true;
     in property <[LayerRow]> layers;
     // Something is selected; Feather's radius in canvas pixels.
     in property <bool> has-selection;
@@ -189,6 +199,8 @@ export component App inherits AppWindow {
     callback layer-chosen(int);
     callback blend-chosen(int);
     callback settings-changed();
+    // A selection tool's mode, by its index in `modes`.
+    callback mode-chosen(int);
     // A selection operation, by its index in Rust's `SelectKey::ALL`: All,
     // None, Invert, Feather, Delete, Copy, Cut.
     callback select-op(int);
@@ -397,6 +409,41 @@ export component App inherits AppWindow {
                         maximum: 80;
                         integer: true;
                         changed => { root.settings-changed(); }
+                    }
+                    if CanvasState.selector: HorizontalLayout {
+                        spacing: 4px;
+                        for name[index] in root.modes: ZButton {
+                            text: name;
+                            active: index == root.mode;
+                            clicked => { root.mode-chosen(index); keys.focus(); }
+                        }
+                    }
+                    if CanvasState.selector: ZSlider {
+                        label: "Feather";
+                        value <=> root.edge-feather;
+                        minimum: 0;
+                        maximum: 100;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+                    if CanvasState.selector: HorizontalLayout {
+                        alignment: start;
+                        ZButton {
+                            text: "Anti-alias";
+                            active: root.anti-alias;
+                            clicked => {
+                                root.anti-alias = !root.anti-alias;
+                                root.settings-changed();
+                                keys.focus();
+                            }
+                        }
+                    }
+                    if CanvasState.selector: Text {
+                        text: (root.polygon ? "Click each corner; click the first, or Enter, to close. Esc cancels. " : "")
+                            + "Shift adds, " + root.mod-name + " subtracts, both intersect; a click deselects.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
                     }
 
                     Rectangle { height: 12px; }

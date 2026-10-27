@@ -19,7 +19,10 @@
 //! The canvas also holds the selection (`selection`): a mask it keeps for
 //! the app, which tools hand masks to (`select`) and whose operations
 //! (`selecting`) go through the piece as undo steps where they change
-//! pixels.
+//! pixels. Marquee and Lasso make selections by hand (`outline`): their
+//! press needs no layer, never touches the piece, and ends by handing a
+//! mask to `select`; a polygon lasso stays open between presses until it's
+//! closed (a click on its first corner, or Enter) or cancelled (Esc).
 
 use image::{GrayImage, RgbaImage};
 
@@ -27,6 +30,7 @@ use crate::brush::{self, Settings};
 use crate::camera::{Camera, Hand};
 use crate::history::Cap;
 use crate::keys::{CanvasKey, SelectKey, ShiftKey};
+use crate::outline::{Finish, Lasso, Marquee, Outline, Trace};
 use crate::piece::{Anchor, Piece};
 use crate::rect::Rect;
 use crate::reveal::{Effect, Reveal};
@@ -69,6 +73,9 @@ enum Stroke {
         to: Rect,
         stale: bool,
     },
+    /// A Marquee or Lasso press: the outline (`Canvas::outline`) follows
+    /// the drag. A polygon lasso's press places its newest corner.
+    Outline,
     Warp {
         node: usize,
         /// The layer's warp, taken out of the piece for the drag: its pixels
@@ -153,6 +160,13 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     selection_changes: u32,
     /// Feather's radius, in canvas pixels (`SelectKey::Feather`).
     pub feather: f32,
+    /// The selection tools' settings: Marquee's shape and Lasso's way of
+    /// tracing, and how each finishes the mask it makes.
+    pub marquee: Marquee,
+    pub lasso: Lasso,
+    /// The outline being drawn by Marquee or Lasso: during its press, or
+    /// between a polygon's clicks.
+    outline: Option<Outline>,
 }
 
 /// Feather's radius until an app changes it, in canvas pixels.
@@ -183,6 +197,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             selection: None,
             selection_changes: 0,
             feather: FEATHER,
+            marquee: Marquee::default(),
+            lasso: Lasso::default(),
+            outline: None,
         }
     }
 
@@ -205,6 +222,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.stroke = None;
         self.pan = None;
         self.resize = None;
+        self.outline = None;
         self.camera.set_canvas(size.0, size.1);
         self.camera.fit();
         self.set_selection(None);
@@ -230,6 +248,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.camera.set_canvas(width, height);
         if self.selection.as_ref().is_some_and(|selection| selection.size() != (width, height)) {
             self.set_selection(None);
+            self.outline = None;
         }
     }
 
@@ -257,9 +276,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// key-down went to another window) it starts a pan, which no tool sees
     /// and which spends nothing. With Shift held (winit's, `shift`) and a
     /// brush in hand it starts a resize, which spends nothing either; both
-    /// are `None`. Otherwise it's the tool's, in canvas pixels.
+    /// are `None`. Otherwise it's the tool's, in canvas pixels. A tool that
+    /// makes selections takes Ctrl/Cmd as Mod (subtract), not as the hand;
+    /// Space still pans.
     pub fn pointer_down(&mut self, x: f32, y: f32, control: bool) -> Option<Pressed> {
-        if self.hand.armed() || control {
+        let command = control || self.hand.control();
+        if self.hand.space() || (command && !self.tool.kind().makes_selection()) {
             self.pan = Some(((x, y), self.camera.origin()));
             return None;
         }
@@ -268,7 +290,14 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             return None;
         }
         let (x, y) = self.camera.to_canvas(x, y);
-        Some(self.press(x, y))
+        Some(self.press_with(x, y, command))
+    }
+
+    /// The hand is out: a press now would pan (the view's grab cursor).
+    /// Ctrl/Cmd is Mod to a tool that makes selections, so only Space is,
+    /// then.
+    pub fn hand_out(&self) -> bool {
+        self.hand.space() || (self.hand.control() && !self.tool.kind().makes_selection())
     }
 
     pub fn pointer_moved(&mut self, x: f32, y: f32) -> Moved {
@@ -301,6 +330,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         if self.stroke.is_some() || self.resize.is_some() || !self.tools.contains(&tool) || !self.budget.can_use(tool) {
             return false;
         }
+        // A polygon left open is the old tool's: it's dropped.
+        if tool != self.tool {
+            self.outline = None;
+        }
         self.tool = tool;
         true
     }
@@ -321,6 +354,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             CanvasKey::Undo => return self.undo(),
             CanvasKey::Redo => return self.redo(),
             CanvasKey::Select(key) => return self.selecting(key),
+            CanvasKey::Close => return self.close_outline(),
         }
         true
     }
@@ -463,6 +497,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     pub fn abandonable(&self) -> bool {
         self.pan.is_some()
             || self.resize.is_some()
+            || self.outline.is_some()
             || matches!(self.stroke, Some(Stroke::Move { .. } | Stroke::Scale { .. } | Stroke::Warp { bent: false, .. }))
     }
 
@@ -475,9 +510,14 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// Esc during a press that hasn't marked: it's abandoned, and what it
     /// moved goes back where the press found it (the view, the size, the
     /// layer). The rest of the drag reaches nothing, and its release spends
-    /// nothing.
+    /// nothing. An outline being drawn (a polygon's too) is cancelled, and
+    /// the selection stays as it was.
     pub fn back_out(&mut self) {
         if !self.abandonable() {
+            return;
+        }
+        if self.outline.take().is_some() && matches!(self.stroke, Some(Stroke::Outline)) {
+            self.stroke = None;
             return;
         }
         if let Some((_, origin)) = self.pan.take() {
@@ -530,8 +570,17 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     }
 
     /// A press at (`x`, `y`) on the canvas, for the tool in hand: the start
-    /// of a gesture.
+    /// of a gesture. Ctrl/Cmd counts as held if the hand has it.
     pub fn press(&mut self, x: f32, y: f32) -> Pressed {
+        self.press_with(x, y, self.hand.control())
+    }
+
+    /// A press at (`x`, `y`) on the canvas with Mod (`command`) held or not:
+    /// it matters only to a tool that makes selections.
+    pub fn press_with(&mut self, x: f32, y: f32, command: bool) -> Pressed {
+        if self.tool.kind().makes_selection() {
+            return self.press_outline(x, y, command);
+        }
         if self.piece.layer().is_none() {
             return Pressed::NoLayer;
         }
@@ -563,6 +612,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             Kind::Erase => Some(Stroke::Reveal(Reveal::begin(layer.pixels(), Effect::Erase, settings))),
             Kind::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, fastrand::u64(..)))),
             Kind::Warp => self.grab(x, y),
+            Kind::Marquee | Kind::Lasso => None,
         };
         if self.stroke.is_none() {
             self.piece.end_step();
@@ -575,6 +625,98 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             self.drag(x, y);
         }
         Pressed::Started
+    }
+
+    /// A Marquee or Lasso press at (`x`, `y`) on the canvas. Shift adds,
+    /// Mod subtracts, both intersect, and without either the new outline
+    /// replaces the selection. A polygon already open takes it as a click
+    /// instead: on its first corner it closes, anywhere else it's a new
+    /// corner, which the drag moves. Needs no layer; never a step.
+    fn press_outline(&mut self, x: f32, y: f32, command: bool) -> Pressed {
+        if !self.budget.can_use(self.tool) {
+            return Pressed::Spent;
+        }
+        let kind = self.tool.kind();
+        // A polygon open from before goes on only if it's still the mode.
+        let polygon = kind == Kind::Lasso && self.lasso.trace == Trace::Polygon;
+        if !polygon {
+            self.outline = None;
+        }
+        if let Some(outline) = &mut self.outline {
+            let reach = HANDLE_REACH / self.camera.zoom();
+            if outline.click(x, y, reach) {
+                self.finish_outline();
+                return Pressed::Started;
+            }
+        } else {
+            let shift = self.shift.held();
+            let how = match (shift, command) {
+                (false, false) => Combine::Replace,
+                (true, false) => Combine::Add,
+                (false, true) => Combine::Subtract,
+                (true, true) => Combine::Intersect,
+            };
+            self.outline = Some(match (kind, self.lasso.trace) {
+                (Kind::Marquee, _) => Outline::marquee(self.marquee.shape, (x, y), how, shift),
+                (_, Trace::Freehand) => Outline::freehand((x, y), how),
+                (_, Trace::Polygon) => Outline::polygon((x, y), how),
+            });
+        }
+        self.stroke = Some(Stroke::Outline);
+        Pressed::Started
+    }
+
+    /// The outline is done: filled, finished as its tool's settings say,
+    /// and met with the selection. One too small to be a selection is a
+    /// click, which deselects, unless a modifier was held.
+    fn finish_outline(&mut self) {
+        let Some(outline) = self.outline.take() else { return };
+        self.stroke = None;
+        if outline.is_click(self.camera.zoom()) {
+            if outline.how == Combine::Replace && self.selection.is_some() {
+                self.set_selection(None);
+            }
+            return;
+        }
+        let finish: Finish = if outline.is_marquee() { self.marquee.finish } else { self.lasso.finish };
+        let mask = outline.mask(self.piece.size(), finish);
+        self.select(mask, outline.how);
+    }
+
+    /// Enter: the polygon being clicked closes, as a click on its first
+    /// corner does. True if there was one.
+    pub fn close_outline(&mut self) -> bool {
+        if self.stroke.is_some() || !self.tracing() {
+            return false;
+        }
+        self.finish_outline();
+        true
+    }
+
+    /// A polygon lasso is open between its clicks: Enter closes it, and the
+    /// pointer's moves reach it without a press.
+    pub fn tracing(&self) -> bool {
+        self.outline.as_ref().is_some_and(Outline::is_polygon)
+    }
+
+    /// Drops an outline being drawn, as Esc does, unless a press is under
+    /// way: for an app whose tool's mode changed under an open polygon.
+    pub fn drop_outline(&mut self) -> bool {
+        if self.pressing() {
+            return false;
+        }
+        self.outline.take().is_some()
+    }
+
+    /// The outline being drawn, as ants (`Outline::dashes`), at the ants'
+    /// dash length; empty when there's none.
+    pub fn outline_dashes(&self) -> [String; 2] {
+        self.outline.as_ref().map(|outline| outline.dashes(self.ants_dash() as f32)).unwrap_or_default()
+    }
+
+    /// Whether an outline is being drawn.
+    pub fn outlining(&self) -> bool {
+        self.outline.is_some()
     }
 
     /// A Warp press at (`x`, `y`) on the canvas: the node of the current
@@ -635,6 +777,16 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     pub fn drag(&mut self, x: f32, y: f32) {
         // Shift as it is now, for a corner's aspect: it can change mid-drag.
         let keep = self.shift.held();
+        // An outline follows the drag, or between a polygon's clicks the
+        // pointer, and the piece doesn't move.
+        if matches!(self.stroke, Some(Stroke::Outline) | None) {
+            let step = 1.0 / self.camera.zoom();
+            let pressed = self.stroke.is_some();
+            if let Some(outline) = &mut self.outline {
+                if pressed { outline.to(x, y, keep, step) } else { outline.hover(x, y) }
+            }
+            return;
+        }
         let Some(stroke) = &mut self.stroke else { return };
         let Some(layer) = self.piece.layer_mut() else { return };
         let (lx, ly) = (x - layer.props.x as f32, y - layer.props.y as f32);
@@ -672,6 +824,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 bend.lattice.set(*node, x - at.0 as f32, y - at.1 as f32);
                 (*bent, *stale) = (true, true);
             }
+            Stroke::Outline => {}
         }
     }
 
@@ -822,6 +975,15 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// warp that bent) leaves the piece unsaved and spends one of its tool's;
     /// true for one.
     pub fn release(&mut self) -> bool {
+        // An outline's press touched nothing of the piece: a marquee or a
+        // freehand is done; a polygon stays open for its next click.
+        if matches!(self.stroke, Some(Stroke::Outline)) {
+            self.stroke = None;
+            if !self.tracing() {
+                self.finish_outline();
+            }
+            return false;
+        }
         self.piece.drop_below();
         // A layer grown for the stroke goes back to what it covers.
         self.piece.trim();
@@ -840,7 +1002,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 self.commit_scale(start, source, bend, to);
                 false
             }
-            Stroke::Move { .. } => false,
+            Stroke::Move { .. } | Stroke::Outline => false,
         };
         self.piece.end_step();
         if marked {
@@ -896,6 +1058,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
 mod tests {
     use super::*;
     use crate::camera::NavKey;
+    use crate::outline::Shape;
     use crate::piece;
     use crate::reveal;
     use zyme_format::Blend;
@@ -1002,7 +1165,8 @@ mod tests {
     #[test]
     fn frames_from_the_layers_below_are_the_whole_flatten() {
         for current in [0, 2, BLENDS.len() - 1] {
-            for tool in Kind::ALL {
+            // The selection tools never touch the piece.
+            for tool in Kind::ALL.into_iter().filter(|tool| !tool.makes_selection()) {
                 let mut studio = studio_with_a_stack();
                 studio.piece.choose(current);
                 studio.tool = tool;
@@ -1200,10 +1364,15 @@ mod tests {
     /// With the hand armed, by Space, by Ctrl/Cmd or by Ctrl/Cmd held at the
     /// press, a press and a drag pan the view: no tool sees them, nothing is
     /// marked or moved, nothing is spent. Released, the next press is the tool's.
+    /// To a selection tool Ctrl/Cmd is Mod, so only Space pans
+    /// (`mod_subtracts_and_space_still_pans`).
     #[test]
     fn a_pan_never_spends_a_use() {
         for tool in Kind::ALL {
             for how in [Some(NavKey::Space), Some(NavKey::Control), None] {
+                if tool.makes_selection() && how != Some(NavKey::Space) {
+                    continue;
+                }
                 let mut studio = studio_with_a_layer();
                 studio.camera.set_view(900.0, 800.0);
                 studio.tool = tool;
@@ -2484,5 +2653,249 @@ mod tests {
         studio.selecting(SelectKey::All);
         assert_eq!(studio.pointer_down(10.0, 10.0, true), None, "a pan");
         assert!(!studio.selecting(SelectKey::Deselect), "not during a press");
+    }
+
+    /// A selection tool's drag on the screen from `from` to `to` (screen
+    /// pixels), across and then down, with Shift (`shift`) and Mod
+    /// (`command`) at the press: a marquee from corner to corner, a freehand
+    /// lasso a right triangle.
+    fn outline_drag(studio: &mut Studio, from: (f32, f32), to: (f32, f32), shift: bool, command: bool) {
+        studio.shift.set(shift);
+        studio.pointer_down(from.0, from.1, command);
+        let turn = (to.0, from.1);
+        for (a, b) in [(from, turn), (turn, to)] {
+            for i in 1..=8 {
+                let t = i as f32 / 8.0;
+                studio.pointer_moved(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            }
+        }
+        studio.pointer_up();
+        studio.shift.set(false);
+    }
+
+    /// The screen point of the canvas point (`x`, `y`).
+    fn on_screen(studio: &Studio, x: f32, y: f32) -> (f32, f32) {
+        let (ox, oy) = studio.camera.origin();
+        (ox + x * studio.camera.zoom(), oy + y * studio.camera.zoom())
+    }
+
+    /// How many canvas pixels are selected at least half.
+    fn selected(studio: &Studio) -> usize {
+        studio.selection().map_or(0, |selection| selection.mask().iter().filter(|&&m| m >= 128).count())
+    }
+
+    /// A studio at zoom 1 with a stack, undo on, for the selection tools.
+    fn outlining(tool: Kind) -> Studio {
+        let mut studio = selecting();
+        studio.camera.set_view(900.0, 800.0);
+        studio.camera.zoom_at((450.0, 400.0), 1.0);
+        studio.tool = tool;
+        studio
+    }
+
+    /// Marquee in each shape and freehand Lasso replace, add to (Shift),
+    /// subtract from (Mod) and intersect with (both) the selection, touching
+    /// nothing of the piece and making no step.
+    #[test]
+    fn each_dragged_outline_replaces_adds_and_subtracts() {
+        for (tool, shape) in [(Kind::Marquee, Shape::Rectangle), (Kind::Marquee, Shape::Ellipse), (Kind::Lasso, Shape::Rectangle)] {
+            let mut studio = outlining(tool);
+            studio.marquee.shape = shape;
+            studio.marquee.finish.anti_alias = false;
+            studio.lasso.finish.anti_alias = false;
+            let before = layers(&studio);
+            let zoom = studio.camera.zoom();
+            let (a, b) = (on_screen(&studio, 100.0, 100.0), on_screen(&studio, 500.0, 400.0));
+            outline_drag(&mut studio, a, b, false, false);
+            let one = selected(&studio);
+            assert!(one > 0, "{tool:?} {shape:?}: something selected");
+            let selection = studio.selection().expect("selected");
+            match (tool, shape) {
+                (Kind::Marquee, Shape::Rectangle) => assert_eq!(selection.bounds(), Rect { x0: 100, y0: 100, x1: 500, y1: 400 }),
+                (Kind::Marquee, Shape::Ellipse) => {
+                    assert_eq!(selection.at(300, 250), 255, "the middle");
+                    assert_eq!(selection.at(105, 105), 0, "the box's corner");
+                }
+                // Across, down, and straight back.
+                _ => {
+                    assert_eq!(selection.at(450, 150), 255, "inside");
+                    assert_eq!(selection.at(150, 350), 0, "past the closing line");
+                }
+            }
+            let (c, d) = (on_screen(&studio, 400.0, 300.0), on_screen(&studio, 800.0, 700.0));
+            outline_drag(&mut studio, c, d, true, false);
+            let added = selected(&studio);
+            assert!(added > one, "{tool:?} {shape:?}: Shift adds");
+            outline_drag(&mut studio, c, d, false, true);
+            let taken = selected(&studio);
+            assert!(taken < added && taken <= one, "{tool:?} {shape:?}: Mod subtracts ({taken} of {added})");
+            outline_drag(&mut studio, a, b, false, false);
+            outline_drag(&mut studio, c, d, true, true);
+            assert!(selected(&studio) < one, "{tool:?} {shape:?}: both intersect");
+            assert!(layers(&studio) == before, "{tool:?} {shape:?}: the piece untouched");
+            assert!(!studio.piece.can_undo(), "{tool:?} {shape:?}: no step");
+            assert!((studio.camera.zoom() - zoom).abs() < f32::EPSILON, "Mod didn't pan or zoom");
+        }
+    }
+
+    /// A freehand lasso follows the drag and closes straight back.
+    #[test]
+    fn a_freehand_lasso_follows_the_drag() {
+        let mut studio = outlining(Kind::Lasso);
+        studio.lasso.finish.anti_alias = false;
+        let points = [(200.0, 200.0), (600.0, 200.0), (600.0, 600.0)];
+        let screen: Vec<(f32, f32)> = points.iter().map(|&(x, y)| on_screen(&studio, x, y)).collect();
+        studio.pointer_down(screen[0].0, screen[0].1, false);
+        for pair in screen.windows(2) {
+            for i in 1..=20 {
+                let t = i as f32 / 20.0;
+                studio.pointer_moved(pair[0].0 + (pair[1].0 - pair[0].0) * t, pair[0].1 + (pair[1].1 - pair[0].1) * t);
+            }
+        }
+        assert!(studio.outlining() && studio.outline_dashes().iter().any(|set| !set.is_empty()), "it shows as it's drawn");
+        studio.pointer_up();
+        assert!(!studio.outlining());
+        let area = selected(&studio) as f32;
+        assert!((area - 80_000.0).abs() < 1000.0, "half of 400 × 400: {area}");
+        let selection = studio.selection().expect("selected");
+        assert_eq!(selection.at(550, 250), 255);
+        assert_eq!(selection.at(250, 550), 0, "past the closing line");
+    }
+
+    /// A polygon lasso: clicks add corners, a click on the first closes it,
+    /// Enter closes it, Esc cancels it; between clicks it follows the
+    /// pointer, and Mod at its first click subtracts.
+    #[test]
+    fn a_polygon_lasso_closes_on_its_first_corner_or_enter() {
+        let mut studio = outlining(Kind::Lasso);
+        studio.lasso.trace = Trace::Polygon;
+        studio.lasso.finish.anti_alias = false;
+        let corners = [(100.0, 100.0), (500.0, 100.0), (500.0, 500.0), (100.0, 500.0)];
+        let click = |studio: &mut Studio, (x, y): (f32, f32), command: bool| {
+            let (sx, sy) = on_screen(studio, x, y);
+            studio.pointer_down(sx, sy, command);
+            studio.pointer_up();
+        };
+        for &corner in &corners {
+            click(&mut studio, corner, false);
+            assert!(studio.tracing(), "open between clicks");
+            assert!(studio.abandonable(), "Esc can cancel it");
+        }
+        let (hx, hy) = on_screen(&studio, 300.0, 600.0);
+        assert_eq!(studio.pointer_moved(hx, hy), Moved::Frame, "the pointer reaches it without a press");
+        assert!(studio.outline_dashes().iter().any(|set| set.contains("600.0")));
+        click(&mut studio, (104.0, 97.0), false);
+        assert!(!studio.tracing(), "closed on its first corner");
+        assert_eq!(selected(&studio), 400 * 400);
+
+        // Enter closes; Mod at the first click subtracts.
+        for &corner in &[(200.0, 200.0), (300.0, 200.0), (300.0, 300.0)] {
+            click(&mut studio, corner, corner == (200.0, 200.0));
+        }
+        assert!(studio.key(CanvasKey::Close));
+        assert!(!studio.tracing());
+        assert!(selected(&studio) < 400 * 400 && selected(&studio) > 400 * 400 - 6000, "a triangle taken out");
+
+        // Esc cancels, and the selection stays.
+        let before = selected(&studio);
+        for &corner in &corners[..3] {
+            click(&mut studio, corner, false);
+        }
+        assert!(studio.key(CanvasKey::BackOut));
+        assert!(!studio.tracing() && !studio.outlining());
+        assert_eq!(selected(&studio), before);
+        assert!(!studio.key(CanvasKey::Close), "nothing to close");
+
+        // Another tool, or the other mode, drops an open one.
+        click(&mut studio, (10.0, 10.0), false);
+        assert!(studio.tracing());
+        assert!(studio.choose_tool(Kind::Marquee));
+        assert!(!studio.outlining());
+    }
+
+    /// A drag under 6 screen px a side is a click: without a modifier it
+    /// deselects, with one it does nothing; at a lower zoom the same canvas
+    /// drag is smaller on screen.
+    #[test]
+    fn a_small_drag_is_a_click_that_deselects() {
+        for tool in [Kind::Marquee, Kind::Lasso] {
+            let mut studio = outlining(tool);
+            studio.selecting(SelectKey::All);
+            let a = on_screen(&studio, 300.0, 300.0);
+            outline_drag(&mut studio, a, (a.0 + 5.0, a.1 + 4.0), true, false);
+            assert!(studio.selection().is_some(), "{tool:?}: Shift + click does nothing");
+            outline_drag(&mut studio, a, (a.0 + 5.0, a.1 + 4.0), false, true);
+            assert!(studio.selection().is_some(), "{tool:?}: Mod + click does nothing");
+            outline_drag(&mut studio, a, (a.0 + 5.0, a.1 + 5.0), false, false);
+            assert!(studio.selection().is_none(), "{tool:?}: a click deselects");
+            studio.marquee.shape = Shape::Rectangle;
+            outline_drag(&mut studio, a, (a.0 + 7.0, a.1 + 3.0), false, false);
+            assert!(studio.selection().is_some(), "{tool:?}: 7 px across is a drag");
+        }
+    }
+
+    /// Mod with a selection tool subtracts and never pans; Space still pans;
+    /// and the hand shows only for Space.
+    #[test]
+    fn mod_subtracts_and_space_still_pans() {
+        let mut studio = outlining(Kind::Marquee);
+        studio.hand.key(NavKey::Control, true);
+        assert!(!studio.hand_out(), "no grab cursor for Mod");
+        assert_eq!(studio.pointer_down(10.0, 10.0, true), Some(Pressed::Started));
+        assert!(!studio.panning());
+        studio.pointer_up();
+        studio.hand.key(NavKey::Control, false);
+        studio.hand.key(NavKey::Space, true);
+        assert!(studio.hand_out());
+        assert_eq!(studio.pointer_down(10.0, 10.0, false), None);
+        assert!(studio.panning());
+        studio.pointer_up();
+        studio.hand.key(NavKey::Space, false);
+        studio.tool = Kind::Blur;
+        studio.hand.key(NavKey::Control, true);
+        assert!(studio.hand_out(), "Mod is the hand to every other tool");
+    }
+
+    /// Esc during a marquee's drag cancels it; the selection is as it was.
+    #[test]
+    fn esc_cancels_a_marquee_drag() {
+        let mut studio = outlining(Kind::Marquee);
+        studio.pointer_down(100.0, 100.0, false);
+        studio.pointer_moved(300.0, 300.0);
+        assert!(studio.abandonable());
+        studio.back_out();
+        assert!(!studio.pressing() && !studio.outlining());
+        studio.pointer_moved(400.0, 400.0);
+        studio.pointer_up();
+        assert!(studio.selection().is_none());
+    }
+
+    /// The tools need no layer, and their feather reaches the mask; the
+    /// selection's operations work on what they make.
+    #[test]
+    fn the_operations_work_on_what_the_tools_make() {
+        let mut empty = Canvas::new(&Kind::ALL, Counted::default(), SIZE);
+        empty.tool = Kind::Marquee;
+        assert_eq!(empty.press(10.0, 10.0), Pressed::Started, "no layer needed");
+        empty.drag(400.0, 400.0);
+        empty.release();
+        assert!(empty.selection().is_some());
+
+        let mut studio = outlining(Kind::Marquee);
+        studio.marquee.finish.feather = 5.0;
+        let source = studio.piece.layer_rect();
+        let (a, b) = (on_screen(&studio, source.x0 as f32 + 20.0, source.y0 as f32 + 20.0), on_screen(&studio, source.x0 as f32 + 120.0, source.y0 as f32 + 90.0));
+        outline_drag(&mut studio, a, b, false, false);
+        let edge = studio.selection().map_or(0, |s| s.at(source.x0 + 20, source.y0 + 50));
+        assert!(edge > 0 && edge < 255, "feathered: {edge}");
+        let count = studio.piece.doc.layers.len();
+        assert!(studio.selecting(SelectKey::Copy));
+        assert_eq!(studio.piece.doc.layers.len(), count + 1, "copied up");
+        studio.piece.choose(2);
+        assert!(studio.selecting(SelectKey::Delete));
+        assert!(studio.selecting(SelectKey::Invert));
+        assert!(studio.selecting(SelectKey::Feather));
+        assert!(studio.selecting(SelectKey::Cut));
+        assert!(studio.undo() && studio.undo() && studio.undo());
     }
 }

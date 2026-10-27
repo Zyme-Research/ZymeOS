@@ -1,11 +1,12 @@
 //! Z's tools: every kind of gesture the canvas knows, at its defaults, with
 //! no limits (`apps/z.md` §2: the base has no opinions). Z adds only their
-//! names and letters, Promise's, so the hands carry over.
+//! names and letters: Promise's, so the hands carry over, and Photoshop's
+//! M and L for the selection tools ([82]).
 
 use zyme_canvas::Kind;
 
 /// In the order of the tool bar.
-pub const ALL: [Kind; 6] = Kind::ALL;
+pub const ALL: [Kind; 8] = Kind::ALL;
 
 pub fn from_index(index: i32) -> Option<Kind> {
     usize::try_from(index).ok().and_then(|index| ALL.get(index).copied())
@@ -19,6 +20,8 @@ pub fn name(tool: Kind) -> &'static str {
         Kind::Erase => "Erase",
         Kind::Smudge => "Smudge",
         Kind::Warp => "Warp",
+        Kind::Marquee => "Marquee",
+        Kind::Lasso => "Lasso",
     }
 }
 
@@ -31,5 +34,7 @@ pub fn key(tool: Kind) -> &'static str {
         Kind::Erase => "E",
         Kind::Smudge => "S",
         Kind::Warp => "W",
+        Kind::Marquee => "M",
+        Kind::Lasso => "L",
     }
 }

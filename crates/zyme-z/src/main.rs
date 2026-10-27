@@ -9,7 +9,10 @@
 //! Selections are the canvas's (a whole-canvas greyscale mask with marching
 //! ants): Select all, Deselect, Invert and Feather, and Delete, Copy and
 //! Cut to a new layer through it, each of those three one undo step, from
-//! the SELECTION panel or their Photoshop keys.
+//! the SELECTION panel or their Photoshop keys. Marquee (M: rectangle or
+//! ellipse) and Lasso (L: freehand or polygon) make selections by hand,
+//! Shift adding, Mod subtracting, each with its own feather and
+//! anti-alias.
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -34,7 +37,7 @@ use image::RgbaImage;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_canvas::piece::{self, Anchor};
 use zyme_canvas::keys::CanvasKey;
-use zyme_canvas::{Canvas, Cap, Kind, Pressed, SelectKey};
+use zyme_canvas::{Canvas, Cap, Finish, Kind, Pressed, SelectKey, Shape, Trace};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw, Drawn};
 
@@ -149,7 +152,61 @@ impl Studio {
 
     /// What the key dispatcher needs to know of the studio.
     fn context(&self, sheet: bool, size_sheet: bool, settings: bool) -> Context {
-        Context { sheet, size_sheet, settings, brush: self.canvas.tool().is_brush(), pressing: self.canvas.abandonable() }
+        Context {
+            sheet,
+            size_sheet,
+            settings,
+            brush: self.canvas.tool().is_brush(),
+            pressing: self.canvas.abandonable(),
+            tracing: self.canvas.tracing(),
+        }
+    }
+
+    /// The selection tool in hand's modes, by name, and which it's in; none
+    /// for any other tool.
+    fn modes(&self) -> (Vec<&'static str>, i32) {
+        match self.canvas.tool() {
+            Kind::Marquee => {
+                let shape = self.canvas.marquee.shape;
+                (Shape::ALL.map(Shape::name).to_vec(), Shape::ALL.iter().position(|&s| s == shape).map_or(-1, |i| i as i32))
+            }
+            Kind::Lasso => {
+                let trace = self.canvas.lasso.trace;
+                (Trace::ALL.map(Trace::name).to_vec(), Trace::ALL.iter().position(|&t| t == trace).map_or(-1, |i| i as i32))
+            }
+            _ => (Vec::new(), -1),
+        }
+    }
+
+    /// The selection tool in hand switches to its mode `index`; an outline
+    /// left open in the old one is dropped. True if it changed.
+    fn choose_mode(&mut self, index: usize) -> bool {
+        let changed = match self.canvas.tool() {
+            Kind::Marquee => Shape::ALL.get(index).is_some_and(|&shape| {
+                let changed = shape != self.canvas.marquee.shape;
+                self.canvas.marquee.shape = shape;
+                changed
+            }),
+            Kind::Lasso => Trace::ALL.get(index).is_some_and(|&trace| {
+                let changed = trace != self.canvas.lasso.trace;
+                self.canvas.lasso.trace = trace;
+                changed
+            }),
+            _ => false,
+        };
+        if changed {
+            self.canvas.drop_outline();
+        }
+        changed
+    }
+
+    /// The selection tool in hand's feather and anti-alias.
+    fn finish(&mut self) -> Option<&mut Finish> {
+        match self.canvas.tool() {
+            Kind::Marquee => Some(&mut self.canvas.marquee.finish),
+            Kind::Lasso => Some(&mut self.canvas.lasso.finish),
+            _ => None,
+        }
     }
 
     /// Does what a key asks, as far as the studio can, and says what's left
@@ -311,6 +368,17 @@ fn show(app: &App, studio: &Studio) {
     app.set_radius(settings.radius);
     app.set_can_import(!studio.importing);
     app.set_has_selection(studio.canvas.selection().is_some());
+    let (modes, mode) = studio.modes();
+    let modes: Vec<SharedString> = modes.into_iter().map(SharedString::from).collect();
+    app.set_modes(ModelRc::new(VecModel::from(modes)));
+    app.set_mode(mode);
+    app.set_polygon(studio.canvas.tool() == Kind::Lasso && studio.canvas.lasso.trace == Trace::Polygon);
+    let finish = match studio.canvas.tool() {
+        Kind::Lasso => studio.canvas.lasso.finish,
+        _ => studio.canvas.marquee.finish,
+    };
+    app.set_edge_feather(finish.feather);
+    app.set_anti_alias(finish.anti_alias);
 
     let layers = &studio.canvas.piece.doc.layers;
     let rows: Vec<LayerRow> = layers
@@ -630,6 +698,22 @@ fn main() -> Result<(), slint::PlatformError> {
             settings.strength = app.get_strength();
             settings.radius = app.get_radius();
             s.canvas.feather = app.get_feather();
+            if let Some(finish) = s.finish() {
+                *finish = Finish { feather: app.get_edge_feather(), anti_alias: app.get_anti_alias() };
+            }
+        });
+    }
+    {
+        // The selection tool's mode switch: Marquee's shape, Lasso's way.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_mode_chosen(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(index) = usize::try_from(index) else { return };
+            let mut s = studio.borrow_mut();
+            if s.choose_mode(index) {
+                redraw(&app, &mut s.canvas);
+                show(&app, &s);
+            }
         });
     }
     {

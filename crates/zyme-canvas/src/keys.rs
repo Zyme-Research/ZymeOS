@@ -77,6 +77,8 @@ pub enum CanvasKey {
     /// One of the selection's operations (`Canvas::selecting`), for an app
     /// that puts selections in its window's scope.
     Select(SelectKey),
+    /// Enter: close the polygon lasso being clicked (`Canvas::close_outline`).
+    Close,
 }
 
 /// What a selection key asks for ([81]).
@@ -121,6 +123,12 @@ pub fn gesture(press: &KeyPress, pressing: bool, brush: bool) -> Option<CanvasKe
         _ => return None,
     };
     Some(CanvasKey::Size(sign * if press.shift { 10.0 } else { 5.0 }))
+}
+
+/// A polygon lasso being clicked (`tracing`, `Canvas::tracing`): Enter
+/// closes it. Its Esc is `gesture`'s, since an open polygon is abandonable.
+pub fn outline(press: &KeyPress, tracing: bool) -> Option<CanvasKey> {
+    (tracing && press.is(Key::Return) && !press.command).then_some(CanvasKey::Close)
 }
 
 /// The window's canvas keys: the navigation keys arm the hand on their way
@@ -184,6 +192,21 @@ pub fn selection_sheet() -> Vec<(String, String)> {
         row("Delete  Backspace".to_owned(), "Clear what's selected of the layer"),
         row(format!("{MOD}+J"), "Copy what's selected to a new layer"),
         row(format!("{MOD}+Shift+J"), "Cut what's selected to a new layer"),
+    ]
+}
+
+/// The Keys sheet's rows for the selection tools' modifiers and keys
+/// (Marquee and Lasso), for an app that has them.
+pub fn outline_sheet() -> Vec<(String, String)> {
+    let row = |keys: String, what: &str| (keys, what.to_owned());
+    vec![
+        row("Shift + select".to_owned(), "Add to the selection (Marquee, Lasso)"),
+        row(format!("{MOD} + select"), "Subtract from the selection"),
+        row(format!("Shift+{MOD} + select"), "Intersect with the selection"),
+        row("Shift, dragging".to_owned(), "A square or a circle (Marquee)"),
+        row("Click".to_owned(), "Deselect (Marquee, Lasso)"),
+        row("Enter".to_owned(), "Close the polygon (Lasso)"),
+        row("Esc".to_owned(), "Cancel the outline"),
     ]
 }
 
@@ -317,6 +340,15 @@ mod tests {
         assert_eq!(selection(&mod_key("i", false)), None, "Mod + I");
         assert_eq!(selection(&mod_key("z", false)), None);
         assert_eq!(selection_sheet().len(), SelectKey::ALL.len());
+    }
+
+    #[test]
+    fn enter_closes_only_a_polygon_being_clicked() {
+        let enter = press(&char::from(Key::Return).to_string());
+        assert_eq!(outline(&enter, true), Some(CanvasKey::Close));
+        assert_eq!(outline(&enter, false), None);
+        assert_eq!(outline(&KeyPress { command: true, ..enter }, true), None);
+        assert_eq!(outline(&press("a"), true), None);
     }
 
     #[test]

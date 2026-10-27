@@ -3,7 +3,8 @@
 //! binds. Promise's table, plus Mod + O for Open image, Mod + Z and Mod +
 //! Shift + Z for undo and redo, Mod + Shift + C for Canvas size, and the
 //! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
-//! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete). Every
+//! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), M and L
+//! for Marquee and Lasso, and Enter to close a polygon lasso. Every
 //! key-down in the window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
 //! gesture, then the window. The first scope that acts on a key takes it;
@@ -27,8 +28,10 @@ pub struct Context {
     /// The tool in hand is a brush, so it has a size.
     pub brush: bool,
     /// A press is under way that hasn't marked anything yet, so Esc can
-    /// abandon it (`Canvas::abandonable`).
+    /// abandon it (`Canvas::abandonable`): an open polygon lasso too.
     pub pressing: bool,
+    /// A polygon lasso is open between its clicks, so Enter closes it.
+    pub tracing: bool,
 }
 
 /// What a key asks for.
@@ -74,9 +77,10 @@ fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     (context.settings && escape).then_some(Action::CloseSettings)
 }
 
-/// The tool in hand: the canvas's Esc and size keys.
+/// The tool in hand: the canvas's Esc and size keys, and Enter closing a
+/// polygon lasso.
 fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
-    keys::gesture(press, context.pressing, context.brush).map(Action::Canvas)
+    keys::gesture(press, context.pressing, context.brush).or_else(|| keys::outline(press, context.tracing)).map(Action::Canvas)
 }
 
 /// The window: the canvas's navigation keys and fit, undo and redo, the
@@ -111,6 +115,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row("I", "Import a picture at random"));
     rows.push(row(&format!("{MOD}+O"), "Open an image…"));
     rows.extend(keys::sheet());
+    rows.extend(keys::outline_sheet());
     rows.extend(keys::history_sheet());
     rows.extend(keys::selection_sheet());
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
@@ -138,7 +143,9 @@ mod tests {
 
     #[test]
     fn the_tool_letters_are_promises() {
-        for (letter, tool) in ["v", "b", "n", "e", "s", "w"].into_iter().zip(tools::ALL) {
+        let letters = ["v", "b", "n", "e", "s", "w", "m", "l"];
+        assert_eq!(letters.len(), tools::ALL.len());
+        for (letter, tool) in letters.into_iter().zip(tools::ALL) {
             assert_eq!(dispatch(&press(letter), Context::default()), Some(Action::Tool(tool)));
         }
         assert_eq!(dispatch(&press("i"), Context::default()), Some(Action::Import));
@@ -218,6 +225,17 @@ mod tests {
         assert_eq!(dispatch(&escape(), pressing), Some(Action::Canvas(CanvasKey::BackOut)));
         assert_eq!(dispatch(&escape(), Context { sheet: true, ..Context::default() }), Some(Action::CloseSheet));
         assert_eq!(dispatch(&escape(), Context::default()), None, "otherwise nothing");
+    }
+
+    #[test]
+    fn enter_closes_a_polygon_and_esc_cancels_it() {
+        let enter = press(&char::from(Key::Return).to_string());
+        let open = Context { tracing: true, pressing: true, ..Context::default() };
+        assert_eq!(dispatch(&enter, open), Some(Action::Canvas(CanvasKey::Close)));
+        assert_eq!(dispatch(&escape(), open), Some(Action::Canvas(CanvasKey::BackOut)));
+        assert_eq!(dispatch(&enter, Context::default()), None, "nothing open");
+        assert_eq!(dispatch(&enter, Context { sheet: true, ..open }), Some(Action::Swallow));
+        assert!(sheet().iter().any(|(keys, _)| keys == "Enter"));
     }
 
     #[test]

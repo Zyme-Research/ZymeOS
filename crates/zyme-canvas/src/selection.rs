@@ -272,7 +272,7 @@ fn contour(mask: &GrayImage) -> Vec<Edge> {
 /// `mask` blurred by a Gaussian of `sigma`: three box blurs each way, as
 /// the Blur tool's (`reveal::box_radii`), with the edge's value held past
 /// the edge rather than fading out.
-fn feather(mask: &GrayImage, sigma: f32) -> GrayImage {
+pub(crate) fn feather(mask: &GrayImage, sigma: f32) -> GrayImage {
     let (width, height) = (mask.width() as usize, mask.height() as usize);
     let radii = reveal::box_radii(sigma);
     let mut values: Vec<f32> = mask.iter().map(|&m| f32::from(m)).collect();

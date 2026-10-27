@@ -186,6 +186,17 @@ impl Hand {
         self.space || self.control
     }
 
+    /// Space is held: a press pans, whatever the tool.
+    pub fn space(&self) -> bool {
+        self.space
+    }
+
+    /// Ctrl/Cmd is held: a press pans, unless the tool makes selections,
+    /// where it's Mod and subtracts.
+    pub fn control(&self) -> bool {
+        self.control
+    }
+
     /// The window lost the keys (Alt-Tab, Cmd-Tab), which swallows the
     /// key-ups: disarmed, so the hand can't stick.
     pub fn drop_keys(&mut self) {

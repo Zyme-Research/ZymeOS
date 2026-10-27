@@ -18,7 +18,9 @@
 //! - `show_overhang`, `show_lattice`, `show_grips`, `show_camera`,
 //!   `show_size`, `show_tool` (whether the tool has a ring, and its size),
 //!   `show_selection` (the marching ants, remade only when the selection
-//!   or their dash length changed; `redraw` and `show_camera` call it).
+//!   or their dash length changed; `redraw` and `show_camera` call it),
+//!   `show_outline` (the outline Marquee or Lasso is drawing, as ants of its
+//!   own; `redraw` and every frame call it).
 //! - `ask_frame(weak, studio)`: the frame a drag asked for, on the next turn.
 //! - `key_press(press)`: the window's key-down, for the dispatcher.
 //! - `wire_canvas(app, studio)`: hooks up `moved`, `zoomed`, `view-resized`,
@@ -47,6 +49,24 @@ macro_rules! canvas_glue {
             }
             show_overhang(app, canvas);
             show_selection(app, canvas);
+            show_outline(app, canvas);
+        }
+
+        /// The outline Marquee or Lasso is drawing, as ants of its own, and
+        /// whether a polygon is open, so the view sends the pointer's moves
+        /// between its clicks. Nothing is set while there's none and was
+        /// none.
+        #[allow(dead_code)]
+        fn show_outline<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
+            use ::slint::ComponentHandle as _;
+            let state = app.global::<CanvasState>();
+            if !canvas.outlining() && state.get_outline_even().is_empty() && state.get_outline_odd().is_empty() {
+                return;
+            }
+            let [even, odd] = canvas.outline_dashes();
+            state.set_outline_even(even.into());
+            state.set_outline_odd(odd.into());
+            state.set_tracing(canvas.tracing());
         }
 
         /// The selection's marching ants, made again only when the
@@ -122,7 +142,7 @@ macro_rules! canvas_glue {
             state.set_zoom(canvas.camera.zoom());
             state.set_origin_x(x);
             state.set_origin_y(y);
-            state.set_hand(canvas.hand.armed());
+            state.set_hand(canvas.hand_out());
             state.set_panning(canvas.panning());
             show_selection(app, canvas);
         }
@@ -148,6 +168,7 @@ macro_rules! canvas_glue {
             let state = app.global::<CanvasState>();
             let kind = $crate::Tool::kind(canvas.tool());
             state.set_brush(kind.is_brush());
+            state.set_selector(kind.makes_selection());
             state.set_overhang_shown(kind == $crate::Kind::Move);
             state.set_size(canvas.settings().size);
         }
@@ -166,6 +187,7 @@ macro_rules! canvas_glue {
                     app.global::<CanvasState>().set_canvas(image);
                 }
                 show_overhang(&app, &mut s.canvas);
+                show_outline(&app, &s.canvas);
                 if s.canvas.warping() {
                     show_lattice(&app, &s.canvas);
                 }

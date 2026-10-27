@@ -1,7 +1,7 @@
 // The canvas on screen, for every app built on zyme-canvas (Promise, Z): the
 // picture under the camera on a dark pasteboard, what hangs off it, the crop
-// matte, the selection's marching ants, the warp lattice, Move's handles,
-// the brush ring and the pointer.
+// matte, the selection's marching ants, the outline Marquee or Lasso is
+// drawing, the warp lattice, Move's handles, the brush ring and the pointer.
 // Apps import it as "@zyme/canvas.slint", put a `CanvasView` where the
 // canvas goes, and export `CanvasState` (and the structs) from their own
 // app.slint so Rust can reach them. Rust fills `CanvasState` and answers its
@@ -63,6 +63,8 @@ export global CanvasState {
     // screen pixels, 6–300 (an app's Size slider binds to it).
     in property <bool> brush;
     in-out property <float> size;
+    // The tool in hand makes selections (Marquee, Lasso): a crosshair.
+    in property <bool> selector;
     in property <[Node]> nodes;
     // The warp lattice's lines along the bent surface, as path commands in
     // canvas pixels; empty when there's no lattice.
@@ -100,6 +102,13 @@ export global CanvasState {
     in property <string> ants-odd;
     in property <int> ants-dash;
     in property <int> ants-changes: -1;
+    // The outline Marquee or Lasso is drawing, as ants of its own (two sets
+    // of dashes in canvas pixels, as the selection's), and whether a
+    // polygon lasso is open between its clicks, when the pointer's moves
+    // are sent without a press so its next side follows the pointer.
+    in property <string> outline-even;
+    in property <string> outline-odd;
+    in property <bool> tracing;
 
     // Pointer events in the view, in screen pixels from its top left; the
     // press says whether Ctrl/Cmd was down. Shift isn't read here: Slint's
@@ -239,7 +248,7 @@ export component CanvasView inherits Rectangle {
     property <bool> ants-phase;
     Timer {
         interval: 300ms;
-        running: CanvasState.selected;
+        running: CanvasState.selected || CanvasState.outline-even != "";
         triggered => { root.ants-phase = !root.ants-phase; }
     }
     if CanvasState.ants-even != "": Path {
@@ -261,6 +270,30 @@ export component CanvasView inherits Rectangle {
         viewbox-width: CanvasState.canvas-width;
         viewbox-height: CanvasState.canvas-height;
         commands: CanvasState.ants-odd;
+        stroke: root.ants-phase ? #ffffff : #000000;
+        stroke-width: 1px;
+    }
+
+    // The outline being drawn, as the ants are, marching with them.
+    if CanvasState.outline-even != "": Path {
+        x: picture.x;
+        y: picture.y;
+        width: picture.width;
+        height: picture.height;
+        viewbox-width: CanvasState.canvas-width;
+        viewbox-height: CanvasState.canvas-height;
+        commands: CanvasState.outline-even;
+        stroke: root.ants-phase ? #000000 : #ffffff;
+        stroke-width: 1px;
+    }
+    if CanvasState.outline-odd != "": Path {
+        x: picture.x;
+        y: picture.y;
+        width: picture.width;
+        height: picture.height;
+        viewbox-width: CanvasState.canvas-width;
+        viewbox-height: CanvasState.canvas-height;
+        commands: CanvasState.outline-odd;
         stroke: root.ants-phase ? #ffffff : #000000;
         stroke-width: 1px;
     }
@@ -335,7 +368,7 @@ export component CanvasView inherits Rectangle {
     // The whole view takes the pointer, so a stroke or a move can start off
     // the canvas.
     touch := TouchArea {
-        mouse-cursor: CanvasState.panning ? MouseCursor.grabbing : CanvasState.hand ? MouseCursor.grab : CanvasState.brush ? MouseCursor.crosshair
+        mouse-cursor: CanvasState.panning ? MouseCursor.grabbing : CanvasState.hand ? MouseCursor.grab : CanvasState.brush || CanvasState.selector ? MouseCursor.crosshair
             : root.grip-cursor == 0 || root.grip-cursor == 4 ? MouseCursor.nwse-resize
             : root.grip-cursor == 2 || root.grip-cursor == 6 ? MouseCursor.nesw-resize
             : root.grip-cursor == 1 || root.grip-cursor == 5 ? MouseCursor.ns-resize
@@ -351,7 +384,7 @@ export component CanvasView inherits Rectangle {
             }
         }
         moved => {
-            if self.pressed {
+            if self.pressed || CanvasState.tracing {
                 CanvasState.moved(self.mouse-x / 1px, self.mouse-y / 1px);
             }
         }

@@ -142,10 +142,17 @@ fn every_blend_mode_can_be_set() {
 #[test]
 fn no_layer_says_so() {
     let mut studio = Studio::new(None, Remembered::open(None));
-    for tool in tools::ALL {
+    for tool in tools::ALL.into_iter().filter(|tool| !tool.makes_selection()) {
         studio.choose_tool(tool);
         assert_eq!(studio.press(800.0, 1000.0), Pressed::NoLayer);
         assert_eq!(studio.status, "Import or open a picture first.");
+    }
+    // Selecting needs no layer: the selection is the canvas's.
+    for tool in [Kind::Marquee, Kind::Lasso] {
+        studio.choose_tool(tool);
+        assert_eq!(studio.press(800.0, 1000.0), Pressed::Started);
+        studio.canvas.pointer_up();
+        assert_eq!(studio.status, "");
     }
 }
 
@@ -491,4 +498,130 @@ fn selections_through_the_keys() {
     assert!(after.0[2].1 != before.0[2].1 && after.0[..2] == before.0[..2], "only the current layer");
     undo_redo(&mut studio, &before, &after, "delete");
     assert!(studio.canvas.selection().is_some(), "undo leaves the selection");
+}
+
+/// Marquee (rectangle, ellipse) and Lasso (freehand, polygon) through Z:
+/// chosen by their letters, switched by the mode buttons, each making,
+/// adding to (Shift) and subtracting from (Mod) the selection, with the
+/// feather and anti-alias the settings give it; [81]'s operations work on
+/// what they make, and a click deselects.
+#[test]
+fn marquee_and_lasso_in_every_mode() {
+    use slint::platform::Key;
+    let key = |studio: &mut Studio, text: &str, command: bool, shift: bool| {
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), command, shift, ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+        studio.key(action)
+    };
+    let selected = |studio: &Studio| studio.canvas.selection().map_or(0, |s| s.mask().iter().filter(|&&m| m >= 128).count());
+    // A press at the canvas point, through the view, with Shift and Mod.
+    let down = |studio: &mut Studio, (x, y): (f32, f32), shift: bool, command: bool| {
+        let (ox, oy) = studio.canvas.camera.origin();
+        let zoom = studio.canvas.camera.zoom();
+        studio.canvas.shift.set(shift);
+        studio.pointer_down(ox + x * zoom, oy + y * zoom, command);
+        studio.canvas.shift.set(false);
+    };
+    let to = |studio: &mut Studio, (x, y): (f32, f32)| {
+        let (ox, oy) = studio.canvas.camera.origin();
+        let zoom = studio.canvas.camera.zoom();
+        studio.canvas.pointer_moved(ox + x * zoom, oy + y * zoom);
+    };
+    // A drag across then down: a marquee's corners, a freehand's triangle.
+    let drag = |studio: &mut Studio, from: (f32, f32), end: (f32, f32), shift: bool, command: bool| {
+        down(studio, from, shift, command);
+        for i in 1..=10 {
+            let t = i as f32 / 10.0;
+            to(studio, (from.0 + (end.0 - from.0) * t, from.1));
+        }
+        for i in 1..=10 {
+            let t = i as f32 / 10.0;
+            to(studio, (end.0, from.1 + (end.1 - from.1) * t));
+        }
+        studio.canvas.pointer_up();
+    };
+    let click = |studio: &mut Studio, at: (f32, f32), shift: bool, command: bool| {
+        down(studio, at, shift, command);
+        studio.canvas.pointer_up();
+    };
+
+    for (letter, tool, mode) in [("m", Kind::Marquee, 0), ("m", Kind::Marquee, 1), ("l", Kind::Lasso, 0), ("l", Kind::Lasso, 1)] {
+        let what = format!("{tool:?} mode {mode}");
+        let mut studio = studio_with_a_layer();
+        assert_eq!(key(&mut studio, letter, false, false), Then::Show);
+        assert_eq!(studio.canvas.tool(), tool);
+        studio.choose_mode(mode);
+        let (names, chosen) = studio.modes();
+        assert_eq!((names.len(), chosen), (2, mode as i32), "{what}");
+        let rect = studio.canvas.piece.layer_rect();
+        let (x0, y0) = (rect.x0 as f32, rect.y0 as f32);
+        let polygon = tool == Kind::Lasso && mode == 1;
+        // A shape over the layer's left part, then one over its right part.
+        let make = |studio: &mut Studio, left: f32, shift: bool, command: bool| {
+            let (a, b) = ((x0 + left, y0 + 20.0), (x0 + left + 150.0, y0 + 200.0));
+            if polygon {
+                click(studio, a, shift, command);
+                click(studio, (b.0, a.1), false, false);
+                click(studio, b, false, false);
+                assert!(studio.canvas.tracing());
+                assert_eq!(key(studio, &char::from(Key::Return).to_string(), false, false), Then::Show, "Enter closes");
+            } else {
+                drag(studio, a, b, shift, command);
+            }
+        };
+        make(&mut studio, 10.0, false, false);
+        let one = selected(&studio);
+        assert!(one > 0, "{what}: makes a selection");
+        make(&mut studio, 120.0, true, false);
+        let both = selected(&studio);
+        assert!(both > one, "{what}: Shift adds");
+        make(&mut studio, 120.0, false, true);
+        assert!(selected(&studio) < both, "{what}: Mod subtracts");
+
+        // [81]'s operations on the result: Copy up, then Delete.
+        let count = studio.canvas.piece.doc.layers.len();
+        assert_eq!(key(&mut studio, "j", true, false), Then::Show);
+        assert_eq!(studio.canvas.piece.doc.layers.len(), count + 1, "{what}: copied up");
+        studio.canvas.piece.choose(0);
+        assert!(studio.select(SelectKey::Delete), "{what}: deleted through it");
+
+        // The settings' feather and anti-alias reach the mask.
+        let finish = studio.finish().expect("a selection tool");
+        *finish = Finish { feather: 6.0, anti_alias: true };
+        make(&mut studio, 10.0, false, false);
+        let soft = studio.canvas.selection().expect("selected").mask().iter().any(|&m| m > 0 && m < 255);
+        assert!(soft, "{what}: feathered");
+
+        // A click (no polygon: Esc cancels one instead) deselects.
+        if polygon {
+            click(&mut studio, (x0, y0), false, false);
+            assert_eq!(key(&mut studio, &char::from(Key::Escape).to_string(), false, false), Then::Show, "Esc cancels");
+            assert!(!studio.canvas.outlining() && studio.canvas.selection().is_some());
+        } else {
+            click(&mut studio, (x0 + 50.0, y0 + 50.0), false, false);
+            assert!(studio.canvas.selection().is_none(), "{what}: a click deselects");
+        }
+    }
+}
+
+/// The mode switch drops an open polygon; the tool's settings are its own.
+#[test]
+fn the_selection_tools_keep_their_own_settings() {
+    let mut studio = studio_with_a_layer();
+    assert!(studio.choose_tool(Kind::Lasso));
+    assert!(studio.choose_mode(1));
+    studio.pointer_down(100.0, 100.0, false);
+    studio.canvas.pointer_up();
+    assert!(studio.canvas.tracing());
+    assert!(studio.choose_mode(0));
+    assert!(!studio.canvas.outlining(), "the other mode drops it");
+    if let Some(finish) = studio.finish() {
+        finish.feather = 12.0;
+    }
+    assert!(studio.choose_tool(Kind::Marquee));
+    assert_eq!(studio.finish().map(|finish| finish.feather), Some(0.0), "Marquee's own, 0 by default");
+    assert!(studio.finish().is_some_and(|finish| finish.anti_alias), "anti-aliased by default");
+    assert!(studio.choose_tool(Kind::Blur));
+    assert!(studio.finish().is_none());
+    assert_eq!(studio.modes().0.len(), 0);
 }

@@ -19,6 +19,9 @@
 //! - `history`: undo, a switch each app throws (`Canvas::with_undo`).
 //! - `selection`: a whole-canvas greyscale mask, its operations and its
 //!   marching ants (`Canvas::select` and the rest).
+//! - `outline`: the hand-made selection tools, Marquee (rectangle,
+//!   ellipse) and Lasso (freehand, polygon): their outlines, the masks
+//!   they fill, and their settings.
 //! - `glue`: `canvas_glue!`, the window glue every app shares.
 //!
 //! No `.slint` here: the canvas on screen (the picture, the matte, the
@@ -34,6 +37,7 @@ pub mod canvas;
 mod glue;
 pub mod history;
 pub mod keys;
+pub mod outline;
 pub mod piece;
 pub mod rect;
 pub mod reveal;
@@ -47,5 +51,6 @@ pub use brush::Settings;
 pub use canvas::{Canvas, Moved, Pressed};
 pub use history::Cap;
 pub use keys::SelectKey;
+pub use outline::{Finish, Lasso, Marquee, Shape, Trace};
 pub use selection::{Combine, Selection};
 pub use tool::{Budget, Kind, Tool, Unlimited};

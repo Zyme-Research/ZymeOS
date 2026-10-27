@@ -1,5 +1,6 @@
 //! What the canvas can do with a press, and how an app hangs its own tool
-//! set and its limits on that. The canvas knows six kinds of gesture; an app
+//! set and its limits on that. The canvas knows eight kinds of gesture (six
+//! that work the pixels, two that make selections); an app
 //! names its tools, gives them keys, and maps each to a kind (`Tool`). An app
 //! that limits its tools says so through a `Budget`, which the canvas asks
 //! before a gesture starts and tells when one has marked. Without one
@@ -18,10 +19,22 @@ pub enum Kind {
     Smudge,
     /// Drags a node of the current layer's warp lattice.
     Warp,
+    /// Drags a rectangle or an ellipse to select (`outline`).
+    Marquee,
+    /// Traces an outline to select, freehand or point by point (`outline`).
+    Lasso,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Move, Kind::Blur, Kind::Noise, Kind::Erase, Kind::Smudge, Kind::Warp];
+    pub const ALL: [Kind; 8] =
+        [Kind::Move, Kind::Blur, Kind::Noise, Kind::Erase, Kind::Smudge, Kind::Warp, Kind::Marquee, Kind::Lasso];
+
+    /// It makes a selection rather than working the pixels: it needs no
+    /// layer, marks nothing, and Mod at its press subtracts instead of
+    /// panning.
+    pub fn makes_selection(self) -> bool {
+        matches!(self, Kind::Marquee | Kind::Lasso)
+    }
 
     /// It has a size, a ring and Shift + drag.
     pub fn is_brush(self) -> bool {
@@ -54,7 +67,7 @@ impl Kind {
             Kind::Noise => (115.0, 0.11),
             Kind::Erase => (45.0, 1.0),
             Kind::Smudge => (75.0, 0.6),
-            Kind::Move | Kind::Warp => (0.0, 0.0),
+            Kind::Move | Kind::Warp | Kind::Marquee | Kind::Lasso => (0.0, 0.0),
         };
         Settings { size, softness: 0.5, strength, radius: 20.0 }
     }
