@@ -4,7 +4,8 @@
 //! Shift + Z for undo and redo, Mod + Shift + C for Canvas size, and the
 //! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
 //! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), M and L
-//! for Marquee and Lasso, and Enter to close a polygon lasso. Every
+//! for Marquee and Lasso, Enter to close a polygon lasso, and Mod + E for
+//! Export as PNG. Every
 //! key-down in the window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
 //! gesture, then the window. The first scope that acts on a key takes it;
@@ -54,6 +55,8 @@ pub enum Action {
     SaveAs,
     /// The size sheet, for Canvas size.
     CanvasSize,
+    /// Export as PNG: the selection's part of the layer, or the layer.
+    Export,
 }
 
 /// What a key-down does here, or `None` for a key nothing takes.
@@ -84,7 +87,7 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 }
 
 /// The window: the canvas's navigation keys and fit, undo and redo, the
-/// selection's keys, Mod + S, Mod + O, Mod + Shift + C, the tool letters,
+/// selection's keys, Mod + S, Mod + O, Mod + Shift + C, Mod + E, the tool letters,
 /// Import, and `?` for the sheet. New has no key: it ends the piece, so it's click only (§3.4).
 fn window(press: &KeyPress, _: &Context) -> Option<Action> {
     if let Some(key) = keys::navigation(press).or_else(|| keys::history(press)).or_else(|| keys::selection(press)) {
@@ -96,6 +99,9 @@ fn window(press: &KeyPress, _: &Context) -> Option<Action> {
         }
         if press.text.eq_ignore_ascii_case("c") {
             return press.shift.then_some(Action::CanvasSize);
+        }
+        if press.text.eq_ignore_ascii_case("e") {
+            return (!press.shift).then_some(Action::Export);
         }
         let save = press.text.eq_ignore_ascii_case("s");
         return save.then_some(if press.shift { Action::SaveAs } else { Action::Save });
@@ -119,6 +125,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.extend(keys::history_sheet());
     rows.extend(keys::selection_sheet());
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
+    rows.push(row(&format!("{MOD}+E"), "Export as PNG: the selection, or the layer, trimmed"));
     rows.extend([
         row(&format!("{MOD}+S"), "Save"),
         row(&format!("{MOD}+Shift+S"), "Save As"),
@@ -214,6 +221,16 @@ mod tests {
         assert_eq!(dispatch(&mod_key("a", false), Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
         let rows = sheet();
         assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+J") && what.starts_with("Copy")));
+    }
+
+    #[test]
+    fn mod_e_exports() {
+        let export = KeyPress { command: true, ..press("e") };
+        assert_eq!(dispatch(&export, Context::default()), Some(Action::Export));
+        assert_eq!(dispatch(&KeyPress { command: true, shift: true, ..press("E") }, Context::default()), None);
+        assert_eq!(dispatch(&press("e"), Context::default()), Some(Action::Tool(Kind::Erase)), "plain E is still Erase");
+        assert_eq!(dispatch(&export, Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+        assert!(sheet().iter().any(|(keys, what)| *keys == format!("{MOD}+E") && what.starts_with("Export as PNG")));
     }
 
     #[test]

@@ -124,16 +124,7 @@ pub fn crop(image: &RgbaImage, hole: Hole, size: u32) -> RgbaImage {
 /// in one second) gets `-2`, `-3`… after it. Returns the files written.
 pub fn export(image: &RgbaImage, holes: &[Hole], size: u32, folder: &Path, source: &str, stamp: &str) -> Result<Vec<PathBuf>, String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let mut stamp = stamp.to_owned();
-    let taken = |stamp: &str| (1..=holes.len()).any(|n| folder.join(name(source, stamp, n)).exists());
-    if taken(&stamp) {
-        let base = stamp.clone();
-        let mut n = 2;
-        while taken(&format!("{base}-{n}")) {
-            n += 1;
-        }
-        stamp = format!("{base}-{n}");
-    }
+    let stamp = zyme_io::unclaimed(stamp, |stamp| (1..=holes.len()).any(|n| folder.join(name(source, stamp, n)).exists()));
     holes
         .iter()
         .enumerate()

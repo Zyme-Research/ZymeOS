@@ -625,3 +625,75 @@ fn the_selection_tools_keep_their_own_settings() {
     assert!(studio.finish().is_none());
     assert_eq!(studio.modes().0.len(), 0);
 }
+
+/// Export as PNG ([91]): the whole layer and then a selection's part, each
+/// trimmed with its alpha, straight into Z's output folder (made though it
+/// was missing), named for the layer and the stamp, a second in the same
+/// second taking `-2`; nothing showing writes nothing and says so.
+#[test]
+fn export_writes_the_layer_or_the_selection_trimmed() {
+    use zyme_canvas::Combine;
+    let (config, dir) = scratch("export");
+    let (io, _) = config.join(SLUG, true);
+    let output = dir.join("Zyme/z_output");
+    std::fs::remove_dir_all(&output).expect("output gone");
+    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    let key = |studio: &mut Studio| {
+        let press = zyme_canvas::keys::KeyPress { text: "e".into(), command: true, ..Default::default() };
+        studio.key(keys::dispatch(&press, studio.context(false, false, false)).expect("taken"))
+    };
+    assert_eq!(key(&mut studio), Then::Export);
+    assert!(studio.export("s".to_owned()).is_none());
+    assert_eq!(studio.status, "Import or open a picture first.");
+
+    // A 60 × 50 layer, transparent but for an opaque 20 × 10 block at
+    // (30, 25) and a faint pixel at (5, 40).
+    let mut pixels = RgbaImage::new(60, 50);
+    for x in 30..50 {
+        for y in 25..35 {
+            pixels.put_pixel(x, y, image::Rgba([200, 100, 50, 255]));
+        }
+    }
+    pixels.put_pixel(5, 40, image::Rgba([0, 0, 0, 3]));
+    studio.canvas.piece.place("part/one".to_owned(), pixels, "p.png".to_owned());
+    let rect = studio.canvas.piece.layer_rect();
+
+    let run = |studio: &mut Studio| {
+        let job = studio.export("20261027-120000".to_owned()).expect("a job");
+        assert!(studio.export("x".to_owned()).is_none(), "one at a time");
+        let result = job.run();
+        studio.exported(result);
+        let name = studio.status.strip_prefix("Exported ").expect("confirmed").to_owned();
+        image::open(output.join(&name)).expect("a png").to_rgba8()
+    };
+    let whole = run(&mut studio);
+    assert_eq!(studio.status, "Exported part-one-20261027-120000.png");
+    assert_eq!(whole.dimensions(), (45, 16), "x 5..50, y 25..41");
+    assert_eq!(whole.get_pixel(25, 0), &image::Rgba([200, 100, 50, 255]));
+    assert_eq!(whole.get_pixel(0, 15)[3], 3);
+    assert_eq!(whole.get_pixel(0, 0)[3], 0, "alpha kept");
+
+    // A selection over the block's left half, at half strength.
+    let size = studio.canvas.piece.size();
+    let mask = image::GrayImage::from_fn(size.0, size.1, |x, y| {
+        let (x, y) = (x as i32 - rect.x0, y as i32 - rect.y0);
+        image::Luma([if (20..40).contains(&x) && (0..50).contains(&y) { 128 } else { 0 }])
+    });
+    assert!(studio.canvas.select(mask, Combine::Replace));
+    let part = run(&mut studio);
+    assert_eq!(studio.status, "Exported part-one-20261027-120000-2.png", "the stamp was taken");
+    assert_eq!(part.dimensions(), (10, 10), "x 30..40 of the block");
+    assert!(part.pixels().all(|p| p[3] == 128 && p[0] == 200));
+    let mut files: Vec<_> = std::fs::read_dir(&output).expect("output").map(|e| e.expect("entry").file_name()).collect();
+    files.sort();
+    assert_eq!(files, ["part-one-20261027-120000-2.png", "part-one-20261027-120000.png"], "nothing else, no temp files");
+
+    // A selection over nothing that shows: nothing written.
+    let mask = image::GrayImage::from_fn(size.0, size.1, |x, y| {
+        image::Luma([if x as i32 - rect.x0 == 1 && y as i32 - rect.y0 == 1 { 255 } else { 0 }])
+    });
+    assert!(studio.canvas.select(mask, Combine::Replace));
+    assert!(studio.export("s".to_owned()).is_none());
+    assert!(studio.status.starts_with("Nothing of this layer shows"), "{}", studio.status);
+    assert_eq!(std::fs::read_dir(&output).expect("output").count(), 2);
+}

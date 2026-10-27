@@ -7041,7 +7041,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-canvas"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "fastrand",
  "image",
@@ -7109,7 +7109,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-io"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "dirs",
  "fastrand",
@@ -7119,7 +7119,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-matte"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dirs",
  "image",
@@ -7179,7 +7179,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-shotgun"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fastrand",
  "futures-channel",
@@ -7206,7 +7206,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-z"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "futures-channel",
  "image",

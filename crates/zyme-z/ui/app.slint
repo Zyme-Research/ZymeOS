@@ -8,8 +8,9 @@
 // The SELECTION panel, under the tool's settings, runs the selection's
 // operations (All, None, Invert, Feather with its radius; Delete, Copy and
 // Cut to a new layer); the ants are the canvas view's.
-// Open image… (chosen in Files' picker), Settings, Canvas size…, New, Save
-// and Save As are along the top; New and Canvas size… open the size sheet
+// Open image… (chosen in Files' picker), Settings, Canvas size…, New,
+// Export PNG (the selection's part of the layer, or the layer, trimmed,
+// straight into the output folder), Save and Save As are along the top; New and Canvas size… open the size sheet
 // (width × height, presets, and for Canvas size a nine-point anchor); Settings opens a panel under it with the input and output
 // folders, which are Z's entry in the central io.json. Keys (and `?`) opens
 // the Keys sheet. Every key-down goes to Rust's one dispatcher
@@ -196,6 +197,7 @@ export component App inherits AppWindow {
     callback new-piece();
     callback save();
     callback save-as();
+    callback export-png();
     callback layer-chosen(int);
     callback blend-chosen(int);
     callback settings-changed();
@@ -332,6 +334,14 @@ export component App inherits AppWindow {
                     ZButton {
                         text: "New";
                         clicked => { root.new-piece(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Export PNG";
+                        clicked => { root.export-png(); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Export as PNG: the selection, or the layer, trimmed, into the output folder — " + root.mod-name + "+E", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                     }
                 }
                 VerticalLayout {

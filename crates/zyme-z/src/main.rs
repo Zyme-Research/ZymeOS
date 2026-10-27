@@ -13,6 +13,9 @@
 //! ellipse) and Lasso (L: freehand or polygon) make selections by hand,
 //! Shift adding, Mod subtracting, each with its own feather and
 //! anti-alias.
+//! Export as PNG (Mod + E, and along the top) writes what's selected of
+//! the current layer, or the whole layer, trimmed and with its alpha,
+//! straight into the output folder (`export`).
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -23,6 +26,7 @@
 //! its window (`ui/app.slint`), its letters (`tools`) and its key table
 //! (`keys`).
 
+mod export;
 mod keys;
 mod size;
 mod tools;
@@ -76,6 +80,8 @@ struct Studio {
     importing: bool,
     /// The save dialog is open.
     asking_where: bool,
+    /// A part is being written by Export as PNG: one at a time.
+    exporting: bool,
     /// New was pressed once on an unsaved piece.
     confirm_new: bool,
     /// The size New offers: the last one it made.
@@ -92,6 +98,7 @@ enum Then {
     Open,
     /// Save, or Save As (`true`).
     Save(bool),
+    Export,
     /// Open (`true`) or close the Keys sheet.
     Sheet(bool),
     /// Open the size sheet for Canvas size (`true`), or close it.
@@ -109,6 +116,7 @@ impl Studio {
             draw: Draw::new(),
             importing: false,
             asking_where: false,
+            exporting: false,
             confirm_new: false,
             sizes,
             status: String::new(),
@@ -246,7 +254,54 @@ impl Studio {
             // As a save waits, so does Canvas size: a drag lands first.
             Action::CanvasSize if self.canvas.pressing() => Then::Nothing,
             Action::CanvasSize => Then::SizeSheet(true),
+            // Export reads the layer as a save does, and a drag lands first.
+            Action::Export if self.canvas.pressing() => Then::Nothing,
+            Action::Export => Then::Export,
         }
+    }
+
+    /// Export as PNG: what the worker needs to write the selection's part
+    /// of the current layer, or the whole layer, at `stamp`. Nothing to
+    /// write (no layer, nothing showing) says so on the status line and
+    /// writes nothing.
+    fn export(&mut self, stamp: String) -> Option<export::Job> {
+        if self.exporting || self.canvas.pressing() {
+            return None;
+        }
+        self.confirm_new = false;
+        let Some(layer) = self.canvas.piece.layer() else {
+            self.status = "Import or open a picture first.".to_owned();
+            return None;
+        };
+        let name = export::stem(&layer.props.name);
+        let Some(pixels) = self.canvas.part() else {
+            self.status = if self.canvas.selection().is_some() {
+                "Nothing of this layer shows in the selection: nothing exported.".to_owned()
+            } else {
+                "Nothing of this layer shows: nothing exported.".to_owned()
+            };
+            return None;
+        };
+        let Some(io) = &mut self.io else {
+            self.status = "No home folder to export to.".to_owned();
+            return None;
+        };
+        // The output folder as set, made if it's missing: never the home
+        // folder `AppIo::output` falls back to for a save dialog.
+        io.refresh();
+        let folder = io.folders().output.clone();
+        self.exporting = true;
+        self.status = format!("Exporting {name}…");
+        Some(export::Job { pixels, folder, name, stamp })
+    }
+
+    /// Export as PNG finished: the status line names the file.
+    fn exported(&mut self, result: Result<PathBuf, String>) {
+        self.exporting = false;
+        self.status = match result {
+            Ok(path) => format!("Exported {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())),
+            Err(e) => format!("Couldn't export: {e}"),
+        };
     }
 
     /// A selection operation (`Canvas::selecting`), from its key or the
@@ -569,6 +624,30 @@ fn save(app: &App, studio: &Rc<RefCell<Studio>>, ask: bool) {
     });
 }
 
+/// Export as PNG: the part is cut on the UI thread (a few milliseconds),
+/// then encoded and written on a thread of its own.
+fn export_png(app: &App, studio: &Rc<RefCell<Studio>>) {
+    let job = {
+        let mut s = studio.borrow_mut();
+        let job = s.export(zyme_io::stamp_now());
+        show(app, &s);
+        let Some(job) = job else { return };
+        job
+    };
+    let (send, receive) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(job.run());
+    });
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        let result = receive.await.unwrap_or_else(|_| Err("the writer stopped".to_owned()));
+        let Some(app) = app.upgrade() else { return };
+        let mut s = studio.borrow_mut();
+        s.exported(result);
+        show(&app, &s);
+    });
+}
+
 fn finish_save(app: &App, studio: &mut Studio, result: Result<PathBuf, String>) {
     studio.status = match result {
         Ok(path) => format!("Saved {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())),
@@ -677,6 +756,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 Then::Import => import(&app, &studio),
                 Then::Open => open_image(&app, &studio),
                 Then::Save(ask) => save(&app, &studio, ask),
+                Then::Export => export_png(&app, &studio),
                 Then::Sheet(open) => app.set_keys_open(open),
                 Then::SizeSheet(true) => open_size_sheet(&app, &studio.borrow(), true),
                 Then::SizeSheet(false) => app.invoke_close_size_sheet(),
@@ -811,6 +891,14 @@ fn main() -> Result<(), slint::PlatformError> {
         app.on_save_as(move || {
             if let Some(app) = weak.upgrade() {
                 save(&app, &studio, true);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_export_png(move || {
+            if let Some(app) = weak.upgrade() {
+                export_png(&app, &studio);
             }
         });
     }

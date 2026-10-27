@@ -432,6 +432,15 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
     }
 
+    /// What Export as PNG writes: the selection's part of the current
+    /// layer, or with nothing selected the whole layer, trimmed to what
+    /// shows at the layer's own resolution (`selection::part`). `None`
+    /// with no layer or nothing showing.
+    pub fn part(&self) -> Option<RgbaImage> {
+        let layer = self.piece.layer()?;
+        selection::part(layer.pixels(), (layer.props.x, layer.props.y), self.selection.as_ref())
+    }
+
     /// The marching ants at the zoom now: the dash length, in canvas
     /// pixels, and the two sets of dashes as path commands in canvas
     /// pixels (`Selection::ants`); empty with nothing selected.

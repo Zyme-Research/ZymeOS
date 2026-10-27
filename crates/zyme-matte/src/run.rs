@@ -73,16 +73,7 @@ pub fn one(matte: &Matte, path: &Path, out: &Path, options: &Options, stamp: &st
 /// part-file renamed in, so a folder watcher never sees half a file.
 pub fn write(out: &Path, source: &str, stamp: &str, cutout: &RgbaImage, mask: Option<&GrayImage>) -> Result<Vec<PathBuf>, String> {
     fs::create_dir_all(out).map_err(|e| format!("can't make {}: {e}", out.display()))?;
-    let taken = |stamp: &str| names(source, stamp).iter().any(|name| out.join(name).exists());
-    let mut stamp = stamp.to_owned();
-    if taken(&stamp) {
-        let base = stamp.clone();
-        let mut n = 2;
-        while taken(&format!("{base}-{n}")) {
-            n += 1;
-        }
-        stamp = format!("{base}-{n}");
-    }
+    let stamp = zyme_io::unclaimed(stamp, |stamp| names(source, stamp).iter().any(|name| out.join(name).exists()));
     let [cutout_name, mask_name] = names(source, &stamp);
     let mut written = vec![save(&out.join(cutout_name), |file| cutout.write_to(file, ImageFormat::Png))?];
     if let Some(mask) = mask {

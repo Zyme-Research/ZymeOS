@@ -215,6 +215,41 @@ pub fn lift(pixels: &RgbaImage, at: (i32, i32), selection: &Selection) -> Option
     any.then_some((lifted, area))
 }
 
+/// What Export as PNG writes of a layer whose pixels are `pixels`, with
+/// their corner at `at` on the canvas: with a selection, what it selects of
+/// them (`lift`); without one, all of them, what hangs off the canvas too.
+/// Either way trimmed to where anything shows, at the layer's own
+/// resolution. `None` if nothing does.
+pub fn part(pixels: &RgbaImage, at: (i32, i32), selection: Option<&Selection>) -> Option<RgbaImage> {
+    match selection {
+        Some(selection) => lift(pixels, at, selection).and_then(|(lifted, _)| trim(&lifted)),
+        None => trim(pixels),
+    }
+}
+
+/// `pixels` cut down to the pixels that aren't wholly transparent; `None`
+/// if none are.
+pub fn trim(pixels: &RgbaImage) -> Option<RgbaImage> {
+    let width = pixels.width() as usize;
+    let mut bounds = Rect::sized(0, 0, 0, 0);
+    if width == 0 {
+        return None;
+    }
+    for (y, row) in (0..).zip(pixels.as_raw().chunks_exact(width * 4)) {
+        let (row, _) = row.as_chunks::<4>();
+        let shows = |pixel: &[u8; 4]| pixel[3] != 0;
+        let Some(first) = row.iter().position(shows) else { continue };
+        let last = row.iter().rposition(shows).unwrap_or(first);
+        bounds = bounds.union(Rect { x0: first as i32, y0: y, x1: last as i32 + 1, y1: y + 1 });
+    }
+    if bounds.is_empty() {
+        return None;
+    }
+    let (x, y) = (bounds.x0 as u32, bounds.y0 as u32);
+    let (w, h) = ((bounds.x1 - bounds.x0) as u32, (bounds.y1 - bounds.y0) as u32);
+    Some(image::imageops::crop_imm(pixels, x, y, w, h).to_image())
+}
+
 /// Where `mask` is anything but 0; empty if nowhere.
 fn selected_bounds(mask: &GrayImage) -> Rect {
     let width = mask.width() as usize;
@@ -424,6 +459,41 @@ mod tests {
         assert!((i32::from(l) + i32::from(c) - 200).abs() <= 1, "{l} + {c}");
         assert_eq!(cleared.get_pixel(0, 0)[3], 200, "outside untouched");
         assert!(lift(&layer, (200, 200), &selection).is_none(), "the layer isn't under it");
+    }
+
+    /// Export as PNG's part: trimmed to what shows, its alpha the layer's
+    /// times the mask, at the layer's resolution, off-canvas pixels kept
+    /// with no selection; nothing showing is nothing.
+    #[test]
+    fn a_part_is_trimmed_to_what_shows() {
+        // A 40 × 30 layer at (-10, 5): transparent but for a block at
+        // layer (2..12, 4..9), alpha 200, half of it off the canvas.
+        let mut layer = RgbaImage::new(40, 30);
+        for x in 2..12 {
+            for y in 4..9 {
+                layer.put_pixel(x, y, image::Rgba([1, 2, 3, 200]));
+            }
+        }
+        let at = (-10, 5);
+        let whole = part(&layer, at, None).expect("whole layer");
+        assert_eq!(whole.dimensions(), (10, 5), "trimmed, off-canvas kept");
+        assert!(whole.pixels().all(|p| p[3] == 200));
+        // A selection over canvas (0..50, 0..50) at 100: only the block's
+        // on-canvas half, at alpha 200 × 100 / 255.
+        let selection = Selection::new(GrayImage::from_pixel(50, 50, Luma([100]))).expect("some");
+        let selected = part(&layer, at, Some(&selection)).expect("selected");
+        assert_eq!(selected.dimensions(), (2, 5), "canvas x 0..2 is layer x 10..12");
+        assert!(selected.pixels().all(|p| p[3] == scale(200, 100) && p[0] == 1));
+        // A selection over only transparent pixels: nothing.
+        let mut mask = GrayImage::new(50, 50);
+        mask.put_pixel(40, 40, Luma([255]));
+        assert!(part(&layer, at, Selection::new(mask).as_ref()).is_none());
+        assert!(part(&RgbaImage::new(8, 8), (0, 0), None).is_none(), "an empty layer");
+        // Partly transparent edges count; wholly transparent ones don't.
+        let mut edge = RgbaImage::new(9, 9);
+        edge.put_pixel(1, 7, image::Rgba([0, 0, 0, 1]));
+        edge.put_pixel(6, 2, image::Rgba([0, 0, 0, 255]));
+        assert_eq!(trim(&edge).expect("some").dimensions(), (6, 6));
     }
 
     /// What a whole 1600 × 2000 canvas costs: making a selection (its
