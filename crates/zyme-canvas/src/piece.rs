@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
-use zyme_format::{Area, Blend, Document, Layer};
+use zyme_format::{Area, Blend, Document, Layer, LayerProps};
 
 use crate::history::{Cap, Change, History, Snapshot, Step};
 use crate::rect::Rect;
+use crate::selection::{self, Selection};
 use crate::warp::Bend;
 
 /// An import lands this large, at most, on each side of the canvas.
@@ -400,11 +401,88 @@ impl Piece {
     /// The gesture ends: whatever it changed in its layer, if anything, is
     /// one step.
     pub(crate) fn end_step(&mut self) {
-        let Some(snapshot) = self.pending.take() else { return };
-        let Some(layer) = self.doc.layers.get(snapshot.index) else { return };
-        if let (Some(change), Some(history)) = (Change::between(snapshot, layer, self.current), &mut self.history) {
-            history.push(Step::Layer(change));
+        if let (Some(step), Some(history)) = (self.take_step(), &mut self.history) {
+            history.push(step);
         }
+    }
+
+    /// The gesture ends, and what it changed in its layer is a step, given
+    /// back rather than recorded, for a step made of several (`Step::Many`).
+    fn take_step(&mut self) -> Option<Step> {
+        let snapshot = self.pending.take()?;
+        let layer = self.doc.layers.get(snapshot.index)?;
+        Change::between(snapshot, layer, self.current).map(Step::Layer)
+    }
+
+    /// Delete through `selection`: the current layer's pixels lose their
+    /// alpha as far as they're selected (`selection::clear`). One undo
+    /// step. Nothing happens during a gesture, with no layer, or where the
+    /// selection doesn't reach anything of it. True if it changed.
+    pub fn delete_selected(&mut self, selection: &Selection) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        self.begin_step();
+        let Some(layer) = self.layer_mut() else { return false };
+        let at = (layer.props.x, layer.props.y);
+        let changed = selection::clear(layer.pixels_mut(), at, selection);
+        if changed.is_empty() {
+            self.pending = None;
+            return false;
+        }
+        self.touch_layer(changed);
+        self.drop_below();
+        self.end_step();
+        self.unsaved = true;
+        true
+    }
+
+    /// Copy (or, with `cut`, cut) to a new layer: what `selection` selects
+    /// of the current layer (`selection::lift`) becomes a layer directly
+    /// above it, where it was, trimmed to the selection's bounds, with its
+    /// blend, opacity and lineage, and is worked on. A cut also clears it
+    /// from the layer. One undo step. Nothing happens during a gesture,
+    /// with no layer, or where nothing of it is selected. True if it did.
+    pub fn lift_selected(&mut self, selection: &Selection, cut: bool) -> bool {
+        let (Some(index), None) = (self.current, &self.pending) else { return false };
+        let Some(layer) = self.doc.layers.get(index) else { return false };
+        let at = (layer.props.x, layer.props.y);
+        let Some((pixels, rect)) = selection::lift(layer.pixels(), at, selection) else { return false };
+        let mut lifted = Layer::new(format!("{} {}", layer.props.name, if cut { "cut" } else { "copy" }), pixels);
+        lifted.props = LayerProps { name: std::mem::take(&mut lifted.props.name), x: rect.x0, y: rect.y0, ..layer.props.clone() };
+        let mut steps = Vec::new();
+        if cut {
+            self.begin_step();
+            if let Some(layer) = self.layer_mut() {
+                let changed = selection::clear(layer.pixels_mut(), at, selection);
+                self.touch_layer(changed);
+            }
+            steps.extend(self.take_step());
+        }
+        let above = index + 1;
+        self.insert(above, lifted);
+        steps.push(Step::Added { index: above, current: Some(index), layer: None });
+        if let Some(history) = &mut self.history {
+            history.push(if steps.len() == 1 { steps.remove(0) } else { Step::Many(steps) });
+        }
+        self.unsaved = true;
+        true
+    }
+
+    /// Puts `layer` in at `index` and works on it, recording nothing.
+    fn insert(&mut self, index: usize, layer: Layer) {
+        self.doc.layers.insert(index, layer);
+        if index <= self.loose.len() {
+            self.loose.insert(index, None);
+        }
+        if index <= self.bends.len() {
+            self.bends.insert(index, None);
+        }
+        // The cascade's slot is the top layer's, which may have moved up.
+        self.landed = None;
+        self.current = Some(index);
+        self.drop_below();
+        self.touch(self.rect_of(index));
     }
 
     /// The whole document was replaced, and `before` is what it was, with
@@ -513,6 +591,23 @@ impl Piece {
                     self.reshape(before, (-shift.0, -shift.1));
                 }
                 Step::Canvas { before, after, shift }
+            }
+            // In order forward, in reverse back; kept in order either way.
+            // One that doesn't fit leaves the ones before it applied, and
+            // the history is cleared (`step`).
+            Step::Many(steps) => {
+                let mut applied = Vec::with_capacity(steps.len());
+                if forward {
+                    for step in steps {
+                        applied.push(self.apply(step, true)?);
+                    }
+                } else {
+                    for step in steps.into_iter().rev() {
+                        applied.push(self.apply(step, false)?);
+                    }
+                    applied.reverse();
+                }
+                Step::Many(applied)
             }
         };
         self.unsaved = true;

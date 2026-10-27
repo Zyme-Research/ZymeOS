@@ -1,6 +1,7 @@
 // The canvas on screen, for every app built on zyme-canvas (Promise, Z): the
 // picture under the camera on a dark pasteboard, what hangs off it, the crop
-// matte, the warp lattice, Move's handles, the brush ring and the pointer.
+// matte, the selection's marching ants, the warp lattice, Move's handles,
+// the brush ring and the pointer.
 // Apps import it as "@zyme/canvas.slint", put a `CanvasView` where the
 // canvas goes, and export `CanvasState` (and the structs) from their own
 // app.slint so Rust can reach them. Rust fills `CanvasState` and answers its
@@ -89,6 +90,16 @@ export global CanvasState {
     in property <bool> resizing;
     in property <float> ring-x;
     in property <float> ring-y;
+    // The selection: whether there is one, and its marching ants, its 50%
+    // contour cut into dashes as two sets of path commands in canvas
+    // pixels, drawn black and white and swapped to march. The dash length
+    // (canvas pixels) and the selection's change count they were made for
+    // let Rust skip remaking them (`canvas_glue!`'s `show_selection`).
+    in property <bool> selected;
+    in property <string> ants-even;
+    in property <string> ants-odd;
+    in property <int> ants-dash;
+    in property <int> ants-changes: -1;
 
     // Pointer events in the view, in screen pixels from its top left; the
     // press says whether Ctrl/Cmd was down. Shift isn't read here: Slint's
@@ -219,6 +230,38 @@ export component CanvasView inherits Rectangle {
         viewbox-height: CanvasState.canvas-height;
         commands: CanvasState.guides;
         stroke: #ffffffc0;
+        stroke-width: 1px;
+    }
+
+    // The marching ants: a hairline at any zoom, two sets of dashes, one
+    // black and one white, swapping every 300 ms, so they crawl on any
+    // picture. Over the picture and not clipped to it, as the lattice is.
+    property <bool> ants-phase;
+    Timer {
+        interval: 300ms;
+        running: CanvasState.selected;
+        triggered => { root.ants-phase = !root.ants-phase; }
+    }
+    if CanvasState.ants-even != "": Path {
+        x: picture.x;
+        y: picture.y;
+        width: picture.width;
+        height: picture.height;
+        viewbox-width: CanvasState.canvas-width;
+        viewbox-height: CanvasState.canvas-height;
+        commands: CanvasState.ants-even;
+        stroke: root.ants-phase ? #000000 : #ffffff;
+        stroke-width: 1px;
+    }
+    if CanvasState.ants-odd != "": Path {
+        x: picture.x;
+        y: picture.y;
+        width: picture.width;
+        height: picture.height;
+        viewbox-width: CanvasState.canvas-width;
+        viewbox-height: CanvasState.canvas-height;
+        commands: CanvasState.ants-odd;
+        stroke: root.ants-phase ? #ffffff : #000000;
         stroke-width: 1px;
     }
 

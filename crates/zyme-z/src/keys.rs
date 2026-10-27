@@ -1,8 +1,10 @@
 //! Z's keys (`core/app-feel.md` §3.4): its table over the canvas's
 //! dispatcher (`zyme_canvas::keys`), and the Keys sheet that lists what it
 //! binds. Promise's table, plus Mod + O for Open image, Mod + Z and Mod +
-//! Shift + Z for undo and redo, and Mod + Shift + C for Canvas size. Every key-down in the
-//! window comes here and goes through three scopes, most specific first: an
+//! Shift + Z for undo and redo, Mod + Shift + C for Canvas size, and the
+//! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
+//! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete). Every
+//! key-down in the window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
 //! gesture, then the window. The first scope that acts on a key takes it;
 //! one that declines lets it fall through.
@@ -77,11 +79,11 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
     keys::gesture(press, context.pressing, context.brush).map(Action::Canvas)
 }
 
-/// The window: the canvas's navigation keys and fit, undo and redo, Mod +
-/// S, Mod + O, Mod + Shift + C, the tool letters, Import, and `?` for the
-/// sheet. New has no key: it ends the piece, so it's click only (§3.4).
+/// The window: the canvas's navigation keys and fit, undo and redo, the
+/// selection's keys, Mod + S, Mod + O, Mod + Shift + C, the tool letters,
+/// Import, and `?` for the sheet. New has no key: it ends the piece, so it's click only (§3.4).
 fn window(press: &KeyPress, _: &Context) -> Option<Action> {
-    if let Some(key) = keys::navigation(press).or_else(|| keys::history(press)) {
+    if let Some(key) = keys::navigation(press).or_else(|| keys::history(press)).or_else(|| keys::selection(press)) {
         return Some(Action::Canvas(key));
     }
     if press.command {
@@ -110,6 +112,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row(&format!("{MOD}+O"), "Open an image…"));
     rows.extend(keys::sheet());
     rows.extend(keys::history_sheet());
+    rows.extend(keys::selection_sheet());
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
     rows.extend([
         row(&format!("{MOD}+S"), "Save"),
@@ -123,6 +126,7 @@ pub fn sheet() -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zyme_canvas::SelectKey;
 
     fn press(text: &str) -> KeyPress {
         KeyPress { text: text.into(), ..KeyPress::default() }
@@ -180,6 +184,29 @@ mod tests {
         assert_eq!(dispatch(&press("b"), open), Some(Action::Swallow), "no tool behind it");
         assert_eq!(dispatch(&canvas_size, open), Some(Action::Swallow));
         assert!(sheet().iter().any(|(keys, what)| *keys == format!("{MOD}+Shift+C") && what == "Canvas size…"));
+    }
+
+    #[test]
+    fn the_selection_keys_reach_the_canvas() {
+        let select = |key| Some(Action::Canvas(CanvasKey::Select(key)));
+        let mod_key = |text: &str, shift: bool| KeyPress { command: true, shift, ..press(text) };
+        assert_eq!(dispatch(&mod_key("a", false), Context::default()), select(SelectKey::All));
+        assert_eq!(dispatch(&mod_key("d", false), Context::default()), select(SelectKey::Deselect));
+        assert_eq!(dispatch(&mod_key("A", true), Context::default()), select(SelectKey::Deselect));
+        assert_eq!(dispatch(&mod_key("I", true), Context::default()), select(SelectKey::Invert));
+        assert_eq!(dispatch(&mod_key("j", false), Context::default()), select(SelectKey::Copy));
+        assert_eq!(dispatch(&mod_key("J", true), Context::default()), select(SelectKey::Cut));
+        let delete = press(&char::from(Key::Delete).to_string());
+        assert_eq!(dispatch(&delete, Context::default()), select(SelectKey::Delete));
+        assert_eq!(dispatch(&press(&char::from(Key::Backspace).to_string()), Context::default()), select(SelectKey::Delete));
+        let feather = KeyPress { shift: true, ..press(&char::from(Key::F6).to_string()) };
+        assert_eq!(dispatch(&feather, Context::default()), select(SelectKey::Feather));
+        // The others keep theirs.
+        assert_eq!(dispatch(&press("i"), Context::default()), Some(Action::Import));
+        assert_eq!(dispatch(&mod_key("C", true), Context::default()), Some(Action::CanvasSize));
+        assert_eq!(dispatch(&mod_key("a", false), Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+        let rows = sheet();
+        assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+J") && what.starts_with("Copy")));
     }
 
     #[test]

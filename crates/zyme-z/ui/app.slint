@@ -3,6 +3,9 @@
 // never fade; the canvas is in the middle, a page on a pasteboard under the
 // camera (`@zyme/canvas.slint`, shared with Promise); the tool's settings
 // and the layers are on the right. Import (at random from the input folder),
+// The SELECTION panel, under the tool's settings, runs the selection's
+// operations (All, None, Invert, Feather with its radius; Delete, Copy and
+// Cut to a new layer); the ants are the canvas view's.
 // Open image… (chosen in Files' picker), Settings, Canvas size…, New, Save
 // and Save As are along the top; New and Canvas size… open the size sheet
 // (width × height, presets, and for Canvas size a nine-point anchor); Settings opens a panel under it with the input and output
@@ -144,6 +147,9 @@ export component App inherits AppWindow {
     in-out property <float> strength;
     in-out property <float> radius;
     in property <[LayerRow]> layers;
+    // Something is selected; Feather's radius in canvas pixels.
+    in property <bool> has-selection;
+    in-out property <float> feather: 10;
     // The current layer's blend mode, as an index into the five, or -1.
     in property <int> blend: -1;
     in property <string> status;
@@ -183,6 +189,9 @@ export component App inherits AppWindow {
     callback layer-chosen(int);
     callback blend-chosen(int);
     callback settings-changed();
+    // A selection operation, by its index in Rust's `SelectKey::ALL`: All,
+    // None, Invert, Feather, Delete, Copy, Cut.
+    callback select-op(int);
     // A key-down, to the dispatcher: true if something took it.
     callback dispatch(KeyPress) -> bool;
     callback choose-input();
@@ -388,6 +397,66 @@ export component App inherits AppWindow {
                         maximum: 80;
                         integer: true;
                         changed => { root.settings-changed(); }
+                    }
+
+                    Rectangle { height: 12px; }
+                    Label {
+                        text: root.has-selection ? "SELECTION" : "SELECTION · NONE";
+                    }
+                    HRule { }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        ZButton {
+                            text: "All";
+                            clicked => { root.select-op(0); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Select all — " + root.mod-name + "+A", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "None";
+                            enabled: root.has-selection;
+                            clicked => { root.select-op(1); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Deselect — " + root.mod-name + "+D", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Invert";
+                            clicked => { root.select-op(2); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Invert the selection — " + root.mod-name + "+Shift+I", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Feather";
+                            enabled: root.has-selection;
+                            clicked => { root.select-op(3); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Feather by " + round(root.feather) + " px — Shift+F6", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                    }
+                    ZSlider {
+                        label: "Feather";
+                        value <=> root.feather;
+                        minimum: 1;
+                        maximum: 100;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        ZButton {
+                            text: "Delete";
+                            enabled: root.has-selection;
+                            clicked => { root.select-op(4); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Clear what's selected of the layer — Delete", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Copy up";
+                            enabled: root.has-selection;
+                            clicked => { root.select-op(5); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Copy to a new layer — " + root.mod-name + "+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Cut up";
+                            enabled: root.has-selection;
+                            clicked => { root.select-op(6); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Cut to a new layer — " + root.mod-name + "+Shift+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
                     }
 
                     Rectangle { height: 12px; }

@@ -17,6 +17,8 @@
 //!   and limits them (`Tool`, `Budget`).
 //! - `canvas`: the gesture state machine (`Canvas`).
 //! - `history`: undo, a switch each app throws (`Canvas::with_undo`).
+//! - `selection`: a whole-canvas greyscale mask, its operations and its
+//!   marching ants (`Canvas::select` and the rest).
 //! - `glue`: `canvas_glue!`, the window glue every app shares.
 //!
 //! No `.slint` here: the canvas on screen (the picture, the matte, the
@@ -36,6 +38,7 @@ pub mod piece;
 pub mod rect;
 pub mod reveal;
 pub mod scale;
+pub mod selection;
 pub mod smudge;
 pub mod tool;
 pub mod warp;
@@ -43,4 +46,6 @@ pub mod warp;
 pub use brush::Settings;
 pub use canvas::{Canvas, Moved, Pressed};
 pub use history::Cap;
+pub use keys::SelectKey;
+pub use selection::{Combine, Selection};
 pub use tool::{Budget, Kind, Tool, Unlimited};

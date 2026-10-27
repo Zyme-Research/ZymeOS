@@ -15,17 +15,23 @@
 //! (`Canvas::with_undo`), the press takes the layer as it is and the release
 //! records what changed as one step (`history`); the piece records an
 //! import and a blend change itself.
+//!
+//! The canvas also holds the selection (`selection`): a mask it keeps for
+//! the app, which tools hand masks to (`select`) and whose operations
+//! (`selecting`) go through the piece as undo steps where they change
+//! pixels.
 
-use image::RgbaImage;
+use image::{GrayImage, RgbaImage};
 
 use crate::brush::{self, Settings};
 use crate::camera::{Camera, Hand};
 use crate::history::Cap;
-use crate::keys::{CanvasKey, ShiftKey};
+use crate::keys::{CanvasKey, SelectKey, ShiftKey};
 use crate::piece::{Anchor, Piece};
 use crate::rect::Rect;
 use crate::reveal::{Effect, Reveal};
 use crate::scale::{self, Handle};
+use crate::selection::{self, Combine, Selection};
 use crate::smudge::Smudge;
 use crate::tool::{Budget, Kind, Tool, Unlimited};
 use crate::warp::{self, Bend, Lattice};
@@ -139,7 +145,18 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     pan: Option<((f32, f32), (f32, f32))>,
     /// A Shift + drag resize in progress.
     resize: Option<Resize>,
+    /// What's selected, the canvas's size; `None` is nothing. Not the
+    /// piece's: never saved, and changing it isn't an undo step.
+    selection: Option<Selection>,
+    /// How many times the selection has changed, so the view remakes its
+    /// ants only when it has.
+    selection_changes: u32,
+    /// Feather's radius, in canvas pixels (`SelectKey::Feather`).
+    pub feather: f32,
 }
+
+/// Feather's radius until an app changes it, in canvas pixels.
+pub const FEATHER: f32 = 10.0;
 
 impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// An empty piece `size` pixels (width, height) with `tools` (the first
@@ -163,6 +180,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             frame_due: false,
             pan: None,
             resize: None,
+            selection: None,
+            selection_changes: 0,
+            feather: FEATHER,
         }
     }
 
@@ -187,6 +207,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.resize = None;
         self.camera.set_canvas(size.0, size.1);
         self.camera.fit();
+        self.set_selection(None);
     }
 
     /// Canvas size: the canvas becomes `size`, held at `anchor`, the layers
@@ -202,10 +223,14 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         true
     }
 
-    /// The camera takes the piece's size if it's another, and refits.
+    /// The camera takes the piece's size if it's another, and refits; a
+    /// selection made for another size is dropped.
     fn follow_size(&mut self) {
         let (width, height) = self.piece.size();
         self.camera.set_canvas(width, height);
+        if self.selection.as_ref().is_some_and(|selection| selection.size() != (width, height)) {
+            self.set_selection(None);
+        }
     }
 
     pub fn tool(&self) -> T {
@@ -295,8 +320,96 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             CanvasKey::Hand(key) => self.hand.key(key, true),
             CanvasKey::Undo => return self.undo(),
             CanvasKey::Redo => return self.redo(),
+            CanvasKey::Select(key) => return self.selecting(key),
         }
         true
+    }
+
+    /// What's selected, if anything.
+    pub fn selection(&self) -> Option<&Selection> {
+        self.selection.as_ref()
+    }
+
+    /// How many times the selection has changed: the view's ants are
+    /// remade when it moves on.
+    pub fn selection_changes(&self) -> u32 {
+        self.selection_changes
+    }
+
+    fn set_selection(&mut self, selection: Option<Selection>) {
+        self.selection = selection;
+        self.selection_changes = self.selection_changes.wrapping_add(1);
+    }
+
+    /// A tool made `mask` (the canvas's size, white selected): it meets
+    /// the selection there is as `how` says (none counts as nothing
+    /// selected). Not during a press, or for a mask of another size. True
+    /// if the selection changed.
+    pub fn select(&mut self, mask: GrayImage, how: Combine) -> bool {
+        if self.pressing() || mask.dimensions() != self.piece.size() {
+            return false;
+        }
+        let selection = match (self.selection.take(), how) {
+            (Some(selection), how) => selection.combined(mask, how),
+            (None, Combine::Replace | Combine::Add) => Selection::new(mask),
+            (None, Combine::Subtract | Combine::Intersect) => None,
+        };
+        self.set_selection(selection);
+        true
+    }
+
+    /// Does the selection operation `key` asks for. Not during a press.
+    /// True when there's something new to show: the selection, or the
+    /// piece (a delete, a copy or a cut, each one undo step).
+    pub fn selecting(&mut self, key: SelectKey) -> bool {
+        if self.pressing() {
+            return false;
+        }
+        match key {
+            SelectKey::All => {
+                self.set_selection(Selection::all(self.piece.size()));
+                true
+            }
+            SelectKey::Deselect => self.selection.is_some() && {
+                self.set_selection(None);
+                true
+            },
+            // Nothing selected inverts to everything.
+            SelectKey::Invert => {
+                let inverted = match &self.selection {
+                    Some(selection) => selection.inverted(),
+                    None => Selection::all(self.piece.size()),
+                };
+                self.set_selection(inverted);
+                true
+            }
+            SelectKey::Feather => match &self.selection {
+                Some(selection) => {
+                    let feathered = selection.feathered(self.feather);
+                    self.set_selection(feathered);
+                    true
+                }
+                None => false,
+            },
+            SelectKey::Delete => self.selection.as_ref().is_some_and(|selection| self.piece.delete_selected(selection)),
+            SelectKey::Copy | SelectKey::Cut => {
+                self.selection.as_ref().is_some_and(|selection| self.piece.lift_selected(selection, key == SelectKey::Cut))
+            }
+        }
+    }
+
+    /// The marching ants at the zoom now: the dash length, in canvas
+    /// pixels, and the two sets of dashes as path commands in canvas
+    /// pixels (`Selection::ants`); empty with nothing selected.
+    pub fn ants(&self) -> (u32, [String; 2]) {
+        let dash = selection::dash(self.camera.zoom());
+        (dash, self.selection.as_ref().map(|selection| selection.ants(dash)).unwrap_or_default())
+    }
+
+    /// The ants' dash length at the zoom now (`ants`), for the view to
+    /// know whether the ones it has still fit.
+    pub fn ants_dash(&self) -> u32 {
+        selection::dash(self.camera.zoom())
     }
 
     /// Undoes the last step, unless undo is off, there's none, or a press
@@ -2254,5 +2367,122 @@ mod tests {
         studio.clear((2560, 1440));
         assert_eq!((studio.piece.size(), studio.camera.canvas()), ((2560, 1440), (2560.0, 1440.0)));
         assert!(!studio.piece.can_undo());
+    }
+
+    /// Every layer's props and pixels, and which is current: the piece as
+    /// undo must put it back.
+    fn layers(studio: &Studio) -> (Vec<(zyme_format::LayerProps, RgbaImage)>, Option<usize>) {
+        let layers = studio.piece.doc.layers.iter().map(|layer| (layer.props.clone(), layer.pixels().clone())).collect();
+        (layers, studio.piece.current())
+    }
+
+    /// A stack of three with the middle one current, and undo on.
+    fn selecting() -> Studio {
+        let mut studio = studio_with_a_stack().with_undo(Cap::DEFAULT);
+        studio.piece.choose(2);
+        studio
+    }
+
+    /// The canvas's mask with `rect` selected, white.
+    fn mask(rect: Rect) -> GrayImage {
+        GrayImage::from_fn(SIZE.0, SIZE.1, |x, y| {
+            let inside = (rect.x0..rect.x1).contains(&(x as i32)) && (rect.y0..rect.y1).contains(&(y as i32));
+            image::Luma([if inside { 255 } else { 0 }])
+        })
+    }
+
+    /// Select all, Deselect, Invert and Feather change the selection and
+    /// nothing else: no step, no change to the piece.
+    #[test]
+    fn selection_operations_change_only_the_selection() {
+        let mut studio = selecting();
+        let before = layers(&studio);
+        assert!(studio.selection().is_none());
+        assert!(studio.selecting(SelectKey::All));
+        assert_eq!(studio.selection().map(Selection::bounds), Some(studio.piece.bounds()));
+        assert!(studio.selecting(SelectKey::Invert));
+        assert!(studio.selection().is_none(), "everything inverted is nothing");
+        assert!(studio.selecting(SelectKey::Invert), "nothing inverted is everything");
+        assert!(studio.selection().is_some());
+        assert!(studio.selecting(SelectKey::Deselect));
+        assert!(!studio.selecting(SelectKey::Deselect), "nothing to deselect");
+        assert!(!studio.selecting(SelectKey::Feather), "nothing to feather");
+        let rect = Rect::sized(700, 900, 200, 160);
+        assert!(studio.select(mask(rect), Combine::Replace));
+        studio.feather = 6.0;
+        assert!(studio.selecting(SelectKey::Feather));
+        let soft = studio.selection().expect("feathered");
+        assert!(soft.at(700, 980) > 0 && soft.at(700, 980) < 255, "the edge is soft");
+        assert_eq!(soft.at(800, 980), 255);
+        assert!(!studio.select(GrayImage::new(10, 10), Combine::Replace), "another size");
+        assert!(layers(&studio) == before, "the piece is untouched");
+        assert!(!studio.piece.can_undo(), "no step");
+    }
+
+    /// Delete, Copy and Cut each work on the current layer only, are one
+    /// step each, and undo and redo byte for byte. The selection runs off
+    /// the layer's left edge, so the new layer is trimmed to both.
+    #[test]
+    fn delete_copy_and_cut_are_one_step_each() {
+        for key in [SelectKey::Delete, SelectKey::Copy, SelectKey::Cut] {
+            let mut studio = selecting();
+            assert!(!studio.selecting(key), "{key:?}: nothing selected");
+            let source = studio.piece.layer_rect();
+            let rect = Rect { x0: source.x0 - 20, y0: source.y0 + 30, x1: source.x0 + 60, y1: source.y0 + 80 };
+            studio.select(mask(rect), Combine::Replace);
+            let before = layers(&studio);
+            assert!(studio.selecting(key), "{key:?}");
+            let after = layers(&studio);
+            assert!(studio.piece.unsaved);
+            let count = before.0.len();
+            let inside = (source.x0 + 10, source.y0 + 50);
+            assert!(before.0[..2] == after.0[..2], "{key:?}: the layers below untouched");
+            match key {
+                SelectKey::Delete => {
+                    assert_eq!(after.0.len(), count);
+                    assert_eq!(alpha_at(&studio, inside.0, inside.1), 0, "cleared");
+                }
+                _ => {
+                    assert_eq!(after.0.len(), count + 1, "{key:?}: a layer added");
+                    assert_eq!(after.1, Some(3), "{key:?}: directly above, and worked on");
+                    assert_eq!(studio.piece.layer_rect(), rect.intersect(source), "{key:?}: trimmed, where it was");
+                    let (copied, from) = (&after.0[3], &before.0[2]);
+                    assert_eq!((copied.0.blend, copied.0.opacity), (from.0.blend, from.0.opacity));
+                    let (lx, ly) = ((inside.0 - source.x0) as u32, (inside.1 - source.y0) as u32);
+                    let (cx, cy) = ((inside.0 - rect.intersect(source).x0) as u32, (inside.1 - rect.intersect(source).y0) as u32);
+                    assert_eq!(copied.1.get_pixel(cx, cy), from.1.get_pixel(lx, ly), "{key:?}: the pixels themselves");
+                    let left = after.0[2].1.get_pixel(lx, ly)[3];
+                    assert_eq!(left == 0, key == SelectKey::Cut || from.1.get_pixel(lx, ly)[3] == 0, "{key:?}: cut clears, copy keeps");
+                }
+            }
+            assert!(studio.undo(), "{key:?}: undoes");
+            assert!(layers(&studio) == before, "{key:?}: undone, byte for byte");
+            assert!(!studio.piece.can_undo(), "{key:?}: one step");
+            assert!(studio.redo(), "{key:?}: redoes");
+            assert!(layers(&studio) == after, "{key:?}: redone, byte for byte");
+            assert!(studio.selection().is_some(), "{key:?}: the selection stays");
+        }
+    }
+
+    /// Nothing selected of the layer is nothing done; a selection doesn't
+    /// outlive New or a Canvas size.
+    #[test]
+    fn the_selection_ends_with_the_canvas() {
+        let mut studio = selecting();
+        studio.select(mask(Rect::sized(0, 0, 10, 10)), Combine::Replace);
+        for key in [SelectKey::Delete, SelectKey::Copy, SelectKey::Cut] {
+            assert!(!studio.selecting(key), "{key:?}: nothing of the layer");
+        }
+        assert!(!studio.piece.can_undo());
+        let changes = studio.selection_changes();
+        assert!(studio.resize_canvas((1800, 2000), piece::Anchor::CENTRE));
+        assert!(studio.selection().is_none(), "Canvas size drops it");
+        assert_ne!(studio.selection_changes(), changes, "and the ants know");
+        studio.selecting(SelectKey::All);
+        studio.clear(SIZE);
+        assert!(studio.selection().is_none(), "New drops it");
+        studio.selecting(SelectKey::All);
+        assert_eq!(studio.pointer_down(10.0, 10.0, true), None, "a pan");
+        assert!(!studio.selecting(SelectKey::Deselect), "not during a press");
     }
 }

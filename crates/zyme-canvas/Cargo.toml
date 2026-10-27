@@ -1,7 +1,7 @@
 [package]
 name = "zyme-canvas"
-version = "0.3.0"
-description = "The canvas every Zyme image-making app is built on: camera, layers, brushes, warp, resize, keys and the gesture state machine"
+version = "0.4.0"
+description = "The canvas every Zyme image-making app is built on: camera, layers, brushes, warp, resize, selections, keys and the gesture state machine"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

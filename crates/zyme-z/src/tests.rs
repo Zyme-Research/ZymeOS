@@ -408,3 +408,87 @@ fn canvas_size_grows_and_shrinks_around_each_anchor_with_layers_kept() {
     studio.canvas.release();
     assert_eq!(studio.key(Action::CanvasSize), Then::SizeSheet(true));
 }
+
+/// Selections in Z, through its keys: Select all, then Invert, Feather,
+/// Delete, Copy and Cut to a new layer, each piece-changing one undone and
+/// redone byte for byte; a selection set as a tool will set one (a mask)
+/// works the same. Nothing selected says so.
+#[test]
+fn selections_through_the_keys() {
+    use slint::platform::Key;
+    use zyme_canvas::{Combine, Selection};
+    type Layers = (Vec<(zyme_format::LayerProps, RgbaImage)>, Option<usize>);
+    let layers = |studio: &Studio| -> Layers {
+        let all = studio.canvas.piece.doc.layers.iter().map(|layer| (layer.props.clone(), layer.pixels().clone())).collect();
+        (all, studio.canvas.piece.current())
+    };
+    let key = |studio: &mut Studio, text: &str, command: bool, shift: bool| {
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), command, shift, ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+        studio.key(action)
+    };
+    let delete = char::from(Key::Delete).to_string();
+    let undo_redo = |studio: &mut Studio, before: &Layers, after: &Layers, what: &str| {
+        assert_eq!(key(studio, "z", true, false), Then::Show);
+        assert!(layers(studio) == *before, "{what}: undone, byte for byte");
+        assert_eq!(key(studio, "Z", true, true), Then::Show);
+        assert!(layers(studio) == *after, "{what}: redone, byte for byte");
+    };
+
+    let mut studio = studio_with_a_layer();
+    assert_eq!(key(&mut studio, &delete, false, false), Then::Show);
+    assert_eq!(studio.status, "Nothing is selected.");
+    let rect = studio.canvas.piece.layer_rect();
+
+    // Select all, then Invert: nothing; Invert again: all.
+    key(&mut studio, "a", true, false);
+    assert_eq!(studio.canvas.selection().map(Selection::bounds), Some(studio.canvas.piece.bounds()));
+    key(&mut studio, "I", true, true);
+    assert!(studio.canvas.selection().is_none());
+    key(&mut studio, "I", true, true);
+    assert!(studio.canvas.selection().is_some());
+    key(&mut studio, "d", true, false);
+    assert!(studio.canvas.selection().is_none(), "Mod + D deselects");
+
+    // A mask as a tool hands one over: the layer's left half, feathered.
+    let half = image::GrayImage::from_fn(studio.canvas.piece.size().0, studio.canvas.piece.size().1, |x, y| {
+        let inside = (x as i32) < (rect.x0 + rect.x1) / 2 && (y as i32) >= rect.y0 && (y as i32) < rect.y1;
+        image::Luma([if inside { 255 } else { 0 }])
+    });
+    assert!(studio.canvas.select(half, Combine::Replace));
+    studio.canvas.feather = 4.0;
+    let shift_f6 = char::from(Key::F6).to_string();
+    assert_eq!(key(&mut studio, &shift_f6, false, true), Then::Show);
+    let mid = (rect.x0 + rect.x1) / 2;
+    let edge = studio.canvas.selection().map_or(0, |selection| selection.at(mid, (rect.y0 + rect.y1) / 2));
+    assert!(edge > 0 && edge < 255, "feathered: {edge}");
+
+    // Copy to a new layer, Mod + J.
+    let before = layers(&studio);
+    key(&mut studio, "j", true, false);
+    let after = layers(&studio);
+    assert_eq!(after.0.len(), 2, "copied to a new layer");
+    assert_eq!(after.1, Some(1), "above, and worked on");
+    assert!(after.0[0] == before.0[0], "the source kept");
+    undo_redo(&mut studio, &before, &after, "copy");
+
+    // Cut to a new layer from the bottom one, Mod + Shift + J.
+    studio.canvas.piece.choose(0);
+    let before = layers(&studio);
+    key(&mut studio, "J", true, true);
+    let after = layers(&studio);
+    assert_eq!(after.0.len(), 3);
+    assert_eq!(after.1, Some(1), "directly above the source");
+    assert!(after.0[0].1 != before.0[0].1, "cut from the source");
+    undo_redo(&mut studio, &before, &after, "cut");
+
+    // Delete through it on the top layer.
+    studio.canvas.piece.choose(2);
+    let before = layers(&studio);
+    let backspace = char::from(Key::Backspace).to_string();
+    key(&mut studio, &backspace, false, false);
+    let after = layers(&studio);
+    assert!(after.0[2].1 != before.0[2].1 && after.0[..2] == before.0[..2], "only the current layer");
+    undo_redo(&mut studio, &before, &after, "delete");
+    assert!(studio.canvas.selection().is_some(), "undo leaves the selection");
+}

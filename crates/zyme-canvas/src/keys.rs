@@ -74,6 +74,34 @@ pub enum CanvasKey {
     /// undo on.
     Undo,
     Redo,
+    /// One of the selection's operations (`Canvas::selecting`), for an app
+    /// that puts selections in its window's scope.
+    Select(SelectKey),
+}
+
+/// What a selection key asks for ([81]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectKey {
+    /// Select everything.
+    All,
+    /// Select nothing.
+    Deselect,
+    /// Select what isn't, and not what is.
+    Invert,
+    /// Soften the selection's edge by the canvas's feather radius.
+    Feather,
+    /// Clear what's selected of the current layer.
+    Delete,
+    /// Copy what's selected of the current layer to a new layer above it.
+    Copy,
+    /// Cut it to a new layer above it.
+    Cut,
+}
+
+impl SelectKey {
+    /// Every one, in the order an app's panel offers them.
+    pub const ALL: [SelectKey; 7] =
+        [SelectKey::All, SelectKey::Deselect, SelectKey::Invert, SelectKey::Feather, SelectKey::Delete, SelectKey::Copy, SelectKey::Cut];
 }
 
 /// The tool in hand: Esc backs out of a press that hasn't marked
@@ -116,6 +144,47 @@ pub fn navigation(press: &KeyPress) -> Option<CanvasKey> {
 /// on to put in its window's scope. Slint reports Shift + Z as `Z`.
 pub fn history(press: &KeyPress) -> Option<CanvasKey> {
     (press.command && press.text.eq_ignore_ascii_case("z")).then_some(if press.shift { CanvasKey::Redo } else { CanvasKey::Undo })
+}
+
+/// The selection's keys, Photoshop's where the dispatcher has them: Mod + A
+/// selects all; Mod + D or Mod + Shift + A deselects; Mod + Shift + I
+/// inverts; Shift + F6 feathers; Mod + J copies to a new layer and Mod +
+/// Shift + J cuts to one; Delete or Backspace clears. For an app that puts
+/// selections in its window's scope.
+pub fn selection(press: &KeyPress) -> Option<CanvasKey> {
+    if press.is(Key::Delete) || press.is(Key::Backspace) {
+        return (!press.command && !press.shift).then_some(CanvasKey::Select(SelectKey::Delete));
+    }
+    if press.is(Key::F6) {
+        return (press.shift && !press.command).then_some(CanvasKey::Select(SelectKey::Feather));
+    }
+    if !press.command {
+        return None;
+    }
+    let key = match (press.text.to_lowercase().as_str(), press.shift) {
+        ("a", false) => SelectKey::All,
+        ("a", true) | ("d", false) => SelectKey::Deselect,
+        ("i", true) => SelectKey::Invert,
+        ("j", false) => SelectKey::Copy,
+        ("j", true) => SelectKey::Cut,
+        _ => return None,
+    };
+    Some(CanvasKey::Select(key))
+}
+
+/// The Keys sheet's rows for the selection's keys, for an app that binds
+/// them.
+pub fn selection_sheet() -> Vec<(String, String)> {
+    let row = |keys: String, what: &str| (keys, what.to_owned());
+    vec![
+        row(format!("{MOD}+A"), "Select all"),
+        row(format!("{MOD}+D  {MOD}+Shift+A"), "Deselect"),
+        row(format!("{MOD}+Shift+I"), "Invert the selection"),
+        row("Shift+F6".to_owned(), "Feather the selection"),
+        row("Delete  Backspace".to_owned(), "Clear what's selected of the layer"),
+        row(format!("{MOD}+J"), "Copy what's selected to a new layer"),
+        row(format!("{MOD}+Shift+J"), "Cut what's selected to a new layer"),
+    ]
 }
 
 /// The Keys sheet's rows for undo and redo, for an app that binds them.
@@ -227,6 +296,27 @@ mod tests {
         assert_eq!(history(&KeyPress { command: true, ..press("z") }), Some(CanvasKey::Undo));
         assert_eq!(history(&KeyPress { command: true, shift: true, ..press("Z") }), Some(CanvasKey::Redo));
         assert_eq!(history(&press("z")), None, "plain Z is nothing");
+    }
+
+    #[test]
+    fn the_selection_keys_are_photoshops() {
+        let mod_key = |text: &str, shift: bool| KeyPress { command: true, shift, ..press(text) };
+        let select = |key| Some(CanvasKey::Select(key));
+        assert_eq!(selection(&mod_key("a", false)), select(SelectKey::All));
+        assert_eq!(selection(&mod_key("A", true)), select(SelectKey::Deselect));
+        assert_eq!(selection(&mod_key("d", false)), select(SelectKey::Deselect));
+        assert_eq!(selection(&mod_key("I", true)), select(SelectKey::Invert));
+        assert_eq!(selection(&mod_key("j", false)), select(SelectKey::Copy));
+        assert_eq!(selection(&mod_key("J", true)), select(SelectKey::Cut));
+        let key = |key: Key| press(&char::from(key).to_string());
+        assert_eq!(selection(&key(Key::Delete)), select(SelectKey::Delete));
+        assert_eq!(selection(&key(Key::Backspace)), select(SelectKey::Delete));
+        assert_eq!(selection(&KeyPress { shift: true, ..key(Key::F6) }), select(SelectKey::Feather));
+        assert_eq!(selection(&key(Key::F6)), None, "F6 alone");
+        assert_eq!(selection(&press("a")), None, "plain A");
+        assert_eq!(selection(&mod_key("i", false)), None, "Mod + I");
+        assert_eq!(selection(&mod_key("z", false)), None);
+        assert_eq!(selection_sheet().len(), SelectKey::ALL.len());
     }
 
     #[test]

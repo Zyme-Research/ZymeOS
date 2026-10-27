@@ -250,7 +250,7 @@ fn blur_strip(
 
 /// The radii of three box blurs that together approximate a Gaussian of
 /// `sigma` (Kovesi, "Fast almost-Gaussian filtering").
-fn box_radii(sigma: f32) -> [usize; 3] {
+pub(crate) fn box_radii(sigma: f32) -> [usize; 3] {
     let n = 3.0;
     let ideal = (12.0 * sigma * sigma / n + 1.0).sqrt();
     let mut lower = ideal.floor() as i64;

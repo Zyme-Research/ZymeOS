@@ -6,6 +6,10 @@
 //! (Open image…, Mod + O, through Files' picker). The canvas is any size:
 //! New asks for it (the last one remembered in Z's own `z.json`), and
 //! Canvas size… (Mod + Shift + C) changes it around an anchor (`size`).
+//! Selections are the canvas's (a whole-canvas greyscale mask with marching
+//! ants): Select all, Deselect, Invert and Feather, and Delete, Copy and
+//! Cut to a new layer through it, each of those three one undo step, from
+//! the SELECTION panel or their Photoshop keys.
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -29,7 +33,8 @@ use futures_channel::oneshot;
 use image::RgbaImage;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_canvas::piece::{self, Anchor};
-use zyme_canvas::{Canvas, Cap, Kind, Pressed};
+use zyme_canvas::keys::CanvasKey;
+use zyme_canvas::{Canvas, Cap, Kind, Pressed, SelectKey};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw, Drawn};
 
@@ -156,6 +161,10 @@ impl Studio {
             Action::CloseSheet => Then::Sheet(false),
             Action::CloseSizeSheet => Then::SizeSheet(false),
             Action::CloseSettings => Then::CloseSettings,
+            Action::Canvas(CanvasKey::Select(key)) => {
+                self.select(key);
+                Then::Show
+            }
             Action::Canvas(key) => {
                 if self.canvas.key(key) {
                     Then::Show
@@ -181,6 +190,24 @@ impl Studio {
             Action::CanvasSize if self.canvas.pressing() => Then::Nothing,
             Action::CanvasSize => Then::SizeSheet(true),
         }
+    }
+
+    /// A selection operation (`Canvas::selecting`), from its key or the
+    /// panel. One that can't act says why on the status line. True when
+    /// something changed.
+    fn select(&mut self, key: SelectKey) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        let done = self.canvas.selecting(key);
+        self.confirm_new = false;
+        self.status = match (done, key) {
+            (true, _) | (false, SelectKey::Deselect) => String::new(),
+            (false, _) if self.canvas.selection().is_none() => "Nothing is selected.".to_owned(),
+            (false, _) if self.canvas.piece.layer().is_none() => "Import or open a picture first.".to_owned(),
+            (false, _) => "Nothing of this layer is selected.".to_owned(),
+        };
+        done
     }
 
     /// Draws a picture from the input folder as `io.json` has it now (read
@@ -283,6 +310,7 @@ fn show(app: &App, studio: &Studio) {
     app.set_strength(settings.strength);
     app.set_radius(settings.radius);
     app.set_can_import(!studio.importing);
+    app.set_has_selection(studio.canvas.selection().is_some());
 
     let layers = &studio.canvas.piece.doc.layers;
     let rows: Vec<LayerRow> = layers
@@ -527,6 +555,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // The size New offers is Z's own, in z.json beside io.json.
     let sizes = Remembered::open(io.as_ref().and_then(|io| Remembered::beside(io.config().file())));
     let studio = Rc::new(RefCell::new(Studio::new(io, sizes)));
+    app.set_feather(studio.borrow().canvas.feather);
     if let Some(e) = error {
         eprintln!("zyme-z: {e}");
         studio.borrow_mut().status = e;
@@ -600,6 +629,7 @@ fn main() -> Result<(), slint::PlatformError> {
             settings.softness = app.get_softness();
             settings.strength = app.get_strength();
             settings.radius = app.get_radius();
+            s.canvas.feather = app.get_feather();
         });
     }
     {
@@ -629,6 +659,18 @@ fn main() -> Result<(), slint::PlatformError> {
     // The view's own callbacks (a drag's move, zoom, its size, the
     // navigation keys going up, focus loss) and Shift from winit.
     wire_canvas(&app, &studio);
+    {
+        // The SELECTION panel's buttons, in `SelectKey::ALL`'s order.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_select_op(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(&key) = usize::try_from(index).ok().and_then(|i| SelectKey::ALL.get(i)) else { return };
+            let mut s = studio.borrow_mut();
+            s.select(key);
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_layer_chosen(move |row| {
