@@ -21,7 +21,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub mod config;
+mod stamp;
 pub use config::{AppIo, Config, Folders, Input, Role, Watch, follow_rename};
+pub use stamp::{stamp, stamp_now};
 
 /// What can be drawn, by lowercase extension: the rasters scanners, cameras
 /// and the web produce.

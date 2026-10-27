@@ -1,6 +1,6 @@
 [package]
 name = "zyme-shotgun"
-version = "0.1.0"
+version = "0.1.1"
 description = "Zyme OS Shotgun: scatters square crops of an image into its output folder"
 edition.workspace = true
 license.workspace = true

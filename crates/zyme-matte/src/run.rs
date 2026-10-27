@@ -1,0 +1,255 @@
+//! A headless run: every picture in a file or a folder cut out and written
+//! into the output folder, as Relay's `--run` contract has it ([50], #84).
+
+use std::fs::{self, File};
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+
+use image::{GrayImage, ImageFormat, RgbaImage};
+use zyme_matte::{Matte, cut};
+
+/// What a run was asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    /// A picture, a `.zyme` piece, or a folder of them.
+    pub from: PathBuf,
+    /// Where cut-outs go: `--out`, or its `io.json` output.
+    pub out: Option<PathBuf>,
+    /// Write the greyscale mask beside each cut-out.
+    pub mask: bool,
+    /// Trim each cut-out to its subject.
+    pub trim: bool,
+}
+
+/// The pictures `from` names: itself if it's a picture or a piece, or every
+/// picture and piece in it, subfolders included, as an app's input is drawn
+/// (`zyme_io::images`), leaving out anything in `out`, so a run over a
+/// folder holding its own output doesn't cut its cut-outs.
+pub fn inputs(from: &Path, out: &Path) -> Result<Vec<PathBuf>, String> {
+    if zyme_io::is_piece(from) || from.is_file() {
+        return Ok(vec![from.to_owned()]);
+    }
+    if !from.is_dir() {
+        return Err(format!("{} isn't a file or a folder", from.display()));
+    }
+    let out = fs::canonicalize(out).unwrap_or_else(|_| out.to_owned());
+    let found = zyme_io::images(from).map_err(|e| format!("can't read {}: {e}", from.display()))?;
+    Ok(found
+        .into_iter()
+        .filter(|path| !fs::canonicalize(path).unwrap_or_else(|_| path.clone()).starts_with(&out))
+        .collect())
+}
+
+/// Reads a picture: a raster, or a `.zyme` piece flattened.
+pub fn read(path: &Path) -> Result<RgbaImage, String> {
+    if zyme_io::is_piece(path) {
+        return zyme_format::load(path).map(|doc| zyme_format::flatten(&doc)).map_err(|e| e.to_string());
+    }
+    image::open(path).map(|image| image.to_rgba8()).map_err(|e| e.to_string())
+}
+
+/// What one picture became.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Done {
+    /// The files written, the cut-out first.
+    Written(Vec<PathBuf>),
+    /// The model found no subject to trim to: nothing written.
+    Empty,
+}
+
+/// Cuts out the picture at `path` and writes it into `out` at `stamp`.
+pub fn one(matte: &Matte, path: &Path, out: &Path, options: &Options, stamp: &str) -> Result<Done, String> {
+    let image = read(path)?;
+    let mask = matte.mask(&image).map_err(|e| e.to_string())?;
+    let Some(cutout) = cut(&image, &mask, options.trim) else { return Ok(Done::Empty) };
+    let source = path.file_stem().map_or_else(|| "matte".to_owned(), |stem| stem.to_string_lossy().into_owned());
+    write(out, &source, stamp, &cutout, options.mask.then_some(&mask)).map(Done::Written)
+}
+
+/// Writes `cutout` as `<source>-<stamp>.png` in `out` (made if missing),
+/// and `mask` as `<source>-<stamp>-mask.png` if given. A name already
+/// taken (two pictures with one name, or two runs in one second) gets `-2`,
+/// `-3`… after the stamp, as Shotgun's export. Each goes through a hidden
+/// part-file renamed in, so a folder watcher never sees half a file.
+pub fn write(out: &Path, source: &str, stamp: &str, cutout: &RgbaImage, mask: Option<&GrayImage>) -> Result<Vec<PathBuf>, String> {
+    fs::create_dir_all(out).map_err(|e| format!("can't make {}: {e}", out.display()))?;
+    let taken = |stamp: &str| names(source, stamp).iter().any(|name| out.join(name).exists());
+    let mut stamp = stamp.to_owned();
+    if taken(&stamp) {
+        let base = stamp.clone();
+        let mut n = 2;
+        while taken(&format!("{base}-{n}")) {
+            n += 1;
+        }
+        stamp = format!("{base}-{n}");
+    }
+    let [cutout_name, mask_name] = names(source, &stamp);
+    let mut written = vec![save(&out.join(cutout_name), |file| cutout.write_to(file, ImageFormat::Png))?];
+    if let Some(mask) = mask {
+        written.push(save(&out.join(mask_name), |file| mask.write_to(file, ImageFormat::Png))?);
+    }
+    Ok(written)
+}
+
+/// The cut-out's and the mask's names.
+fn names(source: &str, stamp: &str) -> [String; 2] {
+    [format!("{source}-{stamp}.png"), format!("{source}-{stamp}-mask.png")]
+}
+
+/// Writes `path` through a hidden part-file beside it, renamed in once it's
+/// whole.
+fn save(path: &Path, encode: impl FnOnce(&mut BufWriter<File>) -> image::ImageResult<()>) -> Result<PathBuf, String> {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let part = path.with_file_name(format!(".{name}.part"));
+    let written = File::create(&part)
+        .map_err(|e| e.to_string())
+        .and_then(|file| {
+            let mut file = BufWriter::new(file);
+            encode(&mut file).map_err(|e| e.to_string())?;
+            let file = file.into_inner().map_err(|e| e.to_string())?;
+            file.sync_all().map_err(|e| e.to_string())
+        })
+        .and_then(|()| fs::rename(&part, path).map_err(|e| e.to_string()));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&part);
+        return Err(format!("can't write {}: {e}", path.display()));
+    }
+    Ok(path.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Luma, Rgba};
+    use zyme_matte::Model;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zyme-matte-run-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch folder");
+        dir
+    }
+
+    fn listing(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("folder")
+            .map(|entry| entry.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn parses_the_run_contract() {
+        let parse = |args: &[&str]| crate::parse(args.iter().map(|arg| (*arg).to_owned()));
+        assert_eq!(
+            parse(&["--run", "in", "--out", "o", "--mask", "--no-trim"]),
+            Ok(Some(Options { from: "in".into(), out: Some("o".into()), mask: true, trim: false }))
+        );
+        assert_eq!(parse(&["--run", "in"]), Ok(Some(Options { from: "in".into(), out: None, mask: false, trim: true })));
+        assert_eq!(parse(&["--help"]), Ok(None));
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["--run"]).is_err());
+        assert!(parse(&["--run", "in", "--bogus"]).is_err());
+    }
+
+    #[test]
+    fn names_follow_the_stamp_and_step_aside_from_taken_ones() {
+        let out = scratch("names").join("made");
+        let cutout = RgbaImage::from_pixel(3, 2, Rgba([9, 9, 9, 255]));
+        let mask = GrayImage::from_pixel(3, 2, Luma([255]));
+        let first = write(&out, "cat", "20261027-120000", &cutout, None).expect("written");
+        assert_eq!(first, vec![out.join("cat-20261027-120000.png")]);
+        // The same second again: -2, and the mask beside it.
+        let second = write(&out, "cat", "20261027-120000", &cutout, Some(&mask)).expect("written");
+        assert_eq!(second, vec![out.join("cat-20261027-120000-2.png"), out.join("cat-20261027-120000-2-mask.png")]);
+        // A mask alone taking a name is enough to step aside.
+        fs::write(out.join("dog-20261027-120000-mask.png"), b"").expect("a stray mask");
+        let third = write(&out, "dog", "20261027-120000", &cutout, None).expect("written");
+        assert_eq!(third, vec![out.join("dog-20261027-120000-2.png")]);
+        assert_eq!(
+            listing(&out),
+            [
+                "cat-20261027-120000-2-mask.png",
+                "cat-20261027-120000-2.png",
+                "cat-20261027-120000.png",
+                "dog-20261027-120000-2.png",
+                "dog-20261027-120000-mask.png",
+            ],
+            "no part-files left"
+        );
+        let read = image::open(out.join("cat-20261027-120000.png")).expect("a PNG").to_rgba8();
+        assert_eq!(read, cutout);
+    }
+
+    #[test]
+    fn a_folder_gives_its_pictures_but_not_its_own_output() {
+        let root = scratch("inputs");
+        let out = root.join("out");
+        fs::create_dir_all(root.join("sub")).expect("folders");
+        fs::create_dir_all(&out).expect("folders");
+        for name in ["a.png", "sub/b.jpg", "out/a-20261027-120000.png", "notes.txt"] {
+            fs::write(root.join(name), b"").expect("a file");
+        }
+        assert_eq!(inputs(&root, &out).expect("listed"), vec![root.join("a.png"), root.join("sub/b.jpg")]);
+        assert_eq!(inputs(&root.join("notes.txt"), &out).expect("listed"), vec![root.join("notes.txt")], "a file is taken as asked");
+        assert!(inputs(&root.join("missing"), &out).is_err());
+    }
+
+    #[test]
+    fn a_piece_is_flattened() {
+        let root = scratch("piece");
+        let mut doc = zyme_format::Document::new(4, 3);
+        doc.layers.push(zyme_format::Layer::new("one", RgbaImage::from_pixel(4, 3, Rgba([10, 20, 30, 255]))));
+        let piece = root.join("p.zyme");
+        zyme_format::save(&piece, &mut doc).expect("saved");
+        assert_eq!(inputs(&piece, &root.join("out")).expect("listed"), vec![piece.clone()]);
+        assert_eq!(read(&piece).expect("flattened").get_pixel(1, 1).0, [10, 20, 30, 255]);
+    }
+
+    /// A dark disc on a light ground.
+    fn disc(width: u32, height: u32) -> RgbaImage {
+        let (cx, cy, r) = (width as f32 / 2.0, height as f32 / 2.0, width.min(height) as f32 / 4.0);
+        RgbaImage::from_fn(width, height, |x, y| {
+            if (x as f32 - cx).hypot(y as f32 - cy) < r { Rgba([170, 30, 30, 255]) } else { Rgba([235, 235, 230, 255]) }
+        })
+    }
+
+    // Needs the model's weights: downloaded into the platform cache the
+    // first time (4.6 MB). Run with `cargo test -p zyme-matte -- --ignored`.
+    #[test]
+    #[ignore = "downloads the model weights on first run"]
+    fn a_folder_run_writes_trimmed_cutouts_and_masks() {
+        let root = scratch("folder");
+        let out = root.join("cut");
+        disc(400, 300).save(root.join("wide.png")).expect("a picture");
+        disc(300, 400).save(root.join("tall.png")).expect("a picture");
+        let matte = Matte::open(Model::default(), |line| eprintln!("{line}")).expect("the model");
+        let options = Options { from: root.clone(), out: Some(out.clone()), mask: true, trim: true };
+        for path in inputs(&root, &out).expect("listed") {
+            let Done::Written(files) = one(&matte, &path, &out, &options, "20261027-120000").expect("cut out") else {
+                panic!("no subject in {}", path.display())
+            };
+            let cutout = image::open(&files[0]).expect("the cut-out").to_rgba8();
+            let mask = image::open(&files[1]).expect("the mask").to_luma8();
+            let full = read(&path).expect("the picture").dimensions();
+            assert_eq!(mask.dimensions(), full, "the mask is the picture's size");
+            // Trimmed to about the disc (a quarter of the short side in radius).
+            let side = full.0.min(full.1);
+            assert!(cutout.width() < full.0 && cutout.height() < full.1, "{:?} from {full:?}", cutout.dimensions());
+            assert!(cutout.width() >= side / 2 - 4 && cutout.height() >= side / 2 - 4, "{:?}", cutout.dimensions());
+            assert!(cutout.get_pixel(cutout.width() / 2, cutout.height() / 2).0[3] > 200);
+            assert!(cutout.get_pixel(0, 0).0[3] < 128, "the trimmed corner is outside the disc");
+        }
+        assert_eq!(
+            listing(&out),
+            ["tall-20261027-120000-mask.png", "tall-20261027-120000.png", "wide-20261027-120000-mask.png", "wide-20261027-120000.png"]
+        );
+        // --no-trim keeps the full size.
+        let options = Options { trim: false, mask: false, ..options };
+        let Done::Written(files) = one(&matte, &root.join("wide.png"), &out, &options, "20261027-120001").expect("cut out") else {
+            panic!("no subject")
+        };
+        assert_eq!(image::open(&files[0]).expect("the cut-out").to_rgba8().dimensions(), (400, 300));
+    }
+}

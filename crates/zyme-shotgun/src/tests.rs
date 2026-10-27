@@ -146,13 +146,6 @@ fn crops_take_what_the_hole_covers() {
     }
 }
 
-#[test]
-fn stamps_read_as_dates() {
-    assert_eq!(blast::stamp(0), "19700101-000000");
-    assert_eq!(blast::stamp(951_782_400), "20000229-000000");
-    // 2026-10-25 13:45:07 UTC.
-    assert_eq!(blast::stamp(1_792_935_907), "20261025-134507");
-}
 
 /// Shotgun joins io.json as `shotgun`; Import draws from its input, a
 /// `.zyme` flattened; nothing is written before Export, and Export writes

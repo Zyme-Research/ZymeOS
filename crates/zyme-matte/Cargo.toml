@@ -1,0 +1,32 @@
+[package]
+name = "zyme-matte"
+version = "0.1.0"
+description = "Zyme OS Matte: cuts the subject out of a picture on-device, as a library and a headless --run"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+# Runs the ONNX model in pure Rust: no onnxruntime to fetch at build time or
+# ship beside the binary, so it builds the same in the trixie container, on
+# macOS and on Windows.
+tract-onnx = "0.23"
+# Pictures in, cut-outs and masks out; resampling to and from the model's size.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# A `.zyme` input is flattened first.
+zyme-format = { path = "../zyme-format" }
+# Its default output folder (io.json, `matte`), what a folder holds, the stamp.
+zyme-io = { path = "../zyme-io" }
+# The weights are downloaded on first use (as zyme-files' pull: rustls, no
+# system TLS), checked against a pinned SHA-256, and cached in <cache>/zyme.
+ureq = "3"
+sha2 = "0.10"
+dirs = "7"
+
+# A command-line tool with no window: no GPU or display libraries to name, so
+# $auto (glibc) is all it depends on.
+[package.metadata.deb]
+section = "graphics"
+assets = [
+    ["target/release/zyme-matte", "usr/bin/", "755"],
+]

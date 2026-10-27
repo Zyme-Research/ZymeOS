@@ -439,7 +439,7 @@ fn load(app: &App, studio: &Rc<RefCell<Studio>>, path: PathBuf) {
 fn export(app: &App, studio: &Rc<RefCell<Studio>>) {
     let job = {
         let mut s = studio.borrow_mut();
-        let job = s.export(blast::stamp_now());
+        let job = s.export(zyme_io::stamp_now());
         show(app, &s);
         let Some(job) = job else { return };
         job
