@@ -16,6 +16,14 @@
 //! Export as PNG (Mod + E, and along the top) writes what's selected of
 //! the current layer, or the whole layer, trimmed and with its alpha,
 //! straight into the output folder (`export`).
+//! Layer masks ([85]): each layer row shows its pixels and, if it has one,
+//! its mask (`thumb`); clicking the mask's thumbnail targets it, and then
+//! every brush paints the mask (Erase hides, or with Restore, X, shows),
+//! clicking the pixels' goes back, and Shift + click on the mask disables
+//! or enables it. The MASK panel adds one (from the selection, or white),
+//! makes it from the selection, applies, deletes, switches and inverts it,
+//! each one undo step. Cut to a new layer makes a masked copy of the whole
+//! layer, so a rough cut can be touched up after.
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -29,6 +37,7 @@
 mod export;
 mod keys;
 mod size;
+mod thumb;
 mod tools;
 
 use std::cell::RefCell;
@@ -41,7 +50,7 @@ use image::RgbaImage;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::piece::{self, Anchor};
-use zyme_canvas::{Canvas, Cap, Finish, Kind, Pressed, SelectKey, Shape, Trace};
+use zyme_canvas::{Canvas, Cap, Finish, Kind, MaskOp, Pressed, SelectKey, Shape, Trace};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw, Drawn};
 
@@ -167,6 +176,7 @@ impl Studio {
             brush: self.canvas.tool().is_brush(),
             pressing: self.canvas.abandonable(),
             tracing: self.canvas.tracing(),
+            on_mask: self.canvas.piece.on_mask(),
         }
     }
 
@@ -263,7 +273,55 @@ impl Studio {
             // Export reads the layer as a save does, and a drag lands first.
             Action::Export if self.canvas.pressing() => Then::Nothing,
             Action::Export => Then::Export,
+            Action::Restore => {
+                self.canvas.restore = !self.canvas.restore;
+                Then::Show
+            }
         }
+    }
+
+    /// A click on a layer row's thumbnail, the row `row` from the top: the
+    /// layer is chosen and its pixels or its mask (`mask`) targeted. A
+    /// Shift + click on a mask disables or enables it instead, one undo
+    /// step. Not during a stroke. True when something changed.
+    fn thumb(&mut self, row: usize, mask: bool) -> bool {
+        if self.canvas.stroking() {
+            return false;
+        }
+        // Rows are top first; layers bottom first.
+        let count = self.canvas.piece.doc.layers.len();
+        let Some(index) = count.checked_sub(row + 1) else { return false };
+        self.canvas.piece.choose(index);
+        self.confirm_new = false;
+        self.status = String::new();
+        if mask && self.canvas.shift.held() {
+            return self.mask_op(MaskOp::Toggle);
+        }
+        self.canvas.piece.target_mask(mask);
+        true
+    }
+
+    /// A command on the current layer's mask (`Canvas::mask_op`), from the
+    /// MASK panel. One that can't act says why on the status line. True
+    /// when something changed.
+    fn mask_op(&mut self, op: MaskOp) -> bool {
+        let done = self.canvas.mask_op(op);
+        self.confirm_new = false;
+        let layer = self.canvas.piece.layer();
+        self.status = match (done, op) {
+            _ if self.canvas.pressing() => String::new(),
+            (true, MaskOp::Toggle) => {
+                let on = layer.and_then(|layer| layer.mask.as_ref()).is_some_and(|mask| mask.enabled);
+                if on { "Mask on." } else { "Mask off: it hides nothing." }.to_owned()
+            }
+            (true, _) => String::new(),
+            (false, _) if layer.is_none() => "Import or open a picture first.".to_owned(),
+            (false, MaskOp::Add) => "This layer has a mask already.".to_owned(),
+            (false, MaskOp::FromSelection) if self.canvas.selection().is_none() => "Nothing is selected.".to_owned(),
+            (false, MaskOp::FromSelection) => "The mask is the selection already.".to_owned(),
+            (false, _) => "This layer has no mask.".to_owned(),
+        };
+        done
     }
 
     /// Export as PNG: what the worker needs to write the selection's part
@@ -319,7 +377,11 @@ impl Studio {
         if self.canvas.pressing() {
             return false;
         }
-        let done = self.canvas.selecting(key);
+        // Z's cut is a masked copy of the whole layer ([85]).
+        let done = match key {
+            SelectKey::Cut => self.canvas.cut_masked(),
+            _ => self.canvas.selecting(key),
+        };
         self.confirm_new = false;
         self.status = match (done, key) {
             (true, _) | (false, SelectKey::Deselect) => String::new(),
@@ -444,16 +506,36 @@ fn show(app: &App, studio: &Studio) {
     };
     app.set_edge_feather(finish.feather);
     app.set_anti_alias(finish.anti_alias);
+    let piece = &studio.canvas.piece;
+    let on_mask = piece.on_mask();
+    let mask = piece.layer().and_then(|layer| layer.mask.as_ref());
+    app.set_on_mask(on_mask);
+    app.set_has_mask(mask.is_some());
+    app.set_mask_on(mask.is_some_and(|mask| mask.enabled));
+    app.set_restore(studio.canvas.restore);
+    app.set_erase(studio.canvas.tool() == Kind::Erase);
 
     let layers = &studio.canvas.piece.doc.layers;
     let rows: Vec<LayerRow> = layers
         .iter()
         .enumerate()
         .rev()
-        .map(|(index, layer)| LayerRow {
-            name: layer.props.name.as_str().into(),
-            blend: blend_name(layer.props.blend).into(),
-            current: studio.canvas.piece.current() == Some(index),
+        .map(|(index, layer)| {
+            let current = studio.canvas.piece.current() == Some(index);
+            LayerRow {
+                name: layer.props.name.as_str().into(),
+                blend: blend_name(layer.props.blend).into(),
+                current,
+                thumb: thumb::pixels(layer.pixels()),
+                has_mask: layer.mask.is_some(),
+                mask_thumb: layer
+                    .mask
+                    .as_ref()
+                    .map(|mask| thumb::mask(mask, layer.pixels().dimensions()))
+                    .unwrap_or_default(),
+                mask_on: layer.mask.as_ref().is_some_and(|mask| mask.enabled),
+                on_mask: current && on_mask,
+            }
         })
         .collect();
     app.set_layers(ModelRc::new(VecModel::from(rows)));
@@ -865,6 +947,40 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(index) = usize::try_from(row).ok().filter(|&row| row < count).map(|row| count - 1 - row) {
                 s.canvas.piece.choose(index);
             }
+            show(&app, &s);
+        });
+    }
+    {
+        // A layer row's thumbnail: its pixels or its mask targeted.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_thumb_chosen(move |row, mask| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(row) = usize::try_from(row) else { return };
+            let mut s = studio.borrow_mut();
+            if s.thumb(row, mask) {
+                redraw(&app, &mut s.canvas);
+            }
+            show(&app, &s);
+        });
+    }
+    {
+        // The MASK panel's buttons, in `MaskOp::ALL`'s order.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_mask_op(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(&op) = usize::try_from(index).ok().and_then(|i| MaskOp::ALL.get(i)) else { return };
+            let mut s = studio.borrow_mut();
+            s.mask_op(op);
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_restore_toggled(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.canvas.restore = !s.canvas.restore;
             show(&app, &s);
         });
     }

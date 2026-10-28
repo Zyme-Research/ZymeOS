@@ -726,3 +726,103 @@ fn export_writes_the_layer_or_the_selection_trimmed() {
     assert!(studio.status.starts_with("Nothing of this layer shows"), "{}", studio.status);
     assert_eq!(std::fs::read_dir(&output).expect("output").count(), 2);
 }
+
+/// Layer masks through Z ([85]): Add from the selection, the mask's
+/// thumbnail targeting it so every brush paints it (X switching Erase to
+/// restore), the pixels' thumbnail going back, Shift + click switching it
+/// off, Invert, Apply and Delete, each one step that undoes; Cut a masked
+/// copy; and a masked piece saved and loaded back the same.
+#[test]
+fn masks_through_z() {
+    use zyme_canvas::Combine;
+    let mut studio = studio_with_a_layer();
+    let rect = studio.canvas.piece.layer_rect();
+    let mid = (rect.x0 + rect.x1) / 2;
+    let (cx, cy) = middle(&studio);
+    let key = |studio: &mut Studio, text: &str, command: bool, shift: bool| {
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), command, shift, ..Default::default() };
+        keys::dispatch(&press, studio.context(false, false, false)).map(|action| studio.key(action))
+    };
+    let shows = |studio: &mut Studio, x: f32| flat(studio).get_pixel(x as u32, cy as u32)[3];
+    let pixels = studio.canvas.piece.layer().map(|layer| layer.pixels().clone());
+
+    // No mask yet: its thumbnail isn't there to target, and the commands say so.
+    assert!(!studio.mask_op(MaskOp::Invert));
+    assert_eq!(studio.status, "This layer has no mask.");
+    assert!(studio.thumb(0, true) && !studio.canvas.piece.on_mask());
+    assert_eq!(key(&mut studio, "x", false, false), None, "X is nothing off a mask");
+
+    // Add, from a selection of the layer's left half.
+    let (width, height) = studio.canvas.piece.size();
+    let half = image::GrayImage::from_fn(width, height, |x, _| image::Luma([if (x as i32) < mid { 255 } else { 0 }]));
+    assert!(studio.canvas.select(half, Combine::Replace));
+    assert!(studio.mask_op(MaskOp::Add));
+    assert!(!studio.mask_op(MaskOp::Add));
+    assert_eq!(studio.status, "This layer has a mask already.");
+    assert_eq!((shows(&mut studio, cx - 50.0), shows(&mut studio, cx + 50.0)), (255, 0));
+
+    // The mask's thumbnail: Erase hides, X restores; the pixels never change.
+    assert!(studio.thumb(0, true) && studio.canvas.piece.on_mask());
+    assert!(studio.choose_tool(Kind::Erase));
+    studio.canvas.settings_mut().size = 30.0;
+    studio.press(cx - 50.0, cy);
+    studio.canvas.drag(cx - 40.0, cy);
+    studio.canvas.release();
+    assert_eq!(shows(&mut studio, cx - 45.0), 0, "erase hides");
+    assert_eq!(key(&mut studio, "x", false, false), Some(Then::Show));
+    assert!(studio.canvas.restore);
+    studio.press(cx + 50.0, cy);
+    studio.canvas.drag(cx + 40.0, cy);
+    studio.canvas.release();
+    assert_eq!(shows(&mut studio, cx + 45.0), 255, "restore shows");
+    for tool in [Kind::Blur, Kind::Smudge, Kind::Noise] {
+        assert!(studio.choose_tool(tool));
+        let before = studio.canvas.piece.layer().and_then(|layer| layer.mask.clone());
+        studio.press(cx - 20.0, cy - 30.0);
+        for i in 1..=10 {
+            studio.canvas.drag(cx - 20.0 + 4.0 * i as f32, cy - 30.0);
+        }
+        studio.canvas.release();
+        let after = studio.canvas.piece.layer().and_then(|layer| layer.mask.clone());
+        assert!(before.zip(after).is_some_and(|(a, b)| !a.same(&b)), "{tool:?} paints the mask");
+    }
+    assert!(studio.canvas.piece.layer().map(|layer| layer.pixels().clone()) == pixels, "the pixels untouched");
+
+    // Shift + click on the mask switches it off: one step.
+    let hidden = shows(&mut studio, cx - 45.0);
+    assert!(hidden < 128, "{hidden}");
+    studio.canvas.shift.set(true);
+    assert!(studio.thumb(0, true));
+    studio.canvas.shift.set(false);
+    assert_eq!(studio.status, "Mask off: it hides nothing.");
+    assert_eq!(shows(&mut studio, cx - 45.0), 255);
+    assert_eq!(key(&mut studio, "z", true, false), Some(Then::Show));
+    assert_eq!(shows(&mut studio, cx - 45.0), hidden, "undone: on again");
+
+    // Invert, Apply and Delete, each undone.
+    for op in [MaskOp::Invert, MaskOp::Apply, MaskOp::Delete] {
+        let before = studio.canvas.piece.doc.clone();
+        assert!(studio.mask_op(op), "{op:?}");
+        assert!(studio.canvas.piece.doc != before, "{op:?} changed the piece");
+        assert_eq!(key(&mut studio, "z", true, false), Some(Then::Show));
+        assert!(studio.canvas.piece.doc.layers == before.layers, "{op:?} undone");
+    }
+    // The pixels' thumbnail goes back to them.
+    assert!(studio.thumb(0, false) && !studio.canvas.piece.on_mask());
+
+    // A masked piece saves and loads back the same.
+    let (_, dir) = scratch("masks");
+    let saved = studio.canvas.piece.save(Some(&dir.join("masked.zyme"))).expect("saved");
+    let loaded = zyme_format::load(&saved).expect("loaded");
+    assert!(loaded == studio.canvas.piece.doc, "reopens identically");
+    assert!(zyme_format::flatten(&loaded) == flat(&mut studio), "and flattens as it showed");
+
+    // Cut, Mod + Shift + J: a masked copy of the whole layer.
+    assert!(studio.mask_op(MaskOp::Delete));
+    let source = studio.canvas.piece.layer().map(|layer| layer.pixels().clone());
+    assert_eq!(key(&mut studio, "J", true, true), Some(Then::Show));
+    let copy = studio.canvas.piece.layer().expect("the copy");
+    assert!(Some(copy.pixels()) == source.as_ref(), "the whole layer");
+    assert!(copy.mask.is_some(), "masked by the selection");
+    let _ = std::fs::remove_dir_all(dir);
+}

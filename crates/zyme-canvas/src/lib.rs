@@ -17,6 +17,9 @@
 //!   and limits them (`Tool`, `Budget`).
 //! - `canvas`: the gesture state machine (`Canvas`).
 //! - `history`: undo, a switch each app throws (`Canvas::with_undo`).
+//! - `mask`: layer masks as the canvas works them: painted by every brush
+//!   through a grey stand-in, carried by resize and warp, and their
+//!   commands (`MaskOp`).
 //! - `selection`: a whole-canvas greyscale mask, its operations and its
 //!   marching ants (`Canvas::select` and the rest).
 //! - `outline`: the hand-made selection tools, Marquee (rectangle,
@@ -37,6 +40,7 @@ pub mod canvas;
 mod glue;
 pub mod history;
 pub mod keys;
+pub mod mask;
 pub mod outline;
 pub mod piece;
 pub mod rect;
@@ -51,6 +55,7 @@ pub use brush::Settings;
 pub use canvas::{Canvas, Moved, Pressed};
 pub use history::Cap;
 pub use keys::SelectKey;
+pub use mask::MaskOp;
 pub use outline::{Finish, Lasso, Marquee, Shape, Trace};
 pub use selection::{Combine, Selection};
 pub use tool::{Budget, Kind, Tool, Unlimited};

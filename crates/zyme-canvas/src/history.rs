@@ -9,7 +9,9 @@
 //! layer it added only once it's undone, taken out of the document
 //! (`Step::Added`). Canvas size (`Step::Canvas`) keeps only the two sizes
 //! and how far the layers moved. A cut to a new layer is both its layer's
-//! change and the layer added, as one step (`Step::Many`). The one
+//! change and the layer added, as one step (`Step::Many`). A layer's mask
+//! is part of its change: the rectangle of it that differs, or, when its
+//! bounds changed or it came or went, the masks whole (`MaskChange`). The one
 //! exception is `Step::Whole`, for a change to the whole document, which
 //! keeps the other document.
 //!
@@ -26,8 +28,8 @@
 
 use std::collections::VecDeque;
 
-use image::RgbaImage;
-use zyme_format::{Document, Layer, LayerProps};
+use image::{GrayImage, RgbaImage};
+use zyme_format::{Document, Layer, LayerProps, Mask};
 
 use crate::rect::Rect;
 
@@ -63,6 +65,7 @@ pub(crate) struct Snapshot {
     pub current: Option<usize>,
     pub props: LayerProps,
     pub pixels: RgbaImage,
+    pub mask: Option<Mask>,
 }
 
 /// One side of a layer's change: its props, its pixels' size, and the
@@ -87,27 +90,118 @@ pub(crate) struct Change {
     before: Side,
     after: Side,
     shift: (i32, i32),
+    /// What happened to its mask, if anything did (boxed: most steps have
+    /// none).
+    mask: Option<Box<MaskChange>>,
+}
+
+/// A mask's place and switches, without its pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MaskMeta {
+    x: i32,
+    y: i32,
+    default: u8,
+    enabled: bool,
+}
+
+impl MaskMeta {
+    fn of(mask: &Mask) -> MaskMeta {
+        MaskMeta { x: mask.x, y: mask.y, default: mask.default, enabled: mask.enabled }
+    }
+
+    fn set(self, mask: &mut Mask) {
+        (mask.x, mask.y, mask.default, mask.enabled) = (self.x, self.y, self.default, self.enabled);
+    }
+}
+
+/// What a step did to a layer's mask, both ways.
+enum MaskChange {
+    /// Its pixels kept their size and changed only within `at` (in its own
+    /// pixels, empty for none): the crops there before and after, and its
+    /// place and switches either side. A mask painted, inverted or switched
+    /// off.
+    Patch { size: (u32, u32), at: Rect, crops: [GrayImage; 2], meta: [MaskMeta; 2] },
+    /// Anything else, the masks whole before and after: one added, deleted
+    /// or applied, or resized or warped with its layer.
+    Whole([Option<Mask>; 2]),
+}
+
+impl MaskChange {
+    fn between(a: Option<Mask>, b: Option<&Mask>) -> Option<MaskChange> {
+        match (a, b) {
+            (None, None) => None,
+            (Some(a), Some(b)) if a.same(b) => None,
+            (Some(a), Some(b)) if a.pixels().dimensions() == b.pixels().dimensions() => {
+                let at = gray_differs(a.pixels(), b.pixels());
+                Some(MaskChange::Patch {
+                    size: a.pixels().dimensions(),
+                    at,
+                    crops: [gray_crop(a.pixels(), at), gray_crop(b.pixels(), at)],
+                    meta: [MaskMeta::of(&a), MaskMeta::of(b)],
+                })
+            }
+            (a, b) => Some(MaskChange::Whole([a, b.cloned()])),
+        }
+    }
+
+    /// Whether `mask` is what the side `forward` starts from left.
+    fn fits(&self, mask: Option<&Mask>, forward: bool) -> bool {
+        let from = usize::from(!forward);
+        match (self, mask) {
+            (MaskChange::Patch { size, .. }, Some(mask)) => mask.pixels().dimensions() == *size,
+            (MaskChange::Patch { .. }, None) => false,
+            (MaskChange::Whole(sides), mask) => match (&sides[from], mask) {
+                (Some(side), Some(mask)) => side.pixels().dimensions() == mask.pixels().dimensions(),
+                (None, None) => true,
+                _ => false,
+            },
+        }
+    }
+
+    /// Takes `mask` to the side `forward` goes to; it `fits`.
+    fn apply(&self, mask: &mut Option<Mask>, forward: bool) {
+        let to = usize::from(forward);
+        match self {
+            MaskChange::Patch { at, crops, meta, .. } => {
+                if let Some(mask) = mask {
+                    if !at.is_empty() {
+                        gray_paste(mask.pixels_mut(), &crops[to], *at);
+                    }
+                    meta[to].set(mask);
+                }
+            }
+            MaskChange::Whole(sides) => mask.clone_from(&sides[to]),
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        match self {
+            MaskChange::Patch { crops, .. } => crops.iter().map(|crop| crop.as_raw().len()).sum(),
+            MaskChange::Whole(sides) => sides.iter().flatten().map(|mask| mask.pixels().as_raw().len()).sum(),
+        }
+    }
 }
 
 impl Change {
     /// What changed between `snapshot` and `now`, the same layer at the
     /// release; `None` if nothing did.
     pub fn between(snapshot: Snapshot, now: &Layer, current: Option<usize>) -> Option<Change> {
-        let Snapshot { index, current: was, props, pixels: a } = snapshot;
+        let Snapshot { index, current: was, props, pixels: a, mask } = snapshot;
+        let mask = MaskChange::between(mask, now.mask.as_ref()).map(Box::new);
         let b = now.pixels();
         let shift =
             if a.dimensions() == b.dimensions() { (0, 0) } else { (now.props.x - props.x, now.props.y - props.y) };
         let a_box = Rect::sized(0, 0, a.width(), a.height());
         let b_box = Rect::sized(shift.0, shift.1, b.width(), b.height());
         let changed = a_box.minus(b_box).union(b_box.minus(a_box)).union(differs(&a, b, shift, a_box.intersect(b_box)));
-        if changed.is_empty() && props == now.props {
+        if changed.is_empty() && props == now.props && mask.is_none() {
             return None;
         }
         let at = changed.intersect(a_box);
         let before = Side { size: a.dimensions(), crop: crop(&a, at), at, props };
         let at = changed.offset(-shift.0, -shift.1).intersect(Rect::sized(0, 0, b.width(), b.height()));
         let after = Side { size: b.dimensions(), crop: crop(b, at), at, props: now.props.clone() };
-        Some(Change { index, current: [was, current], before, after, shift })
+        Some(Change { index, current: [was, current], before, after, shift, mask })
     }
 
     /// A change of props alone (a blend mode) to a layer `size` big.
@@ -119,7 +213,7 @@ impl Change {
         size: (u32, u32),
     ) -> Change {
         let side = |props| Side { props, size, at: Rect::sized(0, 0, 0, 0), crop: RgbaImage::new(0, 0) };
-        Change { index, current: [current; 2], before: side(before), after: side(after), shift: (0, 0) }
+        Change { index, current: [current; 2], before: side(before), after: side(after), shift: (0, 0), mask: None }
     }
 
     /// Takes `layer` from one side to the other: back to before (`forward`
@@ -133,9 +227,15 @@ impl Change {
         } else {
             (&self.after, &self.before, self.shift)
         };
-        if layer.pixels().dimensions() != from.size {
+        if layer.pixels().dimensions() != from.size
+            || self.mask.as_ref().is_some_and(|mask| !mask.fits(layer.mask.as_ref(), forward))
+        {
             return Err(());
         }
+        let masked = self.mask.as_ref().is_some_and(|mask| {
+            mask.apply(&mut layer.mask, forward);
+            true
+        });
         let repixeled = if from.size == to.size && offset == (0, 0) {
             if !to.at.is_empty() {
                 paste(layer.pixels_mut(), &to.crop, to.at);
@@ -148,7 +248,7 @@ impl Change {
             true
         };
         layer.props = to.props.clone();
-        Ok(repixeled)
+        Ok(repixeled || masked)
     }
 
     /// The current layer on the side it's going to.
@@ -157,7 +257,9 @@ impl Change {
     }
 
     fn bytes(&self) -> usize {
-        self.before.crop.as_raw().len() + self.after.crop.as_raw().len()
+        self.before.crop.as_raw().len()
+            + self.after.crop.as_raw().len()
+            + self.mask.as_deref().map_or(0, MaskChange::bytes)
     }
 }
 
@@ -185,12 +287,17 @@ impl Step {
     fn bytes(&self) -> usize {
         match self {
             Step::Layer(change) => change.bytes(),
-            Step::Added { layer, .. } => layer.as_ref().map_or(0, |layer| layer.pixels().as_raw().len()),
-            Step::Whole { doc, .. } => doc.layers.iter().map(|layer| layer.pixels().as_raw().len()).sum(),
+            Step::Added { layer, .. } => layer.as_ref().map_or(0, layer_bytes),
+            Step::Whole { doc, .. } => doc.layers.iter().map(layer_bytes).sum(),
             Step::Canvas { .. } => 0,
             Step::Many(steps) => steps.iter().map(Step::bytes).sum(),
         }
     }
+}
+
+/// The bytes a layer's pixels and its mask's hold.
+fn layer_bytes(layer: &Layer) -> usize {
+    layer.pixels().as_raw().len() + layer.mask.as_ref().map_or(0, |mask| mask.pixels().as_raw().len())
 }
 
 /// The steps done, oldest first, and the steps undone, the next to redo
@@ -289,6 +396,52 @@ fn differs(a: &RgbaImage, b: &RgbaImage, shift: (i32, i32), overlap: Rect) -> Re
     found
 }
 
+/// The bounding box of the pixels that differ between two greyscale images
+/// the same size.
+fn gray_differs(a: &GrayImage, b: &GrayImage) -> Rect {
+    let width = a.width() as usize;
+    let mut found = Rect::sized(0, 0, 0, 0);
+    if width == 0 {
+        return found;
+    }
+    for (y, (ar, br)) in (0..).zip(a.as_raw().chunks_exact(width).zip(b.as_raw().chunks_exact(width))) {
+        if ar == br {
+            continue;
+        }
+        let first = ar.iter().zip(br).position(|(p, q)| p != q).unwrap_or(0);
+        let last = ar.iter().zip(br).rposition(|(p, q)| p != q).unwrap_or(first);
+        found = found.union(Rect { x0: first as i32, y0: y, x1: last as i32 + 1, y1: y + 1 });
+    }
+    found
+}
+
+/// `rect` of a greyscale `image`, which it lies inside; empty when `rect` is.
+fn gray_crop(image: &GrayImage, rect: Rect) -> GrayImage {
+    if rect.is_empty() {
+        return GrayImage::new(0, 0);
+    }
+    image::imageops::crop_imm(
+        image,
+        rect.x0 as u32,
+        rect.y0 as u32,
+        (rect.x1 - rect.x0) as u32,
+        (rect.y1 - rect.y0) as u32,
+    )
+    .to_image()
+}
+
+/// Lays a greyscale `crop` into `image` at `at`, where it was cropped from.
+fn gray_paste(image: &mut GrayImage, crop: &GrayImage, at: Rect) {
+    let (stride, row) = (image.width() as usize, crop.width() as usize);
+    if row == 0 {
+        return;
+    }
+    for (y, from) in (at.y0..).zip(crop.as_raw().chunks_exact(row)) {
+        let start = y as usize * stride + at.x0 as usize;
+        (**image)[start..start + row].copy_from_slice(from);
+    }
+}
+
 /// `rect` of `image`, which it lies inside; empty when `rect` is.
 fn crop(image: &RgbaImage, rect: Rect) -> RgbaImage {
     if rect.is_empty() {
@@ -351,7 +504,13 @@ mod tests {
     }
 
     fn snapshot(layer: &Layer) -> Snapshot {
-        Snapshot { index: 0, current: Some(0), props: layer.props.clone(), pixels: layer.pixels().clone() }
+        Snapshot {
+            index: 0,
+            current: Some(0),
+            props: layer.props.clone(),
+            pixels: layer.pixels().clone(),
+            mask: layer.mask.clone(),
+        }
     }
 
     /// Undo then redo of any change is the layer, byte for byte, both ways:
@@ -393,6 +552,47 @@ mod tests {
         let mut moved = a.clone();
         moved.props.x = 40;
         assert_eq!(Change::between(snapshot(&a), &moved, Some(0)).map(|c| c.bytes()), Some(0), "a move is its props");
+    }
+
+    /// A mask painted is a patch of it; one added, resized or taken away
+    /// is kept whole; either goes both ways exactly.
+    #[test]
+    fn a_mask_change_goes_both_ways_exactly() {
+        let a = {
+            let mut a = layer(noisy(40, 30, 6), 3, 4);
+            a.mask = Some(Mask::new(0, 0, GrayImage::from_pixel(40, 30, image::Luma([255])), 255));
+            a
+        };
+        let mut painted = a.clone();
+        if let Some(mask) = &mut painted.mask {
+            mask.pixels_mut().put_pixel(7, 9, image::Luma([3]));
+            mask.enabled = false;
+        }
+        let mut gone = a.clone();
+        gone.mask = None;
+        let mut resized = a.clone();
+        resized.mask = Some(Mask::new(1, 1, GrayImage::from_pixel(5, 5, image::Luma([9])), 0));
+        let mut plain = a.clone();
+        plain.mask = None;
+        let mut added = plain.clone();
+        added.mask = a.mask.clone();
+        for (from, to) in [(&a, &painted), (&a, &gone), (&a, &resized), (&plain, &added)] {
+            let change = Change::between(snapshot(from), to, Some(0)).expect("a change");
+            let mut now = to.clone();
+            assert_eq!(change.apply(&mut now, false), Ok(true), "undo");
+            assert!(
+                now.mask.as_ref().map(|m| (m.x, m.y, m.default, m.enabled, m.pixels().clone()))
+                    == from.mask.as_ref().map(|m| (m.x, m.y, m.default, m.enabled, m.pixels().clone()))
+            );
+            change.apply(&mut now, true).expect("redo");
+            assert!(now.mask.as_ref().zip(to.mask.as_ref()).is_none_or(|(m, t)| m.same(t)));
+            assert_eq!(now.mask.is_some(), to.mask.is_some());
+        }
+        let change = Change::between(snapshot(&a), &painted, Some(0)).expect("a change");
+        assert_eq!(change.bytes(), 2, "one mask pixel, before and after");
+        let mut other = a.clone();
+        other.mask = None;
+        assert!(change.apply(&mut other, false).is_err(), "no mask to undo onto");
     }
 
     #[test]

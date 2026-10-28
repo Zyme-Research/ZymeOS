@@ -1,6 +1,6 @@
 [package]
 name = "zyme-format"
-version = "0.2.2"
+version = "0.3.0"
 description = "The Zyme layered format: a .zyme bundle of a manifest and content-addressed PNG chunks (core/file-format.md)"
 edition.workspace = true
 license.workspace = true

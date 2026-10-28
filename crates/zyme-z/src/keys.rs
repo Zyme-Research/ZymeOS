@@ -4,8 +4,9 @@
 //! Shift + Z for undo and redo, Mod + Shift + C for Canvas size, and the
 //! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
 //! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), M and L
-//! for Marquee and Lasso, Enter to close a polygon lasso, and Mod + E for
-//! Export as PNG. Every
+//! for Marquee and Lasso, Enter to close a polygon lasso, Mod + E for
+//! Export as PNG, and X, while a mask is targeted, switching Erase between
+//! hiding and restoring (Photoshop's swap of black and white). Every
 //! key-down in the window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
 //! gesture, then the window. The first scope that acts on a key takes it;
@@ -33,6 +34,8 @@ pub struct Context {
     pub pressing: bool,
     /// A polygon lasso is open between its clicks, so Enter closes it.
     pub tracing: bool,
+    /// The current layer's mask is targeted, so X switches Erase's restore.
+    pub on_mask: bool,
 }
 
 /// What a key asks for.
@@ -57,6 +60,8 @@ pub enum Action {
     CanvasSize,
     /// Export as PNG: the selection's part of the layer, or the layer.
     Export,
+    /// On a mask, Erase switches between hiding and restoring.
+    Restore,
 }
 
 /// What a key-down does here, or `None` for a key nothing takes.
@@ -91,7 +96,7 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 /// The window: the canvas's navigation keys and fit, undo and redo, the
 /// selection's keys, Mod + S, Mod + O, Mod + Shift + C, Mod + E, the tool letters,
 /// Import, and `?` for the sheet. New has no key: it ends the piece, so it's click only (§3.4).
-fn window(press: &KeyPress, _: &Context) -> Option<Action> {
+fn window(press: &KeyPress, context: &Context) -> Option<Action> {
     if let Some(key) = keys::navigation(press).or_else(|| keys::history(press)).or_else(|| keys::selection(press)) {
         return Some(Action::Canvas(key));
     }
@@ -111,6 +116,7 @@ fn window(press: &KeyPress, _: &Context) -> Option<Action> {
     match press.text.as_str() {
         "?" => return Some(Action::OpenSheet),
         "i" => return Some(Action::Import),
+        "x" if context.on_mask => return Some(Action::Restore),
         _ => {}
     }
     tools::ALL.into_iter().find(|&tool| tools::key(tool).to_lowercase() == press.text.as_str()).map(Action::Tool)
@@ -129,6 +135,8 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.extend(keys::selection_sheet());
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
     rows.push(row(&format!("{MOD}+E"), "Export as PNG: the selection, or the layer, trimmed"));
+    rows.push(row("Shift+click a mask", "Disable or enable the layer's mask"));
+    rows.push(row("X", "On a mask: Erase hides, or restores"));
     rows.extend([
         row(&format!("{MOD}+S"), "Save"),
         row(&format!("{MOD}+Shift+S"), "Save As"),
@@ -161,7 +169,9 @@ mod tests {
         assert_eq!(dispatch(&press("i"), Context::default()), Some(Action::Import));
         assert_eq!(dispatch(&press("0"), Context::default()), Some(Action::Canvas(CanvasKey::Fit)));
         assert_eq!(dispatch(&press("?"), Context::default()), Some(Action::OpenSheet));
-        assert_eq!(dispatch(&press("x"), Context::default()), None);
+        assert_eq!(dispatch(&press("x"), Context::default()), None, "X only on a mask");
+        let on_mask = Context { on_mask: true, ..Context::default() };
+        assert_eq!(dispatch(&press("x"), on_mask), Some(Action::Restore));
     }
 
     #[test]

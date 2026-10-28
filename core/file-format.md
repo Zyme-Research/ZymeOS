@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [library, brush-designer, file-browser, composter, brush-format]
-updated: 2026-10-24
+updated: 2026-10-28
 ---
 
 # File format
@@ -32,7 +32,7 @@ updated: 2026-10-24
 
 ## 3. Leaning
 
-- **Adjustment layers** *(parked, 24 October 2026; #117)*: a layer that holds settings instead of pixels (`"kind": "adjust"`), applied at flatten to the composite of everything below it, as Photoshop's adjustment layers: a whole-canvas blur or noise, colour, hue/saturation/value, brightness/contrast, curves. It would keep `blend`, `opacity` (the amount) and `visible`, and could carry a greyscale mask chunk. A reader would skip a layer kind it doesn't know, and every save would also write a flattened `preview.png`. *Talked through in rumination [70] as "finishing layers", then parked by the author: a layer applied only once the composition is committed is a constraint (iOS Zyme's), not Z's; Z wants ordinary adjustment layers, usable any time. Not decided until it's picked up again.*
+- **Adjustment layers** *(parked, 24 October 2026; #117)*: a layer that holds settings instead of pixels (`"kind": "adjust"`), applied at flatten to the composite of everything below it, as Photoshop's adjustment layers: a whole-canvas blur or noise, colour, hue/saturation/value, brightness/contrast, curves. It would keep `blend`, `opacity` (the amount) and `visible`, and would carry the same `mask` entry pixel layers have (below, #132), unchanged. A reader would skip a layer kind it doesn't know, and every save would also write a flattened `preview.png`. *Talked through in rumination [70] as "finishing layers", then parked by the author: a layer applied only once the composition is committed is a constraint (iOS Zyme's), not Z's; Z wants ordinary adjustment layers, usable any time. Not decided until it's picked up again.*
 
 - **Bundle layout:**
 
@@ -84,11 +84,29 @@ updated: 2026-10-24
   - Layer names needn't be unique.
   - `derived_from` sits on the document as well as on each layer, as in `.zb`. *A whole composition can come from somewhere too.*
   - Readers ignore fields they don't know. A reader refuses a `zyme` version above its own.
+- **Layer masks** *(28 October 2026, #132, [85])*: a layer may carry a `mask`, a non-destructive cutout: a greyscale chunk that hides the layer's pixels without erasing them. It's an entry of the layer's own:
+
+  ```json
+  "mask": {
+    "chunk": "5d1e…a0",
+    "x": 0, "y": 0,
+    "width": 900, "height": 1200,
+    "default": 0,
+    "enabled": true
+  }
+  ```
+
+  - The chunk is an **8-bit greyscale PNG**, white showing the layer, black hiding it, in the same `chunks/` directory and named the same way (a mask and a layer that happened to encode the same bytes would share a file, harmlessly). Its `width`/`height` repeat its size and are checked like a layer's.
+  - It has **bounds of its own**: its corner at `x`/`y` **relative to the layer's corner**, so moving a layer rewrites only the layer's `x`/`y` and the mask goes with it. Everywhere outside its bounds the mask is `default` (0–255; 255 when absent). A layer without pixels of its own (an adjustment layer, later) would use the same entry, its corner being the canvas's.
+  - `enabled: false` keeps the mask but hides nothing (Photoshop's Shift + click). Absent, it's `true`.
+  - **Flattening multiplies the layer's alpha by the mask** before blending, `round(alpha × mask / 255)` per pixel, the same sum Apply mask bakes in, so applying a mask doesn't change the picture.
+  - A reader that doesn't know the field skips it, as it skips any unknown field, and shows the layer unmasked; the `zyme` version stays 1. Such a reader saving the file drops the mask.
+  - *Choices (#132):* the mask isn't trimmed on save: it's written at the bounds it has (in Z, the layer's own, which every brush, resize and warp keeps it at), since PNG packs a flat run into almost nothing and a trim would make a new chunk for every touch of the edge. A mask with no pixels is written as one pixel of its default. The `zyme-format` crate has it as `Mask` (`Layer::mask`), with `Mask::covering` (the same mask at given bounds), `Layer::masked` (the pixels as they show) and `Layer::apply_mask`.
 - **Chunks are 8-bit RGBA PNGs, sRGB, straight (not premultiplied) alpha.** *It's what scans, JPEGs and every image crate produce, and what other tools expect when someone opens a chunk directly. Revisit for 16-bit if levels show banding, as with brush masks.*
 - **The hash is over the PNG file's bytes**, not the decoded pixels. *Anyone can check a chunk with `b3sum` and nothing else, as with Git. The cost is that the same pixels encoded twice give two chunks, which is harmless.*
 - **Chunks are never overwritten.** Saving writes only chunks that don't exist yet, then writes `manifest.json.tmp` and renames it over `manifest.json`. *A crash mid-save leaves the old manifest pointing at chunks that all still exist. This is the commit and manifest-update speeds of §4.4; the live speed is the app's business.*
 - **Unreferenced chunks stay on disk** until garbage collection is decided (§4).
-- **Flattening:** start from a transparent canvas of the document's size; for each visible layer from the bottom, apply its blend mode, scale by its opacity, and composite source-over, all in sRGB space with straight alpha in and out. The separable blend formulas are the W3C Compositing and Blending ones. *Working in sRGB rather than linear light matches what Photoshop, Krita and GIMP do by default, so a flattened `.zyme` looks like the same stack in those tools.*
+- **Flattening:** start from a transparent canvas of the document's size; for each visible layer from the bottom, multiply its alpha by its enabled mask, apply its blend mode, scale by its opacity, and composite source-over, all in sRGB space with straight alpha in and out. The separable blend formulas are the W3C Compositing and Blending ones. *Working in sRGB rather than linear light matches what Photoshop, Krita and GIMP do by default, so a flattened `.zyme` looks like the same stack in those tools.*
 - **A flat image read as a `.zyme` is a one-layer document** the image's size, with `derived_from` set to its path. *That way importing a scan starts its lineage.*
 - **Code:** a `zyme-format` crate, no GPU, linked by every app that touches `.zyme`: the types, load, save, flatten to an RGBA buffer, and opening PNG/JPEG as one-layer documents.
 

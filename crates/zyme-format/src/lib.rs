@@ -9,22 +9,26 @@
 //! ├── manifest.json   size, layers bottom to top, lineage
 //! └── chunks/
 //!     └── <blake3>.png   8-bit RGBA, sRGB, straight alpha; never overwritten
+//!                        (a layer mask's: 8-bit greyscale)
 //! ```
 //!
 //! A layer's pixels are only reachable through [`Layer::pixels_mut`] and
 //! [`Layer::set_pixels`], which forget the layer's chunk. That's how saving
 //! knows which layers changed: an untouched layer keeps its chunk and costs
-//! nothing, a changed one is encoded and hashed into a new chunk.
+//! nothing, a changed one is encoded and hashed into a new chunk. A layer's
+//! [`Mask`] keeps its own chunk the same way.
 
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, BufReader, Cursor};
 use std::path::{Path, PathBuf};
 
+use std::borrow::Cow;
+
 use image::{ImageFormat, Rgb, RgbImage};
 use serde::{Deserialize, Deserializer, Serialize};
 
-pub use image::RgbaImage;
+pub use image::{GrayImage, RgbaImage};
 
 /// The format version this crate reads and writes.
 pub const VERSION: u32 = 1;
@@ -103,6 +107,32 @@ fn shown() -> bool {
     true
 }
 
+fn white() -> u8 {
+    u8::MAX
+}
+
+/// A layer's mask as the manifest records it, in the layer's entry. A
+/// reader that doesn't know the field skips it and shows the layer
+/// unmasked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ManifestMask {
+    /// The mask chunk's BLAKE3 hash: an 8-bit greyscale PNG.
+    pub chunk: String,
+    /// The chunk's corner, relative to the layer's corner (its `x`, `y`),
+    /// so moving a layer carries its mask.
+    pub x: i32,
+    pub y: i32,
+    /// The chunk's size.
+    pub width: u32,
+    pub height: u32,
+    /// The mask's value everywhere outside the chunk, 0–255.
+    #[serde(default = "white")]
+    pub default: u8,
+    /// A disabled mask is kept but hides nothing.
+    #[serde(default = "shown")]
+    pub enabled: bool,
+}
+
 /// A layer as the manifest records it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ManifestLayer {
@@ -113,6 +143,8 @@ pub struct ManifestLayer {
     /// The chunk's size, so a reader can lay out a document without decoding.
     pub width: u32,
     pub height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<ManifestMask>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -128,9 +160,108 @@ pub struct Manifest {
     pub layers: Vec<ManifestLayer>,
 }
 
+/// `alpha` scaled by a mask's `value`, both 0–255 as 0–1, rounded: how a
+/// mask hides a pixel, in a flatten and when it's applied.
+pub fn mask_alpha(alpha: u8, value: u8) -> u8 {
+    ((u32::from(alpha) * u32::from(value) + 127) / 255) as u8
+}
+
+/// A layer mask: greyscale, white shows the layer's pixels, black hides
+/// them, without erasing them. Its pixels have bounds of their own, their
+/// corner at (`x`, `y`) relative to the layer's corner, and everywhere
+/// outside them it's `default`. A flatten multiplies the layer's alpha by
+/// it. The same mask any layer kind can carry, pixels or not.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mask {
+    pub x: i32,
+    pub y: i32,
+    pub default: u8,
+    /// Off, it's kept but hides nothing.
+    pub enabled: bool,
+    pixels: GrayImage,
+    /// The chunk holding `pixels`, while they're unchanged since the last
+    /// load or save.
+    chunk: Option<String>,
+}
+
+impl Mask {
+    /// An enabled mask of `pixels` with its corner at (`x`, `y`) on the
+    /// layer, `default` outside them.
+    pub fn new(x: i32, y: i32, pixels: GrayImage, default: u8) -> Mask {
+        Mask { x, y, default, enabled: true, pixels, chunk: None }
+    }
+
+    pub fn pixels(&self) -> &GrayImage {
+        &self.pixels
+    }
+
+    /// The pixels, to change. The mask gets a new chunk on the next save.
+    pub fn pixels_mut(&mut self) -> &mut GrayImage {
+        self.chunk = None;
+        &mut self.pixels
+    }
+
+    /// Replaces the pixels; the size may change.
+    pub fn set_pixels(&mut self, pixels: GrayImage) {
+        self.chunk = None;
+        self.pixels = pixels;
+    }
+
+    pub fn chunk(&self) -> Option<&str> {
+        self.chunk.as_deref()
+    }
+
+    /// The mask's value at (`x`, `y`) in the layer's own pixels.
+    pub fn at(&self, x: i64, y: i64) -> u8 {
+        let (mx, my) = (x - i64::from(self.x), y - i64::from(self.y));
+        match (u32::try_from(mx), u32::try_from(my)) {
+            (Ok(mx), Ok(my)) if mx < self.pixels.width() && my < self.pixels.height() => {
+                self.pixels.as_raw()[my as usize * self.pixels.width() as usize + mx as usize]
+            }
+            _ => self.default,
+        }
+    }
+
+    /// The same mask with its pixels exactly `width` × `height` at the
+    /// layer's corner: cut down, or filled out with `default`. It hides
+    /// the same within those bounds.
+    pub fn covering(&self, width: u32, height: u32) -> Mask {
+        if (self.x, self.y) == (0, 0) && self.pixels.dimensions() == (width, height) {
+            return self.clone();
+        }
+        let pixels = GrayImage::from_fn(width, height, |x, y| image::Luma([self.at(i64::from(x), i64::from(y))]));
+        Mask { pixels, chunk: None, x: 0, y: 0, ..*self }
+    }
+
+    /// Black for white: what it hid shows and what showed is hidden.
+    pub fn invert(&mut self) {
+        self.pixels_mut().iter_mut().for_each(|value| *value = u8::MAX - *value);
+        self.default = u8::MAX - self.default;
+    }
+
+    /// The same mask and the same pixels, enabled or not alike.
+    pub fn same(&self, other: &Mask) -> bool {
+        (self.x, self.y, self.default, self.enabled) == (other.x, other.y, other.default, other.enabled)
+            && self.pixels == other.pixels
+    }
+
+    /// Scales the alpha of `row` (RGBA bytes, the layer's row `y` from its
+    /// column `x`) by the mask.
+    fn hide_row(&self, row: &mut [u8], x: i64, y: i64) {
+        for (i, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let value = self.at(x + i as i64, y);
+            if value != u8::MAX {
+                pixel[3] = mask_alpha(pixel[3], value);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layer {
     pub props: LayerProps,
+    /// Its mask, if it has one.
+    pub mask: Option<Mask>,
     pixels: RgbaImage,
     /// The chunk holding `pixels`, while they're unchanged since the last
     /// load or save.
@@ -149,11 +280,37 @@ impl Layer {
             visible: true,
             derived_from: None,
         };
-        Layer { props, pixels, chunk: None }
+        Layer { props, mask: None, pixels, chunk: None }
     }
 
     pub fn pixels(&self) -> &RgbaImage {
         &self.pixels
+    }
+
+    /// The pixels as they show: with an enabled mask, their alpha times
+    /// the mask's; otherwise the pixels themselves.
+    pub fn masked(&self) -> Cow<'_, RgbaImage> {
+        let Some(mask) = self.mask.as_ref().filter(|mask| mask.enabled) else { return Cow::Borrowed(&self.pixels) };
+        let mut pixels = self.pixels.clone();
+        let stride = pixels.width() as usize * 4;
+        if stride > 0 {
+            for (y, row) in pixels.chunks_exact_mut(stride).enumerate() {
+                mask.hide_row(row, 0, y as i64);
+            }
+        }
+        Cow::Owned(pixels)
+    }
+
+    /// Apply mask: an enabled mask is baked into the pixels' alpha, and
+    /// either way it's gone. True if there was one.
+    pub fn apply_mask(&mut self) -> bool {
+        let Some(mask) = &self.mask else { return false };
+        if mask.enabled {
+            let pixels = self.masked().into_owned();
+            self.set_pixels(pixels);
+        }
+        self.mask = None;
+        true
     }
 
     /// The pixels, to change. The layer gets a new chunk on the next save.
@@ -246,8 +403,12 @@ pub fn load_manifest(dir: &Path) -> Result<Manifest, Error> {
         return Err(Error::Version(manifest.zyme));
     }
     // The name becomes a path, so it must be a hash and nothing else.
-    if let Some(bad) = manifest.layers.iter().find(|layer| !is_hash(&layer.chunk)) {
-        return Err(Error::Chunk(format!("\"{}\" isn't a BLAKE3 hash", bad.chunk)));
+    let chunks = manifest
+        .layers
+        .iter()
+        .flat_map(|layer| std::iter::once(&layer.chunk).chain(layer.mask.as_ref().map(|mask| &mask.chunk)));
+    if let Some(bad) = chunks.into_iter().find(|chunk| !is_hash(chunk)) {
+        return Err(Error::Chunk(format!("\"{bad}\" isn't a BLAKE3 hash")));
     }
     Ok(manifest)
 }
@@ -260,8 +421,22 @@ pub fn load(dir: &Path) -> Result<Document, Error> {
         .layers
         .into_iter()
         .map(|entry| {
-            let pixels = read_chunk(dir, &entry)?;
-            Ok(Layer { props: entry.props, pixels, chunk: Some(entry.chunk) })
+            let pixels = read_chunk(dir, &entry.chunk, &entry.props.name, (entry.width, entry.height))?;
+            let mask = match entry.mask {
+                Some(mask) => {
+                    let pixels = read_chunk(dir, &mask.chunk, &entry.props.name, (mask.width, mask.height))?;
+                    Some(Mask {
+                        x: mask.x,
+                        y: mask.y,
+                        default: mask.default,
+                        enabled: mask.enabled,
+                        pixels: pixels.to_luma8(),
+                        chunk: Some(mask.chunk),
+                    })
+                }
+                None => None,
+            };
+            Ok(Layer { props: entry.props, mask, pixels: pixels.to_rgba8(), chunk: Some(entry.chunk) })
         })
         .collect::<Result<_, Error>>()?;
     Ok(Document { width: manifest.width, height: manifest.height, derived_from: manifest.derived_from, layers })
@@ -301,11 +476,16 @@ pub fn save(dir: &Path, doc: &mut Document) -> Result<(), Error> {
             Some(hash) => hash,
             None => write_chunk(dir, &layer.pixels)?,
         };
+        let mask = match &mut layer.mask {
+            Some(mask) => Some(save_mask(dir, mask)?),
+            None => None,
+        };
         layers.push(ManifestLayer {
             props: layer.props.clone(),
             chunk: hash.clone(),
             width: layer.pixels.width(),
             height: layer.pixels.height(),
+            mask,
         });
         layer.chunk = Some(hash);
     }
@@ -318,6 +498,30 @@ pub fn save(dir: &Path, doc: &mut Document) -> Result<(), Error> {
     };
     let json = serde_json::to_string_pretty(&manifest).map_err(Error::Manifest)?;
     write_atomic(&dir.join(MANIFEST), (json + "\n").as_bytes())
+}
+
+/// Writes a mask's chunk, unless it's there already, and gives back its
+/// manifest entry. A mask with no pixels is written as one pixel of its
+/// default, which hides the same.
+fn save_mask(dir: &Path, mask: &mut Mask) -> Result<ManifestMask, Error> {
+    if mask.pixels.width() == 0 || mask.pixels.height() == 0 {
+        mask.set_pixels(GrayImage::from_pixel(1, 1, image::Luma([mask.default])));
+    }
+    let kept = mask.chunk.take().filter(|hash| chunk_path(dir, hash).is_file());
+    let hash = match kept {
+        Some(hash) => hash,
+        None => write_chunk(dir, &mask.pixels)?,
+    };
+    mask.chunk = Some(hash.clone());
+    Ok(ManifestMask {
+        chunk: hash,
+        x: mask.x,
+        y: mask.y,
+        width: mask.pixels.width(),
+        height: mask.pixels.height(),
+        default: mask.default,
+        enabled: mask.enabled,
+    })
 }
 
 /// Writes `doc` as a whole new bundle at `path`, replacing whatever is
@@ -500,8 +704,17 @@ fn composite(rows: &mut [u8], stride: usize, layer: &Layer, paint: &Paint, clip:
     let backdrops =
         rows.chunks_exact_mut(stride).skip((lines.start - clip.1) as usize).take((lines.end - lines.start) as usize);
     let sources = layer.pixels.chunks_exact(width as usize * 4).skip((lines.start - y) as usize);
-    for (backdrop, source) in backdrops.zip(sources) {
-        let (backdrop, source) = (&mut backdrop[onto.clone()], &source[from.clone()]);
+    // A mask hides the source's pixels as they're painted, a row at a time.
+    let mask = layer.mask.as_ref().filter(|mask| mask.enabled);
+    let mut hidden = Vec::new();
+    for ((backdrop, source), row) in backdrops.zip(sources).zip(lines.start - y..) {
+        let (backdrop, mut source) = (&mut backdrop[onto.clone()], &source[from.clone()]);
+        if let Some(mask) = mask {
+            hidden.clear();
+            hidden.extend_from_slice(source);
+            mask.hide_row(&mut hidden, columns.start - x, row);
+            source = &hidden;
+        }
         match paint.mode {
             Blend::Normal => paint.row(backdrop, source, |cb, cs| Blend::Normal.apply(cb, cs)),
             Blend::Multiply => paint.row(backdrop, source, |cb, cs| Blend::Multiply.apply(cb, cs)),
@@ -613,29 +826,31 @@ fn chunk_path(dir: &Path, hash: &str) -> PathBuf {
     dir.join(CHUNKS).join(format!("{hash}.png"))
 }
 
-fn read_chunk(dir: &Path, entry: &ManifestLayer) -> Result<RgbaImage, Error> {
-    let bytes = fs::read(chunk_path(dir, &entry.chunk))
-        .map_err(|e| Error::Chunk(format!("{} for layer \"{}\": {e}", entry.chunk, entry.props.name)))?;
-    if blake3::hash(&bytes).to_hex().as_str() != entry.chunk {
-        return Err(Error::Chunk(format!("{} doesn't match its hash: the file is damaged", entry.chunk)));
+fn read_chunk(dir: &Path, hash: &str, layer: &str, size: (u32, u32)) -> Result<image::DynamicImage, Error> {
+    let bytes =
+        fs::read(chunk_path(dir, hash)).map_err(|e| Error::Chunk(format!("{hash} for layer \"{layer}\": {e}")))?;
+    if blake3::hash(&bytes).to_hex().as_str() != hash {
+        return Err(Error::Chunk(format!("{hash} doesn't match its hash: the file is damaged")));
     }
-    let pixels = image::load_from_memory_with_format(&bytes, ImageFormat::Png)?.to_rgba8();
-    if pixels.dimensions() != (entry.width, entry.height) {
+    let pixels = image::load_from_memory_with_format(&bytes, ImageFormat::Png)?;
+    if (pixels.width(), pixels.height()) != size {
         return Err(Error::Chunk(format!(
-            "{} is {}×{}, the manifest says {}×{}",
-            entry.chunk,
+            "{hash} is {}×{}, the manifest says {}×{}",
             pixels.width(),
             pixels.height(),
-            entry.width,
-            entry.height
+            size.0,
+            size.1
         )));
     }
     Ok(pixels)
 }
 
-/// Encodes the pixels as a PNG chunk named by its hash, writing it only if
-/// it isn't there already, and returns the hash.
-fn write_chunk(dir: &Path, pixels: &RgbaImage) -> Result<String, Error> {
+/// Encodes the pixels (RGBA, or a mask's greyscale) as a PNG chunk named by
+/// its hash, writing it only if it isn't there already, and returns the hash.
+fn write_chunk<P>(dir: &Path, pixels: &image::ImageBuffer<P, Vec<u8>>) -> Result<String, Error>
+where
+    P: image::PixelWithColorType<Subpixel = u8>,
+{
     let mut bytes = Vec::new();
     pixels.write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)?;
     let hash = blake3::hash(&bytes).to_hex().to_string();
@@ -714,6 +929,86 @@ mod tests {
         save(&scratch.bundle(), &mut doc).expect("save");
         assert!(is_bundle(&scratch.bundle()));
         assert_eq!(load(&scratch.bundle()).expect("load"), doc);
+    }
+
+    /// A layer half hidden by a mask: its left column shows, its right is
+    /// hidden, and below its chunk the default shows half.
+    fn masked() -> Document {
+        let mut doc = Document::new(2, 3);
+        let mut layer = Layer::new("cut out", solid(2, 3, [200, 50, 10, 255]));
+        let pixels = GrayImage::from_fn(2, 2, |x, _| image::Luma([if x == 0 { 255 } else { 0 }]));
+        layer.mask = Some(Mask::new(0, 0, pixels, 128));
+        doc.layers.push(layer);
+        doc
+    }
+
+    #[test]
+    fn a_masked_layer_round_trips_and_flattens() {
+        let scratch = Scratch::new("masked");
+        let mut doc = masked();
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let loaded = load(&scratch.bundle()).expect("load");
+        assert_eq!(loaded, doc);
+        assert!(loaded.layers[0].mask.as_ref().is_some_and(|mask| mask.chunk().is_some()));
+        let flat = flatten(&loaded);
+        assert_eq!(*flat.get_pixel(0, 0), Rgba([200, 50, 10, 255]));
+        assert_eq!(flat.get_pixel(1, 1)[3], 0);
+        assert_eq!(flat.get_pixel(0, 2)[3], 128);
+        // An unchanged mask keeps its chunk: saving again adds nothing.
+        let chunks = chunk_count(&scratch.bundle());
+        save(&scratch.bundle(), &mut doc).expect("save again");
+        assert_eq!(chunk_count(&scratch.bundle()), chunks);
+    }
+
+    #[test]
+    fn a_disabled_mask_hides_nothing_and_apply_bakes_it() {
+        let mut doc = masked();
+        let shown = flatten(&doc);
+        if let Some(mask) = &mut doc.layers[0].mask {
+            mask.enabled = false;
+        }
+        assert_eq!(flatten(&doc).get_pixel(1, 1)[3], 255);
+        if let Some(mask) = &mut doc.layers[0].mask {
+            mask.enabled = true;
+        }
+        assert!(doc.layers[0].apply_mask());
+        assert!(doc.layers[0].mask.is_none());
+        assert_eq!(flatten(&doc), shown);
+        assert_eq!(doc.layers[0].pixels().get_pixel(1, 0)[3], 0);
+    }
+
+    #[test]
+    fn covering_and_invert_keep_what_the_mask_hides() {
+        let mut mask = Mask::new(1, -1, GrayImage::from_pixel(1, 2, image::Luma([10])), 200);
+        let covered = mask.covering(3, 2);
+        assert_eq!((covered.x, covered.y, covered.pixels().dimensions()), (0, 0, (3, 2)));
+        for (x, y) in [(0, 0), (1, 0), (2, 0), (1, 1), (5, 5)] {
+            assert_eq!(covered.at(x, y), mask.at(x, y), "at {x},{y}");
+        }
+        mask.invert();
+        assert_eq!((mask.at(1, 0), mask.at(0, 0)), (245, 55));
+    }
+
+    #[test]
+    fn a_reader_without_masks_still_opens_a_masked_piece() {
+        let scratch = Scratch::new("old-reader");
+        let mut doc = masked();
+        save(&scratch.bundle(), &mut doc).expect("save");
+        // A manifest layer as it was before masks: the field is skipped.
+        #[derive(Deserialize)]
+        struct OldLayer {
+            chunk: String,
+            width: u32,
+        }
+        #[derive(Deserialize)]
+        struct OldManifest {
+            layers: Vec<OldLayer>,
+        }
+        let json = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");
+        assert!(json.contains("\"mask\""));
+        let old: OldManifest = serde_json::from_str(&json).expect("old reader");
+        assert_eq!(old.layers[0].width, 2);
+        assert_eq!(Some(old.layers[0].chunk.as_str()), doc.layers[0].chunk());
     }
 
     #[test]

@@ -23,10 +23,14 @@ pub enum Effect {
     Noise(u64),
     /// Transparency.
     Erase,
+    /// One colour everywhere: what Erase and its restore reveal on a mask
+    /// (black hides, white shows; `Canvas` paints a mask as opaque grey).
+    Flat(Rgba<u8>),
 }
 
 enum Target {
     Pixels(RgbaImage),
+    Flat(Rgba<u8>),
     Clear,
 }
 
@@ -46,6 +50,7 @@ impl Reveal {
             Effect::Blur(radius) => Target::Pixels(blur(layer, radius)),
             Effect::Noise(seed) => Target::Pixels(noise(layer, seed)),
             Effect::Erase => Target::Clear,
+            Effect::Flat(colour) => Target::Flat(colour),
         };
         let radius = settings.size / 2.0;
         Reveal {
@@ -90,6 +95,7 @@ impl Reveal {
                 let before = *self.before.get_pixel(px, py);
                 let pixel = match &self.target {
                     Target::Pixels(target) => mix(before, *target.get_pixel(px, py), k),
+                    Target::Flat(colour) => mix(before, *colour, k),
                     Target::Clear => {
                         let mut cleared = before;
                         cleared[3] = (f32::from(before[3]) * (1.0 - k)).round() as u8;

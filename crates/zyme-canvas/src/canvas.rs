@@ -30,6 +30,7 @@ use crate::brush::{self, Settings};
 use crate::camera::{Camera, Hand};
 use crate::history::Cap;
 use crate::keys::{CanvasKey, SelectKey, ShiftKey};
+use crate::mask;
 use crate::outline::{Finish, Lasso, Marquee, Outline, Trace};
 use crate::piece::{Anchor, Piece};
 use crate::rect::Rect;
@@ -65,6 +66,12 @@ enum Stroke {
         /// The layer's kept warp, taken out for the drag: a resize ends it,
         /// a back-out puts it back.
         bend: Option<Bend>,
+        /// The layer's mask as the press found it, for a back-out, and as
+        /// opaque grey covering `source` (`mask::proxy`), whole and
+        /// averaged down as `small` is: resampled with the pixels.
+        mask: Option<zyme_format::Mask>,
+        mask_source: Option<RgbaImage>,
+        mask_small: Option<RgbaImage>,
         /// As a warp drag's: the display scale, fixed at the press, and the
         /// source averaged down near it.
         scale: f32,
@@ -91,6 +98,8 @@ enum Stroke {
         /// the gesture: only the release is at full resolution.
         scale: f32,
         small: Option<RgbaImage>,
+        /// The bend's mask averaged down, as `small` is.
+        mask_small: Option<RgbaImage>,
         bent: bool,
         /// The lattice has moved since the layer last showed it.
         stale: bool,
@@ -167,6 +176,12 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// The outline being drawn by Marquee or Lasso: during its press, or
     /// between a polygon's clicks.
     outline: Option<Outline>,
+    /// Erase on a mask restores (paints white) rather than conceals.
+    pub restore: bool,
+    /// A brush stroke on the current layer's mask: the mask as opaque grey
+    /// (`mask::proxy`), which the stroke works and the mask is copied
+    /// back from.
+    mask_stroke: Option<RgbaImage>,
 }
 
 /// Feather's radius until an app changes it, in canvas pixels.
@@ -200,6 +215,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             marquee: Marquee::default(),
             lasso: Lasso::default(),
             outline: None,
+            restore: false,
+            mask_stroke: None,
         }
     }
 
@@ -223,6 +240,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.pan = None;
         self.resize = None;
         self.outline = None;
+        self.mask_stroke = None;
         self.camera.set_canvas(size.0, size.1);
         self.camera.fit();
         self.set_selection(None);
@@ -435,13 +453,40 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
     }
 
+    /// Does a command on the current layer's mask (`MaskOp`), one undo step.
+    /// Not during a press. True if it changed anything: false with no
+    /// layer, no mask to act on (or one already there, for Add), or no
+    /// selection for Mask from selection.
+    pub fn mask_op(&mut self, op: mask::MaskOp) -> bool {
+        if self.pressing() {
+            return false;
+        }
+        let piece = &mut self.piece;
+        match op {
+            mask::MaskOp::Add => piece.add_mask(self.selection.as_ref()),
+            mask::MaskOp::FromSelection => {
+                self.selection.as_ref().is_some_and(|selection| piece.mask_from_selection(selection))
+            }
+            mask::MaskOp::Apply => piece.apply_mask(),
+            mask::MaskOp::Delete => piece.delete_mask(),
+            mask::MaskOp::Toggle => piece.toggle_mask(),
+            mask::MaskOp::Invert => piece.invert_mask(),
+        }
+    }
+
+    /// Cut to a new layer, masked (`Piece::cut_masked`): Z's Cut. Not
+    /// during a press, or with nothing selected.
+    pub fn cut_masked(&mut self) -> bool {
+        !self.pressing() && self.selection.as_ref().is_some_and(|selection| self.piece.cut_masked(selection))
+    }
+
     /// What Export as PNG writes: the selection's part of the current
     /// layer, or with nothing selected the whole layer, trimmed to what
     /// shows at the layer's own resolution (`selection::part`). `None`
     /// with no layer or nothing showing.
     pub fn part(&self) -> Option<RgbaImage> {
         let layer = self.piece.layer()?;
-        selection::part(layer.pixels(), (layer.props.x, layer.props.y), self.selection.as_ref())
+        selection::part(&layer.masked(), (layer.props.x, layer.props.y), self.selection.as_ref())
     }
 
     /// The marching ants at the zoom now: the dash length, in canvas
@@ -552,7 +597,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             // A node taken but not moved: the lattice stays as it was.
             Some(Stroke::Warp { bend, .. }) => self.piece.keep_bend(bend),
             // The layer as the press found it, byte for byte, and its warp.
-            Some(Stroke::Scale { start, source, bend, .. }) => self.unscale(start, source, bend),
+            Some(Stroke::Scale { start, source, bend, mask, .. }) => self.unscale(start, source, bend, mask),
             _ => {}
         }
         self.piece.drop_below();
@@ -561,11 +606,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     }
 
     /// Puts the current layer back as a resize's press found it: `source`
-    /// at `start`, with its kept warp.
-    fn unscale(&mut self, start: Rect, source: RgbaImage, bend: Option<Bend>) {
+    /// at `start`, with its mask and its kept warp.
+    fn unscale(&mut self, start: Rect, source: RgbaImage, bend: Option<Bend>, mask: Option<zyme_format::Mask>) {
         let old = self.piece.layer_rect();
         if let Some(layer) = self.piece.layer_mut() {
             layer.set_pixels(source);
+            layer.mask = mask;
             (layer.props.x, layer.props.y) = (start.x0, start.y0);
         }
         self.piece.repixeled();
@@ -603,11 +649,16 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             return Pressed::Spent;
         }
         let kind = self.tool.kind();
+        // A brush on a targeted mask paints the mask, not the pixels.
+        let on_mask = kind.is_brush() && self.piece.on_mask();
         // With undo on, the layer as the press finds it, before it grows.
         self.piece.begin_step();
-        // Smudge and Blur reach the whole canvas: the layer grows to cover
-        // it for the stroke, and is trimmed at the release.
-        if kind.reaches_the_canvas() {
+        if on_mask {
+            // The mask lines up with the pixels; it never needs the canvas.
+            self.piece.cover_mask();
+        } else if kind.reaches_the_canvas() {
+            // Smudge and Blur reach the whole canvas: the layer grows to
+            // cover it for the stroke, and is trimmed at the release.
             self.piece.grow_to_canvas();
         }
         // A brush changes the layer's pixels: its kept warp ends, even if
@@ -618,13 +669,19 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         let Some(layer) = self.piece.layer() else { return Pressed::NoLayer };
         let at = (layer.props.x, layer.props.y);
         let settings = self.stroke_settings();
+        self.mask_stroke = layer.mask.as_ref().filter(|_| on_mask).map(|mask| mask::proxy(mask.pixels()));
+        let pixels = self.mask_stroke.as_ref().unwrap_or(layer.pixels());
+        // On a mask, Erase conceals (black), or restoring shows (white).
+        let erase = match (on_mask, self.restore) {
+            (false, _) => Effect::Erase,
+            (true, false) => Effect::Flat(mask::CONCEAL),
+            (true, true) => Effect::Flat(mask::REVEAL),
+        };
         self.stroke = match kind {
             Kind::Move => self.grip(x, y).or(Some(Stroke::Move { from: (x, y), start: at })),
-            Kind::Blur => Some(Stroke::Reveal(Reveal::begin(layer.pixels(), Effect::Blur(settings.radius), settings))),
-            Kind::Noise => {
-                Some(Stroke::Reveal(Reveal::begin(layer.pixels(), Effect::Noise(fastrand::u64(..)), settings)))
-            }
-            Kind::Erase => Some(Stroke::Reveal(Reveal::begin(layer.pixels(), Effect::Erase, settings))),
+            Kind::Blur => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Blur(settings.radius), settings))),
+            Kind::Noise => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Noise(fastrand::u64(..)), settings))),
+            Kind::Erase => Some(Stroke::Reveal(Reveal::begin(pixels, erase, settings))),
             Kind::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, fastrand::u64(..)))),
             Kind::Warp => self.grab(x, y),
             Kind::Marquee | Kind::Lasso => None,
@@ -752,11 +809,18 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }?;
         let bend = match self.piece.take_bend() {
             Some(bend) => bend,
-            None => Bend::new(self.piece.layer()?.pixels().clone()),
+            None => {
+                let layer = self.piece.layer()?;
+                let mut bend = Bend::new(layer.pixels().clone());
+                let (width, height) = layer.pixels().dimensions();
+                bend.mask = layer.mask.as_ref().map(|mask| mask::proxy(mask.covering(width, height).pixels()));
+                bend
+            }
         };
         let scale = zoom.min(1.0);
         let small = warp::shrink(&bend.source, scale);
-        Some(Stroke::Warp { node, bend, at, scale, small, bent: false, stale: false })
+        let mask_small = bend.mask.as_ref().and_then(|mask| warp::shrink(mask, scale));
+        Some(Stroke::Warp { node, bend, at, scale, small, mask_small, bent: false, stale: false })
     }
 
     /// A Move press at (`x`, `y`) on the canvas: the handle of the current
@@ -766,11 +830,29 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         let start = self.grips()?;
         let zoom = self.camera.zoom();
         let handle = Handle::at(start, x, y, HANDLE_REACH / zoom)?;
-        let source = self.piece.layer()?.pixels().clone();
+        let layer = self.piece.layer()?;
+        let source = layer.pixels().clone();
+        let mask = layer.mask.clone();
+        let mask_source =
+            mask.as_ref().map(|mask| mask::proxy(mask.covering(source.width(), source.height()).pixels()));
         let bend = self.piece.take_bend();
         let scale = zoom.min(1.0);
         let small = warp::shrink(&source, scale);
-        Some(Stroke::Scale { handle, from: (x, y), start, source, bend, scale, small, to: start, stale: false })
+        let mask_small = mask_source.as_ref().and_then(|mask| warp::shrink(mask, scale));
+        Some(Stroke::Scale {
+            handle,
+            from: (x, y),
+            start,
+            source,
+            bend,
+            mask,
+            mask_source,
+            mask_small,
+            scale,
+            small,
+            to: start,
+            stale: false,
+        })
     }
 
     /// The current layer's bounds, where its handles are, while a Move tool
@@ -806,12 +888,28 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         let Some(layer) = self.piece.layer_mut() else { return };
         let (lx, ly) = (x - layer.props.x as f32, y - layer.props.y as f32);
         match stroke {
+            // On a mask, the stroke works its stand-in, and what changed
+            // is copied into the mask.
             Stroke::Reveal(reveal) => {
-                let changed = reveal.to(layer.pixels_mut(), lx, ly);
+                let changed = match (&mut self.mask_stroke, &mut layer.mask) {
+                    (Some(proxy), Some(mask)) => {
+                        let changed = reveal.to(proxy, lx, ly);
+                        mask::copy_back(proxy, mask.pixels_mut(), changed);
+                        changed
+                    }
+                    _ => reveal.to(layer.pixels_mut(), lx, ly),
+                };
                 self.piece.touch_layer(changed);
             }
             Stroke::Smudge(smudge) => {
-                let changed = smudge.to(layer.pixels_mut(), lx, ly);
+                let changed = match (&mut self.mask_stroke, &mut layer.mask) {
+                    (Some(proxy), Some(mask)) => {
+                        let changed = smudge.to(proxy, lx, ly);
+                        mask::copy_back(proxy, mask.pixels_mut(), changed);
+                        changed
+                    }
+                    _ => smudge.to(layer.pixels_mut(), lx, ly),
+                };
                 self.piece.touch_layer(changed);
             }
             Stroke::Move { from, start } => {
@@ -850,7 +948,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// It has the full warp's mesh and bounds, so the release changes only
     /// its sharpness. Only the part in the view is drawn.
     fn preview_warp(&mut self) {
-        let Some(Stroke::Warp { bend, at, scale, small, stale, .. }) = &mut self.stroke else { return };
+        let Some(Stroke::Warp { bend, at, scale, small, mask_small, stale, .. }) = &mut self.stroke else { return };
         if !std::mem::take(stale) {
             return;
         }
@@ -860,8 +958,14 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         });
         let (shown, (width, height), dx, dy) =
             warp::preview(small.as_ref().unwrap_or(&bend.source), &bend.lattice, *scale, seen);
+        // The mask bends with the pixels, through the same mesh.
+        let mask = bend.mask.as_ref().map(|mask| {
+            let (shown, ..) = warp::preview(mask_small.as_ref().unwrap_or(mask), &bend.lattice, *scale, seen);
+            stand_in(&shown, width, height)
+        });
         let old = self.piece.layer_rect();
         let Some(layer) = self.piece.layer_mut() else { return };
+        set_mask(layer, mask);
         if shown.dimensions() == (width, height) {
             // At full scale the preview is the warp itself.
             layer.set_pixels(shown);
@@ -883,7 +987,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// shows its preview. The rectangle is the release's, so the release
     /// changes only its sharpness.
     fn preview_scale(&mut self) {
-        let Some(Stroke::Scale { source, small, scale, to, stale, .. }) = &mut self.stroke else { return };
+        let Some(Stroke::Scale { source, small, mask_source, mask_small, scale, to, stale, .. }) = &mut self.stroke
+        else {
+            return;
+        };
         if !std::mem::take(stale) {
             return;
         }
@@ -902,8 +1009,13 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             ]
         });
         let preview = scale::resample(small.as_ref().unwrap_or(source), pw, ph, window);
+        // The mask resamples with the pixels.
+        let mask = mask_source
+            .as_ref()
+            .map(|mask| stand_in(&scale::resample(mask_small.as_ref().unwrap_or(mask), pw, ph, window), width, height));
         let old = self.piece.layer_rect();
         let Some(layer) = self.piece.layer_mut() else { return };
+        set_mask(layer, mask);
         if (pw, ph) == (width, height) {
             layer.set_pixels(preview);
             self.piece.repixeled();
@@ -922,13 +1034,17 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// at full resolution to the rectangle under the hand. It spends
     /// nothing, and its kept warp ends: the resampled layer is just pixels.
     /// A drag that ends where it started leaves the layer as it was.
-    fn commit_scale(&mut self, start: Rect, source: RgbaImage, bend: Option<Bend>, to: Rect) {
+    fn commit_scale(&mut self, start: Rect, sources: (RgbaImage, Option<RgbaImage>), held: Held, to: Rect) {
+        let (source, mask_source) = sources;
         if to == start {
-            return self.unscale(start, source, bend);
+            return self.unscale(start, source, held.0, held.1);
         }
-        let pixels = scale::resample(&source, (to.x1 - to.x0) as u32, (to.y1 - to.y0) as u32, None);
+        let (width, height) = ((to.x1 - to.x0) as u32, (to.y1 - to.y0) as u32);
+        let pixels = scale::resample(&source, width, height, None);
+        let mask = mask_source.map(|mask| mask::read_back(&scale::resample(&mask, width, height, None)));
         let old = self.piece.layer_rect();
         if let Some(layer) = self.piece.layer_mut() {
+            set_mask(layer, mask);
             layer.set_pixels(pixels);
             (layer.props.x, layer.props.y) = (to.x0, to.y0);
         }
@@ -955,8 +1071,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// source's corner now relative to the bent layer's.
     fn commit_warp(&mut self, mut bend: Bend, at: (i32, i32)) {
         let (pixels, dx, dy) = warp::warp(&bend.source, &bend.lattice);
+        let mask = bend.mask.as_ref().map(|mask| mask::read_back(&warp::warp(mask, &bend.lattice).0));
         let old = self.piece.layer_rect();
         if let Some(layer) = self.piece.layer_mut() {
+            set_mask(layer, mask);
             layer.set_pixels(pixels);
             (layer.props.x, layer.props.y) = (at.0 + dx, at.1 + dy);
         }
@@ -1003,6 +1121,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.piece.drop_below();
         // A layer grown for the stroke goes back to what it covers.
         self.piece.trim();
+        self.mask_stroke = None;
         let Some(stroke) = self.stroke.take() else { return false };
         let marked = match stroke {
             Stroke::Reveal(_) | Stroke::Smudge(_) => true,
@@ -1014,8 +1133,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 }
                 bent
             }
-            Stroke::Scale { start, source, bend, to, .. } => {
-                self.commit_scale(start, source, bend, to);
+            Stroke::Scale { start, source, bend, mask, mask_source, to, .. } => {
+                self.commit_scale(start, (source, mask_source), (bend, mask), to);
                 false
             }
             Stroke::Move { .. } | Stroke::Outline => false,
@@ -1066,6 +1185,28 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
         }
         path
+    }
+}
+
+/// What a layer resize's back-out puts back besides its pixels: the kept
+/// warp and the mask as the press found them.
+type Held = (Option<Bend>, Option<zyme_format::Mask>);
+
+/// A mask's stand-in, previewed at a smaller size, stretched back to the
+/// layer's `width` × `height` and read back as a mask.
+fn stand_in(preview: &RgbaImage, width: u32, height: u32) -> image::GrayImage {
+    if preview.dimensions() == (width, height) {
+        return mask::read_back(preview);
+    }
+    mask::read_back(&warp::enlarge(preview, width, height, RgbaImage::new(0, 0)))
+}
+
+/// `layer`'s mask's pixels become `pixels`, covering the layer's from its
+/// corner; nothing without either.
+fn set_mask(layer: &mut zyme_format::Layer, pixels: Option<image::GrayImage>) {
+    if let (Some(mask), Some(pixels)) = (&mut layer.mask, pixels) {
+        mask.set_pixels(pixels);
+        (mask.x, mask.y) = (0, 0);
     }
 }
 
@@ -3076,5 +3217,260 @@ mod tests {
         assert!(studio.selecting(SelectKey::Feather));
         assert!(studio.selecting(SelectKey::Cut));
         assert!(studio.undo() && studio.undo() && studio.undo());
+    }
+
+    /// A layer's props, pixels and mask (its place, default, switch and
+    /// pixels), for comparing byte for byte.
+    type Masked = Vec<(zyme_format::LayerProps, RgbaImage, Option<(i32, i32, u8, bool, GrayImage)>)>;
+
+    fn masked(studio: &Studio) -> Masked {
+        studio
+            .piece
+            .doc
+            .layers
+            .iter()
+            .map(|layer| {
+                let mask = layer.mask.as_ref().map(|m| (m.x, m.y, m.default, m.enabled, m.pixels().clone()));
+                (layer.props.clone(), layer.pixels().clone(), mask)
+            })
+            .collect()
+    }
+
+    /// The single 200 × 200 layer (700..900 × 900..1100) with undo on, a
+    /// mask hiding its right half (from a selection), and the mask
+    /// targeted.
+    fn masked_studio() -> Studio {
+        let mut studio = studio_with_a_layer();
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        assert!(studio.select(mask(Rect { x0: 0, y0: 0, x1: 800, y1: 2000 }), Combine::Replace));
+        let selection = studio.selection.take();
+        assert!(studio.piece.add_mask(selection.as_ref()));
+        assert!(studio.piece.target_mask(true));
+        studio
+    }
+
+    /// The current layer's mask at (`x`, `y`) on the canvas.
+    fn mask_at(studio: &Studio, x: i32, y: i32) -> u8 {
+        let Some(layer) = studio.piece.layer() else { return 0 };
+        layer.mask.as_ref().map_or(255, |m| m.at(i64::from(x - layer.props.x), i64::from(y - layer.props.y)))
+    }
+
+    /// While the mask is targeted every brush paints the mask, never the
+    /// pixels: Erase conceals and, restoring, shows; Blur softens its edge;
+    /// Smudge smears it; Noise roughens it. Each is one step that undoes.
+    #[test]
+    fn every_brush_paints_a_targeted_mask() {
+        let mut studio = masked_studio();
+        let pixels = studio.piece.layer().map(|layer| layer.pixels().clone());
+        assert_eq!((mask_at(&studio, 750, 1000), mask_at(&studio, 850, 1000)), (255, 0));
+
+        brush(&mut studio, Kind::Erase, 30.0);
+        drag_stroke(&mut studio, (720.0, 950.0), (760.0, 950.0), 6);
+        assert_eq!(mask_at(&studio, 740, 950), 0, "erase conceals");
+        assert_eq!(zyme_format::flatten(&studio.piece.doc).get_pixel(740, 950)[3], 0);
+        studio.restore = true;
+        drag_stroke(&mut studio, (840.0, 1050.0), (880.0, 1050.0), 6);
+        assert_eq!(mask_at(&studio, 860, 1050), 255, "restore shows");
+        studio.restore = false;
+
+        let before = mask_at(&studio, 795, 1000);
+        brush(&mut studio, Kind::Blur, 60.0);
+        drag_stroke(&mut studio, (800.0, 980.0), (800.0, 1020.0), 6);
+        let (inside, outside) = (mask_at(&studio, 795, 1000), mask_at(&studio, 805, 1000));
+        assert!(inside < before && outside > 0, "blur softens the edge: {inside}, {outside}");
+
+        let edge = mask_at(&studio, 815, 1080);
+        brush(&mut studio, Kind::Smudge, 40.0);
+        drag_stroke(&mut studio, (770.0, 1080.0), (840.0, 1080.0), 30);
+        assert!(mask_at(&studio, 815, 1080) > edge, "smudge smears white into the black");
+
+        let mask_before = studio.piece.layer().and_then(|layer| layer.mask.clone());
+        brush(&mut studio, Kind::Noise, 60.0);
+        drag_stroke(&mut studio, (730.0, 1040.0), (770.0, 1040.0), 6);
+        let mask_after = studio.piece.layer().and_then(|layer| layer.mask.clone());
+        assert!(mask_before.zip(mask_after).is_some_and(|(a, b)| !a.same(&b)), "noise roughens");
+
+        assert!(studio.piece.layer().map(|layer| layer.pixels().clone()) == pixels, "the pixels are untouched");
+        studio.piece.redraw();
+        assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc), "the view is the flatten");
+        for _ in 0..5 {
+            assert!(studio.undo());
+        }
+        assert_eq!((mask_at(&studio, 740, 950), mask_at(&studio, 850, 1000)), (255, 0), "all undone");
+        assert!(studio.piece.on_mask(), "undo leaves the mask targeted");
+        // Back on the pixels, Erase erases them.
+        assert!(studio.piece.target_mask(false));
+        brush(&mut studio, Kind::Erase, 30.0);
+        drag_stroke(&mut studio, (720.0, 950.0), (760.0, 950.0), 6);
+        assert_eq!(alpha_at(&studio, 740, 950), 0);
+        assert_eq!(mask_at(&studio, 740, 950), 255);
+    }
+
+    /// Every mask command, a mask stroke, and Move, resize and warp carrying
+    /// the mask: each one step, undone and redone byte for byte (the mask
+    /// included), with the view the whole flatten.
+    #[test]
+    fn mask_commands_and_carried_masks_undo_exactly() {
+        let mut studio = studio_with_a_layer();
+        studio.camera.set_view(900.0, 800.0);
+        studio.camera.zoom_at((450.0, 400.0), 1.0);
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        let mut states = vec![masked(&studio)];
+        let gestures: [Gesture; 14] = [
+            ("add", Box::new(|s| assert!(s.piece.add_mask(None)))),
+            ("from selection", Box::new(|s| assert!(s.piece.mask_from_selection(&mask_selection())))),
+            ("disable", Box::new(|s| assert!(s.piece.toggle_mask()))),
+            ("enable", Box::new(|s| assert!(s.piece.toggle_mask()))),
+            ("invert", Box::new(|s| assert!(s.piece.invert_mask()))),
+            (
+                "paint",
+                Box::new(|s| {
+                    assert!(s.piece.target_mask(true));
+                    brush(s, Kind::Erase, 30.0);
+                    drag_stroke(s, (720.0, 950.0), (880.0, 950.0), 8);
+                    s.piece.target_mask(false);
+                }),
+            ),
+            (
+                "move",
+                Box::new(|s| {
+                    s.tool = Kind::Move;
+                    stroke(s, (800.0, 1000.0), (870.0, 955.0));
+                }),
+            ),
+            (
+                "resize",
+                Box::new(|s| {
+                    s.tool = Kind::Move;
+                    drag_handle(s, Handle::BottomRight, (60.0, 25.0))
+                }),
+            ),
+            (
+                "warp",
+                Box::new(|s| {
+                    s.tool = Kind::Warp;
+                    drag_node(s, 5, (40.0, -30.0))
+                }),
+            ),
+            (
+                "warp again",
+                Box::new(|s| {
+                    s.tool = Kind::Warp;
+                    drag_node(s, 0, (-30.0, -20.0))
+                }),
+            ),
+            (
+                "smudge the pixels",
+                Box::new(|s| {
+                    brush(s, Kind::Smudge, 40.0);
+                    let r = s.piece.layer_rect();
+                    drag_stroke(s, (r.x0 as f32 + 20.0, r.y0 as f32 + 30.0), (r.x0 as f32 - 60.0, r.y0 as f32), 20)
+                }),
+            ),
+            ("apply", Box::new(|s| assert!(s.piece.apply_mask()))),
+            ("add again", Box::new(|s| assert!(s.piece.add_mask(None)))),
+            ("delete", Box::new(|s| assert!(s.piece.delete_mask()))),
+        ];
+        for (name, gesture) in &gestures {
+            gesture(&mut studio);
+            let now = masked(&studio);
+            assert!(now != *states.last().expect("a state"), "{name} changed the piece");
+            if let Some(layer) = studio.piece.layer().filter(|layer| layer.mask.is_some())
+                && *name != "smudge the pixels"
+            {
+                let mask = layer.mask.as_ref().map(|m| (m.x, m.y, m.pixels().dimensions()));
+                assert_eq!(mask, Some((0, 0, layer.pixels().dimensions())), "{name}: the mask covers the layer");
+            }
+            states.push(now);
+        }
+        let shown = |studio: &mut Studio| {
+            studio.piece.redraw();
+            *studio.piece.flat() == zyme_format::flatten(&studio.piece.doc)
+        };
+        for (i, (name, _)) in gestures.iter().enumerate().rev() {
+            assert!(studio.undo(), "{name} undoes");
+            assert!(masked(&studio) == states[i], "{name} undone, byte for byte");
+            assert!(shown(&mut studio), "{name} undone: the view is the flatten");
+        }
+        assert!(!studio.undo());
+        for (i, (name, _)) in gestures.iter().enumerate() {
+            assert!(studio.redo(), "{name} redoes");
+            assert!(masked(&studio) == states[i + 1], "{name} redone, byte for byte");
+            assert!(shown(&mut studio), "{name} redone: the view is the flatten");
+        }
+    }
+
+    /// The selection the mask tests cut with: the canvas's left half.
+    fn mask_selection() -> Selection {
+        Selection::new(mask(Rect { x0: 0, y0: 0, x1: 800, y1: 2000 })).expect("a selection")
+    }
+
+    /// A resize and a warp carry the mask: what it hid is still hidden
+    /// where the pixels went.
+    #[test]
+    fn resize_and_warp_carry_the_mask() {
+        let mut studio = masked_studio();
+        studio.camera.set_view(900.0, 800.0);
+        studio.camera.zoom_at((450.0, 400.0), 1.0);
+        studio.tool = Kind::Move;
+        drag_handle(&mut studio, Handle::Right, (200.0, 0.0));
+        // 400 wide now: the left half (700..900) shows, the right is hidden.
+        let flat = zyme_format::flatten(&studio.piece.doc);
+        assert_eq!((flat.get_pixel(850, 1000)[3], flat.get_pixel(950, 1000)[3]), (255, 0));
+        studio.tool = Kind::Warp;
+        drag_node(&mut studio, 4, (0.0, 0.0));
+        drag_node(&mut studio, 6, (0.0, 30.0));
+        let layer = studio.piece.layer().expect("a layer");
+        let mask = layer.mask.as_ref().expect("a mask");
+        assert_eq!((mask.x, mask.y, mask.pixels().dimensions()), (0, 0, layer.pixels().dimensions()));
+        let flat = zyme_format::flatten(&studio.piece.doc);
+        assert_eq!((flat.get_pixel(800, 950)[3], flat.get_pixel(1000, 950)[3]), (255, 0));
+        // A move takes the mask along, relative to the layer.
+        studio.tool = Kind::Move;
+        stroke(&mut studio, (800.0, 1000.0), (700.0, 1000.0));
+        let flat = zyme_format::flatten(&studio.piece.doc);
+        assert_eq!((flat.get_pixel(700, 950)[3], flat.get_pixel(900, 950)[3]), (255, 0));
+    }
+
+    /// Cut to a new layer, masked: the whole layer copied with a mask of
+    /// the selection, the source cleared there, the view the same; one
+    /// step.
+    #[test]
+    fn a_masked_cut_copies_the_layer_with_a_mask() {
+        let mut studio = studio_with_a_layer();
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        let source = studio.piece.layer().map(|layer| layer.pixels().clone());
+        let flat = zyme_format::flatten(&studio.piece.doc);
+        assert!(studio.piece.cut_masked(&mask_selection()));
+        assert_eq!(studio.piece.doc.layers.len(), 2);
+        let copy = studio.piece.layer().expect("the copy is current");
+        assert!(Some(copy.pixels()) == source.as_ref(), "the whole layer, its pixels untouched");
+        assert_eq!(mask_at(&studio, 750, 1000), 255);
+        assert_eq!(mask_at(&studio, 850, 1000), 0);
+        assert_eq!(studio.piece.doc.layers[0].pixels().get_pixel(50, 100)[3], 0, "cut from the source");
+        assert!(zyme_format::flatten(&studio.piece.doc) == flat, "the picture looks the same");
+        assert!(studio.undo());
+        assert_eq!(studio.piece.doc.layers.len(), 1);
+        assert!(studio.piece.layer().map(|layer| layer.pixels().clone()) == source);
+        // Nothing of the layer selected: nothing happens.
+        assert!(!studio.piece.cut_masked(&Selection::new(mask(Rect { x0: 0, y0: 0, x1: 10, y1: 10 })).expect("sel")));
+    }
+
+    /// A masked layer saves and loads back the same, and the view is its
+    /// flatten.
+    #[test]
+    fn a_masked_layer_saves_and_reopens() {
+        let mut studio = masked_studio();
+        brush(&mut studio, Kind::Blur, 60.0);
+        drag_stroke(&mut studio, (800.0, 980.0), (800.0, 1020.0), 6);
+        let dir = std::env::temp_dir().join(format!("zyme-canvas-mask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let saved = studio.piece.save(Some(&dir.join("masked.zyme"))).expect("save");
+        let loaded = zyme_format::load(&saved).expect("load");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(loaded == studio.piece.doc, "reopens identically");
+        studio.piece.redraw();
+        assert!(*studio.piece.flat() == zyme_format::flatten(&loaded));
     }
 }

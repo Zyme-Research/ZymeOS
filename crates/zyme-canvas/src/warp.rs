@@ -122,13 +122,17 @@ pub struct Bend {
     pub source: RgbaImage,
     pub lattice: Lattice,
     pub from: (i32, i32),
+    /// The layer's mask as it was before its first warp, covering `source`
+    /// exactly, as opaque grey (`mask::proxy`): warped through the same
+    /// lattice, so the mask goes with the pixels.
+    pub mask: Option<RgbaImage>,
 }
 
 impl Bend {
     /// A fresh, unbent lattice over `pixels`, as they are.
     pub fn new(pixels: RgbaImage) -> Bend {
         let lattice = Lattice::new(pixels.width(), pixels.height());
-        Bend { source: pixels, lattice, from: (0, 0) }
+        Bend { source: pixels, lattice, from: (0, 0), mask: None }
     }
 
     /// The lattice is still unbent: the warp is the source as it is, and

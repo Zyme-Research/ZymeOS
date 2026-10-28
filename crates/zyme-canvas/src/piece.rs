@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
-use zyme_format::{Area, Blend, Document, Layer, LayerProps};
+use zyme_format::{Area, Blend, Document, Layer, LayerProps, Mask};
 
 use crate::history::{Cap, Change, History, Snapshot, Step};
+use crate::mask;
 use crate::rect::Rect;
 use crate::selection::{self, Selection};
 use crate::warp::Bend;
@@ -75,6 +76,9 @@ pub struct Piece {
     history: Option<History>,
     /// The current layer as the gesture under way found it, while undo is on.
     pending: Option<Snapshot>,
+    /// The layer whose mask the brushes paint, by index: while it's the
+    /// current layer and has a mask, its mask is targeted, not its pixels.
+    mask_target: Option<usize>,
 }
 
 /// A layer grown to cover the canvas for a stroke (`Piece::grow_to_canvas`):
@@ -169,6 +173,7 @@ impl Piece {
             bends: Vec::new(),
             history: None,
             pending: None,
+            mask_target: None,
         }
     }
 
@@ -396,7 +401,13 @@ impl Piece {
         }
         self.pending = self.current.and_then(|index| {
             let layer = self.doc.layers.get(index)?;
-            Some(Snapshot { index, current: self.current, props: layer.props.clone(), pixels: layer.pixels().clone() })
+            Some(Snapshot {
+                index,
+                current: self.current,
+                props: layer.props.clone(),
+                pixels: layer.pixels().clone(),
+                mask: layer.mask.clone(),
+            })
         });
     }
 
@@ -470,6 +481,156 @@ impl Piece {
         }
         self.unsaved = true;
         true
+    }
+
+    /// Cut to a new layer, masked ([85]): the whole current layer is
+    /// copied directly above it, its pixels untouched, with a mask of what
+    /// `selection` selects (times the layer's own enabled mask, if it has
+    /// one), and is worked on; the selected pixels are cleared from the
+    /// layer, as a cut does. One undo step. Nothing happens during a
+    /// gesture, with no layer, or where nothing of it is selected. True if
+    /// it did.
+    pub fn cut_masked(&mut self, selection: &Selection) -> bool {
+        let (Some(index), None) = (self.current, &self.pending) else { return false };
+        let Some(layer) = self.doc.layers.get(index) else { return false };
+        let at = (layer.props.x, layer.props.y);
+        if selection::lift(layer.pixels(), at, selection).is_none() {
+            return false;
+        }
+        let mut copy = layer.clone();
+        copy.props.name = format!("{} cut", layer.props.name);
+        let size = layer.pixels().dimensions();
+        let mut cut = mask::made(size, at, Some(selection));
+        if let Some(own) = layer.mask.as_ref().filter(|own| own.enabled) {
+            let own = own.covering(size.0, size.1);
+            for (value, &by) in cut.pixels_mut().iter_mut().zip(own.pixels().iter()) {
+                *value = zyme_format::mask_alpha(*value, by);
+            }
+        }
+        copy.mask = Some(cut);
+        self.begin_step();
+        if let Some(layer) = self.layer_mut() {
+            let changed = selection::clear(layer.pixels_mut(), at, selection);
+            self.touch_layer(changed);
+        }
+        let mut steps: Vec<Step> = self.take_step().into_iter().collect();
+        let above = index + 1;
+        self.insert(above, copy);
+        steps.push(Step::Added { index: above, current: Some(index), layer: None });
+        if let Some(history) = &mut self.history {
+            history.push(if steps.len() == 1 { steps.remove(0) } else { Step::Many(steps) });
+        }
+        self.unsaved = true;
+        true
+    }
+
+    /// Whether the brushes paint the current layer's mask rather than its
+    /// pixels: it has a mask, and it's been targeted (`target_mask`).
+    pub fn on_mask(&self) -> bool {
+        self.mask_target.is_some_and(|target| Some(target) == self.current)
+            && self.layer().is_some_and(|layer| layer.mask.is_some())
+    }
+
+    /// Targets the current layer's mask (`true`), if it has one, or its
+    /// pixels: the layer row's two thumbnails. True if that's what's
+    /// targeted now.
+    pub fn target_mask(&mut self, mask: bool) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        self.mask_target = if mask { self.current } else { None };
+        self.on_mask() == mask
+    }
+
+    /// The current layer's mask made to cover exactly its pixels
+    /// (`Mask::covering`), so a brush, a resize or a warp lines up with
+    /// them; it hides the same. Recorded with the gesture it's for.
+    pub(crate) fn cover_mask(&mut self) {
+        let Some(layer) = self.layer_mut() else { return };
+        let (width, height) = layer.pixels().dimensions();
+        if let Some(mask) =
+            layer.mask.as_mut().filter(|m| (m.x, m.y, m.pixels().dimensions()) != (0, 0, (width, height)))
+        {
+            *mask = mask.covering(width, height);
+        }
+    }
+
+    /// One change to the current layer, outside a gesture: `change` does
+    /// it and says whether it did anything. One undo step; the layer is
+    /// drawn again whole, and its kept warp ends. True if it changed.
+    fn change_layer(&mut self, change: impl FnOnce(&mut Layer) -> bool) -> bool {
+        if self.pending.is_some() || self.layer().is_none() {
+            return false;
+        }
+        self.begin_step();
+        let changed = self.layer_mut().is_some_and(change);
+        if !changed {
+            self.pending = None;
+            return false;
+        }
+        self.touch(self.layer_rect());
+        self.repixeled();
+        self.drop_below();
+        self.end_step();
+        self.unsaved = true;
+        true
+    }
+
+    /// Add mask: the current layer gets a mask of what `selection` selects,
+    /// or with none, all white, unless it has one. One undo step.
+    pub fn add_mask(&mut self, selection: Option<&Selection>) -> bool {
+        self.change_layer(|layer| {
+            layer.mask.is_none() && {
+                layer.mask = Some(mask::made(layer.pixels().dimensions(), (layer.props.x, layer.props.y), selection));
+                true
+            }
+        })
+    }
+
+    /// Mask from selection: the current layer's mask becomes what
+    /// `selection` selects of it, replacing the one it has (enabled). One
+    /// undo step.
+    pub fn mask_from_selection(&mut self, selection: &Selection) -> bool {
+        self.change_layer(|layer| {
+            let made = mask::made(layer.pixels().dimensions(), (layer.props.x, layer.props.y), Some(selection));
+            let same = layer.mask.as_ref().is_some_and(|mask| mask.same(&made));
+            layer.mask = Some(made);
+            !same
+        })
+    }
+
+    /// Apply mask: the current layer's enabled mask is baked into its
+    /// alpha, and it's gone (a disabled one just goes). One undo step.
+    pub fn apply_mask(&mut self) -> bool {
+        self.change_layer(Layer::apply_mask)
+    }
+
+    /// Delete mask: the current layer's mask goes, its pixels untouched.
+    /// One undo step.
+    pub fn delete_mask(&mut self) -> bool {
+        self.change_layer(|layer| layer.mask.take().is_some())
+    }
+
+    /// Disable or enable the current layer's mask (Shift + click on its
+    /// thumbnail). One undo step.
+    pub fn toggle_mask(&mut self) -> bool {
+        self.change_layer(|layer| {
+            layer.mask.as_mut().is_some_and(|mask| {
+                mask.enabled = !mask.enabled;
+                true
+            })
+        })
+    }
+
+    /// Invert mask: what the current layer's mask hid shows, and what
+    /// showed is hidden. One undo step.
+    pub fn invert_mask(&mut self) -> bool {
+        self.change_layer(|layer| {
+            layer.mask.as_mut().is_some_and(|mask: &mut Mask| {
+                mask.invert();
+                true
+            })
+        })
     }
 
     /// Puts `layer` in at `index` and works on it, recording nothing.
@@ -653,7 +814,7 @@ impl Piece {
             row[dx..dx + from].copy_from_slice(old);
         }
         layer.set_pixels(grown);
-        (layer.props.x, layer.props.y) = (to.x0, to.y0);
+        recorner(layer, (to.x0, to.y0));
         self.grown = Some(Grown { index, at });
         self.repixeled();
         true
@@ -674,7 +835,7 @@ impl Piece {
         }
         let trimmed = imageops::crop_imm(layer.pixels(), (keep.x0 - x) as u32, (keep.y0 - y) as u32, width, height);
         layer.set_pixels(trimmed.to_image());
-        (layer.props.x, layer.props.y) = (keep.x0, keep.y0);
+        recorner(layer, (keep.x0, keep.y0));
         if let Some(loose) = self.loose.get_mut(index) {
             *loose = None;
         }
@@ -709,12 +870,13 @@ impl Piece {
             .zip(&mut self.loose)
             .filter(|(layer, _)| layer.props.visible && layer.props.opacity > 0.0)
             .filter_map(|(layer, loose)| {
-                let pixels = layer.pixels();
-                let at = Rect::sized(layer.props.x, layer.props.y, pixels.width(), pixels.height());
+                let at = Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height());
                 if at.is_empty() || canvas.union(at) == canvas {
                     return None;
                 }
                 let image = loose.get_or_insert_with(|| {
+                    // As it shows: through its mask.
+                    let pixels = layer.masked();
                     Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
                         pixels.as_raw(),
                         pixels.width(),
@@ -873,6 +1035,18 @@ const PAINT_PIXELS: usize = 64 * 1024;
 
 /// `rect`, clipped to a canvas `size`, as zyme-format's `Area`; empty if
 /// it's off the canvas.
+/// Moves `layer`'s corner to `to` while its pixels stay where they are on
+/// the canvas (a grow or a trim): its mask, relative to the corner, moves
+/// the other way, so it stays on the same pixels.
+fn recorner(layer: &mut Layer, to: (i32, i32)) {
+    let (dx, dy) = (to.0 - layer.props.x, to.1 - layer.props.y);
+    if let Some(mask) = &mut layer.mask {
+        mask.x -= dx;
+        mask.y -= dy;
+    }
+    (layer.props.x, layer.props.y) = to;
+}
+
 fn area(rect: Rect, size: (u32, u32)) -> Area {
     let rect = rect.clip(size.0, size.1);
     let (width, height) = ((rect.x1 - rect.x0).max(0) as u32, (rect.y1 - rect.y0).max(0) as u32);

@@ -7,7 +7,11 @@
 // polygon), a feather and anti-alias in the tool's settings.
 // The SELECTION panel, under the tool's settings, runs the selection's
 // operations (All, None, Invert, Feather with its radius; Delete, Copy and
-// Cut to a new layer); the ants are the canvas view's.
+// Cut to a new layer, a masked copy); the ants are the canvas view's.
+// Each layer row shows the layer's pixels and, if it has one, its mask:
+// clicking a thumbnail targets it (the brushes paint it), Shift + click on
+// the mask switches it off or on. The MASK panel under the blend modes runs
+// the current layer's mask commands; Erase on a mask has a Restore toggle.
 // Open image… (chosen in Files' picker), Settings, Canvas size…, New,
 // Export PNG (the selection's part of the layer, or the layer, trimmed,
 // straight into the output folder), Save and Save As are along the top; New and Canvas size… open the size sheet
@@ -36,11 +40,56 @@ export struct SizePreset {
     height: string,
 }
 
-// Top first.
+// Top first. `thumb` is the layer's pixels; `mask-thumb` its mask, if it
+// has one (`has-mask`), enabled or not (`mask-on`), and targeted
+// (`on-mask`) while the brushes paint it.
 export struct LayerRow {
     name: string,
     blend: string,
     current: bool,
+    thumb: image,
+    has-mask: bool,
+    mask-thumb: image,
+    mask-on: bool,
+    on-mask: bool,
+}
+
+// A layer row's thumbnail: the picture fitted in a square, a hairline
+// round it, the ink's when it's what the brushes paint.
+component Thumb inherits Rectangle {
+    in property <image> source;
+    in property <bool> targeted;
+    in property <bool> off;
+    callback clicked();
+
+    width: 28px;
+    height: 28px;
+    border-width: Theme.hairline;
+    border-color: root.targeted ? Theme.ink : Theme.line;
+    Image {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        source: root.source;
+        image-fit: contain;
+        opacity: root.off ? 0.3 : 1;
+    }
+    // A switched-off mask is crossed out.
+    if root.off: Path {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        commands: "M 0 0 L 24 24 M 24 0 L 0 24";
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: Theme.alarm;
+        stroke-width: 1.5px;
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
 }
 
 component Label inherits Text {
@@ -158,6 +207,13 @@ export component App inherits AppWindow {
     in-out property <float> edge-feather;
     in-out property <bool> anti-alias: true;
     in property <[LayerRow]> layers;
+    // The current layer's mask: it has one, it's on, and it's targeted;
+    // Erase restores on it; Erase is in hand.
+    in property <bool> has-mask;
+    in property <bool> mask-on;
+    in property <bool> on-mask;
+    in property <bool> restore;
+    in property <bool> erase;
     // Something is selected; Feather's radius in canvas pixels.
     in property <bool> has-selection;
     in-out property <float> feather: 10;
@@ -199,6 +255,11 @@ export component App inherits AppWindow {
     callback save-as();
     callback export-png();
     callback layer-chosen(int);
+    // A row's thumbnail: its pixels (`false`) or its mask (`true`).
+    callback thumb-chosen(int, bool);
+    // The MASK panel's buttons, in `MaskOp::ALL`'s order.
+    callback mask-op(int);
+    callback restore-toggled();
     callback blend-chosen(int);
     callback settings-changed();
     // A selection tool's mode, by its index in `modes`.
@@ -420,6 +481,21 @@ export component App inherits AppWindow {
                         integer: true;
                         changed => { root.settings-changed(); }
                     }
+                    if root.erase && root.on-mask: HorizontalLayout {
+                        alignment: start;
+                        ZButton {
+                            text: "Restore";
+                            active: root.restore;
+                            clicked => { root.restore-toggled(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Erase restores the mask — X", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                    }
+                    if CanvasState.brush && root.on-mask: Text {
+                        text: "Painting the mask: " + (root.erase ? (root.restore ? "Erase shows what it hid." : "Erase hides; X restores.") : "the brush works its edge.");
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
                     if CanvasState.selector: HorizontalLayout {
                         spacing: 4px;
                         for name[index] in root.modes: ZButton {
@@ -528,12 +604,35 @@ export component App inherits AppWindow {
                         wrap: word-wrap;
                     }
                     for layer[index] in root.layers: Rectangle {
-                        height: Theme.control;
+                        height: 36px;
                         border-width: Theme.hairline;
                         border-color: layer.current ? Theme.ink : row-touch.has-hover ? Theme.line : transparent;
+                        // Under the thumbnails, which take their own clicks.
+                        row-touch := TouchArea {
+                            clicked => { root.layer-chosen(index); keys.focus(); }
+                        }
                         HorizontalLayout {
-                            padding-left: 8px;
+                            padding-left: 4px;
                             padding-right: 8px;
+                            spacing: 4px;
+                            VerticalLayout {
+                                alignment: center;
+                                Thumb {
+                                    source: layer.thumb;
+                                    targeted: layer.current && !layer.on-mask;
+                                    clicked => { root.thumb-chosen(index, false); keys.focus(); }
+                                }
+                            }
+                            if layer.has-mask: VerticalLayout {
+                                alignment: center;
+                                Thumb {
+                                    source: layer.mask-thumb;
+                                    targeted: layer.on-mask;
+                                    off: !layer.mask-on;
+                                    clicked => { root.thumb-chosen(index, true); keys.focus(); }
+                                }
+                            }
+                            Rectangle { width: 4px; }
                             Text {
                                 text: layer.name;
                                 color: Theme.ink;
@@ -549,9 +648,6 @@ export component App inherits AppWindow {
                                 horizontal-alignment: right;
                             }
                         }
-                        row-touch := TouchArea {
-                            clicked => { root.layer-chosen(index); keys.focus(); }
-                        }
                     }
 
                     if root.blend >= 0: Rectangle { height: 4px; }
@@ -564,6 +660,53 @@ export component App inherits AppWindow {
                             text: root.initials[index];
                             active: index == root.blend;
                             clicked => { root.blend-chosen(index); keys.focus(); }
+                        }
+                    }
+
+                    if root.blend >= 0: Rectangle { height: 4px; }
+                    if root.blend >= 0: Label {
+                        text: !root.has-mask ? "MASK · NONE" : !root.mask-on ? "MASK · OFF" : root.on-mask ? "MASK · PAINTING" : "MASK";
+                    }
+                    if root.blend >= 0: HorizontalLayout {
+                        spacing: 4px;
+                        ZButton {
+                            text: "Add";
+                            enabled: !root.has-mask;
+                            clicked => { root.mask-op(0); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Add a mask: the selection, or all white", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "From selection";
+                            enabled: root.has-selection;
+                            clicked => { root.mask-op(1); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "The mask becomes the selection", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Invert";
+                            enabled: root.has-mask;
+                            clicked => { root.mask-op(5); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Invert the mask", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                    }
+                    if root.blend >= 0: HorizontalLayout {
+                        spacing: 4px;
+                        ZButton {
+                            text: "Apply";
+                            enabled: root.has-mask;
+                            clicked => { root.mask-op(2); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Bake the mask into the layer, and remove it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Delete";
+                            enabled: root.has-mask;
+                            clicked => { root.mask-op(3); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Remove the mask, the pixels untouched", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: root.mask-on || !root.has-mask ? "Disable" : "Enable";
+                            enabled: root.has-mask;
+                            clicked => { root.mask-op(4); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Switch the mask off or on — Shift+click its thumbnail", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                     }
                 }
