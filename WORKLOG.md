@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [92] #142 — CI: a PR check on Linux (fmt, Clippy, tests, cargo-deny) (2026-10-28)
+What: `.github/workflows/check.yml` runs on every PR and push to `master` (ubuntu-24.04): `cargo fmt --check`, `clippy -D warnings`, `cargo test`, and `cargo deny check` (new `deny.toml`) in a parallel job. To get `master` green, the workspace went through rustfmt for the first time (its own commit, in `.git-blame-ignore-revs`), and `Cargo.lock` bumps `pulldown-cmark` 0.13.5 (RUSTSEC-2026-0414, through Slint) and `clipboard-win` 5.4.3 (yanked). Clippy was already clean. Cold run 34 min, warm about 4 (`core/distro.md` §7, CI).
+Where: PR #146 (merged with a merge commit, so the formatting commit's SHA in `.git-blame-ignore-revs` holds)
+Choices:
+- `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`. The code runs up to 289 columns, so nothing matched it exactly; this was about 290 changes against about 1,550 at the defaults.
+- `deny.toml`: licences allowed are permissive or GPL-3.0-compatible copyleft (Slint taken under its `GPL-3.0-only` option); no exceptions were needed. `wildcards = "allow"` (path dependencies count as wildcards because the crates aren't `publish = false`; `--locked` pins versions), `multiple-versions = "allow"` (duplicates come from Slint, wgpu and windows-sys), `unmaintained = "workspace"`.
+- CI has no debug info (`CARGO_PROFILE_{DEV,TEST}_DEBUG=0`). With it, linking the Files and Promise test binaries filled the runner's disk and `rust-lld` took SIGBUS. Without it, `target/` is 2.8 GB. A step that freed disk space was tried, and then dropped as unneeded.
+- System libraries come from Ubuntu's apt, not the trixie container (packaging is [94]). The toolchain comes from `rust-toolchain.toml`. Actions are pinned by SHA. Two jobs, so `cargo deny` doesn't wait on the build.
+- Verified: green on #146; a throwaway PR (#147, closed) with one unformatted line failed at `cargo fmt`, naming the file, with Clippy and the tests skipped. The `zyme-files` trash test that takes about 100 s on the dev host takes 0.16 s on CI (the host has more mount points to scan).
+Files: `.github/workflows/check.yml`, `deny.toml`, `rustfmt.toml`, `.git-blame-ignore-revs`, `Cargo.lock`, `core/distro.md`, `crates/**` (formatting only).
+
 ## [91] #138 — Z: Export as PNG, the selection or layer trimmed with alpha (2026-10-27)
 What: Z 0.6.0 gains Export as PNG (Mod + E, "Export PNG" along the top): what's selected of the current layer (alpha times the mask), or with nothing selected the whole current layer, trimmed to its non-transparent bounds at the layer's resolution, written as a PNG with alpha straight into Z's output folder as `<layer name>-<UTC stamp>.png`. `zyme-canvas` 0.5.1 adds `Canvas::part` (`selection::part`, `selection::trim`); `zyme-io` 0.3.2 adds `unclaimed` (the `-2` rule) and `write_whole` (temp beside + rename) to its `stamp` module, and Shotgun 0.1.2 and Matte 0.1.1 now use `unclaimed` instead of their own copies of the loop.
 Where: master

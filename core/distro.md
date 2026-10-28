@@ -147,7 +147,7 @@ The guest sees OpenGL through virgl and no Vulkan, which is how the session is s
 - **To reproduce a failure, run the same line locally.** For `cargo deny`, install it first with `cargo install --locked cargo-deny`.
 - **Formatting is `rustfmt.toml`'s:** 120 columns, `use_small_heuristics = "Max"`. The one-time reformat is in `.git-blame-ignore-revs`; run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once so local `git blame` skips it too.
 - **No debug info in CI** (`CARGO_PROFILE_{DEV,TEST}_DEBUG=0`). With it, the test binaries, each linking Slint, wgpu and Qt, filled the runner's ~14 GB disk and `rust-lld` died with SIGBUS. Without it, `target/` is 2.8 GB.
-- **Times:** cold (no cache), 34 min (Clippy 13.75, tests 17.5, mostly compiling); warm, WARM. `cargo deny` takes under a minute. *Clippy and the tests compile the tree separately, so a cold run builds it twice.*
+- **Times:** cold (no cache), 34 min (Clippy 13.75, tests 17.5, mostly compiling); warm (cache restored, nothing changed in the dependencies), about 4 min (Clippy 40 s, tests 2 min). `cargo deny` takes under a minute. *Clippy and the tests compile the tree separately, so a cold run builds it twice.*
 - **System libraries** come from Ubuntu's apt (`libfontconfig-dev`, `libxkbcommon-dev`, `qt6-base-dev`), not the trixie container. *The check is for code, not packaging; [94] builds packages in the container.*
 
 ## 8. Connects to
