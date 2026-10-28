@@ -10,7 +10,7 @@
 //! ants): Select all, Deselect, Invert and Feather, and Delete, Copy and
 //! Cut to a new layer through it, each of those three one undo step, from
 //! the SELECTION panel or their Photoshop keys. Marquee (M: rectangle or
-//! ellipse) and Lasso (L: freehand or polygon) make selections by hand,
+//! ellipse) and Lasso (L: freehand, polygon or magnetic) make selections by hand,
 //! Shift adding, Mod subtracting, each with its own feather and
 //! anti-alias. Quick (Q: a brush whose dabs grow over similar colour to
 //! strong edges) and Wand (A: a click selects by colour, joined to it or
@@ -312,6 +312,7 @@ impl Studio {
             brush: self.canvas.tool().sized(),
             pressing: self.canvas.abandonable(),
             tracing: self.canvas.tracing(),
+            anchoring: self.canvas.anchoring(),
             on_mask: self.canvas.piece.on_mask(),
             placed: self.canvas.placed(),
         }
@@ -782,8 +783,11 @@ fn move_hint() -> String {
 
 /// The selection tool in hand's line under its settings: how its press
 /// and its modifiers work.
-fn selector_hint(tool: Kind, polygon: bool) -> String {
+fn selector_hint(tool: Kind, trace: Trace) -> String {
     match tool {
+        Kind::Lasso if trace == Trace::Magnetic => format!(
+            "Click on an edge, then move along it: the outline snaps to the strongest edge within the width, anchoring as it goes. Click to anchor, Backspace takes the last anchor off; click the start, or Enter, to close. Esc cancels. Shift adds, {MOD} subtracts, both intersect."
+        ),
         Kind::Shape => format!(
             "Drag out a shape (Shift keeps its aspect). Drag inside to move it, a handle to scale it, the knob to turn it (Shift snaps). Enter selects it; Shift adds, {MOD} subtracts, both intersect. Esc drops it."
         ),
@@ -794,6 +798,7 @@ fn selector_hint(tool: Kind, polygon: bool) -> String {
             format!("Click to select by colour from the current layer. Shift adds, {MOD} subtracts, both intersect.")
         }
         _ => {
+            let polygon = tool == Kind::Lasso && trace == Trace::Polygon;
             let close =
                 if polygon { "Click each corner; click the first, or Enter, to close. Esc cancels. " } else { "" };
             format!("{close}Shift adds, {MOD} subtracts, both intersect; a click deselects.")
@@ -826,8 +831,12 @@ fn show(app: &App, studio: &Studio) {
     let modes: Vec<SharedString> = modes.into_iter().map(SharedString::from).collect();
     app.set_modes(ModelRc::new(VecModel::from(modes)));
     app.set_mode(mode);
-    let polygon = studio.canvas.tool() == Kind::Lasso && studio.canvas.lasso.trace == Trace::Polygon;
-    app.set_polygon(polygon);
+    let lasso = studio.canvas.tool() == Kind::Lasso;
+    let trace = studio.canvas.lasso.trace;
+    app.set_polygon(lasso && trace == Trace::Polygon);
+    app.set_magnetic(lasso && trace == Trace::Magnetic);
+    app.set_magnet_width(studio.canvas.lasso.magnet.width);
+    app.set_contrast(f32::from(studio.canvas.lasso.magnet.contrast));
     let canvas = &studio.canvas;
     let (finish, tolerance) = match canvas.tool() {
         Kind::Lasso => (canvas.lasso.finish, 0),
@@ -841,7 +850,7 @@ fn show(app: &App, studio: &Studio) {
     app.set_wand(canvas.tool() == Kind::Wand);
     app.set_tolerance(f32::from(tolerance));
     app.set_contiguous(canvas.wand.contiguous);
-    app.set_selector_hint(selector_hint(canvas.tool(), polygon).into());
+    app.set_selector_hint(selector_hint(canvas.tool(), trace).into());
     app.set_shape(canvas.tool() == Kind::Shape);
     app.set_move_tool(canvas.tool() == Kind::Move);
     app.set_move_hint(move_hint().into());
@@ -1298,6 +1307,11 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             if s.canvas.tool() == Kind::Wand {
                 s.canvas.wand.contiguous = app.get_contiguous();
+            }
+            if s.canvas.tool() == Kind::Lasso {
+                let magnet = &mut s.canvas.lasso.magnet;
+                magnet.width = app.get_magnet_width().round().clamp(1.0, 40.0);
+                magnet.contrast = app.get_contrast().round().clamp(1.0, 100.0) as u8;
             }
             s.threshold = app.get_threshold().round().clamp(0.0, 255.0);
             s.softness = app.get_shape_softness().round().clamp(0.0, 255.0);

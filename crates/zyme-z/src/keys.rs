@@ -5,7 +5,8 @@
 //! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
 //! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), M and L
 //! for Marquee and Lasso, Q and A for Quick and Wand, U for Shape, Enter to
-//! close a polygon lasso or (with Shift, Mod or both) commit a placed shape, Mod + E for
+//! close a polygon or magnetic lasso or (with Shift, Mod or both) commit a placed shape,
+//! Backspace (or Delete) taking a magnetic lasso's last anchor off mid-trace, Mod + E for
 //! Export as PNG, Mod + Shift + O for Cut out subject, and X, while a mask is targeted, switching Erase between
 //! hiding and restoring (Photoshop's swap of black and white), Y switching
 //! Mirror on and off and Shift + Y for Mirror duplicate ([89]), and H and
@@ -35,8 +36,12 @@ pub struct Context {
     /// A press is under way that hasn't marked anything yet, so Esc can
     /// abandon it (`Canvas::abandonable`): an open polygon lasso too.
     pub pressing: bool,
-    /// A polygon lasso is open between its clicks, so Enter closes it.
+    /// A polygon or magnetic lasso is open between its clicks, so Enter
+    /// closes it.
     pub tracing: bool,
+    /// A magnetic lasso is open, so Backspace (or Delete) takes its last
+    /// anchor off rather than clearing the selection's pixels.
+    pub anchoring: bool,
     /// The current layer's mask is targeted, so X switches Erase's restore.
     pub on_mask: bool,
     /// A shape is placed with the Shape tool, so Enter commits it.
@@ -101,10 +106,12 @@ fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
 }
 
 /// The tool in hand: the canvas's Esc and size keys, Enter closing a
-/// polygon lasso, and Enter (with Shift or Mod) committing a placed shape.
+/// polygon or magnetic lasso, Backspace taking a magnetic lasso's last
+/// anchor off, and Enter (with Shift or Mod) committing a placed shape.
 fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
     keys::gesture(press, context.pressing, context.brush)
         .or_else(|| keys::outline(press, context.tracing))
+        .or_else(|| keys::anchors(press, context.anchoring))
         .or_else(|| keys::place(press, context.placed))
         .map(Action::Canvas)
 }
@@ -315,6 +322,18 @@ mod tests {
         assert_eq!(dispatch(&enter, Context::default()), None, "nothing open");
         assert_eq!(dispatch(&enter, Context { sheet: true, ..open }), Some(Action::Swallow));
         assert!(sheet().iter().any(|(keys, _)| keys == "Enter"));
+    }
+
+    #[test]
+    fn backspace_unanchors_a_magnetic_lasso_and_otherwise_clears() {
+        let backspace = press(&char::from(Key::Backspace).to_string());
+        let magnetic = Context { tracing: true, anchoring: true, pressing: true, ..Context::default() };
+        assert_eq!(dispatch(&backspace, magnetic), Some(Action::Canvas(CanvasKey::Unanchor)));
+        assert_eq!(
+            dispatch(&backspace, Context::default()),
+            Some(Action::Canvas(CanvasKey::Select(zyme_canvas::SelectKey::Delete)))
+        );
+        assert!(sheet().iter().any(|(keys, what)| keys == "Backspace" && what.contains("anchor")));
     }
 
     #[test]

@@ -103,6 +103,16 @@ impl Sample {
         Sample { width, height, pixels: out }
     }
 
+    /// Its width and height: the canvas's.
+    pub(crate) fn dimensions(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    /// Its pixels, row by row.
+    pub(crate) fn pixels(&self) -> &[Px] {
+        &self.pixels
+    }
+
     /// The pixel at (`x`, `y`) on the canvas, by its index; `None` off it.
     fn index(&self, x: i32, y: i32) -> Option<usize> {
         let (x, y) = (usize::try_from(x).ok()?, usize::try_from(y).ok()?);

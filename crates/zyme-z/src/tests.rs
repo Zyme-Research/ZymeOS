@@ -527,7 +527,7 @@ fn selections_through_the_keys() {
     assert!(studio.canvas.selection().is_some(), "undo leaves the selection");
 }
 
-/// Marquee (rectangle, ellipse) and Lasso (freehand, polygon) through Z:
+/// Marquee (rectangle, ellipse) and Lasso (freehand, polygon, magnetic) through Z:
 /// chosen by their letters, switched by the mode buttons, each making,
 /// adding to (Shift) and subtracting from (Mod) the selection, with the
 /// feather and anti-alias the settings give it; [81]'s operations work on
@@ -573,19 +573,26 @@ fn marquee_and_lasso_in_every_mode() {
         studio.canvas.pointer_up();
     };
 
-    for (letter, tool, mode) in
-        [("m", Kind::Marquee, 0), ("m", Kind::Marquee, 1), ("l", Kind::Lasso, 0), ("l", Kind::Lasso, 1)]
-    {
+    for (letter, tool, mode) in [
+        ("m", Kind::Marquee, 0),
+        ("m", Kind::Marquee, 1),
+        ("l", Kind::Lasso, 0),
+        ("l", Kind::Lasso, 1),
+        ("l", Kind::Lasso, 2),
+    ] {
         let what = format!("{tool:?} mode {mode}");
         let mut studio = studio_with_a_layer();
         assert_eq!(key(&mut studio, letter, false, false), Then::Show);
         assert_eq!(studio.canvas.tool(), tool);
         studio.choose_mode(mode);
         let (names, chosen) = studio.modes();
-        assert_eq!((names.len(), chosen), (2, mode as i32), "{what}");
+        let modes = if tool == Kind::Lasso { 3 } else { 2 };
+        assert_eq!((names.len(), chosen), (modes, mode as i32), "{what}");
         let rect = studio.canvas.piece.layer_rect();
         let (x0, y0) = (rect.x0 as f32, rect.y0 as f32);
-        let polygon = tool == Kind::Lasso && mode == 1;
+        // The magnetic lasso is clicked as the polygon is: its clicks are
+        // anchors, and Enter closes it.
+        let polygon = tool == Kind::Lasso && mode >= 1;
         // A shape over the layer's left part, then one over its right part.
         let make = |studio: &mut Studio, left: f32, shift: bool, command: bool| {
             let (a, b) = ((x0 + left, y0 + 20.0), (x0 + left + 150.0, y0 + 200.0));

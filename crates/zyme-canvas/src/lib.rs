@@ -25,6 +25,9 @@
 //! - `outline`: the hand-made selection tools, Marquee (rectangle,
 //!   ellipse) and Lasso (freehand, polygon): their outlines, the masks
 //!   they fill, and their settings.
+//! - `magnetic`: Lasso's magnetic mode ([84]), a live wire that snaps
+//!   the outline to the layer's edges between anchors that drop as the
+//!   pointer moves.
 //! - `region`: the selection tools that read the layer, Quick (a brush
 //!   whose dabs grow over similar colour to strong edges) and Wand (a
 //!   click selects by colour), and their settings.
@@ -55,6 +58,7 @@ pub mod canvas;
 mod glue;
 pub mod history;
 pub mod keys;
+pub mod magnetic;
 pub mod mask;
 pub mod mirror;
 pub mod outline;
@@ -74,6 +78,7 @@ pub use brush::Settings;
 pub use canvas::{Canvas, Moved, Pressed};
 pub use history::Cap;
 pub use keys::SelectKey;
+pub use magnetic::Magnet;
 pub use mask::MaskOp;
 pub use mirror::{Axis, Flip, Mirror};
 pub use outline::{Finish, Lasso, Marquee, Shape, Trace};

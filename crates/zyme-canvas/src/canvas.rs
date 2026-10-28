@@ -21,8 +21,11 @@
 //! (`selecting`) go through the piece as undo steps where they change
 //! pixels. Marquee and Lasso make selections by hand (`outline`): their
 //! press needs no layer, never touches the piece, and ends by handing a
-//! mask to `select`; a polygon lasso stays open between presses until it's
-//! closed (a click on its first corner, or Enter) or cancelled (Esc).
+//! mask to `select`; a polygon or magnetic lasso stays open between
+//! presses until it's closed (a click on its first corner, or Enter) or
+//! cancelled (Esc). The magnetic one reads the current layer's edges
+//! (`magnetic`), taken at its first click, and Backspace takes its last
+//! anchor off.
 //! Quick and Wand make selections from the current layer (`region`):
 //! Wand at its release, Quick dab by dab, the selection following the
 //! stroke live and finished at the release. Neither touches the piece.
@@ -35,6 +38,7 @@ use crate::brush::{self, Settings};
 use crate::camera::{Camera, Hand};
 use crate::history::Cap;
 use crate::keys::{CanvasKey, SelectKey, ShiftKey};
+use crate::magnetic::{Edges, Magnetic};
 use crate::mask;
 use crate::mirror::Flip;
 use crate::outline::{self, Finish, Lasso, Marquee, Outline, Trace};
@@ -478,6 +482,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             CanvasKey::Redo => return self.redo(),
             CanvasKey::Select(key) => return self.selecting(key),
             CanvasKey::Close => return self.close_outline(),
+            CanvasKey::Unanchor => return self.unanchor(),
             CanvasKey::Place(how) => return self.place(how),
         }
         true
@@ -884,22 +889,29 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
 
     /// A Marquee or Lasso press at (`x`, `y`) on the canvas. Shift adds,
     /// Mod subtracts, both intersect, and without either the new outline
-    /// replaces the selection. A polygon already open takes it as a click
-    /// instead: on its first corner it closes, anywhere else it's a new
-    /// corner, which the drag moves. Needs no layer; never a step.
+    /// replaces the selection. A polygon or magnetic lasso already open
+    /// takes it as a click instead: on its first corner it closes, anywhere
+    /// else it's a new corner (which the drag moves) or anchor. Needs no
+    /// layer, but for the magnetic lasso, which reads its edges; never a
+    /// step.
     fn press_outline(&mut self, x: f32, y: f32, command: bool) -> Pressed {
         if !self.budget.can_use(self.tool) {
             return Pressed::Spent;
         }
         let kind = self.tool.kind();
-        // A polygon open from before goes on only if it's still the mode.
-        let polygon = kind == Kind::Lasso && self.lasso.trace == Trace::Polygon;
-        if !polygon {
+        // An outline open from before goes on only if it's still the mode.
+        let open = kind == Kind::Lasso && matches!(self.lasso.trace, Trace::Polygon | Trace::Magnetic);
+        if !open {
             self.outline = None;
         }
+        let scale = 1.0 / self.camera.zoom();
+        let reach = HANDLE_REACH * scale;
         if let Some(outline) = &mut self.outline {
-            let reach = HANDLE_REACH / self.camera.zoom();
-            if outline.click(x, y, reach) {
+            let closes = match outline.as_magnetic() {
+                Some(magnetic) => magnetic.click((x, y), reach, scale, self.lasso.magnet),
+                None => outline.click(x, y, reach),
+            };
+            if closes {
                 self.finish_outline();
                 return Pressed::Started;
             }
@@ -910,6 +922,13 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 (Kind::Marquee, _) => Outline::marquee(self.marquee.shape, (x, y), how, shift),
                 (_, Trace::Freehand) => Outline::freehand((x, y), how),
                 (_, Trace::Polygon) => Outline::polygon((x, y), how),
+                (_, Trace::Magnetic) => {
+                    let Some(layer) = self.piece.layer() else { return Pressed::NoLayer };
+                    let at = (layer.props.x, layer.props.y);
+                    let sample = Sample::of(layer.pixels(), at, layer.mask.as_ref(), self.piece.size());
+                    let edges = Arc::new(Edges::of(&sample));
+                    Outline::magnetic(Magnetic::new(edges, (x, y), scale, self.lasso.magnet), how)
+                }
             });
         }
         self.stroke = Some(Stroke::Outline);
@@ -1058,20 +1077,44 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.select(mask, outline.how);
     }
 
-    /// Enter: the polygon being clicked closes, as a click on its first
-    /// corner does. True if there was one.
+    /// Enter: the polygon or magnetic lasso being clicked closes, as a
+    /// click on its start does (the magnetic one's live wire is kept, and
+    /// runs on back to the start along the edges if it's near). True if
+    /// there was one.
     pub fn close_outline(&mut self) -> bool {
         if self.stroke.is_some() || !self.tracing() {
             return false;
+        }
+        let scale = 1.0 / self.camera.zoom();
+        if let Some(magnetic) = self.outline.as_mut().and_then(Outline::as_magnetic) {
+            magnetic.seal(scale, self.lasso.magnet);
         }
         self.finish_outline();
         true
     }
 
-    /// A polygon lasso is open between its clicks: Enter closes it, and the
-    /// pointer's moves reach it without a press.
+    /// Backspace: the magnetic lasso's last anchor comes off. True if one
+    /// did; with only its start left, nothing does.
+    pub fn unanchor(&mut self) -> bool {
+        if self.stroke.is_some() {
+            return false;
+        }
+        let scale = 1.0 / self.camera.zoom();
+        self.outline
+            .as_mut()
+            .and_then(Outline::as_magnetic)
+            .is_some_and(|magnetic| magnetic.unanchor(scale, self.lasso.magnet))
+    }
+
+    /// A polygon or magnetic lasso is open between its clicks: Enter
+    /// closes it, and the pointer's moves reach it without a press.
     pub fn tracing(&self) -> bool {
-        self.outline.as_ref().is_some_and(Outline::is_polygon)
+        self.outline.as_ref().is_some_and(Outline::is_open)
+    }
+
+    /// A magnetic lasso is open: Backspace takes its last anchor off.
+    pub fn anchoring(&self) -> bool {
+        self.outline.as_ref().is_some_and(Outline::is_magnetic)
     }
 
     /// Drops an outline being drawn, as Esc does, unless a press is under
@@ -1294,7 +1337,14 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             let step = 1.0 / self.camera.zoom();
             let pressed = self.stroke.is_some();
             if let Some(outline) = &mut self.outline {
-                if pressed { outline.to(x, y, keep, step) } else { outline.hover(x, y) }
+                // The magnetic lasso follows the pointer pressed or not.
+                if let Some(magnetic) = outline.as_magnetic() {
+                    magnetic.follow((x, y), step, self.lasso.magnet);
+                } else if pressed {
+                    outline.to(x, y, keep, step);
+                } else {
+                    outline.hover(x, y);
+                }
             }
             return;
         }
@@ -4074,6 +4124,72 @@ mod tests {
         studio.tool = tool;
         let rect = studio.piece.layer_rect();
         (studio, (rect.x0 as f32 + 150.0, rect.y0 as f32 + 150.0))
+    }
+
+    /// A magnetic lasso ([84]) traced roughly round the disc, up to 6 px
+    /// off its edge, closes onto it at a click on its start; Backspace
+    /// takes an anchor off, Enter closes, Esc cancels, Mod at the first
+    /// click subtracts, and with no layer it can't start.
+    #[test]
+    fn a_magnetic_lasso_closes_onto_the_disc() {
+        let (mut studio, centre) = regional(Kind::Lasso);
+        studio.lasso.trace = Trace::Magnetic;
+        studio.lasso.finish.anti_alias = false;
+        let at = |studio: &Studio, angle: f32, off: f32| {
+            on_screen(studio, centre.0 + (100.0 + off) * angle.cos(), centre.1 + (100.0 + off) * angle.sin())
+        };
+        let click = |studio: &mut Studio, (x, y): (f32, f32), command: bool| {
+            assert!(studio.pointer_down(x, y, command).is_some());
+            studio.pointer_up();
+        };
+        // Round once, wobbling in and out, a point every few pixels.
+        let trace = |studio: &mut Studio, turn: f32, command: bool| {
+            let start = at(studio, 0.0, 4.0);
+            click(studio, start, command);
+            assert!(studio.tracing() && studio.anchoring(), "open between clicks");
+            for i in 1..200 {
+                let angle = turn * i as f32 / 200.0;
+                let (x, y) = at(studio, angle, 6.0 * (angle * 11.0).sin());
+                studio.pointer_moved(x, y);
+            }
+        };
+        trace(&mut studio, std::f32::consts::TAU, false);
+        assert!(studio.outline_dashes().iter().any(|set| !set.is_empty()), "it shows as it's traced");
+        // Backspace takes the last anchor off, and the trace goes on.
+        assert!(studio.key(CanvasKey::Unanchor));
+        let (x, y) = at(&studio, -0.05, -3.0);
+        studio.pointer_moved(x, y);
+        let start = at(&studio, 0.0, 2.0);
+        click(&mut studio, start, false);
+        assert!(!studio.tracing(), "closed on its start");
+        let (hit, stray) = disc_score(&studio, centre);
+        assert!(hit > 0.999 && stray == 0, "{hit} of the disc, {stray} stray");
+
+        // Mod at the first click subtracts; Enter closes half a turn.
+        trace(&mut studio, std::f32::consts::PI, true);
+        assert!(studio.key(CanvasKey::Close));
+        assert!(!studio.tracing());
+        let (hit, _) = disc_score(&studio, centre);
+        assert!((0.4..0.6).contains(&hit), "half the disc taken out: {hit}");
+
+        // Esc cancels, and the selection stays; Backspace with only the
+        // start does nothing.
+        let before = selected(&studio);
+        let start = at(&studio, 0.0, 0.0);
+        click(&mut studio, start, false);
+        assert!(!studio.key(CanvasKey::Unanchor), "only the start");
+        assert!(studio.abandonable());
+        assert!(studio.key(CanvasKey::BackOut));
+        assert!(!studio.outlining());
+        assert_eq!(selected(&studio), before);
+
+        // It reads the current layer, so it needs one.
+        let mut empty = new_studio();
+        empty.camera.set_view(900.0, 800.0);
+        empty.tool = Kind::Lasso;
+        empty.lasso.trace = Trace::Magnetic;
+        assert_eq!(empty.pointer_down(450.0, 400.0, false), Some(Pressed::NoLayer));
+        assert!(!empty.outlining());
     }
 
     /// How much of the disc (well inside) is selected, and how many

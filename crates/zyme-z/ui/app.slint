@@ -6,8 +6,9 @@
 // Shape (U) has a picker of mask shapes (the primitives and the .zb in the
 // shape library) and saves new ones from the layer's alpha or brightness
 // (with a threshold and softness) or from the selection.
-// Marquee and Lasso have a mode switch (rectangle or ellipse; freehand or
-// polygon), a feather and anti-alias in the tool's settings; Quick (a
+// Marquee and Lasso have a mode switch (rectangle or ellipse; freehand,
+// polygon or magnetic, which adds a width and a contrast), a feather and
+// anti-alias in the tool's settings; Quick (a
 // brush, with a size) and Wand add a tolerance, and Wand a Contiguous
 // toggle.
 // The SELECTION panel, under the tool's settings, runs the selection's
@@ -231,6 +232,11 @@ export component App inherits AppWindow {
     in property <[string]> modes;
     in property <int> mode: -1;
     in property <bool> polygon;
+    // The magnetic lasso's ([84]): the width (screen pixels it snaps
+    // within) and the contrast (the weakest edge it follows, a percentage).
+    in property <bool> magnetic;
+    in-out property <float> magnet-width: 10;
+    in-out property <float> contrast: 10;
     in-out property <float> edge-feather;
     in-out property <bool> anti-alias: true;
     // Quick's and Wand's (`region`): the tolerance (0–255), and whether
@@ -612,6 +618,22 @@ export component App inherits AppWindow {
                             active: index == root.mode;
                             clicked => { root.mode-chosen(index); keys.focus(); }
                         }
+                    }
+                    if root.magnetic: ZSlider {
+                        label: "Width";
+                        value <=> root.magnet-width;
+                        minimum: 1;
+                        maximum: 40;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+                    if root.magnetic: ZSlider {
+                        label: "Contrast %";
+                        value <=> root.contrast;
+                        minimum: 1;
+                        maximum: 100;
+                        integer: true;
+                        changed => { root.settings-changed(); }
                     }
                     if root.region: ZSlider {
                         label: "Tolerance";

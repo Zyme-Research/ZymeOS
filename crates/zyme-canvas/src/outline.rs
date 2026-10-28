@@ -8,8 +8,8 @@
 //! press).
 //!
 //! The modes are enums each tool switches between in its settings
-//! (`Shape`, `Trace`); a new way of tracing, [84]'s magnetic lasso, is a
-//! third `Trace` and a third `Form`, filled the same way.
+//! (`Shape`, `Trace`); [84]'s magnetic lasso is the third `Trace` and a
+//! third `Form` (`magnetic`), filled the same way.
 //!
 //! While it's being drawn the outline shows as ants of its own
 //! (`Outline::dashes`): the same black and white dashes as the selection's,
@@ -17,6 +17,7 @@
 
 use image::GrayImage;
 
+use crate::magnetic::{Magnet, Magnetic};
 use crate::selection::{self, Combine};
 
 /// A drag smaller than this on screen, both ways, is a click, not a
@@ -48,7 +49,7 @@ impl Shape {
     }
 }
 
-/// Lasso's ways of tracing. [84]'s magnetic lasso joins them.
+/// Lasso's ways of tracing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Trace {
     /// Dragged: the outline follows the pointer, and the release closes it
@@ -58,16 +59,21 @@ pub enum Trace {
     /// Clicked: each click adds a corner; a click on the first, or Enter,
     /// closes it.
     Polygon,
+    /// Moved: the outline snaps to the strongest edge near the pointer
+    /// between anchors that drop as it goes (`magnetic`); a click anchors,
+    /// a click on the start or Enter closes it.
+    Magnetic,
 }
 
 impl Trace {
     /// In the order of the settings' switch.
-    pub const ALL: [Trace; 2] = [Trace::Freehand, Trace::Polygon];
+    pub const ALL: [Trace; 3] = [Trace::Freehand, Trace::Polygon, Trace::Magnetic];
 
     pub fn name(self) -> &'static str {
         match self {
             Trace::Freehand => "Freehand",
             Trace::Polygon => "Polygon",
+            Trace::Magnetic => "Magnetic",
         }
     }
 }
@@ -95,11 +101,13 @@ pub struct Marquee {
     pub finish: Finish,
 }
 
-/// The Lasso tool's settings.
+/// The Lasso tool's settings; `magnet` is the magnetic mode's width and
+/// contrast.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Lasso {
     pub trace: Trace,
     pub finish: Finish,
+    pub magnet: Magnet,
 }
 
 /// An outline being drawn, in canvas pixels, and how the mask it makes
@@ -122,6 +130,8 @@ enum Form {
     /// The corners clicked so far, and where the pointer is, which the next
     /// side runs to.
     Polygon { points: Vec<(f32, f32)>, hover: Option<(f32, f32)> },
+    /// A live wire along the layer's edges, between anchors.
+    Magnetic(Box<Magnetic>),
 }
 
 impl Outline {
@@ -140,6 +150,20 @@ impl Outline {
         Outline { how, form: Form::Polygon { points: vec![at], hover: None }, shift_from_press: false }
     }
 
+    /// A magnetic lasso, started at its first click.
+    pub fn magnetic(magnetic: Magnetic, how: Combine) -> Outline {
+        Outline { how, form: Form::Magnetic(Box::new(magnetic)), shift_from_press: false }
+    }
+
+    /// The magnetic lasso, if it's one: the canvas moves it on itself,
+    /// since it needs the zoom and the lasso's settings.
+    pub fn as_magnetic(&mut self) -> Option<&mut Magnetic> {
+        match &mut self.form {
+            Form::Magnetic(magnetic) => Some(magnetic),
+            _ => None,
+        }
+    }
+
     pub fn is_marquee(&self) -> bool {
         matches!(self.form, Form::Marquee { .. })
     }
@@ -147,6 +171,16 @@ impl Outline {
     /// It's a polygon, which outlives a press: open until it's closed.
     pub fn is_polygon(&self) -> bool {
         matches!(self.form, Form::Polygon { .. })
+    }
+
+    pub fn is_magnetic(&self) -> bool {
+        matches!(self.form, Form::Magnetic(_))
+    }
+
+    /// It's open between presses until it's closed: a polygon or a
+    /// magnetic lasso.
+    pub fn is_open(&self) -> bool {
+        matches!(self.form, Form::Polygon { .. } | Form::Magnetic(_))
     }
 
     /// The press goes on to (`x`, `y`): a marquee's far corner (constrained
@@ -175,6 +209,7 @@ impl Outline {
                 }
                 *hover = None;
             }
+            Form::Magnetic(_) => {}
         }
     }
 
@@ -210,6 +245,7 @@ impl Outline {
                 }
             }
             Form::Freehand(points) | Form::Polygon { points, .. } => points.clone(),
+            Form::Magnetic(magnetic) => magnetic.points(),
         }
     }
 
@@ -239,6 +275,7 @@ impl Outline {
             Form::Marquee { .. } => (self.shape(), true),
             Form::Freehand(points) => (points.clone(), false),
             Form::Polygon { points, hover } => (points.iter().copied().chain(*hover).collect(), false),
+            Form::Magnetic(magnetic) => (magnetic.points(), false),
         };
         if closed && let Some(&first) = line.first() {
             line.push(first);

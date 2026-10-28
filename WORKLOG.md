@@ -10,6 +10,22 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [84] #131 — Z: magnetic lasso (2026-10-28)
+What: `zyme-canvas` 0.11.0 adds `magnetic.rs`, Lasso's third `Trace`. It is a live wire over the current layer's edges between anchors that drop as the pointer moves, with the pointer snapped to the strongest edge within the width. A click anchors, Backspace takes the last anchor off (`CanvasKey::Unanchor`, `keys::anchors`), a click on the start or Enter closes, and Esc cancels. The result is an ordinary [81] selection with the usual modifiers. Z 0.13.0 adds Magnetic to the mode switch, plus Width (1–40 screen px, 10 by default) and Contrast (1–100 %, 10 by default), a hint and Keys sheet rows.
+Where: PR #155
+Choices:
+- Edges: a 2 × 2 gradient on the pixels' corners, taking the strongest channel, of the layer as the region tools read it, once at the first click. A hard step's edge is then one line between pixels, so the selection lands on whole pixels. A centred Sobel was tried first and left the path half a pixel off.
+- Cost: entering a pixel costs `8 + 96·(1 − e)` (×√2 diagonally), with e the edge strength and 0 below the contrast. That makes a hard edge 13 times cheaper than open ground.
+- Auto-anchors every 40 screen px (at most 128 canvas px), placed toward the pointer and snapped within half a spacing. A jump drops them along the way. After a Backspace a slack stops them dropping straight back.
+- Windowing: one Dijkstra per anchor over a square of the spacing plus the width (width at most 64 canvas px). Each move walks back along it. Windows stay under about 390 px a side.
+- Contrast is a percentage (Photoshop's), not 0–255. Backspace and Delete are both taken while a magnetic trace is open, so neither clears pixels mid-trace. Backspace on the start alone does nothing. Enter runs the last stretch along the edges back to the start when it's within reach, and otherwise closes straight. With no layer it can't start.
+- Verified: fmt, Clippy (`--locked -D warnings`) and `cargo test --workspace --locked` are clean.
+  - A rough trace up to 6 px off a hard-edged square closes onto it with 2 wrong pixels.
+  - A wobbly trace round a disc through the canvas closes onto it: over 99.9 % selected, none stray. The same test covers Backspace, Enter, Esc, Mod subtracting and no layer.
+  - Timing at 1600 × 2000 (release): first click ~45 ms, an anchor ~5 ms, a move ~0.01 ms.
+  - Z's debug build ran 6 s under a throwaway HOME. The window wasn't driven by hand.
+Files: crates/zyme-canvas/src/{magnetic,outline,canvas,keys,region,lib}.rs, crates/zyme-z/src/{main,keys,tests}.rs, crates/zyme-z/ui/app.slint, Cargo.toml ×2, Cargo.lock, apps/z.md, components.md
+
 ## [90] #137 — Z: rotate, flip and distort on Move (2026-10-28)
 What: `zyme-canvas` 0.10.0 adds `transform.rs`: with Move, a drag just outside a corner turns the layer about its centre (Shift snaps the top edge to 15°), Mod + drag on a corner moves it alone (a projective distort; Mod + Shift skews along an edge), and `Piece::flip`/`Canvas::flip` flip pixels and mask exactly. Previewed at display scale, mapped once at full resolution at the release, each one undo step, mirrored onto twins. `Canvas::transforms` is off by default (Promise unchanged). Z 0.12.0 turns it on: H / Shift + H and Flip H / Flip V along the top, Keys sheet rows, a hint under Move's settings; `@zyme/canvas.slint` draws a turn cursor and a crosshair for Mod on a corner.
 Where: PR #154

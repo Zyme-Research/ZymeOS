@@ -78,8 +78,12 @@ pub enum CanvasKey {
     /// One of the selection's operations (`Canvas::selecting`), for an app
     /// that puts selections in its window's scope.
     Select(SelectKey),
-    /// Enter: close the polygon lasso being clicked (`Canvas::close_outline`).
+    /// Enter: close the polygon or magnetic lasso being clicked
+    /// (`Canvas::close_outline`).
     Close,
+    /// Backspace: take the magnetic lasso's last anchor off
+    /// (`Canvas::unanchor`).
+    Unanchor,
     /// Enter: commit the placed shape to the selection, met as the
     /// modifiers say (`Canvas::place`).
     Place(Combine),
@@ -136,10 +140,19 @@ pub fn gesture(press: &KeyPress, pressing: bool, brush: bool) -> Option<CanvasKe
     Some(CanvasKey::Size(sign * if press.shift { 10.0 } else { 5.0 }))
 }
 
-/// A polygon lasso being clicked (`tracing`, `Canvas::tracing`): Enter
-/// closes it. Its Esc is `gesture`'s, since an open polygon is abandonable.
+/// A polygon or magnetic lasso being clicked (`tracing`,
+/// `Canvas::tracing`): Enter closes it. Its Esc is `gesture`'s, since an
+/// open outline is abandonable.
 pub fn outline(press: &KeyPress, tracing: bool) -> Option<CanvasKey> {
     (tracing && press.is(Key::Return) && !press.command).then_some(CanvasKey::Close)
+}
+
+/// A magnetic lasso being traced (`anchoring`, `Canvas::anchoring`):
+/// Backspace, or Delete, takes its last anchor off. Taken with any
+/// modifier, so it never falls through to clearing the selection's pixels
+/// mid-trace.
+pub fn anchors(press: &KeyPress, anchoring: bool) -> Option<CanvasKey> {
+    (anchoring && (press.is(Key::Backspace) || press.is(Key::Delete))).then_some(CanvasKey::Unanchor)
 }
 
 /// A shape placed with the Shape tool (`placed`, `Canvas::placed`): Enter
@@ -242,7 +255,8 @@ pub fn outline_sheet() -> Vec<(String, String)> {
         row(format!("Shift+{MOD} + select"), "Intersect with the selection"),
         row("Shift, dragging".to_owned(), "A square or a circle (Marquee)"),
         row("Click".to_owned(), "Deselect (Marquee, Lasso)"),
-        row("Enter".to_owned(), "Close the polygon (Lasso)"),
+        row("Enter".to_owned(), "Close the polygon or magnetic lasso (Lasso)"),
+        row("Backspace".to_owned(), "Take the last anchor off (magnetic Lasso)"),
         row("Esc".to_owned(), "Cancel the outline, or a Quick stroke"),
     ]
 }
@@ -386,6 +400,16 @@ mod tests {
         assert_eq!(outline(&enter, false), None);
         assert_eq!(outline(&KeyPress { command: true, ..enter }, true), None);
         assert_eq!(outline(&press("a"), true), None);
+    }
+
+    #[test]
+    fn backspace_takes_a_magnetic_anchor_off_mid_trace() {
+        let key = |key: Key| press(&char::from(key).to_string());
+        assert_eq!(anchors(&key(Key::Backspace), true), Some(CanvasKey::Unanchor));
+        assert_eq!(anchors(&key(Key::Delete), true), Some(CanvasKey::Unanchor));
+        assert_eq!(anchors(&KeyPress { shift: true, ..key(Key::Backspace) }, true), Some(CanvasKey::Unanchor));
+        assert_eq!(anchors(&key(Key::Backspace), false), None, "nothing traced: it clears");
+        assert_eq!(anchors(&press("a"), true), None);
     }
 
     #[test]
