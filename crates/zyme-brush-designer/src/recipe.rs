@@ -66,13 +66,29 @@ pub enum Mode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Op {
-    Levels { black: f32, white: f32, gamma: f32 },
-    Threshold { level: f32, softness: f32 },
-    Blur { radius: f32 },
+    Levels {
+        black: f32,
+        white: f32,
+        gamma: f32,
+    },
+    Threshold {
+        level: f32,
+        softness: f32,
+    },
+    Blur {
+        radius: f32,
+    },
     Invert,
     /// Moves the mask's pixels along a noise field, `amount` px at most.
-    Warp { amount: f32, scale: f32, seed: u32 },
-    Combine { mode: Mode, source: Source },
+    Warp {
+        amount: f32,
+        scale: f32,
+        seed: u32,
+    },
+    Combine {
+        mode: Mode,
+        source: Source,
+    },
 }
 
 /// A fresh seed, for new steps and rerolls. Only the designer rolls seeds;
@@ -84,13 +100,7 @@ pub fn new_seed() -> u32 {
 
 impl Recipe {
     pub fn new() -> Self {
-        Recipe {
-            recipe: VERSION,
-            width: 512,
-            height: 512,
-            source: Source::shape(),
-            steps: Vec::new(),
-        }
+        Recipe { recipe: VERSION, width: 512, height: 512, source: Source::shape(), steps: Vec::new() }
     }
 }
 

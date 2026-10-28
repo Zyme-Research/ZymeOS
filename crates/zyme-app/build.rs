@@ -25,11 +25,11 @@ fn qt() {
     // 1.18.1): qttypes found Qt, SLINT_NO_QT isn't set, and it's 5.15 or 6.
     let found = env::var("DEP_QT_FOUND").is_ok_and(|found| found == "1");
     let version = env::var("DEP_QT_VERSION").unwrap_or_default();
-    let usable = found
-        && env::var_os("SLINT_NO_QT").is_none()
-        && (version.starts_with("6.") || version.starts_with("5.15"));
+    let usable =
+        found && env::var_os("SLINT_NO_QT").is_none() && (version.starts_with("6.") || version.starts_with("5.15"));
     if !usable {
-        let why = env::var("DEP_QT_ERROR_MESSAGE").unwrap_or_else(|_| format!("Qt {version} found, or SLINT_NO_QT set"));
+        let why =
+            env::var("DEP_QT_ERROR_MESSAGE").unwrap_or_else(|_| format!("Qt {version} found, or SLINT_NO_QT set"));
         if env::var_os("ZYME_REQUIRE_QT").is_some() {
             panic!("the qt feature is on but Slint's Qt backend would build without Qt: {why}");
         }

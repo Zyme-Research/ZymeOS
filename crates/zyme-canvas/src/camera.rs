@@ -152,7 +152,8 @@ impl Camera {
             let keep = KEEP.min(size).min(view);
             origin.max(keep - size).min(view - keep)
         };
-        self.origin = (keep(self.origin.0, self.canvas.0, self.view.0), keep(self.origin.1, self.canvas.1, self.view.1));
+        self.origin =
+            (keep(self.origin.0, self.canvas.0, self.view.0), keep(self.origin.1, self.canvas.1, self.view.1));
     }
 }
 

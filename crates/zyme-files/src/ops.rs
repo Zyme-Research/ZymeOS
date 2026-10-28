@@ -495,7 +495,8 @@ mod tests {
     /// are listed too, and are left alone.
     #[cfg(all(unix, not(target_os = "macos")))]
     fn ours(under: &Path) -> Vec<TrashItem> {
-        let mut items: Vec<TrashItem> = trashed().expect("list").into_iter().filter(|item| item.original_parent.starts_with(under)).collect();
+        let mut items: Vec<TrashItem> =
+            trashed().expect("list").into_iter().filter(|item| item.original_parent.starts_with(under)).collect();
         items.sort_by(|a, b| a.name.cmp(&b.name));
         items
     }

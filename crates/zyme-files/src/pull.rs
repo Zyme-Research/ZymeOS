@@ -49,11 +49,16 @@ pub struct Entry {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// `wanted` will be fetched, of `new` the server has that aren't here.
-    Started { wanted: usize, new: usize },
+    Started {
+        wanted: usize,
+        new: usize,
+    },
     Landed(Landed),
     /// The server couldn't be read, or one image couldn't be fetched.
     Failed(String),
-    Finished { cancelled: bool },
+    Finished {
+        cancelled: bool,
+    },
 }
 
 /// One picture now in the folder.
@@ -107,7 +112,12 @@ fn pull(server: &str, dir: &Path, count: usize, cancel: &AtomicBool, say: &mut i
 /// `count` of the server's images whose names aren't in `present`, at
 /// random, and how many new ones there were to pick from. A name listed
 /// twice, in any case, counts once.
-pub fn pick(listing: Vec<Entry>, present: &HashSet<String>, count: usize, rng: &mut fastrand::Rng) -> (Vec<Entry>, usize) {
+pub fn pick(
+    listing: Vec<Entry>,
+    present: &HashSet<String>,
+    count: usize,
+    rng: &mut fastrand::Rng,
+) -> (Vec<Entry>, usize) {
     let mut seen = HashSet::new();
     let mut new: Vec<Entry> = listing
         .into_iter()
@@ -151,7 +161,13 @@ fn list(agent: &ureq::Agent, base: &str) -> Result<Vec<Entry>, String> {
 }
 
 fn get_text(agent: &ureq::Agent, url: &str) -> Result<String, String> {
-    agent.get(url).call().map_err(|e| format!("{url}: {e}"))?.body_mut().read_to_string().map_err(|e| format!("{url}: {e}"))
+    agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("{url}: {e}"))?
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("{url}: {e}"))
 }
 
 /// Reads an `index.json`: `{"images": [...]}`, `{"files": [...]}` or a bare
@@ -168,7 +184,9 @@ pub fn parse_index(text: &str) -> Option<Vec<Entry>> {
         list.iter()
             .filter_map(|item| match item {
                 serde_json::Value::String(file) => Some(file.clone()),
-                serde_json::Value::Object(map) => map.get("file").or_else(|| map.get("name"))?.as_str().map(str::to_owned),
+                serde_json::Value::Object(map) => {
+                    map.get("file").or_else(|| map.get("name"))?.as_str().map(str::to_owned)
+                }
                 _ => None,
             })
             .filter(|file| is_safe(file))
@@ -299,7 +317,8 @@ pub mod test_server {
     pub fn serve(files: &[&str]) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let address = format!("http://{}/pictures/", listener.local_addr().expect("address"));
-        let files: BTreeMap<String, Vec<u8>> = files.iter().map(|name| ((*name).to_owned(), name.as_bytes().repeat(100))).collect();
+        let files: BTreeMap<String, Vec<u8>> =
+            files.iter().map(|name| ((*name).to_owned(), name.as_bytes().repeat(100))).collect();
         std::thread::spawn(move || {
             for stream in listener.incoming().filter_map(Result::ok) {
                 let mut reader = io::BufReader::new(&stream);
@@ -315,15 +334,23 @@ pub mod test_server {
                 let path = request.split_whitespace().nth(1).unwrap_or("/");
                 let name = percent_decode(path.trim_start_matches("/pictures/"));
                 let (status, body) = if path == "/pictures/" {
-                    let links: String = files.keys().map(|name| format!("<li><a href=\"{}\">{name}</a></li>\n", percent_encode(name))).collect();
-                    ("200 OK", format!("<html><body><ul><li><a href=\"../\">..</a></li>\n{links}</ul></body></html>").into_bytes())
+                    let links: String = files
+                        .keys()
+                        .map(|name| format!("<li><a href=\"{}\">{name}</a></li>\n", percent_encode(name)))
+                        .collect();
+                    (
+                        "200 OK",
+                        format!("<html><body><ul><li><a href=\"../\">..</a></li>\n{links}</ul></body></html>")
+                            .into_bytes(),
+                    )
                 } else if let Some(bytes) = files.get(&name) {
                     ("200 OK", bytes.clone())
                 } else {
                     ("404 Not Found", b"not found".to_vec())
                 };
                 let mut stream = &stream;
-                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ =
+                    write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 let _ = stream.write_all(&body);
             }
         });
@@ -360,9 +387,13 @@ mod tests {
 
     #[test]
     fn reads_an_index_in_every_shape() {
-        let files = |entries: Option<Vec<Entry>>| entries.map(|entries| entries.into_iter().map(|entry| entry.file).collect::<Vec<_>>());
+        let files = |entries: Option<Vec<Entry>>| {
+            entries.map(|entries| entries.into_iter().map(|entry| entry.file).collect::<Vec<_>>())
+        };
         assert_eq!(
-            files(parse_index(r#"{"images": [{"file": "a.jpg"}, {"name": "b.png"}, "c.webp", "notes.txt", "../d.jpg"]}"#)),
+            files(parse_index(
+                r#"{"images": [{"file": "a.jpg"}, {"name": "b.png"}, "c.webp", "notes.txt", "../d.jpg"]}"#
+            )),
             Some(vec!["a.jpg".to_owned(), "b.png".to_owned(), "c.webp".to_owned()])
         );
         assert_eq!(parse_index(r#"["a.jpg"]"#).map(|e| e.len()), Some(1));
@@ -388,7 +419,8 @@ mod tests {
         fs::write(dir.join("Top.JPG"), "x").expect("top");
         fs::write(dir.join("sorted/deeper/moved.png"), "x").expect("deep");
         let present = present_names(&dir);
-        let (picked, new) = pick(entries(&["top.jpg", "MOVED.png", "fresh.webp"]), &present, 10, &mut fastrand::Rng::with_seed(1));
+        let (picked, new) =
+            pick(entries(&["top.jpg", "MOVED.png", "fresh.webp"]), &present, 10, &mut fastrand::Rng::with_seed(1));
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(new, 1);
         assert_eq!(picked, entries(&["fresh.webp"]));
@@ -408,7 +440,8 @@ mod tests {
         assert_eq!(first.iter().map(|entry| &entry.file).collect::<HashSet<_>>().len(), 10, "no repeats");
         assert!(!first.iter().any(|entry| entry.file == "000.jpg"));
 
-        let (all, new) = pick(entries(&["a.jpg", "A.JPG", "b.jpg"]), &HashSet::new(), 50, &mut fastrand::Rng::with_seed(3));
+        let (all, new) =
+            pick(entries(&["a.jpg", "A.JPG", "b.jpg"]), &HashSet::new(), 50, &mut fastrand::Rng::with_seed(3));
         assert_eq!((all.len(), new), (2, 2), "fewer than asked, a name listed twice once");
     }
 
@@ -421,7 +454,10 @@ mod tests {
         run(&server, &dir, 3, &cancel, &mut |event| events.push(event));
         assert!(matches!(events.first(), Some(Event::Started { wanted: 3, new: 5 })), "{events:?}");
         assert_eq!(events.last(), Some(&Event::Finished { cancelled: false }));
-        let landed: Vec<&Landed> = events.iter().filter_map(|event| if let Event::Landed(landed) = event { Some(landed) } else { None }).collect();
+        let landed: Vec<&Landed> = events
+            .iter()
+            .filter_map(|event| if let Event::Landed(landed) = event { Some(landed) } else { None })
+            .collect();
         assert_eq!(landed.len(), 3);
         assert_eq!(pictures(&dir).len(), 3);
         let spaced = landed.iter().find(|landed| landed.file == "three jpg.jpg");
@@ -446,14 +482,20 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut events = Vec::new();
         run(&server, &dir, 6, &cancel, &mut |event| {
-            if matches!(event, Event::Landed(_)) && events.iter().filter(|event| matches!(event, Event::Landed(_))).count() == 1 {
+            if matches!(event, Event::Landed(_))
+                && events.iter().filter(|event| matches!(event, Event::Landed(_))).count() == 1
+            {
                 cancel.store(true, Ordering::Relaxed);
             }
             events.push(event);
         });
         assert_eq!(events.last(), Some(&Event::Finished { cancelled: true }));
         assert_eq!(events.iter().filter(|event| matches!(event, Event::Landed(_))).count(), 2);
-        let mut left: Vec<String> = fs::read_dir(&dir).expect("read").filter_map(Result::ok).map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+        let mut left: Vec<String> = fs::read_dir(&dir)
+            .expect("read")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
         left.sort();
         assert_eq!(left.len(), 2, "the two that arrived, and no half-written file: {left:?}");
         let _ = fs::remove_dir_all(&dir);
@@ -490,7 +532,10 @@ mod tests {
         let before = present_names(&dir);
         let mut again = Vec::new();
         run(SERVER, &dir, 20, &cancel, &mut |event| again.push(event));
-        let names: Vec<&str> = again.iter().filter_map(|event| if let Event::Landed(landed) = event { Some(landed.file.as_str()) } else { None }).collect();
+        let names: Vec<&str> = again
+            .iter()
+            .filter_map(|event| if let Event::Landed(landed) = event { Some(landed.file.as_str()) } else { None })
+            .collect();
         assert_eq!(names.len(), 20, "{again:?}");
         assert!(names.iter().all(|name| !before.contains(&name.to_lowercase())));
 

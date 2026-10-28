@@ -9,8 +9,8 @@
 //! into a cut-out, trimmed to the subject or not. Z can call it; the
 //! `zyme-matte --run` command line runs it over a file or a folder.
 
-pub mod model;
 mod cut;
+pub mod model;
 #[cfg(test)]
 mod tests;
 
@@ -135,7 +135,8 @@ impl Matte {
         let (low, high) = values.iter().fold((f32::MAX, f32::MIN), |(low, high), &v| (low.min(v), high.max(v)));
         let range = (high - low).max(f32::EPSILON);
         let bytes = values.iter().map(|&v| ((v - low) / range * 255.0).round().clamp(0.0, 255.0) as u8).collect();
-        let small = GrayImage::from_raw(side, side, bytes).ok_or_else(|| Error::Model("a mask of the wrong size".to_owned()))?;
+        let small = GrayImage::from_raw(side, side, bytes)
+            .ok_or_else(|| Error::Model("a mask of the wrong size".to_owned()))?;
         Ok(imageops::resize(&small, width, height, FilterType::CatmullRom))
     }
 }

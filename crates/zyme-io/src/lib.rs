@@ -182,7 +182,16 @@ mod tests {
     #[test]
     fn finds_images_everywhere_but_hidden() {
         let root = scratch("find");
-        for name in ["a.png", "B.JPG", "c.webp", "notes.txt", ".hidden.png", "mine/d.jpeg", ".trash/e.png", ".sources/server/f.png"] {
+        for name in [
+            "a.png",
+            "B.JPG",
+            "c.webp",
+            "notes.txt",
+            ".hidden.png",
+            "mine/d.jpeg",
+            ".trash/e.png",
+            ".sources/server/f.png",
+        ] {
             touch(&root.join(name));
         }
         let found: Vec<String> = images(&root)

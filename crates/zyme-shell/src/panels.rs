@@ -34,9 +34,7 @@ use std::time::{Duration, Instant};
 
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle};
 use slint::platform::femtovg_renderer::FemtoVGWGPURenderer;
-use slint::platform::{
-    EventLoopProxy, Key, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent,
-};
+use slint::platform::{EventLoopProxy, Key, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent};
 use slint::wgpu_30::wgpu;
 use slint::{EventLoopError, LogicalPosition, LogicalSize, PhysicalSize, PlatformError, SharedString};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
@@ -59,8 +57,8 @@ use smithay_client_toolkit::shell::wlr_layer::{
 };
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{
-    delegate_compositor, delegate_data_device, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
-    delegate_seat, delegate_shm, registry_handlers,
+    delegate_compositor, delegate_data_device, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer,
+    delegate_registry, delegate_seat, delegate_shm, registry_handlers,
 };
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_data_device::WlDataDevice;
@@ -158,7 +156,8 @@ impl Panels {
     /// Lets files be dragged onto a panel from other programs: `hook` hears
     /// where the drag is and what was dropped.
     pub fn take_drops(&self, window: &slint::Window, hook: impl Fn(Drag) + 'static) {
-        let Some(panel) = self.shared.live_panels().into_iter().find(|panel| std::ptr::eq(&panel.window, window)) else {
+        let Some(panel) = self.shared.live_panels().into_iter().find(|panel| std::ptr::eq(&panel.window, window))
+        else {
             return;
         };
         *panel.drops.borrow_mut() = Some(Box::new(hook));
@@ -180,13 +179,21 @@ impl Panels {
     /// anywhere else, the receiver does the move or copy, and Slint's drag
     /// is called off (the icons go back until the folder's watch sees them
     /// gone). Called off, the same.
-    pub fn drag_out(&self, window: &slint::Window, paths: &[PathBuf], copy: bool, away: impl Fn(bool) + 'static) -> bool {
-        let Some(panel) = self.shared.live_panels().into_iter().find(|panel| std::ptr::eq(&panel.window, window)) else {
+    pub fn drag_out(
+        &self,
+        window: &slint::Window,
+        paths: &[PathBuf],
+        copy: bool,
+        away: impl Fn(bool) + 'static,
+    ) -> bool {
+        let Some(panel) = self.shared.live_panels().into_iter().find(|panel| std::ptr::eq(&panel.window, window))
+        else {
             return false;
         };
         let Some(origin) = panel.surface() else { return false };
         let mut wl = self.shared.wl.borrow_mut();
-        let Some(serial) = wl.press.as_ref().filter(|(surface, _)| *surface == origin).map(|&(_, serial)| serial) else {
+        let Some(serial) = wl.press.as_ref().filter(|(surface, _)| *surface == origin).map(|&(_, serial)| serial)
+        else {
             return false;
         };
         // One drag at a time: a leftover one is let go first.
@@ -326,9 +333,7 @@ pub fn install() -> Result<Panels, PlatformError> {
     let (globals, queue) = registry_queue_init::<Wl>(&connection).map_err(|err| format!("{err}"))?;
     let qh = queue.handle();
     let event_loop = EventLoop::<Wl>::try_new().map_err(|err| format!("{err}"))?;
-    WaylandSource::new(connection.clone(), queue)
-        .insert(event_loop.handle())
-        .map_err(|err| format!("{err}"))?;
+    WaylandSource::new(connection.clone(), queue).insert(event_loop.handle()).map_err(|err| format!("{err}"))?;
 
     // invoke_from_event_loop and quit arrive here from any thread.
     let (sender, receiver) = channel::channel::<Message>();
@@ -511,8 +516,7 @@ struct PanelPlatform {
 impl Platform for PanelPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
         let gpu = &self.shared.gpu;
-        let renderer =
-            FemtoVGWGPURenderer::new(gpu.instance.clone(), gpu.device.clone(), gpu.queue.clone())?;
+        let renderer = FemtoVGWGPURenderer::new(gpu.instance.clone(), gpu.device.clone(), gpu.queue.clone())?;
         let panel = Rc::new_cyclic(|weak: &Weak<Panel>| Panel {
             window: slint::Window::new(weak.clone()),
             renderer,
@@ -625,9 +629,13 @@ impl Panel {
         let shared = &self.shared;
         let mut wl = shared.wl.borrow_mut();
         let surface = wl.compositor.create_surface(&shared.qh);
-        let layer = wl
-            .layer_shell
-            .create_layer_surface(&shared.qh, surface, spec.layer, Some(spec.namespace), wl.home.as_ref());
+        let layer = wl.layer_shell.create_layer_surface(
+            &shared.qh,
+            surface,
+            spec.layer,
+            Some(spec.namespace),
+            wl.home.as_ref(),
+        );
         layer.set_anchor(spec.anchor);
         layer.set_size(0, spec.height);
         layer.set_exclusive_zone(spec.exclusive_zone);
@@ -654,8 +662,8 @@ impl Panel {
 
         let display = NonNull::new(shared.connection.backend().display_ptr().cast())
             .ok_or("the Wayland display has no pointer")?;
-        let window = NonNull::new(layer.wl_surface().id().as_ptr().cast())
-            .ok_or("the Wayland surface has no pointer")?;
+        let window =
+            NonNull::new(layer.wl_surface().id().as_ptr().cast()).ok_or("the Wayland surface has no pointer")?;
         // SAFETY: both pointers come from live Wayland objects. The display
         // lives as long as `shared.connection`, which outlives every panel,
         // and `Mapped` drops the wgpu surface before the layer surface.
@@ -776,7 +784,9 @@ impl WindowAdapter for Panel {
     }
 
     fn set_visible(&self, visible: bool) -> Result<(), PlatformError> {
-        if visible { self.map() } else {
+        if visible {
+            self.map()
+        } else {
             self.unmap();
             Ok(())
         }
@@ -1015,7 +1025,13 @@ impl SeatHandler for Wl {
 
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
 
-    fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
         if capability == Capability::Keyboard && self.keyboard.is_none() {
             let repeat = Box::new(|wl: &mut Wl, _: &wl_keyboard::WlKeyboard, event: KeyEvent| {
                 wl.key(&event, |text| WindowEvent::KeyPressRepeated { text });
@@ -1082,7 +1098,14 @@ impl KeyboardHandler for Wl {
         }
     }
 
-    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, surface: &WlSurface, _: u32) {
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        surface: &WlSurface,
+        _: u32,
+    ) {
         self.keyboard_focus = None;
         self.pending.push(Pending::Input(surface.clone(), WindowEvent::WindowActiveChanged(false)));
         // Their releases go elsewhere now, so let go of them here.
@@ -1092,11 +1115,25 @@ impl KeyboardHandler for Wl {
         self.told = Told::default();
     }
 
-    fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
         self.key(&event, |text| WindowEvent::KeyPressed { text });
     }
 
-    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
         self.key(&event, |text| WindowEvent::KeyReleased { text });
     }
 
@@ -1117,7 +1154,13 @@ impl KeyboardHandler for Wl {
 }
 
 impl PointerHandler for Wl {
-    fn pointer_frame(&mut self, conn: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+    fn pointer_frame(
+        &mut self,
+        conn: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
         for event in events {
             match event.kind {
                 PointerEventKind::Press { serial, button: BTN_LEFT, .. } => {
@@ -1326,7 +1369,14 @@ impl Wl {
 impl DataSourceHandler for Wl {
     fn accept_mime(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: Option<String>) {}
 
-    fn send_request(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource, mime: String, mut pipe: WritePipe) {
+    fn send_request(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        source: &WlDataSource,
+        mime: String,
+        mut pipe: WritePipe,
+    ) {
         use std::io::Write as _;
         if mime != URI_LIST || !self.is_outgoing(source) {
             return;

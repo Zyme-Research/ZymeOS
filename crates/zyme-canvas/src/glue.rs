@@ -129,7 +129,8 @@ macro_rules! canvas_glue {
             state.set_grips(grips.is_some());
             let rect = grips.unwrap_or($crate::rect::Rect::sized(0, 0, 0, 0));
             state.set_bounds(Bounds { x0: rect.x0 as f32, y0: rect.y0 as f32, x1: rect.x1 as f32, y1: rect.y1 as f32 });
-            let dragged = canvas.scaling().and_then(|handle| $crate::scale::Handle::ALL.iter().position(|&h| h == handle));
+            let dragged =
+                canvas.scaling().and_then(|handle| $crate::scale::Handle::ALL.iter().position(|&h| h == handle));
             state.set_scaling(dragged.map_or(-1, |i| i as i32));
         }
 

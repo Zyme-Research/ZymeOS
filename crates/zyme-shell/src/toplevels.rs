@@ -55,10 +55,8 @@ impl WindowList {
     /// Focuses the newest window of the app with this id.
     pub fn activate(&self, app_id: &str) {
         let windows = lock(&self.windows);
-        let newest = windows
-            .iter()
-            .rev()
-            .find(|window| window.current.as_ref().is_some_and(|current| current.app_id == app_id));
+        let newest =
+            windows.iter().rev().find(|window| window.current.as_ref().is_some_and(|current| current.app_id == app_id));
         if let Some(window) = newest {
             window.handle.activate(&self.seat);
             if let Err(err) = self.connection.flush() {
@@ -178,13 +176,5 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Listener {
 }
 
 impl Dispatch<WlSeat, ()> for Listener {
-    fn event(
-        _: &mut Self,
-        _: &WlSeat,
-        _: <WlSeat as Proxy>::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
+    fn event(_: &mut Self, _: &WlSeat, _: <WlSeat as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }

@@ -143,7 +143,8 @@ pub fn resample(source: &RgbaImage, width: u32, height: u32, window: Option<[u32
             for (pixel, i) in into.iter_mut().zip(0..) {
                 let mut sum = [0.0f32; 4];
                 for (x, weight) in across.of(i) {
-                    let texel = premultiply(image::Rgba([from[x * 4], from[x * 4 + 1], from[x * 4 + 2], from[x * 4 + 3]]));
+                    let texel =
+                        premultiply(image::Rgba([from[x * 4], from[x * 4 + 1], from[x * 4 + 2], from[x * 4 + 3]]));
                     sum.iter_mut().zip(texel).for_each(|(sum, c)| *sum += c * weight);
                 }
                 *pixel = sum;
@@ -312,7 +313,16 @@ mod tests {
         let at: Vec<(f32, f32)> = Handle::ALL.iter().map(|h| h.on(START)).collect();
         assert_eq!(
             at,
-            [(100.0, 200.0), (200.0, 200.0), (300.0, 200.0), (300.0, 250.0), (300.0, 300.0), (200.0, 300.0), (100.0, 300.0), (100.0, 250.0)]
+            [
+                (100.0, 200.0),
+                (200.0, 200.0),
+                (300.0, 200.0),
+                (300.0, 250.0),
+                (300.0, 300.0),
+                (200.0, 300.0),
+                (100.0, 300.0),
+                (100.0, 250.0)
+            ]
         );
         assert_eq!(Handle::at(START, 305.0, 252.0, 14.0), Some(Handle::Right));
         assert_eq!(Handle::at(START, 200.0, 250.0, 14.0), None);
@@ -336,7 +346,12 @@ mod tests {
         let out = resample(&source, 2, 1, None);
         assert!(out.pixels().all(|p| p.0 == [128, 128, 128, 255]), "{:?}", out.as_raw());
         // Red next to clear: half as opaque, still red.
-        let source = RgbaImage::from_fn(2, 1, |x, _| if x == 0 { image::Rgba([255, 0, 0, 255]) } else { image::Rgba([0, 255, 0, 0]) });
+        let source =
+            RgbaImage::from_fn(
+                2,
+                1,
+                |x, _| if x == 0 { image::Rgba([255, 0, 0, 255]) } else { image::Rgba([0, 255, 0, 0]) },
+            );
         assert_eq!(resample(&source, 1, 1, None).get_pixel(0, 0).0, [255, 0, 0, 128]);
     }
 

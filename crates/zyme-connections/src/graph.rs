@@ -232,7 +232,8 @@ pub(crate) mod tests {
             &entries(&[("a", Some("/in"), "/a_out"), ("b", Some("/in"), "/a_out"), ("c", Some("/a_out"), "/c_out")]),
             None,
         );
-        let folders: Vec<_> = graph.nodes.iter().filter(|node| !node.is_app()).map(|node| node.title.as_str()).collect();
+        let folders: Vec<_> =
+            graph.nodes.iter().filter(|node| !node.is_app()).map(|node| node.title.as_str()).collect();
         assert_eq!(folders, ["a_out", "c_out", "in"]);
         let shared = find(&graph, &NodeKey::Folder("/in".into())).expect("one node for /in");
         assert_eq!(graph.wires.iter().filter(|wire| wire.from == shared).count(), 2);

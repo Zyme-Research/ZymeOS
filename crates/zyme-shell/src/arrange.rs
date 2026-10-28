@@ -161,7 +161,10 @@ impl Arrangement {
             match read(dir) {
                 Ok(Some(file)) => {
                     if file.zyme_desktop > VERSION {
-                        eprintln!("zyme-shell: {FILE} is version {}, newer than this shell; it won't be changed", file.zyme_desktop);
+                        eprintln!(
+                            "zyme-shell: {FILE} is version {}, newer than this shell; it won't be changed",
+                            file.zyme_desktop
+                        );
                         writable = false;
                     }
                     if let Some([col, row]) = file.library.or(file.pool) {
@@ -181,14 +184,7 @@ impl Arrangement {
                 Err(err) => eprintln!("zyme-shell: {}: {err}", dir.join(FILE).display()),
             }
         }
-        Arrangement {
-            dir,
-            saved,
-            order: Vec::new(),
-            grid: Grid::new(8, 6),
-            cells: HashMap::new(),
-            writable,
-        }
+        Arrangement { dir, saved, order: Vec::new(), grid: Grid::new(8, 6), cells: HashMap::new(), writable }
     }
 
     /// Where `item` is drawn.
@@ -222,7 +218,9 @@ impl Arrangement {
     /// a `to` above or left of `from` covers nothing.
     pub fn within(&self, from: (i32, i32), to: (i32, i32)) -> Vec<Item> {
         let (cols, rows) = ((from.0, to.0), (from.1, to.1));
-        let inside = |value: u32, (low, high): (i32, i32)| i64::from(value) >= i64::from(low) && i64::from(value) <= i64::from(high);
+        let inside = |value: u32, (low, high): (i32, i32)| {
+            i64::from(value) >= i64::from(low) && i64::from(value) <= i64::from(high)
+        };
         self.order
             .iter()
             .filter(|item| self.cells.get(item).is_some_and(|cell| inside(cell.col, cols) && inside(cell.row, rows)))
@@ -271,7 +269,8 @@ impl Arrangement {
     /// before (a file that went and came back) doesn't count.
     pub fn put_at(&mut self, item: Item, near: Option<Cell>) {
         self.pin();
-        let taken: HashSet<Cell> = self.cells.iter().filter(|(placed, _)| **placed != item).map(|(_, cell)| *cell).collect();
+        let taken: HashSet<Cell> =
+            self.cells.iter().filter(|(placed, _)| **placed != item).map(|(_, cell)| *cell).collect();
         let cell = match near {
             Some(near) => self.grid.nearest_free(self.grid.clamp(near), &taken),
             None => self.grid.first_free(&taken),

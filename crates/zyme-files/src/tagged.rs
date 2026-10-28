@@ -107,7 +107,8 @@ impl Tagged {
             // Folders that left the tree are forgotten; those that joined it
             // from elsewhere move into the index.
             self.index.folders.retain(|dir, _| set.contains(dir));
-            let joined: Vec<PathBuf> = self.elsewhere.folders.keys().filter(|dir| set.contains(*dir)).cloned().collect();
+            let joined: Vec<PathBuf> =
+                self.elsewhere.folders.keys().filter(|dir| set.contains(*dir)).cloned().collect();
             for dir in joined {
                 if let Some(folder) = self.elsewhere.folders.remove(&dir) {
                     self.index.folders.insert(dir, folder);
@@ -120,7 +121,9 @@ impl Tagged {
             self.read(&dir);
         }
         let (index, elsewhere, failed) = (&self.index, &self.elsewhere, &self.failed);
-        self.stamps.retain(|dir, _| index.folders.contains_key(dir) || elsewhere.folders.contains_key(dir) || failed.contains_key(dir));
+        self.stamps.retain(|dir, _| {
+            index.folders.contains_key(dir) || elsewhere.folders.contains_key(dir) || failed.contains_key(dir)
+        });
         let listed = self.index.listed();
         let changed = listed != self.listed;
         self.listed = listed;

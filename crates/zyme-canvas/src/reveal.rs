@@ -11,9 +11,9 @@
 
 use image::{Rgba, RgbaImage};
 
+use crate::brush::Settings;
 use crate::brush::{Spacing, dab_alpha};
 use crate::rect::Rect;
-use crate::brush::Settings;
 
 /// What a stroke reveals.
 pub enum Effect {

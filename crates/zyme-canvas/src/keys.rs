@@ -102,8 +102,15 @@ pub enum SelectKey {
 
 impl SelectKey {
     /// Every one, in the order an app's panel offers them.
-    pub const ALL: [SelectKey; 7] =
-        [SelectKey::All, SelectKey::Deselect, SelectKey::Invert, SelectKey::Feather, SelectKey::Delete, SelectKey::Copy, SelectKey::Cut];
+    pub const ALL: [SelectKey; 7] = [
+        SelectKey::All,
+        SelectKey::Deselect,
+        SelectKey::Invert,
+        SelectKey::Feather,
+        SelectKey::Delete,
+        SelectKey::Copy,
+        SelectKey::Cut,
+    ];
 }
 
 /// The tool in hand: Esc backs out of a press that hasn't marked
@@ -151,7 +158,11 @@ pub fn navigation(press: &KeyPress) -> Option<CanvasKey> {
 /// Undo and redo, Mod + Z and Mod + Shift + Z, for an app that turns undo
 /// on to put in its window's scope. Slint reports Shift + Z as `Z`.
 pub fn history(press: &KeyPress) -> Option<CanvasKey> {
-    (press.command && press.text.eq_ignore_ascii_case("z")).then_some(if press.shift { CanvasKey::Redo } else { CanvasKey::Undo })
+    (press.command && press.text.eq_ignore_ascii_case("z")).then_some(if press.shift {
+        CanvasKey::Redo
+    } else {
+        CanvasKey::Undo
+    })
 }
 
 /// The selection's keys, Photoshop's where the dispatcher has them: Mod + A

@@ -43,7 +43,16 @@ fn file_name(name: &str, stamp: &str) -> String {
 /// nothing left is `layer`.
 pub fn stem(name: &str) -> String {
     let stem: String =
-        name.trim().chars().map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '-' } else { c }).collect();
+        name.trim()
+            .chars()
+            .map(|c| {
+                if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                    '-'
+                } else {
+                    c
+                }
+            })
+            .collect();
     let stem = stem.trim_matches('.');
     if stem.is_empty() { "layer".to_owned() } else { stem.to_owned() }
 }

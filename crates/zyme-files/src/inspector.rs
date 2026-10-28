@@ -47,7 +47,8 @@ fn is_picture(entry: &Entry) -> bool {
 /// One of your own folders: under `home`, and not in a hidden folder there.
 /// Only these get tags and lineage; elsewhere Files is a plain file browser.
 pub fn own_folder(dir: &Path, home: &Path) -> bool {
-    dir.strip_prefix(home).is_ok_and(|rest| rest.components().all(|part| !part.as_os_str().to_string_lossy().starts_with('.')))
+    dir.strip_prefix(home)
+        .is_ok_and(|rest| rest.components().all(|part| !part.as_os_str().to_string_lossy().starts_with('.')))
 }
 
 /// "1 picture", "12 pictures".
@@ -59,7 +60,10 @@ fn pictures(n: usize) -> String {
 /// `~/Zyme` and the folders under it, as last walked (breadth first, outside
 /// hidden folders and bundles, up to [`MAX_FOLDERS`]).
 fn roots(dir: &Path, walked: &[PathBuf]) -> Vec<PathBuf> {
-    std::iter::once(dir.to_owned()).chain(walked.iter().filter(|folder| folder.as_path() != dir).cloned()).take(MAX_FOLDERS).collect()
+    std::iter::once(dir.to_owned())
+        .chain(walked.iter().filter(|folder| folder.as_path() != dir).cloned())
+        .take(MAX_FOLDERS)
+        .collect()
 }
 
 /// The folder a picture is in.
@@ -111,7 +115,8 @@ impl Inspector {
     pub fn shown(&self, pane: &Browser) -> bool {
         pane.picking.is_none()
             && self.chosen.unwrap_or_else(|| {
-                pane.tag.is_some() || (!pane.in_trash && pane.zyme.as_deref().is_some_and(|zyme| pane.dir.starts_with(zyme)))
+                pane.tag.is_some()
+                    || (!pane.in_trash && pane.zyme.as_deref().is_some_and(|zyme| pane.dir.starts_with(zyme)))
             })
     }
 
@@ -235,7 +240,11 @@ impl Inspector {
             let strips = path.map_or_else(Vec::new, |path| {
                 // A server's URL leads into the picture's folder and those in
                 // `~/Zyme`, by their provenance; only a piece's layers record one.
-                let roots = if thumbs::is_bundle(path) { roots(folder_of(path), self.tagged.borrow().walked()) } else { Vec::new() };
+                let roots = if thumbs::is_bundle(path) {
+                    roots(folder_of(path), self.tagged.borrow().walked())
+                } else {
+                    Vec::new()
+                };
                 let roots: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
                 lineage::lineage(path, &roots)
             });
@@ -287,7 +296,8 @@ impl Inspector {
     /// A thumbnail arrived: the panel's picture or an ancestor's. It
     /// replaces a smaller one, never a larger.
     pub fn thumbnail_done(&mut self, done: &thumbs::Done, app: &App) {
-        let wanted = self.showing.as_ref() == Some(&done.path) || self.step_paths.iter().flatten().any(|path| *path == done.path);
+        let wanted = self.showing.as_ref() == Some(&done.path)
+            || self.step_paths.iter().flatten().any(|path| *path == done.path);
         let Some(pixels) = done.pixels.as_ref().filter(|_| wanted) else { return };
         if self.thumbs.get(&done.path).is_some_and(|(size, _)| *size > done.size) {
             return;
@@ -330,13 +340,23 @@ impl Inspector {
         }
 
         let (heading, name, kind, size, modified, info_count) = match selected.as_slice() {
-            [] if pane.in_trash => ("TRASH".to_owned(), "Trash".to_owned(), String::new(), String::new(), String::new(), count(pane.shown.len())),
+            [] if pane.in_trash => (
+                "TRASH".to_owned(),
+                "Trash".to_owned(),
+                String::new(),
+                String::new(),
+                String::new(),
+                count(pane.shown.len()),
+            ),
             [] if pane.tag.is_some() => {
                 let tag = pane.tag.clone().unwrap_or_default();
                 ("TAG".to_owned(), tag, String::new(), String::new(), String::new(), pictures(pane.shown.len()))
             }
             [] => {
-                let name = pane.dir.file_name().map_or_else(|| pane.dir.display().to_string(), |name| name.to_string_lossy().into_owned());
+                let name = pane
+                    .dir
+                    .file_name()
+                    .map_or_else(|| pane.dir.display().to_string(), |name| name.to_string_lossy().into_owned());
                 let held = pane.shown.iter().filter(|&&i| is_picture(&pane.entries[i])).count();
                 ("FOLDER".to_owned(), name, String::new(), String::new(), String::new(), pictures(held))
             }

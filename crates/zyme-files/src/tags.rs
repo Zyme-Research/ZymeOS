@@ -305,7 +305,8 @@ mod tests {
 
     #[test]
     fn a_bare_url_reads_as_an_entry() {
-        let tags: FolderTags = serde_json::from_str(r#"{"zyme_library": 1, "fetched": {"a.jpg": "https://box/a.jpg"}}"#).expect("read");
+        let tags: FolderTags =
+            serde_json::from_str(r#"{"zyme_library": 1, "fetched": {"a.jpg": "https://box/a.jpg"}}"#).expect("read");
         assert_eq!(tags.fetched["a.jpg"], Fetched { url: "https://box/a.jpg".to_owned(), name: "a.jpg".to_owned() });
     }
 
@@ -343,10 +344,10 @@ mod tests {
         let _ = (fs::remove_dir_all(&a), fs::remove_dir_all(&b));
 
         let first = if a < b { "Paper" } else { "PAPER" };
-        assert_eq!(listed, [
-            Listed { name: "blue".to_owned(), count: 1 },
-            Listed { name: first.to_owned(), count: 3 },
-        ]);
+        assert_eq!(
+            listed,
+            [Listed { name: "blue".to_owned(), count: 1 }, Listed { name: first.to_owned(), count: 3 },]
+        );
         assert_eq!(spelling.as_deref(), Some(first));
     }
 

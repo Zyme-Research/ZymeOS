@@ -269,7 +269,13 @@ fn selected_bounds(mask: &GrayImage) -> Rect {
 /// counting as unselected, as straight runs as long as they go.
 fn contour(mask: &GrayImage) -> Vec<Edge> {
     let (width, height) = mask.dimensions();
-    let inside = |x: i64, y: i64| x >= 0 && y >= 0 && x < i64::from(width) && y < i64::from(height) && mask.get_pixel(x as u32, y as u32)[0] >= HALF;
+    let inside = |x: i64, y: i64| {
+        x >= 0
+            && y >= 0
+            && x < i64::from(width)
+            && y < i64::from(height)
+            && mask.get_pixel(x as u32, y as u32)[0] >= HALF
+    };
     let mut edges = Vec::new();
     // Along each line between rows (and above the first, below the last).
     for y in 0..=height {

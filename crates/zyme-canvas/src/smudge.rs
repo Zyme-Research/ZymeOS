@@ -5,10 +5,10 @@
 
 use image::RgbaImage;
 
+use crate::brush::Settings;
 use crate::brush::{Spacing, dab_alpha};
 use crate::rect::Rect;
 use crate::reveal::{premultiply, unpremultiply};
-use crate::brush::Settings;
 
 /// Dabs fall every 8% of the radius: closer stalls in 8-bit pixels, wider
 /// bands.
@@ -134,9 +134,8 @@ mod tests {
     #[test]
     fn dragging_carries_colour_along() {
         // Red on the left half, white on the right.
-        let mut layer = RgbaImage::from_fn(60, 20, |x, _| {
-            if x < 30 { Rgba([255, 0, 0, 255]) } else { Rgba([255, 255, 255, 255]) }
-        });
+        let mut layer =
+            RgbaImage::from_fn(60, 20, |x, _| if x < 30 { Rgba([255, 0, 0, 255]) } else { Rgba([255, 255, 255, 255]) });
         let mut stroke = Smudge::begin(Settings { size: 12.0, softness: 0.5, strength: 0.9, radius: 0.0 }, 1);
         for x in 20..=40 {
             stroke.to(&mut layer, x as f32, 10.0);

@@ -303,7 +303,8 @@ pub fn fill(size: (u32, u32), points: &[(f32, f32)], anti_alias: bool) -> GrayIm
     let weight = 1.0 / samples as f32;
     let mut cover = vec![0.0f32; width as usize];
     let mut crossings: Vec<(f32, i32)> = Vec::new();
-    let sides: Vec<((f32, f32), (f32, f32))> = points.iter().copied().zip(points.iter().copied().cycle().skip(1)).collect();
+    let sides: Vec<((f32, f32), (f32, f32))> =
+        points.iter().copied().zip(points.iter().copied().cycle().skip(1)).collect();
     for row in first..last {
         cover.fill(0.0);
         for sample in 0..samples {

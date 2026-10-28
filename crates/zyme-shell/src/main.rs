@@ -65,11 +65,7 @@ mod toplevels {
 }
 
 fn entry(app: &AppInfo) -> AppEntry {
-    AppEntry {
-        id: app.id.as_str().into(),
-        name: app.name.as_str().into(),
-        glyph: app.glyph.as_str().into(),
-    }
+    AppEntry { id: app.id.as_str().into(), name: app.name.as_str().into(), glyph: app.glyph.as_str().into() }
 }
 
 /// A window from an app without a Zyme entry still gets a cell. Its glyph
@@ -106,10 +102,7 @@ fn taskbar(registry: &[AppInfo], windows: &[Window]) -> (Vec<AppEntry>, SharedSt
 
 fn matching(apps: &[AppInfo], query: &str) -> Vec<AppEntry> {
     let query = query.to_lowercase();
-    apps.iter()
-        .filter(|app| app.name.to_lowercase().contains(&query))
-        .map(entry)
-        .collect()
+    apps.iter().filter(|app| app.name.to_lowercase().contains(&query)).map(entry).collect()
 }
 
 fn clock_text() -> SharedString {
@@ -151,10 +144,7 @@ impl Surfaces {
         let px = |length: f32| length.round() as u32;
         placer.place(wallpaper.window(), Spec::wallpaper());
         placer.place(bar.window(), Spec::top_bar(px(bar.get_surface_height())));
-        placer.place(
-            taskbar.window(),
-            Spec::taskbar(px(taskbar.get_surface_height()), px(taskbar.get_reserved())),
-        );
+        placer.place(taskbar.window(), Spec::taskbar(px(taskbar.get_surface_height()), px(taskbar.get_reserved())));
         placer.place(menu.window(), Spec::menu());
         Ok(Self::Panels { placer, wallpaper, bar, taskbar, menu })
     }
@@ -487,7 +477,9 @@ impl Shell {
         let none = (-1, -1, -1);
         let (target, col, row) = match aim {
             desktop::Aim::Into(index) => (i32::try_from(index).unwrap_or(-1), -1, -1),
-            desktop::Aim::At(cell) => (-1, i32::try_from(cell.col).unwrap_or(-1), i32::try_from(cell.row).unwrap_or(-1)),
+            desktop::Aim::At(cell) => {
+                (-1, i32::try_from(cell.col).unwrap_or(-1), i32::try_from(cell.row).unwrap_or(-1))
+            }
             desktop::Aim::Nowhere => none,
         };
         self.surfaces.each(|state| {
@@ -755,12 +747,8 @@ fn main() -> Result<(), PlatformError> {
 
     // Thumbnails are made on worker threads and come back here.
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
-    let icons = Icons::new(
-        desktop::location(),
-        zyme_files::ops::trash_is_empty,
-        Clipboard::user(),
-        Thumbnailer::new(send),
-    );
+    let icons =
+        Icons::new(desktop::location(), zyme_files::ops::trash_is_empty, Clipboard::user(), Thumbnailer::new(send));
 
     let shell = Rc::new(Shell {
         surfaces,
@@ -806,12 +794,8 @@ mod tests {
 
     #[test]
     fn one_cell_per_app_without_the_shell() {
-        let windows = [
-            window("foot", false),
-            window(SHELL_ID, false),
-            window("org.gnome.Nautilus", true),
-            window("foot", false),
-        ];
+        let windows =
+            [window("foot", false), window(SHELL_ID, false), window("org.gnome.Nautilus", true), window("foot", false)];
         let (cells, focused) = taskbar(&[], &windows);
         let glyphs: Vec<_> = cells.iter().map(|cell| cell.glyph.as_str()).collect();
         assert_eq!(glyphs, ["Fo", "Na"]);

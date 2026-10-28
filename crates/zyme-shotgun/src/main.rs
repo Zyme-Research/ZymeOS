@@ -203,7 +203,9 @@ impl Studio {
             (None, Some(missing)) => {
                 format!("Nothing to import: {} is missing, and {} is empty.", pretty(missing), pretty(&input.folder))
             }
-            (Some(_), Some(missing)) => format!("{} is missing: drawing from {}.", pretty(missing), pretty(&input.folder)),
+            (Some(_), Some(missing)) => {
+                format!("{} is missing: drawing from {}.", pretty(missing), pretty(&input.folder))
+            }
             (Some(_), None) => String::new(),
         };
         Ok(drawn)
