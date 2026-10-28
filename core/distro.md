@@ -139,6 +139,17 @@ In **UTM on an Apple Silicon Mac**, at native speed:
 
 The guest sees OpenGL through virgl and no Vulkan, which is how the session is set up to run (§6). *These settings follow UTM's Linux defaults and the emulated virgl test above; they haven't been tried on the M2 Max yet. Record what differs here.*
 
+### CI
+
+*28 October 2026 (#142).* `.github/workflows/check.yml` runs on every PR and every push to `master`, on GitHub's `ubuntu-24.04` runner. *It checks `/execute`'s merges first and contributors' PRs later (`decisions-log.md`, 2026-10-28). Moving a job to another runner (Blacksmith, say) changes only its `runs-on`.*
+
+- **`fmt, clippy, test`:** `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`. **`cargo deny`**, in parallel: `cargo deny check` against `deny.toml` (licences compatible with GPL-3.0, RustSec advisories, sources).
+- **To reproduce a failure, run the same line locally.** For `cargo deny`, install it first with `cargo install --locked cargo-deny`.
+- **Formatting is `rustfmt.toml`'s:** 120 columns, `use_small_heuristics = "Max"`. The one-time reformat is in `.git-blame-ignore-revs`; run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once so local `git blame` skips it too.
+- **No debug info in CI** (`CARGO_PROFILE_{DEV,TEST}_DEBUG=0`). With it, the test binaries, each linking Slint, wgpu and Qt, filled the runner's ~14 GB disk and `rust-lld` died with SIGBUS. Without it, `target/` is 2.8 GB.
+- **Times:** cold (no cache), 34 min (Clippy 13.75, tests 17.5, mostly compiling); warm, WARM. `cargo deny` takes under a minute. *Clippy and the tests compile the tree separately, so a cold run builds it twice.*
+- **System libraries** come from Ubuntu's apt (`libfontconfig-dev`, `libxkbcommon-dev`, `qt6-base-dev`), not the trixie container. *The check is for code, not packaging; [94] builds packages in the container.*
+
 ## 8. Connects to
 
 - **shell:** the session and shell packages are the distro's main payload (`components.md`, Shell).

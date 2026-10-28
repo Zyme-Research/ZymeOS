@@ -39,13 +39,6 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
-      # The runner ships toolchains Zyme never uses; dropping them frees ~25 GB
-      # for target/.
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The headers the build container installs (build/Containerfile).
@@ -73,6 +66,8 @@ jobs:
       - name: cargo test
         run: cargo test --workspace --locked
 
+      # Without debug info target/ is ~3 GB; this shows if it ever grows
+      # toward the runner's ~14 GB again.
       - name: Disk left
         if: always()
         run: df -h / && du -sh target
