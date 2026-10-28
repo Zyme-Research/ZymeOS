@@ -211,13 +211,13 @@ pub fn selection_sheet() -> Vec<(String, String)> {
 pub fn outline_sheet() -> Vec<(String, String)> {
     let row = |keys: String, what: &str| (keys, what.to_owned());
     vec![
-        row("Shift + select".to_owned(), "Add to the selection (Marquee, Lasso)"),
+        row("Shift + select".to_owned(), "Add to the selection (Marquee, Lasso, Wand; Quick always adds)"),
         row(format!("{MOD} + select"), "Subtract from the selection"),
         row(format!("Shift+{MOD} + select"), "Intersect with the selection"),
         row("Shift, dragging".to_owned(), "A square or a circle (Marquee)"),
         row("Click".to_owned(), "Deselect (Marquee, Lasso)"),
         row("Enter".to_owned(), "Close the polygon (Lasso)"),
-        row("Esc".to_owned(), "Cancel the outline"),
+        row("Esc".to_owned(), "Cancel the outline, or a Quick stroke"),
     ]
 }
 

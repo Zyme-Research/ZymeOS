@@ -154,7 +154,13 @@ fn no_layer_says_so() {
         assert_eq!(studio.press(800.0, 1000.0), Pressed::NoLayer);
         assert_eq!(studio.status, "Import or open a picture first.");
     }
-    // Selecting needs no layer: the selection is the canvas's.
+    // Quick and Wand read the current layer, so they need one.
+    for tool in [Kind::Quick, Kind::Wand] {
+        studio.choose_tool(tool);
+        assert_eq!(studio.press(800.0, 1000.0), Pressed::NoLayer);
+        assert_eq!(studio.status, "Import or open a picture first.");
+    }
+    // Marquee and Lasso need none: the selection is the canvas's.
     for tool in [Kind::Marquee, Kind::Lasso] {
         studio.choose_tool(tool);
         assert_eq!(studio.press(800.0, 1000.0), Pressed::Started);
@@ -825,4 +831,143 @@ fn masks_through_z() {
     assert!(Some(copy.pixels()) == source.as_ref(), "the whole layer");
     assert!(copy.mask.is_some(), "masked by the selection");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Quick (Q) and Wand (A) through Z, on a picture with a clear subject (a
+/// grainy disc on a grainy ground): chosen by their letters, each takes the
+/// disc and stops at its edge; Shift adds to a Wand's, Mod subtracts from
+/// either; the tolerance and Contiguous in the settings reach the tool;
+/// [81]'s Copy up works on what they make; nothing is an undo step.
+#[test]
+fn quick_selection_and_the_wand_through_z() {
+    let key = |studio: &mut Studio, text: &str, command: bool| {
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), command, ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+        studio.key(action)
+    };
+    let mut studio = Studio::new(None, Remembered::open(None));
+    studio.canvas.camera.set_view(900.0, 800.0);
+    studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
+    let mut rng = fastrand_rng();
+    let picture = RgbaImage::from_fn(400, 320, |x, y| {
+        let inside = (x as f32 - 200.0).hypot(y as f32 - 160.0) < 100.0;
+        let grain = rng() / 16;
+        let [r, g, b] = if inside { [190, 120, 60] } else { [40, 70, 110] };
+        image::Rgba([r + grain, g + grain, b + grain, 255])
+    });
+    studio.canvas.piece.place("subject".to_owned(), picture, "subject.png".to_owned());
+    let rect = studio.canvas.piece.layer_rect();
+    let centre = (rect.x0 as f32 + 200.0, rect.y0 as f32 + 160.0);
+    let score = |studio: &Studio| {
+        let Some(selection) = studio.canvas.selection() else { return (0.0, 0) };
+        let (mut inside, mut hit, mut stray) = (0, 0, 0);
+        for (x, y, m) in selection.mask().enumerate_pixels() {
+            let d = (x as f32 + 0.5 - centre.0).hypot(y as f32 + 0.5 - centre.1);
+            if d < 98.0 {
+                inside += 1;
+                hit += usize::from(m[0] >= 128);
+            } else if d > 102.0 {
+                stray += usize::from(m[0] >= 128);
+            }
+        }
+        (hit as f32 / inside as f32, stray)
+    };
+    let screen = |studio: &Studio, (x, y): (f32, f32)| {
+        let (ox, oy) = studio.canvas.camera.origin();
+        let zoom = studio.canvas.camera.zoom();
+        (ox + x * zoom, oy + y * zoom)
+    };
+    let before = flat(&mut studio);
+
+    // The Wand: a click on the disc.
+    assert_eq!(key(&mut studio, "a", false), Then::Show);
+    assert_eq!(studio.canvas.tool(), Kind::Wand);
+    assert_eq!(studio.tolerance().copied(), Some(32), "Photoshop's 32 by default");
+    let (x, y) = screen(&studio, centre);
+    studio.pointer_down(x, y, false);
+    studio.canvas.pointer_up();
+    let (hit, stray) = score(&studio);
+    assert!(hit > 0.99 && stray == 0, "the wand takes the disc: {hit}, {stray}");
+    // Shift adds the ground, Mod takes the disc back out.
+    let (gx, gy) = screen(&studio, (rect.x0 as f32 + 5.0, rect.y0 as f32 + 5.0));
+    studio.canvas.shift.set(true);
+    studio.pointer_down(gx, gy, false);
+    studio.canvas.shift.set(false);
+    studio.canvas.pointer_up();
+    let all = studio.canvas.selection().map_or(0, |s| s.mask().iter().filter(|&&m| m >= 128).count());
+    assert!(all > 400 * 320 - 200, "Shift adds the ground ({all})");
+    studio.pointer_down(x, y, true);
+    studio.canvas.pointer_up();
+    assert!(score(&studio).0 < 0.01, "Mod subtracts the disc");
+    // A tolerance of 0 on grain takes next to nothing; off Contiguous, at
+    // 255, everything of the layer and the empty canvas besides.
+    key(&mut studio, "d", true);
+    if let Some(tolerance) = studio.tolerance() {
+        *tolerance = 0;
+    }
+    studio.pointer_down(x, y, false);
+    studio.canvas.pointer_up();
+    assert!(score(&studio).0 < 0.2, "tolerance 0 keeps to the clicked colour");
+    if let Some(tolerance) = studio.tolerance() {
+        *tolerance = 255;
+    }
+    studio.canvas.wand.contiguous = false;
+    studio.pointer_down(x, y, false);
+    studio.canvas.pointer_up();
+    let (width, height) = studio.canvas.piece.size();
+    let everything = studio.canvas.selection().map_or(0, |s| s.mask().iter().filter(|&&m| m >= 128).count());
+    assert_eq!(everything, (width * height) as usize);
+
+    // Quick: a short stroke inside the disc.
+    key(&mut studio, "d", true);
+    assert_eq!(key(&mut studio, "q", false), Then::Show);
+    assert_eq!(studio.canvas.tool(), Kind::Quick);
+    assert!(studio.context(false, false, false).brush, "[ ] size it");
+    let size = studio.canvas.settings().size;
+    assert_eq!(key(&mut studio, "]", false), Then::Show);
+    assert_eq!(studio.canvas.settings().size, size + 5.0);
+    let (x0, y0) = screen(&studio, (centre.0 - 30.0, centre.1));
+    let (x1, y1) = screen(&studio, (centre.0 + 30.0, centre.1 + 20.0));
+    studio.pointer_down(x0, y0, false);
+    for i in 1..=10 {
+        let t = i as f32 / 10.0;
+        studio.canvas.pointer_moved(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+    }
+    studio.canvas.frame();
+    assert!(studio.canvas.selection().is_some(), "it shows while painting");
+    studio.canvas.pointer_up();
+    let (hit, stray) = score(&studio);
+    assert!(hit > 0.99 && stray == 0, "quick selection takes the disc: {hit}, {stray}");
+
+    // Copy up works on it: a disc-sized layer above.
+    let count = studio.canvas.piece.doc.layers.len();
+    assert_eq!(key(&mut studio, "j", true), Then::Show);
+    assert_eq!(studio.canvas.piece.doc.layers.len(), count + 1);
+    let copied = studio.canvas.piece.layer_rect();
+    assert!((copied.x1 - copied.x0 - 200).abs() <= 4 && (copied.y1 - copied.y0 - 200).abs() <= 4, "{copied:?}");
+    studio.canvas.piece.choose(0);
+
+    // Mod: a stroke over the disc takes it out.
+    let (cx, cy) = screen(&studio, centre);
+    studio.pointer_down(cx, cy, true);
+    studio.canvas.pointer_up();
+    assert!(score(&studio).0 < 0.01, "Mod subtracts");
+
+    // Nothing but Copy up was a step (and the import before it), and the
+    // picture is as it was.
+    assert!(studio.canvas.undo(), "Copy up");
+    assert!(flat(&mut studio) == before);
+    assert!(studio.canvas.undo(), "the import");
+    assert!(studio.canvas.piece.doc.layers.is_empty() && !studio.canvas.undo(), "and nothing else");
+    assert!(studio.canvas.redo() && studio.canvas.redo());
+
+    // Each keeps its own tolerance and finish.
+    if let Some(finish) = studio.finish() {
+        finish.feather = 5.0;
+    }
+    key(&mut studio, "a", false);
+    assert_eq!(studio.finish().map(|finish| finish.feather), Some(0.0));
+    assert_eq!(studio.tolerance().copied(), Some(255));
+    key(&mut studio, "q", false);
+    assert_eq!(studio.tolerance().copied(), Some(32));
 }

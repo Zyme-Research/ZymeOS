@@ -10,6 +10,20 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [83] #130 — Z: quick selection and magic wand (2026-10-28)
+What: `zyme-canvas` 0.7.0 adds `Kind::Quick` and `Kind::Wand` (`region.rs`). Both read the current layer through its enabled mask, premultiplied, and leave an ordinary [81] selection. Wand: a click selects colours within a tolerance (0–255, default 32), contiguous by default. Quick: a brush (`Kind::sized`) whose dabs grow a region that stops at strong edges, with the selection following the stroke live and finished at the release. Z 0.8.0: Quick (Q) and Wand (A) after Lasso, with Tolerance, Contiguous (Wand), Feather and Anti-alias in the right panel, and a hint line per tool.
+Where: PR #150
+Choices:
+- Algorithm: a flood fill on the layer smoothed 3 × 3. A pixel joins if it's within the tolerance of the seed it grew from (the range) and within tolerance/4 (at least 4) of the neighbour that reached it (the gradient threshold; about ¾ of the tolerance across a crisp edge after smoothing). Seeds are the dab's pixels within tolerance of its centre pixel. Dabs land every half radius and share what has grown, so a stroke visits each pixel once. At the release: a 3 × 3 closing, then the Finish. Anti-alias for region masks is a 3 × 3 box.
+- Keys Q and A (Photoshop's W is Warp here), as separate tiles after Lasso, named "Quick" and "Wand".
+- Quick always adds, and Mod subtracts. Shift + drag stays the brush resize, since Shift is the default anyway. There's no "first stroke replaces"; Mod + D starts over. Esc mid-stroke restores the selection the press found. Default size 30 screen px.
+- Wand: Shift adds, Mod subtracts, both intersect (as [82]). It selects at the release, and a click off the canvas does nothing. Both tools need a layer.
+- Live preview: Quick's selection is remade each frame from the selection before the press combined with the hard region. `ask_frame` now also calls `show_selection`. `selection::combine` was factored out of `Selection::combined`.
+- The hint line under a selection tool's settings is built in Rust with `keys::MOD`, so it reads Cmd on macOS. `mod-name` was never set from Rust.
+- Costs (release, `region_timing`, 1600 × 2000): reading the layer ~9 ms, contiguous wand ~13 ms, Quick's press ~22 ms, a first dab filling a 1200 px disc ~15 ms, later dabs under 1 ms, release ~16 ms, plus the contour (~15 ms) per preview frame.
+- Verified: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace` are clean. Synthetic-image tests cover `region.rs`, the canvas and Z (`quick_selection_and_the_wand_through_z`). Z's debug build ran 6 s under a throwaway HOME. The window wasn't driven by hand.
+Files: crates/zyme-canvas/src/{region,canvas,tool,glue,keys,selection,lib}.rs, crates/zyme-z/src/{main,tools,keys,tests}.rs, crates/zyme-z/ui/app.slint, Cargo.toml ×2, Cargo.lock, apps/z.md, components.md
+
 ## [85] #132 — Layer masks: non-destructive cutouts, painted by every brush (2026-10-28)
 What: `zyme-format` 0.3.0 gives a layer an optional `mask` manifest entry: an 8-bit greyscale chunk with its own bounds (relative to the layer's corner), a `default` outside them and `enabled`, multiplied into the layer's alpha by flatten; old readers skip it (`zyme` stays 1). `zyme-canvas` 0.6.0 targets a layer's mask (`Piece::target_mask`) so every brush paints it (Erase conceals, or restores with `Canvas::restore`; Blur, Smudge and Noise work its edge), carries it through move, resize and warp, and adds `Canvas::mask_op(MaskOp)` (Add, From selection, Apply, Delete, Toggle, Invert) and `Canvas::cut_masked`, each one undo step. Z 0.7.0: pixel and mask thumbnails per layer row (click targets, Shift + click switches off), a MASK panel, Restore in Erase's settings and on X, and Cut up making a masked copy of the whole layer.
 Where: PR #149

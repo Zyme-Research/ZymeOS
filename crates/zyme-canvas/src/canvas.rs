@@ -23,6 +23,9 @@
 //! press needs no layer, never touches the piece, and ends by handing a
 //! mask to `select`; a polygon lasso stays open between presses until it's
 //! closed (a click on its first corner, or Enter) or cancelled (Esc).
+//! Quick and Wand make selections from the current layer (`region`):
+//! Wand at its release, Quick dab by dab, the selection following the
+//! stroke live and finished at the release. Neither touches the piece.
 
 use image::{GrayImage, RgbaImage};
 
@@ -34,6 +37,7 @@ use crate::mask;
 use crate::outline::{Finish, Lasso, Marquee, Outline, Trace};
 use crate::piece::{Anchor, Piece};
 use crate::rect::Rect;
+use crate::region::{self, Grow, Quick, Sample, Wand};
 use crate::reveal::{Effect, Reveal};
 use crate::scale::{self, Handle};
 use crate::selection::{self, Combine, Selection};
@@ -83,6 +87,20 @@ enum Stroke {
     /// A Marquee or Lasso press: the outline (`Canvas::outline`) follows
     /// the drag. A polygon lasso's press places its newest corner.
     Outline,
+    /// A Wand press, on the canvas: it selects at the release.
+    Wand {
+        at: (f32, f32),
+        how: Combine,
+    },
+    /// A Quick stroke: the region grown so far, the selection as the
+    /// press found it (the live preview is it met with the region, and
+    /// Esc puts it back), and whether the preview is behind.
+    Quick {
+        grow: Box<Grow>,
+        before: Option<GrayImage>,
+        how: Combine,
+        stale: bool,
+    },
     Warp {
         node: usize,
         /// The layer's warp, taken out of the piece for the drag: its pixels
@@ -173,6 +191,10 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// tracing, and how each finishes the mask it makes.
     pub marquee: Marquee,
     pub lasso: Lasso,
+    /// The region tools' settings: each one's tolerance and finish, and
+    /// whether Wand keeps to what's joined to the click.
+    pub quick: Quick,
+    pub wand: Wand,
     /// The outline being drawn by Marquee or Lasso: during its press, or
     /// between a polygon's clicks.
     outline: Option<Outline>,
@@ -182,6 +204,17 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// (`mask::proxy`), which the stroke works and the mask is copied
     /// back from.
     mask_stroke: Option<RgbaImage>,
+}
+
+/// How a selection tool's mask meets the selection, from the modifiers at
+/// its press: Shift adds, Mod subtracts, both intersect, neither replaces.
+fn combining(shift: bool, command: bool) -> Combine {
+    match (shift, command) {
+        (false, false) => Combine::Replace,
+        (true, false) => Combine::Add,
+        (false, true) => Combine::Subtract,
+        (true, true) => Combine::Intersect,
+    }
 }
 
 /// Feather's radius until an app changes it, in canvas pixels.
@@ -214,6 +247,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             feather: FEATHER,
             marquee: Marquee::default(),
             lasso: Lasso::default(),
+            quick: Quick::default(),
+            wand: Wand::default(),
             outline: None,
             restore: false,
             mask_stroke: None,
@@ -303,7 +338,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             self.pan = Some(((x, y), self.camera.origin()));
             return None;
         }
-        if self.shift.held() && self.tool.kind().is_brush() {
+        if self.shift.held() && self.tool.kind().sized() {
             self.resize = Some(Resize { at: (x, y), from: self.settings().size });
             return None;
         }
@@ -557,7 +592,13 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             || self.outline.is_some()
             || matches!(
                 self.stroke,
-                Some(Stroke::Move { .. } | Stroke::Scale { .. } | Stroke::Warp { bent: false, .. })
+                Some(
+                    Stroke::Move { .. }
+                        | Stroke::Scale { .. }
+                        | Stroke::Warp { bent: false, .. }
+                        | Stroke::Wand { .. }
+                        | Stroke::Quick { .. }
+                )
             )
     }
 
@@ -579,6 +620,13 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         if self.outline.take().is_some() && matches!(self.stroke, Some(Stroke::Outline)) {
             self.stroke = None;
             return;
+        }
+        // A region tool's press touched nothing of the piece; Quick's
+        // preview goes back to the selection the press found.
+        match self.stroke.take() {
+            Some(Stroke::Wand { .. }) => return,
+            Some(Stroke::Quick { before, .. }) => return self.set_selection(before.and_then(Selection::new)),
+            other => self.stroke = other,
         }
         if let Some((_, origin)) = self.pan.take() {
             self.camera.pan(origin, 0.0, 0.0);
@@ -639,8 +687,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// A press at (`x`, `y`) on the canvas with Mod (`command`) held or not:
     /// it matters only to a tool that makes selections.
     pub fn press_with(&mut self, x: f32, y: f32, command: bool) -> Pressed {
-        if self.tool.kind().makes_selection() {
-            return self.press_outline(x, y, command);
+        match self.tool.kind() {
+            Kind::Marquee | Kind::Lasso => return self.press_outline(x, y, command),
+            Kind::Quick | Kind::Wand => return self.press_region(x, y, command),
+            _ => {}
         }
         if self.piece.layer().is_none() {
             return Pressed::NoLayer;
@@ -684,7 +734,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             Kind::Erase => Some(Stroke::Reveal(Reveal::begin(pixels, erase, settings))),
             Kind::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, fastrand::u64(..)))),
             Kind::Warp => self.grab(x, y),
-            Kind::Marquee | Kind::Lasso => None,
+            Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand => None,
         };
         if self.stroke.is_none() {
             self.piece.end_step();
@@ -722,12 +772,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
         } else {
             let shift = self.shift.held();
-            let how = match (shift, command) {
-                (false, false) => Combine::Replace,
-                (true, false) => Combine::Add,
-                (false, true) => Combine::Subtract,
-                (true, true) => Combine::Intersect,
-            };
+            let how = combining(shift, command);
             self.outline = Some(match (kind, self.lasso.trace) {
                 (Kind::Marquee, _) => Outline::marquee(self.marquee.shape, (x, y), how, shift),
                 (_, Trace::Freehand) => Outline::freehand((x, y), how),
@@ -736,6 +781,67 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
         self.stroke = Some(Stroke::Outline);
         Pressed::Started
+    }
+
+    /// A Quick or Wand press at (`x`, `y`) on the canvas. Both read the
+    /// current layer, so they need one. Wand selects at the release, met
+    /// with the selection as the modifiers say (as Marquee's). Quick
+    /// dabs here and grows as it's dragged; it adds (Shift is its
+    /// default, and Shift + drag sizes it, as every brush), and with Mod
+    /// subtracts. Never a step.
+    fn press_region(&mut self, x: f32, y: f32, command: bool) -> Pressed {
+        if !self.budget.can_use(self.tool) {
+            return Pressed::Spent;
+        }
+        let Some(layer) = self.piece.layer() else { return Pressed::NoLayer };
+        if self.tool.kind() == Kind::Wand {
+            self.stroke = Some(Stroke::Wand { at: (x, y), how: combining(self.shift.held(), command) });
+            return Pressed::Started;
+        }
+        let sample = Sample::of(layer.pixels(), (layer.props.x, layer.props.y), layer.mask.as_ref(), self.piece.size());
+        let mut grow = Grow::new(&sample, self.quick.tolerance, self.stroke_settings().size / 2.0);
+        grow.to(x, y);
+        let before = self.selection.as_ref().map(|selection| selection.mask().clone());
+        let how = if command { Combine::Subtract } else { Combine::Add };
+        self.stroke = Some(Stroke::Quick { grow: Box::new(grow), before, how, stale: true });
+        self.preview_quick();
+        Pressed::Started
+    }
+
+    /// Shows the Quick stroke's region so far, if it has grown: the
+    /// selection the press found met with it, as the release will (hard,
+    /// before the release closes and finishes it).
+    fn preview_quick(&mut self) {
+        let Some(Stroke::Quick { grow, before, how, stale }) = &mut self.stroke else { return };
+        if !std::mem::take(stale) {
+            return;
+        }
+        let mut mask = before.clone().unwrap_or_else(|| GrayImage::new(grow.grown().width(), grow.grown().height()));
+        selection::combine(&mut mask, grow.grown(), *how);
+        self.set_selection(Selection::new(mask));
+    }
+
+    /// A Quick or Wand press is done: its mask, finished as its tool's
+    /// settings say, meets the selection.
+    fn finish_region(&mut self, stroke: Stroke) {
+        match stroke {
+            Stroke::Wand { at, how } => {
+                let Some(layer) = self.piece.layer() else { return };
+                let at_canvas = (at.0.floor() as i32, at.1.floor() as i32);
+                let sample =
+                    Sample::of(layer.pixels(), (layer.props.x, layer.props.y), layer.mask.as_ref(), self.piece.size());
+                if let Some(mask) = region::wand(&sample, at_canvas, self.wand.tolerance, self.wand.contiguous) {
+                    self.select(region::finish(mask, self.wand.finish), how);
+                }
+            }
+            Stroke::Quick { grow, before, how, .. } => {
+                let made = grow.mask(self.quick.finish);
+                let mut mask = before.unwrap_or_else(|| GrayImage::new(made.width(), made.height()));
+                selection::combine(&mut mask, &made, how);
+                self.set_selection(Selection::new(mask));
+            }
+            _ => {}
+        }
     }
 
     /// The outline is done: filled, finished as its tool's settings say,
@@ -884,6 +990,14 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
             return;
         }
+        match &mut self.stroke {
+            Some(Stroke::Quick { grow, stale, .. }) => {
+                *stale |= grow.to(x, y);
+                return;
+            }
+            Some(Stroke::Wand { .. }) => return,
+            _ => {}
+        }
         let Some(stroke) = &mut self.stroke else { return };
         let Some(layer) = self.piece.layer_mut() else { return };
         let (lx, ly) = (x - layer.props.x as f32, y - layer.props.y as f32);
@@ -937,7 +1051,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 bend.lattice.set(*node, x - at.0 as f32, y - at.1 as f32);
                 (*bent, *stale) = (true, true);
             }
-            Stroke::Outline => {}
+            Stroke::Outline | Stroke::Wand { .. } | Stroke::Quick { .. } => {}
         }
     }
 
@@ -1100,6 +1214,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// flattened once.
     pub fn frame(&mut self) -> Option<slint::Image> {
         self.frame_due = false;
+        self.preview_quick();
         self.preview_warp();
         self.preview_scale();
         self.piece.redraw()
@@ -1115,6 +1230,13 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             self.stroke = None;
             if !self.tracing() {
                 self.finish_outline();
+            }
+            return false;
+        }
+        // Nor did a region tool's.
+        if matches!(self.stroke, Some(Stroke::Wand { .. } | Stroke::Quick { .. })) {
+            if let Some(stroke) = self.stroke.take() {
+                self.finish_region(stroke);
             }
             return false;
         }
@@ -1137,7 +1259,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 self.commit_scale(start, (source, mask_source), (bend, mask), to);
                 false
             }
-            Stroke::Move { .. } | Stroke::Outline => false,
+            Stroke::Move { .. } | Stroke::Outline | Stroke::Wand { .. } | Stroke::Quick { .. } => false,
         };
         self.piece.end_step();
         if marked {
@@ -3472,5 +3594,152 @@ mod tests {
         assert!(loaded == studio.piece.doc, "reopens identically");
         studio.piece.redraw();
         assert!(*studio.piece.flat() == zyme_format::flatten(&loaded));
+    }
+
+    /// A studio with one layer, a 300 px picture of a red disc (radius
+    /// 100) on blue, at zoom 1, and the region tool `tool` in hand. The
+    /// disc's centre on the canvas.
+    fn regional(tool: Kind) -> (Studio, (f32, f32)) {
+        let mut studio = new_studio();
+        studio.camera.set_view(900.0, 800.0);
+        studio.camera.zoom_at((450.0, 400.0), 1.0);
+        let picture = RgbaImage::from_fn(300, 300, |x, y| {
+            let inside = (x as f32 - 150.0).hypot(y as f32 - 150.0) < 100.0;
+            image::Rgba(if inside { [210, 40, 30, 255] } else { [30, 60, 200, 255] })
+        });
+        studio.piece.place("disc".to_owned(), picture, "disc.png".to_owned());
+        studio.tool = tool;
+        let rect = studio.piece.layer_rect();
+        (studio, (rect.x0 as f32 + 150.0, rect.y0 as f32 + 150.0))
+    }
+
+    /// How much of the disc (well inside) is selected, and how many
+    /// selected pixels lie well outside it.
+    fn disc_score(studio: &Studio, centre: (f32, f32)) -> (f32, usize) {
+        let Some(selection) = studio.selection() else { return (0.0, 0) };
+        let (mut inside, mut hit, mut stray) = (0, 0, 0);
+        for (x, y, m) in selection.mask().enumerate_pixels() {
+            let d = (x as f32 + 0.5 - centre.0).hypot(y as f32 + 0.5 - centre.1);
+            if d < 98.0 {
+                inside += 1;
+                hit += usize::from(m[0] >= 128);
+            } else if d > 102.0 {
+                stray += usize::from(m[0] >= 128);
+            }
+        }
+        (hit as f32 / inside as f32, stray)
+    }
+
+    /// Wand: a click on the disc selects it and stops at its edge; Shift
+    /// adds the background, Mod takes the disc back out; nothing is a step
+    /// and the piece is untouched. It needs a layer.
+    #[test]
+    fn the_wand_selects_by_colour_from_a_click() {
+        let (mut studio, centre) = regional(Kind::Wand);
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        studio.piece.redraw();
+        let flat = studio.piece.flat().clone();
+        assert_eq!(studio.press_with(centre.0, centre.1, false), Pressed::Started);
+        assert!(studio.selection().is_none(), "it selects at the release");
+        studio.release();
+        let (hit, stray) = disc_score(&studio, centre);
+        assert!(hit > 0.999 && stray == 0, "the disc: {hit}, {stray}");
+
+        studio.shift.set(true);
+        studio.press_with(centre.0 + 130.0, centre.1, false);
+        studio.release();
+        studio.shift.set(false);
+        let added = selected(&studio);
+        assert!(added > 300 * 300 - 100, "Shift adds the background ({added})");
+        assert_eq!(
+            studio.selection().map(|s| s.at(centre.0 as i32 + 400, centre.1 as i32)),
+            Some(0),
+            "the empty canvas isn't the layer's blue"
+        );
+
+        studio.press_with(centre.0, centre.1, true);
+        studio.release();
+        let (hit, _) = disc_score(&studio, centre);
+        assert!(hit < 0.001, "Mod subtracts the disc");
+        assert!(!studio.undo(), "never a step");
+        studio.piece.redraw();
+        assert!(*studio.piece.flat() == flat, "the piece is untouched");
+
+        // Not contiguous, a click on the empty canvas takes all of it, but
+        // a tolerance of 0 doesn't reach the layer.
+        let finish = Finish { anti_alias: false, feather: 0.0 };
+        studio.wand = Wand { contiguous: false, tolerance: 0, finish };
+        studio.press_with(5.0, 5.0, false);
+        studio.release();
+        assert_eq!(selected(&studio), 1600 * 2000 - 300 * 300);
+
+        let mut empty = new_studio();
+        empty.tool = Kind::Wand;
+        assert_eq!(empty.press_with(10.0, 10.0, false), Pressed::NoLayer);
+    }
+
+    /// Quick: a short stroke inside the disc fills it, the selection
+    /// following the stroke live; Mod subtracts; Esc puts the selection
+    /// back as the press found it; Shift + drag sizes the brush, `[ ]` too.
+    #[test]
+    fn quick_selection_grows_live_and_finishes_at_the_release() {
+        let (mut studio, centre) = regional(Kind::Quick);
+        studio.settings_mut().size = 16.0;
+        assert_eq!(studio.press_with(centre.0 - 20.0, centre.1, false), Pressed::Started);
+        assert!(studio.selection().is_some(), "live from the first dab");
+        assert!(studio.moved(centre.0 + 20.0, centre.1 + 10.0));
+        studio.frame();
+        assert!(studio.selection().is_some());
+        studio.release();
+        let (hit, stray) = disc_score(&studio, centre);
+        assert!(hit > 0.999 && stray == 0, "the disc: {hit}, {stray}");
+        let soft = studio.selection().is_some_and(|s| s.mask().iter().any(|&m| m > 0 && m < 255));
+        assert!(soft, "anti-aliased");
+
+        // Mod: a stroke on the disc takes it out again.
+        studio.press_with(centre.0, centre.1, true);
+        studio.release();
+        assert_eq!(selected(&studio), 0, "subtracted (the anti-aliased rim is under half)");
+
+        // Esc mid-stroke puts the selection back.
+        studio.press_with(centre.0, centre.1, false);
+        studio.release();
+        let before = selected(&studio);
+        studio.press_with(centre.0 + 130.0, centre.1 + 130.0, false);
+        assert!(selected(&studio) > before, "the background shows live");
+        assert!(studio.abandonable());
+        assert!(studio.key(CanvasKey::BackOut));
+        assert_eq!(selected(&studio), before, "Esc puts it back");
+        assert!(!studio.pressing());
+        studio.release();
+        assert_eq!(selected(&studio), before, "the release after Esc does nothing");
+
+        // Its size is a brush's.
+        let size = studio.settings().size;
+        studio.shift.set(true);
+        assert_eq!(studio.pointer_down(300.0, 300.0, false), None, "Shift + drag sizes it");
+        studio.pointer_moved(320.0, 300.0);
+        studio.pointer_up();
+        studio.shift.set(false);
+        assert_eq!(studio.settings().size, size + 20.0);
+        assert!(studio.key(CanvasKey::Size(-5.0)));
+        assert_eq!(studio.settings().size, size + 15.0);
+    }
+
+    /// Both read the current layer only: the layer above the disc changes
+    /// nothing of what they select from it.
+    #[test]
+    fn region_tools_read_the_current_layer() {
+        let (mut studio, centre) = regional(Kind::Wand);
+        studio.piece.place(
+            "cover".to_owned(),
+            RgbaImage::from_pixel(400, 400, image::Rgba([0, 255, 0, 255])),
+            "c.png".to_owned(),
+        );
+        studio.piece.choose(0);
+        studio.press_with(centre.0, centre.1, false);
+        studio.release();
+        let (hit, stray) = disc_score(&studio, centre);
+        assert!(hit > 0.999 && stray == 0, "the disc under the cover: {hit}, {stray}");
     }
 }

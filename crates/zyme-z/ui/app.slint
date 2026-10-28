@@ -4,7 +4,9 @@
 // camera (`@zyme/canvas.slint`, shared with Promise); the tool's settings
 // and the layers are on the right. Import (at random from the input folder),
 // Marquee and Lasso have a mode switch (rectangle or ellipse; freehand or
-// polygon), a feather and anti-alias in the tool's settings.
+// polygon), a feather and anti-alias in the tool's settings; Quick (a
+// brush, with a size) and Wand add a tolerance, and Wand a Contiguous
+// toggle.
 // The SELECTION panel, under the tool's settings, runs the selection's
 // operations (All, None, Invert, Feather with its radius; Delete, Copy and
 // Cut to a new layer, a masked copy); the ants are the canvas view's.
@@ -206,6 +208,14 @@ export component App inherits AppWindow {
     in property <bool> polygon;
     in-out property <float> edge-feather;
     in-out property <bool> anti-alias: true;
+    // Quick's and Wand's (`region`): the tolerance (0–255), and whether
+    // the Wand keeps to what's joined to its click.
+    in property <bool> region;
+    in property <bool> wand;
+    in-out property <float> tolerance: 32;
+    in-out property <bool> contiguous: true;
+    // The selection tool's line under its settings.
+    in property <string> selector-hint;
     in property <[LayerRow]> layers;
     // The current layer's mask: it has one, it's on, and it's targeted;
     // Erase restores on it; Erase is in hand.
@@ -462,12 +472,12 @@ export component App inherits AppWindow {
                         integer: true;
                         changed => { root.settings-changed(); }
                     }
-                    if CanvasState.brush: ZSlider {
+                    if CanvasState.brush && !CanvasState.selector: ZSlider {
                         label: "Softness";
                         value <=> root.softness;
                         changed => { root.settings-changed(); }
                     }
-                    if CanvasState.brush: ZSlider {
+                    if CanvasState.brush && !CanvasState.selector: ZSlider {
                         label: "Strength";
                         value <=> root.strength;
                         minimum: 0.05;
@@ -504,6 +514,26 @@ export component App inherits AppWindow {
                             clicked => { root.mode-chosen(index); keys.focus(); }
                         }
                     }
+                    if root.region: ZSlider {
+                        label: "Tolerance";
+                        value <=> root.tolerance;
+                        minimum: 0;
+                        maximum: 255;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+                    if root.wand: HorizontalLayout {
+                        alignment: start;
+                        ZButton {
+                            text: "Contiguous";
+                            active: root.contiguous;
+                            clicked => {
+                                root.contiguous = !root.contiguous;
+                                root.settings-changed();
+                                keys.focus();
+                            }
+                        }
+                    }
                     if CanvasState.selector: ZSlider {
                         label: "Feather";
                         value <=> root.edge-feather;
@@ -525,8 +555,7 @@ export component App inherits AppWindow {
                         }
                     }
                     if CanvasState.selector: Text {
-                        text: (root.polygon ? "Click each corner; click the first, or Enter, to close. Esc cancels. " : "")
-                            + "Shift adds, " + root.mod-name + " subtracts, both intersect; a click deselects.";
+                        text: root.selector-hint;
                         font-size: Theme.text-xs;
                         color: Theme.muted;
                         wrap: word-wrap;

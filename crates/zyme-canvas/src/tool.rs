@@ -1,6 +1,6 @@
 //! What the canvas can do with a press, and how an app hangs its own tool
-//! set and its limits on that. The canvas knows eight kinds of gesture (six
-//! that work the pixels, two that make selections); an app
+//! set and its limits on that. The canvas knows ten kinds of gesture (six
+//! that work the pixels, four that make selections); an app
 //! names its tools, gives them keys, and maps each to a kind (`Tool`). An app
 //! that limits its tools says so through a `Budget`, which the canvas asks
 //! before a gesture starts and tells when one has marked. Without one
@@ -23,22 +23,43 @@ pub enum Kind {
     Marquee,
     /// Traces an outline to select, freehand or point by point (`outline`).
     Lasso,
+    /// A brush whose dabs grow a selection over similar colour, stopping
+    /// at strong edges (`region`).
+    Quick,
+    /// A click selects by colour (`region`).
+    Wand,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] =
-        [Kind::Move, Kind::Blur, Kind::Noise, Kind::Erase, Kind::Smudge, Kind::Warp, Kind::Marquee, Kind::Lasso];
+    pub const ALL: [Kind; 10] = [
+        Kind::Move,
+        Kind::Blur,
+        Kind::Noise,
+        Kind::Erase,
+        Kind::Smudge,
+        Kind::Warp,
+        Kind::Marquee,
+        Kind::Lasso,
+        Kind::Quick,
+        Kind::Wand,
+    ];
 
     /// It makes a selection rather than working the pixels: it needs no
     /// layer, marks nothing, and Mod at its press subtracts instead of
     /// panning.
     pub fn makes_selection(self) -> bool {
-        matches!(self, Kind::Marquee | Kind::Lasso)
+        matches!(self, Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand)
     }
 
-    /// It has a size, a ring and Shift + drag.
+    /// It's a brush that works the pixels (or a targeted mask).
     pub fn is_brush(self) -> bool {
         matches!(self, Kind::Blur | Kind::Noise | Kind::Erase | Kind::Smudge)
+    }
+
+    /// It has a size, a ring, `[ ]` and Shift + drag: every brush, and
+    /// Quick, a brush that selects.
+    pub fn sized(self) -> bool {
+        self.is_brush() || self == Kind::Quick
     }
 
     /// A stroke of it can reach past the layer's edge, anywhere on the
@@ -67,7 +88,10 @@ impl Kind {
             Kind::Noise => (115.0, 0.11),
             Kind::Erase => (45.0, 1.0),
             Kind::Smudge => (75.0, 0.6),
-            Kind::Move | Kind::Warp | Kind::Marquee | Kind::Lasso => (0.0, 0.0),
+            // Quick's dab: small enough to keep to a part of a subject at
+            // the fit zoom, as Photoshop's opens at about this on screen.
+            Kind::Quick => (30.0, 0.0),
+            Kind::Move | Kind::Warp | Kind::Marquee | Kind::Lasso | Kind::Wand => (0.0, 0.0),
         };
         Settings { size, softness: 0.5, strength, radius: 20.0 }
     }

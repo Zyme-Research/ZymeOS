@@ -25,6 +25,9 @@
 //! - `outline`: the hand-made selection tools, Marquee (rectangle,
 //!   ellipse) and Lasso (freehand, polygon): their outlines, the masks
 //!   they fill, and their settings.
+//! - `region`: the selection tools that read the layer, Quick (a brush
+//!   whose dabs grow over similar colour to strong edges) and Wand (a
+//!   click selects by colour), and their settings.
 //! - `glue`: `canvas_glue!`, the window glue every app shares.
 //!
 //! No `.slint` here: the canvas on screen (the picture, the matte, the
@@ -44,6 +47,7 @@ pub mod mask;
 pub mod outline;
 pub mod piece;
 pub mod rect;
+pub mod region;
 pub mod reveal;
 pub mod scale;
 pub mod selection;
@@ -57,5 +61,6 @@ pub use history::Cap;
 pub use keys::SelectKey;
 pub use mask::MaskOp;
 pub use outline::{Finish, Lasso, Marquee, Shape, Trace};
+pub use region::{Quick, Wand};
 pub use selection::{Combine, Selection};
 pub use tool::{Budget, Kind, Tool, Unlimited};

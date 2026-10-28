@@ -12,7 +12,9 @@
 //! the SELECTION panel or their Photoshop keys. Marquee (M: rectangle or
 //! ellipse) and Lasso (L: freehand or polygon) make selections by hand,
 //! Shift adding, Mod subtracting, each with its own feather and
-//! anti-alias.
+//! anti-alias. Quick (Q: a brush whose dabs grow over similar colour to
+//! strong edges) and Wand (A: a click selects by colour, joined to it or
+//! anywhere) read the current layer, each with its own tolerance.
 //! Export as PNG (Mod + E, and along the top) writes what's selected of
 //! the current layer, or the whole layer, trimmed and with its alpha,
 //! straight into the output folder (`export`).
@@ -49,6 +51,7 @@ use futures_channel::oneshot;
 use image::RgbaImage;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_canvas::keys::CanvasKey;
+use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
 use zyme_canvas::{Canvas, Cap, Finish, Kind, MaskOp, Pressed, SelectKey, Shape, Trace};
 use zyme_format::Blend;
@@ -173,7 +176,7 @@ impl Studio {
             sheet,
             size_sheet,
             settings,
-            brush: self.canvas.tool().is_brush(),
+            brush: self.canvas.tool().sized(),
             pressing: self.canvas.abandonable(),
             tracing: self.canvas.tracing(),
             on_mask: self.canvas.piece.on_mask(),
@@ -229,6 +232,17 @@ impl Studio {
         match self.canvas.tool() {
             Kind::Marquee => Some(&mut self.canvas.marquee.finish),
             Kind::Lasso => Some(&mut self.canvas.lasso.finish),
+            Kind::Quick => Some(&mut self.canvas.quick.finish),
+            Kind::Wand => Some(&mut self.canvas.wand.finish),
+            _ => None,
+        }
+    }
+
+    /// The region tool in hand's tolerance (0–255); none for any other.
+    fn tolerance(&mut self) -> Option<&mut u8> {
+        match self.canvas.tool() {
+            Kind::Quick => Some(&mut self.canvas.quick.tolerance),
+            Kind::Wand => Some(&mut self.canvas.wand.tolerance),
             _ => None,
         }
     }
@@ -475,6 +489,24 @@ fn chosen(path: PathBuf) -> Drawn {
     Drawn { path, derived_from }
 }
 
+/// The selection tool in hand's line under its settings: how its press
+/// and its modifiers work.
+fn selector_hint(tool: Kind, polygon: bool) -> String {
+    match tool {
+        Kind::Quick => format!(
+            "Paint over what to take: it grows over like colour and stops at strong edges. It adds; {MOD} subtracts. [ ] or Shift + drag sizes it."
+        ),
+        Kind::Wand => {
+            format!("Click to select by colour from the current layer. Shift adds, {MOD} subtracts, both intersect.")
+        }
+        _ => {
+            let close =
+                if polygon { "Click each corner; click the first, or Enter, to close. Esc cancels. " } else { "" };
+            format!("{close}Shift adds, {MOD} subtracts, both intersect; a click deselects.")
+        }
+    }
+}
+
 /// Puts everything but the canvas on screen.
 fn show(app: &App, studio: &Studio) {
     let tools: Vec<ToolButton> = tools::ALL
@@ -499,13 +531,22 @@ fn show(app: &App, studio: &Studio) {
     let modes: Vec<SharedString> = modes.into_iter().map(SharedString::from).collect();
     app.set_modes(ModelRc::new(VecModel::from(modes)));
     app.set_mode(mode);
-    app.set_polygon(studio.canvas.tool() == Kind::Lasso && studio.canvas.lasso.trace == Trace::Polygon);
-    let finish = match studio.canvas.tool() {
-        Kind::Lasso => studio.canvas.lasso.finish,
-        _ => studio.canvas.marquee.finish,
+    let polygon = studio.canvas.tool() == Kind::Lasso && studio.canvas.lasso.trace == Trace::Polygon;
+    app.set_polygon(polygon);
+    let canvas = &studio.canvas;
+    let (finish, tolerance) = match canvas.tool() {
+        Kind::Lasso => (canvas.lasso.finish, 0),
+        Kind::Quick => (canvas.quick.finish, canvas.quick.tolerance),
+        Kind::Wand => (canvas.wand.finish, canvas.wand.tolerance),
+        _ => (canvas.marquee.finish, 0),
     };
     app.set_edge_feather(finish.feather);
     app.set_anti_alias(finish.anti_alias);
+    app.set_region(matches!(canvas.tool(), Kind::Quick | Kind::Wand));
+    app.set_wand(canvas.tool() == Kind::Wand);
+    app.set_tolerance(f32::from(tolerance));
+    app.set_contiguous(canvas.wand.contiguous);
+    app.set_selector_hint(selector_hint(canvas.tool(), polygon).into());
     let piece = &studio.canvas.piece;
     let on_mask = piece.on_mask();
     let mask = piece.layer().and_then(|layer| layer.mask.as_ref());
@@ -879,6 +920,12 @@ fn main() -> Result<(), slint::PlatformError> {
             s.canvas.feather = app.get_feather();
             if let Some(finish) = s.finish() {
                 *finish = Finish { feather: app.get_edge_feather(), anti_alias: app.get_anti_alias() };
+            }
+            if let Some(tolerance) = s.tolerance() {
+                *tolerance = app.get_tolerance().round().clamp(0.0, 255.0) as u8;
+            }
+            if s.canvas.tool() == Kind::Wand {
+                s.canvas.wand.contiguous = app.get_contiguous();
             }
         });
     }

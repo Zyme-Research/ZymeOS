@@ -120,14 +120,7 @@ impl Selection {
             return None;
         }
         let mut out = self.mask;
-        for (a, &b) in out.iter_mut().zip(mask.iter()) {
-            *a = match how {
-                Combine::Replace => b,
-                Combine::Add => (*a).max(b),
-                Combine::Subtract => scale(*a, 255 - b),
-                Combine::Intersect => (*a).min(b),
-            };
-        }
+        combine(&mut out, &mask, how);
         Selection::new(out)
     }
 
@@ -161,6 +154,18 @@ impl Selection {
 pub fn dash(zoom: f32) -> u32 {
     let canvas = (4.0 / zoom.max(f32::EPSILON)).ceil().clamp(1.0, 4096.0) as u32;
     canvas.next_power_of_two()
+}
+
+/// `mask` met with `into` (the same size) as `how` says, in place.
+pub(crate) fn combine(into: &mut GrayImage, mask: &GrayImage, how: Combine) {
+    for (a, &b) in into.iter_mut().zip(mask.iter()) {
+        *a = match how {
+            Combine::Replace => b,
+            Combine::Add => (*a).max(b),
+            Combine::Subtract => scale(*a, 255 - b),
+            Combine::Intersect => (*a).min(b),
+        };
+    }
 }
 
 /// `a` scaled by `b`, both 0–255 as 0–1, rounded.

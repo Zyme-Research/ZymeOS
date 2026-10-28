@@ -18,7 +18,8 @@
 //! - `show_overhang`, `show_lattice`, `show_grips`, `show_camera`,
 //!   `show_size`, `show_tool` (whether the tool has a ring, and its size),
 //!   `show_selection` (the marching ants, remade only when the selection
-//!   or their dash length changed; `redraw` and `show_camera` call it),
+//!   or their dash length changed; `redraw`, `show_camera` and every
+//!   frame call it, so Quick's selection follows its stroke),
 //!   `show_outline` (the outline Marquee or Lasso is drawing, as ants of its
 //!   own; `redraw` and every frame call it).
 //! - `ask_frame(weak, studio)`: the frame a drag asked for, on the next turn.
@@ -161,14 +162,15 @@ macro_rules! canvas_glue {
             state.set_ring_y(y);
         }
 
-        /// Whether the tool in hand has a ring, and its size; and whether
-        /// what hangs off the canvas shows, which is Move's alone.
+        /// Whether the tool in hand has a ring (a brush, or Quick), and its
+        /// size; and whether what hangs off the canvas shows, which is
+        /// Move's alone.
         #[allow(dead_code)]
         fn show_tool<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
             use ::slint::ComponentHandle as _;
             let state = app.global::<CanvasState>();
             let kind = $crate::Tool::kind(canvas.tool());
-            state.set_brush(kind.is_brush());
+            state.set_brush(kind.sized());
             state.set_selector(kind.makes_selection());
             state.set_overhang_shown(kind == $crate::Kind::Move);
             state.set_size(canvas.settings().size);
@@ -189,6 +191,8 @@ macro_rules! canvas_glue {
                 }
                 show_overhang(&app, &mut s.canvas);
                 show_outline(&app, &s.canvas);
+                // Quick's selection follows its stroke.
+                show_selection(&app, &s.canvas);
                 if s.canvas.warping() {
                     show_lattice(&app, &s.canvas);
                 }

@@ -4,7 +4,7 @@
 //! Shift + Z for undo and redo, Mod + Shift + C for Canvas size, and the
 //! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
 //! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), M and L
-//! for Marquee and Lasso, Enter to close a polygon lasso, Mod + E for
+//! for Marquee and Lasso, Q and A for Quick and Wand, Enter to close a polygon lasso, Mod + E for
 //! Export as PNG, and X, while a mask is targeted, switching Erase between
 //! hiding and restoring (Photoshop's swap of black and white). Every
 //! key-down in the window comes here and goes through three scopes, most specific first: an
@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn the_tool_letters_are_promises() {
-        let letters = ["v", "b", "n", "e", "s", "w", "m", "l"];
+        let letters = ["v", "b", "n", "e", "s", "w", "m", "l", "q", "a"];
         assert_eq!(letters.len(), tools::ALL.len());
         for (letter, tool) in letters.into_iter().zip(tools::ALL) {
             assert_eq!(dispatch(&press(letter), Context::default()), Some(Action::Tool(tool)));
