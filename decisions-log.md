@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-10-28 — CI, phased in before the repo goes public
+
+*The author: "the repo will go public in a few months after some more work has been done internally", and "i am totally ok with revising the execute command to make small issues go through PRs to make the system work".*
+
+- **[decided]** **GitHub Actions runs the workflows; the runner is a per-job choice.** *Blacksmith and the like are runners under Actions, not a replacement for it, so a job can move to one later without its logic changing. Actions is what contributors already know.* No self-hosted runner for PRs from forks.
+- **[decided]** **Workflows call the repo's own scripts (`cargo`, `build/zbuild`)** and contain little logic of their own, so a CI failure reproduces locally.
+- **[decided]** **CI comes in phases.** While the repo is private, a Linux PR check ([92]), then packages built on merge ([94]). macOS and Windows builds, native arm64, ISOs, a boot test and contributor setup wait until the repo is close to going public ([95]). *macOS minutes cost 10× on a private repo; the first job of CI is checking `/execute`'s own merges, not strangers' PRs.*
+- **[decided]** **Every issue lands through a PR that passes CI**, `small` included, once CI exists ([93]). *Revises `CONTEXT.md` §10 ("`small` is committed straight to `master`"): a commit straight to `master` is checked only after it lands.* `/execute` waits on `gh pr checks` and stops on a failure.
+- Spawned, proposed: [92] (#142), [93] (#143), [94] (#144), [95] (#145).
+
+---
+
 ## 2026-10-25 — any canvas size in Z
 
 *The author: "there's no particular reason why I chose that as the canonical aspect ratio … the choice to have a sort of fixed aspect ratio was due to the fact that the image server generates 1024 squares", and stray batch images of odd shapes gunked it up. "I don't think that that's a problem anymore." Then, asked: decided for Z.*
