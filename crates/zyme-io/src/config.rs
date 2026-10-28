@@ -63,6 +63,12 @@ impl Config {
         Config { file, home }
     }
 
+    /// `~/Zyme` (or what a test's config stands for it), where folders
+    /// that belong to no one app live: Z's shape library is `shapes` in it.
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
     pub fn file(&self) -> &Path {
         &self.file
     }

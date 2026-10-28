@@ -10,6 +10,21 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [88] #135 — Z: mask shapes, primitives and shapes made from an image, placed as a selection (2026-10-28)
+What: Z 0.10.0 adds Shape (U). You pick a `.zb` brush mask (seven primitives drawn in code, or the `.zb` in `~/Zyme/shapes`), drag it out, move, scale and turn it with handles, and Enter commits it to the selection. Shift + Enter adds, Mod + Enter subtracts, both intersect, and Esc drops it. Alpha, Brightness (threshold and softness) and Selection save new shapes into the library. `zyme-canvas` 0.8.0 holds `Kind::Shape` and `shapes.rs` (`Primitive`, `Stencil`, `Placement`/`Frame`, `from_alpha`/`from_brightness`/`from_selection`, `Canvas::place`, `CanvasKey::Place`). Also `zyme-brush` 0.2.0 (`bundles`) and `zyme-io` 0.3.3 (`Config::home`).
+Where: PR #152
+Choices:
+- Primitives: the spec's seven. Triangle equal sided, star five-pointed (inner 0.382), ring with a hole 60% across, hexagon flat-topped, rounded corners 20%. Each is 512 px on its longer side.
+- Picker: a thumbnail grid six to a row in Shape's settings, then NEW SHAPE FROM (Alpha, Brightness, Selection), Threshold 128 and Softness 32.
+- Handles: Move's eight on the turned frame (Shift keeps a corner's aspect) plus a knob 28 screen px above the top (Shift snaps to 15°). They're drawn through the view's lattice nodes and guides, so `canvas.slint` is unchanged. A press away from the shape drags out a new one; a click leaves the old one.
+- Modifiers apply at Enter, since the press belongs to the transform.
+- The mask is rendered at Enter: bilinear from a halving pyramid level near the scale, so soft greys stay soft.
+- Manifest: the format's fields only. `name` is the layer's, `derived_from` says what it came from, and the mask is trimmed at the layer's resolution. The file is named after the layer, with `-2` if taken.
+- Library: `~/Zyme/shapes` (`Config::home()`), not in `io.json` and not the designer's brush folder. It's re-read when Shape is chosen and after a save.
+- Another tool, New or Canvas size drops a placed shape. No undo step.
+- Verified: fmt, Clippy (`--locked -D warnings`) and `cargo test --workspace --locked` are clean. Tests cover generation, placement, resampling, saving and placing again, and the whole flow through Z with a scratch home. Z's debug build ran 6 s under a throwaway HOME. The window wasn't driven by hand.
+Files: crates/zyme-canvas/src/{shapes,canvas,keys,glue,tool,scale,outline,lib}.rs, crates/zyme-z/src/{shapes,main,keys,tools,thumb,tests}.rs, crates/zyme-z/ui/app.slint, crates/zyme-brush/src/lib.rs, crates/zyme-io/src/config.rs, Cargo.toml ×4, Cargo.lock, apps/z.md, components.md, core/brush-format.md
+
 ## [87] #134 — Z: Cut out subject, an automatic selection from zyme-matte (2026-10-28)
 What: Z 0.9.0 adds Cut out subject (Mod + Shift + O, and a top-bar button). It runs `zyme-matte` on the current layer on a worker thread and leaves the subject as an ordinary [81] selection, placed where the layer lies on the canvas, replacing the current one. It doesn't cut or mask, and it makes no undo step (`subject.rs`). A newer request supersedes an older one. The first use downloads the weights, with a status line.
 Where: PR #151

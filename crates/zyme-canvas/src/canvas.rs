@@ -27,6 +27,8 @@
 //! Wand at its release, Quick dab by dab, the selection following the
 //! stroke live and finished at the release. Neither touches the piece.
 
+use std::sync::Arc;
+
 use image::{GrayImage, RgbaImage};
 
 use crate::brush::{self, Settings};
@@ -34,13 +36,14 @@ use crate::camera::{Camera, Hand};
 use crate::history::Cap;
 use crate::keys::{CanvasKey, SelectKey, ShiftKey};
 use crate::mask;
-use crate::outline::{Finish, Lasso, Marquee, Outline, Trace};
+use crate::outline::{self, Finish, Lasso, Marquee, Outline, Trace};
 use crate::piece::{Anchor, Piece};
 use crate::rect::Rect;
 use crate::region::{self, Grow, Quick, Sample, Wand};
 use crate::reveal::{Effect, Reveal};
 use crate::scale::{self, Handle};
 use crate::selection::{self, Combine, Selection};
+use crate::shapes::{Frame, Grab, Placement, Stencil};
 use crate::smudge::Smudge;
 use crate::tool::{Budget, Kind, Tool, Unlimited};
 use crate::warp::{self, Bend, Lattice};
@@ -87,6 +90,15 @@ enum Stroke {
     /// A Marquee or Lasso press: the outline (`Canvas::outline`) follows
     /// the drag. A polygon lasso's press places its newest corner.
     Outline,
+    /// A Shape press: what it took of the placement (or a new one dragged
+    /// out), where, and the frame then; a new one keeps the placement it
+    /// replaced, which a click or Esc puts back.
+    Place {
+        grab: Grab,
+        from: (f32, f32),
+        start: Frame,
+        before: Option<Placement>,
+    },
     /// A Wand press, on the canvas: it selects at the release.
     Wand {
         at: (f32, f32),
@@ -198,6 +210,11 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// The outline being drawn by Marquee or Lasso: during its press, or
     /// between a polygon's clicks.
     outline: Option<Outline>,
+    /// The shape the Shape tool drags out next ([88]), chosen by the app.
+    stencil: Option<Arc<Stencil>>,
+    /// The shape on the canvas, being moved, scaled and turned, until it's
+    /// committed to the selection (`place`) or dropped (Esc).
+    placement: Option<Placement>,
     /// Erase on a mask restores (paints white) rather than conceals.
     pub restore: bool,
     /// A brush stroke on the current layer's mask: the mask as opaque grey
@@ -208,7 +225,7 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
 
 /// How a selection tool's mask meets the selection, from the modifiers at
 /// its press: Shift adds, Mod subtracts, both intersect, neither replaces.
-fn combining(shift: bool, command: bool) -> Combine {
+pub(crate) fn combining(shift: bool, command: bool) -> Combine {
     match (shift, command) {
         (false, false) => Combine::Replace,
         (true, false) => Combine::Add,
@@ -250,6 +267,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             quick: Quick::default(),
             wand: Wand::default(),
             outline: None,
+            stencil: None,
+            placement: None,
             restore: false,
             mask_stroke: None,
         }
@@ -275,6 +294,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.pan = None;
         self.resize = None;
         self.outline = None;
+        self.placement = None;
         self.mask_stroke = None;
         self.camera.set_canvas(size.0, size.1);
         self.camera.fit();
@@ -290,6 +310,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         if self.pressing() || !self.piece.resize(size, anchor) {
             return false;
         }
+        // A shape placed on the old canvas is dropped with it.
+        self.placement = None;
         self.follow_size();
         true
     }
@@ -386,6 +408,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         // A polygon left open is the old tool's: it's dropped.
         if tool != self.tool {
             self.outline = None;
+            self.placement = None;
         }
         self.tool = tool;
         true
@@ -408,6 +431,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             CanvasKey::Redo => return self.redo(),
             CanvasKey::Select(key) => return self.selecting(key),
             CanvasKey::Close => return self.close_outline(),
+            CanvasKey::Place(how) => return self.place(how),
         }
         true
     }
@@ -590,6 +614,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.pan.is_some()
             || self.resize.is_some()
             || self.outline.is_some()
+            || self.placement.is_some()
             || matches!(
                 self.stroke,
                 Some(
@@ -619,6 +644,21 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
         if self.outline.take().is_some() && matches!(self.stroke, Some(Stroke::Outline)) {
             self.stroke = None;
+            return;
+        }
+        // A shape's press goes back to how it found the placement; with
+        // no press, the placement is dropped.
+        match self.stroke.take() {
+            Some(Stroke::Place { grab: Grab::Out, before, .. }) => return self.placement = before,
+            Some(Stroke::Place { start, .. }) => {
+                if let Some(placement) = &mut self.placement {
+                    placement.frame = start;
+                }
+                return;
+            }
+            other => self.stroke = other,
+        }
+        if self.stroke.is_none() && self.pan.is_none() && self.resize.is_none() && self.placement.take().is_some() {
             return;
         }
         // A region tool's press touched nothing of the piece; Quick's
@@ -690,6 +730,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         match self.tool.kind() {
             Kind::Marquee | Kind::Lasso => return self.press_outline(x, y, command),
             Kind::Quick | Kind::Wand => return self.press_region(x, y, command),
+            Kind::Shape => return self.press_shape(x, y),
             _ => {}
         }
         if self.piece.layer().is_none() {
@@ -734,7 +775,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             Kind::Erase => Some(Stroke::Reveal(Reveal::begin(pixels, erase, settings))),
             Kind::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, fastrand::u64(..)))),
             Kind::Warp => self.grab(x, y),
-            Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand => None,
+            Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand | Kind::Shape => None,
         };
         if self.stroke.is_none() {
             self.piece.end_step();
@@ -781,6 +822,70 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
         self.stroke = Some(Stroke::Outline);
         Pressed::Started
+    }
+
+    /// A Shape press at (`x`, `y`) on the canvas: on the placement's knob
+    /// it turns it, on a handle it scales it, inside it moves it; anywhere
+    /// else a new shape is dragged out, replacing it. Needs no layer, and
+    /// a shape to drag out (`choose_stencil`); never a step.
+    fn press_shape(&mut self, x: f32, y: f32) -> Pressed {
+        if !self.budget.can_use(self.tool) {
+            return Pressed::Spent;
+        }
+        let zoom = self.camera.zoom();
+        let reach = HANDLE_REACH / zoom;
+        if let Some(placement) = &self.placement
+            && let Some(grab) = placement.frame.grab(x, y, reach, zoom)
+        {
+            self.stroke = Some(Stroke::Place { grab, from: (x, y), start: placement.frame, before: None });
+            return Pressed::Started;
+        }
+        let Some(stencil) = &self.stencil else { return Pressed::Missed };
+        let start = Frame::dragged_out(stencil.aspect(), (x, y), (x, y), false);
+        let before = self.placement.replace(Placement { stencil: Arc::clone(stencil), frame: start });
+        self.stroke = Some(Stroke::Place { grab: Grab::Out, from: (x, y), start, before });
+        Pressed::Started
+    }
+
+    /// The shape the Shape tool drags out next; a shape already placed
+    /// takes it too, keeping its frame.
+    pub fn choose_stencil(&mut self, stencil: Arc<Stencil>) {
+        if let Some(placement) = &mut self.placement {
+            placement.stencil = Arc::clone(&stencil);
+        }
+        self.stencil = Some(stencil);
+    }
+
+    /// The shape the Shape tool drags out next.
+    pub fn stencil(&self) -> Option<&Arc<Stencil>> {
+        self.stencil.as_ref()
+    }
+
+    /// The shape on the canvas, not yet committed.
+    pub fn placement(&self) -> Option<&Placement> {
+        self.placement.as_ref()
+    }
+
+    /// A shape is placed on the canvas: Enter commits it, Esc drops it.
+    pub fn placed(&self) -> bool {
+        self.placement.is_some()
+    }
+
+    /// A shape is being dragged out, moved, scaled or turned.
+    pub fn placing(&self) -> bool {
+        matches!(self.stroke, Some(Stroke::Place { .. }))
+    }
+
+    /// Enter: the placed shape's mask meets the selection as `how` says
+    /// (Shift adds, Mod subtracts, both intersect), and it's done. Not
+    /// during a press. True if there was one.
+    pub fn place(&mut self, how: Combine) -> bool {
+        if self.pressing() {
+            return false;
+        }
+        let Some(placement) = self.placement.take() else { return false };
+        self.select(placement.mask(self.piece.size()), how);
+        true
     }
 
     /// A Quick or Wand press at (`x`, `y`) on the canvas. Both read the
@@ -889,12 +994,18 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// The outline being drawn, as ants (`Outline::dashes`), at the ants'
     /// dash length; empty when there's none.
     pub fn outline_dashes(&self) -> [String; 2] {
-        self.outline.as_ref().map(|outline| outline.dashes(self.ants_dash() as f32)).unwrap_or_default()
+        let dash = self.ants_dash() as f32;
+        match (&self.outline, &self.placement) {
+            (Some(outline), _) => outline.dashes(dash),
+            (None, Some(placement)) => placement.dashes(dash),
+            (None, None) => Default::default(),
+        }
     }
 
-    /// Whether an outline is being drawn.
+    /// Whether an outline is being drawn, or a shape is placed: either
+    /// shows as ants of its own.
     pub fn outlining(&self) -> bool {
-        self.outline.is_some()
+        self.outline.is_some() || self.placement.is_some()
     }
 
     /// A Warp press at (`x`, `y`) on the canvas: the node of the current
@@ -990,6 +1101,18 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
             return;
         }
+        if let Some(Stroke::Place { grab, from, start, .. }) = &self.stroke {
+            let (grab, from, start) = (*grab, *from, *start);
+            if let Some(placement) = &mut self.placement {
+                placement.frame = match grab {
+                    Grab::Out => Frame::dragged_out(placement.stencil.aspect(), from, (x, y), keep),
+                    Grab::Move => start.moved(x - from.0, y - from.1),
+                    Grab::Scale(handle) => start.scaled(handle, from, (x, y), keep),
+                    Grab::Turn => start.turned(from, (x, y), keep),
+                };
+            }
+            return;
+        }
         match &mut self.stroke {
             Some(Stroke::Quick { grow, stale, .. }) => {
                 *stale |= grow.to(x, y);
@@ -1051,7 +1174,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 bend.lattice.set(*node, x - at.0 as f32, y - at.1 as f32);
                 (*bent, *stale) = (true, true);
             }
-            Stroke::Outline | Stroke::Wand { .. } | Stroke::Quick { .. } => {}
+            Stroke::Outline | Stroke::Wand { .. } | Stroke::Quick { .. } | Stroke::Place { .. } => {}
         }
     }
 
@@ -1233,6 +1356,19 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
             return false;
         }
+        // Nor did a shape's: a new one too small to see is a click, which
+        // leaves the placement there was.
+        if let Some(Stroke::Place { grab, before, .. }) = self.stroke.take_if(|s| matches!(s, Stroke::Place { .. })) {
+            let zoom = self.camera.zoom();
+            let small = self.placement.as_ref().is_none_or(|placement| {
+                let (width, height) = placement.frame.size;
+                width * zoom < outline::CLICK && height * zoom < outline::CLICK
+            });
+            if grab == Grab::Out && small {
+                self.placement = before;
+            }
+            return false;
+        }
         // Nor did a region tool's.
         if matches!(self.stroke, Some(Stroke::Wand { .. } | Stroke::Quick { .. })) {
             if let Some(stroke) = self.stroke.take() {
@@ -1259,7 +1395,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 self.commit_scale(start, (source, mask_source), (bend, mask), to);
                 false
             }
-            Stroke::Move { .. } | Stroke::Outline | Stroke::Wand { .. } | Stroke::Quick { .. } => false,
+            Stroke::Move { .. }
+            | Stroke::Outline
+            | Stroke::Wand { .. }
+            | Stroke::Quick { .. }
+            | Stroke::Place { .. } => false,
         };
         self.piece.end_step();
         if marked {
@@ -1291,6 +1431,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// The lattice's nodes, in canvas pixels; none when there's no lattice to
     /// show.
     pub fn nodes(&self) -> Vec<(f32, f32)> {
+        if let Some(placement) = &self.placement {
+            return placement.nodes(self.camera.zoom());
+        }
         let Some((lattice, at)) = self.lattice() else { return Vec::new() };
         lattice.nodes().iter().map(|&(x, y)| (x + at.0 as f32, y + at.1 as f32)).collect()
     }
@@ -1298,6 +1441,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// The lattice's lines along the bent surface, as path commands in
     /// canvas pixels; empty when there's no lattice to show.
     pub fn guides(&self) -> String {
+        if let Some(placement) = &self.placement {
+            return placement.guides(self.camera.zoom());
+        }
         let Some((lattice, at)) = self.lattice() else { return String::new() };
         let mut path = String::new();
         for line in lattice.guides() {
@@ -1672,6 +1818,8 @@ mod tests {
                 let mut studio = studio_with_a_layer();
                 studio.camera.set_view(900.0, 800.0);
                 studio.tool = tool;
+                // Shape drags out the shape it has.
+                studio.choose_stencil(Arc::new(Stencil::primitive(crate::shapes::Primitive::Circle)));
                 studio.piece.redraw();
                 let (before, at, left) =
                     (studio.piece.flat().clone(), studio.piece.layer_rect(), studio.budget.spent(tool));
@@ -3741,5 +3889,78 @@ mod tests {
         studio.release();
         let (hit, stray) = disc_score(&studio, centre);
         assert!(hit > 0.999 && stray == 0, "the disc under the cover: {hit}, {stray}");
+    }
+
+    /// A Shape gesture: dragged out, moved, scaled by a handle, turned by
+    /// its knob, then committed by Enter's key as each `Combine`; Esc
+    /// puts a drag back, or drops the shape; a click keeps the one there
+    /// was; another tool drops it. Never a step, never a layer needed.
+    #[test]
+    fn a_shape_is_dragged_out_transformed_and_committed() {
+        let mut studio = new_studio();
+        studio.tool = Kind::Shape;
+        assert_eq!(studio.press(100.0, 100.0), Pressed::Missed, "no shape chosen");
+        studio.choose_stencil(Arc::new(Stencil::primitive(crate::shapes::Primitive::Rectangle)));
+        let zoom = studio.camera.zoom();
+        assert_eq!(studio.press(100.0, 100.0), Pressed::Started, "no layer needed");
+        studio.drag(300.0, 200.0);
+        assert!(studio.placing() && studio.outlining());
+        studio.release();
+        let frame = studio.placement().expect("placed").frame;
+        assert_eq!((frame.centre, frame.size), ((200.0, 150.0), (200.0, 100.0)));
+        assert!(studio.abandonable(), "Esc can drop it");
+        assert_eq!(studio.nodes().len(), 9, "eight handles and the knob");
+        assert!(studio.outline_dashes().iter().all(|set| !set.is_empty()));
+        // Moved from inside.
+        studio.press(200.0, 150.0);
+        studio.drag(220.0, 160.0);
+        studio.release();
+        assert_eq!(studio.placement().expect("placed").frame.centre, (220.0, 160.0));
+        // Scaled by its right edge's handle.
+        let (hx, hy) = studio.placement().expect("placed").frame.handle(Handle::Right);
+        studio.press(hx, hy);
+        studio.drag(hx + 40.0, hy);
+        studio.release();
+        assert_eq!(studio.placement().expect("placed").frame.size, (240.0, 100.0));
+        // Turned by its knob, a quarter, and Esc mid-drag puts it back.
+        let before = studio.placement().expect("placed").frame;
+        let (kx, ky) = before.knob(zoom);
+        studio.press(kx, ky);
+        let reach = (ky - before.centre.1).abs();
+        studio.drag(before.centre.0 + reach, before.centre.1);
+        assert!((studio.placement().expect("placed").frame.angle - std::f32::consts::FRAC_PI_2).abs() < 1e-3);
+        studio.back_out();
+        assert_eq!(studio.placement().expect("still placed").frame, before);
+        // A click outside it keeps it.
+        studio.press(20.0, 20.0);
+        studio.release();
+        assert_eq!(studio.placement().expect("kept").frame, before);
+        // Enter: it replaces the selection, and is done.
+        assert!(studio.key(CanvasKey::Place(Combine::Replace)));
+        assert!(studio.placement().is_none() && !studio.outlining());
+        let selection = studio.selection().expect("selected");
+        assert_eq!(selection.at(220, 160), 255);
+        assert_eq!(selection.at(95, 160), 0);
+        let selected =
+            |studio: &Studio| studio.selection().map_or(0, |s| s.mask().iter().filter(|&&v| v > 127).count());
+        let whole = selected(&studio);
+        assert_eq!(whole, 240 * 100);
+        // Another, subtracted.
+        studio.press(100.0, 110.0);
+        studio.drag(200.0, 210.0);
+        studio.release();
+        studio.key(CanvasKey::Place(Combine::Subtract));
+        assert!(selected(&studio) < whole);
+        // Esc with no press drops a shape; another tool drops one too.
+        studio.press(10.0, 10.0);
+        studio.drag(60.0, 60.0);
+        studio.release();
+        studio.back_out();
+        assert!(studio.placement().is_none());
+        studio.press(10.0, 10.0);
+        studio.drag(60.0, 60.0);
+        studio.release();
+        assert!(studio.choose_tool(Kind::Marquee) && studio.placement().is_none());
+        assert!(!studio.piece.can_undo(), "no step");
     }
 }

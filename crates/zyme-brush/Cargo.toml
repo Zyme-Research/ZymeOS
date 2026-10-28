@@ -1,6 +1,6 @@
 [package]
 name = "zyme-brush"
-version = "0.1.0"
+version = "0.2.0"
 description = "The Zyme brush format: a greyscale mask in a .zb bundle (core/brush-format.md)"
 edition.workspace = true
 license.workspace = true

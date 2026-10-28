@@ -1082,3 +1082,165 @@ fn cut_out_subject_with_the_model() {
     let (hit, stray) = disc_score(&studio, centre, radius);
     assert!(hit > 0.95 && stray < 200, "the model's subject is the disc: {hit}, {stray}");
 }
+
+/// Enter (with Shift and Mod as `shift` and `command`) through the
+/// dispatcher, as the window sends it.
+fn enter(studio: &mut Studio, shift: bool, command: bool) -> Then {
+    let text = char::from(slint::platform::Key::Return).to_string();
+    let press = zyme_canvas::keys::KeyPress { text, shift, command, ..Default::default() };
+    let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+    studio.key(action)
+}
+
+/// A drag with the tool in hand, on the canvas.
+fn drag(studio: &mut Studio, from: (f32, f32), to: (f32, f32)) {
+    assert_eq!(studio.press(from.0, from.1), Pressed::Started);
+    studio.canvas.drag((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+    studio.canvas.drag(to.0, to.1);
+    studio.canvas.release();
+}
+
+/// How many canvas pixels are at least half selected.
+fn selected(studio: &Studio) -> usize {
+    studio.canvas.selection().map_or(0, |selection| selection.mask().iter().filter(|&&v| v >= 128).count())
+}
+
+/// Each primitive (U, then each tile of the picker) is dragged out,
+/// moved, scaled by a handle and turned by its knob, and Enter selects
+/// it; Shift + Enter adds another, Mod + Enter takes one away, Esc drops
+/// one. No layer is needed and nothing is an undo step.
+#[test]
+fn each_primitive_is_dragged_out_transformed_and_selected() {
+    let mut studio = Studio::new(None, Remembered::open(None));
+    studio.canvas.camera.set_view(900.0, 800.0);
+    studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
+    let press = zyme_canvas::keys::KeyPress { text: "u".into(), ..Default::default() };
+    let action = keys::dispatch(&press, studio.context(false, false, false)).expect("U");
+    assert_eq!(studio.key(action), Then::Show);
+    assert_eq!(studio.canvas.tool(), Kind::Shape);
+    assert_eq!(studio.shapes.len(), zyme_canvas::Primitive::ALL.len(), "no library without a home");
+    for (index, primitive) in zyme_canvas::Primitive::ALL.into_iter().enumerate() {
+        assert!(studio.choose_shape(index), "{primitive:?}");
+        drag(&mut studio, (500.0, 600.0), (700.0, 800.0));
+        let frame = studio.canvas.placement().expect("placed").frame;
+        assert_eq!(frame.size, (200.0, 200.0), "{primitive:?}");
+        // Moved from its middle, scaled from its bottom edge, turned.
+        drag(&mut studio, (600.0, 700.0), (650.0, 720.0));
+        let bottom = studio.canvas.placement().expect("placed").frame.handle(Handle::Bottom);
+        drag(&mut studio, bottom, (bottom.0, bottom.1 + 50.0));
+        let frame = studio.canvas.placement().expect("placed").frame;
+        assert_eq!((frame.centre, frame.size), ((650.0, 745.0), (200.0, 250.0)), "{primitive:?}");
+        let knob = frame.knob(studio.canvas.camera.zoom());
+        drag(&mut studio, knob, (frame.centre.0 + 100.0, frame.centre.1 - 100.0));
+        let frame = studio.canvas.placement().expect("placed").frame;
+        assert!((frame.angle - std::f32::consts::FRAC_PI_4).abs() < 1e-3, "{primitive:?} turned");
+        let expected = studio.canvas.placement().expect("placed").mask(studio.canvas.piece.size());
+        assert_eq!(enter(&mut studio, false, false), Then::Show);
+        assert!(!studio.canvas.placed());
+        assert_eq!(studio.canvas.selection().expect("selected").mask(), &expected, "{primitive:?}");
+        // Its middle is selected, but for the ring's hole.
+        let middle = studio.canvas.selection().expect("selected").at(650, 745);
+        assert_eq!(middle, if primitive == zyme_canvas::Primitive::Ring { 0 } else { 255 }, "{primitive:?}'s middle");
+        let alone = selected(&studio);
+        assert!(alone > 10_000, "{primitive:?}: {alone}");
+        // Shift + Enter adds one beside it; Mod + Enter takes it away again.
+        drag(&mut studio, (100.0, 100.0), (300.0, 300.0));
+        enter(&mut studio, true, false);
+        assert!(selected(&studio) > alone, "{primitive:?} added");
+        drag(&mut studio, (100.0, 100.0), (300.0, 300.0));
+        enter(&mut studio, false, true);
+        assert_eq!(selected(&studio), alone, "{primitive:?} subtracted");
+    }
+    // Esc drops a placed shape and the selection stays.
+    drag(&mut studio, (100.0, 100.0), (300.0, 300.0));
+    let esc = zyme_canvas::keys::KeyPress {
+        text: char::from(slint::platform::Key::Escape).to_string(),
+        ..Default::default()
+    };
+    let action = keys::dispatch(&esc, studio.context(false, false, false)).expect("Esc");
+    studio.key(action);
+    assert!(!studio.canvas.placed() && studio.canvas.selection().is_some());
+    assert!(!studio.canvas.piece.can_undo(), "no step");
+    assert!(keys::sheet().iter().any(|(keys, _)| keys == "U"));
+}
+
+/// Shape from layer alpha, from layer brightness and from selection each
+/// save a `.zb` into the library (`~/Zyme/shapes` under a scratch home),
+/// named after the layer, chosen in the picker; each is placed again and
+/// selects what it was made from.
+#[test]
+fn shapes_from_a_layer_and_the_selection_are_saved_and_placed_again() {
+    let (config, dir) = scratch("shapes");
+    let (io, _) = config.join(SLUG, true);
+    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    let library = dir.join("Zyme").join(shapes::FOLDER);
+    assert_eq!(studio.shapes.dir(), Some(library.as_path()));
+    studio.canvas.camera.set_view(900.0, 800.0);
+    studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
+    // A disc, its left half bright and its right half dark, on clear.
+    let picture = RgbaImage::from_fn(200, 200, |x, y| {
+        let inside = (x as f32 + 0.5 - 100.0).hypot(y as f32 + 0.5 - 100.0) < 80.0;
+        let tone = if x < 100 { 240 } else { 20 };
+        image::Rgba([tone, tone, tone, if inside { 255 } else { 0 }])
+    });
+    assert!(!studio.shape_from(shapes::Source::Alpha), "no layer yet");
+    studio.canvas.piece.place("disc".to_owned(), picture, "disc.png".to_owned());
+    assert!(studio.choose_tool(Kind::Shape));
+    let primitives = studio.shapes.len();
+
+    assert!(studio.shape_from(shapes::Source::Alpha), "{}", studio.status);
+    let bundle = library.join("disc.zb");
+    let saved = zyme_brush::load(&bundle).expect("a .zb in the library");
+    assert_eq!(saved.manifest.name, "disc");
+    assert_eq!((saved.mask.width, saved.mask.height), (160, 160), "trimmed to the disc");
+    assert_eq!(saved.manifest.derived_from.as_deref(), Some("disc: alpha"));
+    assert_eq!(studio.shapes.len(), primitives + 1);
+    assert_eq!(studio.shapes.chosen(), primitives, "the new shape is chosen");
+    assert!(studio.status.contains("disc.zb"), "{}", studio.status);
+
+    // Placed again at its own size where the disc is: it selects the disc.
+    let rect = studio.canvas.piece.layer_rect();
+    let (x0, y0) = (rect.x0 as f32 + 20.0, rect.y0 as f32 + 20.0);
+    drag(&mut studio, (x0, y0), (x0 + 160.0, y0 + 160.0));
+    enter(&mut studio, false, false);
+    let disc = std::f32::consts::PI * 80.0 * 80.0;
+    assert!((selected(&studio) as f32 - disc).abs() / disc < 0.02, "{}", selected(&studio));
+    let selection = studio.canvas.selection().expect("selected");
+    assert_eq!(selection.at(rect.x0 + 100, rect.y0 + 100), 255);
+    assert_eq!(selection.at(rect.x0 + 25, rect.y0 + 25), 0, "outside the disc");
+
+    // Brightness: only the bright half; a second save of the same layer
+    // takes `-2`.
+    assert!(studio.shape_from(shapes::Source::Brightness), "{}", studio.status);
+    let bright = zyme_brush::load(&library.join("disc-2.zb")).expect("the brightness shape");
+    assert_eq!((bright.mask.width, bright.mask.height), (80, 160), "the bright half of the disc");
+    assert!(bright.manifest.derived_from.as_deref().is_some_and(|d| d.contains("brightness 128")));
+    let chosen = studio.shapes.entries().nth(studio.shapes.chosen()).and_then(|entry| entry.path.clone());
+    assert_eq!(chosen, Some(library.join("disc-2.zb")), "the new shape is chosen (sorted by file name)");
+    drag(&mut studio, (x0, y0), (x0 + 80.0, y0 + 160.0));
+    enter(&mut studio, false, false);
+    assert!((selected(&studio) as f32 - disc / 2.0).abs() / disc < 0.02, "{}", selected(&studio));
+
+    // The selection (that half disc) saved, and placed again elsewhere,
+    // twice as big: the same shape.
+    assert!(studio.shape_from(shapes::Source::Selection), "{}", studio.status);
+    let from_selection = zyme_brush::load(&library.join("selection.zb")).expect("the selection's shape");
+    assert_eq!((from_selection.mask.width, from_selection.mask.height), (80, 160));
+    studio.canvas.selecting(zyme_canvas::SelectKey::Deselect);
+    drag(&mut studio, (900.0, 200.0), (1060.0, 520.0));
+    enter(&mut studio, false, false);
+    assert!((selected(&studio) as f32 - disc * 2.0).abs() / (disc * 2.0) < 0.02, "{}", selected(&studio));
+    studio.canvas.selecting(zyme_canvas::SelectKey::Deselect);
+    assert!(!studio.shape_from(shapes::Source::Selection), "nothing selected");
+    assert_eq!(studio.status, "Nothing is selected.");
+
+    // A fresh studio reads the library back; a broken bundle is left out.
+    std::fs::create_dir_all(library.join("broken.zb")).expect("broken");
+    let (io, _) = config.join(SLUG, true);
+    let mut again = Studio::new(Some(io), Remembered::open(None));
+    assert_eq!(again.shapes.len(), primitives + 3);
+    let names: Vec<String> = again.shapes.entries().skip(primitives).map(|e| e.stencil.name.clone()).collect();
+    assert_eq!(names, ["disc", "disc", "selection"]);
+    assert!(again.choose_shape(primitives + 2));
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}

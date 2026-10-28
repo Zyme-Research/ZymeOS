@@ -42,7 +42,7 @@ impl Handle {
 
     /// Which sides it moves: −1 the left (or top), 1 the right (or bottom),
     /// 0 neither.
-    fn sides(self) -> (i32, i32) {
+    pub fn sides(self) -> (i32, i32) {
         match self {
             Handle::TopLeft => (-1, -1),
             Handle::Top => (0, -1),
@@ -55,7 +55,7 @@ impl Handle {
         }
     }
 
-    fn is_corner(self) -> bool {
+    pub fn is_corner(self) -> bool {
         let (sx, sy) = self.sides();
         sx != 0 && sy != 0
     }

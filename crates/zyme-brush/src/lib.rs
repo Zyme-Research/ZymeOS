@@ -158,15 +158,23 @@ pub fn search_dirs() -> Vec<PathBuf> {
 /// directory hides one of the same name below it.
 pub fn list() -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
-    for dir in search_dirs() {
-        let Ok(entries) = fs::read_dir(&dir) else { continue };
-        for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
-            let is_bundle = path.extension().is_some_and(|ext| ext == EXTENSION) && path.is_dir();
-            if is_bundle && !found.iter().any(|seen| seen.file_name() == path.file_name()) {
-                found.push(path);
-            }
+    for path in search_dirs().iter().flat_map(|dir| bundles(dir)) {
+        if !found.iter().any(|seen| seen.file_name() == path.file_name()) {
+            found.push(path);
         }
     }
+    found.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    found
+}
+
+/// The bundles directly in `dir` (a folder of `.zb`, such as Z's shape
+/// library), sorted by file name; none if it can't be read.
+pub fn bundles(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == EXTENSION) && path.is_dir())
+        .collect();
     found.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
     found
 }
@@ -192,5 +200,19 @@ mod tests {
         let loaded = load(&dir).expect("load");
         fs::remove_dir_all(&dir).expect("cleanup");
         assert_eq!(loaded, brush);
+    }
+
+    #[test]
+    fn bundles_lists_only_bundles_sorted() {
+        let dir = std::env::temp_dir().join(format!("zyme-brush-bundles-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for name in ["b.zb", "a.zb", "not-a-bundle"] {
+            fs::create_dir_all(dir.join(name)).expect("dir");
+        }
+        fs::write(dir.join("c.zb"), "a file, not a bundle").expect("file");
+        let names: Vec<_> = bundles(&dir).iter().filter_map(|p| p.file_name()?.to_str().map(str::to_owned)).collect();
+        fs::remove_dir_all(&dir).expect("cleanup");
+        assert_eq!(names, ["a.zb", "b.zb"]);
+        assert!(bundles(&dir).is_empty(), "a missing folder has none");
     }
 }

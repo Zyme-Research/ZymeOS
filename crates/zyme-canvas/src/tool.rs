@@ -1,6 +1,6 @@
 //! What the canvas can do with a press, and how an app hangs its own tool
-//! set and its limits on that. The canvas knows ten kinds of gesture (six
-//! that work the pixels, four that make selections); an app
+//! set and its limits on that. The canvas knows eleven kinds of gesture (six
+//! that work the pixels, five that make selections); an app
 //! names its tools, gives them keys, and maps each to a kind (`Tool`). An app
 //! that limits its tools says so through a `Budget`, which the canvas asks
 //! before a gesture starts and tells when one has marked. Without one
@@ -28,10 +28,13 @@ pub enum Kind {
     Quick,
     /// A click selects by colour (`region`).
     Wand,
+    /// Drags out a mask shape, moved, scaled and turned with handles,
+    /// and committed as a selection (`shapes`).
+    Shape,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Move,
         Kind::Blur,
         Kind::Noise,
@@ -42,13 +45,14 @@ impl Kind {
         Kind::Lasso,
         Kind::Quick,
         Kind::Wand,
+        Kind::Shape,
     ];
 
     /// It makes a selection rather than working the pixels: it needs no
     /// layer, marks nothing, and Mod at its press subtracts instead of
     /// panning.
     pub fn makes_selection(self) -> bool {
-        matches!(self, Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand)
+        matches!(self, Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand | Kind::Shape)
     }
 
     /// It's a brush that works the pixels (or a targeted mask).
@@ -91,7 +95,7 @@ impl Kind {
             // Quick's dab: small enough to keep to a part of a subject at
             // the fit zoom, as Photoshop's opens at about this on screen.
             Kind::Quick => (30.0, 0.0),
-            Kind::Move | Kind::Warp | Kind::Marquee | Kind::Lasso | Kind::Wand => (0.0, 0.0),
+            Kind::Move | Kind::Warp | Kind::Marquee | Kind::Lasso | Kind::Wand | Kind::Shape => (0.0, 0.0),
         };
         Settings { size, softness: 0.5, strength, radius: 20.0 }
     }

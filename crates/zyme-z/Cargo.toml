@@ -1,6 +1,6 @@
 [package]
 name = "zyme-z"
-version = "0.9.0"
+version = "0.10.0"
 description = "Zyme OS Z: the master canvas app, every canvas tool with no limits"
 edition.workspace = true
 license.workspace = true
@@ -15,6 +15,9 @@ zyme-canvas.workspace = true
 zyme-format = { path = "../zyme-format" }
 # Its folders (the central io.json) and pictures drawn at random from its input.
 zyme-io = { path = "../zyme-io" }
+# Mask shapes ([88]) are `.zb` brush bundles: the shape library is read and
+# written through the brush format.
+zyme-brush = { path = "../zyme-brush" }
 # Cut out subject: the on-device cutout model, run on the current layer.
 zyme-matte = { path = "../zyme-matte" }
 # Z's own settings file, <config>/zyme/z.json: the size New remembers.

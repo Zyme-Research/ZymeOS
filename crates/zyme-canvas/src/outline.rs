@@ -265,7 +265,7 @@ fn corners(from: (f32, f32), to: (f32, f32), constrain: bool) -> (f32, f32, f32,
 /// The ellipse inside a rectangle, as corners about two canvas pixels apart
 /// (at least 16, at most 2048: a chord's error is a small fraction of a
 /// pixel at any size the canvas takes).
-fn ellipse(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<(f32, f32)> {
+pub(crate) fn ellipse(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<(f32, f32)> {
     let (cx, cy, rx, ry) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0) / 2.0, (y1 - y0) / 2.0);
     let around = std::f32::consts::PI * (rx + ry);
     let count = (around / 2.0).ceil().clamp(16.0, 2048.0) as usize;

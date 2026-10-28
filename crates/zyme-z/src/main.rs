@@ -15,6 +15,11 @@
 //! anti-alias. Quick (Q: a brush whose dabs grow over similar colour to
 //! strong edges) and Wand (A: a click selects by colour, joined to it or
 //! anywhere) read the current layer, each with its own tolerance.
+//! Shape (U, [88]) drags out a mask shape (a primitive, or a `.zb` from the
+//! shape library, `~/Zyme/shapes`), moved, scaled and turned with handles,
+//! and Enter commits it to the selection (Shift adds, Mod subtracts); its
+//! settings save new shapes from the current layer's alpha or brightness,
+//! or from the selection, into the library (`shapes`).
 //! Cut out subject (Mod + Shift + O, and along the top) runs `zyme-matte`
 //! on the current layer on a thread of its own and leaves its subject as
 //! an ordinary selection, to refine and then cut or copy (`subject`).
@@ -41,6 +46,7 @@
 
 mod export;
 mod keys;
+mod shapes;
 mod size;
 mod subject;
 mod thumb;
@@ -109,6 +115,12 @@ struct Studio {
     confirm_new: bool,
     /// The size New offers: the last one it made.
     sizes: Remembered,
+    /// The Shape tool's picker: the primitives and the shape library.
+    shapes: shapes::Library,
+    /// Shape from layer brightness: the threshold and the softness, in
+    /// levels (0–255).
+    threshold: f32,
+    softness: f32,
     status: String,
 }
 
@@ -134,8 +146,18 @@ enum Then {
 impl Studio {
     /// A studio on a new piece at the size New last made (`sizes`).
     fn new(io: Option<AppIo>, sizes: Remembered) -> Studio {
+        let mut canvas = Canvas::new(&tools::ALL, zyme_canvas::Unlimited, sizes.size()).with_undo(Cap::DEFAULT);
+        // The shape library is `shapes` in `~/Zyme`, beside the folders
+        // `io.json` names; without a home there are only the primitives.
+        let shapes = shapes::Library::open(io.as_ref().map(|io| io.config().home().join(shapes::FOLDER)));
+        if let Some(stencil) = shapes.stencil() {
+            canvas.choose_stencil(stencil);
+        }
         Studio {
-            canvas: Canvas::new(&tools::ALL, zyme_canvas::Unlimited, sizes.size()).with_undo(Cap::DEFAULT),
+            canvas,
+            shapes,
+            threshold: 128.0,
+            softness: 32.0,
             io,
             draw: Draw::new(),
             importing: false,
@@ -181,8 +203,90 @@ impl Studio {
         let chosen = self.canvas.choose_tool(tool);
         if chosen {
             self.status = String::new();
+            // Shapes saved elsewhere since show up when Shape is taken.
+            if tool == Kind::Shape {
+                self.reload_shapes();
+            }
         }
         chosen
+    }
+
+    /// Reads the shape library again, keeping the chosen shape if it's
+    /// still there.
+    fn reload_shapes(&mut self) {
+        self.shapes.reload();
+        if let Some(stencil) = self.shapes.stencil() {
+            self.canvas.choose_stencil(stencil);
+        }
+    }
+
+    /// The picker's shape `index` is the one the Shape tool drags out (and
+    /// a placed shape takes it). True if there's one there.
+    fn choose_shape(&mut self, index: usize) -> bool {
+        let Some(stencil) = self.shapes.choose(index) else { return false };
+        self.canvas.choose_stencil(stencil);
+        true
+    }
+
+    /// Shape from layer alpha, from layer brightness or from selection:
+    /// a new `.zb` in the shape library, named after the layer (or
+    /// "selection"), chosen in the picker. Not during a press. What went
+    /// wrong, or where it went, on the status line; true if it was saved.
+    fn shape_from(&mut self, source: shapes::Source) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        self.confirm_new = false;
+        let made = match source {
+            shapes::Source::Selection => {
+                let Some(selection) = self.canvas.selection() else {
+                    self.status = "Nothing is selected.".to_owned();
+                    return false;
+                };
+                let mask = zyme_canvas::shapes::from_selection(selection.mask());
+                (mask, "selection".to_owned(), "the selection".to_owned())
+            }
+            shapes::Source::Alpha | shapes::Source::Brightness => {
+                let Some(layer) = self.canvas.piece.layer() else {
+                    self.status = "Import or open a picture first.".to_owned();
+                    return false;
+                };
+                let pixels = layer.masked();
+                let name = layer.props.name.as_str();
+                if source == shapes::Source::Alpha {
+                    (zyme_canvas::shapes::from_alpha(&pixels), name.to_owned(), format!("{name}: alpha"))
+                } else {
+                    let (threshold, softness) = (self.threshold.round(), self.softness.round());
+                    let mask = zyme_canvas::shapes::from_brightness(&pixels, threshold, softness);
+                    (mask, name.to_owned(), format!("{name}: brightness {threshold} ± {softness}"))
+                }
+            }
+        };
+        let (mask, name, derived_from) = made;
+        let Some(mask) = mask else {
+            self.status = match source {
+                shapes::Source::Alpha => "Nothing of this layer shows: no shape made.",
+                shapes::Source::Brightness => "Nothing of this layer is that bright: no shape made.",
+                shapes::Source::Selection => "Nothing is selected.",
+            }
+            .to_owned();
+            return false;
+        };
+        match self.shapes.save(&name, mask, derived_from) {
+            Ok(path) => {
+                if let Some(stencil) = self.shapes.stencil() {
+                    self.canvas.choose_stencil(stencil);
+                }
+                let file = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                let folder = self.shapes.dir().map(pretty).unwrap_or_default();
+                self.status = format!("Saved the shape {file} in {folder}.");
+                true
+            }
+            Err(e) => {
+                self.status = format!("Couldn't save the shape: {e}");
+                false
+            }
+        }
     }
 
     /// What the key dispatcher needs to know of the studio.
@@ -195,6 +299,7 @@ impl Studio {
             pressing: self.canvas.abandonable(),
             tracing: self.canvas.tracing(),
             on_mask: self.canvas.piece.on_mask(),
+            placed: self.canvas.placed(),
         }
     }
 
@@ -590,6 +695,9 @@ fn chosen(path: PathBuf) -> Drawn {
 /// and its modifiers work.
 fn selector_hint(tool: Kind, polygon: bool) -> String {
     match tool {
+        Kind::Shape => format!(
+            "Drag out a shape (Shift keeps its aspect). Drag inside to move it, a handle to scale it, the knob to turn it (Shift snaps). Enter selects it; Shift adds, {MOD} subtracts, both intersect. Esc drops it."
+        ),
         Kind::Quick => format!(
             "Paint over what to take: it grows over like colour and stops at strong edges. It adds; {MOD} subtracts. [ ] or Shift + drag sizes it."
         ),
@@ -645,6 +753,22 @@ fn show(app: &App, studio: &Studio) {
     app.set_tolerance(f32::from(tolerance));
     app.set_contiguous(canvas.wand.contiguous);
     app.set_selector_hint(selector_hint(canvas.tool(), polygon).into());
+    app.set_shape(canvas.tool() == Kind::Shape);
+    let chosen = studio.shapes.chosen();
+    let tiles: Vec<ShapeTile> = studio
+        .shapes
+        .entries()
+        .enumerate()
+        .map(|(index, entry)| ShapeTile {
+            thumb: entry.thumb.clone(),
+            name: entry.stencil.name.as_str().into(),
+            active: index == chosen,
+        })
+        .collect();
+    app.set_shape_tiles(ModelRc::new(VecModel::from(tiles)));
+    app.set_threshold(studio.threshold);
+    app.set_shape_softness(studio.softness);
+    app.set_shapes_folder(studio.shapes.dir().map(pretty).unwrap_or_else(|| "no home folder".to_owned()).into());
     let piece = &studio.canvas.piece;
     let on_mask = piece.on_mask();
     let mask = piece.layer().and_then(|layer| layer.mask.as_ref());
@@ -1076,6 +1200,8 @@ fn main() -> Result<(), slint::PlatformError> {
             if s.canvas.tool() == Kind::Wand {
                 s.canvas.wand.contiguous = app.get_contiguous();
             }
+            s.threshold = app.get_threshold().round().clamp(0.0, 255.0);
+            s.softness = app.get_shape_softness().round().clamp(0.0, 255.0);
         });
     }
     {
@@ -1119,6 +1245,32 @@ fn main() -> Result<(), slint::PlatformError> {
     // The view's own callbacks (a drag's move, zoom, its size, the
     // navigation keys going up, focus loss) and Shift from winit.
     wire_canvas(&app, &studio);
+    {
+        // The Shape tool's picker.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_shape_chosen(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(index) = usize::try_from(index) else { return };
+            let mut s = studio.borrow_mut();
+            if s.choose_shape(index) {
+                redraw(&app, &mut s.canvas);
+                show(&app, &s);
+            }
+        });
+    }
+    {
+        // Shape from layer alpha, brightness or selection, in
+        // `shapes::Source::ALL`'s order.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_shape_from(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(&source) = usize::try_from(index).ok().and_then(|i| shapes::Source::ALL.get(i)) else { return };
+            let mut s = studio.borrow_mut();
+            s.shape_from(source);
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
     {
         // The SELECTION panel's buttons, in `SelectKey::ALL`'s order.
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));

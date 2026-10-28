@@ -15,6 +15,7 @@ use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
 use crate::camera::NavKey;
+use crate::selection::Combine;
 
 /// The name of Mod, the key Save is on: Cmd on macOS, Ctrl elsewhere. Slint
 /// already reports Cmd as Control on macOS, so only the name differs.
@@ -79,6 +80,9 @@ pub enum CanvasKey {
     Select(SelectKey),
     /// Enter: close the polygon lasso being clicked (`Canvas::close_outline`).
     Close,
+    /// Enter: commit the placed shape to the selection, met as the
+    /// modifiers say (`Canvas::place`).
+    Place(Combine),
 }
 
 /// What a selection key asks for ([81]).
@@ -136,6 +140,28 @@ pub fn gesture(press: &KeyPress, pressing: bool, brush: bool) -> Option<CanvasKe
 /// closes it. Its Esc is `gesture`'s, since an open polygon is abandonable.
 pub fn outline(press: &KeyPress, tracing: bool) -> Option<CanvasKey> {
     (tracing && press.is(Key::Return) && !press.command).then_some(CanvasKey::Close)
+}
+
+/// A shape placed with the Shape tool (`placed`, `Canvas::placed`): Enter
+/// commits it to the selection, replacing it; with Shift it adds, with Mod
+/// subtracts, with both intersects ([82]'s modifiers). Its Esc is
+/// `gesture`'s, since a placed shape is abandonable.
+pub fn place(press: &KeyPress, placed: bool) -> Option<CanvasKey> {
+    (placed && press.is(Key::Return)).then(|| CanvasKey::Place(crate::canvas::combining(press.shift, press.command)))
+}
+
+/// The Keys sheet's rows for the Shape tool, for an app that has it.
+pub fn shape_sheet() -> Vec<(String, String)> {
+    let row = |keys: String, what: &str| (keys, what.to_owned());
+    vec![
+        row("Drag".to_owned(), "Drag out a shape; Shift keeps its aspect (Shape)"),
+        row("Drag the knob".to_owned(), "Turn the shape; Shift snaps to 15° (Shape)"),
+        row("Enter".to_owned(), "Select the shape (Shape)"),
+        row("Shift+Enter".to_owned(), "Add the shape to the selection"),
+        row(format!("{MOD}+Enter"), "Subtract the shape from the selection"),
+        row(format!("Shift+{MOD}+Enter"), "Intersect the shape with the selection"),
+        row("Esc".to_owned(), "Drop the shape"),
+    ]
 }
 
 /// The window's canvas keys: the navigation keys arm the hand on their way
@@ -360,6 +386,21 @@ mod tests {
         assert_eq!(outline(&enter, false), None);
         assert_eq!(outline(&KeyPress { command: true, ..enter }, true), None);
         assert_eq!(outline(&press("a"), true), None);
+    }
+
+    #[test]
+    fn enter_commits_a_placed_shape_with_the_modifiers() {
+        let enter = press(&char::from(Key::Return).to_string());
+        assert_eq!(place(&enter, true), Some(CanvasKey::Place(Combine::Replace)));
+        assert_eq!(place(&KeyPress { shift: true, ..enter.clone() }, true), Some(CanvasKey::Place(Combine::Add)));
+        assert_eq!(
+            place(&KeyPress { command: true, ..enter.clone() }, true),
+            Some(CanvasKey::Place(Combine::Subtract))
+        );
+        let both = KeyPress { command: true, shift: true, ..enter.clone() };
+        assert_eq!(place(&both, true), Some(CanvasKey::Place(Combine::Intersect)));
+        assert_eq!(place(&enter, false), None, "nothing placed");
+        assert_eq!(place(&press("a"), true), None);
     }
 
     #[test]

@@ -28,6 +28,10 @@
 //! - `region`: the selection tools that read the layer, Quick (a brush
 //!   whose dabs grow over similar colour to strong edges) and Wand (a
 //!   click selects by colour), and their settings.
+//! - `shapes`: mask shapes ([88]), primitives and brush masks dragged
+//!   out, moved, scaled and turned with handles, and committed as a
+//!   selection; and shapes made from a layer's alpha or brightness or
+//!   from the selection.
 //! - `glue`: `canvas_glue!`, the window glue every app shares.
 //!
 //! No `.slint` here: the canvas on screen (the picture, the matte, the
@@ -51,6 +55,7 @@ pub mod region;
 pub mod reveal;
 pub mod scale;
 pub mod selection;
+pub mod shapes;
 pub mod smudge;
 pub mod tool;
 pub mod warp;
@@ -63,4 +68,5 @@ pub use mask::MaskOp;
 pub use outline::{Finish, Lasso, Marquee, Shape, Trace};
 pub use region::{Quick, Wand};
 pub use selection::{Combine, Selection};
+pub use shapes::{Placement, Primitive, Stencil};
 pub use tool::{Budget, Kind, Tool, Unlimited};

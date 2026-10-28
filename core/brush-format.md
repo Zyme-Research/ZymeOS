@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [brush-designer, file-format, design-system]
-updated: 2026-10-14
+updated: 2026-10-28
 ---
 
 # Brush format
@@ -88,9 +88,12 @@ The brush designer, with a canvas showing the mask: a stack of `noise`, `image` 
 
 **Built 13 October 2026** (`crates/zyme-brush/`, `crates/zyme-brush-designer/`). The recipe is a source plus a list of steps (`{"recipe": 1, "width", "height", "source", "steps"}`), so "a source comes first" can't be broken. The designer renders on its own wgpu device (one compute pass per step, `steps.wgsl`) and reads the mask back for the preview and the save. Saving builds the bundle beside the old one and swaps it in. Saving an opened brush under a new name sets `derived_from` to the old name. Gaps: masks are always 512 × 512 (no size control yet); an image source is chosen with a button through `zyme_app::pick_file`, which opens the platform's dialog until Zyme has its own file browser, so on the live ISO (no XDG portal) it can't pick anything yet; opening a brush re-renders its recipe rather than showing the stored mask.
 
+**First consumer, 28 October 2026** (#135, [88]): Z's mask shapes. A shape is a `.zb` brush mask, so the designer's brushes are shapes and any shape doubles as a brush. Z's shape library is a folder of bundles (`~/Zyme/shapes`, listed with `zyme_brush::bundles`, 0.2.0); Shape from layer alpha, from layer brightness and from selection write new bundles there with only the manifest and the mask (no recipe), the mask trimmed to what it selects, at the layer's own resolution (so not 512 × 512), `name` the layer's (or `selection`) and `derived_from` saying what it came from (`<layer>: alpha`, `<layer>: brightness 128 ± 32`, `the selection`). Nothing was added to the manifest. Z's seven primitives are drawn in code at 512 on the longer side and never written.
+
 ## 8. Connects to
 
 - **brush-designer:** the app that makes brushes; owns the recipe and its renderer.
+- **Z:** its mask shapes are brush masks ([88]).
 - **file-format:** the same bundle shape, JSON manifests and free-string lineage as `.zyme`.
 - **design-system:** how a brush is previewed in the apps (its mask, in the desktop language).
 - **texture-engine:** a likely source for masks.

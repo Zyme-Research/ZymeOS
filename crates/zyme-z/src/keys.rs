@@ -4,7 +4,8 @@
 //! Shift + Z for undo and redo, Mod + Shift + C for Canvas size, and the
 //! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
 //! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), M and L
-//! for Marquee and Lasso, Q and A for Quick and Wand, Enter to close a polygon lasso, Mod + E for
+//! for Marquee and Lasso, Q and A for Quick and Wand, U for Shape, Enter to
+//! close a polygon lasso or (with Shift, Mod or both) commit a placed shape, Mod + E for
 //! Export as PNG, Mod + Shift + O for Cut out subject, and X, while a mask is targeted, switching Erase between
 //! hiding and restoring (Photoshop's swap of black and white). Every
 //! key-down in the window comes here and goes through three scopes, most specific first: an
@@ -36,6 +37,8 @@ pub struct Context {
     pub tracing: bool,
     /// The current layer's mask is targeted, so X switches Erase's restore.
     pub on_mask: bool,
+    /// A shape is placed with the Shape tool, so Enter commits it.
+    pub placed: bool,
 }
 
 /// What a key asks for.
@@ -87,11 +90,12 @@ fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     (context.settings && escape).then_some(Action::CloseSettings)
 }
 
-/// The tool in hand: the canvas's Esc and size keys, and Enter closing a
-/// polygon lasso.
+/// The tool in hand: the canvas's Esc and size keys, Enter closing a
+/// polygon lasso, and Enter (with Shift or Mod) committing a placed shape.
 fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
     keys::gesture(press, context.pressing, context.brush)
         .or_else(|| keys::outline(press, context.tracing))
+        .or_else(|| keys::place(press, context.placed))
         .map(Action::Canvas)
 }
 
@@ -133,6 +137,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row(&format!("{MOD}+O"), "Open an image…"));
     rows.extend(keys::sheet());
     rows.extend(keys::outline_sheet());
+    rows.extend(keys::shape_sheet());
     rows.extend(keys::history_sheet());
     rows.extend(keys::selection_sheet());
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
@@ -164,7 +169,7 @@ mod tests {
 
     #[test]
     fn the_tool_letters_are_promises() {
-        let letters = ["v", "b", "n", "e", "s", "w", "m", "l", "q", "a"];
+        let letters = ["v", "b", "n", "e", "s", "w", "m", "l", "q", "a", "u"];
         assert_eq!(letters.len(), tools::ALL.len());
         for (letter, tool) in letters.into_iter().zip(tools::ALL) {
             assert_eq!(dispatch(&press(letter), Context::default()), Some(Action::Tool(tool)));

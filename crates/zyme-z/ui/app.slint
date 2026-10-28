@@ -3,6 +3,9 @@
 // never fade; the canvas is in the middle, a page on a pasteboard under the
 // camera (`@zyme/canvas.slint`, shared with Promise); the tool's settings
 // and the layers are on the right. Import (at random from the input folder),
+// Shape (U) has a picker of mask shapes (the primitives and the .zb in the
+// shape library) and saves new ones from the layer's alpha or brightness
+// (with a threshold and softness) or from the selection.
 // Marquee and Lasso have a mode switch (rectangle or ellipse; freehand or
 // polygon), a feather and anti-alias in the tool's settings; Quick (a
 // brush, with a size) and Wand add a tolerance, and Wand a Contiguous
@@ -33,6 +36,14 @@ export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
 export struct ToolButton {
     name: string,
     key: string,
+    active: bool,
+}
+
+// A shape in the Shape tool's picker: its mask, its name, and whether
+// it's the one dragged out next.
+export struct ShapeTile {
+    thumb: image,
+    name: string,
     active: bool,
 }
 
@@ -220,6 +231,13 @@ export component App inherits AppWindow {
     in-out property <bool> contiguous: true;
     // The selection tool's line under its settings.
     in property <string> selector-hint;
+    // The Shape tool's ([88]): its picker, the brightness threshold and
+    // softness for Shape from layer brightness, and the library's folder.
+    in property <bool> shape;
+    in property <[ShapeTile]> shape-tiles;
+    in-out property <float> threshold: 128;
+    in-out property <float> shape-softness: 32;
+    in property <string> shapes-folder;
     in property <[LayerRow]> layers;
     // The current layer's mask: it has one, it's on, and it's targeted;
     // Erase restores on it; Erase is in hand.
@@ -277,6 +295,11 @@ export component App inherits AppWindow {
     callback restore-toggled();
     callback blend-chosen(int);
     callback settings-changed();
+    // The picker's shape, by its index in `shape-tiles`.
+    callback shape-chosen(int);
+    // A new shape from the layer's alpha (0), its brightness (1) or the
+    // selection (2).
+    callback shape-from(int);
     // A selection tool's mode, by its index in `modes`.
     callback mode-chosen(int);
     // A selection operation, by its index in Rust's `SelectKey::ALL`: All,
@@ -548,7 +571,75 @@ export component App inherits AppWindow {
                             }
                         }
                     }
-                    if CanvasState.selector: ZSlider {
+                    if root.shape: Rectangle {
+                        height: ceil(root.shape-tiles.length / 6) * 41px;
+                        for tile[index] in root.shape-tiles: Rectangle {
+                            x: (index - floor(index / 6) * 6) * 41px;
+                            y: floor(index / 6) * 41px;
+                            width: 37px;
+                            height: 37px;
+                            border-width: Theme.hairline;
+                            border-color: tile.active ? Theme.ink : tile-touch.has-hover ? Theme.line : transparent;
+                            background: tile.active ? Theme.wash : transparent;
+                            Image {
+                                x: 4px;
+                                y: 4px;
+                                width: parent.width - 8px;
+                                height: parent.height - 8px;
+                                source: tile.thumb;
+                                image-fit: contain;
+                            }
+                            tile-touch := TouchArea {
+                                clicked => { root.shape-chosen(index); keys.focus(); }
+                                changed has-hover => { root.hover(self.has-hover, tile.name, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            }
+                        }
+                    }
+                    if root.shape: Text {
+                        text: "Shapes past the primitives are the .zb in " + root.shapes-folder + ".";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    if root.shape: Label {
+                        text: "NEW SHAPE FROM";
+                    }
+                    if root.shape: HorizontalLayout {
+                        spacing: 4px;
+                        ZButton {
+                            text: "Alpha";
+                            clicked => { root.shape-from(0); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Shape from layer alpha, into the library", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Brightness";
+                            clicked => { root.shape-from(1); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Shape from layer brightness, by the threshold and softness", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Selection";
+                            enabled: root.has-selection;
+                            clicked => { root.shape-from(2); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Shape from the selection, into the library", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                    }
+                    if root.shape: ZSlider {
+                        label: "Threshold";
+                        value <=> root.threshold;
+                        minimum: 0;
+                        maximum: 255;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+                    if root.shape: ZSlider {
+                        label: "Softness";
+                        value <=> root.shape-softness;
+                        minimum: 0;
+                        maximum: 255;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+                    if CanvasState.selector && !root.shape: ZSlider {
                         label: "Feather";
                         value <=> root.edge-feather;
                         minimum: 0;
@@ -556,7 +647,7 @@ export component App inherits AppWindow {
                         integer: true;
                         changed => { root.settings-changed(); }
                     }
-                    if CanvasState.selector: HorizontalLayout {
+                    if CanvasState.selector && !root.shape: HorizontalLayout {
                         alignment: start;
                         ZButton {
                             text: "Anti-alias";

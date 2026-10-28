@@ -110,7 +110,8 @@ macro_rules! canvas_glue {
             app.global::<CanvasState>().set_overhang(::slint::ModelRc::new(::slint::VecModel::from(overhang)));
         }
 
-        /// The warp lattice: its nodes and its lines along the surface.
+        /// The warp lattice: its nodes and its lines along the surface; or a
+        /// placed shape's handles, its frame and its knob.
         #[allow(dead_code)]
         fn show_lattice<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
             use ::slint::ComponentHandle as _;
@@ -147,6 +148,10 @@ macro_rules! canvas_glue {
             state.set_hand(canvas.hand_out());
             state.set_panning(canvas.panning());
             show_selection(app, canvas);
+            // A placed shape's knob sits a screen distance off it.
+            if canvas.placed() {
+                show_lattice(app, canvas);
+            }
         }
 
         /// The brush's size, and where a resize holds the ring.
@@ -193,7 +198,8 @@ macro_rules! canvas_glue {
                 show_outline(&app, &s.canvas);
                 // Quick's selection follows its stroke.
                 show_selection(&app, &s.canvas);
-                if s.canvas.warping() {
+                // The lattice, or a placed shape's handles, follow the drag.
+                if s.canvas.warping() || s.canvas.placing() {
                     show_lattice(&app, &s.canvas);
                 }
                 // A move or a resize carries the handles with the layer.
