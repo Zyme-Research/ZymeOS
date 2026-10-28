@@ -971,3 +971,114 @@ fn quick_selection_and_the_wand_through_z() {
     key(&mut studio, "q", false);
     assert_eq!(studio.tolerance().copied(), Some(32));
 }
+
+/// A studio with a 400 × 320 picture of an orange disc (radius 100) on
+/// blue, then moved and shrunk to half (200 × 160) as Move and its
+/// handles leave a layer: its pixels at its new size, its corner moved.
+/// The disc's centre and radius on the canvas.
+fn studio_with_a_moved_subject() -> (Studio, (f32, f32), f32) {
+    let mut studio = Studio::new(None, Remembered::open(None));
+    let picture = RgbaImage::from_fn(400, 320, |x, y| {
+        let inside = (x as f32 + 0.5 - 200.0).hypot(y as f32 + 0.5 - 160.0) < 100.0;
+        image::Rgba(if inside { [220, 120, 60, 255] } else { [40, 70, 110, 255] })
+    });
+    studio.canvas.piece.place("subject".to_owned(), picture, "subject.png".to_owned());
+    let layer = studio.canvas.piece.doc.layers.last_mut().expect("the layer");
+    let half = image::imageops::resize(layer.pixels(), 200, 160, image::imageops::FilterType::CatmullRom);
+    layer.set_pixels(half);
+    layer.props.x = 123;
+    layer.props.y = 457;
+    (studio, (223.0, 537.0), 50.0)
+}
+
+/// How much of the disc the selection holds, and how many pixels well
+/// outside it are selected.
+fn disc_score(studio: &Studio, centre: (f32, f32), radius: f32) -> (f32, usize) {
+    let Some(selection) = studio.canvas.selection() else { return (0.0, 0) };
+    let (mut inside, mut hit, mut stray) = (0, 0, 0);
+    for (x, y, m) in selection.mask().enumerate_pixels() {
+        let d = (x as f32 + 0.5 - centre.0).hypot(y as f32 + 0.5 - centre.1);
+        if d < radius - 3.0 {
+            inside += 1;
+            hit += usize::from(m[0] >= 128);
+        } else if d > radius + 3.0 {
+            stray += usize::from(m[0] >= 128);
+        }
+    }
+    (hit as f32 / inside as f32, stray)
+}
+
+/// The model's stand-in: the subject is what's orange.
+fn orange(image: &RgbaImage) -> Result<image::GrayImage, String> {
+    Ok(image::GrayImage::from_fn(image.width(), image.height(), |x, y| {
+        let [r, _, b, _] = image.get_pixel(x, y).0;
+        image::Luma([if r > 150 && b < 100 { 255 } else { 0 }])
+    }))
+}
+
+#[test]
+fn cut_out_subject_selects_it_on_a_moved_resized_layer() {
+    let mut empty = Studio::new(None, Remembered::open(None));
+    assert!(empty.cut_out().is_none());
+    assert_eq!(empty.status, "Import or open a picture first.");
+
+    let (mut studio, centre, radius) = studio_with_a_moved_subject();
+    let press = zyme_canvas::keys::KeyPress { text: "O".into(), command: true, shift: true, ..Default::default() };
+    let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+    assert_eq!(studio.key(action), Then::CutOut);
+
+    // A second request supersedes the first: the first lands as nothing.
+    let first = studio.cut_out().expect("a job");
+    assert!(studio.status.starts_with("Cutting out the subject of subject"));
+    let second = studio.cut_out().expect("a job");
+    assert_eq!(second.at, (123, 457));
+    assert_eq!(second.pixels.dimensions(), (200, 160));
+    let steps = studio.canvas.piece.can_undo();
+    assert!(!studio.cut_done(first.run(orange)));
+    assert!(studio.canvas.selection().is_none(), "superseded");
+    assert!(studio.cut_done(second.run(orange)));
+    let (hit, stray) = disc_score(&studio, centre, radius);
+    assert!(hit > 0.99 && stray == 0, "the disc is selected where the layer lies: {hit}, {stray}");
+    assert_eq!(studio.canvas.piece.can_undo(), steps, "no undo step");
+    assert!(studio.cutting.is_none());
+
+    // One landing during a press waits for the release.
+    let job = studio.cut_out().expect("a job");
+    studio.canvas.selecting(SelectKey::Deselect);
+    assert!(studio.choose_tool(Kind::Marquee));
+    studio.canvas.camera.set_view(900.0, 800.0);
+    studio.pointer_down(10.0, 10.0, false);
+    assert!(studio.canvas.pressing());
+    assert!(!studio.cut_done(job.run(orange)));
+    studio.canvas.pointer_up();
+    assert!(studio.settle());
+    let (hit, stray) = disc_score(&studio, centre, radius);
+    assert!(hit > 0.99 && stray == 0, "selected at the release: {hit}, {stray}");
+
+    // No subject, or a failure, leaves the selection as it was.
+    let job = studio.cut_out().expect("a job");
+    assert!(!studio.cut_done(job.run(|image| Ok(image::GrayImage::new(image.width(), image.height())))));
+    assert!(studio.canvas.selection().is_some());
+    assert!(studio.status.starts_with("No subject found"));
+    let job = studio.cut_out().expect("a job");
+    assert!(!studio.cut_done(job.run(|_| Err("offline".to_owned()))));
+    assert_eq!(studio.status, "Couldn't cut out the subject: offline");
+    assert!(studio.canvas.selection().is_some());
+}
+
+// The real model through Z, on the moved and shrunk layer. It downloads
+// the weights the first time (4.6 MB), so it needs the network once: run
+// with `cargo test -p zyme-z --release -- --ignored cut_out`.
+#[test]
+#[ignore = "downloads the model weights on first run"]
+fn cut_out_subject_with_the_model() {
+    let (mut studio, centre, radius) = studio_with_a_moved_subject();
+    let job = studio.cut_out().expect("a job");
+    let done = job.run(|image| {
+        let matte = subject::matte(|line| eprintln!("{line}"))?;
+        matte.mask(image).map_err(subject::readable)
+    });
+    assert!(studio.cut_done(done), "{}", studio.status);
+    let (hit, stray) = disc_score(&studio, centre, radius);
+    assert!(hit > 0.95 && stray < 200, "the model's subject is the disc: {hit}, {stray}");
+}

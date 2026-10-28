@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [87] #134 — Z: Cut out subject, an automatic selection from zyme-matte (2026-10-28)
+What: Z 0.9.0 adds Cut out subject (Mod + Shift + O, and a top-bar button). It runs `zyme-matte` on the current layer on a worker thread and leaves the subject as an ordinary [81] selection, placed where the layer lies on the canvas, replacing the current one. It doesn't cut or mask, and it makes no undo step (`subject.rs`). A newer request supersedes an older one. The first use downloads the weights, with a status line.
+Where: PR #151
+Choices:
+- Key Mod + Shift + O ("object"; Photoshop has no default, and Mod + O stays Open). The button sits between New and Export PNG. The busy indicator is the button reading "Cutting out…" (lit) plus the status line. There's no spinner.
+- The layer is copied as it shows (through an enabled mask) on the UI thread, laid over white for the model, and masked on a thread of its own. The mask is multiplied by the layer's alpha, values under `zyme_matte::FLOOR` are dropped, and it's placed at the layer's corner, clipped to the canvas. A resized layer needs nothing extra because its pixels are already at its canvas size.
+- The model is loaded once per process (`Mutex<Option<Arc<Matte>>>`), so two first requests don't download side by side. Results come back through two oneshots, the notice and then the result, so there are no new dependencies.
+- The result replaces the selection, with no modifier combining. One that lands during a press is selected at the release (`Studio::settle`). If the canvas changed size meanwhile, nothing is selected. If there's no subject, the selection is left as it was. The download and offline messages are shortened for the status line, and the full text goes to stderr.
+- Verified: fmt, Clippy (`--locked -D warnings`) and `cargo test --workspace --locked` are clean. A stand-in-masker test covers a moved and half-size layer, supersession, landing during a press, no subject and a failure. The real-model test is `#[ignore]`d (as in zyme-matte). Run locally in release it selected the disc on the moved, shrunk layer in about 1 s, and offline it gave the readable error. Z's debug build ran 6 s under a throwaway HOME. The window wasn't driven by hand.
+Files: crates/zyme-z/src/{subject,main,keys,tests}.rs, crates/zyme-z/ui/app.slint, crates/zyme-z/Cargo.toml, Cargo.lock, apps/z.md, components.md
+
 ## [83] #130 — Z: quick selection and magic wand (2026-10-28)
 What: `zyme-canvas` 0.7.0 adds `Kind::Quick` and `Kind::Wand` (`region.rs`). Both read the current layer through its enabled mask, premultiplied, and leave an ordinary [81] selection. Wand: a click selects colours within a tolerance (0–255, default 32), contiguous by default. Quick: a brush (`Kind::sized`) whose dabs grow a region that stops at strong edges, with the selection following the stroke live and finished at the release. Z 0.8.0: Quick (Q) and Wand (A) after Lasso, with Tolerance, Contiguous (Wand), Feather and Anti-alias in the right panel, and a hint line per tool.
 Where: PR #150

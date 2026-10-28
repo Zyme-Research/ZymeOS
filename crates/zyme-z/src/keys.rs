@@ -5,7 +5,7 @@
 //! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
 //! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), M and L
 //! for Marquee and Lasso, Q and A for Quick and Wand, Enter to close a polygon lasso, Mod + E for
-//! Export as PNG, and X, while a mask is targeted, switching Erase between
+//! Export as PNG, Mod + Shift + O for Cut out subject, and X, while a mask is targeted, switching Erase between
 //! hiding and restoring (Photoshop's swap of black and white). Every
 //! key-down in the window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
@@ -60,6 +60,8 @@ pub enum Action {
     CanvasSize,
     /// Export as PNG: the selection's part of the layer, or the layer.
     Export,
+    /// Cut out subject: the current layer's subject, selected.
+    CutOut,
     /// On a mask, Erase switches between hiding and restoring.
     Restore,
 }
@@ -94,7 +96,7 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 }
 
 /// The window: the canvas's navigation keys and fit, undo and redo, the
-/// selection's keys, Mod + S, Mod + O, Mod + Shift + C, Mod + E, the tool letters,
+/// selection's keys, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + E, the tool letters,
 /// Import, and `?` for the sheet. New has no key: it ends the piece, so it's click only (§3.4).
 fn window(press: &KeyPress, context: &Context) -> Option<Action> {
     if let Some(key) = keys::navigation(press).or_else(|| keys::history(press)).or_else(|| keys::selection(press)) {
@@ -102,7 +104,7 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
     }
     if press.command {
         if press.text.eq_ignore_ascii_case("o") {
-            return (!press.shift).then_some(Action::Open);
+            return Some(if press.shift { Action::CutOut } else { Action::Open });
         }
         if press.text.eq_ignore_ascii_case("c") {
             return press.shift.then_some(Action::CanvasSize);
@@ -134,6 +136,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.extend(keys::history_sheet());
     rows.extend(keys::selection_sheet());
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
+    rows.push(row(&format!("{MOD}+Shift+O"), "Cut out subject: select the current layer's subject"));
     rows.push(row(&format!("{MOD}+E"), "Export as PNG: the selection, or the layer, trimmed"));
     rows.push(row("Shift+click a mask", "Disable or enable the layer's mask"));
     rows.push(row("X", "On a mask: Erase hides, or restores"));
@@ -177,7 +180,9 @@ mod tests {
     #[test]
     fn mod_o_opens_and_mod_s_saves() {
         assert_eq!(dispatch(&KeyPress { command: true, ..press("o") }, Context::default()), Some(Action::Open));
-        assert_eq!(dispatch(&KeyPress { command: true, shift: true, ..press("O") }, Context::default()), None);
+        let cut_out = KeyPress { command: true, shift: true, ..press("O") };
+        assert_eq!(dispatch(&cut_out, Context::default()), Some(Action::CutOut), "Cut out subject");
+        assert!(sheet().iter().any(|(keys, what)| *keys == format!("{MOD}+Shift+O") && what.starts_with("Cut out")));
         assert_eq!(dispatch(&KeyPress { command: true, ..press("s") }, Context::default()), Some(Action::Save));
         let save_as = KeyPress { command: true, shift: true, ..press("S") };
         assert_eq!(dispatch(&save_as, Context::default()), Some(Action::SaveAs));

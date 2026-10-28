@@ -15,6 +15,9 @@
 //! anti-alias. Quick (Q: a brush whose dabs grow over similar colour to
 //! strong edges) and Wand (A: a click selects by colour, joined to it or
 //! anywhere) read the current layer, each with its own tolerance.
+//! Cut out subject (Mod + Shift + O, and along the top) runs `zyme-matte`
+//! on the current layer on a thread of its own and leaves its subject as
+//! an ordinary selection, to refine and then cut or copy (`subject`).
 //! Export as PNG (Mod + E, and along the top) writes what's selected of
 //! the current layer, or the whole layer, trimmed and with its alpha,
 //! straight into the output folder (`export`).
@@ -39,6 +42,7 @@
 mod export;
 mod keys;
 mod size;
+mod subject;
 mod thumb;
 mod tools;
 
@@ -53,7 +57,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
-use zyme_canvas::{Canvas, Cap, Finish, Kind, MaskOp, Pressed, SelectKey, Shape, Trace};
+use zyme_canvas::{Canvas, Cap, Combine, Finish, Kind, MaskOp, Pressed, SelectKey, Shape, Trace};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw, Drawn};
 
@@ -94,6 +98,13 @@ struct Studio {
     asking_where: bool,
     /// A part is being written by Export as PNG: one at a time.
     exporting: bool,
+    /// Cut out subject: the newest request's number while it's out (an
+    /// older one landing is dropped), and how many have been made.
+    cutting: Option<u64>,
+    requests: u64,
+    /// A cut-out that came back during a press: the canvas's size it was
+    /// made for and its mask, selected at the release.
+    landed: Option<((u32, u32), image::GrayImage)>,
     /// New was pressed once on an unsaved piece.
     confirm_new: bool,
     /// The size New offers: the last one it made.
@@ -111,6 +122,7 @@ enum Then {
     /// Save, or Save As (`true`).
     Save(bool),
     Export,
+    CutOut,
     /// Open (`true`) or close the Keys sheet.
     Sheet(bool),
     /// Open the size sheet for Canvas size (`true`), or close it.
@@ -129,6 +141,9 @@ impl Studio {
             importing: false,
             asking_where: false,
             exporting: false,
+            cutting: None,
+            requests: 0,
+            landed: None,
             confirm_new: false,
             sizes,
             status: String::new(),
@@ -287,6 +302,9 @@ impl Studio {
             // Export reads the layer as a save does, and a drag lands first.
             Action::Export if self.canvas.pressing() => Then::Nothing,
             Action::Export => Then::Export,
+            // Cut out subject copies the layer as Export reads it.
+            Action::CutOut if self.canvas.pressing() => Then::Nothing,
+            Action::CutOut => Then::CutOut,
             Action::Restore => {
                 self.canvas.restore = !self.canvas.restore;
                 Then::Show
@@ -382,6 +400,85 @@ impl Studio {
             }
             Err(e) => format!("Couldn't export: {e}"),
         };
+    }
+
+    /// Cut out subject: what the worker needs to find the current layer's
+    /// subject, the layer copied as it shows. A newer request supersedes
+    /// any still out. Not during a press; with no layer, says so.
+    fn cut_out(&mut self) -> Option<subject::Job> {
+        if self.canvas.pressing() {
+            return None;
+        }
+        self.confirm_new = false;
+        let Some(layer) = self.canvas.piece.layer() else {
+            self.status = "Import or open a picture first.".to_owned();
+            return None;
+        };
+        let pixels = layer.masked().into_owned();
+        let at = (layer.props.x, layer.props.y);
+        self.status = format!("Cutting out the subject of {}…", layer.props.name);
+        self.requests += 1;
+        self.cutting = Some(self.requests);
+        self.landed = None;
+        Some(subject::Job { id: self.requests, pixels, at, canvas: self.canvas.piece.size() })
+    }
+
+    /// The model is downloading its weights for request `id`: its own
+    /// line (which names the folder) goes to stderr, a short one to the
+    /// status line.
+    fn cut_notice(&mut self, id: u64, line: &str) {
+        eprintln!("zyme-z: {line}");
+        if self.cutting == Some(id) {
+            self.status = "Downloading the cutout model (4.6 MB, once), then cutting out…".to_owned();
+        }
+    }
+
+    /// A cut-out came back: unless a newer one superseded it, its subject
+    /// becomes the selection (at the release, if a press is under way).
+    /// True when the selection changed.
+    fn cut_done(&mut self, done: subject::Done) -> bool {
+        if self.cutting != Some(done.id) {
+            return false;
+        }
+        self.cutting = None;
+        match done.result {
+            Err(e) => {
+                self.status = format!("Couldn't cut out the subject: {e}");
+                false
+            }
+            Ok(mask) => self.cut_lands(done.canvas, mask),
+        }
+    }
+
+    /// A cut-out's mask replaces the selection, or waits for the press
+    /// under way to end. True when the selection changed.
+    fn cut_lands(&mut self, canvas: (u32, u32), mask: image::GrayImage) -> bool {
+        if canvas != self.canvas.piece.size() {
+            self.status = "The canvas changed size while cutting out: nothing selected.".to_owned();
+            return false;
+        }
+        if mask.iter().all(|&value| value == 0) {
+            self.status = "No subject found in this layer: the selection is as it was.".to_owned();
+            return false;
+        }
+        if self.canvas.pressing() {
+            self.landed = Some((canvas, mask));
+            return false;
+        }
+        let selected = self.canvas.select(mask, Combine::Replace);
+        if selected {
+            self.status = "Subject selected: refine it, then Cut up or Copy up.".to_owned();
+        }
+        selected
+    }
+
+    /// A press ended: a cut-out that came back during it is selected now.
+    /// True when the selection changed.
+    fn settle(&mut self) -> bool {
+        match self.landed.take() {
+            Some((canvas, mask)) => self.cut_lands(canvas, mask),
+            None => false,
+        }
     }
 
     /// A selection operation (`Canvas::selecting`), from its key or the
@@ -526,6 +623,7 @@ fn show(app: &App, studio: &Studio) {
     app.set_strength(settings.strength);
     app.set_radius(settings.radius);
     app.set_can_import(!studio.importing);
+    app.set_cutting(studio.cutting.is_some());
     app.set_has_selection(studio.canvas.selection().is_some());
     let (modes, mode) = studio.modes();
     let modes: Vec<SharedString> = modes.into_iter().map(SharedString::from).collect();
@@ -786,6 +884,54 @@ fn export_png(app: &App, studio: &Rc<RefCell<Studio>>) {
     });
 }
 
+/// Cut out subject: the layer is copied on the UI thread, and the model
+/// runs on a thread of its own. Its download line, if it has to fetch its
+/// weights, and then its result come back to the status line and the
+/// selection; the window carries on meanwhile.
+fn cut_out(app: &App, studio: &Rc<RefCell<Studio>>) {
+    let job = {
+        let mut s = studio.borrow_mut();
+        let job = s.cut_out();
+        show(app, &s);
+        let Some(job) = job else { return };
+        job
+    };
+    let id = job.id;
+    let (send_notice, notice) = oneshot::channel::<String>();
+    let (send, receive) = oneshot::channel();
+    std::thread::spawn(move || {
+        let done = job.run(|image| {
+            let matte = subject::matte(|line| {
+                let _ = send_notice.send(line.to_owned());
+            })?;
+            matte.mask(image).map_err(subject::readable)
+        });
+        let _ = send.send(done);
+    });
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        // The notice's sender goes when the model is loaded, sent or not.
+        if let Ok(line) = notice.await
+            && let Some(app) = app.upgrade()
+        {
+            let mut s = studio.borrow_mut();
+            s.cut_notice(id, &line);
+            show(&app, &s);
+        }
+        let done = receive.await.unwrap_or_else(|_| subject::Done {
+            id,
+            canvas: (0, 0),
+            result: Err("the cutter stopped".to_owned()),
+        });
+        let Some(app) = app.upgrade() else { return };
+        let mut s = studio.borrow_mut();
+        if s.cut_done(done) {
+            redraw(&app, &mut s.canvas);
+        }
+        show(&app, &s);
+    });
+}
+
 fn finish_save(app: &App, studio: &mut Studio, result: Result<PathBuf, String>) {
     studio.status = match result {
         Ok(path) => {
@@ -880,7 +1026,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     return false;
                 };
                 let then = s.key(action);
-                if then == Then::Show {
+                // Esc may have ended a press a cut-out was waiting on.
+                let settled = s.settle();
+                if then == Then::Show || settled {
                     // `0` may have moved the view under a warp being dragged.
                     if s.canvas.view_moved() {
                         ask_frame(weak.clone(), Rc::clone(&studio));
@@ -897,6 +1045,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 Then::Open => open_image(&app, &studio),
                 Then::Save(ask) => save(&app, &studio, ask),
                 Then::Export => export_png(&app, &studio),
+                Then::CutOut => cut_out(&app, &studio),
                 Then::Sheet(open) => app.set_keys_open(open),
                 Then::SizeSheet(true) => open_size_sheet(&app, &studio.borrow(), true),
                 Then::SizeSheet(false) => app.invoke_close_size_sheet(),
@@ -960,6 +1109,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.canvas.pointer_up();
+            s.settle();
             redraw(&app, &mut s.canvas);
             show(&app, &s);
             show_camera(&app, &s.canvas);
@@ -1079,6 +1229,14 @@ fn main() -> Result<(), slint::PlatformError> {
         app.on_export_png(move || {
             if let Some(app) = weak.upgrade() {
                 export_png(&app, &studio);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_cut_out(move || {
+            if let Some(app) = weak.upgrade() {
+                cut_out(&app, &studio);
             }
         });
     }

@@ -15,7 +15,9 @@
 // the mask switches it off or on. The MASK panel under the blend modes runs
 // the current layer's mask commands; Erase on a mask has a Restore toggle.
 // Open image… (chosen in Files' picker), Settings, Canvas size…, New,
-// Export PNG (the selection's part of the layer, or the layer, trimmed,
+// Cut out subject (zyme-matte on the current layer, on a thread of its own:
+// its subject becomes the selection; the button reads "Cutting out…" while
+// it runs), Export PNG (the selection's part of the layer, or the layer, trimmed,
 // straight into the output folder), Save and Save As are along the top; New and Canvas size… open the size sheet
 // (width × height, presets, and for Canvas size a nine-point anchor); Settings opens a panel under it with the input and output
 // folders, which are Z's entry in the central io.json. Keys (and `?`) opens
@@ -194,6 +196,8 @@ export component App inherits AppWindow {
     in property <string> tool-name;
     // No picture is being read, so Import and Open image… can start one.
     in property <bool> can-import: true;
+    // Cut out subject is running.
+    in property <bool> cutting;
     // Which settings the current tool has (whether it's a brush is
     // `CanvasState.brush`, and its size `CanvasState.size`).
     in property <bool> blur;
@@ -264,6 +268,7 @@ export component App inherits AppWindow {
     callback save();
     callback save-as();
     callback export-png();
+    callback cut-out();
     callback layer-chosen(int);
     // A row's thumbnail: its pixels (`false`) or its mask (`true`).
     callback thumb-chosen(int, bool);
@@ -405,6 +410,15 @@ export component App inherits AppWindow {
                     ZButton {
                         text: "New";
                         clicked => { root.new-piece(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: root.cutting ? "Cutting out…" : "Cut out subject";
+                        active: root.cutting;
+                        clicked => { root.cut-out(); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Cut out subject: select the current layer's subject — " + root.mod-name + "+Shift+O", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                     }
                 }
                 VerticalLayout {
