@@ -34,6 +34,13 @@
 //! makes it from the selection, applies, deletes, switches and inverts it,
 //! each one undo step. Cut to a new layer makes a masked copy of the whole
 //! layer, so a rough cut can be touched up after.
+//! Mirror ([89]): Y switches it on and off, the control along the top
+//! picks its axis through the canvas's centre (vertical, horizontal or
+//! both) and Mirror duplicate (Shift + Y) makes flipped twins of the
+//! current layer, linked for the session: with Mirror on, a move, a
+//! resize, a warp or a stroke on one is mirrored onto the others, one
+//! undo step. A faint guide shows the axis, and a linked layer's row says
+//! so (`zyme_canvas::mirror`).
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -63,7 +70,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
-use zyme_canvas::{Canvas, Cap, Combine, Finish, Kind, MaskOp, Pressed, SelectKey, Shape, Trace};
+use zyme_canvas::{Axis, Canvas, Cap, Combine, Finish, Kind, MaskOp, Pressed, SelectKey, Shape, Trace};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw, Drawn};
 
@@ -414,7 +421,53 @@ impl Studio {
                 self.canvas.restore = !self.canvas.restore;
                 Then::Show
             }
+            Action::Mirror => {
+                self.toggle_mirror();
+                Then::Show
+            }
+            Action::MirrorDuplicate => {
+                self.mirror_duplicate();
+                Then::Show
+            }
         }
+    }
+
+    /// Mirror on or off (Y, or the control's switch). Not during a press.
+    fn toggle_mirror(&mut self) -> bool {
+        let on = !self.canvas.piece.mirror.on;
+        let done = self.canvas.set_mirror(on);
+        if done {
+            self.status = if on { "Mirror on: twins follow each other." } else { "Mirror off: twins are independent." }
+                .to_owned();
+        }
+        done
+    }
+
+    /// Mirror's axis, by its index in `Axis::ALL`: what Mirror duplicate
+    /// flips across next. Twins already linked keep their own.
+    fn choose_axis(&mut self, index: usize) -> bool {
+        let Some(&axis) = Axis::ALL.get(index) else { return false };
+        let changed = self.canvas.piece.mirror.axis != axis;
+        self.canvas.piece.mirror.axis = axis;
+        changed
+    }
+
+    /// Mirror duplicate (Shift + Y, or the control's button): flipped twins
+    /// of the current layer across the axis, linked, one undo step, and
+    /// Mirror on. One that can't says why on the status line.
+    fn mirror_duplicate(&mut self) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        let done = self.canvas.mirror_duplicate();
+        self.confirm_new = false;
+        let piece = &self.canvas.piece;
+        self.status = match (done, piece.current()) {
+            (true, _) => format!("Mirrored {}: twins linked.", piece.mirror.axis.name().to_lowercase()),
+            (false, None) => "Import or open a picture first.".to_owned(),
+            (false, Some(_)) => "This layer has twins already.".to_owned(),
+        };
+        done
     }
 
     /// A click on a layer row's thumbnail, the row `row` from the top: the
@@ -798,6 +851,7 @@ fn show(app: &App, studio: &Studio) {
                     .unwrap_or_default(),
                 mask_on: layer.mask.as_ref().is_some_and(|mask| mask.enabled),
                 on_mask: current && on_mask,
+                twin: studio.canvas.piece.twin(index).is_some(),
             }
         })
         .collect();
@@ -810,6 +864,13 @@ fn show(app: &App, studio: &Studio) {
             .and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend))
             .map_or(-1, |i| i as i32),
     );
+    let mirror = studio.canvas.piece.mirror;
+    app.set_mirror_on(mirror.on);
+    app.set_mirror_axis(Axis::ALL.iter().position(|&axis| axis == mirror.axis).map_or(0, |i| i as i32));
+    let (vertical, horizontal) = studio.canvas.mirror_guide();
+    let state = app.global::<CanvasState>();
+    state.set_mirror_vertical(vertical);
+    state.set_mirror_horizontal(horizontal);
     show_lattice(app, &studio.canvas);
     show_grips(app, &studio.canvas);
     app.set_status(studio.status.as_str().into());
@@ -1320,6 +1381,36 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(&op) = usize::try_from(index).ok().and_then(|i| MaskOp::ALL.get(i)) else { return };
             let mut s = studio.borrow_mut();
             s.mask_op(op);
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
+    {
+        // Mirror's control: its switch, its axis, and Mirror duplicate.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_mirror_toggled(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.toggle_mirror();
+            show(&app, &s);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_axis_chosen(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            if usize::try_from(index).is_ok_and(|index| s.choose_axis(index)) {
+                show(&app, &s);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_mirror_duplicate(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.mirror_duplicate();
             redraw(&app, &mut s.canvas);
             show(&app, &s);
         });

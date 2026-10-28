@@ -109,6 +109,11 @@ export global CanvasState {
     in property <string> outline-even;
     in property <string> outline-odd;
     in property <bool> tracing;
+    // Mirror's axis through the canvas's centre, while it's on: a line up
+    // and down the middle, across it, or both (Z, [89]). Off in an app
+    // without Mirror.
+    in property <bool> mirror-vertical;
+    in property <bool> mirror-horizontal;
 
     // Pointer events in the view, in screen pixels from its top left; the
     // press says whether Ctrl/Cmd was down. Shift isn't read here: Slint's
@@ -240,6 +245,25 @@ export component CanvasView inherits Rectangle {
         commands: CanvasState.guides;
         stroke: #ffffffc0;
         stroke-width: 1px;
+    }
+
+    // Mirror's axis: a faint hairline through the canvas's centre, dark
+    // beside light so it shows on any picture, over the picture.
+    if CanvasState.mirror-vertical: Rectangle {
+        x: picture.x + picture.width / 2 - 1px;
+        y: picture.y;
+        width: 2px;
+        height: picture.height;
+        Rectangle { x: 0; width: 1px; background: #00000040; }
+        Rectangle { x: 1px; width: 1px; background: #ffffff60; }
+    }
+    if CanvasState.mirror-horizontal: Rectangle {
+        x: picture.x;
+        y: picture.y + picture.height / 2 - 1px;
+        width: picture.width;
+        height: 2px;
+        Rectangle { y: 0; height: 1px; background: #00000040; }
+        Rectangle { y: 1px; height: 1px; background: #ffffff60; }
     }
 
     // The marching ants: a hairline at any zoom, two sets of dashes, one

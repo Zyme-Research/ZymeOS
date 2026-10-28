@@ -7,7 +7,8 @@
 //! for Marquee and Lasso, Q and A for Quick and Wand, U for Shape, Enter to
 //! close a polygon lasso or (with Shift, Mod or both) commit a placed shape, Mod + E for
 //! Export as PNG, Mod + Shift + O for Cut out subject, and X, while a mask is targeted, switching Erase between
-//! hiding and restoring (Photoshop's swap of black and white). Every
+//! hiding and restoring (Photoshop's swap of black and white), Y switching
+//! Mirror on and off and Shift + Y for Mirror duplicate ([89]). Every
 //! key-down in the window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
 //! gesture, then the window. The first scope that acts on a key takes it;
@@ -67,6 +68,10 @@ pub enum Action {
     CutOut,
     /// On a mask, Erase switches between hiding and restoring.
     Restore,
+    /// Mirror on or off.
+    Mirror,
+    /// Mirror duplicate: flipped, linked copies of the current layer.
+    MirrorDuplicate,
 }
 
 /// What a key-down does here, or `None` for a key nothing takes.
@@ -123,6 +128,7 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
         "?" => return Some(Action::OpenSheet),
         "i" => return Some(Action::Import),
         "x" if context.on_mask => return Some(Action::Restore),
+        "y" | "Y" => return Some(if press.shift { Action::MirrorDuplicate } else { Action::Mirror }),
         _ => {}
     }
     tools::ALL.into_iter().find(|&tool| tools::key(tool).to_lowercase() == press.text.as_str()).map(Action::Tool)
@@ -145,6 +151,8 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row(&format!("{MOD}+E"), "Export as PNG: the selection, or the layer, trimmed"));
     rows.push(row("Shift+click a mask", "Disable or enable the layer's mask"));
     rows.push(row("X", "On a mask: Erase hides, or restores"));
+    rows.push(row("Y", "Mirror on or off"));
+    rows.push(row("Shift+Y", "Mirror duplicate: a flipped twin across the axis"));
     rows.extend([
         row(&format!("{MOD}+S"), "Save"),
         row(&format!("{MOD}+Shift+S"), "Save As"),
@@ -178,6 +186,9 @@ mod tests {
         assert_eq!(dispatch(&press("0"), Context::default()), Some(Action::Canvas(CanvasKey::Fit)));
         assert_eq!(dispatch(&press("?"), Context::default()), Some(Action::OpenSheet));
         assert_eq!(dispatch(&press("x"), Context::default()), None, "X only on a mask");
+        assert_eq!(dispatch(&press("y"), Context::default()), Some(Action::Mirror));
+        let shift_y = KeyPress { shift: true, ..press("Y") };
+        assert_eq!(dispatch(&shift_y, Context::default()), Some(Action::MirrorDuplicate));
         let on_mask = Context { on_mask: true, ..Context::default() };
         assert_eq!(dispatch(&press("x"), on_mask), Some(Action::Restore));
     }

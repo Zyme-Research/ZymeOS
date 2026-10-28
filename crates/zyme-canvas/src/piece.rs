@@ -12,6 +12,7 @@ use zyme_format::{Area, Blend, Document, Layer, LayerProps, Mask};
 
 use crate::history::{Cap, Change, History, Snapshot, Step};
 use crate::mask;
+use crate::mirror::{Flip, Links, Mirror, Twin};
 use crate::rect::Rect;
 use crate::selection::{self, Selection};
 use crate::warp::Bend;
@@ -79,6 +80,17 @@ pub struct Piece {
     /// The layer whose mask the brushes paint, by index: while it's the
     /// current layer and has a mask, its mask is targeted, not its pixels.
     mask_target: Option<usize>,
+    /// Mirror's switch and axis ([89], `mirror`): off unless an app turns
+    /// it on.
+    pub mirror: Mirror,
+    /// Which layers are linked twins, for the session only.
+    links: Links,
+    /// A gesture (`begin_step`) is under way, undo on or off: its end
+    /// mirrors it onto the current layer's twins.
+    gesture: bool,
+    /// The twins' props at the gesture's press, while undo is on: a move
+    /// moves them live, so their step needs where they were.
+    twin_props: Vec<(usize, LayerProps)>,
 }
 
 /// A layer grown to cover the canvas for a stroke (`Piece::grow_to_canvas`):
@@ -174,6 +186,10 @@ impl Piece {
             history: None,
             pending: None,
             mask_target: None,
+            mirror: Mirror::default(),
+            links: Links::default(),
+            gesture: false,
+            twin_props: Vec::new(),
         }
     }
 
@@ -396,9 +412,15 @@ impl Piece {
     /// it is, for the release to compare with (`end_step`). Held for the
     /// gesture only.
     pub(crate) fn begin_step(&mut self) {
+        self.gesture = true;
         if self.history.is_none() {
             return;
         }
+        let twins = self.active_twins();
+        self.twin_props = twins
+            .into_iter()
+            .filter_map(|(index, _)| Some((index, self.doc.layers.get(index)?.props.clone())))
+            .collect();
         self.pending = self.current.and_then(|index| {
             let layer = self.doc.layers.get(index)?;
             Some(Snapshot {
@@ -413,15 +435,35 @@ impl Piece {
 
     /// The gesture ends: whatever it changed in its layer, if anything, is
     /// one step.
+    /// With Mirror on, the current layer's twins become it, flipped, and
+    /// the whole of it is one step.
     pub(crate) fn end_step(&mut self) {
-        if let (Some(step), Some(history)) = (self.take_step(), &mut self.history) {
-            history.push(step);
+        let mirrored = std::mem::take(&mut self.gesture);
+        let mut steps: Vec<Step> = self.take_step().into_iter().collect();
+        if mirrored {
+            steps.extend(self.mirror_twins());
         }
+        if let Some(history) = &mut self.history {
+            match steps.len() {
+                0 => {}
+                1 => history.push(steps.remove(0)),
+                _ => history.push(Step::Many(steps)),
+            }
+        }
+    }
+
+    /// The gesture under way is dropped without a step: it changed nothing.
+    fn cancel_step(&mut self) {
+        self.pending = None;
+        self.gesture = false;
+        self.twin_props.clear();
     }
 
     /// The gesture ends, and what it changed in its layer is a step, given
     /// back rather than recorded, for a step made of several (`Step::Many`).
+    /// Its twins aren't mirrored: a cut or a copy to a new layer.
     fn take_step(&mut self) -> Option<Step> {
+        self.gesture = false;
         let snapshot = self.pending.take()?;
         let layer = self.doc.layers.get(snapshot.index)?;
         Change::between(snapshot, layer, self.current).map(Step::Layer)
@@ -440,7 +482,7 @@ impl Piece {
         let at = (layer.props.x, layer.props.y);
         let changed = selection::clear(layer.pixels_mut(), at, selection);
         if changed.is_empty() {
-            self.pending = None;
+            self.cancel_step();
             return false;
         }
         self.touch_layer(changed);
@@ -565,7 +607,7 @@ impl Piece {
         self.begin_step();
         let changed = self.layer_mut().is_some_and(change);
         if !changed {
-            self.pending = None;
+            self.cancel_step();
             return false;
         }
         self.touch(self.layer_rect());
@@ -633,6 +675,134 @@ impl Piece {
         })
     }
 
+    /// Layer `index`'s link, if it's one of a group of twins (`mirror`),
+    /// whether Mirror is on or not.
+    pub fn twin(&self, index: usize) -> Option<Twin> {
+        self.links.get(index)
+    }
+
+    /// The current layer's twins, with the flip that takes it to each,
+    /// while Mirror is on; none while it's off.
+    pub fn active_twins(&self) -> Vec<(usize, Flip)> {
+        match self.current.filter(|_| self.mirror.on) {
+            Some(current) => self.links.of(current, self.doc.layers.len()),
+            None => Vec::new(),
+        }
+    }
+
+    /// Switches Mirror on or off: not during a gesture. True if it changed.
+    pub fn set_mirror_on(&mut self, on: bool) -> bool {
+        if self.gesture || self.pending.is_some() || self.mirror.on == on {
+            return false;
+        }
+        self.mirror.on = on;
+        true
+    }
+
+    /// Mirror duplicate: flipped copies of the current layer across the
+    /// axis (one, or three for both), each placed across the canvas's
+    /// centre and put in directly above it, linked with it as twins.
+    /// Mirror is switched on. One undo step; undone, the copies go and the
+    /// link breaks. Nothing happens during a gesture, with no layer, or on
+    /// a layer that's linked already. True if it did.
+    pub fn mirror_duplicate(&mut self) -> bool {
+        let (Some(index), None, false) = (self.current, &self.pending, self.gesture) else { return false };
+        if index >= self.doc.layers.len() || self.links.get(index).is_some() {
+            return false;
+        }
+        let canvas = self.size();
+        let mut members = vec![(index, Flip::NONE)];
+        let mut steps = Vec::new();
+        for (k, &flip) in self.mirror.axis.flips().iter().enumerate() {
+            let source = &self.doc.layers[index];
+            let mut twin = source.clone();
+            twin.props.name = match k {
+                0 => format!("{} mirror", source.props.name),
+                _ => format!("{} mirror {}", source.props.name, k + 1),
+            };
+            flip.onto(source, canvas, &mut twin);
+            let at = index + 1 + k;
+            steps.push(Step::Added { index: at, current: self.current, layer: None });
+            self.insert(at, twin);
+            members.push((at, flip));
+        }
+        self.links.link(&members);
+        self.mirror.on = true;
+        if let Some(history) = &mut self.history {
+            history.push(if steps.len() == 1 { steps.remove(0) } else { Step::Many(steps) });
+        }
+        self.unsaved = true;
+        true
+    }
+
+    /// A move under way: the current layer's twins follow it live, placed
+    /// across the centre (their pixels don't change, so it's cheap). One
+    /// under the current layer is in the flatten held below it, which is
+    /// then let go.
+    pub(crate) fn follow_twins(&mut self) {
+        let (Some(current), true) = (self.current, self.gesture) else { return };
+        let (rect, canvas) = (self.layer_rect(), self.size());
+        for (index, flip) in self.active_twins() {
+            let old = self.rect_of(index);
+            let Some(twin) = self.doc.layers.get_mut(index) else { continue };
+            let at = flip.place(rect, canvas);
+            if (twin.props.x, twin.props.y) == at {
+                continue;
+            }
+            (twin.props.x, twin.props.y) = at;
+            if index < current {
+                self.drop_below();
+            }
+            self.touch(old.union(self.rect_of(index)));
+        }
+    }
+
+    /// The gesture on the current layer ends: each of its twins becomes
+    /// it, flipped (`Flip::onto`), and, with undo on, what that changed in
+    /// each is a step of its own, to go with the gesture's.
+    fn mirror_twins(&mut self) -> Vec<Step> {
+        let props = std::mem::take(&mut self.twin_props);
+        let Some(current) = self.current.filter(|&current| current < self.doc.layers.len()) else {
+            return Vec::new();
+        };
+        let canvas = self.size();
+        let mut steps = Vec::new();
+        for (index, flip) in self.active_twins() {
+            let old = self.rect_of(index);
+            let (layer, twin) = match index.cmp(&current) {
+                std::cmp::Ordering::Less => {
+                    let (under, over) = self.doc.layers.split_at_mut(current);
+                    (&over[0], &mut under[index])
+                }
+                std::cmp::Ordering::Greater => {
+                    let (under, over) = self.doc.layers.split_at_mut(index);
+                    (&under[current], &mut over[0])
+                }
+                std::cmp::Ordering::Equal => continue,
+            };
+            let snapshot = self.history.as_ref().map(|_| Snapshot {
+                index,
+                current: self.current,
+                props: props
+                    .iter()
+                    .find_map(|(at, props)| (*at == index).then(|| props.clone()))
+                    .unwrap_or_else(|| twin.props.clone()),
+                pixels: twin.pixels().clone(),
+                mask: twin.mask.clone(),
+            });
+            let repixeled = flip.onto(layer, canvas, twin);
+            if let Some(change) = snapshot.and_then(|snapshot| Change::between(snapshot, twin, self.current)) {
+                steps.push(Step::Layer(change));
+            }
+            if repixeled {
+                self.forget_caches(index);
+                self.unsaved = true;
+            }
+            self.touch(old.union(self.rect_of(index)));
+        }
+        steps
+    }
+
     /// Puts `layer` in at `index` and works on it, recording nothing.
     fn insert(&mut self, index: usize, layer: Layer) {
         self.doc.layers.insert(index, layer);
@@ -642,6 +812,7 @@ impl Piece {
         if index <= self.bends.len() {
             self.bends.insert(index, None);
         }
+        self.links.inserted(index);
         // The cascade's slot is the top layer's, which may have moved up.
         self.landed = None;
         self.current = Some(index);
@@ -719,6 +890,7 @@ impl Piece {
                 if index <= self.bends.len() {
                     self.bends.insert(index, None);
                 }
+                self.links.inserted(index);
                 self.current = Some(index);
                 self.touch(self.rect_of(index));
                 Step::Added { index, current, layer: None }
@@ -732,6 +904,8 @@ impl Piece {
                 if index < self.bends.len() {
                     self.bends.remove(index);
                 }
+                // A layer gone breaks its link.
+                self.links.removed(index);
                 let count = self.doc.layers.len();
                 self.current = current.filter(|&current| current < count);
                 self.touch(area);
@@ -743,6 +917,7 @@ impl Piece {
                 let current = std::mem::replace(&mut self.current, current);
                 self.loose.clear();
                 self.bends.clear();
+                self.links.clear();
                 self.landed = None;
                 // The other document may be another size.
                 self.reframe();

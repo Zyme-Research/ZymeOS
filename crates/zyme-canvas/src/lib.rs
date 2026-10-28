@@ -32,6 +32,9 @@
 //!   out, moved, scaled and turned with handles, and committed as a
 //!   selection; and shapes made from a layer's alpha or brightness or
 //!   from the selection.
+//! - `mirror`: Mirror ([89]), linked twins across the canvas's centre,
+//!   kept mirrored by flipping each gesture's result onto them; off
+//!   unless an app turns it on.
 //! - `glue`: `canvas_glue!`, the window glue every app shares.
 //!
 //! No `.slint` here: the canvas on screen (the picture, the matte, the
@@ -48,6 +51,7 @@ mod glue;
 pub mod history;
 pub mod keys;
 pub mod mask;
+pub mod mirror;
 pub mod outline;
 pub mod piece;
 pub mod rect;
@@ -65,6 +69,7 @@ pub use canvas::{Canvas, Moved, Pressed};
 pub use history::Cap;
 pub use keys::SelectKey;
 pub use mask::MaskOp;
+pub use mirror::{Axis, Flip, Mirror};
 pub use outline::{Finish, Lasso, Marquee, Shape, Trace};
 pub use region::{Quick, Wand};
 pub use selection::{Combine, Selection};

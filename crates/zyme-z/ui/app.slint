@@ -17,6 +17,9 @@
 // clicking a thumbnail targets it (the brushes paint it), Shift + click on
 // the mask switches it off or on. The MASK panel under the blend modes runs
 // the current layer's mask commands; Erase on a mask has a Restore toggle.
+// Mirror's control (its switch, Y; the axis, vertical, horizontal or both;
+// and Mirror duplicate, Shift + Y) sits along the top; a layer linked as a
+// twin says "twin" in its row, lit while Mirror is on.
 // Open image… (chosen in Files' picker), Settings, Canvas size…, New,
 // Cut out subject (zyme-matte on the current layer, on a thread of its own:
 // its subject becomes the selection; the button reads "Cutting out…" while
@@ -67,6 +70,8 @@ export struct LayerRow {
     mask-thumb: image,
     mask-on: bool,
     on-mask: bool,
+    // Linked as a mirror twin ([89]).
+    twin: bool,
 }
 
 // A layer row's thumbnail: the picture fitted in a square, a hairline
@@ -209,6 +214,9 @@ export component App inherits AppWindow {
     in property <bool> can-import: true;
     // Cut out subject is running.
     in property <bool> cutting;
+    // Mirror: on, and its axis (an index into Rust's `Axis::ALL`).
+    in property <bool> mirror-on;
+    in property <int> mirror-axis;
     // Which settings the current tool has (whether it's a brush is
     // `CanvasState.brush`, and its size `CanvasState.size`).
     in property <bool> blur;
@@ -287,6 +295,9 @@ export component App inherits AppWindow {
     callback save-as();
     callback export-png();
     callback cut-out();
+    callback mirror-toggled();
+    callback axis-chosen(int);
+    callback mirror-duplicate();
     callback layer-chosen(int);
     // A row's thumbnail: its pixels (`false`) or its mask (`true`).
     callback thumb-chosen(int, bool);
@@ -433,6 +444,33 @@ export component App inherits AppWindow {
                     ZButton {
                         text: "New";
                         clicked => { root.new-piece(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: 2px;
+                        ZButton {
+                            text: "Mirror";
+                            active: root.mirror-on;
+                            clicked => { root.mirror-toggled(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Mirror on or off: twins follow each other — Y", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        for axis[index] in [
+                            { glyph: "|", what: "Vertical axis: twins left and right" },
+                            { glyph: "—", what: "Horizontal axis: twins above and below" },
+                            { glyph: "+", what: "Both axes: four-way twins" },
+                        ]: ZButton {
+                            text: axis.glyph;
+                            active: index == root.mirror-axis;
+                            clicked => { root.axis-chosen(index); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, axis.what, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Duplicate";
+                            clicked => { root.mirror-duplicate(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Mirror duplicate: a flipped twin of the layer across the axis, linked — Shift+Y", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
                     }
                 }
                 VerticalLayout {
@@ -772,6 +810,13 @@ export component App inherits AppWindow {
                                 color: Theme.ink;
                                 vertical-alignment: center;
                                 overflow: elide;
+                            }
+                            if layer.twin: Text {
+                                text: "twin";
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: root.mirror-on ? Theme.ink : Theme.muted;
+                                vertical-alignment: center;
                             }
                             Text {
                                 text: layer.blend;

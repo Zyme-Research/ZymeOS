@@ -287,9 +287,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// (undo stays on or off). The tools keep their settings; the budget is
     /// the app's to reset.
     pub fn clear(&mut self, size: (u32, u32)) {
-        let undo = self.piece.undo_cap();
+        let (undo, mirror) = (self.piece.undo_cap(), self.piece.mirror);
         self.piece = Piece::new(size.0, size.1);
         self.piece.set_undo(undo);
+        // Mirror's switch and axis stay; the links were the old piece's.
+        self.piece.mirror = mirror;
         self.stroke = None;
         self.pan = None;
         self.resize = None;
@@ -531,6 +533,25 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             mask::MaskOp::Toggle => piece.toggle_mask(),
             mask::MaskOp::Invert => piece.invert_mask(),
         }
+    }
+
+    /// Mirror duplicate (`Piece::mirror_duplicate`): flipped, linked
+    /// copies of the current layer across the axis, one undo step, and
+    /// Mirror on. Not during a press.
+    pub fn mirror_duplicate(&mut self) -> bool {
+        !self.pressing() && self.piece.mirror_duplicate()
+    }
+
+    /// Switches Mirror on or off. Not during a press. True if it changed.
+    pub fn set_mirror(&mut self, on: bool) -> bool {
+        !self.pressing() && self.piece.set_mirror_on(on)
+    }
+
+    /// Mirror's guide while it's on: whether a line runs up and down the
+    /// canvas's middle, and whether one runs across it.
+    pub fn mirror_guide(&self) -> (bool, bool) {
+        let mirror = self.piece.mirror;
+        if mirror.on { mirror.axis.lines() } else { (false, false) }
     }
 
     /// Cut to a new layer, masked (`Piece::cut_masked`): Z's Cut. Not
@@ -1159,6 +1180,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                     let new = self.piece.layer_rect();
                     self.piece.touch(old.union(new));
                     self.piece.unsaved = true;
+                    // With Mirror on, its twins move with it, live.
+                    self.piece.follow_twins();
                 }
             }
             // Only the rectangle moves here; the frame draws it.
@@ -3962,5 +3985,192 @@ mod tests {
         studio.release();
         assert!(studio.choose_tool(Kind::Marquee) && studio.placement().is_none());
         assert!(!studio.piece.can_undo(), "no step");
+    }
+
+    /// Every layer whole: props, pixels and mask.
+    type Whole = Vec<(zyme_format::LayerProps, RgbaImage, Option<zyme_format::Mask>)>;
+
+    fn whole(studio: &Studio) -> Whole {
+        let layers = &studio.piece.doc.layers;
+        layers.iter().map(|layer| (layer.props.clone(), layer.pixels().clone(), layer.mask.clone())).collect()
+    }
+
+    /// Each pair of linked layers is exactly mirrored: the pixels as they
+    /// show (through the mask) and the raw pixels, flipped pixel for pixel,
+    /// and the corner across the canvas's centre. Checked by hand, not
+    /// through `Flip`.
+    fn mirrored(studio: &Studio) -> Result<(), String> {
+        let piece = &studio.piece;
+        let (width, height) = (piece.size().0 as i32, piece.size().1 as i32);
+        for (a, one) in piece.doc.layers.iter().enumerate() {
+            let Some(me) = piece.twin(a) else { continue };
+            for (b, other) in piece.doc.layers.iter().enumerate() {
+                let Some(them) = piece.twin(b).filter(|them| b != a && them.group == me.group) else { continue };
+                let flip = me.flip.to(them.flip);
+                let (w, h) = one.pixels().dimensions();
+                if other.pixels().dimensions() != (w, h) {
+                    return Err(format!("{a} and {b}: sizes differ"));
+                }
+                let x = if flip.across { width - one.props.x - w as i32 } else { one.props.x };
+                let y = if flip.down { height - one.props.y - h as i32 } else { one.props.y };
+                if (other.props.x, other.props.y) != (x, y) {
+                    return Err(format!("{a} and {b}: {:?}, not {:?}", (other.props.x, other.props.y), (x, y)));
+                }
+                let (shown, twin_shown) = (one.masked(), other.masked());
+                for (px, py, pixel) in one.pixels().enumerate_pixels() {
+                    let fx = if flip.across { w - 1 - px } else { px };
+                    let fy = if flip.down { h - 1 - py } else { py };
+                    if other.pixels().get_pixel(fx, fy) != pixel
+                        || twin_shown.get_pixel(fx, fy) != shown.get_pixel(px, py)
+                    {
+                        return Err(format!("{a} and {b}: ({px}, {py}) isn't mirrored"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A noisy, masked, off-centre layer, mirror-duplicated across `axis`
+    /// with undo on, at 1×.
+    fn mirror_studio(axis: crate::mirror::Axis) -> Studio {
+        let mut studio = undoable(Cap::DEFAULT);
+        studio.camera.set_view(900.0, 800.0);
+        studio.camera.zoom_at((450.0, 400.0), 1.0);
+        let mut rng = fastrand::Rng::with_seed(89);
+        let pixels = RgbaImage::from_fn(300, 240, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
+        studio.piece.place("noisy".to_owned(), pixels, String::new());
+        if let Some(layer) = studio.piece.layer_mut() {
+            (layer.props.x, layer.props.y) = (200, 300);
+        }
+        let half = Selection::new(mask(Rect { x0: 0, y0: 0, x1: 330, y1: 2000 }));
+        assert!(studio.piece.add_mask(half.as_ref()));
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        studio.piece.mirror.axis = axis;
+        assert!(!studio.piece.mirror.on);
+        assert!(studio.mirror_duplicate(), "{axis:?}");
+        studio
+    }
+
+    /// Mirror duplicate across each axis makes linked twins (three for
+    /// both), Mirror on; a move, a corner resize, a warp drag and a brush
+    /// stroke, on the original or a twin, keep every twin exactly
+    /// mirrored; each is one undo step that takes all the twins back
+    /// together; and with Mirror off they're independent, until it's on
+    /// again and the next gesture mirrors them.
+    #[test]
+    fn mirror_twins_stay_mirrored_and_undo_together() {
+        use crate::mirror::Axis;
+        for axis in Axis::ALL {
+            let mut studio = mirror_studio(axis);
+            let count = 1 + axis.flips().len();
+            assert_eq!(studio.piece.doc.layers.len(), count, "{axis:?}");
+            assert!(studio.piece.mirror.on, "duplicating turns Mirror on");
+            assert!((0..count).all(|i| studio.piece.twin(i).is_some()));
+            assert_eq!(mirrored(&studio), Ok(()), "{axis:?}: duplicated");
+            assert!(!studio.mirror_duplicate(), "a linked layer isn't duplicated again");
+            let mut states = vec![whole(&studio)];
+            let gestures: [Gesture; 4] = [
+                (
+                    "move",
+                    Box::new(|s| {
+                        s.piece.choose(0);
+                        s.tool = Kind::Move;
+                        drag_stroke(s, (350.0, 420.0), (391.0, 377.0), 4);
+                    }),
+                ),
+                (
+                    "corner resize",
+                    Box::new(|s| {
+                        s.piece.choose(1);
+                        s.tool = Kind::Move;
+                        drag_handle(s, Handle::BottomRight, (47.0, -31.0));
+                    }),
+                ),
+                (
+                    "warp",
+                    Box::new(|s| {
+                        s.piece.choose(0);
+                        s.tool = Kind::Warp;
+                        drag_node(s, 4, (25.0, -18.0));
+                    }),
+                ),
+                (
+                    "stroke",
+                    Box::new(|s| {
+                        let last = s.piece.doc.layers.len() - 1;
+                        s.piece.choose(last);
+                        brush(s, Kind::Erase, 40.0);
+                        let rect = s.piece.layer_rect();
+                        let (x, y) = (rect.x0 as f32, rect.y0 as f32);
+                        drag_stroke(s, (x + 20.0, y + 30.0), (x + 160.0, y + 90.0), 12);
+                    }),
+                ),
+            ];
+            for (what, gesture) in &gestures {
+                gesture(&mut studio);
+                assert_eq!(mirrored(&studio), Ok(()), "{axis:?}: {what}");
+                assert_ne!(states.last(), Some(&whole(&studio)), "{axis:?}: {what} changed something");
+                states.push(whole(&studio));
+            }
+            // Each gesture is one step, every twin with it.
+            states.pop();
+            for (what, _) in gestures.iter().rev() {
+                assert!(studio.undo(), "{axis:?}: undo {what}");
+                assert_eq!(Some(&whole(&studio)), states.last(), "{axis:?}: {what} undone");
+                states.pop();
+            }
+            assert!(studio.redo() && mirrored(&studio).is_ok(), "{axis:?}: redone");
+            assert!(studio.undo());
+
+            // Off, they're independent: a move leaves the twins.
+            assert!(studio.set_mirror(false));
+            assert!(studio.mirror_guide() == (false, false));
+            studio.piece.choose(0);
+            studio.tool = Kind::Move;
+            let twins: Whole = whole(&studio)[1..].to_vec();
+            drag_stroke(&mut studio, (350.0, 420.0), (300.0, 400.0), 3);
+            assert_eq!(whole(&studio)[1..].to_vec(), twins, "{axis:?}: independent");
+            assert!(mirrored(&studio).is_err());
+            // On again, the link holds: the next gesture mirrors them.
+            assert!(studio.set_mirror(true));
+            assert_eq!(studio.mirror_guide(), axis.lines());
+            drag_stroke(&mut studio, (300.0, 400.0), (310.0, 405.0), 2);
+            assert_eq!(mirrored(&studio), Ok(()), "{axis:?}: linked again");
+
+            // Undoing the duplicate deletes the twins, and the link breaks.
+            while studio.undo() {}
+            assert_eq!(studio.piece.doc.layers.len(), 1);
+            assert!(studio.piece.twin(0).is_none(), "{axis:?}: the link broke");
+        }
+    }
+
+    /// A move's twins follow it live, before the release; Esc puts them
+    /// back with it. With undo off (Promise's way) Mirror still works.
+    #[test]
+    fn a_move_mirrors_live_and_backs_out_with_its_twins() {
+        let mut studio = mirror_studio(crate::mirror::Axis::Vertical);
+        studio.piece.choose(0);
+        studio.tool = Kind::Move;
+        let before = whole(&studio);
+        studio.press(350.0, 420.0);
+        studio.drag(330.0, 400.0);
+        studio.frame();
+        assert_eq!(mirrored(&studio), Ok(()), "live");
+        studio.back_out();
+        studio.release();
+        assert_eq!(whole(&studio), before, "backed out, twins too");
+        assert!(!studio.piece.can_redo());
+
+        let mut plain = new_studio();
+        plain.piece.place(
+            "plain".to_owned(),
+            RgbaImage::from_pixel(50, 40, image::Rgba([9, 8, 7, 255])),
+            String::new(),
+        );
+        assert!(plain.mirror_duplicate());
+        plain.tool = Kind::Erase;
+        drag_stroke(&mut plain, (790.0, 1000.0), (810.0, 1000.0), 2);
+        assert_eq!(mirrored(&plain), Ok(()), "undo off");
     }
 }

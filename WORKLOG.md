@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [89] #136 — Z: Mirror, linked twins across the canvas axis (2026-10-28)
+What: `zyme-canvas` 0.9.0 adds `mirror.rs` (`Axis`, `Flip`, session-only links kept in `Piece`) and `Piece::mirror_duplicate`; with Mirror on, the end of every gesture on a linked layer flips its result (pixels, mask, place) onto its twins, all one undo step (`Step::Many`), and a move's twins follow live. Z 0.11.0: Y toggles Mirror, Shift + Y is Mirror duplicate, a control along the top (switch, `|` `—` `+` axis, Duplicate), a faint guide through the centre, and "twin" in a linked row. Twins save as ordinary layers.
+Where: PR #153
+Choices:
+- The twin is kept by re-flipping the result at the gesture's end, not by mirroring the gesture: exact for every tool, none of them aware of Mirror, and Smudge's/Noise's chance can't drift. Only a move follows live; strokes, warps and resizes land on the twins at the release.
+- It hooks the end of any layer step, so mask commands and Delete through the selection mirror too; Cut/Copy up don't (they make a new layer). A twin keeps its own name, blend, opacity, visibility and lineage.
+- Twins remember their own flip; the axis only affects the next duplicate. A linked layer isn't duplicated again. Turning Mirror back on re-links: the next gesture on one mirrors it onto the others (no immediate snap).
+- A deleted layer (an undone import or duplicate) breaks its link; undo then redo of a duplicate brings the copies back unlinked. New drops the links and keeps the switch and axis. After a duplicate the newest twin is current, as after Copy up.
+- Keys Y and Shift + Y; the control sits before Cut out subject; linked rows show a mono "twin" tag, lit while Mirror is on. Mirror is off by default, so Promise is unchanged.
+- Verified: fmt, Clippy (`--locked -D warnings`) and `cargo test --workspace --locked` are clean. Tests compare flipped pixels (raw and through the mask) and positions by hand for each axis through a move, corner resize, warp drag and Erase stroke, undo of every twin together, Mirror off/on, the live move and its back-out, undo off, and the flow through Z's keys and a save. Z's debug build ran 6 s under a throwaway HOME. The window wasn't driven by hand.
+Files: crates/zyme-canvas/src/{mirror,piece,canvas,lib}.rs, crates/zyme-app/ui/canvas.slint, crates/zyme-z/src/{main,keys,tests}.rs, crates/zyme-z/ui/app.slint, Cargo.toml ×2, Cargo.lock, apps/z.md, components.md
+
 ## [88] #135 — Z: mask shapes, primitives and shapes made from an image, placed as a selection (2026-10-28)
 What: Z 0.10.0 adds Shape (U). You pick a `.zb` brush mask (seven primitives drawn in code, or the `.zb` in `~/Zyme/shapes`), drag it out, move, scale and turn it with handles, and Enter commits it to the selection. Shift + Enter adds, Mod + Enter subtracts, both intersect, and Esc drops it. Alpha, Brightness (threshold and softness) and Selection save new shapes into the library. `zyme-canvas` 0.8.0 holds `Kind::Shape` and `shapes.rs` (`Primitive`, `Stencil`, `Placement`/`Frame`, `from_alpha`/`from_brightness`/`from_selection`, `Canvas::place`, `CanvasKey::Place`). Also `zyme-brush` 0.2.0 (`bundles`) and `zyme-io` 0.3.3 (`Config::home`).
 Where: PR #152

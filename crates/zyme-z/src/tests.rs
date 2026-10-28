@@ -1244,3 +1244,92 @@ fn shapes_from_a_layer_and_the_selection_are_saved_and_placed_again() {
     assert!(again.choose_shape(primitives + 2));
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
+
+/// Mirror through Z ([89]): Shift + Y makes a linked twin across the
+/// vertical axis and turns Mirror on, a move and a stroke land on both,
+/// Mod + Z takes both back as one step, Y turns Mirror off and they're
+/// independent, and the axis control makes four-way twins. The twins
+/// save as ordinary layers.
+#[test]
+fn mirror_through_z() {
+    let key = |studio: &mut Studio, text: &str, shift: bool, command: bool| {
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), shift, command, ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+        studio.key(action)
+    };
+    let twin_at = |studio: &Studio, index: usize| {
+        let layer = &studio.canvas.piece.doc.layers[index];
+        (layer.props.x, layer.props.y)
+    };
+    // Across the vertical axis of a 1600 px wide canvas.
+    let across = |studio: &Studio| {
+        let rect = studio.canvas.piece.layer_rect();
+        (studio.canvas.piece.size().0 as i32 - rect.x1, rect.y0)
+    };
+    let mut studio = studio_with_a_layer();
+    studio.choose_tool(Kind::Move);
+    let (x, y) = middle(&studio);
+    studio.press(x, y);
+    studio.canvas.drag(x - 300.0, y - 100.0);
+    studio.canvas.release();
+    assert!(!studio.canvas.piece.mirror.on);
+
+    assert_eq!(key(&mut studio, "Y", true, false), Then::Show);
+    assert!(studio.status.starts_with("Mirrored vertical"), "{}", studio.status);
+    assert_eq!(studio.canvas.piece.doc.layers.len(), 2);
+    assert!(studio.canvas.piece.mirror.on);
+    assert_eq!(studio.canvas.mirror_guide(), (true, false));
+    studio.canvas.piece.choose(0);
+    assert_eq!(twin_at(&studio, 1), across(&studio));
+    let pixels = studio.canvas.piece.doc.layers[0].pixels().clone();
+    assert_eq!(studio.canvas.piece.doc.layers[1].pixels(), &image::imageops::flip_horizontal(&pixels));
+    assert_eq!(key(&mut studio, "Y", true, false), Then::Show);
+    assert_eq!(studio.status, "This layer has twins already.");
+
+    // A move and a stroke on the original land on its twin.
+    let before = studio.canvas.piece.doc.layers.clone();
+    let (x, y) = middle(&studio);
+    drag(&mut studio, (x, y), (x + 50.0, y + 30.0));
+    assert_eq!(twin_at(&studio, 1), across(&studio));
+    studio.choose_tool(Kind::Erase);
+    let (x, y) = middle(&studio);
+    drag(&mut studio, (x - 80.0, y), (x + 80.0, y + 20.0));
+    let pixels = studio.canvas.piece.doc.layers[0].pixels().clone();
+    assert_eq!(studio.canvas.piece.doc.layers[1].pixels(), &image::imageops::flip_horizontal(&pixels));
+    // Undone, both go back together, a step a gesture.
+    assert_eq!(key(&mut studio, "z", false, true), Then::Show);
+    assert_eq!(key(&mut studio, "z", false, true), Then::Show);
+    let layers = &studio.canvas.piece.doc.layers;
+    assert!(layers.iter().zip(&before).all(|(a, b)| a.props == b.props && a.pixels() == b.pixels()));
+
+    // Off, the twin stays put.
+    assert_eq!(key(&mut studio, "y", false, false), Then::Show);
+    assert!(!studio.canvas.piece.mirror.on && studio.status.starts_with("Mirror off"));
+    assert_eq!(studio.canvas.mirror_guide(), (false, false));
+    let still = twin_at(&studio, 1);
+    studio.choose_tool(Kind::Move);
+    let (x, y) = middle(&studio);
+    drag(&mut studio, (x, y), (x - 40.0, y));
+    assert_eq!(twin_at(&studio, 1), still);
+    assert!(studio.canvas.piece.twin(1).is_some(), "the link is kept");
+
+    // Both axes: three twins of a fresh layer, four-way.
+    assert_eq!(key(&mut studio, "y", false, false), Then::Show);
+    assert!(studio.choose_axis(2) && !studio.choose_axis(2));
+    assert!(!studio.choose_axis(9));
+    studio.canvas.piece.place(
+        "other".to_owned(),
+        RgbaImage::from_pixel(40, 30, image::Rgba([1, 2, 3, 255])),
+        String::new(),
+    );
+    assert!(studio.mirror_duplicate());
+    assert_eq!(studio.canvas.piece.doc.layers.len(), 6);
+    assert_eq!(studio.canvas.mirror_guide(), (true, true));
+
+    // Saved, they're ordinary layers.
+    let (_, dir) = scratch("mirror");
+    let path = studio.canvas.piece.save(Some(&dir.join("twins"))).expect("saved");
+    let doc = zyme_format::open(&path).expect("opened");
+    assert_eq!(doc.layers.len(), 6);
+    let _ = std::fs::remove_dir_all(&dir);
+}
