@@ -35,6 +35,11 @@
 //! - `mirror`: Mirror ([89]), linked twins across the canvas's centre,
 //!   kept mirrored by flipping each gesture's result onto them; off
 //!   unless an app turns it on.
+//! - `transform`: rotate, distort and flip on Move ([90]): a layer's four
+//!   corners turned about its centre or moved one by one (a projective
+//!   map), baked into its pixels at the release from a pose kept beside
+//!   it, so repeated transforms don't compound; off unless an app turns
+//!   it on.
 //! - `glue`: `canvas_glue!`, the window glue every app shares.
 //!
 //! No `.slint` here: the canvas on screen (the picture, the matte, the
@@ -62,6 +67,7 @@ pub mod selection;
 pub mod shapes;
 pub mod smudge;
 pub mod tool;
+pub mod transform;
 pub mod warp;
 
 pub use brush::Settings;

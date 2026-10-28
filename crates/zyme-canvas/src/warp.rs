@@ -340,7 +340,7 @@ pub fn enlarge(preview: &RgbaImage, width: u32, height: u32, reuse: RgbaImage) -
 /// Runs `paint` over bands of `rows`, whole rows of an image `width` wide
 /// whose first is row `top` (it gets the band's first row's index and its
 /// bytes), on threads of their own, or on this one for a small image.
-fn in_bands(rows: &mut [u8], width: u32, top: u32, paint: impl Fn(u32, &mut [u8]) + Sync) {
+pub(crate) fn in_bands(rows: &mut [u8], width: u32, top: u32, paint: impl Fn(u32, &mut [u8]) + Sync) {
     let height = (rows.len() / (width.max(1) as usize * 4)) as u32;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS));
     let per_band = height.div_ceil(threads as u32).max(BAND_PIXELS.div_ceil(width.max(1))).max(1) as usize;
@@ -405,7 +405,7 @@ impl Band<'_> {
 }
 
 /// Bilinear, premultiplied, transparent beyond the edges.
-fn sample(source: &RgbaImage, u: f32, v: f32) -> [f32; 4] {
+pub(crate) fn sample(source: &RgbaImage, u: f32, v: f32) -> [f32; 4] {
     let (x, y) = (u - 0.5, v - 0.5);
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);

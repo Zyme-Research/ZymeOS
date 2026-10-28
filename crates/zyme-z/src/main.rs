@@ -41,6 +41,11 @@
 //! resize, a warp or a stroke on one is mirrored onto the others, one
 //! undo step. A faint guide shows the axis, and a linked layer's row says
 //! so (`zyme_canvas::mirror`).
+//! Move turns, distorts and flips ([90], `zyme_canvas::transform`): a
+//! drag just outside a corner turns the layer about its centre (Shift
+//! snaps to 15°), Mod + drag on a corner moves that corner alone (Mod +
+//! Shift skews), and H and Shift + H (and Flip H / Flip V along the top)
+//! flip it, each one undo step.
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -70,7 +75,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
-use zyme_canvas::{Axis, Canvas, Cap, Combine, Finish, Kind, MaskOp, Pressed, SelectKey, Shape, Trace};
+use zyme_canvas::{Axis, Canvas, Cap, Combine, Finish, Flip, Kind, MaskOp, Pressed, SelectKey, Shape, Trace};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw, Drawn};
 
@@ -154,6 +159,8 @@ impl Studio {
     /// A studio on a new piece at the size New last made (`sizes`).
     fn new(io: Option<AppIo>, sizes: Remembered) -> Studio {
         let mut canvas = Canvas::new(&tools::ALL, zyme_canvas::Unlimited, sizes.size()).with_undo(Cap::DEFAULT);
+        // Move turns and distorts the layer too ([90]).
+        canvas.transforms = true;
         // The shape library is `shapes` in `~/Zyme`, beside the folders
         // `io.json` names; without a home there are only the primitives.
         let shapes = shapes::Library::open(io.as_ref().map(|io| io.config().home().join(shapes::FOLDER)));
@@ -429,7 +436,28 @@ impl Studio {
                 self.mirror_duplicate();
                 Then::Show
             }
+            Action::Flip { across } => {
+                self.flip(across);
+                Then::Show
+            }
         }
+    }
+
+    /// Flip horizontal (`across`) or vertical (H, Shift + H, or Flip H /
+    /// Flip V along the top): the current layer flipped in place, one undo
+    /// step. Not during a press. True if it flipped.
+    fn flip(&mut self, across: bool) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        let done = self.canvas.flip(Flip { across, down: !across });
+        self.confirm_new = false;
+        self.status = match (done, self.canvas.piece.current()) {
+            (true, _) => (if across { "Flipped horizontal." } else { "Flipped vertical." }).to_owned(),
+            (false, None) => "Import or open a picture first.".to_owned(),
+            (false, Some(_)) => String::new(),
+        };
+        done
     }
 
     /// Mirror on or off (Y, or the control's switch). Not during a press.
@@ -744,6 +772,14 @@ fn chosen(path: PathBuf) -> Drawn {
     Drawn { path, derived_from }
 }
 
+/// Move's line under its settings: what its handles, the corners and the
+/// keys do ([90]).
+fn move_hint() -> String {
+    format!(
+        "Drag to move; a handle resizes (Shift keeps the aspect). Drag just outside a corner to turn (Shift snaps to 15°); {MOD} + drag a corner distorts it, {MOD} + Shift skews. H flips horizontal, Shift + H vertical."
+    )
+}
+
 /// The selection tool in hand's line under its settings: how its press
 /// and its modifiers work.
 fn selector_hint(tool: Kind, polygon: bool) -> String {
@@ -807,6 +843,8 @@ fn show(app: &App, studio: &Studio) {
     app.set_contiguous(canvas.wand.contiguous);
     app.set_selector_hint(selector_hint(canvas.tool(), polygon).into());
     app.set_shape(canvas.tool() == Kind::Shape);
+    app.set_move_tool(canvas.tool() == Kind::Move);
+    app.set_move_hint(move_hint().into());
     let chosen = studio.shapes.chosen();
     let tiles: Vec<ShapeTile> = studio
         .shapes
@@ -1411,6 +1449,17 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.mirror_duplicate();
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
+    {
+        // Flip H and Flip V along the top.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_flip(move |across| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.flip(across);
             redraw(&app, &mut s.canvas);
             show(&app, &s);
         });

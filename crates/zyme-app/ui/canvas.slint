@@ -1,7 +1,8 @@
 // The canvas on screen, for every app built on zyme-canvas (Promise, Z): the
 // picture under the camera on a dark pasteboard, what hangs off it, the crop
 // matte, the selection's marching ants, the outline Marquee or Lasso is
-// drawing, the warp lattice, Move's handles, the brush ring and the pointer.
+// drawing, the warp lattice, Move's handles (and its turning cursor), the
+// brush ring and the pointer.
 // Apps import it as "@zyme/canvas.slint", put a `CanvasView` where the
 // canvas goes, and export `CanvasState` (and the structs) from their own
 // app.slint so Rust can reach them. Rust fills `CanvasState` and answers its
@@ -79,6 +80,13 @@ export global CanvasState {
     in property <bool> grips;
     in property <Bounds> bounds;
     in property <int> scaling: -1;
+    // Move's turn and distort (Z, [90]): the current layer's four corners,
+    // in canvas pixels (empty while the app has them off), whether a turn
+    // is being dragged, and whether Mod is held with them on, when a press
+    // on a corner distorts it rather than panning.
+    in property <[Node]> corners;
+    in property <bool> turning;
+    in property <bool> corner-mod;
     // The camera: screen pixels per canvas pixel, and where the canvas's
     // top left corner is in the view, in screen pixels.
     in property <float> zoom: 0.36;
@@ -156,6 +164,35 @@ export component CanvasView inherits Rectangle {
         : root.near(0, 0) ? 0 : root.near(0.5, 0) ? 1 : root.near(1, 0) ? 2 : root.near(1, 0.5) ? 3
         : root.near(1, 1) ? 4 : root.near(0.5, 1) ? 5 : root.near(0, 1) ? 6 : root.near(0, 0.5) ? 7 : -1;
     private property <int> grip-cursor: CanvasState.scaling >= 0 ? CanvasState.scaling : root.grip-under;
+    // A corner within the handles' reach (Rust's hit test, 14 screen px),
+    // and just outside one, past the handles (40 screen px, outside the
+    // layer): Mod there distorts, a press there turns.
+    private property <bool> on-corner: CanvasState.grips && CanvasState.corners.length == 4 && touch.has-hover
+        && (root.corner-near(0, 14) || root.corner-near(1, 14) || root.corner-near(2, 14) || root.corner-near(3, 14));
+    private property <bool> turn-under: CanvasState.grips && CanvasState.corners.length == 4 && touch.has-hover
+        && root.grip-under < 0 && !root.inside-corners()
+        && (root.corner-near(0, 40) || root.corner-near(1, 40) || root.corner-near(2, 40) || root.corner-near(3, 40));
+    private property <bool> turn-cursor: CanvasState.turning || (root.turn-under && !CanvasState.hand && CanvasState.scaling < 0);
+    pure function corner-x(i: int) -> float { return CanvasState.origin-x + CanvasState.corners[i].x * CanvasState.zoom; }
+    pure function corner-y(i: int) -> float { return CanvasState.origin-y + CanvasState.corners[i].y * CanvasState.zoom; }
+    pure function corner-near(i: int, reach: float) -> bool {
+        let dx = touch.mouse-x / 1px - root.corner-x(i);
+        let dy = touch.mouse-y / 1px - root.corner-y(i);
+        return dx * dx + dy * dy <= reach * reach;
+    }
+    // Which side of the edge from corner `i` to corner `j` the pointer is.
+    pure function side(i: int, j: int) -> float {
+        let px = touch.mouse-x / 1px;
+        let py = touch.mouse-y / 1px;
+        return (root.corner-x(j) - root.corner-x(i)) * (py - root.corner-y(i)) - (root.corner-y(j) - root.corner-y(i)) * (px - root.corner-x(i));
+    }
+    pure function inside-corners() -> bool {
+        let a = root.side(0, 1);
+        let b = root.side(1, 2);
+        let c = root.side(2, 3);
+        let d = root.side(3, 0);
+        return (a >= 0 && b >= 0 && c >= 0 && d >= 0) || (a <= 0 && b <= 0 && c <= 0 && d <= 0);
+    }
     pure function near(fx: float, fy: float) -> bool {
         let hx = root.grip-x0 + (root.grip-x1 - root.grip-x0) * fx;
         let hy = root.grip-y0 + (root.grip-y1 - root.grip-y0) * fy;
@@ -389,10 +426,40 @@ export component CanvasView inherits Rectangle {
         }
     }
 
+    // Turning's cursor (there's no system one): a curved double arrow at
+    // the pointer, dark under light so it shows on any picture.
+    if root.turn-cursor && touch.has-hover: Rectangle {
+        x: touch.mouse-x - 12px;
+        y: touch.mouse-y - 12px;
+        width: 24px;
+        height: 24px;
+        Path {
+            width: 24px;
+            height: 24px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M 5 15 A 8 8 0 1 1 19 15 M 5 15 L 3 10 M 5 15 L 10 14 M 19 15 L 21 10 M 19 15 L 14 14";
+            stroke: #000000c0;
+            stroke-width: 3px;
+        }
+        Path {
+            width: 24px;
+            height: 24px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M 5 15 A 8 8 0 1 1 19 15 M 5 15 L 3 10 M 5 15 L 10 14 M 19 15 L 21 10 M 19 15 L 14 14";
+            stroke: #ffffff;
+            stroke-width: 1.25px;
+        }
+    }
+
     // The whole view takes the pointer, so a stroke or a move can start off
     // the canvas.
     touch := TouchArea {
-        mouse-cursor: CanvasState.panning ? MouseCursor.grabbing : CanvasState.hand ? MouseCursor.grab : CanvasState.brush || CanvasState.selector ? MouseCursor.crosshair
+        mouse-cursor: CanvasState.panning ? MouseCursor.grabbing
+            : root.turn-cursor ? MouseCursor.none
+            : CanvasState.corner-mod && root.on-corner ? MouseCursor.crosshair
+            : CanvasState.hand ? MouseCursor.grab : CanvasState.brush || CanvasState.selector ? MouseCursor.crosshair
             : root.grip-cursor == 0 || root.grip-cursor == 4 ? MouseCursor.nwse-resize
             : root.grip-cursor == 2 || root.grip-cursor == 6 ? MouseCursor.nesw-resize
             : root.grip-cursor == 1 || root.grip-cursor == 5 ? MouseCursor.ns-resize

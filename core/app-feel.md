@@ -44,6 +44,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
   - **Ignore Space's key-repeat**, and stay armed until *both* keys are up.
   - **Losing window focus disarms.** *Alt-Tab and Cmd-Tab swallow the key-up and leave a stuck hand.*
   - **On macOS, suppress the context menu only while the modifier is held** (Ctrl+click opens it).
+  - **One exception, on a layer's corner:** in an app that turns on `Canvas::transforms` (Z), with Move in hand, a Ctrl/Cmd press within 14 px of the current layer's corner distorts that corner instead of panning. Everywhere else Ctrl/Cmd + drag still pans, and Space always does. *Photoshop's Ctrl + corner distort is the habit worth keeping there; a pan from exactly a corner is rare. Decided 28 October 2026 ([90]).*
 - **A soft clamp keeps the artboard findable:** at least **96 screen px** of it stay in the window on each axis. *It replaced a hard edge-pin, so the void around the page is usable.* Tune the feel by using it; don't ship the first constant.
 - **`0` fits and centres** the artboard at **0.9** of the window (*"a breath of void, so it reads as a floating page"*). It's the one re-fit entry point: the key, a window resize and every change of context (New, opening a piece) all call it.
 - **Content off the artboard shows the crop live:** the outside dimmed (`rgba(18,18,20,0.62)`, one even-odd fill so no seams) plus a hairline edge. Never hard-clip. *The edge line matters because overhanging content covers the page's edge exactly when the boundary matters most.*

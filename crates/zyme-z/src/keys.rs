@@ -8,7 +8,8 @@
 //! close a polygon lasso or (with Shift, Mod or both) commit a placed shape, Mod + E for
 //! Export as PNG, Mod + Shift + O for Cut out subject, and X, while a mask is targeted, switching Erase between
 //! hiding and restoring (Photoshop's swap of black and white), Y switching
-//! Mirror on and off and Shift + Y for Mirror duplicate ([89]). Every
+//! Mirror on and off and Shift + Y for Mirror duplicate ([89]), and H and
+//! Shift + H for Flip horizontal and Flip vertical ([90]). Every
 //! key-down in the window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
 //! gesture, then the window. The first scope that acts on a key takes it;
@@ -72,6 +73,10 @@ pub enum Action {
     Mirror,
     /// Mirror duplicate: flipped, linked copies of the current layer.
     MirrorDuplicate,
+    /// Flip the current layer left for right (`across`) or top for bottom.
+    Flip {
+        across: bool,
+    },
 }
 
 /// What a key-down does here, or `None` for a key nothing takes.
@@ -129,6 +134,7 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
         "i" => return Some(Action::Import),
         "x" if context.on_mask => return Some(Action::Restore),
         "y" | "Y" => return Some(if press.shift { Action::MirrorDuplicate } else { Action::Mirror }),
+        "h" | "H" => return Some(Action::Flip { across: !press.shift }),
         _ => {}
     }
     tools::ALL.into_iter().find(|&tool| tools::key(tool).to_lowercase() == press.text.as_str()).map(Action::Tool)
@@ -153,6 +159,11 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row("X", "On a mask: Erase hides, or restores"));
     rows.push(row("Y", "Mirror on or off"));
     rows.push(row("Shift+Y", "Mirror duplicate: a flipped twin across the axis"));
+    rows.push(row("H", "Flip the layer horizontal"));
+    rows.push(row("Shift+H", "Flip the layer vertical"));
+    rows.push(row("Move: drag just outside a corner", "Turn the layer (Shift snaps to 15°)"));
+    rows.push(row(&format!("Move: {MOD}+drag a corner"), "Distort: move that corner alone"));
+    rows.push(row(&format!("Move: {MOD}+Shift+drag a corner"), "Skew: the corner slides along an edge"));
     rows.extend([
         row(&format!("{MOD}+S"), "Save"),
         row(&format!("{MOD}+Shift+S"), "Save As"),
@@ -189,6 +200,13 @@ mod tests {
         assert_eq!(dispatch(&press("y"), Context::default()), Some(Action::Mirror));
         let shift_y = KeyPress { shift: true, ..press("Y") };
         assert_eq!(dispatch(&shift_y, Context::default()), Some(Action::MirrorDuplicate));
+        assert_eq!(dispatch(&press("h"), Context::default()), Some(Action::Flip { across: true }));
+        let shift_h = KeyPress { shift: true, ..press("H") };
+        assert_eq!(dispatch(&shift_h, Context::default()), Some(Action::Flip { across: false }));
+        assert_eq!(dispatch(&press("h"), Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+        let rows = sheet();
+        assert!(rows.iter().any(|(keys, what)| keys == "H" && what.starts_with("Flip")));
+        assert!(rows.iter().any(|(keys, what)| keys == "Shift+H" && what.starts_with("Flip")));
         let on_mask = Context { on_mask: true, ..Context::default() };
         assert_eq!(dispatch(&press("x"), on_mask), Some(Action::Restore));
     }

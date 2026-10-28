@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-10-28 — Ctrl/Cmd on a layer's corner distorts
+
+*[90] (#137) asked for Mod + drag a corner to distort; `core/app-feel.md` §3.1 makes Ctrl/Cmd + drag a pan, with nothing else taking the pointer while it's armed. The executor narrowed the distort to a press on a corner; asked, the author kept that.*
+
+- **[decided]** **Ctrl/Cmd + press within 14 px of the current layer's corner distorts it** when Move is in hand and the app turns on `Canvas::transforms` (Z). Everywhere else Ctrl/Cmd + drag pans, and Space always pans. *Photoshop's Ctrl + corner habit wins on the corner; a pan that starts exactly on one is rare.* → `core/app-feel.md` §3.1, `apps/z.md`
+
+---
+
 ## 2026-10-28 — CI, phased in before the repo goes public
 
 *The author: "the repo will go public in a few months after some more work has been done internally", and "i am totally ok with revising the execute command to make small issues go through PRs to make the system work".*

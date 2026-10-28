@@ -15,6 +15,7 @@ use crate::mask;
 use crate::mirror::{Flip, Links, Mirror, Twin};
 use crate::rect::Rect;
 use crate::selection::{self, Selection};
+use crate::transform::Pose;
 use crate::warp::Bend;
 
 /// An import lands this large, at most, on each side of the canvas.
@@ -69,9 +70,10 @@ pub struct Piece {
     landed: Option<Landing>,
     /// The layer a stroke grew to cover the canvas, until it's trimmed.
     grown: Option<Grown>,
-    /// Each layer's kept warp, by index, from its first warp until something
-    /// else changes its pixels (`repixeled`). In memory only, never saved.
-    bends: Vec<Option<Bend>>,
+    /// Each layer's kept warp or kept pose, by index, from its first warp
+    /// (or turn or distort) until something else changes its pixels
+    /// (`repixeled`). In memory only, never saved.
+    kept: Vec<Option<Kept>>,
     /// Undo, when the app turned it on (`Canvas::with_undo`); `None` keeps
     /// nothing and costs nothing.
     history: Option<History>,
@@ -91,6 +93,14 @@ pub struct Piece {
     /// The twins' props at the gesture's press, while undo is on: a move
     /// moves them live, so their step needs where they were.
     twin_props: Vec<(usize, LayerProps)>,
+}
+
+/// What's kept beside a layer for its next gesture, until its pixels
+/// change: a warp's lattice, or a turn's or distort's pose. One or the
+/// other: either ends the other, since each changes the pixels.
+enum Kept {
+    Bend(Bend),
+    Pose(Pose),
 }
 
 /// A layer grown to cover the canvas for a stroke (`Piece::grow_to_canvas`):
@@ -182,7 +192,7 @@ impl Piece {
             loose: Vec::new(),
             landed: None,
             grown: None,
-            bends: Vec::new(),
+            kept: Vec::new(),
             history: None,
             pending: None,
             mask_target: None,
@@ -358,27 +368,75 @@ impl Piece {
 
     /// The current layer's kept warp, if it has one.
     pub fn bend(&self) -> Option<&Bend> {
-        self.current.and_then(|index| self.bends.get(index)).and_then(Option::as_ref)
+        match self.current.and_then(|index| self.kept.get(index)) {
+            Some(Some(Kept::Bend(bend))) => Some(bend),
+            _ => None,
+        }
     }
 
     /// Takes the current layer's kept warp out, for a drag to go on with.
     pub fn take_bend(&mut self) -> Option<Bend> {
-        self.current.and_then(|index| self.bends.get_mut(index)).and_then(Option::take)
+        let slot = self.current.and_then(|index| self.kept.get_mut(index))?;
+        match slot.take() {
+            Some(Kept::Bend(bend)) => Some(bend),
+            other => {
+                *slot = other;
+                None
+            }
+        }
     }
 
     /// Keeps `bend` as the current layer's warp; a flat one isn't worth its
     /// copy of the pixels.
     pub fn keep_bend(&mut self, bend: Bend) {
-        let Some(index) = self.current.filter(|_| !bend.is_flat()) else { return };
-        if self.bends.len() <= index {
-            self.bends.resize_with(index + 1, || None);
+        if !bend.is_flat() {
+            self.keep(Kept::Bend(bend));
         }
-        self.bends[index] = Some(bend);
     }
 
-    /// Ends the current layer's kept warp.
+    /// The current layer's kept pose ([90], `transform`), if it has one.
+    pub fn pose(&self) -> Option<&Pose> {
+        match self.current.and_then(|index| self.kept.get(index)) {
+            Some(Some(Kept::Pose(pose))) => Some(pose),
+            _ => None,
+        }
+    }
+
+    /// Takes the current layer's kept pose out, for a turn or a distort to
+    /// go on from.
+    pub fn take_pose(&mut self) -> Option<Pose> {
+        let slot = self.current.and_then(|index| self.kept.get_mut(index))?;
+        match slot.take() {
+            Some(Kept::Pose(pose)) => Some(pose),
+            other => {
+                *slot = other;
+                None
+            }
+        }
+    }
+
+    /// Keeps `pose` as the current layer's; one that's just its pixels
+    /// isn't worth its copy.
+    pub fn keep_pose(&mut self, pose: Pose) {
+        if !pose.is_plain() {
+            self.keep(Kept::Pose(pose));
+        }
+    }
+
+    fn keep(&mut self, kept: Kept) {
+        let Some(index) = self.current else { return };
+        if self.kept.len() <= index {
+            self.kept.resize_with(index + 1, || None);
+        }
+        self.kept[index] = Some(kept);
+    }
+
+    /// Ends the current layer's kept warp, or its kept pose: its pixels
+    /// are now simply its pixels.
     pub fn unbend(&mut self) {
-        drop(self.take_bend());
+        if let Some(slot) = self.current.and_then(|index| self.kept.get_mut(index)) {
+            *slot = None;
+        }
     }
 
     /// Turns undo on, keeping as much as `cap`, or off (`None`); either way
@@ -675,6 +733,30 @@ impl Piece {
         })
     }
 
+    /// Flip horizontal (`across`) or vertical (`down`) ([90]): the current
+    /// layer's pixels and its mask swapped across the layer's own middle,
+    /// in place, exactly (nothing's resampled). A kept pose is flipped with
+    /// them, so the next turn or distort still starts from the pixels
+    /// before the first. One undo step, mirrored onto twins as any layer
+    /// step is. True if it flipped.
+    pub fn flip(&mut self, flip: Flip) -> bool {
+        if flip.is_none() || self.gesture {
+            return false;
+        }
+        let Some(size) = self.layer().map(|layer| layer.pixels().dimensions()) else { return false };
+        let pose = self.take_pose();
+        let done = self.change_layer(|layer| {
+            let pixels = flip.pixels(layer.pixels());
+            layer.mask = layer.mask.take().map(|mask| flip.mask(&mask, size));
+            layer.set_pixels(pixels);
+            true
+        });
+        if let Some(pose) = pose {
+            self.keep_pose(if done { pose.flipped(flip, size) } else { pose });
+        }
+        done
+    }
+
     /// Layer `index`'s link, if it's one of a group of twins (`mirror`),
     /// whether Mirror is on or not.
     pub fn twin(&self, index: usize) -> Option<Twin> {
@@ -809,8 +891,8 @@ impl Piece {
         if index <= self.loose.len() {
             self.loose.insert(index, None);
         }
-        if index <= self.bends.len() {
-            self.bends.insert(index, None);
+        if index <= self.kept.len() {
+            self.kept.insert(index, None);
         }
         self.links.inserted(index);
         // The cascade's slot is the top layer's, which may have moved up.
@@ -887,8 +969,8 @@ impl Piece {
                 if index <= self.loose.len() {
                     self.loose.insert(index, None);
                 }
-                if index <= self.bends.len() {
-                    self.bends.insert(index, None);
+                if index <= self.kept.len() {
+                    self.kept.insert(index, None);
                 }
                 self.links.inserted(index);
                 self.current = Some(index);
@@ -901,8 +983,8 @@ impl Piece {
                 if index < self.loose.len() {
                     self.loose.remove(index);
                 }
-                if index < self.bends.len() {
-                    self.bends.remove(index);
+                if index < self.kept.len() {
+                    self.kept.remove(index);
                 }
                 // A layer gone breaks its link.
                 self.links.removed(index);
@@ -916,7 +998,7 @@ impl Piece {
                 std::mem::swap(&mut self.doc, &mut doc);
                 let current = std::mem::replace(&mut self.current, current);
                 self.loose.clear();
-                self.bends.clear();
+                self.kept.clear();
                 self.links.clear();
                 self.landed = None;
                 // The other document may be another size.
@@ -966,8 +1048,8 @@ impl Piece {
         if let Some(loose) = self.loose.get_mut(index) {
             *loose = None;
         }
-        if let Some(bend) = self.bends.get_mut(index) {
-            *bend = None;
+        if let Some(kept) = self.kept.get_mut(index) {
+            *kept = None;
         }
     }
 

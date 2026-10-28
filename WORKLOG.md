@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [90] #137 — Z: rotate, flip and distort on Move (2026-10-28)
+What: `zyme-canvas` 0.10.0 adds `transform.rs`: with Move, a drag just outside a corner turns the layer about its centre (Shift snaps the top edge to 15°), Mod + drag on a corner moves it alone (a projective distort; Mod + Shift skews along an edge), and `Piece::flip`/`Canvas::flip` flip pixels and mask exactly. Previewed at display scale, mapped once at full resolution at the release, each one undo step, mirrored onto twins. `Canvas::transforms` is off by default (Promise unchanged). Z 0.12.0 turns it on: H / Shift + H and Flip H / Flip V along the top, Keys sheet rows, a hint under Move's settings; `@zyme/canvas.slint` draws a turn cursor and a crosshair for Mod on a corner.
+Where: PR #154
+Choices:
+- Baked into pixels at the release (as resize; `.zyme` has no layer transform). Blur doesn't compound because a `Pose` (the pixels before the first turn/distort, plus where their corners are now) is kept beside the layer in memory, in the same slot as warp's kept lattice (`Kept::{Bend, Pose}`), and each turn/distort maps from it again. A flip mirrors it; anything else that changes pixels (brush, resize, warp, mask command, undo) drops it; a turn/distort drops a kept lattice.
+- Resampling: Heckbert's square-to-quad homography, inverted in f64, sampled bilinear and premultiplied (warp's `sample`), from the source averaged down by the whole factor under the map's overall shrink (`warp::shrink`). A distort that would fold the quad (non-convex) stops at the last good one.
+- Hit zone: 40 screen px past a corner, outside the layer, and not on a resize handle (`TURN_REACH`). A kept pose shows its quad as nodes and an outline. Turn and distort act on the quad's corners, and resize acts on the bounds.
+- Mod + press on a corner distorts instead of panning. Mod elsewhere still pans and Space always does: a narrow exception to app-feel §3.1's Ctrl + drag pan.
+- Keys H (flip horizontal) and Shift + H (vertical). Photoshop has no default, and Z's hand is Space. The buttons sit beside Mirror. The turn cursor is drawn (Slint has none), and Mod over a corner shows a crosshair.
+- Verified: fmt, Clippy (`--locked -D warnings`) and `cargo test --workspace --locked` are clean. Tests cover the homography's corners, a quarter turn equal to `rotate90`, Shift's snap, each corner distorted alone, skew, the fold refused, windowed/preview renders, the kept pose (two 45° turns = one 90°), Esc, flips exact both ways with the mask, undo/redo byte for byte, the lattice/pose rules, transforms off (Promise), Mirror twins, and Z's keys plus a save reopened. Z's debug build ran 6 s under a throwaway HOME. The window wasn't driven by hand.
+Files: crates/zyme-canvas/src/{transform,canvas,piece,glue,warp,lib}.rs, crates/zyme-app/ui/canvas.slint, crates/zyme-z/src/{main,keys,tests}.rs, crates/zyme-z/ui/app.slint, Cargo.toml ×2, Cargo.lock, apps/z.md, components.md
+
 ## [89] #136 — Z: Mirror, linked twins across the canvas axis (2026-10-28)
 What: `zyme-canvas` 0.9.0 adds `mirror.rs` (`Axis`, `Flip`, session-only links kept in `Piece`) and `Piece::mirror_duplicate`; with Mirror on, the end of every gesture on a linked layer flips its result (pixels, mask, place) onto its twins, all one undo step (`Step::Many`), and a move's twins follow live. Z 0.11.0: Y toggles Mirror, Shift + Y is Mirror duplicate, a control along the top (switch, `|` `—` `+` axis, Duplicate), a faint guide through the centre, and "twin" in a linked row. Twins save as ordinary layers.
 Where: PR #153

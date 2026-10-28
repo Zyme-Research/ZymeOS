@@ -122,7 +122,9 @@ macro_rules! canvas_glue {
         }
 
         /// The current layer's bounds and handles, while Move is the tool,
-        /// and the handle being dragged (its index in `Handle::ALL`), or -1.
+        /// and the handle being dragged (its index in `Handle::ALL`), or -1;
+        /// with transforms on, its four corners and whether a turn is
+        /// being dragged.
         #[allow(dead_code)]
         fn show_grips<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
             use ::slint::ComponentHandle as _;
@@ -134,6 +136,10 @@ macro_rules! canvas_glue {
             let dragged =
                 canvas.scaling().and_then(|handle| $crate::scale::Handle::ALL.iter().position(|&h| h == handle));
             state.set_scaling(dragged.map_or(-1, |i| i as i32));
+            // The corners a turn or distort acts on ([90]), for the cursor.
+            let corners: Vec<Node> = canvas.corners().into_iter().map(|(x, y)| Node { x, y }).collect();
+            state.set_corners(::slint::ModelRc::new(::slint::VecModel::from(corners)));
+            state.set_turning(canvas.turning());
         }
 
         /// Where the camera has the canvas, and whether the hand is out.
@@ -147,6 +153,7 @@ macro_rules! canvas_glue {
             state.set_origin_y(y);
             state.set_hand(canvas.hand_out());
             state.set_panning(canvas.panning());
+            state.set_corner_mod(canvas.corner_mod());
             show_selection(app, canvas);
             // A placed shape's knob sits a screen distance off it.
             if canvas.placed() {
@@ -198,8 +205,9 @@ macro_rules! canvas_glue {
                 show_outline(&app, &s.canvas);
                 // Quick's selection follows its stroke.
                 show_selection(&app, &s.canvas);
-                // The lattice, or a placed shape's handles, follow the drag.
-                if s.canvas.warping() || s.canvas.placing() {
+                // The lattice, a placed shape's handles, or a turned or
+                // distorted layer's corners follow the drag.
+                if s.canvas.warping() || s.canvas.placing() || s.canvas.posing() {
                     show_lattice(&app, &s.canvas);
                 }
                 // A move or a resize carries the handles with the layer.

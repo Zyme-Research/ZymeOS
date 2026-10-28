@@ -1333,3 +1333,90 @@ fn mirror_through_z() {
     assert_eq!(doc.layers.len(), 6);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Rotate, distort and flip through Z ([90]): a drag just outside a
+/// corner turns the layer (Shift snapping it to a quarter turn), Mod +
+/// drag on each corner distorts it, H and Shift + H flip it; each is one
+/// step Mod + Z takes back, and the piece saves and opens as it shows.
+#[test]
+fn rotate_distort_and_flip_through_z() {
+    let key = |studio: &mut Studio, text: &str, shift: bool, command: bool| {
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), shift, command, ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+        studio.key(action)
+    };
+    let mut studio = studio_with_a_layer();
+    assert!(studio.canvas.transforms, "Z turns them on");
+    studio.choose_tool(Kind::Move);
+    let source = studio.canvas.piece.layer().expect("a layer").pixels().clone();
+    let at = studio.canvas.piece.layer_rect();
+    let mut steps = 0;
+
+    // A quarter turn, from just outside the top right corner.
+    let quad = studio.canvas.quad().expect("corners");
+    let (cx, cy) = zyme_canvas::transform::centre(&quad);
+    let (kx, ky) = (quad[1].0 + 15.0, quad[1].1 - 15.0);
+    let reach = (kx - cx).hypot(ky - cy);
+    let start = (ky - cy).atan2(kx - cx);
+    let screen = |studio: &Studio, angle: f32| {
+        studio.canvas.camera.to_screen(cx + reach * angle.cos(), cy + reach * angle.sin())
+    };
+    studio.canvas.shift.set(true);
+    let (sx, sy) = screen(&studio, start);
+    studio.pointer_down(sx, sy, false);
+    assert!(studio.canvas.turning());
+    for t in 1..=3 {
+        let (x, y) = screen(&studio, start + (29.0 * t as f32).to_radians());
+        studio.canvas.pointer_moved(x, y);
+        studio.canvas.frame();
+    }
+    studio.canvas.pointer_up();
+    studio.canvas.shift.set(false);
+    steps += 1;
+    let turned = studio.canvas.piece.layer_rect();
+    assert_eq!(turned, zyme_canvas::rect::Rect::sized(at.x0 + 30, at.y0 - 30, 240, 300));
+    let quarter = image::imageops::rotate90(&source);
+    let pixels = studio.canvas.piece.layer().expect("a layer").pixels().clone();
+    assert!(pixels.pixels().zip(quarter.pixels()).all(|(a, b)| a.0.iter().zip(b.0).all(|(a, b)| a.abs_diff(b) <= 1)));
+
+    // Each corner, Mod + dragged.
+    for corner in 0..4 {
+        let quad = studio.canvas.quad().expect("corners");
+        let (sx, sy) = studio.canvas.camera.to_screen(quad[corner].0, quad[corner].1);
+        studio.pointer_down(sx, sy, true);
+        assert!(studio.canvas.posing(), "corner {corner}");
+        studio.canvas.pointer_moved(sx + 12.0, sy - 9.0);
+        studio.canvas.frame();
+        studio.canvas.pointer_up();
+        steps += 1;
+        let now = studio.canvas.quad().expect("corners");
+        let zoom = studio.canvas.camera.zoom();
+        let moved = (now[corner].0 - quad[corner].0, now[corner].1 - quad[corner].1);
+        assert!((moved.0 - 12.0 / zoom).abs() < 0.05 && (moved.1 + 9.0 / zoom).abs() < 0.05, "{corner}: {moved:?}");
+    }
+
+    // Flips, by key.
+    let before = studio.canvas.piece.layer().expect("a layer").pixels().clone();
+    assert_eq!(key(&mut studio, "h", false, false), Then::Show);
+    assert_eq!(studio.status, "Flipped horizontal.");
+    assert_eq!(studio.canvas.piece.layer().expect("a layer").pixels(), &image::imageops::flip_horizontal(&before));
+    assert_eq!(key(&mut studio, "H", true, false), Then::Show);
+    assert_eq!(studio.canvas.piece.layer().expect("a layer").pixels(), &image::imageops::rotate180(&before));
+    steps += 2;
+
+    // Saved, it opens as it shows.
+    let (_, dir) = scratch("transform");
+    let path = studio.canvas.piece.save(Some(&dir.join("turned"))).expect("saved");
+    let doc = zyme_format::open(&path).expect("opened");
+    let layer = studio.canvas.piece.layer().expect("a layer");
+    assert_eq!(doc.layers[0].pixels(), layer.pixels());
+    assert_eq!((doc.layers[0].props.x, doc.layers[0].props.y), (layer.props.x, layer.props.y));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Every step undone, the layer is as it came in.
+    for _ in 0..steps {
+        assert_eq!(key(&mut studio, "z", false, true), Then::Show);
+    }
+    assert_eq!(studio.canvas.piece.layer().expect("a layer").pixels(), &source);
+    assert_eq!(studio.canvas.piece.layer_rect(), at);
+}

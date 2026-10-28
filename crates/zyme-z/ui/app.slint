@@ -19,7 +19,9 @@
 // the current layer's mask commands; Erase on a mask has a Restore toggle.
 // Mirror's control (its switch, Y; the axis, vertical, horizontal or both;
 // and Mirror duplicate, Shift + Y) sits along the top; a layer linked as a
-// twin says "twin" in its row, lit while Mirror is on.
+// twin says "twin" in its row, lit while Mirror is on. Flip H and Flip V
+// (H, Shift + H) sit beside it; Move's settings say how it turns (just
+// outside a corner) and distorts (Mod on a corner) ([90]).
 // Open image… (chosen in Files' picker), Settings, Canvas size…, New,
 // Cut out subject (zyme-matte on the current layer, on a thread of its own:
 // its subject becomes the selection; the button reads "Cutting out…" while
@@ -239,6 +241,10 @@ export component App inherits AppWindow {
     in-out property <bool> contiguous: true;
     // The selection tool's line under its settings.
     in property <string> selector-hint;
+    // Move is in hand, and its line: the handles, turning, distorting and
+    // flipping ([90]).
+    in property <bool> move-tool;
+    in property <string> move-hint;
     // The Shape tool's ([88]): its picker, the brightness threshold and
     // softness for Shape from layer brightness, and the library's folder.
     in property <bool> shape;
@@ -298,6 +304,8 @@ export component App inherits AppWindow {
     callback mirror-toggled();
     callback axis-chosen(int);
     callback mirror-duplicate();
+    // Flip H (true) or Flip V ([90]).
+    callback flip(bool);
     callback layer-chosen(int);
     // A row's thumbnail: its pixels (`false`) or its mask (`true`).
     callback thumb-chosen(int, bool);
@@ -470,6 +478,22 @@ export component App inherits AppWindow {
                             text: "Duplicate";
                             clicked => { root.mirror-duplicate(); keys.focus(); }
                             changed hovered => { root.hover(self.hovered, "Mirror duplicate: a flipped twin of the layer across the axis, linked — Shift+Y", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: 2px;
+                        ZButton {
+                            text: "Flip H";
+                            clicked => { root.flip(true); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Flip the layer horizontal — H", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Flip V";
+                            clicked => { root.flip(false); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Flip the layer vertical — Shift+H", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                     }
                 }
@@ -696,6 +720,12 @@ export component App inherits AppWindow {
                                 keys.focus();
                             }
                         }
+                    }
+                    if root.move-tool: Text {
+                        text: root.move-hint;
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
                     }
                     if CanvasState.selector: Text {
                         text: root.selector-hint;

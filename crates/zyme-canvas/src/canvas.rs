@@ -36,6 +36,7 @@ use crate::camera::{Camera, Hand};
 use crate::history::Cap;
 use crate::keys::{CanvasKey, SelectKey, ShiftKey};
 use crate::mask;
+use crate::mirror::Flip;
 use crate::outline::{self, Finish, Lasso, Marquee, Outline, Trace};
 use crate::piece::{Anchor, Piece};
 use crate::rect::Rect;
@@ -46,6 +47,7 @@ use crate::selection::{self, Combine, Selection};
 use crate::shapes::{Frame, Grab, Placement, Stencil};
 use crate::smudge::Smudge;
 use crate::tool::{Budget, Kind, Tool, Unlimited};
+use crate::transform::{self, Grab as Take, Pose, Quad};
 use crate::warp::{self, Bend, Lattice};
 
 /// How near a press must be to a warp node or a resize handle to take it,
@@ -87,6 +89,10 @@ enum Stroke {
         to: Rect,
         stale: bool,
     },
+    /// Move's press just outside a corner (a turn) or Mod on one (a
+    /// distort), with transforms on ([90]): the four corners follow the
+    /// drag, and the release maps the pixels onto them once.
+    Pose(Box<Posing>),
     /// A Marquee or Lasso press: the outline (`Canvas::outline`) follows
     /// the drag. A polygon lasso's press places its newest corner.
     Outline,
@@ -134,6 +140,35 @@ enum Stroke {
         /// The lattice has moved since the layer last showed it.
         stale: bool,
     },
+}
+
+/// A turn or a distort under way ([90], `transform`).
+struct Posing {
+    take: Take,
+    /// The press, on the canvas, and the corners then and now, on the
+    /// canvas.
+    from: (f32, f32),
+    start: Quad,
+    to: Quad,
+    /// What the corners map: the layer's kept pose, or its pixels as the
+    /// press found them. The drag previews from it and the release maps
+    /// it once; its corners are as the press found them, for a back-out.
+    pose: Pose,
+    /// The pose was kept (so it goes back, on a back-out), and the layer's
+    /// pixels then, which aren't the pose's source.
+    kept: bool,
+    held: Option<RgbaImage>,
+    /// The layer's corner, its mask and its kept warp at the press, for a
+    /// back-out.
+    at: (i32, i32),
+    mask: Option<zyme_format::Mask>,
+    bend: Option<Bend>,
+    /// As a resize's: the display scale, fixed at the press, and the
+    /// source (and its mask) averaged down near it.
+    scale: f32,
+    small: Option<RgbaImage>,
+    mask_small: Option<RgbaImage>,
+    stale: bool,
 }
 
 /// Shift + drag on the canvas resizing the brush (`core/app-feel.md` §3.4):
@@ -217,6 +252,10 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     placement: Option<Placement>,
     /// Erase on a mask restores (paints white) rather than conceals.
     pub restore: bool,
+    /// Move turns (just outside a corner) and distorts (Mod on a corner)
+    /// the layer ([90], `transform`): off unless an app turns it on, so
+    /// Promise's Move stays as it was.
+    pub transforms: bool,
     /// A brush stroke on the current layer's mask: the mask as opaque grey
     /// (`mask::proxy`), which the stroke works and the mask is copied
     /// back from.
@@ -270,6 +309,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             stencil: None,
             placement: None,
             restore: false,
+            transforms: false,
             mask_stroke: None,
         }
     }
@@ -358,7 +398,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// Space still pans.
     pub fn pointer_down(&mut self, x: f32, y: f32, control: bool) -> Option<Pressed> {
         let command = control || self.hand.control();
-        if self.hand.space() || (command && !self.tool.kind().makes_selection()) {
+        // Mod on one of the layer's corners distorts it, not pans.
+        let corner = command && !self.hand.space() && {
+            let (cx, cy) = self.camera.to_canvas(x, y);
+            self.distorts_at(cx, cy)
+        };
+        if self.hand.space() || (command && !self.tool.kind().makes_selection() && !corner) {
             self.pan = Some(((x, y), self.camera.origin()));
             return None;
         }
@@ -641,6 +686,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 Some(
                     Stroke::Move { .. }
                         | Stroke::Scale { .. }
+                        | Stroke::Pose(_)
                         | Stroke::Warp { bent: false, .. }
                         | Stroke::Wand { .. }
                         | Stroke::Quick { .. }
@@ -651,7 +697,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// A warp or a layer resize is being dragged, so the current layer may
     /// hold its preview, not its pixels, until the release: a save waits.
     pub fn previewing(&self) -> bool {
-        matches!(self.stroke, Some(Stroke::Warp { bent: true, .. } | Stroke::Scale { .. }))
+        matches!(self.stroke, Some(Stroke::Warp { bent: true, .. } | Stroke::Scale { .. } | Stroke::Pose(_)))
     }
 
     /// Esc during a press that hasn't marked: it's abandoned, and what it
@@ -707,6 +753,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             Some(Stroke::Warp { bend, .. }) => self.piece.keep_bend(bend),
             // The layer as the press found it, byte for byte, and its warp.
             Some(Stroke::Scale { start, source, bend, mask, .. }) => self.unscale(start, source, bend, mask),
+            Some(Stroke::Pose(posing)) => self.unpose(*posing),
             _ => {}
         }
         self.piece.drop_below();
@@ -728,6 +775,30 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             self.piece.keep_bend(bend);
         }
         self.piece.touch(old.union(start));
+    }
+
+    /// Puts the current layer back as a turn's or distort's press found
+    /// it: its pixels, mask and corner, and its kept pose or warp.
+    fn unpose(&mut self, posing: Posing) {
+        let Posing { pose, kept, held, at, mask, bend, .. } = posing;
+        let old = self.piece.layer_rect();
+        let pixels = match held {
+            Some(pixels) => pixels,
+            None => pose.source.clone(),
+        };
+        let back = Rect::sized(at.0, at.1, pixels.width(), pixels.height());
+        if let Some(layer) = self.piece.layer_mut() {
+            layer.set_pixels(pixels);
+            layer.mask = mask;
+            (layer.props.x, layer.props.y) = at;
+        }
+        self.piece.repixeled();
+        if kept {
+            self.piece.keep_pose(pose);
+        } else if let Some(bend) = bend {
+            self.piece.keep_bend(bend);
+        }
+        self.piece.touch(old.union(back));
     }
 
     /// The current tool's settings for a stroke that starts now, with the
@@ -790,7 +861,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             (true, true) => Effect::Flat(mask::REVEAL),
         };
         self.stroke = match kind {
-            Kind::Move => self.grip(x, y).or(Some(Stroke::Move { from: (x, y), start: at })),
+            Kind::Move => self.grip(x, y, command).or(Some(Stroke::Move { from: (x, y), start: at })),
             Kind::Blur => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Blur(settings.radius), settings))),
             Kind::Noise => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Noise(fastrand::u64(..)), settings))),
             Kind::Erase => Some(Stroke::Reveal(Reveal::begin(pixels, erase, settings))),
@@ -1062,12 +1133,26 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     }
 
     /// A Move press at (`x`, `y`) on the canvas: the handle of the current
-    /// layer it takes, within 14 screen px, as a resize. Anywhere else it's
-    /// a move.
-    fn grip(&mut self, x: f32, y: f32) -> Option<Stroke> {
+    /// layer it takes, within 14 screen px, as a resize. With transforms
+    /// on, Mod (`command`) on a corner of the layer distorts it, and a
+    /// press just outside a corner (past the handles, within `TURN_REACH`
+    /// screen px) turns it. Anywhere else it's a move.
+    fn grip(&mut self, x: f32, y: f32, command: bool) -> Option<Stroke> {
         let start = self.grips()?;
         let zoom = self.camera.zoom();
-        let handle = Handle::at(start, x, y, HANDLE_REACH / zoom)?;
+        let handle = Handle::at(start, x, y, HANDLE_REACH / zoom);
+        if let Some(quad) = self.quad().filter(|_| self.transforms) {
+            let take = if command {
+                transform::corner_at(&quad, x, y, HANDLE_REACH / zoom).map(Take::Corner)
+            } else {
+                (handle.is_none() && transform::turns_at(&quad, x, y, transform::TURN_REACH / zoom))
+                    .then_some(Take::Turn)
+            };
+            if let Some(take) = take {
+                return self.pose_stroke(take, (x, y), quad);
+            }
+        }
+        let handle = handle?;
         let layer = self.piece.layer()?;
         let source = layer.pixels().clone();
         let mask = layer.mask.clone();
@@ -1091,6 +1176,97 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             to: start,
             stale: false,
         })
+    }
+
+    /// A turn or distort's press: the layer's kept pose, or a fresh one of
+    /// its pixels and mask as they are, and the source averaged down for
+    /// the drag's previews.
+    fn pose_stroke(&mut self, take: Take, from: (f32, f32), quad: Quad) -> Option<Stroke> {
+        let kept = self.piece.take_pose();
+        let bend = if kept.is_none() { self.piece.take_bend() } else { None };
+        let layer = self.piece.layer()?;
+        let at = (layer.props.x, layer.props.y);
+        let mask = layer.mask.clone();
+        let (pose, held) = match kept {
+            Some(pose) => (pose, Some(layer.pixels().clone())),
+            None => {
+                let source = layer.pixels().clone();
+                let (width, height) = source.dimensions();
+                let proxy = mask.as_ref().map(|mask| mask::proxy(mask.covering(width, height).pixels()));
+                (Pose::new(source, proxy), None)
+            }
+        };
+        let scale = self.camera.zoom().min(1.0);
+        let small = transform::level(&pose.source, &quad, scale);
+        let mask_small = pose.mask.as_ref().and_then(|mask| transform::level(mask, &quad, scale));
+        Some(Stroke::Pose(Box::new(Posing {
+            take,
+            from,
+            start: quad,
+            to: quad,
+            kept: held.is_some(),
+            pose,
+            held,
+            at,
+            mask,
+            bend,
+            scale,
+            small,
+            mask_small,
+            stale: false,
+        })))
+    }
+
+    /// The current layer's four corners on the canvas, while Move is in
+    /// hand: where a turn or distort under way has them, or its kept
+    /// pose's, or its rectangle's.
+    pub fn quad(&self) -> Option<Quad> {
+        if let Some(Stroke::Pose(posing)) = &self.stroke {
+            return Some(posing.to);
+        }
+        let rect = self.grips()?;
+        Some(match self.piece.pose() {
+            Some(pose) => transform::offset(&pose.corners, rect.x0 as f32, rect.y0 as f32),
+            None => transform::rect_corners(rect),
+        })
+    }
+
+    /// The corners a turn or distort acts on, for the view's cursor, while
+    /// transforms are on; none otherwise.
+    pub fn corners(&self) -> Vec<(f32, f32)> {
+        self.quad().filter(|_| self.transforms).map(Vec::from).unwrap_or_default()
+    }
+
+    /// A Mod press at (`x`, `y`) on the canvas would distort a corner of
+    /// the current layer, not pan.
+    pub fn distorts_at(&self, x: f32, y: f32) -> bool {
+        self.transforms
+            && self.budget.can_use(self.tool)
+            && self
+                .quad()
+                .is_some_and(|quad| transform::corner_at(&quad, x, y, HANDLE_REACH / self.camera.zoom()).is_some())
+    }
+
+    /// Mod is held with transforms on and Move in hand, so a press on a
+    /// corner distorts it (the view's cursor there says so).
+    pub fn corner_mod(&self) -> bool {
+        self.transforms && self.tool.kind() == Kind::Move && self.hand.control() && !self.hand.space()
+    }
+
+    /// A turn is being dragged (the view's cursor shows it).
+    pub fn turning(&self) -> bool {
+        matches!(&self.stroke, Some(Stroke::Pose(posing)) if posing.take == Take::Turn)
+    }
+
+    /// A turn or a distort is being dragged.
+    pub fn posing(&self) -> bool {
+        matches!(self.stroke, Some(Stroke::Pose(_)))
+    }
+
+    /// Flip horizontal (`across`) or vertical (`down`): the current layer
+    /// flipped in place (`Piece::flip`). One undo step; not during a press.
+    pub fn flip(&mut self, flip: Flip) -> bool {
+        !self.pressing() && self.piece.flip(flip)
     }
 
     /// The current layer's bounds, where its handles are, while a Move tool
@@ -1182,6 +1358,19 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                     self.piece.unsaved = true;
                     // With Mirror on, its twins move with it, live.
                     self.piece.follow_twins();
+                }
+            }
+            // Only the corners move here; the frame draws them.
+            Stroke::Pose(posing) => {
+                let now = match posing.take {
+                    Take::Turn => Some(transform::turned(&posing.start, posing.from, (x, y), keep)),
+                    Take::Corner(corner) => {
+                        let (dx, dy) = (x - posing.from.0, y - posing.from.1);
+                        transform::distorted(&posing.start, corner, dx, dy, keep)
+                    }
+                };
+                if let Some(now) = now.filter(|now| *now != posing.to) {
+                    (posing.to, posing.stale) = (now, true);
                 }
             }
             // Only the rectangle moves here; the frame draws it.
@@ -1290,6 +1479,84 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.piece.touch(old.union(to));
     }
 
+    /// Shows the turn or distort being dragged, if its corners have moved:
+    /// the layer mapped onto them at the drag's display scale, only where
+    /// the view is, stretched back to full size to stand in the layer, as a
+    /// resize shows its preview. The bounds are the release's.
+    fn preview_pose(&mut self) {
+        let Some(Stroke::Pose(posing)) = &mut self.stroke else { return };
+        if !std::mem::take(&mut posing.stale) {
+            return;
+        }
+        let rect = transform::bounds(&posing.to);
+        let (width, height) = ((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
+        let scale = posing.scale;
+        let shown = |full: u32| ((full as f32 * scale).ceil() as u32).clamp(1, full);
+        let (pw, ph) = (shown(width), shown(height));
+        // The view, in the preview's own pixels, a pixel wider each way.
+        let window = self.camera.seen().map(|[x0, y0, x1, y1]| {
+            let at = |v: f32, from: i32, size: u32, full: u32| ((v - from as f32) * size as f32 / full as f32).max(0.0);
+            [
+                (at(x0, rect.x0, pw, width).floor() as u32).saturating_sub(1),
+                (at(y0, rect.y0, ph, height).floor() as u32).saturating_sub(1),
+                at(x1, rect.x0, pw, width).ceil() as u32 + 1,
+                at(y1, rect.y0, ph, height).ceil() as u32 + 1,
+            ]
+        });
+        let to = posing.to;
+        let (preview, _) = transform::render(posing.small.as_ref().unwrap_or(&posing.pose.source), &to, scale, window);
+        // The mask maps with the pixels.
+        let mask = posing.pose.mask.as_ref().map(|mask| {
+            let (shown, _) = transform::render(posing.mask_small.as_ref().unwrap_or(mask), &to, scale, window);
+            stand_in(&shown, width, height)
+        });
+        let old = self.piece.layer_rect();
+        let Some(layer) = self.piece.layer_mut() else { return };
+        set_mask(layer, mask);
+        if preview.dimensions() == (width, height) {
+            layer.set_pixels(preview);
+            self.piece.repixeled();
+        } else {
+            let reuse = std::mem::take(layer.pixels_mut());
+            layer.set_pixels(warp::enlarge(&preview, width, height, reuse));
+            self.piece.repixeled_as(&preview);
+        }
+        if let Some(layer) = self.piece.layer_mut() {
+            (layer.props.x, layer.props.y) = (rect.x0, rect.y0);
+        }
+        self.piece.touch(old.union(rect));
+    }
+
+    /// A turn or distort ends: the pose's source mapped once, at full
+    /// resolution, onto the corners under the hand (from the source
+    /// averaged down if they shrink it), and the pose kept with them, so
+    /// the next turn or distort starts from the same source and doesn't
+    /// compound the blur. It spends nothing, and a kept warp ends. A drag
+    /// that ends where it started leaves the layer as it was.
+    fn commit_pose(&mut self, posing: Posing) {
+        if posing.to == posing.start {
+            return self.unpose(posing);
+        }
+        let Posing { to, pose, .. } = posing;
+        let mapped = |source: &RgbaImage| {
+            let level = transform::level(source, &to, 1.0);
+            transform::render(level.as_ref().unwrap_or(source), &to, 1.0, None)
+        };
+        let (pixels, rect) = mapped(&pose.source);
+        let mask = pose.mask.as_ref().map(|mask| mask::read_back(&mapped(mask).0));
+        let old = self.piece.layer_rect();
+        if let Some(layer) = self.piece.layer_mut() {
+            set_mask(layer, mask);
+            layer.set_pixels(pixels);
+            (layer.props.x, layer.props.y) = (rect.x0, rect.y0);
+        }
+        self.piece.repixeled();
+        self.piece.touch(old.union(rect));
+        let corners = transform::offset(&to, -rect.x0 as f32, -rect.y0 as f32);
+        self.piece.keep_pose(Pose { corners, ..pose });
+        self.piece.unsaved = true;
+    }
+
     /// A layer resize ends: the layer as it was at the press, resampled once
     /// at full resolution to the rectangle under the hand. It spends
     /// nothing, and its kept warp ends: the resampled layer is just pixels.
@@ -1320,6 +1587,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         match &mut self.stroke {
             Some(Stroke::Warp { stale, bent: true, .. }) => *stale = true,
             Some(Stroke::Scale { stale, .. }) => *stale = true,
+            Some(Stroke::Pose(posing)) => posing.stale = true,
             _ => return false,
         }
         !std::mem::replace(&mut self.frame_due, true)
@@ -1363,6 +1631,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.preview_quick();
         self.preview_warp();
         self.preview_scale();
+        self.preview_pose();
         self.piece.redraw()
     }
 
@@ -1418,6 +1687,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 self.commit_scale(start, (source, mask_source), (bend, mask), to);
                 false
             }
+            Stroke::Pose(posing) => {
+                self.commit_pose(*posing);
+                false
+            }
             Stroke::Move { .. }
             | Stroke::Outline
             | Stroke::Wand { .. }
@@ -1451,11 +1724,22 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
     }
 
+    /// The corners to show as nodes and an outline, with Move in hand:
+    /// those a turn or distort is dragging, or the kept pose's (a layer
+    /// that's only its rectangle shows its handles alone).
+    fn posed(&self) -> Option<Quad> {
+        let shows = self.posing() || (self.transforms && self.piece.pose().is_some());
+        self.quad().filter(|_| shows)
+    }
+
     /// The lattice's nodes, in canvas pixels; none when there's no lattice to
     /// show.
     pub fn nodes(&self) -> Vec<(f32, f32)> {
         if let Some(placement) = &self.placement {
             return placement.nodes(self.camera.zoom());
+        }
+        if let Some(quad) = self.posed() {
+            return Vec::from(quad);
         }
         let Some((lattice, at)) = self.lattice() else { return Vec::new() };
         lattice.nodes().iter().map(|&(x, y)| (x + at.0 as f32, y + at.1 as f32)).collect()
@@ -1466,6 +1750,14 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     pub fn guides(&self) -> String {
         if let Some(placement) = &self.placement {
             return placement.guides(self.camera.zoom());
+        }
+        if let Some(quad) = self.posed() {
+            let mut path = String::new();
+            for (i, (x, y)) in quad.into_iter().chain([quad[0]]).enumerate() {
+                let command = if i == 0 { 'M' } else { 'L' };
+                path.push_str(&format!("{command} {x:.1} {y:.1} "));
+            }
+            return path;
         }
         let Some((lattice, at)) = self.lattice() else { return String::new() };
         let mut path = String::new();
@@ -4172,5 +4464,278 @@ mod tests {
         plain.tool = Kind::Erase;
         drag_stroke(&mut plain, (790.0, 1000.0), (810.0, 1000.0), 2);
         assert_eq!(mirrored(&plain), Ok(()), "undo off");
+    }
+
+    /// An opaque noisy 300 × 240 layer with Move in hand, transforms on and
+    /// undo on, the camera at `zoom`: opaque, so a quarter turn can be
+    /// compared with the pixels turned.
+    fn transforming(zoom: f32) -> (Studio, RgbaImage) {
+        let mut studio = studio_at_zoom(zoom);
+        studio.tool = Kind::Move;
+        studio.transforms = true;
+        let mut rng = fastrand::Rng::with_seed(90);
+        let pixels = RgbaImage::from_fn(300, 240, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+        studio.piece.place("noisy".to_owned(), pixels.clone(), String::new());
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        (studio, pixels)
+    }
+
+    /// Turns the current layer by `degrees` (clockwise on screen), from a
+    /// press 20 screen px out past its top right corner, round its centre,
+    /// a frame between each step, through the screen; Shift held if `snap`.
+    fn turn(studio: &mut Studio, degrees: f32, snap: bool) {
+        let quad = studio.quad().expect("corners");
+        let (cx, cy) = transform::centre(&quad);
+        let (kx, ky) = quad[1];
+        let length = (kx - cx).hypot(ky - cy);
+        let reach = length + 20.0 / studio.camera.zoom();
+        let start = (ky - cy).atan2(kx - cx);
+        let at = |s: &Studio, angle: f32| s.camera.to_screen(cx + reach * angle.cos(), cy + reach * angle.sin());
+        studio.shift.set(snap);
+        let (sx, sy) = at(studio, start);
+        studio.pointer_down(sx, sy, false);
+        assert!(studio.turning(), "a press just outside the corner turns");
+        for step in 1..=3 {
+            let (x, y) = at(studio, start + (degrees * step as f32 / 3.0).to_radians());
+            studio.pointer_moved(x, y);
+            studio.frame();
+        }
+        studio.pointer_up();
+        studio.shift.set(false);
+    }
+
+    /// Mod + drags `corner` of the current layer by (`dx`, `dy`) canvas
+    /// pixels, through the screen; Shift held if `skew`.
+    fn distort(studio: &mut Studio, corner: usize, (dx, dy): (f32, f32), skew: bool) {
+        let (x, y) = studio.quad().expect("corners")[corner];
+        let zoom = studio.camera.zoom();
+        let (sx, sy) = studio.camera.to_screen(x, y);
+        studio.shift.set(skew);
+        studio.pointer_down(sx, sy, true);
+        assert!(studio.posing() && !studio.panning(), "Mod on a corner distorts, not pans");
+        for step in 1..=3 {
+            let t = step as f32 / 3.0;
+            studio.pointer_moved(sx + dx * zoom * t, sy + dy * zoom * t);
+            studio.frame();
+        }
+        studio.pointer_up();
+        studio.shift.set(false);
+    }
+
+    fn near(a: (f32, f32), b: (f32, f32)) -> bool {
+        (a.0 - b.0).abs() < 1e-2 && (a.1 - b.1).abs() < 1e-2
+    }
+
+    fn within_one(a: &RgbaImage, b: &RgbaImage) -> bool {
+        a.dimensions() == b.dimensions()
+            && a.pixels().zip(b.pixels()).all(|(a, b)| a.0.iter().zip(b.0).all(|(a, b)| a.abs_diff(b) <= 1))
+    }
+
+    /// A quarter turn (Shift snapping it there) turns the layer about its
+    /// centre and maps its pixels once: they're the pixels turned. Two
+    /// eighth turns come to the same, since the second starts from the
+    /// pose the first kept, not from its result. Each is one undo step,
+    /// and undo puts the layer back byte for byte and drops the pose.
+    #[test]
+    fn a_turn_maps_the_pixels_once_and_undoes() {
+        let (mut studio, source) = transforming(1.0);
+        let before = state(&studio);
+        let at = studio.piece.layer_rect();
+        turn(&mut studio, 88.0, true);
+        let now = studio.piece.layer_rect();
+        assert_eq!(now, Rect::sized(at.x0 + 30, at.y0 - 30, 240, 300), "about the centre");
+        let turned = image::imageops::rotate90(&source);
+        assert!(within_one(studio.piece.layer().expect("a layer").pixels(), &turned), "the pixels turned");
+        assert!(studio.piece.pose().is_some(), "the pose is kept");
+        assert!(studio.piece.unsaved);
+        let after = state(&studio);
+        assert!(studio.undo());
+        assert_eq!(state(&studio), before, "undone");
+        assert!(studio.piece.pose().is_none(), "undo drops the pose");
+        assert!(studio.redo());
+        assert_eq!(state(&studio), after, "redone");
+
+        let (mut twice, _) = transforming(1.0);
+        turn(&mut twice, 44.0, true);
+        assert_eq!(twice.piece.layer_rect().x1 - twice.piece.layer_rect().x0, 382, "45°: the diagonal's width");
+        turn(&mut twice, 47.0, true);
+        assert_eq!(twice.piece.layer_rect(), now);
+        assert!(within_one(twice.piece.layer().expect("a layer").pixels(), &turned), "no blur compounded");
+        assert!(twice.undo());
+        assert!(twice.undo());
+        assert_eq!(twice.piece.layer().map(|layer| layer.pixels().clone()), Some(source));
+    }
+
+    /// Mod + drag on each corner moves that corner alone; the layer covers
+    /// the new quad, and its corners are where they were dragged. Shift
+    /// keeps the corner on an edge. Each is one undo step.
+    #[test]
+    fn each_corner_distorts_alone_and_undoes() {
+        for corner in 0..4 {
+            let (mut studio, _) = transforming(0.5);
+            let before = state(&studio);
+            let start = studio.quad().expect("corners");
+            distort(&mut studio, corner, (37.0, -23.0), false);
+            let quad = studio.quad().expect("corners");
+            for i in 0..4 {
+                let expected = if i == corner { (start[i].0 + 37.0, start[i].1 - 23.0) } else { start[i] };
+                assert!(near(quad[i], expected), "corner {corner}: {quad:?}");
+            }
+            assert_eq!(studio.piece.layer_rect(), transform::bounds(&quad), "corner {corner}");
+            assert_eq!(studio.nodes(), Vec::from(quad), "the kept corners show");
+            assert!(studio.undo());
+            assert_eq!(state(&studio), before, "corner {corner} undone");
+        }
+        let (mut studio, _) = transforming(1.0);
+        let start = studio.quad().expect("corners");
+        distort(&mut studio, 2, (40.0, 6.0), true);
+        let quad = studio.quad().expect("corners");
+        assert!(near(quad[2], (start[2].0 + 40.0, start[2].1)), "skewed along the bottom edge: {quad:?}");
+    }
+
+    /// A turn previews at the zoom and the release keeps its rectangle,
+    /// only sharper; a distort past folding stops at the last good quad.
+    #[test]
+    fn a_turn_previews_with_the_releases_bounds() {
+        let (mut studio, _) = transforming(0.5);
+        let quad = studio.quad().expect("corners");
+        let (cx, cy) = transform::centre(&quad);
+        let (kx, ky) = quad[0];
+        let (sx, sy) = studio.camera.to_screen(kx - 20.0, ky - 20.0);
+        studio.pointer_down(sx, sy, false);
+        assert!(studio.turning());
+        let (ex, ey) = studio.camera.to_screen(cx - 300.0, cy + 40.0);
+        studio.pointer_moved(ex, ey);
+        studio.frame();
+        assert!(studio.previewing());
+        let shown = studio.piece.layer_rect();
+        studio.pointer_up();
+        assert_eq!(studio.piece.layer_rect(), shown);
+
+        let (mut studio, _) = transforming(1.0);
+        distort(&mut studio, 0, (400.0, 300.0), false);
+        assert!(transform::convex(&studio.quad().expect("corners")), "never folds");
+    }
+
+    /// Esc during a turn or a distort puts the layer back as the press
+    /// found it, its kept pose with it.
+    #[test]
+    fn esc_puts_a_turned_layer_back() {
+        let (mut studio, _) = transforming(1.0);
+        turn(&mut studio, 30.0, false);
+        let (before, pose) = (state(&studio), studio.piece.pose().map(|pose| pose.corners));
+        for command in [false, true] {
+            let quad = studio.quad().expect("corners");
+            let (x, y) = if command { quad[3] } else { (quad[1].0 + 12.0, quad[1].1 - 12.0) };
+            let (sx, sy) = studio.camera.to_screen(x, y);
+            studio.pointer_down(sx, sy, command);
+            assert!(studio.posing(), "{command}");
+            studio.pointer_moved(sx + 60.0, sy + 25.0);
+            studio.frame();
+            studio.key(CanvasKey::BackOut);
+            studio.pointer_up();
+            assert_eq!(state(&studio), before, "{command}");
+            assert_eq!(studio.piece.pose().map(|pose| pose.corners), pose);
+        }
+    }
+
+    /// Flip horizontal and vertical swap the pixels and the mask exactly,
+    /// in place; twice is as before; each is one undo step. A turned
+    /// layer's pose flips with it, so the next turn still starts from it.
+    #[test]
+    fn flips_are_exact_and_undo() {
+        let (mut studio, source) = transforming(1.0);
+        let half = Selection::new(mask(Rect { x0: 0, y0: 0, x1: 800, y1: 2000 }));
+        assert!(studio.piece.add_mask(half.as_ref()));
+        let at = studio.piece.layer_rect();
+        let mask_before = studio.piece.layer().and_then(|layer| layer.mask.clone()).expect("a mask");
+        let before = whole(&studio);
+        assert!(studio.flip(Flip { across: true, down: false }));
+        let layer = studio.piece.layer().expect("a layer");
+        assert_eq!(*layer.pixels(), image::imageops::flip_horizontal(&source));
+        let (w, h) = layer.pixels().dimensions();
+        let flipped = layer.mask.as_ref().expect("a mask").covering(w, h);
+        let original = mask_before.covering(w, h);
+        assert_eq!(*flipped.pixels(), image::imageops::flip_horizontal(original.pixels()), "the mask with it");
+        assert_eq!(studio.piece.layer_rect(), at, "in place");
+        assert!(studio.flip(Flip { across: false, down: true }));
+        assert_eq!(*studio.piece.layer().expect("a layer").pixels(), image::imageops::rotate180(&source));
+        assert!(studio.undo());
+        assert!(studio.undo());
+        assert_eq!(whole(&studio), before);
+        assert!(studio.redo());
+        assert!(studio.flip(Flip { across: true, down: false }));
+        assert_eq!(*studio.piece.layer().expect("a layer").pixels(), source, "twice is as before");
+
+        let (mut studio, _) = transforming(1.0);
+        turn(&mut studio, 30.0, false);
+        let corners = studio.piece.pose().expect("a pose").corners;
+        let (w, _) = studio.piece.layer().expect("a layer").pixels().dimensions();
+        assert!(studio.flip(Flip { across: true, down: false }));
+        let mirrored = studio.piece.pose().expect("the pose flips").corners;
+        assert!(near(mirrored[0], (w as f32 - corners[0].0, corners[0].1)));
+        assert!(!studio.flip(Flip::NONE), "no flip, no step");
+    }
+
+    /// A turn or distort ends a kept warp lattice, as undo does; a brush
+    /// stroke, a resize or a warp ends a kept pose. Without transforms (an
+    /// app that never turns them on), Move only moves and resizes: a
+    /// press past a corner is a move, and Mod on a corner pans.
+    #[test]
+    fn transforms_and_the_kept_lattice() {
+        let (mut studio, _) = transforming(1.0);
+        studio.tool = Kind::Warp;
+        drag_node(&mut studio, 5, (20.0, 12.0));
+        assert!(studio.piece.bend().is_some());
+        studio.tool = Kind::Move;
+        turn(&mut studio, 20.0, false);
+        assert!(studio.piece.bend().is_none(), "the turn ended the lattice");
+        assert!(studio.piece.pose().is_some());
+        drag_handle(&mut studio, Handle::Right, (30.0, 0.0));
+        assert!(studio.piece.pose().is_none(), "a resize ends the pose");
+        turn(&mut studio, 20.0, false);
+        studio.tool = Kind::Warp;
+        drag_node(&mut studio, 5, (20.0, 12.0));
+        assert!(studio.piece.pose().is_none(), "a warp ends the pose");
+
+        let (mut plain, _) = transforming(1.0);
+        plain.transforms = false;
+        let quad = plain.quad().expect("corners");
+        let (sx, sy) = plain.camera.to_screen(quad[1].0 + 15.0, quad[1].1 - 15.0);
+        plain.pointer_down(sx, sy, false);
+        assert!(matches!(plain.stroke, Some(Stroke::Move { .. })), "a move");
+        plain.pointer_up();
+        let (sx, sy) = plain.camera.to_screen(quad[3].0, quad[3].1);
+        plain.pointer_down(sx, sy, true);
+        assert!(plain.panning(), "Mod pans");
+        plain.pointer_up();
+        assert!(plain.corners().is_empty());
+
+        // With them on, Mod away from a corner still pans.
+        let (mut studio, _) = transforming(1.0);
+        let (x, y) = studio.camera.to_screen(quad[0].0 + 80.0, quad[0].1 + 80.0);
+        studio.pointer_down(x, y, true);
+        assert!(studio.panning());
+        studio.pointer_up();
+    }
+
+    /// With Mirror on, a turn, a distort and a flip on a linked layer land
+    /// on its twins, mirrored, and undo with them.
+    #[test]
+    fn transforms_keep_twins_mirrored() {
+        let mut studio = mirror_studio(crate::mirror::Axis::Both);
+        studio.transforms = true;
+        studio.tool = Kind::Move;
+        let before = whole(&studio);
+        turn(&mut studio, 25.0, false);
+        assert_eq!(mirrored(&studio), Ok(()), "turned");
+        distort(&mut studio, 2, (30.0, 20.0), false);
+        assert_eq!(mirrored(&studio), Ok(()), "distorted");
+        assert!(studio.flip(Flip { across: false, down: true }));
+        assert_eq!(mirrored(&studio), Ok(()), "flipped");
+        for _ in 0..3 {
+            assert!(studio.undo());
+        }
+        assert_eq!(whole(&studio), before);
     }
 }
