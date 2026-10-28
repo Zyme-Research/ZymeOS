@@ -10,6 +10,16 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [93] #143 — /execute: every issue lands through a PR, merged only when checks pass (2026-10-28)
+What: `/execute` finds the repo's default branch instead of assuming `main`, and in a repo with CI (a workflow in `.github/workflows/`) routes `small` issues like `large` ones, on a `fix/NN-short-name` branch with a PR. The orchestrator merges only after `gh pr checks --watch` passes; a failing check, or no checks at all, is a new stop condition. Repos without CI keep the old route. `CONTEXT.md` §10 and `CLAUDE.md` give the new route (a revised [decided] item, struck through with the date).
+Where: PR (this one), plus the user-level `~/.claude/skills/execute/SKILL.md` and `~/.claude/agents/issue-executor.md`, which aren't in the repo
+Choices:
+- Branch prefix `fix/` for `small`, matching the `fix:` commit prefix small issues already used.
+- "Has CI" means at least one workflow file in `.github/workflows/` on the default branch.
+- The orchestrator polls `gh pr checks` for up to about 3 minutes until checks register (the watch exits 8, "pending", if started too early), then watches in the background; a cold build here takes about 34 minutes.
+- The stop report names the failing check and the PR. Merging stays `--squash` (#146 used a merge commit only to keep `.git-blame-ignore-revs` valid).
+Files: `CONTEXT.md`, `CLAUDE.md`, `~/.claude/skills/execute/SKILL.md`, `~/.claude/agents/issue-executor.md`.
+
 ## [92] #142 — CI: a PR check on Linux (fmt, Clippy, tests, cargo-deny) (2026-10-28)
 What: `.github/workflows/check.yml` runs on every PR and push to `master` (ubuntu-24.04): `cargo fmt --check`, `clippy -D warnings`, `cargo test`, and `cargo deny check` (new `deny.toml`) in a parallel job. To get `master` green, the workspace went through rustfmt for the first time (its own commit, in `.git-blame-ignore-revs`), and `Cargo.lock` bumps `pulldown-cmark` 0.13.5 (RUSTSEC-2026-0414, through Slint) and `clipboard-win` 5.4.3 (yanked). Clippy was already clean. Cold run 34 min, warm about 4 (`core/distro.md` §7, CI).
 Where: PR #146 (merged with a merge commit, so the formatting commit's SHA in `.git-blame-ignore-revs` holds)

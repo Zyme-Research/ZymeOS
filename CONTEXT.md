@@ -472,7 +472,7 @@ Keep the catalogue in sync whenever status or priority changes.
 
 - **Labels.** Every issue carries three: a **scope** (`small`, `large`, `rumination`), a **priority** (`p1`–`p5`) and a **status** (`proposed`, `approved`, `experiment`). The labels already exist on the repo; don't recreate them.
 - **Priority.** `p1` means other work depends on it; `p5` is nice to have and may not make it.
-- **Scope decides the route.** `small` is committed straight to `master`. `large` gets a branch and a PR. `rumination` is a conversation, and what it produces is new issues rather than code.
+- **Scope decides the route.** ~~`small` is committed straight to `master`. `large` gets a branch and a PR.~~ *Revised 28 October 2026* (`decisions-log.md`, #143): **every issue that changes the repo lands through a PR that passes CI** (`.github/workflows/check.yml`, `core/distro.md` §7): `small` on a `fix/NN-…` branch, `large` on `feature/NN-…`, each squash-merged once its checks pass. *A commit straight to `master` is only checked after it lands.* `small` still means little design and no rumination, not unreviewed. `rumination` is a conversation, and what it produces is new issues rather than code.
 - **Status.** Only the author promotes `proposed` to `approved` or `experiment`. *Agents may propose work, but never sign it off.*
 - **Order and dependencies.** Titles carry an order prefix, as in `[03] Short title`. Dependencies go in the body as `Depends on: [02], [05]`.
 - **The work log.** Each completed issue gets an entry at the top of `WORKLOG.md`, in the same commit or PR as the work. *It's the compact history a fresh session reads instead of `git log`.*
