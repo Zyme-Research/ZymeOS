@@ -309,8 +309,13 @@ pub fn save(dir: &Path, doc: &mut Document) -> Result<(), Error> {
         });
         layer.chunk = Some(hash);
     }
-    let manifest =
-        Manifest { zyme: VERSION, width: doc.width, height: doc.height, derived_from: doc.derived_from.clone(), layers };
+    let manifest = Manifest {
+        zyme: VERSION,
+        width: doc.width,
+        height: doc.height,
+        derived_from: doc.derived_from.clone(),
+        layers,
+    };
     let json = serde_json::to_string_pretty(&manifest).map_err(Error::Manifest)?;
     write_atomic(&dir.join(MANIFEST), (json + "\n").as_bytes())
 }
@@ -492,7 +497,8 @@ fn composite(rows: &mut [u8], stride: usize, layer: &Layer, paint: &Paint, clip:
     // Both are inside their images: the ranges are the intersection.
     let onto = columns.start as usize * 4..columns.end as usize * 4;
     let from = (columns.start - x) as usize * 4..(columns.end - x) as usize * 4;
-    let backdrops = rows.chunks_exact_mut(stride).skip((lines.start - clip.1) as usize).take((lines.end - lines.start) as usize);
+    let backdrops =
+        rows.chunks_exact_mut(stride).skip((lines.start - clip.1) as usize).take((lines.end - lines.start) as usize);
     let sources = layer.pixels.chunks_exact(width as usize * 4).skip((lines.start - y) as usize);
     for (backdrop, source) in backdrops.zip(sources) {
         let (backdrop, source) = (&mut backdrop[onto.clone()], &source[from.clone()]);
@@ -797,7 +803,8 @@ mod tests {
         let loaded = load(&bundle).expect("load");
         assert_eq!(loaded.layers.len(), 1);
         assert_eq!(chunk_count(&bundle), 1, "a whole new bundle, not the old one's chunks plus");
-        let left: Vec<_> = fs::read_dir(&scratch.0).expect("read").filter_map(Result::ok).map(|e| e.file_name()).collect();
+        let left: Vec<_> =
+            fs::read_dir(&scratch.0).expect("read").filter_map(Result::ok).map(|e| e.file_name()).collect();
         assert_eq!(left, [std::ffi::OsString::from("test.zyme")], "nothing left beside it");
     }
 
@@ -1035,7 +1042,13 @@ mod tests {
                 source.props.opacity = opacity;
                 for &backdrop in backdrops {
                     let mut canvas = solid(width, 1, backdrop);
-                    composite(&mut canvas, width as usize * 4, &source, &Paint::new(&source), (0, 0, i64::from(width), 1));
+                    composite(
+                        &mut canvas,
+                        width as usize * 4,
+                        &source,
+                        &Paint::new(&source),
+                        (0, 0, i64::from(width), 1),
+                    );
                     for (x, pixel) in canvas.pixels().enumerate() {
                         let expected = blend_pixel(mode, Rgba(sources[x]), Rgba(backdrop), opacity);
                         assert_eq!(*pixel, expected, "{mode:?} at {opacity}: {:?} onto {backdrop:?}", sources[x]);
@@ -1050,10 +1063,12 @@ mod tests {
     /// shortcuts run.
     #[test]
     fn the_shortcuts_give_the_same_bytes() {
-        let every: Vec<[u8; 4]> = (0..=u16::MAX).map(|v| [(v >> 8) as u8, v as u8, (v >> 8) as u8 ^ 0x5a, v as u8]).collect();
+        let every: Vec<[u8; 4]> =
+            (0..=u16::MAX).map(|v| [(v >> 8) as u8, v as u8, (v >> 8) as u8 ^ 0x5a, v as u8]).collect();
         check_every_pair(&every, &[[0; 4], [255, 0, 128, 0]]);
         let opaque: Vec<[u8; 4]> = (0..=u8::MAX).map(|c| [c, 255 - c, c ^ 0x5a, 255]).collect();
-        let backdrops: Vec<[u8; 4]> = (0..=u16::MAX).step_by(7).map(|v| [(v >> 8) as u8, v as u8, v as u8 ^ 0xa5, v as u8]).collect();
+        let backdrops: Vec<[u8; 4]> =
+            (0..=u16::MAX).step_by(7).map(|v| [(v >> 8) as u8, v as u8, v as u8 ^ 0xa5, v as u8]).collect();
         check_every_pair(&opaque, &backdrops);
     }
 
@@ -1068,7 +1083,8 @@ mod tests {
             let mut doc = Document::new(width, height);
             for _ in 0..dice.below(6) {
                 let (w, h) = (dice.below(30) as u32, dice.below(30) as u32);
-                let mut layer = Layer::new("l", RgbaImage::from_fn(w, h, |_, _| Rgba(std::array::from_fn(|_| dice.byte()))));
+                let mut layer =
+                    Layer::new("l", RgbaImage::from_fn(w, h, |_, _| Rgba(std::array::from_fn(|_| dice.byte()))));
                 layer.props.x = dice.below(40) as i32 - 15;
                 layer.props.y = dice.below(40) as i32 - 15;
                 layer.props.blend = dice.pick(&MODES);
@@ -1105,7 +1121,8 @@ mod tests {
         let mut doc = Document::new(700, 500);
         for (i, mode) in MODES.into_iter().enumerate() {
             let (w, h) = (300 + dice.below(500) as u32, 200 + dice.below(400) as u32);
-            let mut layer = Layer::new("l", RgbaImage::from_fn(w, h, |_, _| Rgba(std::array::from_fn(|_| dice.byte()))));
+            let mut layer =
+                Layer::new("l", RgbaImage::from_fn(w, h, |_, _| Rgba(std::array::from_fn(|_| dice.byte()))));
             layer.props.x = dice.below(300) as i32 - 150;
             layer.props.y = dice.below(300) as i32 - 150;
             layer.props.blend = mode;
@@ -1135,7 +1152,8 @@ mod tests {
                 let mut doc = Document::new(width, height);
                 for _ in 0..dice.below(7) {
                     let (w, h) = (dice.below(30) as u32, dice.below(30) as u32);
-                    let mut layer = Layer::new("l", RgbaImage::from_fn(w, h, |_, _| Rgba(std::array::from_fn(|_| dice.byte()))));
+                    let mut layer =
+                        Layer::new("l", RgbaImage::from_fn(w, h, |_, _| Rgba(std::array::from_fn(|_| dice.byte()))));
                     layer.props.x = dice.below(40) as i32 - 15;
                     layer.props.y = dice.below(40) as i32 - 15;
                     layer.props.blend = dice.pick(&MODES);
@@ -1149,7 +1167,8 @@ mod tests {
         let mut banded = Document::new(700, 500);
         for (i, mode) in MODES.into_iter().enumerate() {
             let (w, h) = (300 + dice.below(500) as u32, 200 + dice.below(400) as u32);
-            let mut layer = Layer::new("l", RgbaImage::from_fn(w, h, |_, _| Rgba(std::array::from_fn(|_| dice.byte()))));
+            let mut layer =
+                Layer::new("l", RgbaImage::from_fn(w, h, |_, _| Rgba(std::array::from_fn(|_| dice.byte()))));
             layer.props.x = dice.below(300) as i32 - 150;
             layer.props.y = dice.below(300) as i32 - 150;
             layer.props.blend = mode;
@@ -1178,7 +1197,9 @@ mod tests {
                 // lower layers' flatten copied in, the rest composited over.
                 let mut view = noise.clone();
                 for (x, y, pixel) in below.enumerate_pixels() {
-                    if (area.x..area.x.saturating_add(area.width)).contains(&x) && (area.y..area.y.saturating_add(area.height)).contains(&y) {
+                    if (area.x..area.x.saturating_add(area.width)).contains(&x)
+                        && (area.y..area.y.saturating_add(area.height)).contains(&y)
+                    {
                         view.put_pixel(x, y, *pixel);
                     }
                 }

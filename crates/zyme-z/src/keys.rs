@@ -83,7 +83,9 @@ fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
 /// The tool in hand: the canvas's Esc and size keys, and Enter closing a
 /// polygon lasso.
 fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
-    keys::gesture(press, context.pressing, context.brush).or_else(|| keys::outline(press, context.tracing)).map(Action::Canvas)
+    keys::gesture(press, context.pressing, context.brush)
+        .or_else(|| keys::outline(press, context.tracing))
+        .map(Action::Canvas)
 }
 
 /// The window: the canvas's navigation keys and fit, undo and redo, the
@@ -117,7 +119,8 @@ fn window(press: &KeyPress, _: &Context) -> Option<Action> {
 /// The Keys sheet: every binding, as the keys and what they do.
 pub fn sheet() -> Vec<(String, String)> {
     let row = |keys: &str, what: &str| (keys.to_owned(), what.to_owned());
-    let mut rows: Vec<(String, String)> = tools::ALL.into_iter().map(|tool| row(tools::key(tool), tools::name(tool))).collect();
+    let mut rows: Vec<(String, String)> =
+        tools::ALL.into_iter().map(|tool| row(tools::key(tool), tools::name(tool))).collect();
     rows.push(row("I", "Import a picture at random"));
     rows.push(row(&format!("{MOD}+O"), "Open an image…"));
     rows.extend(keys::sheet());
@@ -212,13 +215,19 @@ mod tests {
         assert_eq!(dispatch(&mod_key("J", true), Context::default()), select(SelectKey::Cut));
         let delete = press(&char::from(Key::Delete).to_string());
         assert_eq!(dispatch(&delete, Context::default()), select(SelectKey::Delete));
-        assert_eq!(dispatch(&press(&char::from(Key::Backspace).to_string()), Context::default()), select(SelectKey::Delete));
+        assert_eq!(
+            dispatch(&press(&char::from(Key::Backspace).to_string()), Context::default()),
+            select(SelectKey::Delete)
+        );
         let feather = KeyPress { shift: true, ..press(&char::from(Key::F6).to_string()) };
         assert_eq!(dispatch(&feather, Context::default()), select(SelectKey::Feather));
         // The others keep theirs.
         assert_eq!(dispatch(&press("i"), Context::default()), Some(Action::Import));
         assert_eq!(dispatch(&mod_key("C", true), Context::default()), Some(Action::CanvasSize));
-        assert_eq!(dispatch(&mod_key("a", false), Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+        assert_eq!(
+            dispatch(&mod_key("a", false), Context { sheet: true, ..Context::default() }),
+            Some(Action::Swallow)
+        );
         let rows = sheet();
         assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+J") && what.starts_with("Copy")));
     }
@@ -228,7 +237,11 @@ mod tests {
         let export = KeyPress { command: true, ..press("e") };
         assert_eq!(dispatch(&export, Context::default()), Some(Action::Export));
         assert_eq!(dispatch(&KeyPress { command: true, shift: true, ..press("E") }, Context::default()), None);
-        assert_eq!(dispatch(&press("e"), Context::default()), Some(Action::Tool(Kind::Erase)), "plain E is still Erase");
+        assert_eq!(
+            dispatch(&press("e"), Context::default()),
+            Some(Action::Tool(Kind::Erase)),
+            "plain E is still Erase"
+        );
         assert_eq!(dispatch(&export, Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
         assert!(sheet().iter().any(|(keys, what)| *keys == format!("{MOD}+E") && what.starts_with("Export as PNG")));
     }
@@ -259,7 +272,10 @@ mod tests {
     fn the_size_keys_need_a_brush() {
         let brush = Context { brush: true, ..Context::default() };
         assert_eq!(dispatch(&press("["), brush), Some(Action::Canvas(CanvasKey::Size(-5.0))));
-        assert_eq!(dispatch(&KeyPress { shift: true, ..press("}") }, brush), Some(Action::Canvas(CanvasKey::Size(10.0))));
+        assert_eq!(
+            dispatch(&KeyPress { shift: true, ..press("}") }, brush),
+            Some(Action::Canvas(CanvasKey::Size(10.0)))
+        );
         assert_eq!(dispatch(&press("]"), Context::default()), None);
     }
 
@@ -267,7 +283,11 @@ mod tests {
     fn the_sheet_lists_every_tool() {
         let rows = sheet();
         for tool in tools::ALL {
-            assert!(rows.iter().any(|(keys, what)| keys == tools::key(tool) && what == tools::name(tool)), "{}", tools::name(tool));
+            assert!(
+                rows.iter().any(|(keys, what)| keys == tools::key(tool) && what == tools::name(tool)),
+                "{}",
+                tools::name(tool)
+            );
         }
     }
 }

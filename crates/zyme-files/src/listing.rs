@@ -233,11 +233,7 @@ pub fn size_label(bytes: u64) -> String {
         value /= 1000.0;
         unit += 1;
     }
-    if value < 9.95 {
-        format!("{value:.1} {}", UNITS[unit])
-    } else {
-        format!("{value:.0} {}", UNITS[unit])
-    }
+    if value < 9.95 { format!("{value:.1} {}", UNITS[unit]) } else { format!("{value:.0} {}", UNITS[unit]) }
 }
 
 /// Local time, to the minute. One fixed width, so the column reads straight down.
@@ -266,7 +262,8 @@ mod tests {
 
     #[test]
     fn folders_come_first_either_way() {
-        let mut entries = vec![entry("b.png", false, 5), entry("z", true, 0), entry("a.png", false, 9), entry("c", true, 0)];
+        let mut entries =
+            vec![entry("b.png", false, 5), entry("z", true, 0), entry("a.png", false, 9), entry("c", true, 0)];
         sort(&mut entries, Column::Name, false);
         assert_eq!(names(&entries), ["c", "z", "a.png", "b.png"]);
         sort(&mut entries, Column::Size, true);
@@ -297,7 +294,10 @@ mod tests {
         sort(&mut entries, Column::Name, false);
         let _ = fs::remove_dir_all(&dir);
         let summary: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.dir, e.kind.as_str())).collect();
-        assert_eq!(summary, [("empty.zyme", true, "folder"), ("photos", true, "folder"), ("collage.zyme", false, "zyme")]);
+        assert_eq!(
+            summary,
+            [("empty.zyme", true, "folder"), ("photos", true, "folder"), ("collage.zyme", false, "zyme")]
+        );
         assert_eq!(entries[2].size, 102);
         assert_eq!(entries[2].glyph(), "ZYME");
     }

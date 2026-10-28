@@ -74,10 +74,7 @@ pub use qt::init_qt;
 /// An app that needs native drag and drop calls `init_qt` instead (the `qt`
 /// feature), which runs it on Slint's Qt backend.
 pub fn init(app_id: &str) -> Result<(), PlatformError> {
-    slint::BackendSelector::new()
-        .backend_name("winit".to_owned())
-        .renderer_name("femtovg-wgpu".to_owned())
-        .select()?;
+    slint::BackendSelector::new().backend_name("winit".to_owned()).renderer_name("femtovg-wgpu".to_owned()).select()?;
     slint::set_xdg_app_id(app_id)
 }
 
@@ -109,7 +106,9 @@ pub async fn pick_file(title: &str, kind: &str, extensions: &[&str]) -> Option<P
 pub async fn pick_folder(title: &str) -> Option<PathBuf> {
     match pick_with_zyme_files(&["--pick", "--folder", "--title", title]) {
         Ok(picked) => picked.await.ok().flatten(),
-        Err(_) => rfd::AsyncFileDialog::new().set_title(title).pick_folder().await.map(|folder| folder.path().to_owned()),
+        Err(_) => {
+            rfd::AsyncFileDialog::new().set_title(title).pick_folder().await.map(|folder| folder.path().to_owned())
+        }
     }
 }
 

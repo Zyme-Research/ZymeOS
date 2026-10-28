@@ -71,7 +71,13 @@ pub fn one(matte: &Matte, path: &Path, out: &Path, options: &Options, stamp: &st
 /// taken (two pictures with one name, or two runs in one second) gets `-2`,
 /// `-3`… after the stamp, as Shotgun's export. Each goes through a hidden
 /// part-file renamed in, so a folder watcher never sees half a file.
-pub fn write(out: &Path, source: &str, stamp: &str, cutout: &RgbaImage, mask: Option<&GrayImage>) -> Result<Vec<PathBuf>, String> {
+pub fn write(
+    out: &Path,
+    source: &str,
+    stamp: &str,
+    cutout: &RgbaImage,
+    mask: Option<&GrayImage>,
+) -> Result<Vec<PathBuf>, String> {
     fs::create_dir_all(out).map_err(|e| format!("can't make {}: {e}", out.display()))?;
     let stamp = zyme_io::unclaimed(stamp, |stamp| names(source, stamp).iter().any(|name| out.join(name).exists()));
     let [cutout_name, mask_name] = names(source, &stamp);
@@ -137,7 +143,10 @@ mod tests {
             parse(&["--run", "in", "--out", "o", "--mask", "--no-trim"]),
             Ok(Some(Options { from: "in".into(), out: Some("o".into()), mask: true, trim: false }))
         );
-        assert_eq!(parse(&["--run", "in"]), Ok(Some(Options { from: "in".into(), out: None, mask: false, trim: true })));
+        assert_eq!(
+            parse(&["--run", "in"]),
+            Ok(Some(Options { from: "in".into(), out: None, mask: false, trim: true }))
+        );
         assert_eq!(parse(&["--help"]), Ok(None));
         assert!(parse(&[]).is_err());
         assert!(parse(&["--run"]).is_err());
@@ -183,7 +192,11 @@ mod tests {
             fs::write(root.join(name), b"").expect("a file");
         }
         assert_eq!(inputs(&root, &out).expect("listed"), vec![root.join("a.png"), root.join("sub/b.jpg")]);
-        assert_eq!(inputs(&root.join("notes.txt"), &out).expect("listed"), vec![root.join("notes.txt")], "a file is taken as asked");
+        assert_eq!(
+            inputs(&root.join("notes.txt"), &out).expect("listed"),
+            vec![root.join("notes.txt")],
+            "a file is taken as asked"
+        );
         assert!(inputs(&root.join("missing"), &out).is_err());
     }
 
@@ -234,11 +247,18 @@ mod tests {
         }
         assert_eq!(
             listing(&out),
-            ["tall-20261027-120000-mask.png", "tall-20261027-120000.png", "wide-20261027-120000-mask.png", "wide-20261027-120000.png"]
+            [
+                "tall-20261027-120000-mask.png",
+                "tall-20261027-120000.png",
+                "wide-20261027-120000-mask.png",
+                "wide-20261027-120000.png"
+            ]
         );
         // --no-trim keeps the full size.
         let options = Options { trim: false, mask: false, ..options };
-        let Done::Written(files) = one(&matte, &root.join("wide.png"), &out, &options, "20261027-120001").expect("cut out") else {
+        let Done::Written(files) =
+            one(&matte, &root.join("wide.png"), &out, &options, "20261027-120001").expect("cut out")
+        else {
             panic!("no subject")
         };
         assert_eq!(image::open(&files[0]).expect("the cut-out").to_rgba8().dimensions(), (400, 300));

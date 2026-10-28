@@ -154,7 +154,9 @@ pub struct Pasted {
 impl Pasted {
     /// "2 gone" to add to a note, or nothing.
     pub fn gone_note(&self) -> Option<String> {
-        (self.gone > 0).then(|| format!("{} gone", if self.gone == 1 { "1 item".to_owned() } else { format!("{} items", self.gone) }))
+        (self.gone > 0).then(|| {
+            format!("{} gone", if self.gone == 1 { "1 item".to_owned() } else { format!("{} items", self.gone) })
+        })
     }
 }
 

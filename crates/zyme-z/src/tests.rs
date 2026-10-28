@@ -118,14 +118,21 @@ fn move_and_its_handles_work_with_no_limit() {
         }
         studio.canvas.pointer_up();
         let resized = studio.canvas.piece.layer_rect();
-        assert_eq!((resized.x1 - resized.x0, resized.y1 - resized.y0), (rect.x1 - rect.x0 + 30, rect.y1 - rect.y0 + 18));
+        assert_eq!(
+            (resized.x1 - resized.x0, resized.y1 - resized.y0),
+            (rect.x1 - rect.x0 + 30, rect.y1 - rect.y0 + 18)
+        );
     }
 }
 
 #[test]
 fn every_blend_mode_can_be_set() {
     let mut studio = studio_with_a_layer();
-    studio.canvas.piece.place("top".to_owned(), RgbaImage::from_pixel(100, 100, image::Rgba([200, 40, 90, 255])), "top.png".to_owned());
+    studio.canvas.piece.place(
+        "top".to_owned(),
+        RgbaImage::from_pixel(100, 100, image::Rgba([200, 40, 90, 255])),
+        "top.png".to_owned(),
+    );
     let mut seen = Vec::new();
     for blend in BLENDS {
         studio.canvas.piece.set_blend(blend);
@@ -165,7 +172,11 @@ fn imports_both_ways_and_saves_with_lineage() {
     let (config, dir) = scratch("both");
     let (io, error) = config.join(SLUG, true);
     assert!(error.is_none());
-    assert_eq!(config.read().expect("read")[SLUG].input, Some(dir.join("Zyme/Default")), "Z's own entry, at the defaults");
+    assert_eq!(
+        config.read().expect("read")[SLUG].input,
+        Some(dir.join("Zyme/Default")),
+        "Z's own entry, at the defaults"
+    );
     let drawn_from = dir.join("Zyme/Default/drawn.png");
     RgbaImage::from_pixel(40, 30, image::Rgba([10, 200, 30, 255])).save(&drawn_from).expect("png");
     let elsewhere = dir.join("elsewhere");
@@ -215,8 +226,10 @@ fn imports_both_ways_and_saves_with_lineage() {
 
     let strips = zyme_files::lineage::lineage(&saved, &[]);
     let found = |path: &Path| path.canonicalize().ok();
-    let shown: Vec<(&str, Option<PathBuf>)> =
-        strips.iter().map(|strip| (strip.title.as_str(), strip.steps.first().and_then(|step| step.path.as_deref()).and_then(found))).collect();
+    let shown: Vec<(&str, Option<PathBuf>)> = strips
+        .iter()
+        .map(|strip| (strip.title.as_str(), strip.steps.first().and_then(|step| step.path.as_deref()).and_then(found)))
+        .collect();
     assert_eq!(
         shown,
         [("old", found(&piece_from)), ("opened", found(&opened_from)), ("drawn", found(&drawn_from))],
@@ -309,7 +322,10 @@ fn undo_and_redo_every_gesture_through_the_keys() {
     studio.canvas.piece.unsaved = false;
     assert!(studio.new_piece(), "the size sheet opens");
     studio.make_new(size::DEFAULT);
-    assert!(!studio.canvas.piece.can_undo() && studio.canvas.piece.undo_cap().is_some(), "New: a fresh history, still on");
+    assert!(
+        !studio.canvas.piece.can_undo() && studio.canvas.piece.undo_cap().is_some(),
+        "New: a fresh history, still on"
+    );
 }
 
 /// New asks twice on an unsaved piece before the size sheet opens, makes
@@ -368,7 +384,11 @@ fn every_preset_and_a_typed_size_make_edit_and_save() {
             assert_eq!(studio.press(x, y), Pressed::Started, "{size:?} {tool:?}");
             if tool.reaches_the_canvas() {
                 let canvas = studio.canvas.piece.bounds();
-                assert_eq!(studio.canvas.piece.layer_rect(), at.union(canvas), "{size:?}: {tool:?} reaches the whole canvas");
+                assert_eq!(
+                    studio.canvas.piece.layer_rect(),
+                    at.union(canvas),
+                    "{size:?}: {tool:?} reaches the whole canvas"
+                );
             }
             studio.canvas.drag(x + 80.0, y + 30.0);
             assert!(studio.canvas.release());
@@ -426,7 +446,8 @@ fn selections_through_the_keys() {
     use zyme_canvas::{Combine, Selection};
     type Layers = (Vec<(zyme_format::LayerProps, RgbaImage)>, Option<usize>);
     let layers = |studio: &Studio| -> Layers {
-        let all = studio.canvas.piece.doc.layers.iter().map(|layer| (layer.props.clone(), layer.pixels().clone())).collect();
+        let all =
+            studio.canvas.piece.doc.layers.iter().map(|layer| (layer.props.clone(), layer.pixels().clone())).collect();
         (all, studio.canvas.piece.current())
     };
     let key = |studio: &mut Studio, text: &str, command: bool, shift: bool| {
@@ -513,7 +534,8 @@ fn marquee_and_lasso_in_every_mode() {
         let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
         studio.key(action)
     };
-    let selected = |studio: &Studio| studio.canvas.selection().map_or(0, |s| s.mask().iter().filter(|&&m| m >= 128).count());
+    let selected =
+        |studio: &Studio| studio.canvas.selection().map_or(0, |s| s.mask().iter().filter(|&&m| m >= 128).count());
     // A press at the canvas point, through the view, with Shift and Mod.
     let down = |studio: &mut Studio, (x, y): (f32, f32), shift: bool, command: bool| {
         let (ox, oy) = studio.canvas.camera.origin();
@@ -545,7 +567,9 @@ fn marquee_and_lasso_in_every_mode() {
         studio.canvas.pointer_up();
     };
 
-    for (letter, tool, mode) in [("m", Kind::Marquee, 0), ("m", Kind::Marquee, 1), ("l", Kind::Lasso, 0), ("l", Kind::Lasso, 1)] {
+    for (letter, tool, mode) in
+        [("m", Kind::Marquee, 0), ("m", Kind::Marquee, 1), ("l", Kind::Lasso, 0), ("l", Kind::Lasso, 1)]
+    {
         let what = format!("{tool:?} mode {mode}");
         let mut studio = studio_with_a_layer();
         assert_eq!(key(&mut studio, letter, false, false), Then::Show);
@@ -684,9 +708,14 @@ fn export_writes_the_layer_or_the_selection_trimmed() {
     assert_eq!(studio.status, "Exported part-one-20261027-120000-2.png", "the stamp was taken");
     assert_eq!(part.dimensions(), (10, 10), "x 30..40 of the block");
     assert!(part.pixels().all(|p| p[3] == 128 && p[0] == 200));
-    let mut files: Vec<_> = std::fs::read_dir(&output).expect("output").map(|e| e.expect("entry").file_name()).collect();
+    let mut files: Vec<_> =
+        std::fs::read_dir(&output).expect("output").map(|e| e.expect("entry").file_name()).collect();
     files.sort();
-    assert_eq!(files, ["part-one-20261027-120000-2.png", "part-one-20261027-120000.png"], "nothing else, no temp files");
+    assert_eq!(
+        files,
+        ["part-one-20261027-120000-2.png", "part-one-20261027-120000.png"],
+        "nothing else, no temp files"
+    );
 
     // A selection over nothing that shows: nothing written.
     let mask = image::GrayImage::from_fn(size.0, size.1, |x, y| {

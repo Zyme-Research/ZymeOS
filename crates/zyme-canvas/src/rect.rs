@@ -45,7 +45,12 @@ impl Rect {
 
     /// The part both cover; empty (`is_empty`) if they don't meet.
     pub fn intersect(self, other: Rect) -> Rect {
-        Rect { x0: self.x0.max(other.x0), y0: self.y0.max(other.y0), x1: self.x1.min(other.x1), y1: self.y1.min(other.y1) }
+        Rect {
+            x0: self.x0.max(other.x0),
+            y0: self.y0.max(other.y0),
+            x1: self.x1.min(other.x1),
+            y1: self.y1.min(other.y1),
+        }
     }
 
     /// The bounding box of what `self` covers and `other` doesn't: empty if

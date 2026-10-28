@@ -134,7 +134,9 @@ impl Anchor {
     /// whole change at the right or bottom, half of it (rounded down) in the
     /// middle.
     pub fn shift(self, from: (u32, u32), to: (u32, u32)) -> (i32, i32) {
-        let along = |part: u8, from: u32, to: u32| ((i64::from(to) - i64::from(from)) * i64::from(part.min(2))).div_euclid(2) as i32;
+        let along = |part: u8, from: u32, to: u32| {
+            ((i64::from(to) - i64::from(from)) * i64::from(part.min(2))).div_euclid(2) as i32
+        };
         (along(self.column, from.0, to.0), along(self.row, from.1, to.1))
     }
 }
@@ -449,7 +451,8 @@ impl Piece {
         let at = (layer.props.x, layer.props.y);
         let Some((pixels, rect)) = selection::lift(layer.pixels(), at, selection) else { return false };
         let mut lifted = Layer::new(format!("{} {}", layer.props.name, if cut { "cut" } else { "copy" }), pixels);
-        lifted.props = LayerProps { name: std::mem::take(&mut lifted.props.name), x: rect.x0, y: rect.y0, ..layer.props.clone() };
+        lifted.props =
+            LayerProps { name: std::mem::take(&mut lifted.props.name), x: rect.x0, y: rect.y0, ..layer.props.clone() };
         let mut steps = Vec::new();
         if cut {
             self.begin_step();
@@ -686,7 +689,8 @@ impl Piece {
         if self.loose.len() < self.doc.layers.len() {
             self.loose.resize(self.doc.layers.len(), None);
         }
-        let image = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(shown.as_raw(), shown.width(), shown.height()));
+        let image =
+            Image::from_rgba8(SharedPixelBuffer::clone_from_slice(shown.as_raw(), shown.width(), shown.height()));
         if let Some(loose) = self.loose.get_mut(current) {
             *loose = Some(image);
         }
@@ -711,7 +715,11 @@ impl Piece {
                     return None;
                 }
                 let image = loose.get_or_insert_with(|| {
-                    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height()))
+                    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
+                        pixels.as_raw(),
+                        pixels.width(),
+                        pixels.height(),
+                    ))
                 });
                 Some(Overhang { image: image.clone(), at, opacity: layer.props.opacity })
             })
@@ -834,7 +842,9 @@ impl Piece {
                 if let Some(old) = saved_to.as_ref().filter(|old| **old != path) {
                     self.doc.derived_from = Some(old.display().to_string());
                 }
-                zyme_format::save_as(&path, &mut self.doc).map(|()| path).inspect_err(|_| self.doc.derived_from = lineage)
+                zyme_format::save_as(&path, &mut self.doc)
+                    .map(|()| path)
+                    .inspect_err(|_| self.doc.derived_from = lineage)
             }
             (None, Some(path)) => zyme_format::save(path, &mut self.doc).map(|()| path.clone()),
             (None, None) => return Err("choose where to save".to_owned()),
@@ -1034,8 +1044,10 @@ mod tests {
             let shown = piece.redraw().and_then(|image| image.to_rgb8()).expect("a frame");
             let flat = zyme_format::flatten(&piece.doc);
             let white = |c: u8, a: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a)) + 127) / 255) as u8;
-            let expected: Vec<Rgb8Pixel> =
-                flat.pixels().map(|p| Rgb8Pixel::new(white(p[0], p[3]), white(p[1], p[3]), white(p[2], p[3]))).collect();
+            let expected: Vec<Rgb8Pixel> = flat
+                .pixels()
+                .map(|p| Rgb8Pixel::new(white(p[0], p[3]), white(p[1], p[3]), white(p[2], p[3])))
+                .collect();
             assert!(shown.as_slice() == expected.as_slice(), "step {step}");
             // As Slint holds the image it shows.
             held.push(shown);
@@ -1128,7 +1140,8 @@ mod tests {
                         piece.flatten(changed);
                     }
                     let flatten = ms(start);
-                    let label = if held_below { format!("held below (hold {hold:.2} ms)") } else { "every layer".to_owned() };
+                    let label =
+                        if held_below { format!("held below (hold {hold:.2} ms)") } else { "every layer".to_owned() };
                     eprintln!(
                         "{count} layers, current {place}, {label}: frame {frame:.2} ms (flatten {flatten:.2}), image held {cow:.2} ms"
                     );

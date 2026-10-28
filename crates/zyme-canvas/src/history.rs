@@ -95,7 +95,8 @@ impl Change {
     pub fn between(snapshot: Snapshot, now: &Layer, current: Option<usize>) -> Option<Change> {
         let Snapshot { index, current: was, props, pixels: a } = snapshot;
         let b = now.pixels();
-        let shift = if a.dimensions() == b.dimensions() { (0, 0) } else { (now.props.x - props.x, now.props.y - props.y) };
+        let shift =
+            if a.dimensions() == b.dimensions() { (0, 0) } else { (now.props.x - props.x, now.props.y - props.y) };
         let a_box = Rect::sized(0, 0, a.width(), a.height());
         let b_box = Rect::sized(shift.0, shift.1, b.width(), b.height());
         let changed = a_box.minus(b_box).union(b_box.minus(a_box)).union(differs(&a, b, shift, a_box.intersect(b_box)));
@@ -110,7 +111,13 @@ impl Change {
     }
 
     /// A change of props alone (a blend mode) to a layer `size` big.
-    pub fn props(index: usize, current: Option<usize>, before: LayerProps, after: LayerProps, size: (u32, u32)) -> Change {
+    pub fn props(
+        index: usize,
+        current: Option<usize>,
+        before: LayerProps,
+        after: LayerProps,
+        size: (u32, u32),
+    ) -> Change {
         let side = |props| Side { props, size, at: Rect::sized(0, 0, 0, 0), crop: RgbaImage::new(0, 0) };
         Change { index, current: [current; 2], before: side(before), after: side(after), shift: (0, 0) }
     }

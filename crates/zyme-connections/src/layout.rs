@@ -256,12 +256,18 @@ mod tests {
 
         // A longer loop, with a way in, and the rest still laid out.
         let graph = Graph::new(
-            &entries(&[("a", Some("/start"), "/x"), ("b", Some("/x"), "/y"), ("c", Some("/y"), "/start"), ("d", None, "/d")]),
+            &entries(&[
+                ("a", Some("/start"), "/x"),
+                ("b", Some("/x"), "/y"),
+                ("c", Some("/y"), "/start"),
+                ("d", None, "/d"),
+            ]),
             None,
         );
         let layers = columns(&graph);
-        let order: Vec<usize> =
-            [folder("/start"), app("a"), folder("/x"), app("b"), folder("/y"), app("c")].map(|key| column_of(&graph, &layers, key)).to_vec();
+        let order: Vec<usize> = [folder("/start"), app("a"), folder("/x"), app("b"), folder("/y"), app("c")]
+            .map(|key| column_of(&graph, &layers, key))
+            .to_vec();
         assert_eq!(order, [0, 1, 2, 3, 4, 5]);
         assert_eq!(column_of(&graph, &layers, app("d")), 1);
         assert_eq!(arrange(&graph).len(), graph.nodes.len());

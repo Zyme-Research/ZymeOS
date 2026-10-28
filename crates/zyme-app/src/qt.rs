@@ -56,9 +56,8 @@ fn qt_blocker() -> Option<String> {
     if env::var_os("QT_QPA_PLATFORM").is_some() {
         return None;
     }
-    let mut dirs: Vec<_> = env::var_os("QT_PLUGIN_PATH")
-        .map(|paths| env::split_paths(&paths).collect())
-        .unwrap_or_default();
+    let mut dirs: Vec<_> =
+        env::var_os("QT_PLUGIN_PATH").map(|paths| env::split_paths(&paths).collect()).unwrap_or_default();
     if let Some(built) = option_env!("ZYME_QT_PLUGINS") {
         dirs.push(built.into());
     }

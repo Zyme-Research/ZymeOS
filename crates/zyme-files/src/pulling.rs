@@ -69,7 +69,10 @@ impl Pull {
 
     /// Whether `pane` is somewhere a pull can go: a folder of your own.
     pub fn can_pull(&self, pane: &Browser, home: Option<&Path>) -> bool {
-        self.send.is_some() && pane.picking.is_none() && pane.in_folder() && home.is_some_and(|home| own_folder(&pane.dir, home))
+        self.send.is_some()
+            && pane.picking.is_none()
+            && pane.in_folder()
+            && home.is_some_and(|home| own_folder(&pane.dir, home))
     }
 
     /// The pull button: `typed` random pictures from the server that aren't
@@ -139,7 +142,9 @@ impl Pull {
                 let mut tagged = tagged.borrow_mut();
                 let recorded = tagged.fresh(&dir).and_then(|folder| {
                     folder.fetched.insert(landed.file.clone(), Fetched { url: landed.url, name: landed.file });
-                    folder.save(&dir).map_err(|err| format!("can't record where the pulled pictures came from in {}: {err}", dir.display()))
+                    folder.save(&dir).map_err(|err| {
+                        format!("can't record where the pulled pictures came from in {}: {err}", dir.display())
+                    })
                 });
                 tagged.saved(&dir);
                 recorded.map(|()| Some(dir))
@@ -169,7 +174,9 @@ impl Pull {
             let text = match running.wanted {
                 _ if running.cancel.load(Ordering::Relaxed) => "Cancelling…".to_owned(),
                 None => format!("Reading the server{into}…"),
-                Some(wanted) => format!("Pulling {} of {wanted}{into}", (running.landed + running.failed + 1).min(wanted)),
+                Some(wanted) => {
+                    format!("Pulling {} of {wanted}{into}", (running.landed + running.failed + 1).min(wanted))
+                }
             };
             return (text, running.failed > 0);
         }
@@ -206,7 +213,8 @@ fn summary(running: &Running, cancelled: bool) -> String {
         Some(_) if cancelled => format!("Cancelled: pulled {landed} of {}", running.asked),
         Some(0) => "Nothing new on the server".to_owned(),
         Some(_) if running.new < running.asked => {
-            let only = if running.new == 1 { "only 1 was new".to_owned() } else { format!("only {} were new", running.new) };
+            let only =
+                if running.new == 1 { "only 1 was new".to_owned() } else { format!("only {} were new", running.new) };
             format!("Pulled {landed} of {}: {only}", running.asked)
         }
         Some(_) if landed < running.asked => format!("Pulled {landed} of {}", running.asked),

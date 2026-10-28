@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use image::imageops::{self, FilterType};
 use image::RgbaImage;
+use image::imageops::{self, FilterType};
 
 /// The count slider's range and where it starts.
 pub const MAX_COUNT: u32 = 64;
@@ -93,7 +93,10 @@ pub fn fire(width: u32, height: u32, aim: &Aim, seed: u64) -> Vec<Hole> {
                         }
                     }
                     // Still outside after the retries: pushed back in.
-                    (corner.0.round().clamp(0.0, room_x as f32) as u32, corner.1.round().clamp(0.0, room_y as f32) as u32)
+                    (
+                        corner.0.round().clamp(0.0, room_x as f32) as u32,
+                        corner.1.round().clamp(0.0, room_y as f32) as u32,
+                    )
                 }
             };
             Hole { x, y, side }
@@ -122,9 +125,17 @@ pub fn crop(image: &RgbaImage, hole: Hole, size: u32) -> RgbaImage {
 /// square, named `<source>-<stamp>-NN.png` so a blast's crops sort
 /// together and in order. A stamp already taken in the folder (two blasts
 /// in one second) gets `-2`, `-3`… after it. Returns the files written.
-pub fn export(image: &RgbaImage, holes: &[Hole], size: u32, folder: &Path, source: &str, stamp: &str) -> Result<Vec<PathBuf>, String> {
+pub fn export(
+    image: &RgbaImage,
+    holes: &[Hole],
+    size: u32,
+    folder: &Path,
+    source: &str,
+    stamp: &str,
+) -> Result<Vec<PathBuf>, String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let stamp = zyme_io::unclaimed(stamp, |stamp| (1..=holes.len()).any(|n| folder.join(name(source, stamp, n)).exists()));
+    let stamp =
+        zyme_io::unclaimed(stamp, |stamp| (1..=holes.len()).any(|n| folder.join(name(source, stamp, n)).exists()));
     holes
         .iter()
         .enumerate()

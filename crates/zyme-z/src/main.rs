@@ -39,8 +39,8 @@ use std::time::Duration;
 use futures_channel::oneshot;
 use image::RgbaImage;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use zyme_canvas::piece::{self, Anchor};
 use zyme_canvas::keys::CanvasKey;
+use zyme_canvas::piece::{self, Anchor};
 use zyme_canvas::{Canvas, Cap, Finish, Kind, Pressed, SelectKey, Shape, Trace};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw, Drawn};
@@ -176,11 +176,17 @@ impl Studio {
         match self.canvas.tool() {
             Kind::Marquee => {
                 let shape = self.canvas.marquee.shape;
-                (Shape::ALL.map(Shape::name).to_vec(), Shape::ALL.iter().position(|&s| s == shape).map_or(-1, |i| i as i32))
+                (
+                    Shape::ALL.map(Shape::name).to_vec(),
+                    Shape::ALL.iter().position(|&s| s == shape).map_or(-1, |i| i as i32),
+                )
             }
             Kind::Lasso => {
                 let trace = self.canvas.lasso.trace;
-                (Trace::ALL.map(Trace::name).to_vec(), Trace::ALL.iter().position(|&t| t == trace).map_or(-1, |i| i as i32))
+                (
+                    Trace::ALL.map(Trace::name).to_vec(),
+                    Trace::ALL.iter().position(|&t| t == trace).map_or(-1, |i| i as i32),
+                )
             }
             _ => (Vec::new(), -1),
         }
@@ -299,7 +305,9 @@ impl Studio {
     fn exported(&mut self, result: Result<PathBuf, String>) {
         self.exporting = false;
         self.status = match result {
-            Ok(path) => format!("Exported {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())),
+            Ok(path) => {
+                format!("Exported {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
+            }
             Err(e) => format!("Couldn't export: {e}"),
         };
     }
@@ -336,7 +344,9 @@ impl Studio {
             (None, Some(missing)) => {
                 format!("Nothing to import: {} is missing, and {} is empty.", pretty(missing), pretty(&input.folder))
             }
-            (Some(_), Some(missing)) => format!("{} is missing: drawing from {}.", pretty(missing), pretty(&input.folder)),
+            (Some(_), Some(missing)) => {
+                format!("{} is missing: drawing from {}.", pretty(missing), pretty(&input.folder))
+            }
             (Some(_), None) => String::new(),
         };
         Ok(drawn)
@@ -448,7 +458,12 @@ fn show(app: &App, studio: &Studio) {
         .collect();
     app.set_layers(ModelRc::new(VecModel::from(rows)));
     app.set_blend(
-        studio.canvas.piece.layer().and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend)).map_or(-1, |i| i as i32),
+        studio
+            .canvas
+            .piece
+            .layer()
+            .and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend))
+            .map_or(-1, |i| i as i32),
     );
     show_lattice(app, &studio.canvas);
     show_grips(app, &studio.canvas);
@@ -650,7 +665,9 @@ fn export_png(app: &App, studio: &Rc<RefCell<Studio>>) {
 
 fn finish_save(app: &App, studio: &mut Studio, result: Result<PathBuf, String>) {
     studio.status = match result {
-        Ok(path) => format!("Saved {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())),
+        Ok(path) => {
+            format!("Saved {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
+        }
         Err(e) => format!("Couldn't save: {e}"),
     };
     show(app, studio);
@@ -679,7 +696,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let app = App::new()?;
     let state = app.global::<CanvasState>();
     app.set_mod_name(zyme_canvas::keys::MOD.into());
-    let rows: Vec<KeyRow> = keys::sheet().into_iter().map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() }).collect();
+    let rows: Vec<KeyRow> =
+        keys::sheet().into_iter().map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() }).collect();
     app.set_key_rows(ModelRc::new(VecModel::from(rows)));
     let presets: Vec<SizePreset> = size::PRESETS
         .iter()
@@ -735,8 +753,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 press.shift = s.canvas.shift.held();
                 let press = key_press(press);
                 let context = s.context(app.get_keys_open(), app.get_size_open(), app.get_settings_open());
-                let Some(action) = keys::dispatch(&press, context)
-                else {
+                let Some(action) = keys::dispatch(&press, context) else {
                     return false;
                 };
                 let then = s.key(action);

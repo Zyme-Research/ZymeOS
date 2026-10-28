@@ -198,7 +198,11 @@ mod tests {
         let scratch = Scratch::new("layers");
         let dir = &scratch.0;
         fs::write(dir.join("paper.jpg"), "x").expect("file");
-        piece(&dir.join("collage.zyme"), None, &[("paper", Some("paper.jpg")), ("blank", None), ("torn", Some("gone.png"))]);
+        piece(
+            &dir.join("collage.zyme"),
+            None,
+            &[("paper", Some("paper.jpg")), ("blank", None), ("torn", Some("gone.png"))],
+        );
         let strips = lineage_of(&dir.join("collage.zyme"));
         let titles: Vec<_> = strips.iter().map(|strip| strip.title.as_str()).collect();
         assert_eq!(titles, ["torn", "paper"]);
@@ -212,7 +216,10 @@ mod tests {
         fs::create_dir_all(&folder).expect("folder");
         fs::write(folder.join("a.jpg"), "x").expect("image");
         let mut record = crate::tags::FolderTags::default();
-        record.fetched.insert("a.jpg".to_owned(), crate::tags::Fetched { url: "https://box/a.jpg".to_owned(), name: "a.jpg".to_owned() });
+        record.fetched.insert(
+            "a.jpg".to_owned(),
+            crate::tags::Fetched { url: "https://box/a.jpg".to_owned(), name: "a.jpg".to_owned() },
+        );
         record.save(&folder).expect("record");
 
         let piece_path = scratch.0.join("collage.zyme");
@@ -220,7 +227,11 @@ mod tests {
         let strips = lineage(&piece_path, &[&folder]);
         assert_eq!(names(&strips[0]), [("b.jpg", false, "on the server")]);
         assert_eq!(names(&strips[1]), [("a.jpg", true, "")]);
-        assert_eq!(names(&lineage(&piece_path, &[])[1]), [("a.jpg", false, "on the server")], "only the listed folders");
+        assert_eq!(
+            names(&lineage(&piece_path, &[])[1]),
+            [("a.jpg", false, "on the server")],
+            "only the listed folders"
+        );
 
         let fetched = lineage(&folder.join("a.jpg"), &[]);
         assert_eq!(fetched[0].title, "fetched from");

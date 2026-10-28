@@ -75,11 +75,13 @@ impl Connections {
         if let Some(index) = self.dragging {
             self.put(index);
         }
-        self.graph = self.watch.as_ref().map(|watch| Graph::new(watch.entries(), self.home.as_deref())).unwrap_or_default();
+        self.graph =
+            self.watch.as_ref().map(|watch| Graph::new(watch.entries(), self.home.as_deref())).unwrap_or_default();
         let auto = layout::arrange(&self.graph);
         self.points =
             self.graph.nodes.iter().zip(auto).map(|(node, auto)| self.saved.get(&node.key).unwrap_or(auto)).collect();
-        let nodes: Vec<NodeView> = self.graph.nodes.iter().zip(&self.points).map(|(node, &at)| node_view(node, at)).collect();
+        let nodes: Vec<NodeView> =
+            self.graph.nodes.iter().zip(&self.points).map(|(node, &at)| node_view(node, at)).collect();
         self.nodes.set_vec(nodes);
         let wires: Vec<WireView> = self.graph.wires.iter().map(|wire| wire_view(&self.points, wire)).collect();
         self.wires.set_vec(wires);
@@ -220,7 +222,12 @@ mod tests {
     /// Each wire as "from → to", by node title.
     fn wires(connections: &Connections) -> Vec<String> {
         let nodes = &connections.graph.nodes;
-        connections.graph.wires.iter().map(|wire| format!("{} → {}", nodes[wire.from].title, nodes[wire.to].title)).collect()
+        connections
+            .graph
+            .wires
+            .iter()
+            .map(|wire| format!("{} → {}", nodes[wire.from].title, nodes[wire.to].title))
+            .collect()
     }
 
     #[test]
@@ -233,7 +240,8 @@ mod tests {
         assert!(error.is_none());
         connections.follow();
         assert_eq!(wires(&connections), ["Default → Promise", "Promise → promise_output"]);
-        let shown: Vec<_> = connections.nodes.iter().map(|node| (node.title.to_string(), node.detail.to_string())).collect();
+        let shown: Vec<_> =
+            connections.nodes.iter().map(|node| (node.title.to_string(), node.detail.to_string())).collect();
         assert_eq!(shown[1], ("Default".to_owned(), "~/Zyme/Default".to_owned()));
         assert_eq!(connections.wires.row_count(), 2);
         // Left to right.

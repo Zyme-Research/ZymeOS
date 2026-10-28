@@ -146,7 +146,10 @@ fn cell(t: f32) -> (isize, f32) {
 
 fn catmull_rom(p: [(f32, f32); 4], s: f32) -> (f32, f32) {
     let axis = |a: f32, b: f32, c: f32, d: f32| {
-        0.5 * (2.0 * b + (c - a) * s + (2.0 * a - 5.0 * b + 4.0 * c - d) * s * s + (3.0 * b - a - 3.0 * c + d) * s * s * s)
+        0.5 * (2.0 * b
+            + (c - a) * s
+            + (2.0 * a - 5.0 * b + 4.0 * c - d) * s * s
+            + (3.0 * b - a - 3.0 * c + d) * s * s * s)
     };
     (axis(p[0].0, p[1].0, p[2].0, p[3].0), axis(p[0].1, p[1].1, p[2].1, p[3].1))
 }
@@ -518,13 +521,19 @@ mod tests {
     /// Bends that pull in, push out, fold over and cross the layer's corner.
     fn bends(width: u32, height: u32) -> Vec<Lattice> {
         let (w, h) = (width as f32, height as f32);
-        [(0, -40.0, -30.0), (5, 0.6 * w, 0.2 * h), (6, 0.1 * w, 0.9 * h), (15, 1.3 * w, 1.1 * h), (9, -0.2 * w, 0.4 * h)]
-            .iter()
-            .scan(Lattice::new(width, height), |lattice, &(node, x, y)| {
-                lattice.set(node, x, y);
-                Some(lattice.clone())
-            })
-            .collect()
+        [
+            (0, -40.0, -30.0),
+            (5, 0.6 * w, 0.2 * h),
+            (6, 0.1 * w, 0.9 * h),
+            (15, 1.3 * w, 1.1 * h),
+            (9, -0.2 * w, 0.4 * h),
+        ]
+        .iter()
+        .scan(Lattice::new(width, height), |lattice, &(node, x, y)| {
+            lattice.set(node, x, y);
+            Some(lattice.clone())
+        })
+        .collect()
     }
 
     /// The full warp is the same, byte for byte, as the single-threaded one
@@ -579,7 +588,8 @@ mod tests {
             for (x, y, pixel) in part.enumerate_pixels() {
                 let (lx, ly) = ((x as i32 + dx) as f32, (y as i32 + dy) as f32);
                 let inside = (seen[0]..seen[2]).contains(&lx) && (seen[1]..seen[3]).contains(&ly);
-                let outside = !(seen[0] - 2.0..seen[2] + 2.0).contains(&lx) || !(seen[1] - 2.0..seen[3] + 2.0).contains(&ly);
+                let outside =
+                    !(seen[0] - 2.0..seen[2] + 2.0).contains(&lx) || !(seen[1] - 2.0..seen[3] + 2.0).contains(&ly);
                 if inside {
                     assert_eq!(pixel, full.get_pixel(x, y));
                 } else if outside {

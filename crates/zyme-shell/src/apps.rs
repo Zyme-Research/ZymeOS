@@ -27,10 +27,8 @@ impl AppInfo {
     /// executable first: `/usr/bin` in an install, `target/debug` during
     /// development.
     pub fn spawn<S: AsRef<OsStr>>(&self, extra: &[S]) -> io::Result<Child> {
-        let (program, args) = self
-            .exec
-            .split_first()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty Exec line"))?;
+        let (program, args) =
+            self.exec.split_first().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty Exec line"))?;
         Command::new(resolve(program)).args(args).args(extra).spawn()
     }
 }
@@ -82,9 +80,8 @@ fn search_dirs() -> Vec<PathBuf> {
         dirs.extend(workspace_crates());
     }
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| home.map(|home| home.join(".local/share")));
+    let data_home =
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| home.map(|home| home.join(".local/share")));
     dirs.extend(data_home.map(|dir| dir.join("applications")));
     let data_dirs = std::env::var("XDG_DATA_DIRS")
         .ok()
@@ -134,10 +131,7 @@ fn parse(id: &str, text: &str) -> Option<AppInfo> {
 /// since the start menu never passes files. Quoted arguments aren't
 /// supported yet; no Zyme app needs them.
 fn exec_args(exec: &str) -> Vec<String> {
-    exec.split_whitespace()
-        .filter(|arg| !(arg.len() == 2 && arg.starts_with('%')))
-        .map(str::to_owned)
-        .collect()
+    exec.split_whitespace().filter(|arg| !(arg.len() == 2 && arg.starts_with('%'))).map(str::to_owned).collect()
 }
 
 #[cfg(test)]
@@ -160,7 +154,9 @@ mod tests {
     #[test]
     fn skips_host_apps_and_hidden_entries() {
         assert!(parse("x", "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox %u\n").is_none());
-        assert!(parse("x", "[Desktop Entry]\nType=Application\nName=X\nExec=x\nX-Zyme-Glyph=X\nNoDisplay=true\n").is_none());
+        assert!(
+            parse("x", "[Desktop Entry]\nType=Application\nName=X\nExec=x\nX-Zyme-Glyph=X\nNoDisplay=true\n").is_none()
+        );
         assert!(parse("x", "[Desktop Entry]\nType=Link\nName=X\nExec=x\nX-Zyme-Glyph=X\n").is_none());
     }
 }

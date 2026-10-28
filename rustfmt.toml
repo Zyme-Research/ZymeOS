@@ -1,0 +1,4 @@
+# The code is written to long lines; this keeps rustfmt close to that rather
+# than rewrapping the whole tree to the 100-column default (#142).
+max_width = 120
+use_small_heuristics = "Max"

@@ -1,0 +1,83 @@
+# The PR check (#142): formatting, Clippy, the tests and cargo-deny, on every
+# PR and every push to master. Each step is a command you can run locally, so
+# a failure here reproduces with the same line on your machine.
+#
+# The runner is a per-job choice (decisions-log, 2026-10-28): moving a job to
+# another runner (Blacksmith, say) changes only its `runs-on`.
+
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# A newer push to the same branch or PR cancels the run it supersedes.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  rust:
+    name: fmt, clippy, test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Slint's Qt backend (zyme-files) finds Qt 6 through qmake.
+      QMAKE: /usr/lib/qt6/bin/qmake
+      # No debug info: every test binary links Slint, wgpu and Qt statically,
+      # and with full debug info they filled the runner's disk (lld died with
+      # SIGBUS). Panics still name their functions.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The headers the build container installs (build/Containerfile).
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig-dev libxkbcommon-dev qt6-base-dev
+
+      # The version comes from rust-toolchain.toml, the one place that names it.
+      - name: Toolchain
+        run: |
+          rustup toolchain install --profile minimal
+          rustup component add rustfmt clippy
+          rustc --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: cargo fmt
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace --locked
+
+      # Without debug info target/ is ~3 GB; this shows if it ever grows
+      # toward the runner's ~14 GB again.
+      - name: Disk left
+        if: always()
+        run: df -h / && du -sh target
+
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check

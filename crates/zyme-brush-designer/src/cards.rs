@@ -31,7 +31,11 @@ fn source_params(source: &Source) -> Vec<Param> {
             param("vignette", *vignette, 0.0, 1.0),
         ],
         Source::Shape { size, aspect, falloff } => {
-            vec![param("size", *size, 0.05, 1.0), param("aspect", *aspect, 0.1, 4.0), param("falloff", *falloff, 0.0, 1.0)]
+            vec![
+                param("size", *size, 0.05, 1.0),
+                param("aspect", *aspect, 0.1, 4.0),
+                param("falloff", *falloff, 0.0, 1.0),
+            ]
         }
         Source::Image { vignette, .. } => vec![param("vignette", *vignette, 0.0, 1.0)],
     }
@@ -111,7 +115,11 @@ pub fn cards(recipe: &Recipe) -> Vec<Card> {
             Op::Levels { black, white, gamma } => card(
                 op.name(),
                 true,
-                vec![param("black", *black, 0.0, 1.0), param("white", *white, 0.0, 1.0), param("gamma", *gamma, 0.1, 4.0)],
+                vec![
+                    param("black", *black, 0.0, 1.0),
+                    param("white", *white, 0.0, 1.0),
+                    param("gamma", *gamma, 0.1, 4.0),
+                ],
                 Vec::new(),
                 None,
             ),

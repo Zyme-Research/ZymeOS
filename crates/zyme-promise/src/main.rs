@@ -199,7 +199,9 @@ impl Studio {
             (None, Some(missing)) => {
                 format!("Nothing to import: {} is missing, and {} is empty.", pretty(missing), pretty(&input.folder))
             }
-            (Some(_), Some(missing)) => format!("{} is missing: drawing from {}.", pretty(missing), pretty(&input.folder)),
+            (Some(_), Some(missing)) => {
+                format!("{} is missing: drawing from {}.", pretty(missing), pretty(&input.folder))
+            }
             (Some(_), None) => String::new(),
         };
         Ok(drawn)
@@ -262,7 +264,12 @@ fn show(app: &App, studio: &Studio) {
         .collect();
     app.set_layers(ModelRc::new(VecModel::from(rows)));
     app.set_blend(
-        studio.canvas.piece.layer().and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend)).map_or(-1, |i| i as i32),
+        studio
+            .canvas
+            .piece
+            .layer()
+            .and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend))
+            .map_or(-1, |i| i as i32),
     );
     show_lattice(app, &studio.canvas);
     show_grips(app, &studio.canvas);
@@ -408,7 +415,9 @@ fn save(app: &App, studio: &Rc<RefCell<Studio>>, ask: bool) {
 
 fn finish_save(app: &App, studio: &mut Studio, result: Result<std::path::PathBuf, String>) {
     studio.status = match result {
-        Ok(path) => format!("Saved {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())),
+        Ok(path) => {
+            format!("Saved {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
+        }
         Err(e) => format!("Couldn't save: {e}"),
     };
     show(app, studio);
@@ -436,7 +445,8 @@ fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
     app.set_mod_name(zyme_canvas::keys::MOD.into());
-    let rows: Vec<KeyRow> = keys::sheet().into_iter().map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() }).collect();
+    let rows: Vec<KeyRow> =
+        keys::sheet().into_iter().map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() }).collect();
     app.set_key_rows(ModelRc::new(VecModel::from(rows)));
     // Joining adds Promise's entry at the defaults the first time, and makes
     // its folders.
@@ -651,7 +661,11 @@ mod tests {
 
     fn studio_with_a_layer() -> Studio {
         let mut studio = Studio::new(None);
-        studio.canvas.piece.place("test".to_owned(), RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])), "test.png".to_owned());
+        studio.canvas.piece.place(
+            "test".to_owned(),
+            RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])),
+            "test.png".to_owned(),
+        );
         studio
     }
 
@@ -713,14 +727,20 @@ mod tests {
         assert_eq!(pixels.get_pixel(20, 20), &image::Rgba([255, 0, 0, 255]));
         studio.canvas.piece.place("old".to_owned(), piece::fit(pixels, SIZE), drawn.derived_from);
         assert_eq!(studio.canvas.piece.doc.layers.len(), 1);
-        assert_eq!(studio.canvas.piece.doc.layers[0].props.derived_from.as_deref(), Some(path.to_str().expect("utf-8")));
+        assert_eq!(
+            studio.canvas.piece.doc.layers[0].props.derived_from.as_deref(),
+            Some(path.to_str().expect("utf-8"))
+        );
     }
 
     #[test]
     fn save_opens_in_the_output_folder() {
         let (config, dir) = scratch("save");
         let (mut io, _) = config.join(SLUG, true);
-        assert_eq!(Piece::new(SIZE.0, SIZE.1).suggested(Some(&io.output())), dir.join("Zyme/promise_output/untitled.zyme"));
+        assert_eq!(
+            Piece::new(SIZE.0, SIZE.1).suggested(Some(&io.output())),
+            dir.join("Zyme/promise_output/untitled.zyme")
+        );
         io.set_output(dir.join("gone")).expect("set");
         assert_eq!(Some(io.output()), std::env::home_dir());
     }
@@ -764,7 +784,11 @@ mod tests {
                 studio.canvas.camera.set_view(900.0, 800.0);
                 studio.choose_tool(tool);
                 if pressing {
-                    let (x, y) = studio.canvas.piece.layer().map_or((0.0, 0.0), |layer| (layer.props.x as f32, layer.props.y as f32));
+                    let (x, y) = studio
+                        .canvas
+                        .piece
+                        .layer()
+                        .map_or((0.0, 0.0), |layer| (layer.props.x as f32, layer.props.y as f32));
                     studio.press(x, y);
                 }
                 let left = Tool::ALL.map(|tool| studio.canvas.budget.left(tool));
@@ -773,7 +797,8 @@ mod tests {
                 let before = studio.canvas.piece.flat().clone();
                 for text in texts {
                     for (shift, command) in [(false, false), (true, false), (false, true), (true, true)] {
-                        let press = zyme_canvas::keys::KeyPress { text: text.into(), shift, command, ..Default::default() };
+                        let press =
+                            zyme_canvas::keys::KeyPress { text: text.into(), shift, command, ..Default::default() };
                         let context = studio.context(false, false);
                         if let Some(action) = keys::dispatch(&press, context) {
                             studio.key(action);

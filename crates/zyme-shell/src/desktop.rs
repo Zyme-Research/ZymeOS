@@ -134,7 +134,14 @@ pub struct Folder {
 
 impl Folder {
     pub fn new(dir: Option<PathBuf>) -> Self {
-        Folder { dir, entries: Vec::new(), stamp: None, selection: HashSet::new(), anchor: None, band_base: HashSet::new() }
+        Folder {
+            dir,
+            entries: Vec::new(),
+            stamp: None,
+            selection: HashSet::new(),
+            anchor: None,
+            band_base: HashSet::new(),
+        }
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -491,7 +498,13 @@ impl Icons {
     /// pointer was on a tile there). Over a folder, what's
     /// dragged goes in it (`how`: moved, or copied with Ctrl). Otherwise each
     /// lands on the nearest free cell. Either way the layout is saved.
-    pub fn drop_selection(&mut self, index: usize, by: (i32, i32), over: Option<(i32, i32)>, how: Paste) -> Result<(), String> {
+    pub fn drop_selection(
+        &mut self,
+        index: usize,
+        by: (i32, i32),
+        over: Option<(i32, i32)>,
+        how: Paste,
+    ) -> Result<(), String> {
         let Some(anchor) = self.folder.item(index) else { return Ok(()) };
         let mut movers = self.folder.selected();
         if !movers.contains(&anchor) {
@@ -534,7 +547,13 @@ impl Icons {
     /// or into the Desktop folder, where each lands at the free cell nearest
     /// `near` and what landed becomes the selection. One already in the
     /// Desktop folder and moved just changes cells.
-    pub fn drop_paths(&mut self, paths: &[PathBuf], over: Option<(i32, i32)>, near: Cell, how: Paste) -> Result<(), String> {
+    pub fn drop_paths(
+        &mut self,
+        paths: &[PathBuf],
+        over: Option<(i32, i32)>,
+        near: Cell,
+        how: Paste,
+    ) -> Result<(), String> {
         let under = over.map(|cell| self.arrangement.within(cell, cell)).unwrap_or_default();
         if let Some(target) = drop_target(&self.folder, &[], &under) {
             return self.put_into(&target, paths, how);
@@ -545,7 +564,9 @@ impl Icons {
         let done = self.folder.put_into(paths, &dir, how);
         self.arrangement.sync(self.folder.items());
         let landed: Vec<Item> = match &done {
-            Ok(landed) => landed.iter().filter(|path| self.folder.contains(path)).map(|path| Item::Path(path.clone())).collect(),
+            Ok(landed) => {
+                landed.iter().filter(|path| self.folder.contains(path)).map(|path| Item::Path(path.clone())).collect()
+            }
             Err(_) => Vec::new(),
         };
         for item in &landed {
@@ -737,7 +758,12 @@ impl Icons {
         self.folder.refresh();
         self.arrangement.sync(self.folder.items());
         let landed: Vec<Item> = match &done {
-            Ok(pasted) => pasted.landed.iter().filter(|path| self.folder.contains(path)).map(|path| Item::Path(path.clone())).collect(),
+            Ok(pasted) => pasted
+                .landed
+                .iter()
+                .filter(|path| self.folder.contains(path))
+                .map(|path| Item::Path(path.clone()))
+                .collect(),
             Err(_) => Vec::new(),
         };
         for item in landed.iter().filter(|item| !before.contains(item)) {
@@ -809,7 +835,14 @@ impl Icons {
         let (col, row) = self.at(&Item::Launcher);
         // Drawn with Files' own glyph (its X-Zyme-Glyph), as the start menu
         // shows it: an app, not a folder.
-        DesktopItem { name: "Files".into(), glyph: "Fi".into(), selected: self.folder.is_selected(0), col, row, ..Default::default() }
+        DesktopItem {
+            name: "Files".into(),
+            glyph: "Fi".into(),
+            selected: self.folder.is_selected(0),
+            col,
+            row,
+            ..Default::default()
+        }
     }
 
     fn trash_row(&self) -> DesktopItem {
@@ -902,9 +935,9 @@ impl Icons {
     pub fn thumbnail_done(&mut self, done: thumbs::Done) {
         let Some(position) = self.folder.entries().iter().position(|entry| entry.path == done.path) else { return };
         let modified = self.folder.entries()[position].modified;
-        let image = done
-            .pixels
-            .map(|pixels| Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height())));
+        let image = done.pixels.map(|pixels| {
+            Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height()))
+        });
         if let Some(image) = &image
             && let Some(mut row) = self.rows.row_data(position + PINNED)
         {
@@ -1104,8 +1137,7 @@ mod tests {
         scratch_trash();
         let (send, _) = futures_channel::mpsc::unbounded();
         let board = Clipboard::at(&dir.with_extension("run"));
-        let mut icons =
-            Icons::new(Some(dir.to_path_buf()), scratch_trash_empty, board, Thumbnailer::new(send));
+        let mut icons = Icons::new(Some(dir.to_path_buf()), scratch_trash_empty, board, Thumbnailer::new(send));
         icons.set_grid(8, 6);
         icons
     }
@@ -1137,15 +1169,35 @@ mod tests {
         let (a, f, bundle) = (Item::Path(dir.join("a.txt")), Item::Path(dir.join("f")), Item::Path(dir.join("x.zyme")));
 
         assert_eq!(drop_target(&folder, std::slice::from_ref(&a), std::slice::from_ref(&f)), Some(f.clone()));
-        assert_eq!(drop_target(&folder, std::slice::from_ref(&a), &[Item::Launcher]), None, "the launcher takes no drops");
+        assert_eq!(
+            drop_target(&folder, std::slice::from_ref(&a), &[Item::Launcher]),
+            None,
+            "the launcher takes no drops"
+        );
         assert_eq!(drop_target(&folder, std::slice::from_ref(&f), std::slice::from_ref(&f)), None, "not into itself");
-        assert_eq!(drop_target(&folder, std::slice::from_ref(&f), std::slice::from_ref(&a)), None, "a file isn't a folder");
-        assert_eq!(drop_target(&folder, std::slice::from_ref(&a), std::slice::from_ref(&bundle)), None, "nor is a bundle");
-        assert_eq!(drop_target(&folder, &[Item::Launcher, a.clone()], std::slice::from_ref(&f)), None, "a dragged launcher goes nowhere");
+        assert_eq!(
+            drop_target(&folder, std::slice::from_ref(&f), std::slice::from_ref(&a)),
+            None,
+            "a file isn't a folder"
+        );
+        assert_eq!(
+            drop_target(&folder, std::slice::from_ref(&a), std::slice::from_ref(&bundle)),
+            None,
+            "nor is a bundle"
+        );
+        assert_eq!(
+            drop_target(&folder, &[Item::Launcher, a.clone()], std::slice::from_ref(&f)),
+            None,
+            "a dragged launcher goes nowhere"
+        );
         assert_eq!(drop_target(&folder, std::slice::from_ref(&a), &[]), None);
         assert_eq!(drop_target(&folder, std::slice::from_ref(&a), &[Item::Trash]), Some(Item::Trash));
         assert_eq!(drop_target(&folder, &[Item::Launcher], &[Item::Trash]), None, "the launcher can't be trashed");
-        assert_eq!(drop_target(&folder, &[Item::Trash, a.clone()], std::slice::from_ref(&f)), None, "a dragged Trash goes nowhere");
+        assert_eq!(
+            drop_target(&folder, &[Item::Trash, a.clone()], std::slice::from_ref(&f)),
+            None,
+            "a dragged Trash goes nowhere"
+        );
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 
@@ -1220,7 +1272,10 @@ mod tests {
         // Cut in another process (a zyme-files window): pasted here it moves,
         // takes ` 2` on a clash, lands nearest the menu's cell, is selected,
         // and the clipboard empties.
-        let cut = Clip { paths: vec![elsewhere.join("a.txt"), elsewhere.join("b.png"), elsewhere.join("gone")], how: Paste::Move };
+        let cut = Clip {
+            paths: vec![elsewhere.join("a.txt"), elsewhere.join("b.png"), elsewhere.join("gone")],
+            how: Paste::Move,
+        };
         board.write(&cut).expect("cut");
         assert!(icons.can_paste(), "another process's cut counts");
         let note = icons.paste(Some(Cell::new(4, 3))).expect("paste");
@@ -1325,7 +1380,10 @@ mod tests {
         let a = Item::Path(dir.join("a.txt"));
         let cell_of = |item: &Item| cell(&icons, item);
         assert_eq!(icons.aim(over(&icons, &f), cell_of(&f)), Aim::Into(index(&icons, &dir.join("f"))));
-        assert!(matches!(icons.aim(over(&icons, &Item::Launcher), Cell::default()), Aim::At(_)), "the launcher takes no drops");
+        assert!(
+            matches!(icons.aim(over(&icons, &Item::Launcher), Cell::default()), Aim::At(_)),
+            "the launcher takes no drops"
+        );
         assert_eq!(icons.aim(over(&icons, &Item::Trash), cell_of(&Item::Trash)), Aim::Into(1));
         // A file isn't a target: the drop lands at the free cell nearest it.
         let taken = cell_of(&a);

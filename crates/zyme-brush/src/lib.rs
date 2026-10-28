@@ -151,10 +151,7 @@ pub fn user_dir() -> Option<PathBuf> {
 /// Every brush directory in XDG priority order: yours first, then the shipped ones.
 pub fn search_dirs() -> Vec<PathBuf> {
     let system = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".to_owned());
-    user_dir()
-        .into_iter()
-        .chain(std::env::split_paths(&system).map(|dir| dir.join("zyme/brushes")))
-        .collect()
+    user_dir().into_iter().chain(std::env::split_paths(&system).map(|dir| dir.join("zyme/brushes"))).collect()
 }
 
 /// Every installed bundle, sorted by file name. A bundle in a higher-priority

@@ -106,11 +106,15 @@ mod tests {
         let dir = scratch("read");
         let cache = dir.join(".sources/box");
         fs::create_dir_all(&cache).expect("cache");
-        for path in [dir.join("pulled.jpg"), dir.join("kept.jpg"), cache.join("cached.jpg"), cache.join("rejected.jpg")] {
+        for path in [dir.join("pulled.jpg"), dir.join("kept.jpg"), cache.join("cached.jpg"), cache.join("rejected.jpg")]
+        {
             fs::write(path, "x").expect("picture");
         }
         let mut tags = FolderTags::default();
-        tags.fetched.insert("pulled.jpg".to_owned(), crate::tags::Fetched { url: "https://box/pulled.jpg".to_owned(), name: "pulled.jpg".to_owned() });
+        tags.fetched.insert(
+            "pulled.jpg".to_owned(),
+            crate::tags::Fetched { url: "https://box/pulled.jpg".to_owned(), name: "pulled.jpg".to_owned() },
+        );
         tags.save(&dir).expect("library record");
         fs::write(
             dir.join(POOL_FILE),
@@ -125,7 +129,10 @@ mod tests {
         )
         .expect("cache record");
 
-        assert_eq!(origin(&dir.join("pulled.jpg")), Some(Origin { url: "https://box/pulled.jpg".to_owned(), source: Some("pulled.jpg".to_owned()) }));
+        assert_eq!(
+            origin(&dir.join("pulled.jpg")),
+            Some(Origin { url: "https://box/pulled.jpg".to_owned(), source: Some("pulled.jpg".to_owned()) })
+        );
         assert_eq!(origin(&dir.join("kept.jpg")).and_then(|origin| origin.source), Some("may/kept.jpg".to_owned()));
         assert_eq!(origin(&dir.join("mine.png")), None);
 

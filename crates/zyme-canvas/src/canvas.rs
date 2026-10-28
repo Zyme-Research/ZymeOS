@@ -404,10 +404,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 self.set_selection(Selection::all(self.piece.size()));
                 true
             }
-            SelectKey::Deselect => self.selection.is_some() && {
-                self.set_selection(None);
-                true
-            },
+            SelectKey::Deselect => {
+                self.selection.is_some() && {
+                    self.set_selection(None);
+                    true
+                }
+            }
             // Nothing selected inverts to everything.
             SelectKey::Invert => {
                 let inverted = match &self.selection {
@@ -426,9 +428,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 None => false,
             },
             SelectKey::Delete => self.selection.as_ref().is_some_and(|selection| self.piece.delete_selected(selection)),
-            SelectKey::Copy | SelectKey::Cut => {
-                self.selection.as_ref().is_some_and(|selection| self.piece.lift_selected(selection, key == SelectKey::Cut))
-            }
+            SelectKey::Copy | SelectKey::Cut => self
+                .selection
+                .as_ref()
+                .is_some_and(|selection| self.piece.lift_selected(selection, key == SelectKey::Cut)),
         }
     }
 
@@ -507,7 +510,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.pan.is_some()
             || self.resize.is_some()
             || self.outline.is_some()
-            || matches!(self.stroke, Some(Stroke::Move { .. } | Stroke::Scale { .. } | Stroke::Warp { bent: false, .. }))
+            || matches!(
+                self.stroke,
+                Some(Stroke::Move { .. } | Stroke::Scale { .. } | Stroke::Warp { bent: false, .. })
+            )
     }
 
     /// A warp or a layer resize is being dragged, so the current layer may
@@ -852,7 +858,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             let (ax, ay) = (at.0 as f32, at.1 as f32);
             [x0 - ax, y0 - ay, x1 - ax, y1 - ay]
         });
-        let (shown, (width, height), dx, dy) = warp::preview(small.as_ref().unwrap_or(&bend.source), &bend.lattice, *scale, seen);
+        let (shown, (width, height), dx, dy) =
+            warp::preview(small.as_ref().unwrap_or(&bend.source), &bend.lattice, *scale, seen);
         let old = self.piece.layer_rect();
         let Some(layer) = self.piece.layer_mut() else { return };
         if shown.dimensions() == (width, height) {
@@ -1062,7 +1069,6 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1114,7 +1120,11 @@ mod tests {
 
     fn studio_with_a_layer() -> Studio {
         let mut studio = new_studio();
-        studio.piece.place("test".to_owned(), RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])), "test.png".to_owned());
+        studio.piece.place(
+            "test".to_owned(),
+            RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])),
+            "test.png".to_owned(),
+        );
         studio
     }
 
@@ -1155,7 +1165,8 @@ mod tests {
         let mut studio = new_studio();
         let mut rng = fastrand::Rng::with_seed(53);
         for (i, blend) in BLENDS.into_iter().enumerate() {
-            let pixels = RgbaImage::from_fn(240, 200, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
+            let pixels =
+                RgbaImage::from_fn(240, 200, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
             studio.piece.place(format!("l{i}"), pixels, "test.png".to_owned());
             let layer = studio.piece.layer_mut().expect("placed");
             layer.props.x += 37 * i as i32 - 70;
@@ -1180,7 +1191,8 @@ mod tests {
                 studio.piece.choose(current);
                 studio.tool = tool;
                 // Warp grabs its corner node; the others work from there too.
-                let (x, y) = studio.piece.layer().map_or((0.0, 0.0), |layer| (layer.props.x as f32, layer.props.y as f32));
+                let (x, y) =
+                    studio.piece.layer().map_or((0.0, 0.0), |layer| (layer.props.x as f32, layer.props.y as f32));
                 studio.press(x, y);
                 assert!(studio.piece.holds_below(), "{} on {current}", name(tool));
                 let mut drawn = 0;
@@ -1189,7 +1201,11 @@ mod tests {
                     // A brush stamps only every so far, so a frame may find nothing.
                     drawn += usize::from(studio.frame().is_some());
                     let whole = zyme_format::flatten(&studio.piece.doc);
-                    assert!(*studio.piece.flat() == whole, "{} on {current}: frame {i} is the whole flatten", name(tool));
+                    assert!(
+                        *studio.piece.flat() == whole,
+                        "{} on {current}: frame {i} is the whole flatten",
+                        name(tool)
+                    );
                 }
                 assert!(drawn > 0, "{} on {current}: the gesture drew", name(tool));
                 studio.release();
@@ -1208,7 +1224,11 @@ mod tests {
         assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc));
         studio.release();
         studio.press(800.0, 1000.0);
-        studio.piece.place("new".to_owned(), RgbaImage::from_pixel(50, 50, image::Rgba([1, 2, 3, 200])), "n.png".to_owned());
+        studio.piece.place(
+            "new".to_owned(),
+            RgbaImage::from_pixel(50, 50, image::Rgba([1, 2, 3, 200])),
+            "n.png".to_owned(),
+        );
         assert!(!studio.piece.holds_below(), "an import lands");
         studio.release();
         studio.press(800.0, 1000.0);
@@ -1320,7 +1340,11 @@ mod tests {
                 for i in 1..=6 {
                     studio.moved(at.x1 as f32 - 40.0 + 25.0 * i as f32, y);
                     studio.frame();
-                    assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc), "{} frame {i}", name(tool));
+                    assert!(
+                        *studio.piece.flat() == zyme_format::flatten(&studio.piece.doc),
+                        "{} frame {i}",
+                        name(tool)
+                    );
                 }
                 studio.release();
                 studio.piece.redraw();
@@ -1386,7 +1410,8 @@ mod tests {
                 studio.camera.set_view(900.0, 800.0);
                 studio.tool = tool;
                 studio.piece.redraw();
-                let (before, at, left) = (studio.piece.flat().clone(), studio.piece.layer_rect(), studio.budget.spent(tool));
+                let (before, at, left) =
+                    (studio.piece.flat().clone(), studio.piece.layer_rect(), studio.budget.spent(tool));
                 // The layer's corner, where Warp has a node and every tool works.
                 let (x, y) = studio.camera.origin();
                 let corner = (x + at.x0 as f32 * studio.camera.zoom(), y + at.y0 as f32 * studio.camera.zoom());
@@ -1396,7 +1421,10 @@ mod tests {
                 studio.pointer_down(corner.0, corner.1, how.is_none());
                 assert!(studio.stroke.is_none(), "{}: no tool took the press", name(tool));
                 for i in 1..=4 {
-                    assert_eq!(studio.pointer_moved(corner.0 + 20.0 * i as f32, corner.1 + 9.0 * i as f32), Moved::Camera);
+                    assert_eq!(
+                        studio.pointer_moved(corner.0 + 20.0 * i as f32, corner.1 + 9.0 * i as f32),
+                        Moved::Camera
+                    );
                 }
                 studio.pointer_up();
                 studio.frame();
@@ -1517,7 +1545,11 @@ mod tests {
             studio.pointer_down(x, y, false);
             studio.pointer_moved(x + 20.0, y);
             studio.pointer_up();
-            if release { studio.shift.set(false) } else { studio.shift.lost() }
+            if release {
+                studio.shift.set(false)
+            } else {
+                studio.shift.lost()
+            }
             let left = studio.budget.spent(Kind::Erase);
             studio.pointer_down(x, y, false);
             assert!(studio.resize.is_none(), "{release:?}: not a resize");
@@ -1546,7 +1578,8 @@ mod tests {
         assert_eq!(studio.piece.layer().map(|layer| layer.props.x), x, "the rest of the drag reaches nothing");
 
         studio.tool = Kind::Warp;
-        let (wx, wy) = studio.piece.layer().map(|layer| (layer.props.x as f32, layer.props.y as f32)).unwrap_or_default();
+        let (wx, wy) =
+            studio.piece.layer().map(|layer| (layer.props.x as f32, layer.props.y as f32)).unwrap_or_default();
         studio.press(wx, wy);
         assert!(studio.abandonable(), "a node taken but not dragged");
         studio.key(CanvasKey::BackOut);
@@ -1764,7 +1797,9 @@ mod tests {
     #[test]
     fn a_node_is_14_screen_pixels_wide_at_any_zoom() {
         for zoom in [0.25, 1.0, 4.0] {
-            let corner = |studio: &Studio| studio.piece.layer().map(|l| (l.props.x as f32, l.props.y as f32)).unwrap_or_default();
+            let corner = |studio: &Studio| {
+                studio.piece.layer().map(|l| (l.props.x as f32, l.props.y as f32)).unwrap_or_default()
+            };
             for (screen, takes) in [(13.0, true), (15.0, false)] {
                 let mut studio = studio_at_zoom(zoom);
                 let (x, y) = corner(&studio);
@@ -1825,7 +1860,8 @@ mod tests {
         assert!(studio.stroke.is_some());
         studio.moved(x + 10.0, y + 10.0);
         studio.frame();
-        let opaque = |studio: &Studio| studio.piece.layer().map_or(0, |l| l.pixels().pixels().filter(|p| p[3] > 0).count());
+        let opaque =
+            |studio: &Studio| studio.piece.layer().map_or(0, |l| l.pixels().pixels().filter(|p| p[3] > 0).count());
         let seen = opaque(&studio);
         assert!(seen > 0 && seen < 400_000, "{seen} pixels drawn of a million");
         assert!(studio.view_moved(), "a zoom out asks for a frame");
@@ -1903,7 +1939,10 @@ mod tests {
             assert_eq!(now, Rect { x0: at.x0 + dx0, y0: at.y0 + dy0, x1: at.x1 + dx1, y1: at.y1 + dy1 }, "{handle:?}");
             let (w, h) = ((now.x1 - now.x0) as u32, (now.y1 - now.y0) as u32);
             let layer = studio.piece.layer().expect("a layer");
-            assert!(*layer.pixels() == scale::resample(&source, w, h, None), "{handle:?}: one resample of the press's pixels");
+            assert!(
+                *layer.pixels() == scale::resample(&source, w, h, None),
+                "{handle:?}: one resample of the press's pixels"
+            );
             assert!(studio.piece.unsaved);
         }
     }
@@ -2043,7 +2082,10 @@ mod tests {
             studio.pointer_up();
             assert_eq!(studio.piece.layer_rect(), during, "at {zoom}×: no settle-pop");
             let full = scale::resample(&source, 390, 300, None);
-            assert!(studio.piece.layer().is_some_and(|l| *l.pixels() == full), "at {zoom}×: the release is full resolution");
+            assert!(
+                studio.piece.layer().is_some_and(|l| *l.pixels() == full),
+                "at {zoom}×: the release is full resolution"
+            );
             // At 1× and closer the preview is the resample itself, where
             // it's in the view; under 1× it's coarser.
             let [vx0, vy0, vx1, vy1] = studio.camera.seen().expect("a view");
@@ -2051,7 +2093,8 @@ mod tests {
                 let (cx, cy) = ((during.x0 + x as i32) as f32, (during.y0 + y as i32) as f32);
                 cx >= vx0 && cy >= vy0 && cx + 1.0 <= vx1 && cy + 1.0 <= vy1
             };
-            let same = preview.enumerate_pixels().filter(|&(x, y, _)| seen(x, y)).all(|(x, y, p)| p == full.get_pixel(x, y));
+            let same =
+                preview.enumerate_pixels().filter(|&(x, y, _)| seen(x, y)).all(|(x, y, p)| p == full.get_pixel(x, y));
             assert_eq!(same, zoom >= 1.0, "at {zoom}×: coarser only under 1×");
             studio.piece.redraw();
             assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc));
@@ -2075,7 +2118,8 @@ mod tests {
                     studio.camera.zoom_at((500.0, 430.0), 1.0);
                 }
                 let mut rng = fastrand::Rng::with_seed(64);
-                let pixels = RgbaImage::from_fn(side, side, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+                let pixels =
+                    RgbaImage::from_fn(side, side, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
                 studio.piece.place("big".to_owned(), pixels, String::new());
                 studio.piece.redraw();
                 drop(studio.piece.overhang());
@@ -2136,7 +2180,9 @@ mod tests {
         studio.camera.zoom_at((450.0, 400.0), 1.0);
         let mut rng = fastrand::Rng::with_seed(68);
         let mut states = vec![state(&studio)];
-        let mut noisy = |w: u32, h: u32| RgbaImage::from_fn(w, h, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
+        let mut noisy = |w: u32, h: u32| {
+            RgbaImage::from_fn(w, h, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]))
+        };
         studio.piece.place("low".to_owned(), noisy(400, 300), String::new());
         states.push(state(&studio));
         studio.piece.place("hanging".to_owned(), noisy(300, 240), String::new());
@@ -2148,22 +2194,83 @@ mod tests {
         studio.piece.set_undo(Some(Cap::DEFAULT));
         let mut states = vec![state(&studio)];
         let gestures: [Gesture; 11] = [
-            ("erase", Box::new(|s| { brush(s, Kind::Erase, 30.0); drag_stroke(s, (-50.0, 800.0), (60.0, 840.0), 10) })),
-            ("noise", Box::new(|s| { brush(s, Kind::Noise, 40.0); drag_stroke(s, (0.0, 760.0), (100.0, 820.0), 10) })),
-            ("blur", Box::new(|s| { brush(s, Kind::Blur, 50.0); drag_stroke(s, (150.0, 800.0), (260.0, 820.0), 12) })),
-            ("smudge", Box::new(|s| { brush(s, Kind::Smudge, 40.0); drag_stroke(s, (140.0, 760.0), (240.0, 700.0), 20) })),
-            ("warp", Box::new(|s| { s.tool = Kind::Warp; drag_node(s, 5, (40.0, -30.0)) })),
-            ("warp again", Box::new(|s| { s.tool = Kind::Warp; drag_node(s, 0, (-30.0, -20.0)) })),
-            ("resize", Box::new(|s| { s.tool = Kind::Move; drag_handle(s, Handle::BottomRight, (60.0, 25.0)) })),
-            ("move", Box::new(|s| {
-                s.tool = Kind::Move;
-                let r = s.piece.layer_rect();
-                let (x, y) = ((r.x0 + r.x1) as f32 / 2.0, (r.y0 + r.y1) as f32 / 2.0);
-                stroke(s, (x, y), (x + 70.0, y - 45.0));
-            })),
+            (
+                "erase",
+                Box::new(|s| {
+                    brush(s, Kind::Erase, 30.0);
+                    drag_stroke(s, (-50.0, 800.0), (60.0, 840.0), 10)
+                }),
+            ),
+            (
+                "noise",
+                Box::new(|s| {
+                    brush(s, Kind::Noise, 40.0);
+                    drag_stroke(s, (0.0, 760.0), (100.0, 820.0), 10)
+                }),
+            ),
+            (
+                "blur",
+                Box::new(|s| {
+                    brush(s, Kind::Blur, 50.0);
+                    drag_stroke(s, (150.0, 800.0), (260.0, 820.0), 12)
+                }),
+            ),
+            (
+                "smudge",
+                Box::new(|s| {
+                    brush(s, Kind::Smudge, 40.0);
+                    drag_stroke(s, (140.0, 760.0), (240.0, 700.0), 20)
+                }),
+            ),
+            (
+                "warp",
+                Box::new(|s| {
+                    s.tool = Kind::Warp;
+                    drag_node(s, 5, (40.0, -30.0))
+                }),
+            ),
+            (
+                "warp again",
+                Box::new(|s| {
+                    s.tool = Kind::Warp;
+                    drag_node(s, 0, (-30.0, -20.0))
+                }),
+            ),
+            (
+                "resize",
+                Box::new(|s| {
+                    s.tool = Kind::Move;
+                    drag_handle(s, Handle::BottomRight, (60.0, 25.0))
+                }),
+            ),
+            (
+                "move",
+                Box::new(|s| {
+                    s.tool = Kind::Move;
+                    let r = s.piece.layer_rect();
+                    let (x, y) = ((r.x0 + r.x1) as f32 / 2.0, (r.y0 + r.y1) as f32 / 2.0);
+                    stroke(s, (x, y), (x + 70.0, y - 45.0));
+                }),
+            ),
             ("blend", Box::new(|s| s.piece.set_blend(Blend::Multiply))),
-            ("import", Box::new(|s| s.piece.place("top".to_owned(), RgbaImage::from_pixel(90, 70, image::Rgba([200, 30, 60, 180])), String::new()))),
-            ("erase the bottom", Box::new(|s| { s.piece.choose(0); brush(s, Kind::Erase, 40.0); drag_stroke(s, (700.0, 900.0), (800.0, 1000.0), 10) })),
+            (
+                "import",
+                Box::new(|s| {
+                    s.piece.place(
+                        "top".to_owned(),
+                        RgbaImage::from_pixel(90, 70, image::Rgba([200, 30, 60, 180])),
+                        String::new(),
+                    )
+                }),
+            ),
+            (
+                "erase the bottom",
+                Box::new(|s| {
+                    s.piece.choose(0);
+                    brush(s, Kind::Erase, 40.0);
+                    drag_stroke(s, (700.0, 900.0), (800.0, 1000.0), 10)
+                }),
+            ),
         ];
         for (name, gesture) in &gestures {
             gesture(&mut studio);
@@ -2220,7 +2327,11 @@ mod tests {
     fn a_long_session_stays_within_the_cap() {
         let cap = Cap { steps: 1000, bytes: 3 << 20 };
         let mut studio = undoable(cap);
-        studio.piece.place("test".to_owned(), RgbaImage::from_pixel(600, 600, image::Rgba([90, 120, 60, 255])), String::new());
+        studio.piece.place(
+            "test".to_owned(),
+            RgbaImage::from_pixel(600, 600, image::Rgba([90, 120, 60, 255])),
+            String::new(),
+        );
         let mut states = vec![state(&studio)];
         for i in 0..80 {
             let tool = [Kind::Blur, Kind::Erase, Kind::Noise, Kind::Smudge][i % 4];
@@ -2243,7 +2354,11 @@ mod tests {
     #[test]
     fn a_new_gesture_ends_the_redos_and_undo_waits_for_the_release() {
         let mut studio = undoable(Cap::DEFAULT);
-        studio.piece.place("test".to_owned(), RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])), String::new());
+        studio.piece.place(
+            "test".to_owned(),
+            RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])),
+            String::new(),
+        );
         stroke(&mut studio, (800.0, 1000.0), (850.0, 1000.0));
         stroke(&mut studio, (850.0, 1000.0), (870.0, 1010.0));
         assert!(studio.undo());
@@ -2274,7 +2389,8 @@ mod tests {
         for on in [false, true] {
             let mut studio = if on { undoable(Cap::DEFAULT) } else { new_studio() };
             let mut rng = fastrand::Rng::with_seed(68);
-            let pixels = RgbaImage::from_fn(SIZE.0, SIZE.1, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+            let pixels =
+                RgbaImage::from_fn(SIZE.0, SIZE.1, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
             studio.piece.place("big".to_owned(), pixels, String::new());
             brush(&mut studio, Kind::Erase, 80.0);
             let (mut press, mut release, mut undo) = (0.0, 0.0, 0.0);
@@ -2332,7 +2448,11 @@ mod tests {
     #[test]
     fn a_whole_document_change_is_one_step() {
         let mut studio = undoable(Cap::DEFAULT);
-        studio.piece.place("test".to_owned(), RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])), String::new());
+        studio.piece.place(
+            "test".to_owned(),
+            RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])),
+            String::new(),
+        );
         let before = state(&studio);
         let (doc, current) = (studio.piece.doc.clone(), studio.piece.current());
         studio.piece.doc.layers.clear();
@@ -2362,7 +2482,8 @@ mod tests {
                     studio.camera.zoom_at((500.0, 430.0), 1.0);
                 }
                 let mut rng = fastrand::Rng::with_seed(58);
-                let pixels = RgbaImage::from_fn(side, side, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+                let pixels =
+                    RgbaImage::from_fn(side, side, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
                 studio.piece.place("big".to_owned(), pixels, String::new());
                 studio.piece.redraw();
                 drop(studio.piece.overhang());
@@ -2410,9 +2531,10 @@ mod tests {
         let image = studio.piece.redraw().and_then(|image| image.to_rgb8()).expect("a frame");
         let flat = zyme_format::flatten(&studio.piece.doc);
         let white = |c: u8, a: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a)) + 127) / 255) as u8;
-        let same = image.as_slice().iter().zip(flat.pixels()).all(|(shown, p)| {
-            (shown.r, shown.g, shown.b) == (white(p[0], p[3]), white(p[1], p[3]), white(p[2], p[3]))
-        });
+        let same =
+            image.as_slice().iter().zip(flat.pixels()).all(|(shown, p)| {
+                (shown.r, shown.g, shown.b) == (white(p[0], p[3]), white(p[1], p[3]), white(p[2], p[3]))
+            });
         (image.width(), image.height(), same && *studio.piece.flat() == flat)
     }
 
@@ -2429,15 +2551,27 @@ mod tests {
             let (width, height) = size;
             let mut studio = sized(size);
             assert_eq!(studio.piece.size(), size);
-            assert!(close(studio.camera.to_screen(width as f32 / 2.0, height as f32 / 2.0), (450.0, 400.0)), "{size:?} centred");
+            assert!(
+                close(studio.camera.to_screen(width as f32 / 2.0, height as f32 / 2.0), (450.0, 400.0)),
+                "{size:?} centred"
+            );
             let picture = piece::fit(RgbaImage::from_pixel(5000, 3000, image::Rgba([40, 90, 160, 255])), size);
             let (pw, ph) = picture.dimensions();
-            assert!(pw as f32 <= 0.65 * width as f32 + 0.5 && ph as f32 <= 0.65 * height as f32 + 0.5, "{size:?}: {pw} × {ph}");
-            assert!(pw as f32 >= 0.65 * width as f32 - 1.0 || ph as f32 >= 0.65 * height as f32 - 1.0, "{size:?}: as large as fits");
+            assert!(
+                pw as f32 <= 0.65 * width as f32 + 0.5 && ph as f32 <= 0.65 * height as f32 + 0.5,
+                "{size:?}: {pw} × {ph}"
+            );
+            assert!(
+                pw as f32 >= 0.65 * width as f32 - 1.0 || ph as f32 >= 0.65 * height as f32 - 1.0,
+                "{size:?}: as large as fits"
+            );
             studio.piece.place("picture".to_owned(), picture, String::new());
             let at = studio.piece.layer_rect();
             // Centred, to the pixel an odd size allows.
-            assert!((at.x0 + at.x1 - width as i32).abs() <= 2 && (at.y0 + at.y1 - height as i32).abs() <= 2, "{size:?}: {at:?}");
+            assert!(
+                (at.x0 + at.x1 - width as i32).abs() <= 2 && (at.y0 + at.y1 - height as i32).abs() <= 2,
+                "{size:?}: {at:?}"
+            );
             assert_eq!(shown(&mut studio), (width, height, true), "{size:?}: the view");
 
             // Blur grows the layer to cover the whole canvas for the stroke.
@@ -2477,7 +2611,9 @@ mod tests {
                 for anchor in piece::Anchor::ALL {
                     let mut studio = sized(size);
                     let mut rng = fastrand::Rng::with_seed(79);
-                    let mut noisy = |w: u32, h: u32| RgbaImage::from_fn(w, h, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
+                    let mut noisy = |w: u32, h: u32| {
+                        RgbaImage::from_fn(w, h, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]))
+                    };
                     studio.piece.place("low".to_owned(), noisy(size.0 / 2, size.1 / 3), String::new());
                     studio.piece.place("hanging".to_owned(), noisy(200, 150), String::new());
                     if let Some(layer) = studio.piece.layer_mut() {
@@ -2504,13 +2640,27 @@ mod tests {
                         assert_eq!((now.x, now.y), (was.x + dx, was.y + dy), "{label}: moved with the anchor");
                     }
                     assert_eq!(studio.camera.canvas(), (to.0 as f32, to.1 as f32), "{label}");
-                    assert!(close(studio.camera.to_screen(to.0 as f32 / 2.0, to.1 as f32 / 2.0), (450.0, 400.0)), "{label}: refitted");
+                    assert!(
+                        close(studio.camera.to_screen(to.0 as f32 / 2.0, to.1 as f32 / 2.0), (450.0, 400.0)),
+                        "{label}: refitted"
+                    );
                     assert_eq!(shown(&mut studio), (to.0, to.1, true), "{label}: the view");
                     let canvas = studio.piece.bounds();
-                    let hanging = studio.piece.doc.layers.iter().filter(|layer| {
-                        let at = Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height());
-                        canvas.union(at) != canvas
-                    }).count();
+                    let hanging = studio
+                        .piece
+                        .doc
+                        .layers
+                        .iter()
+                        .filter(|layer| {
+                            let at = Rect::sized(
+                                layer.props.x,
+                                layer.props.y,
+                                layer.pixels().width(),
+                                layer.pixels().height(),
+                            );
+                            canvas.union(at) != canvas
+                        })
+                        .count();
                     assert_eq!(studio.piece.overhang().len(), hanging, "{label}: what falls off hangs off");
                     assert!(studio.piece.unsaved);
 
@@ -2534,7 +2684,11 @@ mod tests {
     #[test]
     fn canvas_size_waits_for_the_press() {
         let mut studio = sized((1600, 2000));
-        studio.piece.place("test".to_owned(), RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])), String::new());
+        studio.piece.place(
+            "test".to_owned(),
+            RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])),
+            String::new(),
+        );
         assert!(!studio.resize_canvas((1600, 2000), piece::Anchor::CENTRE), "the same size");
         studio.press(800.0, 1000.0);
         assert!(!studio.resize_canvas((2000, 2000), piece::Anchor::CENTRE), "not mid-drag");
@@ -2550,7 +2704,8 @@ mod tests {
     /// Every layer's props and pixels, and which is current: the piece as
     /// undo must put it back.
     fn layers(studio: &Studio) -> (Vec<(zyme_format::LayerProps, RgbaImage)>, Option<usize>) {
-        let layers = studio.piece.doc.layers.iter().map(|layer| (layer.props.clone(), layer.pixels().clone())).collect();
+        let layers =
+            studio.piece.doc.layers.iter().map(|layer| (layer.props.clone(), layer.pixels().clone())).collect();
         (layers, studio.piece.current())
     }
 
@@ -2627,10 +2782,15 @@ mod tests {
                     let (copied, from) = (&after.0[3], &before.0[2]);
                     assert_eq!((copied.0.blend, copied.0.opacity), (from.0.blend, from.0.opacity));
                     let (lx, ly) = ((inside.0 - source.x0) as u32, (inside.1 - source.y0) as u32);
-                    let (cx, cy) = ((inside.0 - rect.intersect(source).x0) as u32, (inside.1 - rect.intersect(source).y0) as u32);
+                    let (cx, cy) =
+                        ((inside.0 - rect.intersect(source).x0) as u32, (inside.1 - rect.intersect(source).y0) as u32);
                     assert_eq!(copied.1.get_pixel(cx, cy), from.1.get_pixel(lx, ly), "{key:?}: the pixels themselves");
                     let left = after.0[2].1.get_pixel(lx, ly)[3];
-                    assert_eq!(left == 0, key == SelectKey::Cut || from.1.get_pixel(lx, ly)[3] == 0, "{key:?}: cut clears, copy keeps");
+                    assert_eq!(
+                        left == 0,
+                        key == SelectKey::Cut || from.1.get_pixel(lx, ly)[3] == 0,
+                        "{key:?}: cut clears, copy keeps"
+                    );
                 }
             }
             assert!(studio.undo(), "{key:?}: undoes");
@@ -2707,7 +2867,9 @@ mod tests {
     /// nothing of the piece and making no step.
     #[test]
     fn each_dragged_outline_replaces_adds_and_subtracts() {
-        for (tool, shape) in [(Kind::Marquee, Shape::Rectangle), (Kind::Marquee, Shape::Ellipse), (Kind::Lasso, Shape::Rectangle)] {
+        for (tool, shape) in
+            [(Kind::Marquee, Shape::Rectangle), (Kind::Marquee, Shape::Ellipse), (Kind::Lasso, Shape::Rectangle)]
+        {
             let mut studio = outlining(tool);
             studio.marquee.shape = shape;
             studio.marquee.finish.anti_alias = false;
@@ -2720,7 +2882,9 @@ mod tests {
             assert!(one > 0, "{tool:?} {shape:?}: something selected");
             let selection = studio.selection().expect("selected");
             match (tool, shape) {
-                (Kind::Marquee, Shape::Rectangle) => assert_eq!(selection.bounds(), Rect { x0: 100, y0: 100, x1: 500, y1: 400 }),
+                (Kind::Marquee, Shape::Rectangle) => {
+                    assert_eq!(selection.bounds(), Rect { x0: 100, y0: 100, x1: 500, y1: 400 })
+                }
                 (Kind::Marquee, Shape::Ellipse) => {
                     assert_eq!(selection.at(300, 250), 255, "the middle");
                     assert_eq!(selection.at(105, 105), 0, "the box's corner");
@@ -2761,7 +2925,10 @@ mod tests {
                 studio.pointer_moved(pair[0].0 + (pair[1].0 - pair[0].0) * t, pair[0].1 + (pair[1].1 - pair[0].1) * t);
             }
         }
-        assert!(studio.outlining() && studio.outline_dashes().iter().any(|set| !set.is_empty()), "it shows as it's drawn");
+        assert!(
+            studio.outlining() && studio.outline_dashes().iter().any(|set| !set.is_empty()),
+            "it shows as it's drawn"
+        );
         studio.pointer_up();
         assert!(!studio.outlining());
         let area = selected(&studio) as f32;
@@ -2893,7 +3060,10 @@ mod tests {
         let mut studio = outlining(Kind::Marquee);
         studio.marquee.finish.feather = 5.0;
         let source = studio.piece.layer_rect();
-        let (a, b) = (on_screen(&studio, source.x0 as f32 + 20.0, source.y0 as f32 + 20.0), on_screen(&studio, source.x0 as f32 + 120.0, source.y0 as f32 + 90.0));
+        let (a, b) = (
+            on_screen(&studio, source.x0 as f32 + 20.0, source.y0 as f32 + 20.0),
+            on_screen(&studio, source.x0 as f32 + 120.0, source.y0 as f32 + 90.0),
+        );
         outline_drag(&mut studio, a, b, false, false);
         let edge = studio.selection().map_or(0, |s| s.at(source.x0 + 20, source.y0 + 50));
         assert!(edge > 0 && edge < 255, "feathered: {edge}");

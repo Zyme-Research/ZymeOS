@@ -14,7 +14,9 @@ fn scratch(name: &str) -> (Config, PathBuf) {
 
 /// A picture whose every pixel is different, so a crop says where it was.
 fn gradient(width: u32, height: u32) -> RgbaImage {
-    RgbaImage::from_fn(width, height, |x, y| image::Rgba([(x % 256) as u8, (y % 256) as u8, ((x / 256 + y / 256) % 256) as u8, 255]))
+    RgbaImage::from_fn(width, height, |x, y| {
+        image::Rgba([(x % 256) as u8, (y % 256) as u8, ((x / 256 + y / 256) % 256) as u8, 255])
+    })
 }
 
 fn studio_with(pixels: RgbaImage) -> Studio {
@@ -38,7 +40,10 @@ fn holes_fit_and_keep_to_their_sizes() {
             for hole in &holes {
                 assert!(inside(hole, width, height), "{hole:?} in {width} × {height}");
                 let side = hole.side as f32;
-                assert!(side >= (0.1 * short).round().max(1.0) && side <= (0.4 * short).round().max(1.0), "{hole:?} of {short}");
+                assert!(
+                    side >= (0.1 * short).round().max(1.0) && side <= (0.4 * short).round().max(1.0),
+                    "{hole:?} of {short}"
+                );
             }
             // Aimed anywhere, even off the picture, every hole still fits.
             for at in [(0.0, 0.0), (width as f32, height as f32), (width as f32 / 2.0, -500.0)] {
@@ -146,7 +151,6 @@ fn crops_take_what_the_hole_covers() {
     }
 }
 
-
 /// Shotgun joins io.json as `shotgun`; Import draws from its input, a
 /// `.zyme` flattened; nothing is written before Export, and Export writes
 /// the blast on screen into `~/Zyme/shotgun_output`, sorted together.
@@ -188,8 +192,10 @@ fn exports_the_blast_into_its_own_output_folder() {
     assert!(!studio.exporting);
     assert!(studio.status.starts_with("Exported 7 to"), "{}", studio.status);
 
-    let mut names: Vec<String> =
-        std::fs::read_dir(&output).expect("output").map(|e| e.expect("entry").file_name().to_string_lossy().into_owned()).collect();
+    let mut names: Vec<String> = std::fs::read_dir(&output)
+        .expect("output")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
     names.sort();
     let expected: Vec<String> = (1..=7).map(|n| format!("mine-20261025-120000-{n:02}.png")).collect();
     assert_eq!(names, expected);
