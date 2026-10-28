@@ -46,7 +46,8 @@ jobs:
       # The version comes from rust-toolchain.toml, the one place that names it.
       - name: Toolchain
         run: |
-          rustup toolchain install --profile minimal --component rustfmt,clippy
+          rustup toolchain install --profile minimal
+          rustup component add rustfmt clippy
           rustc --version
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
