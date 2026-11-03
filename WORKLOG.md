@@ -10,6 +10,48 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [113] #174 — A text editor: a package now, or our own (2026-11-03)
+What: rumination. Package now, mousepad (GTK3, already on the ISO); our own editor only if it earns a place.
+Where: spawned #184 ([124]).
+Choices: none.
+Files: none.
+
+## [112] #173 — A reference board app (2026-11-03)
+What: rumination. Its own app, Viz (`zyme-viz`); first version is the core canvas; boards are `.zyme` pieces with an optional layer transform so pictures keep full resolution. The fullscreen viewer ([111], #172) is named Look (`zyme-look`).
+Where: spawned #183 ([123]).
+Choices: the optional layer transform (scale, rotation, flips) in the manifest, and Z baking it on open, were decided in triage to make the issue buildable.
+Files: none.
+
+## [104] #165 — Z: HSV per layer (2026-11-03)
+What: rumination. A live per-layer property in Photoshop's HSL model, Layer ▸ Hue/Saturation… (Mod+U), applied by `zyme-format`'s flatten for every reader. Adjustment layers ([73]–[75]) stay parked.
+Where: spawned #182 ([122]).
+Choices: none.
+Files: none.
+
+## [99] #160 — UI rule: a control's visibility follows how often it's needed (2026-11-03)
+What: rumination. Four tiers (always, contextual, menus, keys only); new features start in menus. Z gets a File/Edit/Image/Layer/Select menu bar, a Photoshop-style options bar, and layers alone on the right; masks are worked through thumbnails and Layer ▸ Mask.
+Where: spawned #179 ([119]), #180 ([120]), #181 ([121]).
+Choices: none.
+Files: none.
+
+## [98] #159 — Home folder (2026-11-03)
+What: rumination. The user is `user`; `~/Zyme` is every app's default input (no `Default`, no migration); outputs at `~/Zyme/<App name>`; input walks skip other apps' output folders.
+Where: spawned #178 ([118]).
+Choices: none.
+Files: none.
+
+## [97] #158 — Drag and drop in every app (2026-11-03)
+What: rumination. Every app moves to Slint's Qt backend (`zyme_app::init` picks Qt, winit as fallback), since Z's and Promise's canvases are CPU-drawn; GPU work runs off-screen. Held keys tested on Qt first; Z's frame times measured, shipped regardless. Re-check winit's drag-and-drop API at each Slint bump. Z's canvas drop renumbered [116] (#161) to follow.
+Where: spawned #176 ([115]), #177 ([117]).
+Choices: none.
+Files: none.
+
+## [80] #127 — Cutouts (2026-11-03)
+What: rumination, partly settled. Parts are PNGs with lineage in the folder's `.zyme-library.json`; libraries at `~/Zyme/cutouts/<name>`; first step is the batch cutter. The standalone app stays open, moved back to `proposed`.
+Where: spawned #175 ([114]).
+Choices: none.
+Files: none.
+
 ## [96] #156 — Z: Photoshop-style selection and mask panel and keys (2026-10-29)
 What: an experiment on Photoshop's muscle memory. `core/app-feel.md` §3.4 now allows Alt (decisions-log 2026-10-29). `zyme-canvas` 0.12.0 tracks Alt from winit beside Shift (`HeldKey`, `follow_winit_modifiers`), gives selections a sticky mode (`Canvas::combine`; Alt subtracts and Shift + Alt intersects as Mod did), Reselect (Mod + Shift + D), `load_selection` (a layer's alpha or its mask), `MaskOp::AddHidden` and a mask-alone view (`Piece::view_mask`). Z 0.14.0 adds the mode switch to every selection tool and Photoshop's thumbnail clicks (Mod loads, Alt views, Shift disables). It moves Add mask under the layers (Alt hides) and shows the SELECTION and MASK panels only when there's something to act on. Mod + I inverts a targeted mask, and `\\` views it.
 Where: PR (feature/96-photoshop-masking)
