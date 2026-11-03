@@ -22,6 +22,10 @@
 // input or output (io.json) carries an `in` or `out` badge after its name, and
 // its menu (and the inspector, with nothing selected) sets which app's it is;
 // the folders io.json names outside ~/Zyme are listed under the places.
+// The places are the person's: "Add to Places" on a folder or a step of the
+// path, or a folder dragged onto the PLACES heading, adds one; a place's menu
+// removes it and the heading's restores the defaults; a place dragged up or
+// down moves. Each sidebar heading folds its section with a click.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 
@@ -52,6 +56,8 @@ export struct Place {
     accepts: bool,
     // The trash: what lands here is thrown away, so it's always a move.
     trash: bool,
+    // A kept place whose folder isn't there (a disk not mounted).
+    gone: bool,
     // Some app's input or output, as a row's.
     inputs: string,
     outputs: string,
@@ -170,6 +176,17 @@ export global Drops {
     public function drop(pane: int, kind: string, index: int, data: data-transfer, proposed: DragAction) -> DragAction {
         root.dropped(pane, kind, index, data, root.active && proposed == DragAction.copy);
         return root.active ? proposed : DragAction.move;
+    }
+
+    // The PLACES heading: the folders dragged there become places. Nothing
+    // moves, so it's a copy, which no source takes as leave to delete.
+    public pure function accept-places(data: data-transfer) -> DragAction {
+        return root.carries-files(data) ? DragAction.copy : DragAction.none;
+    }
+
+    public function drop-places(data: data-transfer) -> DragAction {
+        root.dropped(0, "places", 0, data, false);
+        return DragAction.copy;
     }
 }
 
@@ -318,6 +335,13 @@ component Selectable inherits Rectangle {
     in property <length> grip;
     // Hovered where the pane, not this, takes the pointer.
     in property <bool> hover;
+    // A place: dragged up or down its list it moves (`slide-began`, then
+    // `slid` by how far, then `slide-ended`), so a press goes there only on
+    // release without a drag.
+    in property <bool> reorderable;
+    callback slide-began();
+    callback slid(length);
+    callback slide-ended();
     // Any press on it, before anything else: its pane becomes the active one.
     callback touched();
     callback pressed(bool, bool);
@@ -335,6 +359,8 @@ component Selectable inherits Rectangle {
     // release, not at once, so a selection can be dragged by any of its
     // items. A drag that starts calls it off.
     property <bool> deferred;
+    // This press became a reordering drag.
+    property <bool> sliding;
 
     border-width: Theme.hairline;
     border-color: root.selected || root.target ? Theme.ink : touch.has-hover || root.hover || root.cursor ? Theme.line : transparent;
@@ -374,20 +400,41 @@ component Selectable inherits Rectangle {
                     root.touched();
                 }
                 if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                    root.deferred = root.draggable && root.selected && !event.modifiers.control && !event.modifiers.shift;
+                    root.sliding = false;
+                    root.deferred = root.reorderable || (root.draggable && root.selected && !event.modifiers.control && !event.modifiers.shift);
                     if !root.deferred {
                         root.pressed(event.modifiers.control, event.modifiers.shift);
                     }
+                } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.sliding {
+                    root.sliding = false;
+                    root.slide-ended();
                 } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.deferred {
                     root.deferred = false;
                     root.pressed(false, false);
                 } else if event.kind == PointerEventKind.cancel {
                     root.deferred = false;
+                    if root.sliding {
+                        root.sliding = false;
+                        root.slide-ended();
+                    }
                 } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
                     root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
             }
             double-clicked => { root.activated(); }
+            moved => {
+                if !root.reorderable || !self.pressed {
+                    return;
+                }
+                if !root.sliding && abs(self.mouse-y - self.pressed-y) > 8px {
+                    root.sliding = true;
+                    root.deferred = false;
+                    root.slide-began();
+                }
+                if root.sliding {
+                    root.slid(self.mouse-y - self.pressed-y);
+                }
+            }
         }
     }
 }
@@ -399,11 +446,24 @@ component PlaceRow inherits Selectable {
     in property <string> count;
     in property <string> inputs;
     in property <string> outputs;
+    // A place whose folder is gone: muted, and saying so.
+    in property <bool> gone;
+    // Where a place being dragged would land: an ink rule above (-1) or
+    // below (1) this one, as Z's layer list draws it.
+    in property <int> rule;
     callback hint(string, length, length);
     callback unhint();
     height: Theme.control;
     accessible-role: list-item;
     accessible-label: root.name;
+
+    if root.rule != 0: Rectangle {
+        x: 0;
+        y: root.rule < 0 ? -(2px + Theme.rule) / 2 : root.height + (2px - Theme.rule) / 2;
+        width: parent.width;
+        height: Theme.rule;
+        background: Theme.ink;
+    }
 
     HorizontalLayout {
         padding-left: 8px;
@@ -413,12 +473,12 @@ component PlaceRow inherits Selectable {
             horizontal-stretch: 1;
             text: root.name;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: root.gone ? Theme.muted : Theme.ink;
             vertical-alignment: center;
             overflow: elide;
         }
-        if root.count != "": Text {
-            text: root.count;
+        if root.count != "" || root.gone: Text {
+            text: root.gone ? "gone" : root.count;
             font-family: Theme.mono;
             font-size: Theme.text-xs;
             color: Theme.muted;
@@ -438,13 +498,64 @@ component PlaceRow inherits Selectable {
     }
 }
 
+// A sidebar section's heading, as the inspector's METADATA: a click folds
+// or unfolds what's under it, the arrow saying which. A right-click reports
+// where (PLACES has a menu); `accepts` takes folders dragged onto it (PLACES
+// adds them), boxed in ink as a drop target is.
+component SectionHead inherits Rectangle {
+    in property <string> text;
+    // Its section's name, for the window: "places", "elsewhere", "tags".
+    in property <string> section;
+    in property <bool> open;
+    in property <bool> accepts;
+    callback toggled();
+    callback context(length, length);
+
+    height: 22px;
+    accessible-role: button;
+    accessible-label: (root.open ? "fold " : "unfold ") + root.section;
+    accessible-action-default => { root.toggled(); }
+    border-width: Theme.hairline;
+    border-color: dropper.has-drag ? Theme.ink : transparent;
+    background: dropper.has-drag ? Theme.line : transparent;
+    animate border-color, background { duration: Theme.border-motion; }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        spacing: 6px;
+        Label {
+            text: root.text;
+            color: touch.has-hover ? Theme.ink : Theme.muted;
+        }
+        Label { text: root.open ? "▾" : "▸"; horizontal-stretch: 1; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    dropper := DropArea {
+        enabled: root.accepts;
+        can-drop(event) => { return Drops.accept-places(event.data); }
+        dropped(event) => { return Drops.drop-places(event.data); }
+    }
+}
+
 component Crumbs inherits Rectangle {
     in property <[Crumb]> crumbs;
     in property <string> separator;
     // The pane whose path it is, and whether that pane takes drops at all.
     in property <int> pane;
     in property <bool> can-drag;
+    // A step's menu ("Add to Places"), offered where the path is folders.
+    in property <bool> has-menu;
     callback go(int);
+    // A right-click on step `index`, at the pointer in window coordinates.
+    callback context(int, length, length);
 
     clip: true;
 
@@ -482,6 +593,11 @@ component Crumbs inherits Rectangle {
                 touch := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.go(index); }
+                    pointer-event(event) => {
+                        if root.has-menu && event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                            root.context(index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                    }
                 }
                 // Its own folder too, for a drag from the other pane or from
                 // another window.
@@ -743,6 +859,8 @@ component Pane inherits Rectangle {
     callback clear-selection();
     callback sort-by(int);
     callback go-crumb(int);
+    // A right-click on step `index` of its path.
+    callback crumb-context(int, length, length);
     // Box selection. A box can be drawn (not while picking, nor while a name
     // is asked for).
     in property <bool> can-band;
@@ -949,9 +1067,14 @@ component Pane inherits Rectangle {
                     separator: root.separator;
                     pane: root.pane;
                     can-drag: root.state.takes-drops;
+                    has-menu: !root.state.in-trash && !root.state.in-tag;
                     go(index) => {
                         root.touched();
                         root.go-crumb(index);
+                    }
+                    context(index, x, y) => {
+                        root.touched();
+                        root.crumb-context(index, x, y);
                     }
                 }
             }
@@ -1787,6 +1910,33 @@ export component App inherits AppWindow {
     // (browsing only), and opening one in the active pane.
     in property <[Place]> elsewhere;
     callback go-elsewhere(int);
+
+    // The sidebar's sections, open or folded away (a click on a heading:
+    // "places", "elsewhere" or "tags"; remembered in files.json).
+    in property <bool> places-open: true;
+    in property <bool> elsewhere-open: true;
+    in property <bool> tags-open: true;
+    callback toggle-section(string);
+    // The places, arranged by the person (browsing only): "Add to Places"
+    // in a folder's menu (one folder selected that isn't a place, or none,
+    // for the open folder) and on step `index` of pane `pane`'s path; a
+    // place removed or moved; the defaults back (offered once changed).
+    in property <bool> can-add-place;
+    in property <bool> places-default: true;
+    callback add-place();
+    callback add-crumb-place(int, int);
+    callback remove-place(int);
+    callback move-place(int, int);
+    callback restore-places();
+    // A place being dragged along the list, and where it would land; -1
+    // when none (Esc cancels it).
+    in-out property <int> place-drag-row: -1;
+    in-out property <int> place-drag-to: -1;
+    // The place a menu opened on (-1: the heading), and the step of which
+    // pane's path one did.
+    property <int> place-menu-index: -1;
+    property <int> crumb-menu-pane;
+    property <int> crumb-menu-index;
     // The menu's "Use as input/output for ▸" is offered (one folder of your
     // own selected, or none in one), and whether io.json has any apps, and
     // any that take an input, to list.
@@ -1840,7 +1990,10 @@ export component App inherits AppWindow {
     }
 
     function escape() {
-        if root.asking != "" {
+        if root.place-drag-row >= 0 {
+            root.place-drag-row = -1;
+            root.place-drag-to = -1;
+        } else if root.asking != "" {
             root.ask-cancelled();
         } else if root.replacing != "" {
             root.replace-cancelled();
@@ -1863,6 +2016,28 @@ export component App inherits AppWindow {
         root.tip-text = text;
         root.tip-x = x;
         root.tip-y = y + 4px;
+    }
+
+    // A place's menu (`index`), or the PLACES heading's (-1). Not while
+    // picking: the pickers don't change the places.
+    function place-context-at(index: int, x: length, y: length) {
+        if root.picking {
+            return;
+        }
+        root.tip-text = "";
+        root.place-menu-index = index;
+        place-menu.open(x, y);
+    }
+
+    // A step of a pane's path: "Add to Places".
+    function crumb-context-at(pane: int, index: int, x: length, y: length) {
+        if root.picking {
+            return;
+        }
+        root.tip-text = "";
+        root.crumb-menu-pane = pane;
+        root.crumb-menu-index = index;
+        crumb-menu.open(x, y);
     }
 
     // The app list for "Use as input (or output) for ▸", at a point.
@@ -2018,7 +2193,9 @@ export component App inherits AppWindow {
                         separator: root.separator;
                         pane: 0;
                         can-drag: root.takes-drops;
+                        has-menu: !root.in-trash && !root.in-tag;
                         go(index) => { root.go-crumb(index); keys.focus(); }
+                        context(index, x, y) => { root.crumb-context-at(0, index, x, y); }
                     }
                     if root.split: Rectangle { horizontal-stretch: 1; }
                     VerticalLayout {
@@ -2106,38 +2283,76 @@ export component App inherits AppWindow {
                             spacing: 2px;
 
                             VerticalLayout {
-                                padding-top: 6px;
-                                padding-bottom: 4px;
-                                padding-left: 8px;
-                                Label { text: "PLACES"; }
-                            }
-                            for place[index] in root.places: PlaceRow {
-                                name: place.name;
-                                inputs: place.inputs;
-                                outputs: place.outputs;
-                                selected: place.current;
-                                accepts: place.accepts;
-                                into-trash: place.trash;
-                                kind: "place";
-                                index: index;
-                                pressed => {
-                                    root.go-place(index);
-                                    keys.focus();
+                                padding-bottom: 2px;
+                                SectionHead {
+                                    text: "PLACES";
+                                    section: "places";
+                                    open: root.places-open;
+                                    accepts: !root.picking;
+                                    toggled => { root.toggle-section("places"); keys.focus(); }
+                                    context(x, y) => { root.place-context-at(-1, x, y); }
                                 }
-                                hint(text, x, y) => { root.show-tip(text, x, y); }
-                                unhint => { root.tip-text = ""; }
+                            }
+                            // Dragged up or down, a place moves a row per
+                            // pitch, an ink rule showing where it lands.
+                            if root.places-open: VerticalLayout {
+                                spacing: 2px;
+                                for place[index] in root.places: PlaceRow {
+                                    name: place.name;
+                                    inputs: place.inputs;
+                                    outputs: place.outputs;
+                                    gone: place.gone;
+                                    selected: place.current;
+                                    accepts: place.accepts;
+                                    into-trash: place.trash;
+                                    kind: "place";
+                                    index: index;
+                                    reorderable: !root.picking;
+                                    opacity: root.place-drag-row == index ? 0.5 : 1;
+                                    rule: root.place-drag-row >= 0 && root.place-drag-to == index && index != root.place-drag-row ? (index < root.place-drag-row ? -1 : 1) : 0;
+                                    pressed => {
+                                        root.go-place(index);
+                                        keys.focus();
+                                    }
+                                    context(x, y) => { root.place-context-at(index, x, y); }
+                                    slide-began => {
+                                        root.tip-text = "";
+                                        root.place-drag-row = index;
+                                        root.place-drag-to = index;
+                                    }
+                                    slid(dy) => {
+                                        // Esc may have cancelled it since.
+                                        if root.place-drag-row == index {
+                                            root.place-drag-to = clamp(index + round(dy / (Theme.control + 2px)), 0, root.places.length - 1);
+                                        }
+                                    }
+                                    slide-ended => {
+                                        if root.place-drag-row == index && root.place-drag-to >= 0 && root.place-drag-to != index {
+                                            root.move-place(index, root.place-drag-to);
+                                        }
+                                        root.place-drag-row = -1;
+                                        root.place-drag-to = -1;
+                                        keys.focus();
+                                    }
+                                    hint(text, x, y) => { root.show-tip(text, x, y); }
+                                    unhint => { root.tip-text = ""; }
+                                }
                             }
 
                             // The folders io.json names outside ~/Zyme, each
                             // with its badge; the section goes when there are
                             // none.
                             if !root.picking && root.elsewhere.length > 0: VerticalLayout {
-                                padding-top: 18px;
-                                padding-bottom: 4px;
-                                padding-left: 8px;
-                                Label { text: "ELSEWHERE"; }
+                                padding-top: 16px;
+                                padding-bottom: 2px;
+                                SectionHead {
+                                    text: "ELSEWHERE";
+                                    section: "elsewhere";
+                                    open: root.elsewhere-open;
+                                    toggled => { root.toggle-section("elsewhere"); keys.focus(); }
+                                }
                             }
-                            if !root.picking: VerticalLayout {
+                            if !root.picking && root.elsewhere-open: VerticalLayout {
                                 spacing: 2px;
                                 for folder[index] in root.elsewhere: PlaceRow {
                                     name: folder.name;
@@ -2154,12 +2369,16 @@ export component App inherits AppWindow {
                             }
 
                             if !root.picking && root.tags.length > 0: VerticalLayout {
-                                padding-top: 18px;
-                                padding-bottom: 4px;
-                                padding-left: 8px;
-                                Label { text: "TAGS"; }
+                                padding-top: 16px;
+                                padding-bottom: 2px;
+                                SectionHead {
+                                    text: "TAGS";
+                                    section: "tags";
+                                    open: root.tags-open;
+                                    toggled => { root.toggle-section("tags"); keys.focus(); }
+                                }
                             }
-                            if !root.picking: VerticalLayout {
+                            if !root.picking && root.tags-open: VerticalLayout {
                                 spacing: 2px;
                                 for tag in root.tags: PlaceRow {
                                     name: tag.name;
@@ -2199,6 +2418,7 @@ export component App inherits AppWindow {
                         clear-selection => { root.clear-selection(); keys.focus(); }
                         sort-by(column) => { root.sort-by(column); }
                         go-crumb(index) => { root.go-crumb(index); keys.focus(); }
+                        crumb-context(index, x, y) => { root.crumb-context-at(self.pane, index, x, y); }
                         can-band: !root.picking && root.prompt == "";
                         band-begin(add) => { root.band-begin(add); }
                         band(c0, r0, c1, r1, columns) => { root.band(c0, r0, c1, r1, columns); }
@@ -2231,6 +2451,7 @@ export component App inherits AppWindow {
                         clear-selection => { root.clear-selection(); keys.focus(); }
                         sort-by(column) => { root.sort-by(column); }
                         go-crumb(index) => { root.go-crumb(index); keys.focus(); }
+                        crumb-context(index, x, y) => { root.crumb-context-at(self.pane, index, x, y); }
                         can-band: !root.picking && root.prompt == "";
                         band-begin(add) => { root.band-begin(add); }
                         band(c0, r0, c1, r1, columns) => { root.band(c0, r0, c1, r1, columns); }
@@ -2471,9 +2692,43 @@ export component App inherits AppWindow {
                 root.put-back();
             } else if id == "empty" {
                 root.ask-empty();
+            } else if id == "add-place" {
+                root.add-place();
             } else if id == "use-input" || id == "use-output" {
                 // The apps, in a second menu standing where this one was.
                 root.open-apps(id == "use-input" ? "input" : "output", root.menu-x, root.menu-y);
+            }
+        }
+    }
+
+    // A place's menu, or the PLACES heading's.
+    place-menu := ZMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: root.place-menu-index < 0 ? root.places-head-items : root.place-items;
+        closed => { keys.focus(); }
+        chosen(id) => {
+            if id == "remove-place" {
+                root.remove-place(root.place-menu-index);
+            } else if id == "restore-places" {
+                root.restore-places();
+            }
+        }
+    }
+
+    // A step of the path's menu.
+    crumb-menu := ZMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: [{ id: "add-place", label: "Add to Places", enabled: true }];
+        closed => { keys.focus(); }
+        chosen(id) => {
+            if id == "add-place" {
+                root.add-crumb-place(root.crumb-menu-pane, root.crumb-menu-index);
             }
         }
     }
@@ -2494,6 +2749,7 @@ export component App inherits AppWindow {
         { id: "new-folder", label: "New folder", shortcut: "Ctrl+Shift+N", enabled: !root.in-tag },
         { separator: true },
         { id: "rename", label: "Rename", shortcut: "F2", enabled: root.selected-count == 1 },
+        { id: "add-place", label: "Add to Places", enabled: root.can-add-place },
         { separator: true },
         { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: root.selected-count > 0 },
         { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: root.selected-count > 0 },
@@ -2506,6 +2762,7 @@ export component App inherits AppWindow {
         { id: "new-folder", label: "New folder", shortcut: "Ctrl+Shift+N", enabled: !root.in-tag },
         { separator: true },
         { id: "rename", label: "Rename", shortcut: "F2", enabled: root.selected-count == 1 },
+        { id: "add-place", label: "Add to Places", enabled: root.can-add-place },
         { separator: true },
         { id: "use-input", label: "Use as input for", shortcut: "▸", enabled: root.has-input-apps },
         { id: "use-output", label: "Use as output for", shortcut: "▸", enabled: root.has-apps },
@@ -2515,6 +2772,14 @@ export component App inherits AppWindow {
         { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: root.can-paste },
         { separator: true },
         { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: root.selected-count > 0 },
+    ];
+    property <[ZMenuItem]> place-items: [
+        { id: "remove-place", label: "Remove from Places", enabled: true },
+        { separator: true },
+        { id: "restore-places", label: "Restore default places", enabled: !root.places-default },
+    ];
+    property <[ZMenuItem]> places-head-items: [
+        { id: "restore-places", label: "Restore default places", enabled: !root.places-default },
     ];
     // In the trash: nothing new is made there, and nothing pasted or renamed.
     property <[ZMenuItem]> trash-items: [

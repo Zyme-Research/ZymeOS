@@ -115,8 +115,17 @@
 //! ELSEWHERE, under the places, lists the folders the file names outside
 //! `~/Zyme`. The file is followed on the one-second tick and never kept.
 //! Not while picking or saving.
+//!
+//! The places are the person's ([`places`]): a folder's menu, a step of the
+//! path's menu, or a folder dragged onto the PLACES heading adds it; a
+//! place's menu removes it and the heading's restores the defaults; a place
+//! dragged up or down the list moves. The list, once changed, is kept in
+//! `files.json`, and the pickers show it too (but don't change it). Each
+//! sidebar heading (PLACES, ELSEWHERE, TAGS) folds what's under it with a
+//! click, remembered there as well.
 
 mod inspector;
+mod places;
 mod pulling;
 mod roles;
 mod tagged;
@@ -143,6 +152,7 @@ use zyme_files::ops::{self, Paste, TrashItem};
 use zyme_thumbs::{self as thumbs, RgbaImage, Thumbnailer};
 
 use inspector::Inspector;
+use places::Places;
 use pulling::Pull;
 use roles::Roles;
 use tagged::Tagged;
@@ -1622,6 +1632,8 @@ impl Browser {
                         }
                         _ => Default::default(),
                     };
+                    // A kept place whose folder is gone still shows, marked.
+                    let gone = matches!(place, Location::Folder(dir) if !dir.is_dir());
                     Place {
                         name: name.as_str().into(),
                         current: match place {
@@ -1629,8 +1641,9 @@ impl Browser {
                             Location::Trash => self.in_trash,
                             Location::Tag(tag) => self.tag.as_ref() == Some(tag),
                         },
-                        accepts: self.can_drag(),
+                        accepts: self.can_drag() && !gone,
                         trash: *place == Location::Trash,
+                        gone,
                         inputs,
                         outputs,
                     }
@@ -1810,7 +1823,9 @@ impl Remembered {
 /// each pane was and which was active; each folder's list or grid, for the
 /// folders it was chosen for; and the grid's picture size, one for every
 /// folder. A single window opens where it's asked to, or at home. And
-/// whether the inspector's METADATA is folded away.
+/// whether the inspector's METADATA is folded away, the person's places once
+/// they've changed them, and which sidebar sections are folded. Fields it
+/// doesn't know (a newer Files') are kept as they are.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 struct Settings {
     #[serde(default)]
@@ -1825,6 +1840,24 @@ struct Settings {
     size: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     metadata_folded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    places: Option<Vec<Remembered>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    places_folded: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    elsewhere_folded: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tags_folded: bool,
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Which of the sidebar's sections are folded away.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct Folded {
+    places: bool,
+    elsewhere: bool,
+    tags: bool,
 }
 
 fn default_size() -> u32 {
@@ -1840,6 +1873,11 @@ impl Default for Settings {
             views: BTreeMap::new(),
             size: DEFAULT_SIZE,
             metadata_folded: false,
+            places: None,
+            places_folded: false,
+            elsewhere_folded: false,
+            tags_folded: false,
+            other: serde_json::Map::new(),
         }
     }
 }
@@ -1900,6 +1938,10 @@ struct Panes {
     roles: Rc<RefCell<Roles>>,
     elsewhere: Vec<PathBuf>,
     elsewhere_rows: Rc<VecModel<Place>>,
+    /// The sidebar's places, as the person arranged them, for every pane.
+    places: Places,
+    /// The sidebar's sections folded away.
+    folded: Folded,
 }
 
 impl Panes {
@@ -1913,6 +1955,7 @@ impl Panes {
             first.roles = Some(Rc::clone(&roles));
         }
         let inspector = Inspector::new(Thumbnailer::new(thumbnails.clone()), Rc::clone(&tagged));
+        let places = Places::new(first.places.clone());
         Panes {
             panes: vec![first],
             active: 0,
@@ -1927,6 +1970,8 @@ impl Panes {
             roles,
             elsewhere: Vec::new(),
             elsewhere_rows: Rc::new(VecModel::default()),
+            places,
+            folded: Folded::default(),
         }
     }
 
@@ -1998,8 +2043,17 @@ impl Panes {
     fn snapshot(&self) -> Settings {
         let first = &self.panes[0];
         let views = first.layouts.as_ref().map(|layouts| layouts.borrow().clone()).unwrap_or_default();
-        let kept =
-            Settings { views, size: first.size, metadata_folded: self.inspector.meta_folded, ..Settings::default() };
+        let kept = Settings {
+            views,
+            size: first.size,
+            metadata_folded: self.inspector.meta_folded,
+            places: self.places.kept().map(<[Remembered]>::to_vec),
+            places_folded: self.folded.places,
+            elsewhere_folded: self.folded.elsewhere,
+            tags_folded: self.folded.tags,
+            other: self.saved.as_ref().map(|saved| saved.other.clone()).unwrap_or_default(),
+            ..Settings::default()
+        };
         if !self.split() {
             return kept;
         }
@@ -2020,7 +2074,114 @@ impl Panes {
         if let Some(settings) = remembered {
             pane.size = settings.size.clamp(*SIZES.start(), *SIZES.end());
             self.inspector.meta_folded = settings.metadata_folded;
+            self.folded = Folded {
+                places: settings.places_folded,
+                elsewhere: settings.elsewhere_folded,
+                tags: settings.tags_folded,
+            };
         }
+        self.keep_places(remembered.and_then(|settings| settings.places.clone()));
+    }
+
+    /// The places `files.json` kept, in every pane. The pickers show them
+    /// too, though they don't change them.
+    fn keep_places(&mut self, kept: Option<Vec<Remembered>>) {
+        self.places.keep(kept);
+        self.spread_places();
+    }
+
+    /// The places as they are now, in every pane's sidebar.
+    fn spread_places(&mut self) {
+        let shown = self.places.shown();
+        for pane in &mut self.panes {
+            pane.places.clone_from(&shown);
+            pane.stale = true;
+        }
+    }
+
+    /// The places are changed only while browsing.
+    fn arranging(&self) -> bool {
+        self.active().picking.is_none()
+    }
+
+    /// The folder "Add to Places" adds from a folder's menu, in the active
+    /// pane: the one selected folder, or with nothing selected the open
+    /// folder; not one that's a place already.
+    fn place_target(&self) -> Option<PathBuf> {
+        let pane = self.active();
+        if !self.arranging() || !pane.in_folder() {
+            return None;
+        }
+        let target = match pane.selection.len() {
+            0 => pane.dir.clone(),
+            1 => pane.single_selection().filter(|path| pane.entry(path).is_some_and(|entry| entry.dir))?,
+            _ => return None,
+        };
+        (!self.places.has(&target)).then_some(target)
+    }
+
+    /// `dir` added to the places, said in the bottom bar (the section may
+    /// be folded away).
+    fn add_place(&mut self, dir: &Path) {
+        if !self.arranging() {
+            return;
+        }
+        let name = self.places.name(&Location::Folder(dir.to_owned()));
+        let note = if self.places.add(dir) {
+            self.spread_places();
+            format!("added {name} to Places")
+        } else {
+            format!("{name} is in Places already")
+        };
+        self.active_mut().note = note;
+    }
+
+    /// "Add to Places" in a folder's menu.
+    fn add_chosen_place(&mut self) {
+        if let Some(dir) = self.place_target() {
+            self.add_place(&dir);
+        }
+    }
+
+    /// "Add to Places" on step `index` of pane `pane`'s path.
+    fn add_crumb_place(&mut self, pane: usize, index: usize) {
+        let Some(browser) = self.panes.get(pane).filter(|browser| browser.in_folder()) else { return };
+        if let Some((_, dir)) = browser.crumbs().into_iter().nth(index) {
+            self.add_place(&dir);
+        }
+    }
+
+    /// "Remove from Places" on the place at `index`.
+    fn remove_place(&mut self, index: usize) {
+        if self.arranging() && self.places.remove(index) {
+            self.spread_places();
+        }
+    }
+
+    /// The place at `from` dragged to `to` in the list.
+    fn move_place(&mut self, from: usize, to: usize) {
+        if self.arranging() && self.places.reorder(from, to) {
+            self.spread_places();
+        }
+    }
+
+    /// "Restore default places" on the PLACES heading.
+    fn restore_places(&mut self) {
+        if self.arranging() {
+            self.places.restore();
+            self.spread_places();
+        }
+    }
+
+    /// A sidebar heading clicked: its section folded or unfolded.
+    fn toggle_section(&mut self, section: &str) {
+        let folded = match section {
+            "places" => &mut self.folded.places,
+            "elsewhere" => &mut self.folded.elsewhere,
+            "tags" => &mut self.folded.tags,
+            _ => return,
+        };
+        *folded = !*folded;
     }
 
     /// The slider: every pane's grid, at once.
@@ -2204,6 +2365,13 @@ impl Panes {
         paths: Vec<PathBuf>,
         how: Paste,
     ) -> Option<Transfer> {
+        // The PLACES heading adds the folders among them; nothing moves.
+        if kind == "places" {
+            for dir in paths.iter().filter_map(|path| places::placeable(path)) {
+                self.add_place(&dir);
+            }
+            return None;
+        }
         let target = if kind == "place" { self.active } else { pane };
         let landing = self.panes.get(target)?.landing(kind, index)?;
         self.active_mut().drop_onto(paths, landing, how)
@@ -2267,6 +2435,11 @@ impl Panes {
         }
         app.set_tags(ModelRc::from(Rc::clone(&self.tag_rows)));
         self.present_roles(app);
+        app.set_places_open(!self.folded.places);
+        app.set_elsewhere_open(!self.folded.elsewhere);
+        app.set_tags_open(!self.folded.tags);
+        app.set_can_add_place(self.place_target().is_some());
+        app.set_places_default(self.places.is_default());
     }
 
     /// The badges' menus, the inspector's input and output with nothing
@@ -2295,6 +2468,7 @@ impl Panes {
                 current: pane.in_folder() && pane.dir == *dir,
                 accepts: false,
                 trash: false,
+                gone: false,
                 inputs: roles.said(dir, Role::Input).into(),
                 outputs: roles.said(dir, Role::Output).into(),
             })
@@ -2528,7 +2702,11 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
         panes.roles.borrow_mut().watch = zyme_io::Config::open().map(Watch::new);
     }
     let remembered = panes.settings.as_deref().and_then(Settings::load);
-    if !choosing {
+    if choosing {
+        // The pickers show the person's places, but change nothing.
+        let stored = Settings::path().as_deref().and_then(Settings::load);
+        panes.keep_places(stored.and_then(|settings| settings.places));
+    } else {
         panes.recall(remembered.as_ref());
     }
     panes.open(remembered.as_ref(), options.trash, options.start, choosing);
@@ -2810,6 +2988,30 @@ fn wire(app: &App, ctx: &Ctx) {
     });
     let c = ctx.clone();
     app.on_use_as(move |name, slug| c.with(|panes| panes.use_as(roles::role(&name), &slug)));
+    let c = ctx.clone();
+    app.on_toggle_section(move |section| c.with(|panes| panes.toggle_section(&section)));
+    let c = ctx.clone();
+    app.on_add_place(move || c.with(Panes::add_chosen_place));
+    let c = ctx.clone();
+    app.on_add_crumb_place(move |pane, index| {
+        if let (Ok(pane), Ok(index)) = (usize::try_from(pane), usize::try_from(index)) {
+            c.with(|panes| panes.add_crumb_place(pane, index));
+        }
+    });
+    let c = ctx.clone();
+    app.on_remove_place(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            c.with(|panes| panes.remove_place(index));
+        }
+    });
+    let c = ctx.clone();
+    app.on_move_place(move |from, to| {
+        if let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) {
+            c.with(|panes| panes.move_place(from, to));
+        }
+    });
+    let c = ctx.clone();
+    app.on_restore_places(move || c.with(Panes::restore_places));
     let c = ctx.clone();
     app.on_go_elsewhere(move |index| {
         if let Ok(index) = usize::try_from(index) {
@@ -3424,6 +3626,163 @@ mod tests {
         ui.press("a.png");
         ui.drag_onto("a.png", "Desktop", false);
         assert!(ui.take().is_empty());
+    }
+
+    /// The sidebar's place names, as the window has them.
+    fn place_names(ui: &Window) -> Vec<String> {
+        ui.app.get_places().iter().map(|place| place.name.to_string()).collect()
+    }
+
+    #[test]
+    fn places_fold_and_are_added_moved_removed_and_restored_surviving_a_restart() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new("places", &["work/a.png"], &["Zyme", "desk", "work/sub", "work/more"]);
+        let (zyme, desk, work) = (scratch.0.join("Zyme"), scratch.0.join("desk"), scratch.0.join("work"));
+        let (sub, more) = (work.join("sub"), work.join("more"));
+        let defaults = vec![
+            ("Zyme".to_owned(), Location::Folder(zyme.clone())),
+            ("Desktop".to_owned(), Location::Folder(desk.clone())),
+            ("Trash".to_owned(), Location::Trash),
+        ];
+        // What a newer Files might have written is kept.
+        let path = scratch.0.join("config/files.json");
+        fs::create_dir_all(scratch.0.join("config")).expect("config");
+        fs::write(&path, r#"{"future": {"kept": true}}"#).expect("files.json");
+        let ui = Window::new(browser_at(&work, defaults.clone()));
+        {
+            let mut panes = ui.ctx.panes.borrow_mut();
+            panes.settings = Some(path.clone());
+            panes.saved = Settings::load(&path);
+        }
+        assert_eq!(place_names(&ui), ["Zyme", "Desktop", "Trash"]);
+        assert!(ui.app.get_places_default());
+
+        // The heading folds the places away, remembered, and unfolds them.
+        ui.click("fold places");
+        assert!(!ui.app.get_places_open());
+        assert!(ElementHandle::find_by_accessible_label(&ui.app, "Desktop").next().is_none());
+        assert!(Settings::load(&path).expect("saved").places_folded);
+        ui.click("unfold places");
+        assert!(ui.app.get_places_open());
+        assert!(!Settings::load(&path).expect("saved").places_folded);
+
+        // A folder dragged onto the heading asks for it to be added; the
+        // folders among what's let go there are added, before the trash.
+        ui.press("sub");
+        ui.drag_onto("sub", "fold places", false);
+        assert_eq!(ui.take(), [(0, "places".to_owned(), 0, vec![sub.clone()], false)]);
+        ui.ctx.with(|panes| {
+            assert!(panes.drop_onto(0, "places", 0, vec![sub.clone(), work.join("a.png")], Paste::Move).is_none());
+        });
+        assert_eq!(place_names(&ui), ["Zyme", "Desktop", "sub", "Trash"]);
+        assert_eq!(ui.ctx.panes.borrow().active().note, "added sub to Places");
+        assert!(sub.is_dir() && work.join("a.png").is_file(), "nothing moved");
+
+        // "Add to Places" in a folder's menu, then not again for it.
+        ui.click("more");
+        assert!(ui.app.get_can_add_place());
+        ui.app.invoke_add_place();
+        assert_eq!(place_names(&ui), ["Zyme", "Desktop", "sub", "more", "Trash"]);
+        assert!(!ui.app.get_can_add_place(), "a place already");
+        // And on a step of the path: the open folder.
+        let here = ui.ctx.panes.borrow().active().crumbs().len() as i32 - 1;
+        ui.app.invoke_add_crumb_place(0, here);
+        assert_eq!(place_names(&ui), ["Zyme", "Desktop", "sub", "more", "work", "Trash"]);
+
+        // Dragged up the list, the trash moves to the top; the press that
+        // began it went nowhere.
+        ui.sweep(ui.grip("Trash"), ui.grip("Zyme"), false, false);
+        assert_eq!(place_names(&ui), ["Trash", "Zyme", "Desktop", "sub", "more", "work"]);
+        assert_eq!(ui.ctx.panes.borrow().active().dir, work);
+        assert_eq!(ui.app.get_place_drag_row(), -1);
+        // Esc calls a drag off.
+        ui.sweep(ui.grip("Desktop"), ui.grip("Zyme"), false, true);
+        assert!(ui.app.get_place_drag_row() >= 0);
+        ui.key(Key::Escape);
+        ui.release_at(ui.grip("Zyme"));
+        assert_eq!(place_names(&ui), ["Trash", "Zyme", "Desktop", "sub", "more", "work"]);
+        // A click on a place still goes there.
+        ui.click("Desktop");
+        assert_eq!(ui.ctx.panes.borrow().active().dir, desk);
+
+        // "Remove from Places": any place, a default too.
+        ui.app.invoke_remove_place(2);
+        assert_eq!(place_names(&ui), ["Trash", "Zyme", "sub", "more", "work"]);
+        assert!(!ui.app.get_places_default());
+
+        // Kept in files.json as paths, beside what it didn't know.
+        let saved = Settings::load(&path).expect("saved");
+        let kept = vec![
+            Remembered::Trash,
+            Remembered::Folder(zyme.clone()),
+            Remembered::Folder(sub.clone()),
+            Remembered::Folder(more.clone()),
+            Remembered::Folder(work.clone()),
+        ];
+        assert_eq!(saved.places.as_ref(), Some(&kept));
+        assert_eq!(saved.other.get("future"), Some(&serde_json::json!({"kept": true})));
+
+        // A place whose folder is gone still shows, marked, and takes no drops.
+        fs::remove_dir(&more).expect("gone");
+        ui.ctx.act(|b| _ = b.open_dir(&work, false));
+        let gone: Vec<bool> = ui.app.get_places().iter().map(|place| place.gone).collect();
+        assert_eq!(gone, [false, false, false, true, false]);
+        assert!(!ui.app.get_places().row_data(3).is_some_and(|place| place.accepts));
+
+        // The next launch has them as they were, split panes too.
+        let launch = |remembered: &Settings, picking: Option<Pick>| {
+            let choosing = picking.is_some();
+            let (send, _receive) = futures_channel::mpsc::unbounded();
+            let mut browser = Browser::new(picking, Thumbnailer::new(send.clone()));
+            browser.places = defaults.iter().filter(|(_, at)| !choosing || *at != Location::Trash).cloned().collect();
+            let mut panes = Panes::new(browser, send);
+            if choosing {
+                panes.keep_places(remembered.places.clone());
+            } else {
+                panes.recall(Some(remembered));
+            }
+            panes.open(Some(remembered), false, Some(work.clone()), choosing);
+            panes
+        };
+        let shown = |pane: &Browser| -> Vec<String> { pane.places.iter().map(|(name, _)| name.clone()).collect() };
+        let mut next = launch(&saved, None);
+        assert_eq!(shown(next.active()), ["Trash", "Zyme", "sub", "more", "work"]);
+        next.toggle_split();
+        assert_eq!(shown(&next.panes[1]), shown(&next.panes[0]));
+        // The pickers show them, and change nothing.
+        let mut picker = launch(&saved, Some(Pick::Folder));
+        picker.remove_place(0);
+        picker.restore_places();
+        assert_eq!(shown(picker.active()), ["Zyme", "sub", "more", "work"], "no trash in a picker");
+
+        // "Restore default places": the defaults, and nothing kept.
+        ui.app.invoke_restore_places();
+        assert_eq!(place_names(&ui), ["Zyme", "Desktop", "Trash"]);
+        assert!(ui.app.get_places_default());
+        let restored = Settings::load(&path).expect("saved");
+        assert_eq!(restored.places, None);
+        assert!(!fs::read_to_string(&path).expect("files.json").contains("\"places\""));
+    }
+
+    #[test]
+    fn every_sidebar_heading_folds_its_section_and_it_is_remembered() {
+        let scratch = Scratch::new("folds", &[], &["here"]);
+        let path = scratch.0.join("files.json");
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut panes = Panes::new(browser_at(&scratch.0.join("here"), Vec::new()), send);
+        panes.settings = Some(path.clone());
+        for section in ["places", "elsewhere", "tags", "nothing"] {
+            panes.toggle_section(section);
+        }
+        panes.remember();
+        let saved = Settings::load(&path).expect("saved");
+        assert!(saved.places_folded && saved.elsewhere_folded && saved.tags_folded);
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut next = Panes::new(browser_at(&scratch.0.join("here"), Vec::new()), send);
+        next.recall(Some(&saved));
+        assert_eq!(next.folded, Folded { places: true, elsewhere: true, tags: true });
+        next.toggle_section("tags");
+        assert!(!next.snapshot().tags_folded);
     }
 
     #[test]
