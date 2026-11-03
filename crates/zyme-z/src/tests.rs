@@ -1455,3 +1455,59 @@ fn rotate_distort_and_flip_through_z() {
     assert_eq!(studio.canvas.piece.layer().expect("a layer").pixels(), &source);
     assert_eq!(studio.canvas.piece.layer_rect(), at);
 }
+
+/// Layers reorder through Z ([101]): Mod + ] and Mod + [ move the current
+/// layer up and down, with Shift to the top and the bottom, a row dragged
+/// in the list lands where it's dropped, and each is one step Mod + Z
+/// takes back. The moved layer keeps its mask and stays the current one,
+/// and a move that can't happen says why.
+#[test]
+fn layers_reorder_by_key_and_by_drag() {
+    let key = |studio: &mut Studio, text: &str, shift: bool| {
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), shift, command: true, ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+        studio.key(action)
+    };
+    let names = |studio: &Studio| -> Vec<String> {
+        studio.canvas.piece.doc.layers.iter().map(|layer| layer.props.name.clone()).collect()
+    };
+    let mut studio = studio_with_a_layer();
+    for name in ["two", "three"] {
+        let pixels = RgbaImage::from_pixel(80, 60, image::Rgba([200, 30, 30, 255]));
+        studio.canvas.piece.place(name.to_owned(), pixels, String::new());
+    }
+    studio.canvas.piece.choose(0);
+    assert!(studio.mask_op(MaskOp::Add));
+    let current = |studio: &Studio| studio.canvas.piece.layer().map(|layer| layer.props.name.clone());
+
+    assert_eq!(key(&mut studio, "]", false), Then::Show);
+    assert_eq!(names(&studio), ["two", "noisy", "three"]);
+    assert_eq!(studio.status, "Moved noisy to 2 of 3.");
+    assert_eq!(key(&mut studio, "}", true), Then::Show);
+    assert_eq!(names(&studio), ["two", "three", "noisy"]);
+    assert_eq!(studio.status, "Moved noisy to 1 of 3.");
+    key(&mut studio, "]", false);
+    assert_eq!(studio.status, "This layer is at the top already.");
+    key(&mut studio, "[", false);
+    assert_eq!(names(&studio), ["two", "noisy", "three"]);
+    key(&mut studio, "{", true);
+    assert_eq!(names(&studio), ["noisy", "two", "three"]);
+    assert_eq!(current(&studio).as_deref(), Some("noisy"));
+    assert!(studio.canvas.piece.layer().is_some_and(|layer| layer.mask.is_some()), "it keeps its mask");
+
+    // The top row dragged to the bottom: "three" is the current layer now.
+    assert!(studio.move_row(0, 2));
+    assert_eq!(names(&studio), ["three", "noisy", "two"]);
+    assert_eq!(current(&studio).as_deref(), Some("three"));
+    assert!(!studio.move_row(1, 1), "dropped where it was");
+    assert!(!studio.move_row(0, 3), "past the list");
+
+    // Five moves, five steps.
+    for _ in 0..5 {
+        assert_eq!(key(&mut studio, "z", false), Then::Show);
+    }
+    assert_eq!(names(&studio), ["noisy", "two", "three"]);
+    assert_eq!(current(&studio).as_deref(), Some("noisy"));
+    assert!(studio.canvas.piece.can_undo(), "the mask is the step before");
+    assert!(keys::sheet().iter().any(|(keys, what)| keys == "Drag a layer row" && what.contains("Esc")));
+}

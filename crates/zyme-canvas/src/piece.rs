@@ -115,6 +115,42 @@ struct Grown {
     at: Rect,
 }
 
+/// Where Arrange moves the current layer in the stack ([101]):
+/// Photoshop's Mod + ] and Mod + [, and with Shift to the top or the
+/// bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrange {
+    Up,
+    Down,
+    Top,
+    Bottom,
+}
+
+/// Where the layer at `index` is after the one at `from` moves to `to`:
+/// the moved one is at `to`, and those it passed shift by one to make room.
+pub(crate) fn moved_index(index: usize, from: usize, to: usize) -> usize {
+    if index == from {
+        to
+    } else if from < to && (from + 1..=to).contains(&index) {
+        index - 1
+    } else if to < from && (to..from).contains(&index) {
+        index + 1
+    } else {
+        index
+    }
+}
+
+/// Something kept by layer index, moved with its layer from `from` to
+/// `to`. It may be shorter than the stack (what's past its end is
+/// nothing), so it grows with blanks where the move needs them.
+pub(crate) fn move_slot<T>(slots: &mut Vec<Option<T>>, from: usize, to: usize) {
+    let slot = if from < slots.len() { slots.remove(from) } else { None };
+    if slots.len() < to {
+        slots.resize_with(to, || None);
+    }
+    slots.insert(to, slot);
+}
+
 /// A layer that hangs off the canvas, as the view shows it: its own pixels,
 /// where it lies on the canvas and how opaque. The canvas covers the part on
 /// it, so only what hangs off is seen.
@@ -937,6 +973,65 @@ impl Piece {
         self.touch(self.rect_of(index));
     }
 
+    /// Moves layer `from` to `to` in the stack (indexes bottom first; `to`
+    /// is where it ends up), Photoshop's drag in the Layers panel and its
+    /// Arrange keys ([101]). It keeps its mask and its twins' link, and it's
+    /// the current layer after. One undo step, which keeps only the two
+    /// indexes and the layer current before. Nothing happens during a
+    /// gesture, for an index past the stack, or for no move. True if it
+    /// moved.
+    pub fn move_layer(&mut self, from: usize, to: usize) -> bool {
+        let count = self.doc.layers.len();
+        if self.gesture || self.pending.is_some() || from >= count || to >= count || from == to {
+            return false;
+        }
+        let current = self.current;
+        self.reorder(from, to);
+        self.choose(to);
+        if let Some(history) = &mut self.history {
+            history.push(Step::Moved { from, to, current });
+        }
+        self.unsaved = true;
+        true
+    }
+
+    /// Moves the current layer up or down the stack, or to its top or its
+    /// bottom (`move_layer`). False with no layer, or one already there.
+    pub fn arrange(&mut self, arrange: Arrange) -> bool {
+        let (Some(index), count) = (self.current, self.doc.layers.len()) else { return false };
+        let to = match arrange {
+            Arrange::Up => (index + 1).min(count.saturating_sub(1)),
+            Arrange::Down => index.saturating_sub(1),
+            Arrange::Top => count.saturating_sub(1),
+            Arrange::Bottom => 0,
+        };
+        self.move_layer(index, to)
+    }
+
+    /// Layer `from` taken out and put back in at `to`, and everything kept
+    /// by index (the current layer, the targeted mask, the caches, the
+    /// twins' links, a grown layer) following the layers, recording
+    /// nothing. The layers between the two indexes change places, so where
+    /// any of them covers is drawn again.
+    fn reorder(&mut self, from: usize, to: usize) {
+        let area = (from.min(to)..=from.max(to)).fold(Rect::sized(0, 0, 0, 0), |area, i| area.union(self.rect_of(i)));
+        let layer = self.doc.layers.remove(from);
+        self.doc.layers.insert(to, layer);
+        move_slot(&mut self.loose, from, to);
+        move_slot(&mut self.kept, from, to);
+        self.links.moved(from, to);
+        let follow = |index| moved_index(index, from, to);
+        self.current = self.current.map(follow);
+        self.mask_target = self.mask_target.map(follow);
+        if let Some(grown) = &mut self.grown {
+            grown.index = follow(grown.index);
+        }
+        // The cascade's slot is the top layer's, which may have changed.
+        self.landed = None;
+        self.drop_below();
+        self.touch(area);
+    }
+
     /// The whole document was replaced, and `before` is what it was, with
     /// `current` its current layer then: one step, for a change no layer's
     /// step can hold. It's the one step that keeps a whole document (Canvas
@@ -1029,6 +1124,17 @@ impl Piece {
                 Step::Added { index, current, layer: Some(layer) }
             }
             Step::Added { .. } => return None,
+            Step::Moved { from, to, current } if from.max(to) < self.doc.layers.len() => {
+                if forward {
+                    self.reorder(from, to);
+                    self.current = Some(to);
+                } else {
+                    self.reorder(to, from);
+                    self.current = current.filter(|&current| current < self.doc.layers.len());
+                }
+                Step::Moved { from, to, current }
+            }
+            Step::Moved { .. } => return None,
             Step::Whole { mut doc, current } => {
                 std::mem::swap(&mut self.doc, &mut doc);
                 let current = std::mem::replace(&mut self.current, current);

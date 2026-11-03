@@ -220,6 +220,11 @@ impl Links {
         }
     }
 
+    /// The layer at `from` moved to `to` in the stack, its link with it.
+    pub fn moved(&mut self, from: usize, to: usize) {
+        crate::piece::move_slot(&mut self.twins, from, to);
+    }
+
     /// The layer at `index` is gone, and its link with it.
     pub fn removed(&mut self, index: usize) {
         if index < self.twins.len() {

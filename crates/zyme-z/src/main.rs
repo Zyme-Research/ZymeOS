@@ -46,6 +46,11 @@
 //! snaps to 15°), Mod + drag on a corner moves that corner alone (Mod +
 //! Shift skews), and H and Shift + H (and Flip H / Flip V along the top)
 //! flip it, each one undo step.
+//! Layers reorder ([101]): a layer row dragged up or down the list lands
+//! where a line shows it will (Esc cancels), and Photoshop's Mod + ] and
+//! Mod + [ move the current layer up and down the stack, with Shift to the
+//! top and the bottom. The layer keeps its mask and stays the current
+//! layer; each move is one undo step (`zyme_canvas::Piece::move_layer`).
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -75,7 +80,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
-use zyme_canvas::{Axis, Canvas, Cap, Combine, Finish, Flip, Kind, MaskOp, Pressed, SelectKey, Shape, Trace};
+use zyme_canvas::{Arrange, Axis, Canvas, Cap, Combine, Finish, Flip, Kind, MaskOp, Pressed, SelectKey, Shape, Trace};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw, Drawn};
 
@@ -156,6 +161,8 @@ enum Then {
     /// Open the size sheet for Canvas size (`true`), or close it.
     SizeSheet(bool),
     CloseSettings,
+    /// A layer row's drag cancelled: it lands nowhere.
+    CancelDrag,
     Nothing,
 }
 
@@ -320,6 +327,8 @@ impl Studio {
             on_mask: self.canvas.piece.on_mask(),
             masked: self.canvas.piece.layer().is_some_and(|layer| layer.mask.is_some()),
             placed: self.canvas.placed(),
+            // The window's to say: the drag is the list's (`ui/app.slint`).
+            dragging: false,
         }
     }
 
@@ -396,6 +405,11 @@ impl Studio {
             Action::CloseSheet => Then::Sheet(false),
             Action::CloseSizeSheet => Then::SizeSheet(false),
             Action::CloseSettings => Then::CloseSettings,
+            Action::CancelDrag => Then::CancelDrag,
+            Action::Canvas(CanvasKey::Arrange(arrange)) => {
+                self.arrange(arrange);
+                Then::Show
+            }
             Action::Canvas(CanvasKey::Select(key)) => {
                 self.select(key);
                 Then::Show
@@ -472,6 +486,52 @@ impl Studio {
             (false, Some(_)) => String::new(),
         };
         done
+    }
+
+    /// Arrange (Mod + ] and Mod + [, with Shift to the top and the bottom):
+    /// the current layer up or down the stack, one undo step. Not during a
+    /// press. One that can't says why on the status line.
+    fn arrange(&mut self, arrange: Arrange) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        let done = self.canvas.arrange(arrange);
+        self.confirm_new = false;
+        self.status = match (done, self.canvas.piece.current(), arrange) {
+            (true, _, _) => self.moved(),
+            (false, None, _) => "Import or open a picture first.".to_owned(),
+            (false, Some(_), Arrange::Up | Arrange::Top) => "This layer is at the top already.".to_owned(),
+            (false, Some(_), Arrange::Down | Arrange::Bottom) => "This layer is at the bottom already.".to_owned(),
+        };
+        done
+    }
+
+    /// A layer row dragged from the row `from` and dropped at the row `to`,
+    /// both from the top: the layer moves there in the stack and is the
+    /// current layer, one undo step. Not during a press.
+    fn move_row(&mut self, from: usize, to: usize) -> bool {
+        // Rows are top first; layers bottom first.
+        let count = self.canvas.piece.doc.layers.len();
+        let (Some(from), Some(to)) = (count.checked_sub(from + 1), count.checked_sub(to + 1)) else { return false };
+        let done = self.canvas.move_layer(from, to);
+        if done {
+            self.confirm_new = false;
+            self.status = self.moved();
+        }
+        done
+    }
+
+    /// The status line after a move in the stack: the current layer's name
+    /// and where it is now, counted from the top as the rows are.
+    fn moved(&self) -> String {
+        let piece = &self.canvas.piece;
+        let count = piece.doc.layers.len();
+        match (piece.layer(), piece.current()) {
+            (Some(layer), Some(index)) => {
+                format!("Moved {} to {} of {count}.", layer.props.name, count - index)
+            }
+            _ => String::new(),
+        }
     }
 
     /// Mirror on or off (Y, or the control's switch). Not during a press.
@@ -1329,7 +1389,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 // Shift is winit's, never Slint's (`zyme_canvas::keys::HeldKey`).
                 press.shift = s.canvas.shift.held();
                 let press = key_press(press);
-                let context = s.context(app.get_keys_open(), app.get_size_open(), app.get_settings_open());
+                let context = Context {
+                    dragging: app.get_drag_row() >= 0,
+                    ..s.context(app.get_keys_open(), app.get_size_open(), app.get_settings_open())
+                };
                 let Some(action) = keys::dispatch(&press, context) else {
                     return false;
                 };
@@ -1358,6 +1421,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 Then::SizeSheet(true) => open_size_sheet(&app, &studio.borrow(), true),
                 Then::SizeSheet(false) => app.invoke_close_size_sheet(),
                 Then::CloseSettings => app.set_settings_open(false),
+                Then::CancelDrag => app.set_drag_row(-1),
                 Then::Show | Then::Nothing => {}
             }
             true
@@ -1484,6 +1548,19 @@ fn main() -> Result<(), slint::PlatformError> {
             let count = s.canvas.piece.doc.layers.len();
             if let Some(index) = usize::try_from(row).ok().filter(|&row| row < count).map(|row| count - 1 - row) {
                 s.canvas.piece.choose(index);
+            }
+            show(&app, &s);
+        });
+    }
+    {
+        // A layer row dragged up or down the list and dropped.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_layer_moved(move |from, to| {
+            let Some(app) = weak.upgrade() else { return };
+            let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else { return };
+            let mut s = studio.borrow_mut();
+            if s.move_row(from, to) {
+                redraw(&app, &mut s.canvas);
             }
             show(&app, &s);
         });

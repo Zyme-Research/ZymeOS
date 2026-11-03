@@ -42,7 +42,7 @@ use crate::magnetic::{Edges, Magnetic};
 use crate::mask;
 use crate::mirror::Flip;
 use crate::outline::{self, Finish, Lasso, Marquee, Outline, Trace};
-use crate::piece::{Anchor, Piece};
+use crate::piece::{Anchor, Arrange, Piece};
 use crate::rect::Rect;
 use crate::region::{self, Grow, Quick, Sample, Wand};
 use crate::reveal::{Effect, Reveal};
@@ -496,6 +496,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             CanvasKey::Select(key) => return self.selecting(key),
             CanvasKey::Close => return self.close_outline(),
             CanvasKey::Unanchor => return self.unanchor(),
+            CanvasKey::Arrange(arrange) => return self.arrange(arrange),
             // Enter with no modifier is the panel's mode.
             CanvasKey::Place(Combine::Replace) => return self.place(self.combine),
             CanvasKey::Place(how) => return self.place(how),
@@ -646,6 +647,19 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// Mirror on. Not during a press.
     pub fn mirror_duplicate(&mut self) -> bool {
         !self.pressing() && self.piece.mirror_duplicate()
+    }
+
+    /// Moves layer `from` to `to` in the stack (`Piece::move_layer`): a
+    /// layer row dragged up or down the list. One undo step; not during a
+    /// press.
+    pub fn move_layer(&mut self, from: usize, to: usize) -> bool {
+        !self.pressing() && self.piece.move_layer(from, to)
+    }
+
+    /// Moves the current layer up, down, to the top or to the bottom of the
+    /// stack (`Piece::arrange`). One undo step; not during a press.
+    pub fn arrange(&mut self, arrange: Arrange) -> bool {
+        !self.pressing() && self.piece.arrange(arrange)
     }
 
     /// Switches Mirror on or off. Not during a press. True if it changed.
@@ -4031,6 +4045,8 @@ mod tests {
         let selection = studio.selection.take();
         assert!(studio.piece.add_mask(selection.as_ref(), false));
         assert!(studio.piece.target_mask(true));
+        // Undo starts here, with nothing to undo.
+        studio.piece.set_undo(Some(Cap::DEFAULT));
         studio
     }
 
@@ -5003,5 +5019,118 @@ mod tests {
             assert!(studio.undo());
         }
         assert_eq!(whole(&studio), before);
+    }
+
+    /// Three layers, named a, b and c bottom to top, with undo on; b has a
+    /// mask, targeted, and is the current layer.
+    fn stacked() -> Studio {
+        let mut studio = undoable(Cap::DEFAULT);
+        for (name, shade) in [("a", 40), ("b", 120), ("c", 200)] {
+            let pixels = RgbaImage::from_pixel(120, 90, image::Rgba([shade, shade, shade, 255]));
+            studio.piece.place(name.to_owned(), pixels, String::new());
+        }
+        studio.piece.choose(1);
+        assert!(studio.piece.add_mask(None, false));
+        assert!(studio.piece.target_mask(true));
+        // Undo starts here, with nothing to undo.
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        studio
+    }
+
+    fn names(studio: &Studio) -> Vec<&str> {
+        studio.piece.doc.layers.iter().map(|layer| layer.props.name.as_str()).collect()
+    }
+
+    /// Arrange ([101]): the current layer moves up, down, to the top and to
+    /// the bottom, keeping its mask, its mask targeted and its place as the
+    /// current layer; each is one undo step, undone and redone exactly, and
+    /// a move to where it is already does nothing and records nothing.
+    #[test]
+    fn arrange_moves_the_current_layer_one_step_each() {
+        let mut studio = stacked();
+        let before = whole(&studio);
+        let current = |studio: &Studio| studio.piece.layer().map(|layer| layer.props.name.clone());
+        let moves = [
+            (Arrange::Up, ["a", "c", "b"]),
+            (Arrange::Bottom, ["b", "a", "c"]),
+            (Arrange::Top, ["a", "c", "b"]),
+            (Arrange::Down, ["a", "b", "c"]),
+            (Arrange::Down, ["b", "a", "c"]),
+        ];
+        let mut states = vec![whole(&studio)];
+        for (arrange, order) in moves {
+            assert!(studio.key(CanvasKey::Arrange(arrange)), "{arrange:?}");
+            assert_eq!(names(&studio), order, "{arrange:?}");
+            assert_eq!(current(&studio).as_deref(), Some("b"), "{arrange:?}: still the current layer");
+            assert!(studio.piece.layer().is_some_and(|layer| layer.mask.is_some()), "{arrange:?}: its mask");
+            assert!(studio.piece.on_mask(), "{arrange:?}: its mask still targeted");
+            states.push(whole(&studio));
+        }
+        assert!(!studio.arrange(Arrange::Bottom), "at the bottom already");
+        assert!(!studio.arrange(Arrange::Down));
+        for state in states.iter().rev().skip(1) {
+            assert!(studio.undo());
+            assert_eq!(&whole(&studio), state);
+            assert_eq!(current(&studio).as_deref(), Some("b"));
+        }
+        assert!(!studio.undo(), "one step each, and no more");
+        assert_eq!(whole(&studio), before);
+        for state in states.iter().skip(1) {
+            assert!(studio.redo());
+            assert_eq!(&whole(&studio), state);
+        }
+        // The flatten follows the order: b on top covers the others where
+        // all three cascaded imports overlap.
+        let (x, y) = (SIZE.0 / 2 + 30, SIZE.1 / 2 + 30);
+        assert!(studio.arrange(Arrange::Top));
+        studio.frame();
+        assert_eq!(studio.piece.flat().get_pixel(x, y)[0], 120);
+        assert!(studio.undo());
+        studio.frame();
+        assert_eq!(studio.piece.flat().get_pixel(x, y)[0], 200, "c on top again");
+    }
+
+    /// A drag in the layer list (`move_layer`) moves any layer, current or
+    /// not, to any place, and the moved layer is the current one after;
+    /// undone, the old current layer is again. Not during a press, and not
+    /// past the stack.
+    #[test]
+    fn a_dragged_layer_lands_where_it_is_dropped() {
+        let mut studio = stacked();
+        assert!(studio.move_layer(2, 0));
+        assert_eq!(names(&studio), ["c", "a", "b"]);
+        assert_eq!(studio.piece.current(), Some(0));
+        assert!(!studio.piece.on_mask(), "c has no mask to target");
+        assert!(studio.undo());
+        assert_eq!(names(&studio), ["a", "b", "c"]);
+        assert_eq!(studio.piece.current(), Some(1));
+        assert!(studio.piece.on_mask(), "b's mask is targeted again");
+        assert!(!studio.move_layer(1, 1), "no move");
+        assert!(!studio.move_layer(0, 3), "past the stack");
+        assert!(!studio.move_layer(3, 0));
+        studio.tool = Kind::Erase;
+        studio.press(50.0, 50.0);
+        assert!(!studio.move_layer(0, 2), "not during a press");
+        studio.release();
+    }
+
+    /// Twins ([89]) keep their link through a reorder, and Mirror still
+    /// mirrors a gesture on one onto the other after it.
+    #[test]
+    fn twins_stay_linked_when_reordered() {
+        let mut studio = mirror_studio(crate::mirror::Axis::Vertical);
+        let pixels = RgbaImage::from_pixel(50, 50, image::Rgba([10, 200, 10, 255]));
+        studio.piece.place("plain".to_owned(), pixels, String::new());
+        assert!(studio.move_layer(2, 0));
+        assert!(studio.piece.twin(0).is_none(), "the plain layer isn't linked");
+        assert!(studio.piece.twin(1).is_some() && studio.piece.twin(2).is_some());
+        studio.piece.choose(2);
+        assert!(studio.arrange(Arrange::Bottom));
+        assert!(studio.piece.twin(0).is_some() && studio.piece.twin(2).is_some());
+        assert!(studio.piece.twin(1).is_none());
+        studio.piece.choose(0);
+        studio.tool = Kind::Move;
+        drag_stroke(&mut studio, (350.0, 420.0), (391.0, 377.0), 4);
+        assert_eq!(mirrored(&studio), Ok(()), "moved after the reorder");
     }
 }

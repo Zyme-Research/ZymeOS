@@ -82,6 +82,7 @@ pub use magnetic::Magnet;
 pub use mask::MaskOp;
 pub use mirror::{Axis, Flip, Mirror};
 pub use outline::{Finish, Lasso, Marquee, Shape, Trace};
+pub use piece::Arrange;
 pub use region::{Quick, Wand};
 pub use selection::{Combine, Selection};
 pub use shapes::{Placement, Primitive, Stencil};

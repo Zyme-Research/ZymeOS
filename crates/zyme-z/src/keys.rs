@@ -10,7 +10,10 @@
 //! Export as PNG, Mod + Shift + O for Cut out subject, and X, while a mask is targeted, switching Erase between
 //! hiding and restoring (Photoshop's swap of black and white), Y switching
 //! Mirror on and off and Shift + Y for Mirror duplicate ([89]), and H and
-//! Shift + H for Flip horizontal and Flip vertical ([90]). Every
+//! Shift + H for Flip horizontal and Flip vertical ([90]), Photoshop's
+//! Arrange keys (Mod + ] and Mod + [ up and down the stack, with Shift to
+//! the top and the bottom, `zyme_canvas::keys::arrange`) and Esc
+//! cancelling a layer row's drag ([101]). Every
 //! key-down in the window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
 //! gesture, then the window. The first scope that acts on a key takes it;
@@ -49,6 +52,8 @@ pub struct Context {
     pub masked: bool,
     /// A shape is placed with the Shape tool, so Enter commits it.
     pub placed: bool,
+    /// A layer row is being dragged up or down the list, so Esc cancels it.
+    pub dragging: bool,
 }
 
 /// What a key asks for.
@@ -60,6 +65,8 @@ pub enum Action {
     CloseSheet,
     CloseSizeSheet,
     CloseSettings,
+    /// Esc during a layer row's drag: it lands nowhere.
+    CancelDrag,
     /// One of the canvas's own: back out, size, fit, the hand.
     Canvas(CanvasKey),
     Tool(Kind),
@@ -100,9 +107,13 @@ pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
 /// An open panel. The Keys sheet and the size sheet are modal: Esc closes
 /// them, and they swallow every other key (the size sheet's fields take
 /// their own keys before the dispatcher, and Esc there closes it in the
-/// sheet itself). Settings closes on Esc and lets the rest through.
+/// sheet itself). A layer row being dragged takes Esc, to cancel it.
+/// Settings closes on Esc and lets the rest through.
 fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     let escape = press.is(Key::Escape);
+    if context.dragging && escape {
+        return Some(Action::CancelDrag);
+    }
     if context.size_sheet {
         return Some(if escape { Action::CloseSizeSheet } else { Action::Swallow });
     }
@@ -124,10 +135,14 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 }
 
 /// The window: the canvas's navigation keys and fit, undo and redo, the
-/// selection's keys, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + E, the tool letters,
+/// selection's keys, the Arrange keys, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + E, the tool letters,
 /// Import, and `?` for the sheet. New has no key: it ends the piece, so it's click only (§3.4).
 fn window(press: &KeyPress, context: &Context) -> Option<Action> {
-    if let Some(key) = keys::navigation(press).or_else(|| keys::history(press)).or_else(|| keys::selection(press)) {
+    if let Some(key) = keys::navigation(press)
+        .or_else(|| keys::history(press))
+        .or_else(|| keys::selection(press))
+        .or_else(|| keys::arrange(press))
+    {
         return Some(Action::Canvas(key));
     }
     if press.command {
@@ -170,6 +185,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.extend(keys::shape_sheet());
     rows.extend(keys::history_sheet());
     rows.extend(keys::selection_sheet());
+    rows.extend(keys::arrange_sheet());
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
     rows.push(row(&format!("{MOD}+Shift+O"), "Cut out subject: select the current layer's subject"));
     rows.push(row(&format!("{MOD}+E"), "Export as PNG: the selection, or the layer, trimmed"));
@@ -274,6 +290,37 @@ mod tests {
         assert_eq!(dispatch(&press("i"), on_mask), Some(Action::Import));
         assert_eq!(dispatch(&press("\\"), Context::default()), None);
         assert_eq!(dispatch(&press("\\"), Context { masked: true, ..Context::default() }), Some(Action::ViewMask));
+    }
+
+    /// Photoshop's Arrange keys ([101]): Mod + ] up, Mod + [ down, and with
+    /// Shift (which Slint may report as `{` and `}`) to the top and the
+    /// bottom. Plain [ and ] stay the brush's size, and Esc cancels a layer
+    /// row's drag before anything else takes it.
+    #[test]
+    fn mod_brackets_arrange_the_layer_and_esc_cancels_a_drag() {
+        use zyme_canvas::Arrange;
+        let arrange = |arrange| Some(Action::Canvas(CanvasKey::Arrange(arrange)));
+        let mod_key = |text: &str, shift: bool| KeyPress { command: true, shift, ..press(text) };
+        let brush = Context { brush: true, ..Context::default() };
+        for context in [Context::default(), brush] {
+            assert_eq!(dispatch(&mod_key("]", false), context), arrange(Arrange::Up));
+            assert_eq!(dispatch(&mod_key("[", false), context), arrange(Arrange::Down));
+            assert_eq!(dispatch(&mod_key("]", true), context), arrange(Arrange::Top));
+            assert_eq!(dispatch(&mod_key("[", true), context), arrange(Arrange::Bottom));
+            assert_eq!(dispatch(&mod_key("}", true), context), arrange(Arrange::Top));
+            assert_eq!(dispatch(&mod_key("{", true), context), arrange(Arrange::Bottom));
+        }
+        assert_eq!(dispatch(&press("]"), brush), Some(Action::Canvas(CanvasKey::Size(5.0))), "plain ] sizes");
+        assert_eq!(dispatch(&press("]"), Context::default()), None);
+        let open = Context { sheet: true, ..Context::default() };
+        assert_eq!(dispatch(&mod_key("]", false), open), Some(Action::Swallow));
+        let dragging = Context { dragging: true, pressing: true, ..Context::default() };
+        assert_eq!(dispatch(&escape(), dragging), Some(Action::CancelDrag), "before the gesture's Esc");
+        assert_eq!(dispatch(&escape(), Context::default()), None);
+        let rows = sheet();
+        for keys in [format!("{MOD}+]"), format!("{MOD}+["), format!("{MOD}+Shift+]"), format!("{MOD}+Shift+[")] {
+            assert!(rows.iter().any(|(k, what)| *k == keys && what.starts_with("Move the layer")), "{keys}");
+        }
     }
 
     #[test]

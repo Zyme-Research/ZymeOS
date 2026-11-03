@@ -332,6 +332,13 @@ export component App inherits AppWindow {
     // Flip H (true) or Flip V ([90]).
     callback flip(bool);
     callback layer-chosen(int);
+    // A layer row dragged from one row to another, both top first ([101]).
+    callback layer-moved(int, int);
+    // The row being dragged up or down the list, or -1; Rust sets it back
+    // to -1 when Esc cancels the drag. `drag-to` is the row it would land
+    // on.
+    in-out property <int> drag-row: -1;
+    in-out property <int> drag-to: -1;
     // A row's thumbnail: its pixels (`false`) or its mask (`true`), with
     // Mod held or not.
     callback thumb-chosen(int, bool, bool);
@@ -889,13 +896,68 @@ export component App inherits AppWindow {
                         color: Theme.muted;
                         wrap: word-wrap;
                     }
+                    // A row dragged past Slint's drag threshold (8px, as
+                    // Files' rows) moves up or down the list a row per
+                    // pitch: the row's height and the panel's spacing. A
+                    // line in the gap shows where it lands; the release
+                    // drops it there and Esc cancels it. The panel doesn't
+                    // scroll, so there's nothing to scroll while dragging.
                     for layer[index] in root.layers: Rectangle {
+                        property <length> pitch: 36px + 10px;
+                        property <bool> dragged-here: root.drag-row == index;
                         height: 36px;
                         border-width: Theme.hairline;
-                        border-color: layer.current ? Theme.ink : row-touch.has-hover ? Theme.line : transparent;
+                        border-color: layer.current ? Theme.ink : row-touch.has-hover && root.drag-row < 0 ? Theme.line : transparent;
+                        opacity: self.dragged-here ? 0.5 : 1;
                         // Under the thumbnails, which take their own clicks.
                         row-touch := TouchArea {
-                            clicked => { root.layer-chosen(index); keys.focus(); }
+                            // This press became a drag: its release isn't a click.
+                            property <bool> dragging;
+                            pointer-event(event) => {
+                                if event.button != PointerEventButton.left {
+                                    return;
+                                }
+                                if event.kind == PointerEventKind.down {
+                                    self.dragging = false;
+                                } else if event.kind == PointerEventKind.up && root.drag-row == index {
+                                    if root.drag-to >= 0 && root.drag-to != index {
+                                        root.layer-moved(index, root.drag-to);
+                                    }
+                                    root.drag-row = -1;
+                                    root.drag-to = -1;
+                                    keys.focus();
+                                }
+                            }
+                            moved => {
+                                if !self.pressed {
+                                    return;
+                                }
+                                if !self.dragging && abs(self.mouse-y - self.pressed-y) > 8px {
+                                    self.dragging = true;
+                                    root.drag-row = index;
+                                    root.hover-name = "";
+                                }
+                                // Esc may have cancelled it since.
+                                if self.dragging && root.drag-row == index {
+                                    root.drag-to = clamp(index + round((self.mouse-y - self.pressed-y) / parent.pitch), 0, root.layers.length - 1);
+                                }
+                            }
+                            clicked => {
+                                if !self.dragging {
+                                    root.layer-chosen(index);
+                                    keys.focus();
+                                }
+                            }
+                            changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, "Drag to move the layer in the stack — " + root.mod-name + "+] up, " + root.mod-name + "+[ down, with Shift to the top or bottom", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        // Where the dragged row lands: an ink rule in the gap
+                        // above this row (moving up) or below it (moving down).
+                        if root.drag-row >= 0 && root.drag-to == index && root.drag-to != root.drag-row: Rectangle {
+                            x: 0;
+                            y: root.drag-to < root.drag-row ? -(parent.pitch - parent.height + Theme.rule) / 2 : parent.height + (parent.pitch - parent.height - Theme.rule) / 2;
+                            width: parent.width;
+                            height: Theme.rule;
+                            background: Theme.ink;
                         }
                         HorizontalLayout {
                             padding-left: 4px;

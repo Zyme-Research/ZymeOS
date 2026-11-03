@@ -10,6 +10,20 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [101] #162 — Z: drag layers up and down the stack, with Mod+[ and Mod+] (2026-11-03)
+What: `zyme-canvas` 0.13.0 adds `Piece::move_layer(from, to)` and `Piece::arrange(Arrange)` (Up, Down, Top, Bottom), one undo step each (`Step::Moved`, which keeps only the two indexes and the old current layer), with `Canvas::move_layer`, `Canvas::arrange`, `CanvasKey::Arrange` and `keys::arrange` / `arrange_sheet` (Mod + ], Mod + [, with Shift to the top and bottom). Everything kept by layer index follows the move: the current layer, the targeted mask, the overhang and warp/pose caches, a grown layer, and Mirror's twin links ([89]). Z 0.15.0: a layer row dragged up or down the list lands where an ink rule shows, Esc cancels (`Action::CancelDrag`, panel scope); the four keys go through the dispatcher, the Keys sheet and the rows' hover; the status line says where the layer went, or why it couldn't move.
+Where: PR (feature/101-layer-reorder)
+Choices:
+- Drag threshold 8 px, as Files' rows (Slint's own). A row moves one place per pitch (the 36 px row plus the panel's 10 px spacing), rounded.
+- No auto-scroll: Z's right panel doesn't scroll, so there's no long list to scroll yet.
+- The drop line is a `Theme.rule` (3 px) ink bar centred in the gap above the target row when moving up, below it when moving down; the dragged row fades to half while it's carried; the hover hint is hidden during a drag.
+- A dragged layer that wasn't current becomes the current layer (as in Photoshop); undo restores the layer current before. The keys move only the current layer.
+- Twins keep their link through a reorder, and the reorder isn't mirrored onto them (stack order isn't a gesture on the layer).
+- Status line counts positions from the top, as the rows are ("Moved noisy to 2 of 3.").
+- Mod + Shift + [ is matched as `[` with Shift or as `{`, as the brush's size keys are.
+- Verified: fmt, Clippy (`--locked -D warnings`) and `cargo test --workspace --locked` clean; new tests `arrange_moves_the_current_layer_one_step_each`, `a_dragged_layer_lands_where_it_is_dropped`, `twins_stay_linked_when_reordered` (zyme-canvas), `mod_brackets_arrange_the_layer_and_esc_cancels_a_drag` and `layers_reorder_by_key_and_by_drag` (zyme-z). The release build started under a throwaway HOME and ran without errors; the window was not driven by hand (the author's desktop was live), so the drag, its line and Esc weren't checked by eye.
+Files: crates/zyme-canvas/src/{piece,history,mirror,canvas,keys,lib}.rs, crates/zyme-z/src/{main,keys,tests}.rs, crates/zyme-z/ui/app.slint, apps/z.md, components.md.
+
 ## [113] #174 — A text editor: a package now, or our own (2026-11-03)
 What: rumination. Package now, mousepad (GTK3, already on the ISO); our own editor only if it earns a place.
 Where: spawned #184 ([124]).

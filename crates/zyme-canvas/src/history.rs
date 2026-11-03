@@ -271,6 +271,10 @@ pub(crate) enum Step {
     /// before. While the step is done the layer is in the document and the
     /// step holds nothing; undone, it holds the layer.
     Added { index: usize, current: Option<usize>, layer: Option<Layer> },
+    /// A layer moved in the stack from `from` to `to` (`Piece::move_layer`),
+    /// `current` the layer worked on before. Its pixels don't change, so it
+    /// keeps only the indexes.
+    Moved { from: usize, to: usize, current: Option<usize> },
     /// The whole document replaced: the other one, and the layer current in
     /// it. Undo and redo swap it with the piece's.
     Whole { doc: Box<Document>, current: Option<usize> },
@@ -289,7 +293,7 @@ impl Step {
             Step::Layer(change) => change.bytes(),
             Step::Added { layer, .. } => layer.as_ref().map_or(0, layer_bytes),
             Step::Whole { doc, .. } => doc.layers.iter().map(layer_bytes).sum(),
-            Step::Canvas { .. } => 0,
+            Step::Canvas { .. } | Step::Moved { .. } => 0,
             Step::Many(steps) => steps.iter().map(Step::bytes).sum(),
         }
     }

@@ -15,6 +15,7 @@ use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
 use crate::camera::NavKey;
+use crate::piece::Arrange;
 use crate::selection::Combine;
 
 /// The name of Mod, the key Save is on: Cmd on macOS, Ctrl elsewhere. Slint
@@ -88,6 +89,8 @@ pub enum CanvasKey {
     /// Enter: commit the placed shape to the selection, met as the
     /// modifiers say (`Canvas::place`).
     Place(Combine),
+    /// Move the current layer in the stack (`Canvas::arrange`).
+    Arrange(Arrange),
 }
 
 /// What a selection key asks for ([81]).
@@ -208,6 +211,37 @@ pub fn history(press: &KeyPress) -> Option<CanvasKey> {
     } else {
         CanvasKey::Undo
     })
+}
+
+/// Photoshop's Arrange keys ([101]), for an app that lets layers be
+/// reordered to put in its window's scope: Mod + ] moves the current layer
+/// up one and Mod + [ down one; with Shift, to the top and to the bottom.
+/// Slint may report Shift + [ as `{` (as the brush's size keys find), so
+/// those are matched too.
+pub fn arrange(press: &KeyPress) -> Option<CanvasKey> {
+    if !press.command {
+        return None;
+    }
+    let arrange = match press.text.as_str() {
+        "]" if !press.shift => Arrange::Up,
+        "[" if !press.shift => Arrange::Down,
+        "]" | "}" => Arrange::Top,
+        "[" | "{" => Arrange::Bottom,
+        _ => return None,
+    };
+    Some(CanvasKey::Arrange(arrange))
+}
+
+/// The Keys sheet's rows for the Arrange keys, for an app that binds them.
+pub fn arrange_sheet() -> Vec<(String, String)> {
+    let row = |keys: String, what: &str| (keys, what.to_owned());
+    vec![
+        row(format!("{MOD}+]"), "Move the layer up the stack"),
+        row(format!("{MOD}+["), "Move the layer down the stack"),
+        row(format!("{MOD}+Shift+]"), "Move the layer to the top"),
+        row(format!("{MOD}+Shift+["), "Move the layer to the bottom"),
+        row("Drag a layer row".to_owned(), "Move it in the stack (Esc cancels)"),
+    ]
 }
 
 /// The selection's keys, Photoshop's where the dispatcher has them: Mod + A
