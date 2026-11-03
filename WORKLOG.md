@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [106] #167 — Files: Pull into any writable folder, warning in hidden ones (2026-11-03)
+What: Files 0.15.0: Pull is offered in the inspector in any folder (still never the trash, a tag view or the pickers); `Pull::can_pull` no longer needs a folder under home and `own_folder` gates only tags, lineage and roles. At the button, a folder that can't be written says "can't pull into <folder>: permission denied" in the bottom bar, and a hidden folder (any path component starting with `.`) asks first: "<folder> is a hidden folder, where settings are kept. Pull pictures into it anyway?" with cancel / pull anyway.
+Where: PR (fix/106-pull-anywhere)
+Choices:
+- The "popup" is the bottom bar's question, the pattern Files already uses before something it shouldn't do lightly (Delete forever, Empty trash, Replace): a new `Ask::Pull(count)`, answered by `Panes::confirmed` (which has the pull) and otherwise passed to the pane as before. Enter and Escape answer it as they do the others.
+- "Pull anyway" isn't remembered: asked every time, as the trash's questions are. Leaving the folder drops the question, as for the others.
+- Writability is found out by making and removing a hidden probe file (`.zyme-pull-<pid>`) in the folder, not by reading mode bits: it asks the system itself (owner, group, ACLs, read-only disks) and works the same on macOS and Windows. Checked before the hidden folder's question, so an unwritable hidden folder only says permission denied.
+- "Hidden" counts any component of the absolute path, not only those under home (`/tmp/.x` asks too), per the spec.
+- Minor bump (0.14.1 → 0.15.0): it changes where Pull is offered.
+- Verified: fmt, Clippy (`--workspace --all-targets --locked -D warnings`) and `cargo test --workspace --locked` clean. The `pull-where` test is now `pull_goes_into_any_writable_folder_asking_first_in_hidden_ones_and_never_in_the_pickers`: pulls outside home with no question, asks in `home/.hidden/deep` (cancel pulls nothing, pull anyway pulls), a read-only folder says permission denied (skipped when run as root), the tag view and picker cases unchanged. The window wasn't driven by hand (the author's desktop was live).
+Files: crates/zyme-files/src/{pulling,main}.rs, crates/zyme-files/Cargo.toml, Cargo.lock, components.md, apps/library.md.
+
 ## [105] #166 — Z: hide and reorder the toolbar's tools in settings (2026-11-03)
 What: Z 0.18.0: the settings panel gains a TOOLBAR list (every tool, its key and name, an eye to show or hide it on the bar, a drag to reorder, Reset). The bar follows at once; a hidden tool's key still works. The arrangement is kept in `<config>/zyme/z.json` under `toolbar` by stable names (`toolbar::Toolbar`, `tools::id`/`from_id`), read at start. Z's settings file code moved out of `size` into `settings` (`beside`, `read`, `store`, the atomic write), shared by `size` and `toolbar`.
 Where: PR (feature/105-toolbar-settings)

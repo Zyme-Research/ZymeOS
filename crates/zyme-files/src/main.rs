@@ -98,8 +98,8 @@
 //! folder, and the inspector's "show in folder" goes to a picture's own.
 //! Not while picking or saving.
 //!
-//! Pull ([`pulling`]) is in the inspector with nothing selected, in your own
-//! folders: that many random pictures from the server that aren't in the
+//! Pull ([`pulling`]) is in the inspector with nothing selected, in any
+//! folder you can write to, asked first in a hidden one: that many random pictures from the server that aren't in the
 //! folder or its subfolders yet, into its top level, on a thread of its own
 //! (`zyme_files::pull`). The listing keeps working and they show as they
 //! land; the pull goes on into the folder it started on wherever the panes
@@ -342,6 +342,9 @@ enum Ask {
     DeleteForever(Vec<PathBuf>),
     /// Delete everything in the trash for good.
     Empty,
+    /// Pull this many into the open folder, a hidden one. Answered by
+    /// [`Panes`], which has the pull.
+    Pull(u32),
 }
 
 /// What a picker is choosing.
@@ -1381,13 +1384,21 @@ impl Browser {
                 };
                 (format!("Delete {what} forever?"), "delete")
             }
+            Some(Ask::Pull(_)) => (
+                format!(
+                    "{} is a hidden folder, where settings are kept. Pull pictures into it anyway?",
+                    pulling::label(&self.dir)
+                ),
+                "pull anyway",
+            ),
         }
     }
 
     /// Yes to the question: it's done, and can't be undone.
     fn confirmed(&mut self) {
         match self.asking.take() {
-            None => return,
+            // The pull is the window's: `Panes::confirmed` starts it.
+            None | Some(Ask::Pull(_)) => return,
             Some(Ask::DeleteForever(paths)) => {
                 let items = self.selected_trashed(&paths);
                 let n = items.len();
@@ -2131,8 +2142,20 @@ impl Panes {
 
     /// The inspector's pull button, into the active pane's folder.
     fn start_pull(&mut self, typed: &str) {
-        let home = self.inspector.home.clone();
-        self.pull.start(&mut self.panes[self.active], home.as_deref(), typed);
+        self.pull.start(&mut self.panes[self.active], typed, false);
+    }
+
+    /// Yes to the bottom bar's question: a pull into a hidden folder starts
+    /// here, anything else is the active pane's.
+    fn confirmed(&mut self) {
+        let pane = &mut self.panes[self.active];
+        match pane.asking.take() {
+            Some(Ask::Pull(count)) => self.pull.start(pane, &count.to_string(), true),
+            asked => {
+                pane.asking = asked;
+                pane.confirmed();
+            }
+        }
     }
 
     /// What the pull's thread reported: a picture that landed shows at once
@@ -2203,7 +2226,7 @@ impl Panes {
             app.set_second_crumbs(ModelRc::default());
         }
         self.inspector.present(app, &mut self.panes[self.active]);
-        self.pull.present(app, &self.panes[self.active], self.inspector.home.as_deref());
+        self.pull.present(app, &self.panes[self.active]);
         self.active_mut().present_window(app);
         // TAGS: every tag in ~/Zyme's tree, the active pane's marked.
         let current = self.active().tag.as_deref();
@@ -2679,7 +2702,7 @@ fn wire(app: &App, ctx: &Ctx) {
     let c = ctx.clone();
     app.on_ask_empty(move || c.act(Browser::ask_empty));
     let c = ctx.clone();
-    app.on_ask_confirmed(move || c.act(Browser::confirmed));
+    app.on_ask_confirmed(move || c.with(Panes::confirmed));
     let c = ctx.clone();
     app.on_ask_cancelled(move || c.act(|b| b.asking = None));
     let c = ctx.clone();
@@ -4562,25 +4585,69 @@ mod tests {
     }
 
     #[test]
-    fn pull_is_only_in_your_own_folders_and_never_in_the_pickers() {
+    fn pull_goes_into_any_writable_folder_asking_first_in_hidden_ones_and_never_in_the_pickers() {
         i_slint_backend_testing::init_no_event_loop();
-        let scratch = Scratch::new("pull-where", &[], &["home/Zyme/pics", "home/.hidden", "elsewhere"]);
+        let scratch = Scratch::new("pull-where", &[], &["home/Zyme/pics", "home/.hidden/deep", "elsewhere", "locked"]);
         let home = scratch.0.join("home");
         let pics = home.join("Zyme/pics");
         picture(&pics.join("a.png"), 4, 3);
         let mut tags = zyme_files::tags::FolderTags::default();
         tags.add("a.png", "paper");
         tags.save(&pics).expect("tags");
+        let pictures = |dir: &Path| top_level_files(dir).into_iter().filter(|name| name.ends_with(".jpg")).count();
 
-        // Outside home, and in a hidden folder: not offered, and the button does nothing.
-        for dir in [scratch.0.join("elsewhere"), home.join(".hidden")] {
-            let (ui, _events) = pulling_window(&dir, &home, &["x.jpg"]);
-            ui.app.invoke_toggle_inspector();
-            assert!(ui.app.get_info_shown());
-            assert!(!ui.app.get_info_pull());
+        // Outside home: offered, and it pulls, asking nothing.
+        let elsewhere = scratch.0.join("elsewhere");
+        let (ui, mut events) = pulling_window(&elsewhere, &home, &["x.jpg"]);
+        ui.app.invoke_toggle_inspector();
+        assert!(ui.app.get_info_shown() && ui.app.get_info_pull());
+        ui.app.invoke_pull("5".into());
+        assert_eq!(ui.app.get_asking(), "");
+        run_pull(&ui, &mut events, |panes| !panes.pull.running());
+        assert_eq!(pictures(&elsewhere), 1);
+        assert_eq!(ui.app.get_info_pull_status(), "Pulled 1 of 5: only 1 was new");
+        drop(ui);
+
+        // Inside a hidden folder: offered, but asked first. Cancel pulls nothing.
+        let deep = home.join(".hidden/deep");
+        let (ui, mut events) = pulling_window(&deep, &home, &["x.jpg"]);
+        ui.app.invoke_toggle_inspector();
+        assert!(ui.app.get_info_pull());
+        ui.app.invoke_pull("5".into());
+        assert!(!ui.ctx.panes.borrow().pull.running());
+        assert_eq!(
+            ui.app.get_asking(),
+            "deep is a hidden folder, where settings are kept. Pull pictures into it anyway?"
+        );
+        assert_eq!(ui.app.get_ask_label(), "pull anyway");
+        ui.app.invoke_ask_cancelled();
+        assert_eq!(ui.app.get_asking(), "");
+        assert!(!ui.ctx.panes.borrow().pull.running());
+        assert_eq!(pictures(&deep), 0);
+        // Asked again, and pulled anyway.
+        ui.app.invoke_pull("5".into());
+        assert_ne!(ui.app.get_asking(), "");
+        ui.app.invoke_ask_confirmed();
+        assert_eq!(ui.app.get_asking(), "");
+        run_pull(&ui, &mut events, |panes| !panes.pull.running());
+        assert_eq!(pictures(&deep), 1);
+        drop(ui);
+
+        // A folder that can't be written: said, nothing started. (Root writes
+        // anywhere, so there's nothing to see when the tests run as root.)
+        let locked = scratch.0.join("locked");
+        let unlocked = fs::metadata(&locked).expect("locked").permissions();
+        let mut readonly = unlocked.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&locked, readonly).expect("lock");
+        if fs::write(locked.join("probe"), "").is_err() {
+            let (ui, _events) = pulling_window(&locked, &home, &["x.jpg"]);
             ui.app.invoke_pull("5".into());
             assert!(!ui.ctx.panes.borrow().pull.running());
+            assert_eq!(ui.app.get_error(), "can't pull into locked: permission denied");
+            assert_eq!(ui.app.get_asking(), "");
         }
+        fs::set_permissions(&locked, unlocked).expect("unlock");
 
         // A tag view: not a folder.
         let (ui, _events) = pulling_window(&pics, &home, &["x.jpg"]);

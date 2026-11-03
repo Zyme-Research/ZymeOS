@@ -3,9 +3,14 @@
 //! October 2026). The fetching is `zyme_files::pull`, on a thread of its
 //! own; this is what the window keeps of it.
 //!
-//! With nothing selected in one of your own folders (under home, outside
-//! hidden folders; never the trash or a tag view), the inspector offers a
-//! number (50 at first, 1 to 500) and **pull**. One pull runs at a time,
+//! With nothing selected in any folder (never the trash or a tag view), the
+//! inspector offers a number (50 at first, 1 to 500) and **pull** (#106,
+//! 3 November 2026: it was only your own folders, under home and outside
+//! hidden ones). A folder you can't write to says so in the bottom bar. A
+//! hidden folder (any part of its path starting with `.`, as `~/.config`)
+//! asks first, in the bottom bar as the trash's deletes do, since pictures
+//! would land among settings there; asked every time, as those are. One
+//! pull runs at a time,
 //! into the folder it started on whatever the panes show since: the
 //! inspector then says "into <folder>". Each picture that lands has its
 //! server URL recorded in its folder's `.zyme-library.json` (through the
@@ -15,7 +20,9 @@
 //! stays `None`).
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -23,9 +30,8 @@ use futures_channel::mpsc::UnboundedSender;
 use zyme_files::pull;
 use zyme_files::tags::Fetched;
 
-use crate::inspector::own_folder;
 use crate::tagged::Tagged;
-use crate::{App, Browser};
+use crate::{App, Ask, Browser};
 
 /// A pull under way: one at a time, into the folder it started on.
 struct Running {
@@ -67,20 +73,20 @@ impl Pull {
         Pull { server: pull::SERVER.to_owned(), count: pull::DEFAULT_COUNT, running: None, note: None, send: None }
     }
 
-    /// Whether `pane` is somewhere a pull can go: a folder of your own.
-    pub fn can_pull(&self, pane: &Browser, home: Option<&Path>) -> bool {
-        self.send.is_some()
-            && pane.picking.is_none()
-            && pane.in_folder()
-            && home.is_some_and(|home| own_folder(&pane.dir, home))
+    /// Whether `pane` is somewhere a pull can go: a folder, any folder.
+    /// Whether it can be written to is found out at the button.
+    pub fn can_pull(&self, pane: &Browser) -> bool {
+        self.send.is_some() && pane.picking.is_none() && pane.in_folder()
     }
 
     /// The pull button: `typed` random pictures from the server that aren't
     /// anywhere in `pane`'s folder yet, into its top level. One at a time.
-    pub fn start(&mut self, pane: &mut Browser, home: Option<&Path>, typed: &str) {
+    /// In a hidden folder it asks first (`Ask::Pull`); `anyway` is the
+    /// answer.
+    pub fn start(&mut self, pane: &mut Browser, typed: &str, anyway: bool) {
         let Some(send) = self.send.clone() else { return };
-        if !self.can_pull(pane, home) {
-            pane.error = "pull goes into a folder of your own".to_owned();
+        if !self.can_pull(pane) {
+            pane.error = "pull goes into a folder".to_owned();
             return;
         }
         if self.running.is_some() {
@@ -91,6 +97,14 @@ impl Pull {
             return;
         };
         self.count = count.clamp(pull::MIN_COUNT.into(), pull::MAX_COUNT.into()) as u32;
+        if !writable(&pane.dir) {
+            pane.error = format!("can't pull into {}: permission denied", label(&pane.dir));
+            return;
+        }
+        if hidden(&pane.dir) && !anyway {
+            pane.asking = Some(Ask::Pull(self.count));
+            return;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         let dir = pane.dir.clone();
         self.running = Some(Running {
@@ -187,10 +201,10 @@ impl Pull {
     }
 
     /// Pushes the inspector's pull section, for the active pane `pane`:
-    /// offered with nothing selected in a folder of your own, and shown
-    /// wherever the panes are while a pull runs.
-    pub fn present(&self, app: &App, pane: &Browser, home: Option<&Path>) {
-        let offered = pane.selection.is_empty() && self.can_pull(pane, home);
+    /// offered with nothing selected in a folder, and shown wherever the
+    /// panes are while a pull runs.
+    pub fn present(&self, app: &App, pane: &Browser) {
+        let offered = pane.selection.is_empty() && self.can_pull(pane);
         let (status, alarm) = self.status(pane);
         app.set_info_pull(offered || self.running());
         app.set_info_pulling(self.running());
@@ -199,8 +213,28 @@ impl Pull {
     }
 }
 
+/// Whether pictures can be written into `dir`: found out by making a
+/// hidden file there and removing it, which asks the system itself (owner,
+/// group, ACLs, a read-only disk) the same way on every platform.
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".zyme-pull-{}", std::process::id()));
+    match fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(err) => err.kind() == io::ErrorKind::AlreadyExists,
+    }
+}
+
+/// Whether `dir` is a hidden folder or inside one: any part of its path
+/// starting with `.`, as `~/.config` and `~/.local` do.
+pub fn hidden(dir: &Path) -> bool {
+    dir.components().any(|part| matches!(part, Component::Normal(name) if name.to_string_lossy().starts_with('.')))
+}
+
 /// A folder as the pull line names it: its own name.
-fn label(dir: &Path) -> String {
+pub fn label(dir: &Path) -> String {
     dir.file_name().map_or_else(|| dir.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 

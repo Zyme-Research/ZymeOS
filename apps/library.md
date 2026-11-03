@@ -10,7 +10,7 @@ updated: 2026-10-23
 
 # Library
 
-> **Retired 23 October 2026** (`decisions-log.md`, 2026-10-23, "the library merges into Files"; removed in #74). There is one app for folders, Files (`zyme-files`): the media grid and large view (#69), the inspector with tags, lineage and "fetched from" (#70), TAGS and tag views (#71), Pull (#72) and the input/output badges, menus and ELSEWHERE (#73) are Files' now, shown in your own folders. `zyme-library`, its `library.json` folder list and its `.desktop` entry are gone; `Zyme` heads Files' places and the desktop's launcher opens Files on `~/Zyme`. Tags are still kept in each folder's `.zyme-library.json`, read and written by `zyme_files::tags`. Everything below is history, kept as it was.
+> **Retired 23 October 2026** (`decisions-log.md`, 2026-10-23, "the library merges into Files"; removed in #74). There is one app for folders, Files (`zyme-files`): the media grid and large view (#69), the inspector with tags, lineage and "fetched from" (#70), TAGS and tag views (#71), Pull (#72) and the input/output badges, menus and ELSEWHERE (#73) are Files' now, shown in your own folders (Pull, since #106, in any folder you can write to, asked first in a hidden one). `zyme-library`, its `library.json` folder list and its `.desktop` entry are gone; `Zyme` heads Files' places and the desktop's launcher opens Files on `~/Zyme`. Tags are still kept in each folder's `.zyme-library.json`, read and written by `zyme_files::tags`. Everything below is history, kept as it was.
 
 ## 1. Purpose
 
