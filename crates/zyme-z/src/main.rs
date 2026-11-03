@@ -64,6 +64,10 @@
 //! a layer row's right-click menu has those and Flatten image; masks are
 //! applied and each layer goes in through its blend and opacity
 //! (`zyme_canvas::Piece::merge`), one undo step each.
+//! The tool bar ([105]): the settings panel's TOOLBAR list shows every
+//! tool with an eye to hide it from the bar (its key still works) and a
+//! drag to reorder it, and Reset puts back the default; the arrangement is
+//! kept by name in `z.json` (`toolbar`).
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -76,10 +80,12 @@
 
 mod export;
 mod keys;
+mod settings;
 mod shapes;
 mod size;
 mod subject;
 mod thumb;
+mod toolbar;
 mod tools;
 
 use std::cell::RefCell;
@@ -101,6 +107,7 @@ use zyme_io::{AppIo, Config, Draw, Drawn};
 
 use keys::{Action, Context};
 use size::Remembered;
+use toolbar::Toolbar;
 
 slint::include_modules!();
 
@@ -151,6 +158,8 @@ struct Studio {
     confirm_new: bool,
     /// The size New offers: the last one it made.
     sizes: Remembered,
+    /// The tool bar's order and its hidden tools ([105]).
+    toolbar: Toolbar,
     /// The Shape tool's picker: the primitives and the shape library.
     shapes: shapes::Library,
     /// Shape from layer brightness: the threshold and the softness, in
@@ -176,7 +185,7 @@ enum Then {
     /// Open the size sheet for Canvas size (`true`), or close it.
     SizeSheet(bool),
     CloseSettings,
-    /// A layer row's drag cancelled: it lands nowhere.
+    /// A layer row's or a tool row's drag cancelled: it lands nowhere.
     CancelDrag,
     Nothing,
 }
@@ -208,6 +217,7 @@ impl Studio {
             landed: None,
             confirm_new: false,
             sizes,
+            toolbar: Toolbar::open(None),
             status: String::new(),
         }
     }
@@ -648,6 +658,42 @@ impl Studio {
         done
     }
 
+    /// The settings panel's tool row `row` shown or hidden on the bar
+    /// ([105]): kept in `z.json` at once.
+    fn toggle_tool_row(&mut self, row: usize) -> bool {
+        let Some(&tool) = self.toolbar.order().get(row) else { return false };
+        let done = self.toolbar.toggle(row);
+        let name = tools::name(tool);
+        self.status = match done {
+            Ok(false) => return false,
+            Ok(true) if self.toolbar.is_shown(tool) => format!("{name} is back on the tool bar."),
+            Ok(true) => format!("Took {name} off the tool bar: {} still picks it up.", tools::key(tool)),
+            Err(e) => format!("Couldn't keep the tool bar: {e}"),
+        };
+        true
+    }
+
+    /// A tool row dragged from `from` to `to` in the settings panel: the
+    /// tool moves there on the bar, kept in `z.json` at once.
+    fn move_tool_row(&mut self, from: usize, to: usize) -> bool {
+        let Some(&tool) = self.toolbar.order().get(from) else { return false };
+        let count = self.toolbar.order().len();
+        self.status = match self.toolbar.move_tool(from, to) {
+            Ok(false) => return false,
+            Ok(true) => format!("Moved {} to {} of {count} on the tool bar.", tools::name(tool), to + 1),
+            Err(e) => format!("Couldn't keep the tool bar: {e}"),
+        };
+        true
+    }
+
+    /// Reset: the tool bar in its default order, every tool shown.
+    fn reset_toolbar(&mut self) {
+        self.status = match self.toolbar.reset() {
+            Ok(()) => "The tool bar is back to every tool, in the default order.".to_owned(),
+            Err(e) => format!("Couldn't keep the tool bar: {e}"),
+        };
+    }
+
     /// The status line after a move in the stack: the current layer's name
     /// and where it is now, counted from the top as the rows are.
     fn moved(&self) -> String {
@@ -1072,9 +1118,13 @@ fn selector_hint(tool: Kind, trace: Trace) -> String {
 
 /// Puts everything but the canvas on screen.
 fn show(app: &App, studio: &Studio) {
-    let tools: Vec<ToolButton> = tools::ALL
-        .iter()
-        .map(|&tool| ToolButton {
+    // As arranged in the settings ([105]); `index` is the tool's place in
+    // `tools::ALL`, whatever its place on the bar.
+    let tools: Vec<ToolButton> = studio
+        .toolbar
+        .shown()
+        .map(|tool| ToolButton {
+            index: tools::index(tool),
             name: tools::name(tool).into(),
             key: tools::key(tool).into(),
             active: tool == studio.canvas.tool(),
@@ -1234,6 +1284,22 @@ fn show_folders(app: &App, studio: &Studio) {
     } else {
         "Missing: Save opens in the home folder.".into()
     });
+}
+
+/// The settings panel's TOOLBAR list: every tool in the bar's order, shown
+/// or not ([105]). Set only when it changes, so a drag along it isn't cut
+/// short by the list being remade.
+fn show_toolbar(app: &App, toolbar: &Toolbar) {
+    let rows: Vec<ToolbarRow> = toolbar
+        .order()
+        .iter()
+        .map(|&tool| ToolbarRow {
+            name: tools::name(tool).into(),
+            key: tools::key(tool).into(),
+            shown: toolbar.is_shown(tool),
+        })
+        .collect();
+    app.set_toolbar_rows(ModelRc::new(VecModel::from(rows)));
 }
 
 /// A path as shown: the home folder as `~`.
@@ -1495,7 +1561,9 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     // The size New offers is Z's own, in z.json beside io.json.
     let sizes = Remembered::open(io.as_ref().and_then(|io| Remembered::beside(io.config().file())));
-    let studio = Rc::new(RefCell::new(Studio::new(io, sizes)));
+    // So is the tool bar's arrangement ([105]).
+    let toolbar = Toolbar::open(io.as_ref().and_then(|io| settings::beside(io.config().file())));
+    let studio = Rc::new(RefCell::new(Studio { toolbar, ..Studio::new(io, sizes) }));
     app.set_feather(studio.borrow().canvas.feather);
     if let Some(e) = error {
         eprintln!("zyme-z: {e}");
@@ -1505,6 +1573,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut s = studio.borrow_mut();
         redraw(&app, &mut s.canvas);
         show(&app, &s);
+        show_toolbar(&app, &s.toolbar);
         show_camera(&app, &s.canvas);
     }
 
@@ -1529,7 +1598,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 press.shift = s.canvas.shift.held();
                 let press = key_press(press);
                 let context = Context {
-                    dragging: app.get_drag_row() >= 0,
+                    dragging: app.get_drag_row() >= 0 || app.get_tool_drag_row() >= 0,
                     ..s.context(app.get_keys_open(), app.get_size_open(), app.get_settings_open())
                 };
                 let Some(action) = keys::dispatch(&press, context) else {
@@ -1560,7 +1629,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 Then::SizeSheet(true) => open_size_sheet(&app, &studio.borrow(), true),
                 Then::SizeSheet(false) => app.invoke_close_size_sheet(),
                 Then::CloseSettings => app.set_settings_open(false),
-                Then::CancelDrag => app.set_drag_row(-1),
+                Then::CancelDrag => {
+                    app.set_drag_row(-1);
+                    app.set_tool_drag_row(-1);
+                }
                 Then::Show | Then::Nothing => {}
             }
             true
@@ -2017,6 +2089,42 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(app) = weak.upgrade() {
                 choose_folder(&app, &studio, false);
             }
+        });
+    }
+
+    {
+        // The settings panel's TOOLBAR list ([105]): an eye, a drag, Reset.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_toolbar_toggled(move |row| {
+            let (Some(app), Ok(row)) = (weak.upgrade(), usize::try_from(row)) else { return };
+            let mut s = studio.borrow_mut();
+            if s.toggle_tool_row(row) {
+                show(&app, &s);
+                show_toolbar(&app, &s.toolbar);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_toolbar_moved(move |from, to| {
+            let (Some(app), Ok(from), Ok(to)) = (weak.upgrade(), usize::try_from(from), usize::try_from(to)) else {
+                return;
+            };
+            let mut s = studio.borrow_mut();
+            if s.move_tool_row(from, to) {
+                show(&app, &s);
+                show_toolbar(&app, &s.toolbar);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_toolbar_reset(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.reset_toolbar();
+            show(&app, &s);
+            show_toolbar(&app, &s.toolbar);
         });
     }
 

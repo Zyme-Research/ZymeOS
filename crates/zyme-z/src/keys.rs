@@ -54,7 +54,8 @@ pub struct Context {
     pub masked: bool,
     /// A shape is placed with the Shape tool, so Enter commits it.
     pub placed: bool,
-    /// A layer row is being dragged up or down the list, so Esc cancels it.
+    /// A layer row, or a tool row in the settings ([105]), is being dragged
+    /// up or down its list, so Esc cancels it.
     pub dragging: bool,
 }
 
@@ -67,7 +68,7 @@ pub enum Action {
     CloseSheet,
     CloseSizeSheet,
     CloseSettings,
-    /// Esc during a layer row's drag: it lands nowhere.
+    /// Esc during a layer row's or a tool row's drag: it lands nowhere.
     CancelDrag,
     /// One of the canvas's own: back out, size, fit, the hand.
     Canvas(CanvasKey),

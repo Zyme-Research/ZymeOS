@@ -1663,3 +1663,41 @@ fn merges_through_z() {
     undo(&mut studio);
     assert_eq!(names(&studio), ["noisy", "two", "three"]);
 }
+
+/// The tool bar arranged in the settings ([105]): a hidden tool leaves the
+/// bar but its key still picks it up, a moved one moves, and both survive a
+/// restart through `z.json`; Reset puts back the default.
+#[test]
+fn the_tool_bar_is_arranged_in_the_settings_and_kept() {
+    let (config, dir) = scratch("toolbar");
+    let file = settings::beside(config.file()).expect("beside");
+    let mut studio = Studio { toolbar: Toolbar::open(Some(file.clone())), ..Studio::new(None, Remembered::open(None)) };
+    assert!(studio.toolbar.shown().eq(tools::ALL), "every tool, in the default order");
+
+    // Blur (row 1) off the bar, Shape (the last row) to the top.
+    assert!(studio.toggle_tool_row(1));
+    assert_eq!(studio.status, "Took Blur off the tool bar: B still picks it up.");
+    assert!(studio.move_tool_row(tools::ALL.len() - 1, 0));
+    assert_eq!(studio.status, "Moved Shape to 1 of 11 on the tool bar.");
+    assert!(!studio.move_tool_row(99, 0), "no such row");
+    let shown: Vec<Kind> = studio.toolbar.shown().collect();
+    assert_eq!(shown[..3], [Kind::Shape, Kind::Move, Kind::Noise]);
+    assert!(!shown.contains(&Kind::Blur));
+
+    // Its key still works.
+    let press = zyme_canvas::keys::KeyPress { text: "b".into(), ..Default::default() };
+    let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+    studio.key(action);
+    assert_eq!(studio.canvas.tool(), Kind::Blur);
+
+    // A restart reads it back.
+    let again = Studio { toolbar: Toolbar::open(Some(file.clone())), ..Studio::new(None, Remembered::open(None)) };
+    assert!(again.toolbar.shown().eq(shown.iter().copied()));
+    assert!(!again.toolbar.is_shown(Kind::Blur));
+
+    // Reset.
+    studio.reset_toolbar();
+    assert!(studio.toolbar.shown().eq(tools::ALL));
+    assert!(Toolbar::open(Some(file)).shown().eq(tools::ALL), "and so it starts");
+    let _ = std::fs::remove_dir_all(&dir);
+}

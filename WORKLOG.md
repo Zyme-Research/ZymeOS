@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [105] #166 — Z: hide and reorder the toolbar's tools in settings (2026-11-03)
+What: Z 0.18.0: the settings panel gains a TOOLBAR list (every tool, its key and name, an eye to show or hide it on the bar, a drag to reorder, Reset). The bar follows at once; a hidden tool's key still works. The arrangement is kept in `<config>/zyme/z.json` under `toolbar` by stable names (`toolbar::Toolbar`, `tools::id`/`from_id`), read at start. Z's settings file code moved out of `size` into `settings` (`beside`, `read`, `store`, the atomic write), shared by `size` and `toolbar`.
+Where: PR (feature/105-toolbar-settings)
+Choices:
+- Format: `"toolbar": {"order": ["move", "blur", ...], "hidden": ["noise"]}` beside `new` in `z.json`. Names are a new lower-case `tools::id`, separate from the name on screen, so a renamed tool keeps its place. Unknown names and repeats are skipped; tools not named are appended in the default order, shown. Reset removes the `toolbar` key rather than writing the default, so a later default order applies to anyone who reset.
+- The list's look: the layer rows' eye (open shown, faint ring hidden) and drag (8 px threshold, ink rule in the gap, half opacity while carried, Esc cancels through the dispatcher's `CancelDrag`, now for either list), 26 px rows in the mono face, a muted line saying the key still works, and a plain `ZButton` Reset (no confirmation).
+- The bar's buttons carry their tool's index in `tools::ALL` (`ToolButton.index`) and `tool-chosen` takes that, so dispatch by index is independent of the arrangement.
+- The settings list is remade only when the arrangement changes (`show_toolbar`), not on every `show`, so a drag along it isn't cut short.
+- Hiding every tool is allowed (the keys still work); the tool in hand stays in hand when hidden. A failed write leaves the bar as set for the session and says so on the status line.
+- Verified: fmt, Clippy (`--locked -D warnings`) and `cargo test --workspace --locked` clean; new tests `the_arrangement_is_kept_by_name_and_survives_a_restart` (toolbar) and `the_tool_bar_is_arranged_in_the_settings_and_kept` (Studio, including B still picking up a hidden Blur). The release build ran 6 s under a throwaway HOME with a stored `toolbar` (with an unknown name) without errors; the window was not driven by hand or screenshotted (the author's desktop was live and no headless compositor is installed), so the list and its drag weren't checked by eye.
+Files: crates/zyme-z/src/{settings,toolbar,tools,size,main,keys,tests}.rs, crates/zyme-z/ui/app.slint, crates/zyme-z/Cargo.toml, Cargo.lock, apps/z.md, components.md.
+
 ## [103] #164 — Z: Merge down, Merge selected and Flatten image (2026-11-03)
 What: `zyme-canvas` 0.15.0: `Piece::merge(Merge)` with `Merge::{Down, Selected, Visible, Flatten}` (`Canvas::merge`, `CanvasKey::Merge`, `keys::merge` / `merge_sheet`: Mod + E, Mod + Shift + E). Merge down composites the current layer onto the one below (its mask applied) through its blend, opacity and mask, keeping the lower layer's props; Merge selected/visible composite onto nothing at the topmost one's place; Flatten is `zyme_format::flatten` into one canvas-sized layer. All use `zyme_format::composite_area`/`flatten` (no second compositor). Each is one undo step: `Step::Many` of `Picked`, the `Removed` layers and the merged layer's `Layer` change, or `Picked` + `Whole` + `Picked` for Flatten. Z 0.17.0: a right-click `ZMenu` on the layer rows (Merge down / Merge selected, Merge visible, Flatten image), the keys through the dispatcher and Keys sheet, status lines.
 Where: PR (feature/103-merge-flatten)

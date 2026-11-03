@@ -42,7 +42,9 @@
 // it runs), Export PNG (the selection's part of the layer, or the layer, trimmed,
 // straight into the output folder), Save and Save As are along the top; New and Canvas size… open the size sheet
 // (width × height, presets, and for Canvas size a nine-point anchor); Settings opens a panel under it with the input and output
-// folders, which are Z's entry in the central io.json. Keys (and `?`) opens
+// folders, which are Z's entry in the central io.json, and the TOOLBAR list:
+// every tool with an eye to take it off the bar (its key still works) and a
+// drag to move it along, and Reset ([105]). Keys (and `?`) opens
 // the Keys sheet. Every key-down goes to Rust's one dispatcher
 // (src/keys.rs); a control with a key names it on hover.
 import { Theme, AppWindow } from "@zyme/theme.slint";
@@ -52,7 +54,10 @@ import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
 export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
 
+// A tool on the bar. `index` is its place in Rust's `tools::ALL`, which
+// `tool-chosen` takes, wherever the settings put it on the bar ([105]).
 export struct ToolButton {
+    index: int,
     name: string,
     key: string,
     active: bool,
@@ -64,6 +69,14 @@ export struct ShapeTile {
     thumb: image,
     name: string,
     active: bool,
+}
+
+// A tool in the settings panel's TOOLBAR list, shown on the bar or not
+// ([105]).
+export struct ToolbarRow {
+    name: string,
+    key: string,
+    shown: bool,
 }
 
 // One of the size sheet's presets: its name and its size, as the fields
@@ -336,6 +349,7 @@ export component App inherits AppWindow {
     in property <string> size-note;
     in property <[SizePreset]> presets;
 
+    // A tool on the bar, by its place in `tools::ALL` (`ToolButton.index`).
     callback tool-chosen(int);
     callback import();
     callback open-image();
@@ -371,6 +385,17 @@ export component App inherits AppWindow {
     // on.
     in-out property <int> drag-row: -1;
     in-out property <int> drag-to: -1;
+    // The settings panel's TOOLBAR list ([105]): every tool in the bar's
+    // order. The eye shows or hides a row's tool, a row dragged to another
+    // moves it (both rows top first), and Reset puts back the default.
+    // `tool-drag-row` and `tool-drag-to` are the list's drag, as
+    // `drag-row` and `drag-to` are the layers'; Esc cancels it.
+    in property <[ToolbarRow]> toolbar-rows;
+    callback toolbar-toggled(int);
+    callback toolbar-moved(int, int);
+    callback toolbar-reset();
+    in-out property <int> tool-drag-row: -1;
+    in-out property <int> tool-drag-to: -1;
     // A row's thumbnail: its pixels (`false`) or its mask (`true`), with
     // Mod held or not.
     callback thumb-chosen(int, bool, bool);
@@ -612,9 +637,9 @@ export component App inherits AppWindow {
                     padding: 8px;
                     spacing: 4px;
                     alignment: start;
-                    for tool[index] in root.tools: ToolTile {
+                    for tool in root.tools: ToolTile {
                         tool: tool;
-                        clicked => { root.tool-chosen(index); keys.focus(); }
+                        clicked => { root.tool-chosen(tool.index); keys.focus(); }
                         changed hovered => { root.hover(self.hovered, tool.name + " — " + tool.key, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
                     }
                 }
@@ -1198,6 +1223,118 @@ export component App inherits AppWindow {
                     note: root.output-note;
                     alarm: root.output-note != "Save opens here.";
                     choose => { root.choose-output(); keys.focus(); }
+                }
+                Rectangle { height: 4px; }
+                Label {
+                    text: "TOOLBAR";
+                }
+                Text {
+                    text: "The eye takes a tool off the bar; its key still picks it up. Drag a row to move it along the bar.";
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+                // The layers' drag ([101]): past 8px a row moves a row per
+                // pitch, an ink rule shows where it lands, the release drops
+                // it there and Esc cancels it.
+                VerticalLayout {
+                    spacing: 2px;
+                    for row[index] in root.toolbar-rows: Rectangle {
+                        property <length> pitch: 26px + 2px;
+                        height: 26px;
+                        border-width: Theme.hairline;
+                        border-color: tool-row-touch.has-hover && root.tool-drag-row < 0 ? Theme.line : transparent;
+                        opacity: root.tool-drag-row == index ? 0.5 : 1;
+                        tool-row-touch := TouchArea {
+                            mouse-cursor: root.tool-drag-row >= 0 ? MouseCursor.grabbing : MouseCursor.grab;
+                            // This press became a drag.
+                            property <bool> dragging;
+                            pointer-event(event) => {
+                                if event.button != PointerEventButton.left {
+                                    return;
+                                }
+                                if event.kind == PointerEventKind.down {
+                                    self.dragging = false;
+                                } else if event.kind == PointerEventKind.up && root.tool-drag-row == index {
+                                    if root.tool-drag-to >= 0 && root.tool-drag-to != index {
+                                        root.toolbar-moved(index, root.tool-drag-to);
+                                    }
+                                    root.tool-drag-row = -1;
+                                    root.tool-drag-to = -1;
+                                    keys.focus();
+                                }
+                            }
+                            moved => {
+                                if !self.pressed {
+                                    return;
+                                }
+                                if !self.dragging && abs(self.mouse-y - self.pressed-y) > 8px {
+                                    self.dragging = true;
+                                    root.tool-drag-row = index;
+                                }
+                                // Esc may have cancelled it since.
+                                if self.dragging && root.tool-drag-row == index {
+                                    root.tool-drag-to = clamp(index + round((self.mouse-y - self.pressed-y) / parent.pitch), 0, root.toolbar-rows.length - 1);
+                                }
+                            }
+                        }
+                        if root.tool-drag-row >= 0 && root.tool-drag-to == index && root.tool-drag-to != root.tool-drag-row: Rectangle {
+                            x: 0;
+                            y: root.tool-drag-to < root.tool-drag-row ? -(parent.pitch - parent.height + Theme.rule) / 2 : parent.height + (parent.pitch - parent.height - Theme.rule) / 2;
+                            width: parent.width;
+                            height: Theme.rule;
+                            background: Theme.ink;
+                        }
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            // The eye, as the layers': open while the tool
+                            // is on the bar, a faint ring while it's off.
+                            Rectangle {
+                                width: 20px;
+                                tool-eye-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.toolbar-toggled(index); keys.focus(); }
+                                }
+                                Path {
+                                    x: 2px;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 16px;
+                                    height: 16px;
+                                    viewbox-width: 16;
+                                    viewbox-height: 16;
+                                    commands: row.shown ? "M 1 8 Q 8 1 15 8 Q 8 15 1 8 Z M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8 Z" : "M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8 Z";
+                                    stroke: row.shown ? Theme.ink : tool-eye-touch.has-hover ? Theme.muted : Theme.line;
+                                    stroke-width: 1px;
+                                }
+                            }
+                            Text {
+                                width: 16px;
+                                text: row.key;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: row.shown ? Theme.ink : Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: row.name;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: row.shown ? Theme.ink : Theme.muted;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    ZButton {
+                        text: "Reset";
+                        clicked => { root.toolbar-reset(); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Every tool back on the bar, in the default order", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
                 }
             }
         }
