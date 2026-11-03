@@ -91,6 +91,10 @@ zyme_canvas::canvas_glue!(App, Studio);
 /// The blend modes, in the order of the panel's buttons.
 const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
 
+/// The selection tools' modes, in the panel's order: New, Add, Subtract,
+/// Intersect ([96]).
+const COMBINES: [Combine; 4] = [Combine::Replace, Combine::Add, Combine::Subtract, Combine::Intersect];
+
 /// Z's name in the central input/output config.
 const SLUG: &str = "z";
 
@@ -314,6 +318,7 @@ impl Studio {
             tracing: self.canvas.tracing(),
             anchoring: self.canvas.anchoring(),
             on_mask: self.canvas.piece.on_mask(),
+            masked: self.canvas.piece.layer().is_some_and(|layer| layer.mask.is_some()),
             placed: self.canvas.placed(),
         }
     }
@@ -429,6 +434,14 @@ impl Studio {
                 self.canvas.restore = !self.canvas.restore;
                 Then::Show
             }
+            Action::InvertMask => {
+                self.mask_op(MaskOp::Invert);
+                Then::Show
+            }
+            Action::ViewMask => {
+                self.view_mask();
+                Then::Show
+            }
             Action::Mirror => {
                 self.toggle_mirror();
                 Then::Show
@@ -499,25 +512,89 @@ impl Studio {
         done
     }
 
-    /// A click on a layer row's thumbnail, the row `row` from the top: the
-    /// layer is chosen and its pixels or its mask (`mask`) targeted. A
-    /// Shift + click on a mask disables or enables it instead, one undo
-    /// step. Not during a stroke. True when something changed.
-    fn thumb(&mut self, row: usize, mask: bool) -> bool {
+    /// A click on a layer row's thumbnail, the row `row` from the top, as
+    /// Photoshop's Layers panel takes it ([96]). With Mod (`command`) the
+    /// layer's pixels, or its mask, load as the selection (Shift adds, Alt
+    /// subtracts, both intersect) and nothing else changes. Otherwise the
+    /// layer is chosen and its pixels or its mask (`mask`) targeted; on a
+    /// mask, Shift disables or enables it (one undo step) and Alt views it
+    /// alone, or the piece again. Not during a stroke. True when something
+    /// changed.
+    fn thumb(&mut self, row: usize, mask: bool, command: bool) -> bool {
         if self.canvas.stroking() {
             return false;
         }
         // Rows are top first; layers bottom first.
         let count = self.canvas.piece.doc.layers.len();
         let Some(index) = count.checked_sub(row + 1) else { return false };
-        self.canvas.piece.choose(index);
         self.confirm_new = false;
         self.status = String::new();
-        if mask && self.canvas.shift.held() {
+        let (shift, alt) = (self.canvas.shift.held(), self.canvas.alt.held());
+        if command {
+            let how = zyme_canvas::canvas::combining(shift, alt, Combine::Replace);
+            let loaded = self.canvas.load_selection(index, mask, how);
+            if !loaded && how == Combine::Replace {
+                self.status = "Nothing there to select.".to_owned();
+            }
+            return loaded;
+        }
+        self.canvas.piece.choose(index);
+        if mask && shift {
             return self.mask_op(MaskOp::Toggle);
         }
         self.canvas.piece.target_mask(mask);
+        if mask && alt {
+            self.view_mask();
+        } else {
+            // Targeting anything else leaves the mask's view.
+            self.canvas.piece.view_mask(false);
+        }
         true
+    }
+
+    /// Views the current layer's mask alone, or the piece again, and says
+    /// so. Needs a mask.
+    fn view_mask(&mut self) -> bool {
+        let piece = &mut self.canvas.piece;
+        if !piece.layer().is_some_and(|layer| layer.mask.is_some()) {
+            self.status = "This layer has no mask.".to_owned();
+            return false;
+        }
+        let on = !piece.viewing_mask();
+        piece.view_mask(on);
+        self.status = if on { "Viewing the mask alone: Alt + click it, or \\, to go back." } else { "" }.to_owned();
+        true
+    }
+
+    /// Add mask, under the layers, and the selection's Mask ([96]): with no
+    /// mask, one revealing the selection, or with none all white; with Alt
+    /// held, hiding it instead (Photoshop's Alt + click). A layer that has a
+    /// mask gets the selection as its mask. One undo step.
+    fn add_mask(&mut self) -> bool {
+        let has = self.canvas.piece.layer().is_some_and(|layer| layer.mask.is_some());
+        let op = match (has, self.canvas.alt.held()) {
+            (true, _) => MaskOp::FromSelection,
+            (false, false) => MaskOp::Add,
+            (false, true) => MaskOp::AddHidden,
+        };
+        self.mask_op(op)
+    }
+
+    /// Loads the current layer's mask as the selection (the MASK panel's
+    /// Selection; Shift adds, Alt subtracts, both intersect).
+    fn mask_to_selection(&mut self) -> bool {
+        let Some(index) = self.canvas.piece.current() else { return false };
+        let how = zyme_canvas::canvas::combining(self.canvas.shift.held(), self.canvas.alt.held(), Combine::Replace);
+        self.canvas.load_selection(index, true, how)
+    }
+
+    /// The selection tools' mode: how a selection meets the one there is
+    /// with no modifier held, by its index in `COMBINES`.
+    fn choose_combine(&mut self, index: usize) -> bool {
+        let Some(&how) = COMBINES.get(index) else { return false };
+        let changed = self.canvas.combine != how;
+        self.canvas.combine = how;
+        changed
     }
 
     /// A command on the current layer's mask (`Canvas::mask_op`), from the
@@ -535,7 +612,7 @@ impl Studio {
             }
             (true, _) => String::new(),
             (false, _) if layer.is_none() => "Import or open a picture first.".to_owned(),
-            (false, MaskOp::Add) => "This layer has a mask already.".to_owned(),
+            (false, MaskOp::Add | MaskOp::AddHidden) => "This layer has a mask already.".to_owned(),
             (false, MaskOp::FromSelection) if self.canvas.selection().is_none() => "Nothing is selected.".to_owned(),
             (false, MaskOp::FromSelection) => "The mask is the selection already.".to_owned(),
             (false, _) => "This layer has no mask.".to_owned(),
@@ -785,23 +862,19 @@ fn move_hint() -> String {
 /// and its modifiers work.
 fn selector_hint(tool: Kind, trace: Trace) -> String {
     match tool {
-        Kind::Lasso if trace == Trace::Magnetic => format!(
-            "Click on an edge, then move along it: the outline snaps to the strongest edge within the width, anchoring as it goes. Click to anchor, Backspace takes the last anchor off; click the start, or Enter, to close. Esc cancels. Shift adds, {MOD} subtracts, both intersect."
-        ),
+        Kind::Lasso if trace == Trace::Magnetic => "Click on an edge, then move along it: the outline snaps to the strongest edge within the width, anchoring as it goes. Click to anchor, Backspace takes the last anchor off; click the start, or Enter, to close. Esc cancels. Shift adds, Alt subtracts, both intersect.".to_owned(),
         Kind::Shape => format!(
-            "Drag out a shape (Shift keeps its aspect). Drag inside to move it, a handle to scale it, the knob to turn it (Shift snaps). Enter selects it; Shift adds, {MOD} subtracts, both intersect. Esc drops it."
+            "Drag out a shape (Shift keeps its aspect). Drag inside to move it, a handle to scale it, the knob to turn it (Shift snaps). Enter selects it as the mode says; Shift + Enter adds, {MOD} + Enter subtracts, both intersect. Esc drops it."
         ),
-        Kind::Quick => format!(
-            "Paint over what to take: it grows over like colour and stops at strong edges. It adds; {MOD} subtracts. [ ] or Shift + drag sizes it."
-        ),
+        Kind::Quick => "Paint over what to take: it grows over like colour and stops at strong edges. It adds; Alt subtracts. [ ] or Shift + drag sizes it.".to_owned(),
         Kind::Wand => {
-            format!("Click to select by colour from the current layer. Shift adds, {MOD} subtracts, both intersect.")
+            "Click to select by colour from the current layer. Shift adds, Alt subtracts, both intersect.".to_owned()
         }
         _ => {
             let polygon = tool == Kind::Lasso && trace == Trace::Polygon;
             let close =
                 if polygon { "Click each corner; click the first, or Enter, to close. Esc cancels. " } else { "" };
-            format!("{close}Shift adds, {MOD} subtracts, both intersect; a click deselects.")
+            format!("{close}Shift adds, Alt subtracts, both intersect; a click deselects.")
         }
     }
 }
@@ -827,6 +900,9 @@ fn show(app: &App, studio: &Studio) {
     app.set_can_import(!studio.importing);
     app.set_cutting(studio.cutting.is_some());
     app.set_has_selection(studio.canvas.selection().is_some());
+    app.set_combine(COMBINES.iter().position(|&how| how == studio.canvas.combine).map_or(0, |i| i as i32));
+    app.set_quick(studio.canvas.tool() == Kind::Quick);
+    app.set_viewing_mask(studio.canvas.piece.viewing_mask());
     let (modes, mode) = studio.modes();
     let modes: Vec<SharedString> = modes.into_iter().map(SharedString::from).collect();
     app.set_modes(ModelRc::new(VecModel::from(modes)));
@@ -1250,7 +1326,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return false };
             let then = {
                 let mut s = studio.borrow_mut();
-                // Shift is winit's, never Slint's (`zyme_canvas::keys::ShiftKey`).
+                // Shift is winit's, never Slint's (`zyme_canvas::keys::HeldKey`).
                 press.shift = s.canvas.shift.held();
                 let press = key_press(press);
                 let context = s.context(app.get_keys_open(), app.get_size_open(), app.get_settings_open());
@@ -1415,11 +1491,11 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         // A layer row's thumbnail: its pixels or its mask targeted.
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_thumb_chosen(move |row, mask| {
+        app.on_thumb_chosen(move |row, mask, command| {
             let Some(app) = weak.upgrade() else { return };
             let Ok(row) = usize::try_from(row) else { return };
             let mut s = studio.borrow_mut();
-            if s.thumb(row, mask) {
+            if s.thumb(row, mask, command) {
                 redraw(&app, &mut s.canvas);
             }
             show(&app, &s);
@@ -1476,6 +1552,51 @@ fn main() -> Result<(), slint::PlatformError> {
             s.flip(across);
             redraw(&app, &mut s.canvas);
             show(&app, &s);
+        });
+    }
+    {
+        // Add mask, under the layers, and the selection's Mask.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_add_mask(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.add_mask();
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
+    {
+        // The MASK panel's Selection: the mask loaded as the selection.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_mask_to_selection(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.mask_to_selection();
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
+    {
+        // The MASK panel's View: the mask alone, or the piece again.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_view_mask(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.view_mask();
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
+    {
+        // The selection tools' mode: New, Add, Subtract, Intersect.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_combine_chosen(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(index) = usize::try_from(index) else { return };
+            let mut s = studio.borrow_mut();
+            if s.choose_combine(index) {
+                show(&app, &s);
+            }
         });
     }
     {

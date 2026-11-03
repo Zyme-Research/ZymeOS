@@ -82,6 +82,10 @@ pub struct Piece {
     /// The layer whose mask the brushes paint, by index: while it's the
     /// current layer and has a mask, its mask is targeted, not its pixels.
     mask_target: Option<usize>,
+    /// The view shows the current layer's mask alone, as grey over the
+    /// whole canvas (Photoshop's Alt + click on a mask, [96]), while it
+    /// has one.
+    viewing_mask: bool,
     /// Mirror's switch and axis ([89], `mirror`): off unless an app turns
     /// it on.
     pub mirror: Mirror,
@@ -196,6 +200,7 @@ impl Piece {
             history: None,
             pending: None,
             mask_target: None,
+            viewing_mask: false,
             mirror: Mirror::default(),
             links: Links::default(),
             gesture: false,
@@ -267,6 +272,10 @@ impl Piece {
     /// Works on layer `index`, if there is one.
     pub fn choose(&mut self, index: usize) {
         if index < self.doc.layers.len() {
+            // Another layer's mask isn't the one being viewed.
+            if self.current != Some(index) {
+                self.view_mask(false);
+            }
             self.current = Some(index);
             self.drop_below();
         }
@@ -343,7 +352,28 @@ impl Piece {
 
     /// Marks `area`, on the canvas, to be drawn again.
     pub fn touch(&mut self, area: Rect) {
+        // The mask's view covers the canvas, so any change redraws it whole.
+        let area = if self.viewing_mask { Rect::sized(0, 0, self.doc.width, self.doc.height) } else { area };
         self.dirty = self.dirty.union(area);
+    }
+
+    /// Shows the current layer's mask alone (`on`), or the piece again.
+    /// True if the view changed.
+    pub fn view_mask(&mut self, on: bool) -> bool {
+        let changed = self.viewing_mask != on;
+        // Before the switch, so both ways redraw the whole canvas.
+        self.viewing_mask = true;
+        if changed {
+            self.touch(Rect::sized(0, 0, 0, 0));
+        }
+        self.viewing_mask = on;
+        changed
+    }
+
+    /// The view shows the current layer's mask alone: it was asked for, and
+    /// the layer has a mask.
+    pub fn viewing_mask(&self) -> bool {
+        self.viewing_mask && self.layer().is_some_and(|layer| layer.mask.is_some())
     }
 
     /// Marks `area`, in the current layer's own pixels, to be drawn again.
@@ -677,11 +707,16 @@ impl Piece {
     }
 
     /// Add mask: the current layer gets a mask of what `selection` selects,
-    /// or with none, all white, unless it has one. One undo step.
-    pub fn add_mask(&mut self, selection: Option<&Selection>) -> bool {
+    /// or with none, all white, unless it has one; inverted if it `hides`
+    /// (Photoshop's Hide Selection and Hide All). One undo step.
+    pub fn add_mask(&mut self, selection: Option<&Selection>, hides: bool) -> bool {
         self.change_layer(|layer| {
             layer.mask.is_none() && {
-                layer.mask = Some(mask::made(layer.pixels().dimensions(), (layer.props.x, layer.props.y), selection));
+                let mut made = mask::made(layer.pixels().dimensions(), (layer.props.x, layer.props.y), selection);
+                if hides {
+                    made.invert();
+                }
+                layer.mask = Some(made);
                 true
             }
         })
@@ -1199,6 +1234,10 @@ impl Piece {
     /// Flattens `changed` (inside the canvas) into `flat`: from `below` and
     /// the current layer up while a gesture holds it, else every layer.
     fn flatten(&mut self, changed: Rect) {
+        if self.viewing_mask() {
+            self.flatten_mask(changed);
+            return;
+        }
         let changed = area(changed, self.size());
         match self.below_of.filter(|&below_of| Some(below_of) == self.current) {
             Some(current) => {
@@ -1211,6 +1250,21 @@ impl Piece {
                 zyme_format::composite_area(&self.doc.layers[current..], &mut self.flat, changed);
             }
             None => zyme_format::flatten_area(&self.doc, &mut self.flat, changed),
+        }
+    }
+
+    /// Lays `changed` (inside the canvas) of the current layer's mask into
+    /// `flat` as opaque grey, wherever it falls: the mask viewed alone.
+    fn flatten_mask(&mut self, changed: Rect) {
+        let Some(layer) = self.current.and_then(|index| self.doc.layers.get(index)) else { return };
+        let Some(mask) = &layer.mask else { return };
+        let (x0, y0) = (i64::from(layer.props.x), i64::from(layer.props.y));
+        let changed = changed.clip(self.doc.width, self.doc.height);
+        for y in changed.y0..changed.y1 {
+            for x in changed.x0..changed.x1 {
+                let value = mask.at(i64::from(x) - x0, i64::from(y) - y0);
+                self.flat.put_pixel(x as u32, y as u32, image::Rgba([value, value, value, 255]));
+            }
         }
     }
 

@@ -230,9 +230,9 @@ macro_rules! canvas_glue {
 
         /// Hooks up the view's callbacks that are the canvas's alone: a
         /// drag's move, Ctrl/Cmd + scroll, the view's size, Space or Ctrl/Cmd
-        /// going up, the window losing the keys, and Shift from winit's
-        /// modifier state, which sees every release that Slint's key events
-        /// miss (`zyme_canvas::keys::ShiftKey`).
+        /// going up, the window losing the keys, and Shift and Alt from
+        /// winit's modifier state, which sees every release that Slint's key
+        /// events miss (`zyme_canvas::keys::HeldKey`).
         #[allow(dead_code)]
         fn wire_canvas(app: &$app, studio: &::std::rc::Rc<::std::cell::RefCell<$studio>>) {
             use ::slint::ComponentHandle as _;
@@ -300,12 +300,17 @@ macro_rules! canvas_glue {
                     let mut s = studio.borrow_mut();
                     s.canvas.hand.drop_keys();
                     s.canvas.shift.lost();
+                    s.canvas.alt.lost();
                     show_camera(&app, &s.canvas);
                 });
             }
             {
                 let studio = Rc::clone(studio);
-                $crate::keys::follow_winit_shift(app.window(), move |held| studio.borrow_mut().canvas.shift.set(held));
+                $crate::keys::follow_winit_modifiers(app.window(), move |shift, alt| {
+                    let mut s = studio.borrow_mut();
+                    s.canvas.shift.set(shift);
+                    s.canvas.alt.set(alt);
+                });
             }
         }
     };

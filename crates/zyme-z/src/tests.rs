@@ -762,7 +762,7 @@ fn masks_through_z() {
     // No mask yet: its thumbnail isn't there to target, and the commands say so.
     assert!(!studio.mask_op(MaskOp::Invert));
     assert_eq!(studio.status, "This layer has no mask.");
-    assert!(studio.thumb(0, true) && !studio.canvas.piece.on_mask());
+    assert!(studio.thumb(0, true, false) && !studio.canvas.piece.on_mask());
     assert_eq!(key(&mut studio, "x", false, false), None, "X is nothing off a mask");
 
     // Add, from a selection of the layer's left half.
@@ -775,7 +775,7 @@ fn masks_through_z() {
     assert_eq!((shows(&mut studio, cx - 50.0), shows(&mut studio, cx + 50.0)), (255, 0));
 
     // The mask's thumbnail: Erase hides, X restores; the pixels never change.
-    assert!(studio.thumb(0, true) && studio.canvas.piece.on_mask());
+    assert!(studio.thumb(0, true, false) && studio.canvas.piece.on_mask());
     assert!(studio.choose_tool(Kind::Erase));
     studio.canvas.settings_mut().size = 30.0;
     studio.press(cx - 50.0, cy);
@@ -805,7 +805,7 @@ fn masks_through_z() {
     let hidden = shows(&mut studio, cx - 45.0);
     assert!(hidden < 128, "{hidden}");
     studio.canvas.shift.set(true);
-    assert!(studio.thumb(0, true));
+    assert!(studio.thumb(0, true, false));
     studio.canvas.shift.set(false);
     assert_eq!(studio.status, "Mask off: it hides nothing.");
     assert_eq!(shows(&mut studio, cx - 45.0), 255);
@@ -821,7 +821,35 @@ fn masks_through_z() {
         assert!(studio.canvas.piece.doc.layers == before.layers, "{op:?} undone");
     }
     // The pixels' thumbnail goes back to them.
-    assert!(studio.thumb(0, false) && !studio.canvas.piece.on_mask());
+    assert!(studio.thumb(0, false, false) && !studio.canvas.piece.on_mask());
+
+    // Photoshop's thumbnail clicks ([96]): Mod + click loads the mask as
+    // the selection, Mod + Alt subtracts it; Alt + click views it alone.
+    studio.canvas.select(image::GrayImage::from_pixel(width, height, image::Luma([255])), Combine::Replace);
+    assert!(studio.thumb(0, true, true), "loads");
+    let loaded = studio.canvas.selection().map(|selection| selection.mask().clone());
+    let mask = studio.canvas.piece.layer().and_then(|layer| layer.mask.clone()).expect("a mask");
+    let at = |x: i32| loaded.as_ref().map(|m| m.get_pixel(x as u32, cy as u32)[0]);
+    assert_eq!(at(cx as i32 - 45), Some(mask.at(i64::from(cx as i32 - 45 - rect.x0), i64::from(cy as i32 - rect.y0))));
+    studio.canvas.alt.set(true);
+    assert!(studio.thumb(0, true, true), "subtracts");
+    let left = studio.canvas.selection().map_or(0, |selection| selection.at(cx as i32 + 45, cy as i32));
+    assert!(left <= 2, "where the mask shows, next to nothing is left: {left}");
+    assert!(studio.thumb(0, true, false) && studio.canvas.piece.viewing_mask(), "Alt + click views it");
+    assert!(studio.thumb(0, true, false) && !studio.canvas.piece.viewing_mask(), "and again goes back");
+    studio.canvas.alt.set(false);
+    assert!(studio.mask_op(MaskOp::Delete));
+    // Alt + Add mask hides the selection.
+    assert!(studio.canvas.select(
+        image::GrayImage::from_fn(width, height, |x, _| image::Luma([if (x as i32) < mid { 255 } else { 0 }])),
+        Combine::Replace
+    ));
+    studio.canvas.alt.set(true);
+    assert!(studio.add_mask());
+    studio.canvas.alt.set(false);
+    assert_eq!((shows(&mut studio, cx - 50.0), shows(&mut studio, cx + 50.0)), (0, 255), "hidden inside");
+    assert!(studio.add_mask(), "with a mask: the selection replaces it");
+    assert_eq!((shows(&mut studio, cx - 50.0), shows(&mut studio, cx + 50.0)), (255, 0));
 
     // A masked piece saves and loads back the same.
     let (_, dir) = scratch("masks");

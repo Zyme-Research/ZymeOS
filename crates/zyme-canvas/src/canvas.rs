@@ -37,7 +37,7 @@ use image::{GrayImage, RgbaImage};
 use crate::brush::{self, Settings};
 use crate::camera::{Camera, Hand};
 use crate::history::Cap;
-use crate::keys::{CanvasKey, SelectKey, ShiftKey};
+use crate::keys::{CanvasKey, HeldKey, SelectKey};
 use crate::magnetic::{Edges, Magnetic};
 use crate::mask;
 use crate::mirror::Flip;
@@ -214,8 +214,10 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     pub camera: Camera,
     /// The navigation keys held.
     pub hand: Hand,
-    /// Shift, as the app feeds it from winit (`keys::follow_winit_shift`).
-    pub shift: ShiftKey,
+    /// Shift and Alt, as the app feeds them from winit
+    /// (`keys::follow_winit_modifiers`).
+    pub shift: HeldKey,
+    pub alt: HeldKey,
     /// The app's limit on its tools.
     pub budget: B,
     tool: T,
@@ -233,6 +235,12 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// What's selected, the canvas's size; `None` is nothing. Not the
     /// piece's: never saved, and changing it isn't an undo step.
     selection: Option<Selection>,
+    /// The selection a Deselect dropped, for Reselect.
+    dropped: Option<Selection>,
+    /// How a selection tool's mask meets the selection with no modifier
+    /// held: the mode an app's panel picks, as Photoshop's options bar
+    /// does ([96]). Replace until it's changed.
+    pub combine: Combine,
     /// How many times the selection has changed, so the view remakes its
     /// ants only when it has.
     selection_changes: u32,
@@ -267,10 +275,12 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
 }
 
 /// How a selection tool's mask meets the selection, from the modifiers at
-/// its press: Shift adds, Mod subtracts, both intersect, neither replaces.
-pub(crate) fn combining(shift: bool, command: bool) -> Combine {
-    match (shift, command) {
-        (false, false) => Combine::Replace,
+/// its press: Shift adds, Alt or Mod (`subtract`) subtracts, both
+/// intersect, as Photoshop's do ([96]); neither is the panel's mode
+/// (`sticky`).
+pub fn combining(shift: bool, subtract: bool, sticky: Combine) -> Combine {
+    match (shift, subtract) {
+        (false, false) => sticky,
         (true, false) => Combine::Add,
         (false, true) => Combine::Subtract,
         (true, true) => Combine::Intersect,
@@ -293,7 +303,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             piece: Piece::new(size.0, size.1),
             camera: Camera::new(size.0, size.1),
             hand: Hand::default(),
-            shift: ShiftKey::default(),
+            shift: HeldKey::default(),
+            alt: HeldKey::default(),
             budget,
             tool,
             tools: tools.to_vec(),
@@ -303,6 +314,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             pan: None,
             resize: None,
             selection: None,
+            dropped: None,
+            combine: Combine::Replace,
             selection_changes: 0,
             feather: FEATHER,
             marquee: Marquee::default(),
@@ -483,6 +496,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             CanvasKey::Select(key) => return self.selecting(key),
             CanvasKey::Close => return self.close_outline(),
             CanvasKey::Unanchor => return self.unanchor(),
+            // Enter with no modifier is the panel's mode.
+            CanvasKey::Place(Combine::Replace) => return self.place(self.combine),
             CanvasKey::Place(how) => return self.place(how),
         }
         true
@@ -502,6 +517,37 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     fn set_selection(&mut self, selection: Option<Selection>) {
         self.selection = selection;
         self.selection_changes = self.selection_changes.wrapping_add(1);
+    }
+
+    /// How a selection tool pressed now meets the selection: Shift and Alt
+    /// as winit has them, Mod as `command`, else the panel's mode.
+    fn combining(&self, command: bool) -> Combine {
+        combining(self.shift.held(), command || self.alt.held(), self.combine)
+    }
+
+    /// Loads layer `index` as a selection, met with the one there is as
+    /// `how` says: its mask (`mask`), or its pixels' alpha, wherever they
+    /// fall on the canvas (Photoshop's Ctrl/Cmd + click on a thumbnail,
+    /// [96]). A disabled mask loads all the same. Not during a press. True
+    /// if the selection changed.
+    pub fn load_selection(&mut self, index: usize, mask: bool, how: Combine) -> bool {
+        let Some(layer) = self.piece.doc.layers.get(index) else { return false };
+        let (x0, y0) = (i64::from(layer.props.x), i64::from(layer.props.y));
+        let (width, height) = self.piece.size();
+        let pixels = layer.pixels();
+        let loaded = match (mask, &layer.mask) {
+            (true, Some(mask)) => {
+                GrayImage::from_fn(width, height, |x, y| image::Luma([mask.at(i64::from(x) - x0, i64::from(y) - y0)]))
+            }
+            (true, None) => return false,
+            (false, _) => GrayImage::from_fn(width, height, |x, y| {
+                let (lx, ly) = (i64::from(x) - x0, i64::from(y) - y0);
+                let inside =
+                    (0..i64::from(pixels.width())).contains(&lx) && (0..i64::from(pixels.height())).contains(&ly);
+                image::Luma([if inside { pixels.get_pixel(lx as u32, ly as u32)[3] } else { 0 }])
+            }),
+        };
+        self.select(loaded, how)
     }
 
     /// A tool made `mask` (the canvas's size, white selected): it meets
@@ -535,10 +581,19 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
             SelectKey::Deselect => {
                 self.selection.is_some() && {
+                    self.dropped = self.selection.take();
                     self.set_selection(None);
                     true
                 }
             }
+            // The selection the last Deselect dropped comes back.
+            SelectKey::Reselect => match self.dropped.take() {
+                Some(dropped) if dropped.size() == self.piece.size() => {
+                    self.set_selection(Some(dropped));
+                    true
+                }
+                _ => false,
+            },
             // Nothing selected inverts to everything.
             SelectKey::Invert => {
                 let inverted = match &self.selection {
@@ -574,7 +629,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
         let piece = &mut self.piece;
         match op {
-            mask::MaskOp::Add => piece.add_mask(self.selection.as_ref()),
+            mask::MaskOp::Add => piece.add_mask(self.selection.as_ref(), false),
+            mask::MaskOp::AddHidden => piece.add_mask(self.selection.as_ref(), true),
             mask::MaskOp::FromSelection => {
                 self.selection.as_ref().is_some_and(|selection| piece.mask_from_selection(selection))
             }
@@ -917,7 +973,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
         } else {
             let shift = self.shift.held();
-            let how = combining(shift, command);
+            let how = self.combining(command);
             self.outline = Some(match (kind, self.lasso.trace) {
                 (Kind::Marquee, _) => Outline::marquee(self.marquee.shape, (x, y), how, shift),
                 (_, Trace::Freehand) => Outline::freehand((x, y), how),
@@ -1011,14 +1067,19 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
         let Some(layer) = self.piece.layer() else { return Pressed::NoLayer };
         if self.tool.kind() == Kind::Wand {
-            self.stroke = Some(Stroke::Wand { at: (x, y), how: combining(self.shift.held(), command) });
+            self.stroke = Some(Stroke::Wand { at: (x, y), how: self.combining(command) });
             return Pressed::Started;
         }
         let sample = Sample::of(layer.pixels(), (layer.props.x, layer.props.y), layer.mask.as_ref(), self.piece.size());
         let mut grow = Grow::new(&sample, self.quick.tolerance, self.stroke_settings().size / 2.0);
         grow.to(x, y);
         let before = self.selection.as_ref().map(|selection| selection.mask().clone());
-        let how = if command { Combine::Subtract } else { Combine::Add };
+        // Quick only adds or subtracts: the panel's Subtract, or Alt or Mod.
+        let subtract = match self.combining(command) {
+            Combine::Subtract => true,
+            Combine::Replace | Combine::Add | Combine::Intersect => false,
+        };
+        let how = if subtract { Combine::Subtract } else { Combine::Add };
         self.stroke = Some(Stroke::Quick { grow: Box::new(grow), before, how, stale: true });
         self.preview_quick();
         Pressed::Started
@@ -3600,6 +3661,95 @@ mod tests {
         assert!(!studio.selecting(SelectKey::Deselect), "not during a press");
     }
 
+    /// Photoshop's modifiers and modes ([96]): Alt subtracts and Shift +
+    /// Alt intersects, as Mod and Shift + Mod do; with none held, the
+    /// panel's mode decides, and a click no longer deselects under Add.
+    #[test]
+    fn alt_and_the_panel_mode_meet_the_selection() {
+        let mut studio = outlining(Kind::Marquee);
+        let (a, b) = (on_screen(&studio, 100.0, 100.0), on_screen(&studio, 300.0, 300.0));
+        outline_drag(&mut studio, a, b, false, false);
+        let whole = selected(&studio);
+        let (c, d) = (on_screen(&studio, 200.0, 100.0), on_screen(&studio, 300.0, 300.0));
+        studio.alt.set(true);
+        outline_drag(&mut studio, c, d, false, false);
+        let left = selected(&studio);
+        assert!(left > 0 && left < whole * 3 / 5, "Alt subtracts: {left} of {whole}");
+        outline_drag(&mut studio, a, b, false, false);
+        studio.alt.set(false);
+        outline_drag(&mut studio, a, b, false, false);
+        studio.alt.set(true);
+        outline_drag(&mut studio, c, d, true, false);
+        studio.alt.set(false);
+        assert!(selected(&studio) < whole * 3 / 5, "Shift + Alt intersects");
+        studio.combine = Combine::Add;
+        outline_drag(&mut studio, a, b, false, false);
+        assert_eq!(selected(&studio), whole, "the panel's Add, with nothing held");
+        studio.pointer_down(a.0 + 400.0, a.1 + 400.0, false);
+        studio.pointer_up();
+        assert!(studio.selection().is_some(), "a click under Add keeps it");
+        studio.combine = Combine::Subtract;
+        studio.shift.set(true);
+        outline_drag(&mut studio, c, d, true, false);
+        assert_eq!(selected(&studio), whole, "Shift held overrides the panel");
+    }
+
+    /// Reselect brings back what Deselect dropped, once.
+    #[test]
+    fn reselect_brings_back_the_dropped_selection() {
+        let mut studio = selecting();
+        assert!(!studio.selecting(SelectKey::Reselect), "nothing dropped");
+        studio.select(mask(Rect::sized(40, 60, 100, 80)), Combine::Replace);
+        let before = studio.selection().map(|s| s.mask().clone());
+        assert!(studio.selecting(SelectKey::Deselect));
+        assert!(studio.selecting(SelectKey::Reselect));
+        assert_eq!(studio.selection().map(|s| s.mask().clone()), before);
+        assert!(!studio.selecting(SelectKey::Reselect), "only once");
+    }
+
+    /// A layer's alpha or its mask loads as a selection where the layer
+    /// sits, met as asked ([96]).
+    #[test]
+    fn a_layer_or_its_mask_loads_as_a_selection() {
+        let mut studio = selecting();
+        let rect = studio.piece.layer_rect();
+        let index = studio.piece.current().expect("a layer");
+        assert!(!studio.load_selection(index, true, Combine::Replace), "no mask to load");
+        assert!(studio.load_selection(index, false, Combine::Replace));
+        let loaded = studio.selection().expect("the layer's alpha").bounds();
+        assert_eq!(rect.intersect(loaded), loaded, "inside the layer");
+        let half = Rect { x1: (rect.x0 + rect.x1) / 2, ..rect };
+        studio.select(mask(half), Combine::Replace);
+        assert!(studio.mask_op(mask::MaskOp::AddHidden), "hides the selection");
+        let layer = studio.piece.layer().expect("a layer");
+        assert_eq!(layer.mask.as_ref().map(|m| m.at(0, 0)), Some(0), "hidden inside the selection");
+        studio.selecting(SelectKey::Deselect);
+        assert!(studio.load_selection(index, true, Combine::Replace));
+        let from_mask = studio.selection().expect("the mask");
+        assert_eq!((from_mask.at(half.x0 + 1, half.y0 + 1), from_mask.at(half.x1 + 1, half.y0 + 1)), (0, 255));
+        assert!(studio.load_selection(index, true, Combine::Subtract));
+        assert!(studio.selection().is_none(), "the mask taken from itself is nothing");
+    }
+
+    /// Viewing a mask alone draws it as grey over the whole canvas, and
+    /// choosing another layer ends it.
+    #[test]
+    fn a_mask_is_viewed_alone() {
+        let mut studio = selecting();
+        assert!(studio.piece.add_mask(None, true), "all black");
+        studio.piece.redraw();
+        assert!(studio.piece.view_mask(true));
+        assert!(studio.piece.viewing_mask());
+        studio.piece.redraw().expect("redrawn whole");
+        assert_eq!(studio.piece.flat().get_pixel(0, 0).0, [0, 0, 0, 255], "the mask's outside is its default, black");
+        assert!(studio.piece.view_mask(false));
+        studio.piece.redraw().expect("redrawn whole");
+        assert_ne!(studio.piece.flat().get_pixel(0, 0).0, [0, 0, 0, 255], "the piece again");
+        studio.piece.view_mask(true);
+        studio.piece.choose(0);
+        assert!(!studio.piece.viewing_mask(), "another layer ends it");
+    }
+
     /// A selection tool's drag on the screen from `from` to `to` (screen
     /// pixels), across and then down, with Shift (`shift`) and Mod
     /// (`command`) at the press: a marquee from corner to corner, a freehand
@@ -3879,7 +4029,7 @@ mod tests {
         studio.piece.set_undo(Some(Cap::DEFAULT));
         assert!(studio.select(mask(Rect { x0: 0, y0: 0, x1: 800, y1: 2000 }), Combine::Replace));
         let selection = studio.selection.take();
-        assert!(studio.piece.add_mask(selection.as_ref()));
+        assert!(studio.piece.add_mask(selection.as_ref(), false));
         assert!(studio.piece.target_mask(true));
         studio
     }
@@ -3952,7 +4102,7 @@ mod tests {
         studio.piece.set_undo(Some(Cap::DEFAULT));
         let mut states = vec![masked(&studio)];
         let gestures: [Gesture; 14] = [
-            ("add", Box::new(|s| assert!(s.piece.add_mask(None)))),
+            ("add", Box::new(|s| assert!(s.piece.add_mask(None, false)))),
             ("from selection", Box::new(|s| assert!(s.piece.mask_from_selection(&mask_selection())))),
             ("disable", Box::new(|s| assert!(s.piece.toggle_mask()))),
             ("enable", Box::new(|s| assert!(s.piece.toggle_mask()))),
@@ -4003,7 +4153,7 @@ mod tests {
                 }),
             ),
             ("apply", Box::new(|s| assert!(s.piece.apply_mask()))),
-            ("add again", Box::new(|s| assert!(s.piece.add_mask(None)))),
+            ("add again", Box::new(|s| assert!(s.piece.add_mask(None, false)))),
             ("delete", Box::new(|s| assert!(s.piece.delete_mask()))),
         ];
         for (name, gesture) in &gestures {
@@ -4452,7 +4602,7 @@ mod tests {
             (layer.props.x, layer.props.y) = (200, 300);
         }
         let half = Selection::new(mask(Rect { x0: 0, y0: 0, x1: 330, y1: 2000 }));
-        assert!(studio.piece.add_mask(half.as_ref()));
+        assert!(studio.piece.add_mask(half.as_ref(), false));
         studio.piece.set_undo(Some(Cap::DEFAULT));
         studio.piece.mirror.axis = axis;
         assert!(!studio.piece.mirror.on);
@@ -4762,7 +4912,7 @@ mod tests {
     fn flips_are_exact_and_undo() {
         let (mut studio, source) = transforming(1.0);
         let half = Selection::new(mask(Rect { x0: 0, y0: 0, x1: 800, y1: 2000 }));
-        assert!(studio.piece.add_mask(half.as_ref()));
+        assert!(studio.piece.add_mask(half.as_ref(), false));
         let at = studio.piece.layer_rect();
         let mask_before = studio.piece.layer().and_then(|layer| layer.mask.clone()).expect("a mask");
         let before = whole(&studio);

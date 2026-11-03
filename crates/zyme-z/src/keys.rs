@@ -42,8 +42,11 @@ pub struct Context {
     /// A magnetic lasso is open, so Backspace (or Delete) takes its last
     /// anchor off rather than clearing the selection's pixels.
     pub anchoring: bool,
-    /// The current layer's mask is targeted, so X switches Erase's restore.
+    /// The current layer's mask is targeted, so X switches Erase's restore
+    /// and Mod + I inverts it.
     pub on_mask: bool,
+    /// The current layer has a mask, so `\\` views it alone.
+    pub masked: bool,
     /// A shape is placed with the Shape tool, so Enter commits it.
     pub placed: bool,
 }
@@ -74,6 +77,10 @@ pub enum Action {
     CutOut,
     /// On a mask, Erase switches between hiding and restoring.
     Restore,
+    /// Invert the targeted mask (Photoshop's Mod + I on a mask, [96]).
+    InvertMask,
+    /// View the current layer's mask alone, or the piece again.
+    ViewMask,
     /// Mirror on or off.
     Mirror,
     /// Mirror duplicate: flipped, linked copies of the current layer.
@@ -133,6 +140,9 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
         if press.text.eq_ignore_ascii_case("e") {
             return (!press.shift).then_some(Action::Export);
         }
+        if press.text.eq_ignore_ascii_case("i") {
+            return (!press.shift && context.on_mask).then_some(Action::InvertMask);
+        }
         let save = press.text.eq_ignore_ascii_case("s");
         return save.then_some(if press.shift { Action::SaveAs } else { Action::Save });
     }
@@ -140,6 +150,7 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
         "?" => return Some(Action::OpenSheet),
         "i" => return Some(Action::Import),
         "x" if context.on_mask => return Some(Action::Restore),
+        "\\" if context.masked => return Some(Action::ViewMask),
         "y" | "Y" => return Some(if press.shift { Action::MirrorDuplicate } else { Action::Mirror }),
         "h" | "H" => return Some(Action::Flip { across: !press.shift }),
         _ => {}
@@ -163,6 +174,11 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row(&format!("{MOD}+Shift+O"), "Cut out subject: select the current layer's subject"));
     rows.push(row(&format!("{MOD}+E"), "Export as PNG: the selection, or the layer, trimmed"));
     rows.push(row("Shift+click a mask", "Disable or enable the layer's mask"));
+    rows.push(row("Alt+click a mask  \\", "View the mask alone, or the piece again"));
+    rows.push(row(&format!("{MOD}+click a thumbnail"), "Load the layer's pixels, or its mask, as the selection"));
+    rows.push(row(&format!("{MOD}+Shift/Alt+click"), "Add the thumbnail to the selection, or subtract it"));
+    rows.push(row("Alt+click Add mask", "A mask hiding the selection, or hiding all"));
+    rows.push(row(&format!("{MOD}+I"), "On a mask: invert it"));
     rows.push(row("X", "On a mask: Erase hides, or restores"));
     rows.push(row("Y", "Mirror on or off"));
     rows.push(row("Shift+Y", "Mirror duplicate: a flipped twin across the axis"));
@@ -246,6 +262,20 @@ mod tests {
         assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+Shift+Z") && what == "Redo"));
     }
 
+    /// Photoshop's mask keys ([96]): Mod + I inverts a targeted mask, and
+    /// `\\` views the layer's mask alone; neither does anything without one,
+    /// and plain I is still Import.
+    #[test]
+    fn mod_i_inverts_a_mask_and_backslash_views_it() {
+        let mod_i = KeyPress { command: true, ..press("i") };
+        assert_eq!(dispatch(&mod_i, Context::default()), None);
+        let on_mask = Context { on_mask: true, masked: true, ..Context::default() };
+        assert_eq!(dispatch(&mod_i, on_mask), Some(Action::InvertMask));
+        assert_eq!(dispatch(&press("i"), on_mask), Some(Action::Import));
+        assert_eq!(dispatch(&press("\\"), Context::default()), None);
+        assert_eq!(dispatch(&press("\\"), Context { masked: true, ..Context::default() }), Some(Action::ViewMask));
+    }
+
     #[test]
     fn mod_shift_c_is_canvas_size_and_the_size_sheet_is_modal() {
         let canvas_size = KeyPress { command: true, shift: true, ..press("C") };
@@ -266,6 +296,7 @@ mod tests {
         assert_eq!(dispatch(&mod_key("a", false), Context::default()), select(SelectKey::All));
         assert_eq!(dispatch(&mod_key("d", false), Context::default()), select(SelectKey::Deselect));
         assert_eq!(dispatch(&mod_key("A", true), Context::default()), select(SelectKey::Deselect));
+        assert_eq!(dispatch(&mod_key("D", true), Context::default()), select(SelectKey::Reselect));
         assert_eq!(dispatch(&mod_key("I", true), Context::default()), select(SelectKey::Invert));
         assert_eq!(dispatch(&mod_key("j", false), Context::default()), select(SelectKey::Copy));
         assert_eq!(dispatch(&mod_key("J", true), Context::default()), select(SelectKey::Cut));

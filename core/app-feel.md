@@ -4,7 +4,7 @@ status: specced
 priority: P1
 platforms: linux, mac, windows
 connects: [design-system, app-template, promise, brush-format, file-browser, io]
-updated: 2026-10-24
+updated: 2026-10-29
 ---
 
 # How apps feel
@@ -84,7 +84,8 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **One hand on the keys, one on the mouse.** The mouse makes the art; keys change tools and fire the primary action. No key should need a look away from the canvas.
 - **One dispatcher, scoped:** most specific scope first (an open panel, then the tool, then global). No key has two meanings in one context. A handler can decline a key so it falls through; only the one that acts consumes it.
 - **Borrow artists' conventions over logical first letters**, and never steal keys the shell or the compositor owns.
-- **Mod is Cmd on macOS and Ctrl elsewhere.** Match keys that change under Shift by physical key where the toolkit allows (`[`, `]`). Never dispatch Alt combinations (macOS Option characters).
+- **Mod is Cmd on macOS and Ctrl elsewhere.** Match keys that change under Shift by physical key where the toolkit allows (`[`, `]`).
+- **Alt is allowed.** ~~Never dispatch Alt combinations (macOS Option characters).~~ *Amended 29 October 2026 ([96]):* the ban came from Zyme Draw, where Alt clashed with some other hotkey system, and it cost Z Photoshop's Alt habits (subtract, Alt-click a mask, Alt-click Add mask). Alt as a pointer modifier (click, drag) is free on every platform. Alt + a key works with Mod; a bare Alt + letter is a last resort, because on macOS Option types characters. The key dispatcher still declines Alt key combinations until a key needs one; a scope that takes one must check `alt`. *Re-assess if the old conflicts come back: note where and with what.*
 - **A focused text field gets every key**; the check lives in the dispatcher, not in each handler.
 - **Shift + a key is the bigger or inverse version of it**, never something unrelated.
 - **Brush size keys, everywhere a brush exists:** `[` / `]` size ±5 (Shift ±10, in screen px). **Shift + drag** on the canvas resizes: the ring anchored at the press, 1 px dragged = 1 size unit, right grows, the slider following. A resize is never a stroke and never spends a use.

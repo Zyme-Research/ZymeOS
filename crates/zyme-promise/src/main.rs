@@ -486,7 +486,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return false };
             let then = {
                 let mut s = studio.borrow_mut();
-                // Shift is winit's, never Slint's (`zyme_canvas::keys::ShiftKey`).
+                // Shift is winit's, never Slint's (`zyme_canvas::keys::HeldKey`).
                 press.shift = s.canvas.shift.held();
                 let press = key_press(press);
                 let Some(action) = keys::dispatch(&press, s.context(app.get_keys_open(), app.get_settings_open()))

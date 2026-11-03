@@ -38,12 +38,22 @@ pub enum MaskOp {
     Toggle,
     /// Black for white.
     Invert,
+    /// A mask hiding the selection, or all black with none, if it has
+    /// none (Photoshop's Alt + click on Add mask, [96]).
+    AddHidden,
 }
 
 impl MaskOp {
     /// In the order of a panel's buttons.
-    pub const ALL: [MaskOp; 6] =
-        [MaskOp::Add, MaskOp::FromSelection, MaskOp::Apply, MaskOp::Delete, MaskOp::Toggle, MaskOp::Invert];
+    pub const ALL: [MaskOp; 7] = [
+        MaskOp::Add,
+        MaskOp::FromSelection,
+        MaskOp::Apply,
+        MaskOp::Delete,
+        MaskOp::Toggle,
+        MaskOp::Invert,
+        MaskOp::AddHidden,
+    ];
 }
 
 /// Black on a mask: hidden.

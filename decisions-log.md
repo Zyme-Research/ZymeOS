@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-10-29 — Alt is allowed
+
+*Testing Z's selections and masks, the author found them clunky next to Photoshop's. Many of Photoshop's habits sit on Alt, which `core/app-feel.md` §3.4 banned. The author: the key "was probably interfering with some other hotkey system when I was working on zymedraw. i would rather amend that rule in favor of better functionality and then see if the same issues arise".*
+
+- **[decided]** **Alt may be used**, as a pointer modifier and with Mod. A bare Alt + letter stays a last resort (macOS Option types characters). *A rule carried over from one app shouldn't cap another; if the old conflict comes back, the rule is re-assessed with the evidence.* On Linux neither the author's Hyprland binds nor Zyme's Wayfire session take Alt + click or Alt + drag (Wayfire moves windows with Super). → `core/app-feel.md` §3.4, [96] (#156)
+
+---
+
 ## 2026-10-28 — Ctrl/Cmd on a layer's corner distorts
 
 *[90] (#137) asked for Mod + drag a corner to distort; `core/app-feel.md` §3.1 makes Ctrl/Cmd + drag a pan, with nothing else taking the pointer while it's armed. The executor narrowed the distort to a press on a corner; asked, the author kept that.*

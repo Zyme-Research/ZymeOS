@@ -28,7 +28,7 @@ pub struct KeyPress {
     pub text: String,
     /// Mod: Slint reports Cmd as Control on macOS.
     pub command: bool,
-    /// Shift, from `ShiftKey`: never Slint's, which can stick.
+    /// Shift, from `HeldKey`: never Slint's, which can stick.
     pub shift: bool,
     pub alt: bool,
     pub repeat: bool,
@@ -49,8 +49,9 @@ impl KeyPress {
 pub type Scope<C, A> = fn(&KeyPress, &C) -> Option<A>;
 
 /// What a key-down does, through `scopes` in order, or `None` for a key
-/// nothing takes. A focused text field gets every key, and an Alt
-/// combination never dispatches (on macOS Option types characters).
+/// nothing takes. A focused text field gets every key. An Alt key
+/// combination doesn't dispatch until a key needs one (`core/app-feel.md`
+/// §3.4: Alt is allowed, but a scope that takes it must check `alt`).
 pub fn dispatch<C, A>(press: &KeyPress, context: &C, scopes: &[Scope<C, A>]) -> Option<A> {
     if press.typing || press.alt {
         return None;
@@ -106,11 +107,13 @@ pub enum SelectKey {
     Copy,
     /// Cut it to a new layer above it.
     Cut,
+    /// Bring back what the last Deselect dropped.
+    Reselect,
 }
 
 impl SelectKey {
     /// Every one, in the order an app's panel offers them.
-    pub const ALL: [SelectKey; 7] = [
+    pub const ALL: [SelectKey; 8] = [
         SelectKey::All,
         SelectKey::Deselect,
         SelectKey::Invert,
@@ -118,6 +121,7 @@ impl SelectKey {
         SelectKey::Delete,
         SelectKey::Copy,
         SelectKey::Cut,
+        SelectKey::Reselect,
     ];
 }
 
@@ -160,7 +164,9 @@ pub fn anchors(press: &KeyPress, anchoring: bool) -> Option<CanvasKey> {
 /// subtracts, with both intersects ([82]'s modifiers). Its Esc is
 /// `gesture`'s, since a placed shape is abandonable.
 pub fn place(press: &KeyPress, placed: bool) -> Option<CanvasKey> {
-    (placed && press.is(Key::Return)).then(|| CanvasKey::Place(crate::canvas::combining(press.shift, press.command)))
+    // No modifier is Replace here, which the canvas reads as its panel's mode.
+    (placed && press.is(Key::Return))
+        .then(|| CanvasKey::Place(crate::canvas::combining(press.shift, press.command, Combine::Replace)))
 }
 
 /// The Keys sheet's rows for the Shape tool, for an app that has it.
@@ -205,7 +211,8 @@ pub fn history(press: &KeyPress) -> Option<CanvasKey> {
 }
 
 /// The selection's keys, Photoshop's where the dispatcher has them: Mod + A
-/// selects all; Mod + D or Mod + Shift + A deselects; Mod + Shift + I
+/// selects all; Mod + D or Mod + Shift + A deselects; Mod + Shift + D
+/// reselects; Mod + Shift + I
 /// inverts; Shift + F6 feathers; Mod + J copies to a new layer and Mod +
 /// Shift + J cuts to one; Delete or Backspace clears. For an app that puts
 /// selections in its window's scope.
@@ -222,6 +229,7 @@ pub fn selection(press: &KeyPress) -> Option<CanvasKey> {
     let key = match (press.text.to_lowercase().as_str(), press.shift) {
         ("a", false) => SelectKey::All,
         ("a", true) | ("d", false) => SelectKey::Deselect,
+        ("d", true) => SelectKey::Reselect,
         ("i", true) => SelectKey::Invert,
         ("j", false) => SelectKey::Copy,
         ("j", true) => SelectKey::Cut,
@@ -237,6 +245,7 @@ pub fn selection_sheet() -> Vec<(String, String)> {
     vec![
         row(format!("{MOD}+A"), "Select all"),
         row(format!("{MOD}+D  {MOD}+Shift+A"), "Deselect"),
+        row(format!("{MOD}+Shift+D"), "Reselect what was deselected"),
         row(format!("{MOD}+Shift+I"), "Invert the selection"),
         row("Shift+F6".to_owned(), "Feather the selection"),
         row("Delete  Backspace".to_owned(), "Clear what's selected of the layer"),
@@ -251,8 +260,8 @@ pub fn outline_sheet() -> Vec<(String, String)> {
     let row = |keys: String, what: &str| (keys, what.to_owned());
     vec![
         row("Shift + select".to_owned(), "Add to the selection (Marquee, Lasso, Wand; Quick always adds)"),
-        row(format!("{MOD} + select"), "Subtract from the selection"),
-        row(format!("Shift+{MOD} + select"), "Intersect with the selection"),
+        row(format!("Alt or {MOD} + select"), "Subtract from the selection"),
+        row(format!("Shift+Alt or Shift+{MOD}"), "Intersect with the selection"),
         row("Shift, dragging".to_owned(), "A square or a circle (Marquee)"),
         row("Click".to_owned(), "Deselect (Marquee, Lasso)"),
         row("Enter".to_owned(), "Close the polygon or magnetic lasso (Lasso)"),
@@ -283,22 +292,22 @@ pub fn sheet() -> Vec<(String, String)> {
     ]
 }
 
-/// Whether Shift is held, from winit's own modifier state, never from
-/// Slint's. Slint 1.18 tracks a modifier from key events alone and forgets it
-/// only when the window loses focus. Under xkb's `shift:both_capslock_cancel`
-/// a Shift key's release doesn't translate into any Slint key at all (a key
-/// logger on the author's machine saw Shift go down and never come up), so
-/// Slint's `modifiers.shift` sticks after the first Shift. winit's
-/// `ModifiersChanged`, which comes from the compositor's modifier state,
-/// reports every release (`follow_winit_shift`). Losing focus lets go too.
-/// It starts up.
+/// Whether a modifier (Shift, or Alt) is held, from winit's own modifier
+/// state, never from Slint's. Slint 1.18 tracks a modifier from key events
+/// alone and forgets it only when the window loses focus. Under xkb's
+/// `shift:both_capslock_cancel` a Shift key's release doesn't translate into
+/// any Slint key at all (a key logger on the author's machine saw Shift go
+/// down and never come up), so Slint's `modifiers.shift` sticks after the
+/// first Shift. winit's `ModifiersChanged`, which comes from the
+/// compositor's modifier state, reports every release
+/// (`follow_winit_modifiers`). Losing focus lets go too. It starts up.
 #[derive(Debug, Default)]
-pub struct ShiftKey {
+pub struct HeldKey {
     held: bool,
 }
 
-impl ShiftKey {
-    /// winit reported the modifiers: Shift is `held` or not.
+impl HeldKey {
+    /// winit reported the modifiers: the key is `held` or not.
     pub fn set(&mut self, held: bool) {
         self.held = held;
     }
@@ -313,15 +322,15 @@ impl ShiftKey {
     }
 }
 
-/// Calls `shift` with whether Shift is held every time winit reports the
-/// modifiers on `window`: the one place the canvas reaches past Slint, to
-/// winit through Slint's unstable `unstable-winit-030` API, so a Slint
-/// upgrade may need it adjusted. An app on the winit backend calls it once,
-/// and feeds `ShiftKey::set` from it.
-pub fn follow_winit_shift(window: &slint::Window, mut shift: impl FnMut(bool) + 'static) {
+/// Calls `held` with whether Shift and Alt are held every time winit
+/// reports the modifiers on `window`: the one place the canvas reaches past
+/// Slint, to winit through Slint's unstable `unstable-winit-030` API, so a
+/// Slint upgrade may need it adjusted. An app on the winit backend calls it
+/// once, and feeds the canvas's `shift` and `alt` (`HeldKey::set`) from it.
+pub fn follow_winit_modifiers(window: &slint::Window, mut held: impl FnMut(bool, bool) + 'static) {
     window.on_winit_window_event(move |_, event| {
         if let WindowEvent::ModifiersChanged(modifiers) = event {
-            shift(modifiers.state().shift_key());
+            held(modifiers.state().shift_key(), modifiers.state().alt_key());
         }
         EventResult::Propagate
     });
@@ -439,7 +448,7 @@ mod tests {
     /// and still lets go; losing focus lets go; nothing else moves it.
     #[test]
     fn shift_follows_the_modifiers_and_lets_go_on_focus_loss() {
-        let mut shift = ShiftKey::default();
+        let mut shift = HeldKey::default();
         assert!(!shift.held(), "it starts up");
         shift.set(true);
         assert!(shift.held());

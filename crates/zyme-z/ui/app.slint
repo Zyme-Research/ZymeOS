@@ -11,13 +11,20 @@
 // anti-alias in the tool's settings; Quick (a
 // brush, with a size) and Wand add a tolerance, and Wand a Contiguous
 // toggle.
-// The SELECTION panel, under the tool's settings, runs the selection's
-// operations (All, None, Invert, Feather with its radius; Delete, Copy and
-// Cut to a new layer, a masked copy); the ants are the canvas view's.
-// Each layer row shows the layer's pixels and, if it has one, its mask:
-// clicking a thumbnail targets it (the brushes paint it), Shift + click on
-// the mask switches it off or on. The MASK panel under the blend modes runs
-// the current layer's mask commands; Erase on a mask has a Restore toggle.
+// Every selection tool has Photoshop's mode switch (New, Add, Subtract,
+// Intersect: how a selection meets the one there is with nothing held;
+// Shift, Alt and both override it) ([96]).
+// The SELECTION panel shows only while something is selected, and runs its
+// operations (Deselect, Invert, Mask; Copy and Cut to a new layer, a masked
+// copy, and Delete; Feather by its radius); the ants are the canvas view's.
+// Each layer row shows the layer's pixels and, if it has one, its mask, as
+// Photoshop's Layers panel does: clicking a thumbnail targets it (the
+// brushes paint it), Mod + click loads it as the selection (Shift adds, Alt
+// subtracts), Shift + click on the mask switches it off or on, and Alt +
+// click on it views it alone. Add mask sits under the rows (Alt + click
+// hides the selection instead). The MASK panel under the blend modes shows
+// only while the layer has a mask, and runs its commands; Erase on a mask
+// has a Restore toggle.
 // Mirror's control (its switch, Y; the axis, vertical, horizontal or both;
 // and Mirror duplicate, Shift + Y) sits along the top; a layer linked as a
 // twin says "twin" in its row, lit while Mirror is on. Flip H and Flip V
@@ -83,7 +90,8 @@ component Thumb inherits Rectangle {
     in property <image> source;
     in property <bool> targeted;
     in property <bool> off;
-    callback clicked();
+    // A press, with Mod held or not (Shift and Alt are winit's, in Rust).
+    callback clicked(bool);
 
     width: 28px;
     height: 28px;
@@ -111,7 +119,11 @@ component Thumb inherits Rectangle {
         stroke-width: 1.5px;
     }
     TouchArea {
-        clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.clicked(event.modifiers.control);
+            }
+        }
     }
 }
 
@@ -231,6 +243,11 @@ export component App inherits AppWindow {
     // pixels) and anti-alias of the mask it makes.
     in property <[string]> modes;
     in property <int> mode: -1;
+    // How a selection meets the one there is with nothing held, by its
+    // index in Rust's `COMBINES` (New, Add, Subtract, Intersect), and
+    // whether Quick is in hand (it only adds or subtracts).
+    in property <int> combine;
+    in property <bool> quick;
     in property <bool> polygon;
     // The magnetic lasso's ([84]): the width (screen pixels it snaps
     // within) and the contrast (the weakest edge it follows, a percentage).
@@ -266,6 +283,8 @@ export component App inherits AppWindow {
     in property <bool> on-mask;
     in property <bool> restore;
     in property <bool> erase;
+    // The view shows the current layer's mask alone.
+    in property <bool> viewing-mask;
     // Something is selected; Feather's radius in canvas pixels.
     in property <bool> has-selection;
     in-out property <float> feather: 10;
@@ -313,10 +332,18 @@ export component App inherits AppWindow {
     // Flip H (true) or Flip V ([90]).
     callback flip(bool);
     callback layer-chosen(int);
-    // A row's thumbnail: its pixels (`false`) or its mask (`true`).
-    callback thumb-chosen(int, bool);
+    // A row's thumbnail: its pixels (`false`) or its mask (`true`), with
+    // Mod held or not.
+    callback thumb-chosen(int, bool, bool);
     // The MASK panel's buttons, in `MaskOp::ALL`'s order.
     callback mask-op(int);
+    // Add mask (Alt hides), the mask loaded as the selection, and the mask
+    // viewed alone or not.
+    callback add-mask();
+    callback mask-to-selection();
+    callback view-mask();
+    // The selection tools' mode, by its index in `COMBINES`.
+    callback combine-chosen(int);
     callback restore-toggled();
     callback blend-chosen(int);
     callback settings-changed();
@@ -613,6 +640,33 @@ export component App inherits AppWindow {
                     }
                     if CanvasState.selector: HorizontalLayout {
                         spacing: 4px;
+                        if !root.quick: ZButton {
+                            text: "New";
+                            active: root.combine == 0;
+                            clicked => { root.combine-chosen(0); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "New selection", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Add";
+                            active: root.combine == 1 || (root.quick && root.combine != 2);
+                            clicked => { root.combine-chosen(1); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Add to the selection — hold Shift", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Sub";
+                            active: root.combine == 2;
+                            clicked => { root.combine-chosen(2); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Subtract from the selection — hold Alt", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        if !root.quick: ZButton {
+                            text: "Intersect";
+                            active: root.combine == 3;
+                            clicked => { root.combine-chosen(3); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Intersect with the selection — hold Shift+Alt", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                    }
+                    if CanvasState.selector && root.modes.length > 0: HorizontalLayout {
+                        spacing: 4px;
                         for name[index] in root.modes: ZButton {
                             text: name;
                             active: index == root.mode;
@@ -761,16 +815,16 @@ export component App inherits AppWindow {
                         text: root.has-selection ? "SELECTION" : "SELECTION · NONE";
                     }
                     HRule { }
-                    HorizontalLayout {
+                    if !root.has-selection: Text {
+                        text: root.mod-name + "+A selects all; " + root.mod-name + "+Shift+D brings back the last.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    if root.has-selection: HorizontalLayout {
                         spacing: 4px;
                         ZButton {
-                            text: "All";
-                            clicked => { root.select-op(0); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Select all — " + root.mod-name + "+A", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "None";
-                            enabled: root.has-selection;
+                            text: "Deselect";
                             clicked => { root.select-op(1); keys.focus(); }
                             changed hovered => { root.hover(self.hovered, "Deselect — " + root.mod-name + "+D", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
@@ -780,39 +834,47 @@ export component App inherits AppWindow {
                             changed hovered => { root.hover(self.hovered, "Invert the selection — " + root.mod-name + "+Shift+I", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         ZButton {
-                            text: "Feather";
-                            enabled: root.has-selection;
-                            clicked => { root.select-op(3); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Feather by " + round(root.feather) + " px — Shift+F6", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            text: "Mask";
+                            enabled: root.blend >= 0;
+                            clicked => { root.add-mask(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, root.has-mask ? "The layer's mask becomes the selection" : "Mask the layer to the selection — Alt+click hides it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                     }
-                    ZSlider {
-                        label: "Feather";
-                        value <=> root.feather;
-                        minimum: 1;
-                        maximum: 100;
-                        integer: true;
-                        changed => { root.settings-changed(); }
-                    }
-                    HorizontalLayout {
+                    if root.has-selection: HorizontalLayout {
                         spacing: 4px;
                         ZButton {
-                            text: "Delete";
-                            enabled: root.has-selection;
-                            clicked => { root.select-op(4); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Clear what's selected of the layer — Delete", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
                             text: "Copy up";
-                            enabled: root.has-selection;
                             clicked => { root.select-op(5); keys.focus(); }
                             changed hovered => { root.hover(self.hovered, "Copy to a new layer — " + root.mod-name + "+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         ZButton {
                             text: "Cut up";
-                            enabled: root.has-selection;
                             clicked => { root.select-op(6); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Cut to a new layer — " + root.mod-name + "+Shift+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            changed hovered => { root.hover(self.hovered, "Cut to a new layer, masked — " + root.mod-name + "+Shift+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Delete";
+                            clicked => { root.select-op(4); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Clear what's selected of the layer — Delete", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                    }
+                    if root.has-selection: HorizontalLayout {
+                        spacing: 8px;
+                        ZSlider {
+                            label: "By";
+                            value <=> root.feather;
+                            minimum: 1;
+                            maximum: 100;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            ZButton {
+                                text: "Feather";
+                                clicked => { root.select-op(3); keys.focus(); }
+                                changed hovered => { root.hover(self.hovered, "Feather the selection by " + round(root.feather) + " px — Shift+F6", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            }
                         }
                     }
 
@@ -844,7 +906,7 @@ export component App inherits AppWindow {
                                 Thumb {
                                     source: layer.thumb;
                                     targeted: layer.current && !layer.on-mask;
-                                    clicked => { root.thumb-chosen(index, false); keys.focus(); }
+                                    clicked(command) => { root.thumb-chosen(index, false, command); keys.focus(); }
                                 }
                             }
                             if layer.has-mask: VerticalLayout {
@@ -853,7 +915,7 @@ export component App inherits AppWindow {
                                     source: layer.mask-thumb;
                                     targeted: layer.on-mask;
                                     off: !layer.mask-on;
-                                    clicked => { root.thumb-chosen(index, true); keys.focus(); }
+                                    clicked(command) => { root.thumb-chosen(index, true, command); keys.focus(); }
                                 }
                             }
                             Rectangle { width: 4px; }
@@ -881,6 +943,16 @@ export component App inherits AppWindow {
                         }
                     }
 
+                    if root.blend >= 0: HorizontalLayout {
+                        alignment: start;
+                        ZButton {
+                            text: "Add mask";
+                            enabled: !root.has-mask;
+                            clicked => { root.add-mask(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Add a mask: reveals the selection, or all. Alt+click hides it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                    }
+
                     if root.blend >= 0: Rectangle { height: 4px; }
                     if root.blend >= 0: Label {
                         text: "BLEND · " + root.blends[root.blend].to-uppercase();
@@ -894,50 +966,45 @@ export component App inherits AppWindow {
                         }
                     }
 
-                    if root.blend >= 0: Rectangle { height: 4px; }
-                    if root.blend >= 0: Label {
-                        text: !root.has-mask ? "MASK · NONE" : !root.mask-on ? "MASK · OFF" : root.on-mask ? "MASK · PAINTING" : "MASK";
+                    if root.has-mask: Rectangle { height: 4px; }
+                    if root.has-mask: Label {
+                        text: root.viewing-mask ? "MASK · VIEWING" : !root.mask-on ? "MASK · OFF" : root.on-mask ? "MASK · PAINTING" : "MASK";
                     }
-                    if root.blend >= 0: HorizontalLayout {
+                    if root.has-mask: HorizontalLayout {
                         spacing: 4px;
                         ZButton {
-                            text: "Add";
-                            enabled: !root.has-mask;
-                            clicked => { root.mask-op(0); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Add a mask: the selection, or all white", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "From selection";
-                            enabled: root.has-selection;
-                            clicked => { root.mask-op(1); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "The mask becomes the selection", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
                             text: "Invert";
-                            enabled: root.has-mask;
                             clicked => { root.mask-op(5); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Invert the mask", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            changed hovered => { root.hover(self.hovered, "Invert the mask — " + root.mod-name + "+I on the mask", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Selection";
+                            clicked => { root.mask-to-selection(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Load the mask as the selection — " + root.mod-name + "+click its thumbnail", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "View";
+                            active: root.viewing-mask;
+                            clicked => { root.view-mask(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "View the mask alone — Alt+click its thumbnail, or \\", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                     }
-                    if root.blend >= 0: HorizontalLayout {
+                    if root.has-mask: HorizontalLayout {
                         spacing: 4px;
                         ZButton {
                             text: "Apply";
-                            enabled: root.has-mask;
                             clicked => { root.mask-op(2); keys.focus(); }
                             changed hovered => { root.hover(self.hovered, "Bake the mask into the layer, and remove it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         ZButton {
-                            text: "Delete";
-                            enabled: root.has-mask;
-                            clicked => { root.mask-op(3); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Remove the mask, the pixels untouched", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: root.mask-on || !root.has-mask ? "Disable" : "Enable";
-                            enabled: root.has-mask;
+                            text: root.mask-on ? "Disable" : "Enable";
                             clicked => { root.mask-op(4); keys.focus(); }
                             changed hovered => { root.hover(self.hovered, "Switch the mask off or on — Shift+click its thumbnail", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Delete";
+                            clicked => { root.mask-op(3); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Remove the mask, the pixels untouched", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                     }
                 }

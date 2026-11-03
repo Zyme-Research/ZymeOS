@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [96] #156 — Z: Photoshop-style selection and mask panel and keys (2026-10-29)
+What: an experiment on Photoshop's muscle memory. `core/app-feel.md` §3.4 now allows Alt (decisions-log 2026-10-29). `zyme-canvas` 0.12.0 tracks Alt from winit beside Shift (`HeldKey`, `follow_winit_modifiers`), gives selections a sticky mode (`Canvas::combine`; Alt subtracts and Shift + Alt intersects as Mod did), Reselect (Mod + Shift + D), `load_selection` (a layer's alpha or its mask), `MaskOp::AddHidden` and a mask-alone view (`Piece::view_mask`). Z 0.14.0 adds the mode switch to every selection tool and Photoshop's thumbnail clicks (Mod loads, Alt views, Shift disables). It moves Add mask under the layers (Alt hides) and shows the SELECTION and MASK panels only when there's something to act on. Mod + I inverts a targeted mask, and `\\` views it.
+Where: PR (feature/96-photoshop-masking)
+Choices:
+- The dispatcher still declines Alt key combinations. Alt is used only on the pointer, where macOS types nothing.
+- Under Add or Sub, a click doesn't deselect, as in Photoshop. Quick shows only Add and Sub.
+- The selection's Mask makes a mask, or replaces the one there is with the selection. The per-tool Feather keeps its name, and the selection's amount is "By".
+- Viewing a mask redraws the whole canvas on any change while it's on, as a grey fill.
+- Verified: fmt, Clippy (`--locked -D warnings`) and `cargo test --workspace --locked` are clean. There are new tests for Alt and the mode, Reselect, loading as a selection, the mask view, Mod + I and `\\`. A release build was screenshotted under a throwaway HOME (the mode row overflowed, so Subtract became Sub). Driving it by hand stopped once the author's live desktop was in use.
+Files: crates/zyme-canvas/src/{canvas,keys,mask,piece,glue}.rs, crates/zyme-z/src/{main,keys,tests}.rs, crates/zyme-z/ui/app.slint, crates/zyme-promise/src/main.rs, core/app-feel.md, decisions-log.md, apps/z.md, Cargo.toml ×2, Cargo.lock
+
 ## [84] #131 — Z: magnetic lasso (2026-10-28)
 What: `zyme-canvas` 0.11.0 adds `magnetic.rs`, Lasso's third `Trace`. It is a live wire over the current layer's edges between anchors that drop as the pointer moves, with the pointer snapped to the strongest edge within the width. A click anchors, Backspace takes the last anchor off (`CanvasKey::Unanchor`, `keys::anchors`), a click on the start or Enter closes, and Esc cancels. The result is an ordinary [81] selection with the usual modifiers. Z 0.13.0 adds Magnetic to the mode switch, plus Width (1–40 screen px, 10 by default) and Contrast (1–100 %, 10 by default), a hint and Keys sheet rows.
 Where: PR #155
