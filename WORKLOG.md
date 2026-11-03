@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [109] #170 — Files: remove the bottom-right action buttons (2026-11-03)
+What: Files 0.17.1: the bottom bar's action buttons are gone (new folder, rename, copy, cut, paste, trash; in the trash put back, delete forever, empty trash). The bottom right shows only the size slider; the status/error line, the confirmation questions (Delete forever, Empty trash, Replace, the hidden-folder Pull) and the pickers' buttons stay. Every removed action was already in the right-click menu (on an item or on empty space), with its key hint where it has a key.
+Where: PR (fix/109-remove-bottom-buttons)
+Choices:
+- No new items or keys were needed: the folder menus already had New folder (Ctrl+Shift+N), Rename (F2), Copy, Cut, Paste (Ctrl+C/X/V) and Move to trash (Delete); the trash menu Put back, Delete forever (Delete) and Empty trash. Put back and Empty trash keep no key: they're occasional (menu-only under the coming [119] tiers).
+- Files has no Keys sheet of its own; the menu's shortcut hints are where its keys are named, unchanged. The removed buttons had no hovers.
+- No tests clicked the buttons (the window tests call the callbacks), so none moved.
+- Patch bump (0.17.0 → 0.17.1): a removal with no new behaviour.
+- Verified: fmt, Clippy (`--workspace --all-targets --locked -D warnings`) and `cargo test --workspace --locked` clean; the debug build ran 6 s under a throwaway HOME (Qt offscreen) without errors. Not looked at by eye (the author's desktop was live).
+Files: crates/zyme-files/ui/app.slint, crates/zyme-files/Cargo.toml, components.md
+
 ## [108] #169 — Files: Places collapse, and folders can be added, removed and reordered (2026-11-03)
 What: Files 0.17.0: the places are the person's. A new `places` module (`Places`: defaults worked out at start, the person's list once changed; `add`, `remove`, `reorder`, `restore`, `shown`) behind `Panes`, spread to every pane's sidebar. **Add to Places** in a folder's menu (one folder selected, or none for the open folder) and on a step of the path's right-click menu, or folders dragged onto the PLACES heading (`Drops.drop-places`, kind `"places"`); **Remove from Places** on a place's right-click menu; **Restore default places** there and on the heading's; a place dragged along the list moves (Z's layer-list drag: 8px, ink rule, Esc cancels). Every sidebar heading (PLACES, ELSEWHERE, TAGS) folds its section (`SectionHead`). Kept in `files.json` as `places`, `places_folded`, `elsewhere_folded`, `tags_folded`; unknown fields there are now kept (`Settings.other`, flattened).
 Where: PR (feature/108-editable-places)

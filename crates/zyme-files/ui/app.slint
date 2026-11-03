@@ -1,9 +1,10 @@
 // Files: places on the left; the folder in the middle as a list or a grid;
-// where you are along the top; what's selected, and what to do with it, along
-// the bottom. In pick mode the bottom bar asks for a file instead, and in save
-// mode for a name. In the trash the list shows where each thing came from and
-// when it was deleted, and the actions are the trash's: put back, delete
-// forever, empty trash, the last two asked first in the bottom bar. Outside
+// where you are along the top; what's selected along the bottom, and what to
+// do with it in the right-click menu and the keys. In pick mode the bottom bar
+// asks for a file instead, and in save mode for a name. In the trash the list
+// shows where each thing came from and when it was deleted, and the menu's
+// actions are the trash's: put back, delete forever, empty trash, the last two
+// asked first in the bottom bar. Outside
 // the trash and the pickers, the selection drags onto folders, places and
 // steps of the path (see `Drops`). F3 (or the split button) shows two folders
 // side by side, each a `Pane` with its own path, history, selection, sort and
@@ -2559,43 +2560,9 @@ export component App inherits AppWindow {
                         overflow: elide;
                     }
 
-                    if !root.picking && !root.in-trash: VerticalLayout {
-                        alignment: center;
-                        ZButton { text: "new folder"; enabled: !root.in-tag; clicked => { root.start-prompt("new folder"); } }
-                    }
-                    if !root.picking && !root.in-trash: VerticalLayout {
-                        alignment: center;
-                        ZButton { text: "rename"; enabled: root.selected-count == 1; clicked => { root.start-prompt("rename"); } }
-                    }
-                    if !root.picking && !root.in-trash: VerticalLayout {
-                        alignment: center;
-                        ZButton { text: "copy"; enabled: root.selected-count > 0; clicked => { root.copy(); keys.focus(); } }
-                    }
-                    if !root.picking && !root.in-trash: VerticalLayout {
-                        alignment: center;
-                        ZButton { text: "cut"; enabled: root.selected-count > 0; clicked => { root.cut(); keys.focus(); } }
-                    }
-                    if !root.picking && !root.in-trash: VerticalLayout {
-                        alignment: center;
-                        ZButton { text: "paste"; enabled: root.can-paste; clicked => { root.paste(); keys.focus(); } }
-                    }
-                    if !root.picking && !root.in-trash: VerticalLayout {
-                        alignment: center;
-                        ZButton { text: "trash"; enabled: root.selected-count > 0; clicked => { root.trash(); keys.focus(); } }
-                    }
-
-                    if root.in-trash && root.asking == "": VerticalLayout {
-                        alignment: center;
-                        ZButton { text: "put back"; enabled: root.selected-count > 0; clicked => { root.put-back(); keys.focus(); } }
-                    }
-                    if root.in-trash && root.asking == "": VerticalLayout {
-                        alignment: center;
-                        ZButton { text: "delete forever"; enabled: root.selected-count > 0; clicked => { root.trash(); } }
-                    }
-                    if root.in-trash && root.asking == "": VerticalLayout {
-                        alignment: center;
-                        ZButton { text: "empty trash"; enabled: root.can-empty; clicked => { root.ask-empty(); } }
-                    }
+                    // No action buttons here ([109]): the right-click menu and
+                    // the keys have them all. The bar keeps the line, the
+                    // questions, the pickers' buttons and the size slider.
                     if root.asking != "": VerticalLayout {
                         alignment: center;
                         ZButton { text: "cancel"; clicked => { root.ask-cancelled(); } }
