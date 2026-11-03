@@ -1511,3 +1511,100 @@ fn layers_reorder_by_key_and_by_drag() {
     assert!(studio.canvas.piece.can_undo(), "the mask is the step before");
     assert!(keys::sheet().iter().any(|(keys, what)| keys == "Drag a layer row" && what.contains("Esc")));
 }
+
+/// Several layers ([102]) through Z: Mod + click and Shift + click on the
+/// rows select them; Move drags them together, H flips them about their
+/// joint bounds, the eye hides them, Mod + J with nothing selected and the
+/// Duplicate button copy them, Delete removes them, the slider sets their
+/// opacity and a selected row dragged takes them along, each one step Mod
+/// + Z takes back. A brush still paints the current layer alone.
+#[test]
+fn several_layers_act_together_through_z() {
+    let key = |studio: &mut Studio, text: &str, command: bool| {
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), command, ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+        studio.key(action)
+    };
+    let names = |studio: &Studio| -> Vec<String> {
+        studio.canvas.piece.doc.layers.iter().map(|layer| layer.props.name.clone()).collect()
+    };
+    let corners = |studio: &Studio| -> Vec<(i32, i32)> {
+        studio.canvas.piece.doc.layers.iter().map(|layer| (layer.props.x, layer.props.y)).collect()
+    };
+    let mut studio = studio_with_a_layer();
+    for name in ["two", "three"] {
+        let pixels = RgbaImage::from_pixel(80, 60, image::Rgba([200, 30, 30, 255]));
+        studio.canvas.piece.place(name.to_owned(), pixels, String::new());
+    }
+    // Rows are top first: three, two, noisy.
+    assert!(studio.choose_row(2, false));
+    assert!(studio.choose_row(0, true), "Mod + click adds three");
+    assert_eq!(studio.canvas.piece.selected(), [0, 2]);
+    assert_eq!(studio.canvas.piece.layer().map(|l| l.props.name.as_str()), Some("three"));
+    studio.canvas.shift.set(true);
+    assert!(studio.choose_row(2, false), "Shift + click: the range from three");
+    studio.canvas.shift.set(false);
+    assert_eq!(studio.canvas.piece.selected(), [0, 1, 2]);
+    assert!(studio.choose_row(1, true), "Mod + click takes two out");
+    assert_eq!(studio.canvas.piece.selected(), [0, 2]);
+    let start = corners(&studio);
+
+    // Move, on the noisy layer, takes three along.
+    assert!(studio.choose_tool(Kind::Move));
+    let (x, y) = middle(&studio);
+    let (x, y) = (x - 30.0, y + 30.0);
+    studio.press(x, y);
+    studio.canvas.drag(x + 50.0, y + 20.0);
+    studio.canvas.release();
+    let moved = corners(&studio);
+    assert_eq!(moved[0], (start[0].0 + 50, start[0].1 + 20));
+    assert_eq!(moved[2], (start[2].0 + 50, start[2].1 + 20));
+    assert_eq!(moved[1], start[1], "two wasn't selected");
+    assert_eq!(key(&mut studio, "z", true), Then::Show);
+    assert_eq!(corners(&studio), start, "one step");
+
+    assert!(studio.flip(true));
+    assert!(corners(&studio) != start, "flipped across the joint bounds");
+    key(&mut studio, "z", true);
+    assert_eq!(corners(&studio), start);
+
+    assert!(studio.toggle_row(0), "three's eye");
+    let visible: Vec<bool> = studio.canvas.piece.doc.layers.iter().map(|l| l.props.visible).collect();
+    assert_eq!(visible, [false, true, false]);
+    key(&mut studio, "z", true);
+
+    assert_eq!(key(&mut studio, "j", true), Then::Show);
+    assert_eq!(names(&studio), ["noisy", "noisy copy", "two", "three", "three copy"]);
+    assert_eq!(studio.status, "Duplicated 2 layers.");
+    key(&mut studio, "z", true);
+    assert_eq!(names(&studio), ["noisy", "two", "three"]);
+    assert_eq!(studio.canvas.piece.selected(), [0, 2], "the selection back too");
+
+    assert!(studio.canvas.piece.adjust_opacity(0.4));
+    studio.canvas.piece.settle_props();
+    let opacity: Vec<f32> = studio.canvas.piece.doc.layers.iter().map(|l| l.props.opacity).collect();
+    assert_eq!(opacity, [0.4, 1.0, 0.4]);
+    key(&mut studio, "z", true);
+
+    // The noisy layer's row dragged to the top takes three with it.
+    assert!(studio.move_row(2, 0));
+    assert_eq!(names(&studio), ["two", "noisy", "three"]);
+    assert_eq!(studio.status, "Moved 2 layers.");
+    key(&mut studio, "z", true);
+
+    assert!(studio.delete_layers());
+    assert_eq!(names(&studio), ["two"]);
+    assert_eq!(studio.status, "Deleted 2 layers.");
+    key(&mut studio, "z", true);
+    assert_eq!(names(&studio), ["noisy", "two", "three"]);
+
+    // A brush paints the current layer (three) alone.
+    let before: Vec<RgbaImage> = studio.canvas.piece.doc.layers.iter().map(|l| l.pixels().clone()).collect();
+    assert!(studio.choose_tool(Kind::Erase));
+    let (x, y) = middle(&studio);
+    studio.press(x, y);
+    studio.canvas.drag(x + 10.0, y);
+    studio.canvas.release();
+    let after: Vec<RgbaImage> = studio.canvas.piece.doc.layers.iter().map(|l| l.pixels().clone()).collect();
+    assert_eq!((after[0] == before[0], after[1] == before[1], after[2] == before[2]), (true, true, false));
+}

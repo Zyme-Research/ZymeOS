@@ -106,7 +106,8 @@ pub enum SelectKey {
     Feather,
     /// Clear what's selected of the current layer.
     Delete,
-    /// Copy what's selected of the current layer to a new layer above it.
+    /// Copy what's selected of the current layer to a new layer above it;
+    /// with nothing selected, duplicate the selected layers ([102]).
     Copy,
     /// Cut it to a new layer above it.
     Cut,
@@ -236,11 +237,13 @@ pub fn arrange(press: &KeyPress) -> Option<CanvasKey> {
 pub fn arrange_sheet() -> Vec<(String, String)> {
     let row = |keys: String, what: &str| (keys, what.to_owned());
     vec![
-        row(format!("{MOD}+]"), "Move the layer up the stack"),
-        row(format!("{MOD}+["), "Move the layer down the stack"),
-        row(format!("{MOD}+Shift+]"), "Move the layer to the top"),
-        row(format!("{MOD}+Shift+["), "Move the layer to the bottom"),
-        row("Drag a layer row".to_owned(), "Move it in the stack (Esc cancels)"),
+        row(format!("{MOD}+]"), "Move the selected layers up the stack"),
+        row(format!("{MOD}+["), "Move the selected layers down the stack"),
+        row(format!("{MOD}+Shift+]"), "Move the selected layers to the top"),
+        row(format!("{MOD}+Shift+["), "Move the selected layers to the bottom"),
+        row("Drag a layer row".to_owned(), "Move it in the stack, with the selected ones (Esc cancels)"),
+        row(format!("{MOD}+click a layer row"), "Add the layer to the selected ones, or take it out"),
+        row("Shift+click a layer row".to_owned(), "Select the layers from the current one to it"),
     ]
 }
 
@@ -283,7 +286,7 @@ pub fn selection_sheet() -> Vec<(String, String)> {
         row(format!("{MOD}+Shift+I"), "Invert the selection"),
         row("Shift+F6".to_owned(), "Feather the selection"),
         row("Delete  Backspace".to_owned(), "Clear what's selected of the layer"),
-        row(format!("{MOD}+J"), "Copy what's selected to a new layer"),
+        row(format!("{MOD}+J"), "Copy what's selected to a new layer, or duplicate the layers"),
         row(format!("{MOD}+Shift+J"), "Cut what's selected to a new layer"),
     ]
 }

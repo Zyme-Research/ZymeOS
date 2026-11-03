@@ -97,6 +97,19 @@ pub struct Piece {
     /// The twins' props at the gesture's press, while undo is on: a move
     /// moves them live, so their step needs where they were.
     twin_props: Vec<(usize, LayerProps)>,
+    /// The layers selected besides the current one ([102]), by index: the
+    /// Layers panel's Mod + click and Shift + click. Kept in step with the
+    /// layers as they come, go and move; empty is the current layer alone.
+    picked: Vec<usize>,
+    /// The other layers a group's gesture works on (`begin_group_step`),
+    /// while it's under way, and each as its press found them, while undo
+    /// is on.
+    group: Vec<usize>,
+    group_pending: Vec<Snapshot>,
+    /// Layers whose props a slider is changing live (`adjust_opacity`),
+    /// with their props before its first change: one undo step when it's
+    /// let go (`settle_props`).
+    adjusting: Vec<(usize, LayerProps)>,
 }
 
 /// What's kept beside a layer for its next gesture, until its pixels
@@ -124,6 +137,12 @@ pub enum Arrange {
     Down,
     Top,
     Bottom,
+}
+
+/// The layer worked on after layer `index` goes, of the `count` left: the
+/// one under it, or the bottom one; none with none left.
+fn below(index: usize, count: usize) -> Option<usize> {
+    (count > 0).then(|| index.saturating_sub(1).min(count - 1))
 }
 
 /// Where the layer at `index` is after the one at `from` moves to `to`:
@@ -241,6 +260,10 @@ impl Piece {
             links: Links::default(),
             gesture: false,
             twin_props: Vec::new(),
+            picked: Vec::new(),
+            group: Vec::new(),
+            group_pending: Vec::new(),
+            adjusting: Vec::new(),
         }
     }
 
@@ -305,32 +328,221 @@ impl Piece {
         self.dirty = all;
     }
 
-    /// Works on layer `index`, if there is one.
+    /// Works on layer `index`, if there is one, and on it alone: a plain
+    /// click on its row.
     pub fn choose(&mut self, index: usize) {
         if index < self.doc.layers.len() {
-            // Another layer's mask isn't the one being viewed.
-            if self.current != Some(index) {
-                self.view_mask(false);
-            }
-            self.current = Some(index);
-            self.drop_below();
+            self.picked.clear();
+            self.make_current(index);
         }
     }
 
-    /// Sets the current layer's blend mode, if it's a change.
-    pub fn set_blend(&mut self, blend: Blend) {
-        let (area, current) = (self.layer_rect(), self.current);
-        if let Some(layer) = self.layer_mut().filter(|layer| layer.props.blend != blend) {
-            let before = layer.props.clone();
-            layer.props.blend = blend;
-            let (after, size) = (layer.props.clone(), layer.pixels().dimensions());
-            // During a gesture, its own step takes the change in.
-            if let (Some(history), None, Some(index)) = (&mut self.history, &self.pending, current) {
-                history.push(Step::Layer(Change::props(index, current, before, after, size)));
+    /// Layer `index` becomes the current one, the selection otherwise as
+    /// it is.
+    fn make_current(&mut self, index: usize) {
+        // Another layer's mask isn't the one being viewed.
+        if self.current != Some(index) {
+            self.view_mask(false);
+        }
+        self.current = Some(index);
+        self.drop_below();
+    }
+
+    /// The selected layers, bottom first ([102]): the current one and
+    /// those picked with it. None with no layer.
+    pub fn selected(&self) -> Vec<usize> {
+        let count = self.doc.layers.len();
+        let mut selected: Vec<usize> =
+            self.picked.iter().copied().chain(self.current).filter(|&index| index < count).collect();
+        selected.sort_unstable();
+        selected.dedup();
+        selected
+    }
+
+    /// Layer `index` is selected: the current one, or picked with it.
+    pub fn is_selected(&self, index: usize) -> bool {
+        index < self.doc.layers.len() && (self.current == Some(index) || self.picked.contains(&index))
+    }
+
+    /// Mod + click on a layer's row: it's added to the selection and is
+    /// the current layer (the one clicked last), or, selected already, it
+    /// leaves the selection, and the topmost left is current. The last
+    /// selected layer stays. True if the selection changed.
+    pub fn pick(&mut self, index: usize) -> bool {
+        if index >= self.doc.layers.len() || self.gesture {
+            return false;
+        }
+        match self.current {
+            None => {
+                self.choose(index);
+                true
             }
-            self.touch(area);
-            self.unsaved = true;
-            self.drop_below();
+            Some(current) if current == index => {
+                let Some(top) = self.picked.iter().copied().filter(|&i| i != index).max() else { return false };
+                self.picked.retain(|&i| i != top && i != index);
+                self.make_current(top);
+                true
+            }
+            Some(_) if self.picked.contains(&index) => {
+                self.picked.retain(|&i| i != index);
+                true
+            }
+            Some(current) => {
+                self.picked.push(current);
+                self.make_current(index);
+                true
+            }
+        }
+    }
+
+    /// Shift + click on a layer's row: every layer from the current one
+    /// to it is selected, and nothing else; the current layer stays, so
+    /// it anchors the next range. True if the selection changed.
+    pub fn pick_range(&mut self, index: usize) -> bool {
+        if index >= self.doc.layers.len() || self.gesture {
+            return false;
+        }
+        let Some(current) = self.current else {
+            self.choose(index);
+            return true;
+        };
+        let before = self.selected();
+        self.picked = (current.min(index)..=current.max(index)).filter(|&i| i != current).collect();
+        self.selected() != before
+    }
+
+    /// The selected layers a group's gesture moves or transforms ([102]),
+    /// the current one first: with Mirror on, a twin of one already in
+    /// isn't, since it follows that one by mirroring (`mirror`).
+    pub fn sources(&self) -> Vec<usize> {
+        let count = self.doc.layers.len();
+        let Some(current) = self.current.filter(|&current| current < count) else { return Vec::new() };
+        let mut sources: Vec<usize> = Vec::new();
+        let mut followers: Vec<usize> = Vec::new();
+        for index in std::iter::once(current).chain(self.selected().into_iter().filter(|&i| i != current)) {
+            if followers.contains(&index) {
+                continue;
+            }
+            sources.push(index);
+            followers.extend(self.twins_of(index).into_iter().map(|(twin, _)| twin));
+        }
+        sources
+    }
+
+    /// More than one layer moves and transforms together (`sources`).
+    pub fn grouped(&self) -> bool {
+        self.sources().len() > 1
+    }
+
+    /// Where the group's layers cover the canvas together (`sources`):
+    /// the bounds a group's handles, turn and distort work on. The current
+    /// layer's alone when it's alone.
+    pub fn group_rect(&self) -> Rect {
+        self.sources().into_iter().fold(Rect::sized(0, 0, 0, 0), |rect, index| rect.union(self.rect_of(index)))
+    }
+
+    /// Sets the selected layers' blend mode, where it's a change. One undo
+    /// step, whatever the count.
+    pub fn set_blend(&mut self, blend: Blend) {
+        let selected = self.selected();
+        self.change_props(&selected, |props| props.blend = blend);
+    }
+
+    /// The eye on layer `index`'s row: it's hidden, or shown, and with it
+    /// every selected layer, if it's one of them. One undo step. True if
+    /// anything changed.
+    pub fn toggle_visible(&mut self, index: usize) -> bool {
+        let Some(visible) = self.doc.layers.get(index).map(|layer| !layer.props.visible) else { return false };
+        let layers = if self.is_selected(index) { self.selected() } else { vec![index] };
+        self.change_props(&layers, |props| props.visible = visible)
+    }
+
+    /// Sets the selected layers' opacity (0–1) live, as a slider drags:
+    /// no step yet, until it's let go (`settle_props`). True if anything
+    /// changed.
+    pub fn adjust_opacity(&mut self, opacity: f32) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        let opacity = opacity.clamp(0.0, 1.0);
+        let selected = self.selected();
+        if self.adjusting.is_empty() {
+            self.adjusting =
+                selected.iter().filter_map(|&i| Some((i, self.doc.layers.get(i)?.props.clone()))).collect();
+        }
+        let mut area = Rect::sized(0, 0, 0, 0);
+        for &index in &selected {
+            let rect = self.rect_of(index);
+            let Some(layer) = self.doc.layers.get_mut(index).filter(|l| l.props.opacity != opacity) else { continue };
+            layer.props.opacity = opacity;
+            area = area.union(rect);
+        }
+        if area.is_empty() {
+            return false;
+        }
+        self.touch(area);
+        self.unsaved = true;
+        self.drop_below();
+        true
+    }
+
+    /// A slider let go: what it changed since its first change is one
+    /// undo step (`adjust_opacity`). Anything that records a step settles
+    /// first.
+    pub fn settle_props(&mut self) {
+        let adjusting = std::mem::take(&mut self.adjusting);
+        let current = self.current;
+        let steps: Vec<Step> = adjusting
+            .into_iter()
+            .filter_map(|(index, before)| {
+                let layer = self.doc.layers.get(index).filter(|layer| layer.props != before)?;
+                let size = layer.pixels().dimensions();
+                Some(Step::Layer(Change::props(index, current, before, layer.props.clone(), size)))
+            })
+            .collect();
+        self.push_steps(steps);
+    }
+
+    /// `change` made to the props of `layers`, where it changes them: one
+    /// undo step for all of them. During a gesture, its own step takes the
+    /// change in. True if anything changed.
+    fn change_props(&mut self, layers: &[usize], change: impl Fn(&mut LayerProps)) -> bool {
+        self.settle_props();
+        let current = self.current;
+        let mut steps = Vec::new();
+        let mut area = Rect::sized(0, 0, 0, 0);
+        for &index in layers {
+            let rect = self.rect_of(index);
+            let Some(layer) = self.doc.layers.get_mut(index) else { continue };
+            let before = layer.props.clone();
+            change(&mut layer.props);
+            if layer.props == before {
+                continue;
+            }
+            let size = layer.pixels().dimensions();
+            steps.push(Step::Layer(Change::props(index, current, before, layer.props.clone(), size)));
+            area = area.union(rect);
+        }
+        if steps.is_empty() {
+            return false;
+        }
+        if self.pending.is_none() {
+            self.push_steps(steps);
+        }
+        self.touch(area);
+        self.unsaved = true;
+        self.drop_below();
+        true
+    }
+
+    /// `steps` recorded as one undo step, while undo is on.
+    fn push_steps(&mut self, mut steps: Vec<Step>) {
+        if let Some(history) = &mut self.history {
+            match steps.len() {
+                0 => {}
+                1 => history.push(steps.remove(0)),
+                _ => history.push(Step::Many(steps)),
+            }
         }
     }
 
@@ -426,10 +638,15 @@ impl Piece {
     /// now simply its pixels, and the next one starts a fresh lattice. (A
     /// warp drag takes the bend out for itself and keeps it again after.)
     pub fn repixeled(&mut self) {
-        if let Some(loose) = self.current.and_then(|index| self.loose.get_mut(index)) {
-            *loose = None;
+        if let Some(current) = self.current {
+            self.forget_caches(current);
         }
-        self.unbend();
+    }
+
+    /// Layer `index`'s pixels changed, as `repixeled` for the current one:
+    /// a group's turn or distort ([102]).
+    pub(crate) fn repixeled_at(&mut self, index: usize) {
+        self.forget_caches(index);
     }
 
     /// The current layer's kept warp, if it has one.
@@ -442,7 +659,12 @@ impl Piece {
 
     /// Takes the current layer's kept warp out, for a drag to go on with.
     pub fn take_bend(&mut self) -> Option<Bend> {
-        let slot = self.current.and_then(|index| self.kept.get_mut(index))?;
+        self.take_bend_at(self.current?)
+    }
+
+    /// Takes layer `index`'s kept warp out.
+    pub(crate) fn take_bend_at(&mut self, index: usize) -> Option<Bend> {
+        let slot = self.kept.get_mut(index)?;
         match slot.take() {
             Some(Kept::Bend(bend)) => Some(bend),
             other => {
@@ -455,8 +677,15 @@ impl Piece {
     /// Keeps `bend` as the current layer's warp; a flat one isn't worth its
     /// copy of the pixels.
     pub fn keep_bend(&mut self, bend: Bend) {
+        if let Some(current) = self.current {
+            self.keep_bend_at(current, bend);
+        }
+    }
+
+    /// Keeps `bend` as layer `index`'s warp, as `keep_bend`.
+    pub(crate) fn keep_bend_at(&mut self, index: usize, bend: Bend) {
         if !bend.is_flat() {
-            self.keep(Kept::Bend(bend));
+            self.keep(index, Kept::Bend(bend));
         }
     }
 
@@ -471,7 +700,13 @@ impl Piece {
     /// Takes the current layer's kept pose out, for a turn or a distort to
     /// go on from.
     pub fn take_pose(&mut self) -> Option<Pose> {
-        let slot = self.current.and_then(|index| self.kept.get_mut(index))?;
+        self.take_pose_at(self.current?)
+    }
+
+    /// Takes layer `index`'s kept pose out: a group's turn or distort goes
+    /// on from each layer's ([102]).
+    pub(crate) fn take_pose_at(&mut self, index: usize) -> Option<Pose> {
+        let slot = self.kept.get_mut(index)?;
         match slot.take() {
             Some(Kept::Pose(pose)) => Some(pose),
             other => {
@@ -484,13 +719,19 @@ impl Piece {
     /// Keeps `pose` as the current layer's; one that's just its pixels
     /// isn't worth its copy.
     pub fn keep_pose(&mut self, pose: Pose) {
-        if !pose.is_plain() {
-            self.keep(Kept::Pose(pose));
+        if let Some(current) = self.current {
+            self.keep_pose_at(current, pose);
         }
     }
 
-    fn keep(&mut self, kept: Kept) {
-        let Some(index) = self.current else { return };
+    /// Keeps `pose` as layer `index`'s, as `keep_pose`.
+    pub(crate) fn keep_pose_at(&mut self, index: usize, pose: Pose) {
+        if !pose.is_plain() {
+            self.keep(index, Kept::Pose(pose));
+        }
+    }
+
+    fn keep(&mut self, index: usize, kept: Kept) {
         if self.kept.len() <= index {
             self.kept.resize_with(index + 1, || None);
         }
@@ -536,44 +777,71 @@ impl Piece {
     /// it is, for the release to compare with (`end_step`). Held for the
     /// gesture only.
     pub(crate) fn begin_step(&mut self) {
+        self.begin_steps(Vec::new());
+    }
+
+    /// A gesture starts on the group (`sources`, [102]): the current layer
+    /// and the others with it, each taken as it is, as `begin_step` does.
+    pub(crate) fn begin_group_step(&mut self) {
+        let current = self.current;
+        let others = self.sources().into_iter().filter(|&index| Some(index) != current).collect();
+        self.begin_steps(others);
+    }
+
+    fn begin_steps(&mut self, others: Vec<usize>) {
+        self.settle_props();
         self.gesture = true;
+        self.group = others;
         if self.history.is_none() {
             return;
         }
-        let twins = self.active_twins();
-        self.twin_props = twins
-            .into_iter()
-            .filter_map(|(index, _)| Some((index, self.doc.layers.get(index)?.props.clone())))
-            .collect();
-        self.pending = self.current.and_then(|index| {
-            let layer = self.doc.layers.get(index)?;
-            Some(Snapshot {
-                index,
-                current: self.current,
-                props: layer.props.clone(),
-                pixels: layer.pixels().clone(),
-                mask: layer.mask.clone(),
-            })
-        });
+        let twins: Vec<usize> =
+            self.gesture_layers().into_iter().flat_map(|index| self.twins_of(index)).map(|(twin, _)| twin).collect();
+        self.twin_props =
+            twins.into_iter().filter_map(|index| Some((index, self.doc.layers.get(index)?.props.clone()))).collect();
+        self.pending = self.current.and_then(|index| self.snapshot(index));
+        self.group_pending = self.group.iter().filter_map(|&index| self.snapshot(index)).collect();
     }
 
-    /// The gesture ends: whatever it changed in its layer, if anything, is
-    /// one step.
-    /// With Mirror on, the current layer's twins become it, flipped, and
-    /// the whole of it is one step.
+    /// Layer `index` as it is now, for a step to compare with.
+    fn snapshot(&self, index: usize) -> Option<Snapshot> {
+        let layer = self.doc.layers.get(index)?;
+        Some(Snapshot {
+            index,
+            current: self.current,
+            props: layer.props.clone(),
+            pixels: layer.pixels().clone(),
+            mask: layer.mask.clone(),
+        })
+    }
+
+    /// The layers the gesture under way works on: the current one, and a
+    /// group's others.
+    pub(crate) fn gesture_layers(&self) -> Vec<usize> {
+        self.current.into_iter().chain(self.group.iter().copied()).collect()
+    }
+
+    /// The gesture ends: whatever it changed in its layer (or a group's
+    /// layers), if anything, is one step.
+    /// With Mirror on, each one's twins become it, flipped, and the whole
+    /// of it is one step.
     pub(crate) fn end_step(&mut self) {
         let mirrored = std::mem::take(&mut self.gesture);
+        let layers = self.gesture_layers();
         let mut steps: Vec<Step> = self.take_step().into_iter().collect();
-        if mirrored {
-            steps.extend(self.mirror_twins());
-        }
-        if let Some(history) = &mut self.history {
-            match steps.len() {
-                0 => {}
-                1 => history.push(steps.remove(0)),
-                _ => history.push(Step::Many(steps)),
+        for snapshot in std::mem::take(&mut self.group_pending) {
+            if let Some(layer) = self.doc.layers.get(snapshot.index) {
+                steps.extend(Change::between(snapshot, layer, self.current).map(Step::Layer));
             }
         }
+        let props = std::mem::take(&mut self.twin_props);
+        if mirrored {
+            for source in layers {
+                steps.extend(self.mirror_twins(source, &props));
+            }
+        }
+        self.group.clear();
+        self.push_steps(steps);
     }
 
     /// The gesture under way is dropped without a step: it changed nothing.
@@ -581,6 +849,8 @@ impl Piece {
         self.pending = None;
         self.gesture = false;
         self.twin_props.clear();
+        self.group.clear();
+        self.group_pending.clear();
     }
 
     /// The gesture ends, and what it changed in its layer is a step, given
@@ -814,6 +1084,9 @@ impl Piece {
         if flip.is_none() || self.gesture {
             return false;
         }
+        if self.grouped() {
+            return self.flip_group(flip);
+        }
         let Some(size) = self.layer().map(|layer| layer.pixels().dimensions()) else { return false };
         let pose = self.take_pose();
         let done = self.change_layer(|layer| {
@@ -828,6 +1101,42 @@ impl Piece {
         done
     }
 
+    /// A group's flip ([102]): each of its layers flipped in place, as
+    /// `flip` does, and moved across the middle of their joint bounds
+    /// (`group_rect`), so the group flips as one picture. Kept poses flip
+    /// with their layers. One undo step, mirrored onto twins.
+    fn flip_group(&mut self, flip: Flip) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        let joint = self.group_rect();
+        self.begin_group_step();
+        for index in self.gesture_layers() {
+            let old = self.rect_of(index);
+            let pose = self.take_pose_at(index);
+            let Some(layer) = self.doc.layers.get_mut(index) else { continue };
+            let size = layer.pixels().dimensions();
+            let pixels = flip.pixels(layer.pixels());
+            layer.mask = layer.mask.take().map(|mask| flip.mask(&mask, size));
+            layer.set_pixels(pixels);
+            if flip.across {
+                layer.props.x = joint.x0 + joint.x1 - old.x1;
+            }
+            if flip.down {
+                layer.props.y = joint.y0 + joint.y1 - old.y1;
+            }
+            self.forget_caches(index);
+            if let Some(pose) = pose {
+                self.keep_pose_at(index, pose.flipped(flip, size));
+            }
+            self.touch(old.union(self.rect_of(index)));
+        }
+        self.drop_below();
+        self.end_step();
+        self.unsaved = true;
+        true
+    }
+
     /// Layer `index`'s link, if it's one of a group of twins (`mirror`),
     /// whether Mirror is on or not.
     pub fn twin(&self, index: usize) -> Option<Twin> {
@@ -837,10 +1146,12 @@ impl Piece {
     /// The current layer's twins, with the flip that takes it to each,
     /// while Mirror is on; none while it's off.
     pub fn active_twins(&self) -> Vec<(usize, Flip)> {
-        match self.current.filter(|_| self.mirror.on) {
-            Some(current) => self.links.of(current, self.doc.layers.len()),
-            None => Vec::new(),
-        }
+        self.current.map(|current| self.twins_of(current)).unwrap_or_default()
+    }
+
+    /// Layer `index`'s twins, as `active_twins` for the current one.
+    fn twins_of(&self, index: usize) -> Vec<(usize, Flip)> {
+        if self.mirror.on { self.links.of(index, self.doc.layers.len()) } else { Vec::new() }
     }
 
     /// Switches Mirror on or off: not during a gesture. True if it changed.
@@ -888,48 +1199,53 @@ impl Piece {
         true
     }
 
-    /// A move under way: the current layer's twins follow it live, placed
-    /// across the centre (their pixels don't change, so it's cheap). One
-    /// under the current layer is in the flatten held below it, which is
-    /// then let go.
+    /// A move under way: the twins of the current layer (and of a group's
+    /// others) follow it live, placed across the centre (their pixels
+    /// don't change, so it's cheap). One under the layer the flatten is
+    /// held below is in that flatten, which is then let go.
     pub(crate) fn follow_twins(&mut self) {
-        let (Some(current), true) = (self.current, self.gesture) else { return };
-        let (rect, canvas) = (self.layer_rect(), self.size());
-        for (index, flip) in self.active_twins() {
-            let old = self.rect_of(index);
-            let Some(twin) = self.doc.layers.get_mut(index) else { continue };
-            let at = flip.place(rect, canvas);
-            if (twin.props.x, twin.props.y) == at {
-                continue;
+        if !self.gesture {
+            return;
+        }
+        let canvas = self.size();
+        for source in self.gesture_layers() {
+            let rect = self.rect_of(source);
+            for (index, flip) in self.twins_of(source) {
+                let old = self.rect_of(index);
+                let Some(twin) = self.doc.layers.get_mut(index) else { continue };
+                let at = flip.place(rect, canvas);
+                if (twin.props.x, twin.props.y) == at {
+                    continue;
+                }
+                (twin.props.x, twin.props.y) = at;
+                if self.below_of.is_some_and(|below_of| index < below_of) {
+                    self.drop_below();
+                }
+                self.touch(old.union(self.rect_of(index)));
             }
-            (twin.props.x, twin.props.y) = at;
-            if index < current {
-                self.drop_below();
-            }
-            self.touch(old.union(self.rect_of(index)));
         }
     }
 
-    /// The gesture on the current layer ends: each of its twins becomes
-    /// it, flipped (`Flip::onto`), and, with undo on, what that changed in
-    /// each is a step of its own, to go with the gesture's.
-    fn mirror_twins(&mut self) -> Vec<Step> {
-        let props = std::mem::take(&mut self.twin_props);
-        let Some(current) = self.current.filter(|&current| current < self.doc.layers.len()) else {
+    /// The gesture on layer `source` ends: each of its twins becomes it,
+    /// flipped (`Flip::onto`), and, with undo on, what that changed in
+    /// each is a step of its own, to go with the gesture's. `props` are
+    /// the twins' at the press.
+    fn mirror_twins(&mut self, source: usize, props: &[(usize, LayerProps)]) -> Vec<Step> {
+        if source >= self.doc.layers.len() {
             return Vec::new();
-        };
+        }
         let canvas = self.size();
         let mut steps = Vec::new();
-        for (index, flip) in self.active_twins() {
+        for (index, flip) in self.twins_of(source) {
             let old = self.rect_of(index);
-            let (layer, twin) = match index.cmp(&current) {
+            let (layer, twin) = match index.cmp(&source) {
                 std::cmp::Ordering::Less => {
-                    let (under, over) = self.doc.layers.split_at_mut(current);
+                    let (under, over) = self.doc.layers.split_at_mut(source);
                     (&over[0], &mut under[index])
                 }
                 std::cmp::Ordering::Greater => {
                     let (under, over) = self.doc.layers.split_at_mut(index);
-                    (&under[current], &mut over[0])
+                    (&under[source], &mut over[0])
                 }
                 std::cmp::Ordering::Equal => continue,
             };
@@ -956,8 +1272,18 @@ impl Piece {
         steps
     }
 
-    /// Puts `layer` in at `index` and works on it, recording nothing.
+    /// Puts `layer` in at `index` and works on it alone, recording nothing.
     fn insert(&mut self, index: usize, layer: Layer) {
+        self.put(index, layer);
+        self.picked.clear();
+        self.current = Some(index);
+    }
+
+    /// Puts `layer` in at `index`, and everything kept by index (the
+    /// current layer, the selection, the targeted mask, the caches, the
+    /// twins' links, a grown layer) follows the layers above it up,
+    /// recording nothing. It's unlinked.
+    fn put(&mut self, index: usize, layer: Layer) {
         self.doc.layers.insert(index, layer);
         if index <= self.loose.len() {
             self.loose.insert(index, None);
@@ -966,18 +1292,107 @@ impl Piece {
             self.kept.insert(index, None);
         }
         self.links.inserted(index);
+        let up = |at: usize| if at >= index { at + 1 } else { at };
+        self.current = self.current.map(up);
+        self.mask_target = self.mask_target.map(up);
+        self.picked.iter_mut().for_each(|at| *at = up(*at));
+        if let Some(grown) = &mut self.grown {
+            grown.index = up(grown.index);
+        }
         // The cascade's slot is the top layer's, which may have moved up.
         self.landed = None;
-        self.current = Some(index);
         self.drop_below();
         self.touch(self.rect_of(index));
+    }
+
+    /// Takes layer `index` out, and everything kept by index follows the
+    /// layers above it down (`put`'s other way), recording nothing. Its
+    /// link breaks; the current layer, if it was this one, is none.
+    fn remove(&mut self, index: usize) -> Layer {
+        let area = self.rect_of(index);
+        if self.current == Some(index) {
+            self.view_mask(false);
+        }
+        let layer = self.doc.layers.remove(index);
+        if index < self.loose.len() {
+            self.loose.remove(index);
+        }
+        if index < self.kept.len() {
+            self.kept.remove(index);
+        }
+        // A layer gone breaks its link.
+        self.links.removed(index);
+        let down = |at: usize| match at.cmp(&index) {
+            std::cmp::Ordering::Less => Some(at),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(at - 1),
+        };
+        self.current = self.current.and_then(down);
+        self.mask_target = self.mask_target.and_then(down);
+        self.picked = self.picked.iter().filter_map(|&at| down(at)).collect();
+        self.grown = self.grown.and_then(|grown| Some(Grown { index: down(grown.index)?, ..grown }));
+        self.landed = None;
+        self.drop_below();
+        self.touch(area);
+        layer
+    }
+
+    /// Delete layer: every selected layer goes ([102]), and the one under
+    /// the lowest of them (or the bottom one) is worked on. One undo step;
+    /// undone, they come back as they were, links aside. Nothing happens
+    /// during a gesture or with no layer. True if any went.
+    pub fn delete_layers(&mut self) -> bool {
+        let selected = self.selected();
+        if self.gesture || self.pending.is_some() || selected.is_empty() {
+            return false;
+        }
+        self.settle_props();
+        let current = self.current;
+        let mut steps = vec![Step::Picked { picked: std::mem::take(&mut self.picked), forward: false }];
+        for &index in selected.iter().rev() {
+            let layer = self.remove(index);
+            steps.push(Step::Removed { index, current, layer: Some(layer) });
+        }
+        self.current = below(selected[0], self.doc.layers.len());
+        steps.push(Step::Picked { picked: Vec::new(), forward: true });
+        self.push_steps(steps);
+        self.unsaved = true;
+        true
+    }
+
+    /// Duplicate layer: a copy of every selected layer, named `<layer>
+    /// copy`, directly above it ([102], Photoshop's Mod + J with nothing
+    /// selected). The copies are the selection after, the current layer's
+    /// current. One undo step. Nothing happens during a gesture or with no
+    /// layer. True if it did.
+    pub fn duplicate_layers(&mut self) -> bool {
+        let selected = self.selected();
+        let (Some(current), false, None) = (self.current, self.gesture, &self.pending) else { return false };
+        self.settle_props();
+        let mut steps = vec![Step::Picked { picked: self.picked.clone(), forward: false }];
+        for &index in selected.iter().rev() {
+            let mut copy = self.doc.layers[index].clone();
+            copy.props.name = format!("{} copy", copy.props.name);
+            self.put(index + 1, copy);
+            steps.push(Step::Added { index: index + 1, current: Some(current), layer: None });
+        }
+        // The copy of the k-th selected layer from the bottom is k + 1
+        // above where that layer was.
+        let copies: Vec<usize> = selected.iter().enumerate().map(|(k, &index)| index + k + 1).collect();
+        let at = selected.iter().position(|&index| index == current).map_or(copies[0], |k| copies[k]);
+        self.picked = copies.into_iter().filter(|&copy| copy != at).collect();
+        self.make_current(at);
+        steps.push(Step::Picked { picked: self.picked.clone(), forward: true });
+        self.push_steps(steps);
+        self.unsaved = true;
+        true
     }
 
     /// Moves layer `from` to `to` in the stack (indexes bottom first; `to`
     /// is where it ends up), Photoshop's drag in the Layers panel and its
     /// Arrange keys ([101]). It keeps its mask and its twins' link, and it's
-    /// the current layer after. One undo step, which keeps only the two
-    /// indexes and the layer current before. Nothing happens during a
+    /// the current layer after, alone. One undo step, which keeps only the
+    /// two indexes and the layer current before. Nothing happens during a
     /// gesture, for an index past the stack, or for no move. True if it
     /// moved.
     pub fn move_layer(&mut self, from: usize, to: usize) -> bool {
@@ -985,6 +1400,7 @@ impl Piece {
         if self.gesture || self.pending.is_some() || from >= count || to >= count || from == to {
             return false;
         }
+        self.settle_props();
         let current = self.current;
         self.reorder(from, to);
         self.choose(to);
@@ -995,10 +1411,56 @@ impl Piece {
         true
     }
 
+    /// A selected layer's row dragged from `from` to `to` (indexes bottom
+    /// first) ([102]): every selected layer moves with it, together, in
+    /// the order they were in, so the dragged one lands at `to` as far as
+    /// the stack allows. A layer that isn't selected, or alone, moves as
+    /// `move_layer` does. One undo step. True if anything moved.
+    pub fn move_layers(&mut self, from: usize, to: usize) -> bool {
+        let selected = self.selected();
+        if selected.len() < 2 || !selected.contains(&from) {
+            return self.move_layer(from, to);
+        }
+        let count = self.doc.layers.len();
+        let rest: Vec<usize> = (0..count).filter(|index| !selected.contains(index)).collect();
+        let k = selected.iter().position(|&index| index == from).unwrap_or(0);
+        let at = to.saturating_sub(k).min(rest.len());
+        let order = rest[..at].iter().chain(&selected).chain(&rest[at..]).copied().collect();
+        self.rearrange(order)
+    }
+
     /// Moves the current layer up or down the stack, or to its top or its
-    /// bottom (`move_layer`). False with no layer, or one already there.
+    /// bottom (`move_layer`); with several selected, all of them, each as
+    /// far as the others and the stack's ends allow, in their order
+    /// (Photoshop's way). False with no layer, or when nothing can move.
     pub fn arrange(&mut self, arrange: Arrange) -> bool {
         let (Some(index), count) = (self.current, self.doc.layers.len()) else { return false };
+        let selected = self.selected();
+        if selected.len() > 1 {
+            let picked = |index: &usize| selected.contains(index);
+            let mut order: Vec<usize> = (0..count).collect();
+            match arrange {
+                Arrange::Up => {
+                    for i in (0..count.saturating_sub(1)).rev() {
+                        if picked(&order[i]) && !picked(&order[i + 1]) {
+                            order.swap(i, i + 1);
+                        }
+                    }
+                }
+                Arrange::Down => {
+                    for i in 1..count {
+                        if picked(&order[i]) && !picked(&order[i - 1]) {
+                            order.swap(i, i - 1);
+                        }
+                    }
+                }
+                Arrange::Top | Arrange::Bottom => {
+                    let (block, rest): (Vec<usize>, Vec<usize>) = order.into_iter().partition(picked);
+                    order = if arrange == Arrange::Top { [rest, block].concat() } else { [block, rest].concat() };
+                }
+            }
+            return self.rearrange(order);
+        }
         let to = match arrange {
             Arrange::Up => (index + 1).min(count.saturating_sub(1)),
             Arrange::Down => index.saturating_sub(1),
@@ -1008,11 +1470,44 @@ impl Piece {
         self.move_layer(index, to)
     }
 
+    /// The stack put in `order` (the layer each place takes, by its index
+    /// now, bottom first), as single moves (`reorder`), so everything kept
+    /// by index follows; the current layer and the selection stay with
+    /// their layers. One undo step, which keeps only the moves. Nothing
+    /// happens during a gesture. True if anything moved.
+    fn rearrange(&mut self, order: Vec<usize>) -> bool {
+        if self.gesture || self.pending.is_some() || order.len() != self.doc.layers.len() {
+            return false;
+        }
+        self.settle_props();
+        let mut now: Vec<usize> = (0..order.len()).collect();
+        let mut moves = Vec::new();
+        for (to, want) in order.into_iter().enumerate() {
+            let Some(from) = now.iter().position(|&index| index == want) else { return false };
+            if from != to {
+                let layer = now.remove(from);
+                now.insert(to, layer);
+                moves.push((from, to));
+            }
+        }
+        if moves.is_empty() {
+            return false;
+        }
+        for &(from, to) in &moves {
+            self.reorder(from, to);
+        }
+        if let Some(history) = &mut self.history {
+            history.push(Step::Order(moves));
+        }
+        self.unsaved = true;
+        true
+    }
+
     /// Layer `from` taken out and put back in at `to`, and everything kept
-    /// by index (the current layer, the targeted mask, the caches, the
-    /// twins' links, a grown layer) following the layers, recording
-    /// nothing. The layers between the two indexes change places, so where
-    /// any of them covers is drawn again.
+    /// by index (the current layer, the selection, the targeted mask, the
+    /// caches, the twins' links, a grown layer) following the layers,
+    /// recording nothing. The layers between the two indexes change places,
+    /// so where any of them covers is drawn again.
     fn reorder(&mut self, from: usize, to: usize) {
         let area = (from.min(to)..=from.max(to)).fold(Rect::sized(0, 0, 0, 0), |area, i| area.union(self.rect_of(i)));
         let layer = self.doc.layers.remove(from);
@@ -1023,6 +1518,7 @@ impl Piece {
         let follow = |index| moved_index(index, from, to);
         self.current = self.current.map(follow);
         self.mask_target = self.mask_target.map(follow);
+        self.picked.iter_mut().for_each(|index| *index = follow(*index));
         if let Some(grown) = &mut self.grown {
             grown.index = follow(grown.index);
         }
@@ -1057,6 +1553,7 @@ impl Piece {
         if self.pending.is_some() {
             return false;
         }
+        self.settle_props();
         let Some(history) = &mut self.history else { return false };
         let Some(step) = (if forward { history.take_redo() } else { history.take_undo() }) else { return false };
         let applied = self.apply(step, forward);
@@ -1095,35 +1592,50 @@ impl Piece {
                 Step::Layer(change)
             }
             Step::Added { index, current, layer: Some(layer) } if forward && index <= self.doc.layers.len() => {
-                self.doc.layers.insert(index, layer);
-                if index <= self.loose.len() {
-                    self.loose.insert(index, None);
-                }
-                if index <= self.kept.len() {
-                    self.kept.insert(index, None);
-                }
-                self.links.inserted(index);
+                self.put(index, layer);
                 self.current = Some(index);
-                self.touch(self.rect_of(index));
                 Step::Added { index, current, layer: None }
             }
             Step::Added { index, current, layer: None } if !forward && index < self.doc.layers.len() => {
-                let area = self.rect_of(index);
-                let layer = self.doc.layers.remove(index);
-                if index < self.loose.len() {
-                    self.loose.remove(index);
-                }
-                if index < self.kept.len() {
-                    self.kept.remove(index);
-                }
-                // A layer gone breaks its link.
-                self.links.removed(index);
+                let layer = self.remove(index);
                 let count = self.doc.layers.len();
                 self.current = current.filter(|&current| current < count);
-                self.touch(area);
                 Step::Added { index, current, layer: Some(layer) }
             }
             Step::Added { .. } => return None,
+            // A delete is an add the other way round.
+            Step::Removed { index, current, layer: Some(layer) } if !forward && index <= self.doc.layers.len() => {
+                self.put(index, layer);
+                let count = self.doc.layers.len();
+                self.current = current.filter(|&current| current < count);
+                Step::Removed { index, current, layer: None }
+            }
+            Step::Removed { index, current, layer: None } if forward && index < self.doc.layers.len() => {
+                let layer = self.remove(index);
+                self.current = below(index, self.doc.layers.len());
+                Step::Removed { index, current, layer: Some(layer) }
+            }
+            Step::Removed { .. } => return None,
+            Step::Order(moves) if moves.iter().all(|&(from, to)| from.max(to) < self.doc.layers.len()) => {
+                if forward {
+                    for &(from, to) in &moves {
+                        self.reorder(from, to);
+                    }
+                } else {
+                    for &(from, to) in moves.iter().rev() {
+                        self.reorder(to, from);
+                    }
+                }
+                Step::Order(moves)
+            }
+            Step::Order(_) => return None,
+            Step::Picked { picked, forward: way } => {
+                if way == forward {
+                    let count = self.doc.layers.len();
+                    self.picked = picked.iter().copied().filter(|&index| index < count).collect();
+                }
+                Step::Picked { picked, forward: way }
+            }
             Step::Moved { from, to, current } if from.max(to) < self.doc.layers.len() => {
                 if forward {
                     self.reorder(from, to);
@@ -1138,6 +1650,7 @@ impl Piece {
             Step::Whole { mut doc, current } => {
                 std::mem::swap(&mut self.doc, &mut doc);
                 let current = std::mem::replace(&mut self.current, current);
+                self.picked.clear();
                 self.loose.clear();
                 self.kept.clear();
                 self.links.clear();
@@ -1177,7 +1690,7 @@ impl Piece {
     }
 
     /// Where layer `index` covers the canvas; empty if there's no such layer.
-    fn rect_of(&self, index: usize) -> Rect {
+    pub(crate) fn rect_of(&self, index: usize) -> Rect {
         self.doc.layers.get(index).map_or(Rect::sized(0, 0, 0, 0), |layer| {
             Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height())
         })
@@ -1244,7 +1757,14 @@ impl Piece {
     /// being dragged shows its preview there as it is, without making an
     /// image of the whole layer.
     pub fn repixeled_as(&mut self, shown: &RgbaImage) {
-        let Some(current) = self.current else { return };
+        if let Some(current) = self.current {
+            self.repixeled_as_at(current, shown);
+        }
+    }
+
+    /// Layer `index`'s pixels stand for `shown`, as `repixeled_as` for the
+    /// current one.
+    pub(crate) fn repixeled_as_at(&mut self, current: usize, shown: &RgbaImage) {
         if self.loose.len() < self.doc.layers.len() {
             self.loose.resize(self.doc.layers.len(), None);
         }
@@ -1316,6 +1836,7 @@ impl Piece {
         }
         self.doc.layers.push(layer);
         self.current = Some(self.doc.layers.len() - 1);
+        self.picked.clear();
         self.drop_below();
         self.touch(self.layer_rect());
         self.unsaved = true;

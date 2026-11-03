@@ -63,9 +63,11 @@ pub const HANDLE_REACH: f32 = 14.0;
 enum Stroke {
     Reveal(Reveal),
     Smudge(Smudge),
+    /// Move's press: the press, on the canvas, and each layer it moves
+    /// (the current one, or a group's, [102]) with its corner then.
     Move {
         from: (f32, f32),
-        start: (i32, i32),
+        starts: Vec<(usize, (i32, i32))>,
     },
     /// Move's press on one of the current layer's handles: a resize, free.
     Scale {
@@ -146,14 +148,29 @@ enum Stroke {
     },
 }
 
-/// A turn or a distort under way ([90], `transform`).
+/// A turn or a distort under way ([90], `transform`): of the current
+/// layer, or of a group's layers about their joint bounds, which a group's
+/// handles resize too ([102]).
 struct Posing {
     take: Take,
     /// The press, on the canvas, and the corners then and now, on the
-    /// canvas.
+    /// canvas: the layer's, or the group's bounds'.
     from: (f32, f32),
     start: Quad,
     to: Quad,
+    /// The layers it maps, the current one first.
+    members: Vec<Posed>,
+    /// As a resize's: the display scale, fixed at the press.
+    scale: f32,
+    stale: bool,
+}
+
+/// One layer a turn or distort maps.
+struct Posed {
+    index: usize,
+    /// Its own corners at the press, on the canvas: where the start's map
+    /// takes them is where it lands.
+    start: Quad,
     /// What the corners map: the layer's kept pose, or its pixels as the
     /// press found them. The drag previews from it and the release maps
     /// it once; its corners are as the press found them, for a back-out.
@@ -167,12 +184,36 @@ struct Posing {
     at: (i32, i32),
     mask: Option<zyme_format::Mask>,
     bend: Option<Bend>,
-    /// As a resize's: the display scale, fixed at the press, and the
-    /// source (and its mask) averaged down near it.
-    scale: f32,
+    /// The source (and its mask) averaged down near the display scale.
     small: Option<RgbaImage>,
     mask_small: Option<RgbaImage>,
-    stale: bool,
+}
+
+impl Posing {
+    /// Where each layer's corners are now, in `members`' order: the
+    /// corners under the hand for a layer alone, and for a group each
+    /// layer's own taken through the same map as the bounds' (a turn, a
+    /// distort or a resize of the bounds, so the group moves as one
+    /// picture).
+    fn quads(&self) -> Vec<Quad> {
+        if let [_] = self.members.as_slice() {
+            return vec![self.to];
+        }
+        let map = transform::Homography::square_to(&self.start)
+            .and_then(|start| start.inverse())
+            .zip(transform::Homography::square_to(&self.to));
+        self.members
+            .iter()
+            .map(|member| match &map {
+                Some((back, on)) => member.start.map(|(x, y)| {
+                    back.apply(f64::from(x), f64::from(y))
+                        .and_then(|(u, v)| on.apply(u, v))
+                        .map_or((x, y), |(x, y)| (x as f32, y as f32))
+                }),
+                None => member.start,
+            })
+            .collect()
+    }
 }
 
 /// Shift + drag on the canvas resizing the brush (`core/app-feel.md` §3.4):
@@ -613,6 +654,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 None => false,
             },
             SelectKey::Delete => self.selection.as_ref().is_some_and(|selection| self.piece.delete_selected(selection)),
+            // With nothing selected, Copy duplicates the selected layers,
+            // as Photoshop's Mod + J does ([102]).
+            SelectKey::Copy if self.selection.is_none() => self.piece.duplicate_layers(),
             SelectKey::Copy | SelectKey::Cut => self
                 .selection
                 .as_ref()
@@ -649,11 +693,23 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         !self.pressing() && self.piece.mirror_duplicate()
     }
 
-    /// Moves layer `from` to `to` in the stack (`Piece::move_layer`): a
-    /// layer row dragged up or down the list. One undo step; not during a
-    /// press.
+    /// Moves layer `from` to `to` in the stack, and the other selected
+    /// layers with it if it's one of them (`Piece::move_layers`): a layer
+    /// row dragged up or down the list. One undo step; not during a press.
     pub fn move_layer(&mut self, from: usize, to: usize) -> bool {
-        !self.pressing() && self.piece.move_layer(from, to)
+        !self.pressing() && self.piece.move_layers(from, to)
+    }
+
+    /// Deletes the selected layers (`Piece::delete_layers`). One undo
+    /// step; not during a press.
+    pub fn delete_layers(&mut self) -> bool {
+        !self.pressing() && self.piece.delete_layers()
+    }
+
+    /// Duplicates the selected layers (`Piece::duplicate_layers`). One
+    /// undo step; not during a press.
+    pub fn duplicate_layers(&mut self) -> bool {
+        !self.pressing() && self.piece.duplicate_layers()
     }
 
     /// Moves the current layer up, down, to the top or to the bottom of the
@@ -817,12 +873,16 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             self.settings_mut().size = resize.from;
         }
         match self.stroke.take() {
-            Some(Stroke::Move { start, .. }) => {
-                let old = self.piece.layer_rect();
-                if let Some(layer) = self.piece.layer_mut() {
-                    (layer.props.x, layer.props.y) = start;
+            Some(Stroke::Move { starts, .. }) => {
+                for (index, start) in starts {
+                    let old = self.piece.rect_of(index);
+                    if let Some(layer) = self.piece.doc.layers.get_mut(index) {
+                        (layer.props.x, layer.props.y) = start;
+                    }
+                    self.piece.touch(old.union(self.piece.rect_of(index)));
                 }
-                self.piece.touch(old.union(self.piece.layer_rect()));
+                // Twins that followed go back with it.
+                self.piece.follow_twins();
             }
             // A node taken but not moved: the lattice stays as it was.
             Some(Stroke::Warp { bend, .. }) => self.piece.keep_bend(bend),
@@ -852,28 +912,30 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.piece.touch(old.union(start));
     }
 
-    /// Puts the current layer back as a turn's or distort's press found
-    /// it: its pixels, mask and corner, and its kept pose or warp.
+    /// Puts the layers back as a turn's or distort's press found them:
+    /// their pixels, masks and corners, and their kept poses or warps.
     fn unpose(&mut self, posing: Posing) {
-        let Posing { pose, kept, held, at, mask, bend, .. } = posing;
-        let old = self.piece.layer_rect();
-        let pixels = match held {
-            Some(pixels) => pixels,
-            None => pose.source.clone(),
-        };
-        let back = Rect::sized(at.0, at.1, pixels.width(), pixels.height());
-        if let Some(layer) = self.piece.layer_mut() {
-            layer.set_pixels(pixels);
-            layer.mask = mask;
-            (layer.props.x, layer.props.y) = at;
+        for member in posing.members {
+            let Posed { index, pose, kept, held, at, mask, bend, .. } = member;
+            let old = self.piece.rect_of(index);
+            let pixels = match held {
+                Some(pixels) => pixels,
+                None => pose.source.clone(),
+            };
+            let back = Rect::sized(at.0, at.1, pixels.width(), pixels.height());
+            if let Some(layer) = self.piece.doc.layers.get_mut(index) {
+                layer.set_pixels(pixels);
+                layer.mask = mask;
+                (layer.props.x, layer.props.y) = at;
+            }
+            self.piece.repixeled_at(index);
+            if kept {
+                self.piece.keep_pose_at(index, pose);
+            } else if let Some(bend) = bend {
+                self.piece.keep_bend_at(index, bend);
+            }
+            self.piece.touch(old.union(back));
         }
-        self.piece.repixeled();
-        if kept {
-            self.piece.keep_pose(pose);
-        } else if let Some(bend) = bend {
-            self.piece.keep_bend(bend);
-        }
-        self.piece.touch(old.union(back));
     }
 
     /// The current tool's settings for a stroke that starts now, with the
@@ -909,8 +971,15 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         let kind = self.tool.kind();
         // A brush on a targeted mask paints the mask, not the pixels.
         let on_mask = kind.is_brush() && self.piece.on_mask();
+        // Move works on every selected layer at once ([102]); the rest work
+        // on the current layer alone.
+        let group = kind == Kind::Move && self.piece.grouped();
         // With undo on, the layer as the press finds it, before it grows.
-        self.piece.begin_step();
+        if group {
+            self.piece.begin_group_step();
+        } else {
+            self.piece.begin_step();
+        }
         if on_mask {
             // The mask lines up with the pixels; it never needs the canvas.
             self.piece.cover_mask();
@@ -925,7 +994,6 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             self.piece.unbend();
         }
         let Some(layer) = self.piece.layer() else { return Pressed::NoLayer };
-        let at = (layer.props.x, layer.props.y);
         let settings = self.stroke_settings();
         self.mask_stroke = layer.mask.as_ref().filter(|_| on_mask).map(|mask| mask::proxy(mask.pixels()));
         let pixels = self.mask_stroke.as_ref().unwrap_or(layer.pixels());
@@ -936,7 +1004,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             (true, true) => Effect::Flat(mask::REVEAL),
         };
         self.stroke = match kind {
-            Kind::Move => self.grip(x, y, command).or(Some(Stroke::Move { from: (x, y), start: at })),
+            Kind::Move => self.grip(x, y, command).or_else(|| {
+                let starts = self.piece.gesture_layers().into_iter().map(|index| (index, self.piece.rect_of(index)));
+                let starts = starts.map(|(index, rect)| (index, (rect.x0, rect.y0))).collect();
+                Some(Stroke::Move { from: (x, y), starts })
+            }),
             Kind::Blur => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Blur(settings.radius), settings))),
             Kind::Noise => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Noise(fastrand::u64(..)), settings))),
             Kind::Erase => Some(Stroke::Reveal(Reveal::begin(pixels, erase, settings))),
@@ -948,9 +1020,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             self.piece.end_step();
             return Pressed::Missed;
         }
-        // Every tool changes only the current layer, so the ones under it
-        // stay flat for the whole gesture.
-        self.piece.hold_below();
+        // Every tool but a group's Move changes only the current layer, so
+        // the ones under it stay flat for the whole gesture.
+        if !group {
+            self.piece.hold_below();
+        }
         if kind.is_brush() {
             self.drag(x, y);
         }
@@ -1271,6 +1345,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
         }
         let handle = handle?;
+        // A group's handles resize its bounds, its layers mapped onto them.
+        if self.piece.grouped() {
+            return self.pose_stroke(Take::Scale(handle), (x, y), transform::rect_corners(start));
+        }
         let layer = self.piece.layer()?;
         let source = layer.pixels().clone();
         let mask = layer.mask.clone();
@@ -1296,43 +1374,41 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         })
     }
 
-    /// A turn or distort's press: the layer's kept pose, or a fresh one of
-    /// its pixels and mask as they are, and the source averaged down for
-    /// the drag's previews.
+    /// A turn or distort's press: for each layer it maps (the current one,
+    /// or a group's), its kept pose, or a fresh one of its pixels and mask
+    /// as they are, and the source averaged down for the drag's previews.
     fn pose_stroke(&mut self, take: Take, from: (f32, f32), quad: Quad) -> Option<Stroke> {
-        let kept = self.piece.take_pose();
-        let bend = if kept.is_none() { self.piece.take_bend() } else { None };
-        let layer = self.piece.layer()?;
-        let at = (layer.props.x, layer.props.y);
-        let mask = layer.mask.clone();
-        let (pose, held) = match kept {
-            Some(pose) => (pose, Some(layer.pixels().clone())),
-            None => {
-                let source = layer.pixels().clone();
-                let (width, height) = source.dimensions();
-                let proxy = mask.as_ref().map(|mask| mask::proxy(mask.covering(width, height).pixels()));
-                (Pose::new(source, proxy), None)
-            }
-        };
         let scale = self.camera.zoom().min(1.0);
-        let small = transform::level(&pose.source, &quad, scale);
-        let mask_small = pose.mask.as_ref().and_then(|mask| transform::level(mask, &quad, scale));
-        Some(Stroke::Pose(Box::new(Posing {
-            take,
-            from,
-            start: quad,
-            to: quad,
-            kept: held.is_some(),
-            pose,
-            held,
-            at,
-            mask,
-            bend,
-            scale,
-            small,
-            mask_small,
-            stale: false,
-        })))
+        let layers = self.piece.gesture_layers();
+        let mut members = Vec::with_capacity(layers.len());
+        for index in layers {
+            let rect = self.piece.rect_of(index);
+            let kept = self.piece.take_pose_at(index);
+            let bend = if kept.is_none() { self.piece.take_bend_at(index) } else { None };
+            let Some(layer) = self.piece.doc.layers.get(index) else { continue };
+            let at = (layer.props.x, layer.props.y);
+            let mask = layer.mask.clone();
+            let start = match &kept {
+                Some(pose) => transform::offset(&pose.corners, at.0 as f32, at.1 as f32),
+                None => transform::rect_corners(rect),
+            };
+            let (pose, held) = match kept {
+                Some(pose) => (pose, Some(layer.pixels().clone())),
+                None => {
+                    let source = layer.pixels().clone();
+                    let (width, height) = source.dimensions();
+                    let proxy = mask.as_ref().map(|mask| mask::proxy(mask.covering(width, height).pixels()));
+                    (Pose::new(source, proxy), None)
+                }
+            };
+            let small = transform::level(&pose.source, &start, scale);
+            let mask_small = pose.mask.as_ref().and_then(|mask| transform::level(mask, &start, scale));
+            members.push(Posed { index, start, kept: held.is_some(), pose, held, at, mask, bend, small, mask_small });
+        }
+        if members.is_empty() {
+            return None;
+        }
+        Some(Stroke::Pose(Box::new(Posing { take, from, start: quad, to: quad, members, scale, stale: false })))
     }
 
     /// The current layer's four corners on the canvas, while Move is in
@@ -1343,6 +1419,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             return Some(posing.to);
         }
         let rect = self.grips()?;
+        // A group's are its bounds' ([102]): its layers' own poses stay
+        // theirs.
+        if self.piece.grouped() {
+            return Some(transform::rect_corners(rect));
+        }
         Some(match self.piece.pose() {
             Some(pose) => transform::offset(&pose.corners, rect.x0 as f32, rect.y0 as f32),
             None => transform::rect_corners(rect),
@@ -1390,7 +1471,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// The current layer's bounds, where its handles are, while a Move tool
     /// is in hand: no other tool shows them or takes a press on them.
     pub fn grips(&self) -> Option<Rect> {
-        let rect = self.piece.layer_rect();
+        // A group's are around all of its layers ([102]).
+        let rect = self.piece.group_rect();
         (self.tool.kind() == Kind::Move && self.piece.layer().is_some() && !rect.is_empty()).then_some(rect)
     }
 
@@ -1471,17 +1553,23 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 };
                 self.piece.touch_layer(changed);
             }
-            Stroke::Move { from, start } => {
-                let to = (start.0 + (x - from.0).round() as i32, start.1 + (y - from.1).round() as i32);
-                if to != (layer.props.x, layer.props.y) {
-                    let old = self.piece.layer_rect();
-                    if let Some(layer) = self.piece.layer_mut() {
+            // Every layer it moves, by the same amount.
+            Stroke::Move { from, starts } => {
+                let by = ((x - from.0).round() as i32, (y - from.1).round() as i32);
+                let mut moved = false;
+                for &(index, start) in starts.iter() {
+                    let to = (start.0 + by.0, start.1 + by.1);
+                    let old = self.piece.rect_of(index);
+                    let Some(layer) = self.piece.doc.layers.get_mut(index) else { continue };
+                    if to != (layer.props.x, layer.props.y) {
                         (layer.props.x, layer.props.y) = to;
+                        self.piece.touch(old.union(self.piece.rect_of(index)));
+                        moved = true;
                     }
-                    let new = self.piece.layer_rect();
-                    self.piece.touch(old.union(new));
+                }
+                if moved {
                     self.piece.unsaved = true;
-                    // With Mirror on, its twins move with it, live.
+                    // With Mirror on, the twins move with them, live.
                     self.piece.follow_twins();
                 }
             }
@@ -1492,6 +1580,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                     Take::Corner(corner) => {
                         let (dx, dy) = (x - posing.from.0, y - posing.from.1);
                         transform::distorted(&posing.start, corner, dx, dy, keep)
+                    }
+                    Take::Scale(handle) => {
+                        let start = transform::bounds(&posing.start);
+                        let (dx, dy) = (x - posing.from.0, y - posing.from.1);
+                        Some(transform::rect_corners(handle.drag(start, dx, dy, keep)))
                     }
                 };
                 if let Some(now) = now.filter(|now| *now != posing.to) {
@@ -1605,80 +1698,87 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     }
 
     /// Shows the turn or distort being dragged, if its corners have moved:
-    /// the layer mapped onto them at the drag's display scale, only where
-    /// the view is, stretched back to full size to stand in the layer, as a
-    /// resize shows its preview. The bounds are the release's.
+    /// each layer mapped onto its corners at the drag's display scale, only
+    /// where the view is, stretched back to full size to stand in the
+    /// layer, as a resize shows its preview. The bounds are the release's.
     fn preview_pose(&mut self) {
         let Some(Stroke::Pose(posing)) = &mut self.stroke else { return };
         if !std::mem::take(&mut posing.stale) {
             return;
         }
-        let rect = transform::bounds(&posing.to);
-        let (width, height) = ((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
         let scale = posing.scale;
-        let shown = |full: u32| ((full as f32 * scale).ceil() as u32).clamp(1, full);
-        let (pw, ph) = (shown(width), shown(height));
-        // The view, in the preview's own pixels, a pixel wider each way.
-        let window = self.camera.seen().map(|[x0, y0, x1, y1]| {
-            let at = |v: f32, from: i32, size: u32, full: u32| ((v - from as f32) * size as f32 / full as f32).max(0.0);
-            [
-                (at(x0, rect.x0, pw, width).floor() as u32).saturating_sub(1),
-                (at(y0, rect.y0, ph, height).floor() as u32).saturating_sub(1),
-                at(x1, rect.x0, pw, width).ceil() as u32 + 1,
-                at(y1, rect.y0, ph, height).ceil() as u32 + 1,
-            ]
-        });
-        let to = posing.to;
-        let (preview, _) = transform::render(posing.small.as_ref().unwrap_or(&posing.pose.source), &to, scale, window);
-        // The mask maps with the pixels.
-        let mask = posing.pose.mask.as_ref().map(|mask| {
-            let (shown, _) = transform::render(posing.mask_small.as_ref().unwrap_or(mask), &to, scale, window);
-            stand_in(&shown, width, height)
-        });
-        let old = self.piece.layer_rect();
-        let Some(layer) = self.piece.layer_mut() else { return };
-        set_mask(layer, mask);
-        if preview.dimensions() == (width, height) {
-            layer.set_pixels(preview);
-            self.piece.repixeled();
-        } else {
-            let reuse = std::mem::take(layer.pixels_mut());
-            layer.set_pixels(warp::enlarge(&preview, width, height, reuse));
-            self.piece.repixeled_as(&preview);
+        for (member, to) in posing.members.iter().zip(posing.quads()) {
+            let rect = transform::bounds(&to);
+            let (width, height) = ((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
+            let shown = |full: u32| ((full as f32 * scale).ceil() as u32).clamp(1, full);
+            let (pw, ph) = (shown(width), shown(height));
+            // The view, in the preview's own pixels, a pixel wider each way.
+            let window = self.camera.seen().map(|[x0, y0, x1, y1]| {
+                let at =
+                    |v: f32, from: i32, size: u32, full: u32| ((v - from as f32) * size as f32 / full as f32).max(0.0);
+                [
+                    (at(x0, rect.x0, pw, width).floor() as u32).saturating_sub(1),
+                    (at(y0, rect.y0, ph, height).floor() as u32).saturating_sub(1),
+                    at(x1, rect.x0, pw, width).ceil() as u32 + 1,
+                    at(y1, rect.y0, ph, height).ceil() as u32 + 1,
+                ]
+            });
+            let (preview, _) =
+                transform::render(member.small.as_ref().unwrap_or(&member.pose.source), &to, scale, window);
+            // The mask maps with the pixels.
+            let mask = member.pose.mask.as_ref().map(|mask| {
+                let (shown, _) = transform::render(member.mask_small.as_ref().unwrap_or(mask), &to, scale, window);
+                stand_in(&shown, width, height)
+            });
+            let index = member.index;
+            let old = self.piece.rect_of(index);
+            let Some(layer) = self.piece.doc.layers.get_mut(index) else { continue };
+            set_mask(layer, mask);
+            if preview.dimensions() == (width, height) {
+                layer.set_pixels(preview);
+                self.piece.repixeled_at(index);
+            } else {
+                let reuse = std::mem::take(layer.pixels_mut());
+                layer.set_pixels(warp::enlarge(&preview, width, height, reuse));
+                self.piece.repixeled_as_at(index, &preview);
+            }
+            if let Some(layer) = self.piece.doc.layers.get_mut(index) {
+                (layer.props.x, layer.props.y) = (rect.x0, rect.y0);
+            }
+            self.piece.touch(old.union(rect));
         }
-        if let Some(layer) = self.piece.layer_mut() {
-            (layer.props.x, layer.props.y) = (rect.x0, rect.y0);
-        }
-        self.piece.touch(old.union(rect));
     }
 
-    /// A turn or distort ends: the pose's source mapped once, at full
-    /// resolution, onto the corners under the hand (from the source
+    /// A turn or distort ends: each pose's source mapped once, at full
+    /// resolution, onto its corners under the hand (from the source
     /// averaged down if they shrink it), and the pose kept with them, so
     /// the next turn or distort starts from the same source and doesn't
     /// compound the blur. It spends nothing, and a kept warp ends. A drag
-    /// that ends where it started leaves the layer as it was.
+    /// that ends where it started leaves the layers as they were.
     fn commit_pose(&mut self, posing: Posing) {
         if posing.to == posing.start {
             return self.unpose(posing);
         }
-        let Posing { to, pose, .. } = posing;
-        let mapped = |source: &RgbaImage| {
-            let level = transform::level(source, &to, 1.0);
-            transform::render(level.as_ref().unwrap_or(source), &to, 1.0, None)
-        };
-        let (pixels, rect) = mapped(&pose.source);
-        let mask = pose.mask.as_ref().map(|mask| mask::read_back(&mapped(mask).0));
-        let old = self.piece.layer_rect();
-        if let Some(layer) = self.piece.layer_mut() {
-            set_mask(layer, mask);
-            layer.set_pixels(pixels);
-            (layer.props.x, layer.props.y) = (rect.x0, rect.y0);
+        let quads = posing.quads();
+        for (member, to) in posing.members.into_iter().zip(quads) {
+            let Posed { index, pose, .. } = member;
+            let mapped = |source: &RgbaImage| {
+                let level = transform::level(source, &to, 1.0);
+                transform::render(level.as_ref().unwrap_or(source), &to, 1.0, None)
+            };
+            let (pixels, rect) = mapped(&pose.source);
+            let mask = pose.mask.as_ref().map(|mask| mask::read_back(&mapped(mask).0));
+            let old = self.piece.rect_of(index);
+            if let Some(layer) = self.piece.doc.layers.get_mut(index) {
+                set_mask(layer, mask);
+                layer.set_pixels(pixels);
+                (layer.props.x, layer.props.y) = (rect.x0, rect.y0);
+            }
+            self.piece.repixeled_at(index);
+            self.piece.touch(old.union(rect));
+            let corners = transform::offset(&to, -rect.x0 as f32, -rect.y0 as f32);
+            self.piece.keep_pose_at(index, Pose { corners, ..pose });
         }
-        self.piece.repixeled();
-        self.piece.touch(old.union(rect));
-        let corners = transform::offset(&to, -rect.x0 as f32, -rect.y0 as f32);
-        self.piece.keep_pose(Pose { corners, ..pose });
         self.piece.unsaved = true;
     }
 
@@ -1853,7 +1953,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// those a turn or distort is dragging, or the kept pose's (a layer
     /// that's only its rectangle shows its handles alone).
     fn posed(&self) -> Option<Quad> {
-        let shows = self.posing() || (self.transforms && self.piece.pose().is_some());
+        let shows = self.posing() || (self.transforms && !self.piece.grouped() && self.piece.pose().is_some());
         self.quad().filter(|_| shows)
     }
 
@@ -3604,13 +3704,20 @@ mod tests {
     }
 
     /// Delete, Copy and Cut each work on the current layer only, are one
-    /// step each, and undo and redo byte for byte. The selection runs off
+    /// step each, and undo and redo byte for byte; with nothing selected,
+    /// only Copy does anything (it duplicates the layer). The selection runs off
     /// the layer's left edge, so the new layer is trimmed to both.
     #[test]
     fn delete_copy_and_cut_are_one_step_each() {
         for key in [SelectKey::Delete, SelectKey::Copy, SelectKey::Cut] {
             let mut studio = selecting();
-            assert!(!studio.selecting(key), "{key:?}: nothing selected");
+            if key == SelectKey::Copy {
+                // With nothing selected, Copy duplicates the layer ([102]).
+                assert!(studio.selecting(key), "Copy: nothing selected duplicates");
+                assert!(studio.undo());
+            } else {
+                assert!(!studio.selecting(key), "{key:?}: nothing selected");
+            }
             let source = studio.piece.layer_rect();
             let rect = Rect { x0: source.x0 - 20, y0: source.y0 + 30, x1: source.x0 + 60, y1: source.y0 + 80 };
             studio.select(mask(rect), Combine::Replace);
@@ -5132,5 +5239,260 @@ mod tests {
         studio.tool = Kind::Move;
         drag_stroke(&mut studio, (350.0, 420.0), (391.0, 377.0), 4);
         assert_eq!(mirrored(&studio), Ok(()), "moved after the reorder");
+    }
+
+    /// Two noisy 300 × 240 layers apart, n0 at (400, 600) and n1 at (900,
+    /// 1000), both selected with n0 current, Move in hand with transforms
+    /// on, undo on with nothing to undo, at 0.5×: their joint bounds are
+    /// (400, 600)–(1200, 1240).
+    fn grouped() -> (Studio, [RgbaImage; 2]) {
+        let mut studio = undoable(Cap::DEFAULT);
+        studio.camera.set_view(900.0, 800.0);
+        studio.camera.zoom_at((450.0, 400.0), 0.5);
+        studio.tool = Kind::Move;
+        studio.transforms = true;
+        let mut rng = fastrand::Rng::with_seed(102);
+        let mut noisy = || RgbaImage::from_fn(300, 240, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+        let pixels = [noisy(), noisy()];
+        for (i, (pixels, at)) in pixels.iter().zip([(400, 600), (900, 1000)]).enumerate() {
+            studio.piece.place(format!("n{i}"), pixels.clone(), String::new());
+            if let Some(layer) = studio.piece.layer_mut() {
+                (layer.props.x, layer.props.y) = at;
+            }
+        }
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        assert!(studio.piece.pick(0), "Mod + click adds n0");
+        assert_eq!((studio.piece.selected(), studio.piece.current()), (vec![0, 1], Some(0)));
+        assert!(studio.piece.grouped());
+        assert_eq!(studio.grips(), Some(Rect { x0: 400, y0: 600, x1: 1200, y1: 1240 }), "the joint bounds");
+        (studio, pixels)
+    }
+
+    fn corners(studio: &Studio) -> Vec<(i32, i32)> {
+        studio.piece.doc.layers.iter().map(|layer| (layer.props.x, layer.props.y)).collect()
+    }
+
+    /// One undo step takes `studio` back to `before`, and redo to where it
+    /// was.
+    fn one_step(studio: &mut Studio, before: &Whole, what: &str) {
+        let after = whole(studio);
+        assert!(studio.undo(), "{what}: undoes");
+        assert_eq!(&whole(studio), before, "{what}: undone exactly");
+        assert!(!studio.undo(), "{what}: one step");
+        assert!(studio.redo(), "{what}: redoes");
+        assert_eq!(whole(studio), after, "{what}: redone exactly");
+        assert!(studio.undo());
+    }
+
+    /// The Layers panel's clicks ([102]): Mod + click adds a layer to the
+    /// selection and makes it current, or takes it out (the topmost left
+    /// is then current, and the last one stays); Shift + click selects the
+    /// range from the current layer, which stays current; a plain click
+    /// selects one. The selection follows the layers through a reorder.
+    #[test]
+    fn layers_are_picked_by_mod_and_shift_click() {
+        let mut studio = stacked();
+        assert_eq!(studio.piece.selected(), [1]);
+        assert!(studio.piece.pick(2));
+        assert_eq!((studio.piece.selected(), studio.piece.current()), (vec![1, 2], Some(2)));
+        assert!(studio.piece.pick(1), "out again");
+        assert_eq!((studio.piece.selected(), studio.piece.current()), (vec![2], Some(2)));
+        assert!(!studio.piece.pick(2), "the last one stays");
+        assert!(studio.piece.pick(0));
+        assert!(studio.piece.pick(0), "the current one out: the topmost left is current");
+        assert_eq!((studio.piece.selected(), studio.piece.current()), (vec![2], Some(2)));
+        assert!(studio.piece.pick_range(0));
+        assert_eq!((studio.piece.selected(), studio.piece.current()), (vec![0, 1, 2], Some(2)));
+        assert!(studio.piece.pick_range(1), "from the same anchor");
+        assert_eq!(studio.piece.selected(), [1, 2]);
+        assert!(studio.move_layer(1, 0), "a selected row dragged takes the others along");
+        assert_eq!(names(&studio), ["b", "c", "a"]);
+        assert_eq!((studio.piece.selected(), studio.piece.current()), (vec![0, 1], Some(1)));
+        studio.piece.choose(2);
+        assert_eq!(studio.piece.selected(), [2], "a plain click selects one");
+        assert!(!studio.piece.grouped());
+    }
+
+    /// Move, flip, turn, distort and the handles act on the group about
+    /// its joint bounds ([102]), each one undo step for both layers, and
+    /// Esc puts a group's move back. The painting tools stay on the
+    /// current layer.
+    #[test]
+    fn a_group_moves_flips_and_transforms_together() {
+        let (mut studio, pixels) = grouped();
+        let before = whole(&studio);
+
+        drag_stroke(&mut studio, (550.0, 720.0), (650.0, 770.0), 4);
+        assert_eq!(corners(&studio), [(500, 650), (1000, 1050)], "moved together");
+        one_step(&mut studio, &before, "move");
+
+        studio.press(550.0, 720.0);
+        studio.drag(700.0, 720.0);
+        studio.back_out();
+        studio.release();
+        assert_eq!(whole(&studio), before, "Esc puts both back");
+        assert!(!studio.piece.can_undo());
+
+        assert!(studio.flip(Flip { across: true, down: false }));
+        assert_eq!(corners(&studio), [(900, 600), (400, 1000)], "across the joint bounds' middle");
+        for (layer, pixels) in studio.piece.doc.layers.iter().zip(&pixels) {
+            assert_eq!(layer.pixels(), &image::imageops::flip_horizontal(pixels), "each flipped in place");
+        }
+        one_step(&mut studio, &before, "flip");
+
+        // A quarter turn about the joint centre (800, 920): each layer's
+        // centre turns with it, and each lies on its side.
+        turn(&mut studio, 90.0, true);
+        let centres: Vec<(i32, i32)> = studio
+            .piece
+            .doc
+            .layers
+            .iter()
+            .map(|layer| {
+                let (w, h) = layer.pixels().dimensions();
+                assert!(w.abs_diff(240) <= 3 && h.abs_diff(300) <= 3, "on its side: {w} × {h}");
+                (layer.props.x + w as i32 / 2, layer.props.y + h as i32 / 2)
+            })
+            .collect();
+        for (centre, want) in centres.iter().zip([(1000, 670), (600, 1170)]) {
+            assert!(centre.0.abs_diff(want.0) <= 3 && centre.1.abs_diff(want.1) <= 3, "{centre:?}, not {want:?}");
+        }
+        assert!(studio.piece.pose().is_some(), "each keeps its pose");
+        one_step(&mut studio, &before, "turn");
+
+        distort(&mut studio, 2, (120.0, 80.0), false);
+        assert!(whole(&studio) != before, "distorted");
+        assert!(studio.piece.doc.layers.iter().all(|layer| layer.pixels().dimensions() != (300, 240)));
+        one_step(&mut studio, &before, "distort");
+
+        // The right handle half as wide again: each layer stretches, and
+        // n1 moves out with its share.
+        drag_stroke(&mut studio, (1200.0, 920.0), (1600.0, 920.0), 4);
+        let sized: Vec<(i32, i32, u32, u32)> = studio
+            .piece
+            .doc
+            .layers
+            .iter()
+            .map(|layer| (layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height()))
+            .collect();
+        for (got, want) in sized.iter().zip([(400, 600, 450, 240), (1150, 1000, 450, 240)]) {
+            let near = |a: i32, b: i32| a.abs_diff(b) <= 1;
+            assert!(
+                near(got.0, want.0) && near(got.1, want.1) && near(got.2 as i32, want.2) && got.3 == want.3,
+                "{got:?}, not {want:?}"
+            );
+        }
+        one_step(&mut studio, &before, "resize");
+
+        studio.tool = Kind::Erase;
+        studio.press(550.0, 720.0);
+        studio.drag(560.0, 730.0);
+        studio.release();
+        assert_eq!(studio.piece.doc.layers[1].pixels(), &pixels[1], "a brush paints the current layer alone");
+        assert!(studio.piece.doc.layers[0].pixels() != &pixels[0]);
+    }
+
+    /// Hide, show, opacity, blend, duplicate and delete act on every
+    /// selected layer ([102]), each one undo step; the eye on a row that
+    /// isn't selected acts on that one alone.
+    #[test]
+    fn layer_commands_act_on_the_selection() {
+        let mut studio = stacked();
+        assert!(studio.piece.pick(2));
+        let before = whole(&studio);
+        let visible = |studio: &Studio| studio.piece.doc.layers.iter().map(|l| l.props.visible).collect::<Vec<_>>();
+
+        assert!(studio.piece.toggle_visible(1));
+        assert_eq!(visible(&studio), [true, false, false]);
+        one_step(&mut studio, &before, "hide");
+        assert!(studio.piece.toggle_visible(0));
+        assert_eq!(visible(&studio), [false, true, true], "not selected: alone");
+        one_step(&mut studio, &before, "hide one");
+
+        assert!(studio.piece.adjust_opacity(0.5));
+        assert!(studio.piece.adjust_opacity(0.3));
+        studio.piece.settle_props();
+        let opacity: Vec<f32> = studio.piece.doc.layers.iter().map(|l| l.props.opacity).collect();
+        assert_eq!(opacity, [1.0, 0.3, 0.3]);
+        one_step(&mut studio, &before, "opacity");
+
+        studio.piece.set_blend(Blend::Screen);
+        let blends: Vec<Blend> = studio.piece.doc.layers.iter().map(|l| l.props.blend).collect();
+        assert_eq!(blends, [Blend::Normal, Blend::Screen, Blend::Screen]);
+        one_step(&mut studio, &before, "blend");
+
+        assert!(studio.selecting(SelectKey::Copy), "Mod + J with nothing selected duplicates");
+        assert_eq!(names(&studio), ["a", "b", "b copy", "c", "c copy"]);
+        assert_eq!((studio.piece.selected(), studio.piece.current()), (vec![2, 4], Some(4)), "the copies");
+        assert!(studio.piece.doc.layers[2].mask.is_some(), "with its mask");
+        one_step(&mut studio, &before, "duplicate");
+        assert_eq!((studio.piece.selected(), studio.piece.current()), (vec![1, 2], Some(2)), "undone, as selected");
+
+        assert!(studio.delete_layers());
+        assert_eq!(names(&studio), ["a"]);
+        assert_eq!(studio.piece.current(), Some(0));
+        one_step(&mut studio, &before, "delete");
+        assert_eq!((studio.piece.selected(), studio.piece.current()), (vec![1, 2], Some(2)), "undone, as selected");
+
+        studio.piece.pick_range(0);
+        assert!(studio.delete_layers());
+        assert!(studio.piece.doc.layers.is_empty() && studio.piece.current().is_none(), "all of them");
+        assert!(!studio.delete_layers());
+        assert!(studio.undo());
+        assert_eq!(whole(&studio), before);
+    }
+
+    /// Arrange with several selected ([102]) moves each as far as the
+    /// others and the ends allow, keeping their order; a drag of a
+    /// selected row moves the block. One undo step each.
+    #[test]
+    fn selected_layers_arrange_together() {
+        let mut studio = stacked();
+        let pixels = RgbaImage::from_pixel(60, 60, image::Rgba([90, 90, 90, 255]));
+        studio.piece.place("d".to_owned(), pixels, String::new());
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        studio.piece.choose(0);
+        assert!(studio.piece.pick(2));
+        let before = whole(&studio);
+        assert!(studio.arrange(Arrange::Up));
+        assert_eq!(names(&studio), ["b", "a", "d", "c"]);
+        assert_eq!(studio.piece.selected(), [1, 3], "the selection follows");
+        assert_eq!(studio.piece.layer().map(|l| l.props.name.as_str()), Some("c"));
+        one_step(&mut studio, &before, "up");
+        assert!(studio.arrange(Arrange::Top));
+        assert_eq!(names(&studio), ["b", "d", "a", "c"]);
+        assert!(!studio.arrange(Arrange::Up), "at the top already");
+        assert!(studio.arrange(Arrange::Bottom));
+        assert_eq!(names(&studio), ["a", "c", "b", "d"]);
+        assert!(studio.undo() && studio.undo());
+        assert_eq!(whole(&studio), before);
+        assert!(studio.move_layer(0, 3), "a's row dragged to the top");
+        assert_eq!(names(&studio), ["b", "d", "a", "c"]);
+        one_step(&mut studio, &before, "drag");
+    }
+
+    /// With Mirror on, a group's move and turn keep each twin mirrored
+    /// ([89]): a selected twin of another selected layer follows it by
+    /// mirroring rather than moving on its own.
+    #[test]
+    fn a_group_keeps_its_twins_mirrored() {
+        let mut studio = mirror_studio(crate::mirror::Axis::Vertical);
+        let pixels = RgbaImage::from_pixel(50, 50, image::Rgba([10, 200, 10, 255]));
+        studio.piece.place("plain".to_owned(), pixels, String::new());
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        studio.transforms = true;
+        studio.piece.choose(0);
+        assert!(studio.piece.pick_range(2));
+        assert_eq!(studio.piece.sources(), [0, 2], "the twin follows its source");
+        let before = whole(&studio);
+        let plain = corners(&studio)[2];
+        studio.tool = Kind::Move;
+        drag_stroke(&mut studio, (790.0, 1000.0), (750.0, 1040.0), 4);
+        assert_eq!(corners(&studio)[2], (plain.0 - 40, plain.1 + 40), "the plain layer moved");
+        assert_eq!(mirrored(&studio), Ok(()), "moved");
+        one_step(&mut studio, &before, "move");
+        turn(&mut studio, 30.0, true);
+        assert_eq!(mirrored(&studio), Ok(()), "turned");
+        one_step(&mut studio, &before, "turn");
     }
 }

@@ -275,6 +275,19 @@ pub(crate) enum Step {
     /// `current` the layer worked on before. Its pixels don't change, so it
     /// keeps only the indexes.
     Moved { from: usize, to: usize, current: Option<usize> },
+    /// A layer deleted from `index` ([102]), `current` the layer worked on
+    /// before: an add the other way round. While the step is done the
+    /// layer is gone and the step holds it; undone, it holds nothing.
+    Removed { index: usize, current: Option<usize>, layer: Option<Layer> },
+    /// The stack rearranged as the moves from one index to another, in
+    /// order (`Piece::rearrange`): several layers moved together ([102]).
+    /// Pixels don't change, so it keeps only the indexes.
+    Order(Vec<(usize, usize)>),
+    /// The layers selected besides the current one ([102]), set as the
+    /// step is applied one way only (`forward`, or back): the first of a
+    /// `Many` that changed the selection, taken back, and its last, taken
+    /// on, so each lands on the stack as it is then.
+    Picked { picked: Vec<usize>, forward: bool },
     /// The whole document replaced: the other one, and the layer current in
     /// it. Undo and redo swap it with the piece's.
     Whole { doc: Box<Document>, current: Option<usize> },
@@ -291,9 +304,9 @@ impl Step {
     fn bytes(&self) -> usize {
         match self {
             Step::Layer(change) => change.bytes(),
-            Step::Added { layer, .. } => layer.as_ref().map_or(0, layer_bytes),
+            Step::Added { layer, .. } | Step::Removed { layer, .. } => layer.as_ref().map_or(0, layer_bytes),
             Step::Whole { doc, .. } => doc.layers.iter().map(layer_bytes).sum(),
-            Step::Canvas { .. } | Step::Moved { .. } => 0,
+            Step::Canvas { .. } | Step::Moved { .. } | Step::Order(_) | Step::Picked { .. } => 0,
             Step::Many(steps) => steps.iter().map(Step::bytes).sum(),
         }
     }

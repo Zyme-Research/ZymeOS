@@ -54,6 +54,9 @@ pub enum Grab {
     Turn,
     /// Mod on a corner (its index in the quad): it moves alone.
     Corner(usize),
+    /// A handle of a group's bounds ([102]): the group resizes, its layers
+    /// mapped as a turn or distort maps them.
+    Scale(crate::scale::Handle),
 }
 
 /// A layer's pixels before its first turn or distort, and where their

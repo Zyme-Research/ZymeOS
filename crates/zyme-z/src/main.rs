@@ -51,6 +51,14 @@
 //! Mod + [ move the current layer up and down the stack, with Shift to the
 //! top and the bottom. The layer keeps its mask and stays the current
 //! layer; each move is one undo step (`zyme_canvas::Piece::move_layer`).
+//! Several layers ([102]): Mod + click on a row adds the layer to the
+//! selection (or takes it out), Shift + click selects the range from the
+//! current layer, and a plain click selects one. Move, its handles, turns,
+//! distorts and flips work on every selected layer about their joint
+//! bounds; the eyes, Duplicate (Mod + J with nothing selected), Delete,
+//! the opacity slider and the blend modes act on every selected layer, and
+//! a selected row dragged takes the others along; each is one undo step.
+//! Painting, masks and selections stay on the current layer.
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -410,6 +418,11 @@ impl Studio {
                 self.arrange(arrange);
                 Then::Show
             }
+            // Mod + J with nothing selected duplicates the layers ([102]).
+            Action::Canvas(CanvasKey::Select(SelectKey::Copy)) if self.canvas.selection().is_none() => {
+                self.duplicate_layers();
+                Then::Show
+            }
             Action::Canvas(CanvasKey::Select(key)) => {
                 self.select(key);
                 Then::Show
@@ -500,15 +513,85 @@ impl Studio {
         self.status = match (done, self.canvas.piece.current(), arrange) {
             (true, _, _) => self.moved(),
             (false, None, _) => "Import or open a picture first.".to_owned(),
-            (false, Some(_), Arrange::Up | Arrange::Top) => "This layer is at the top already.".to_owned(),
-            (false, Some(_), Arrange::Down | Arrange::Bottom) => "This layer is at the bottom already.".to_owned(),
+            (false, Some(_), Arrange::Up | Arrange::Top) => format!("{} at the top already.", self.these()),
+            (false, Some(_), Arrange::Down | Arrange::Bottom) => format!("{} at the bottom already.", self.these()),
+        };
+        done
+    }
+
+    /// "This layer is", or "These layers are" with several selected.
+    fn these(&self) -> &'static str {
+        if self.canvas.piece.selected().len() > 1 { "These layers are" } else { "This layer is" }
+    }
+
+    /// A click on the row `row` from the top ([102]): with Mod, the layer
+    /// is added to the selection (and current), or taken out; with Shift,
+    /// every layer from the current one to it is selected; otherwise it's
+    /// the one layer selected. Not during a stroke. True if it changed.
+    fn choose_row(&mut self, row: usize, command: bool) -> bool {
+        if self.canvas.stroking() {
+            return false;
+        }
+        // Rows are top first; layers bottom first.
+        let count = self.canvas.piece.doc.layers.len();
+        let Some(index) = count.checked_sub(row + 1) else { return false };
+        let piece = &mut self.canvas.piece;
+        if command {
+            piece.pick(index)
+        } else if self.canvas.shift.held() {
+            piece.pick_range(index)
+        } else {
+            let changed = piece.selected() != [index];
+            piece.choose(index);
+            changed
+        }
+    }
+
+    /// The eye on the row `row` from the top: the layer hidden or shown,
+    /// and the selected ones with it if it's one of them. One undo step.
+    fn toggle_row(&mut self, row: usize) -> bool {
+        let count = self.canvas.piece.doc.layers.len();
+        let Some(index) = count.checked_sub(row + 1) else { return false };
+        if self.canvas.pressing() {
+            return false;
+        }
+        self.confirm_new = false;
+        self.canvas.piece.toggle_visible(index)
+    }
+
+    /// Duplicate (the button, or Mod + J with nothing selected): a copy of
+    /// every selected layer above it, one undo step.
+    fn duplicate_layers(&mut self) -> bool {
+        let count = self.canvas.piece.selected().len();
+        let done = self.canvas.duplicate_layers();
+        self.confirm_new = false;
+        self.status = match (done, count) {
+            (false, 0) => "Import or open a picture first.".to_owned(),
+            (false, _) => String::new(),
+            (true, 1) => "Duplicated the layer.".to_owned(),
+            (true, n) => format!("Duplicated {n} layers."),
+        };
+        done
+    }
+
+    /// Delete (the button): every selected layer goes, one undo step.
+    fn delete_layers(&mut self) -> bool {
+        let count = self.canvas.piece.selected().len();
+        let done = self.canvas.delete_layers();
+        self.confirm_new = false;
+        self.status = match (done, count) {
+            (false, 0) => "Import or open a picture first.".to_owned(),
+            (false, _) => String::new(),
+            (true, 1) => "Deleted the layer.".to_owned(),
+            (true, n) => format!("Deleted {n} layers."),
         };
         done
     }
 
     /// A layer row dragged from the row `from` and dropped at the row `to`,
     /// both from the top: the layer moves there in the stack and is the
-    /// current layer, one undo step. Not during a press.
+    /// current layer, or, if it's selected, every selected layer moves
+    /// with it ([102]); one undo step. Not during a press.
     fn move_row(&mut self, from: usize, to: usize) -> bool {
         // Rows are top first; layers bottom first.
         let count = self.canvas.piece.doc.layers.len();
@@ -526,6 +609,10 @@ impl Studio {
     fn moved(&self) -> String {
         let piece = &self.canvas.piece;
         let count = piece.doc.layers.len();
+        let selected = piece.selected().len();
+        if selected > 1 {
+            return format!("Moved {selected} layers.");
+        }
         match (piece.layer(), piece.current()) {
             (Some(layer), Some(index)) => {
                 format!("Moved {} to {} of {count}.", layer.props.name, count - index)
@@ -1025,6 +1112,8 @@ fn show(app: &App, studio: &Studio) {
                 name: layer.props.name.as_str().into(),
                 blend: blend_name(layer.props.blend).into(),
                 current,
+                selected: studio.canvas.piece.is_selected(index),
+                visible: layer.props.visible,
                 thumb: thumb::pixels(layer.pixels()),
                 has_mask: layer.mask.is_some(),
                 mask_thumb: layer
@@ -1047,6 +1136,9 @@ fn show(app: &App, studio: &Studio) {
             .and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend))
             .map_or(-1, |i| i as i32),
     );
+    // The slider shows the current layer's opacity, whatever the others'.
+    app.set_layer_opacity(studio.canvas.piece.layer().map_or(100.0, |layer| (layer.props.opacity * 100.0).round()));
+    app.set_several(studio.canvas.piece.selected().len() > 1);
     let mirror = studio.canvas.piece.mirror;
     app.set_mirror_on(mirror.on);
     app.set_mirror_axis(Axis::ALL.iter().position(|&axis| axis == mirror.axis).map_or(0, |i| i as i32));
@@ -1538,17 +1630,71 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_layer_chosen(move |row| {
+        app.on_layer_chosen(move |row, command| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(row) = usize::try_from(row) else { return };
+            let mut s = studio.borrow_mut();
+            if s.choose_row(row, command) {
+                // The view of a mask ends when another layer is current.
+                redraw(&app, &mut s.canvas);
+            }
+            show(&app, &s);
+        });
+    }
+    {
+        // A row's eye.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_visibility_toggled(move |row| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(row) = usize::try_from(row) else { return };
+            let mut s = studio.borrow_mut();
+            if s.toggle_row(row) {
+                redraw(&app, &mut s.canvas);
+            }
+            show(&app, &s);
+        });
+    }
+    {
+        // Duplicate and Delete under the rows.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_duplicate_layers(move || {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
-            if s.canvas.stroking() {
-                return;
+            if s.duplicate_layers() {
+                redraw(&app, &mut s.canvas);
             }
-            // Rows are top first; layers bottom first.
-            let count = s.canvas.piece.doc.layers.len();
-            if let Some(index) = usize::try_from(row).ok().filter(|&row| row < count).map(|row| count - 1 - row) {
-                s.canvas.piece.choose(index);
+            show(&app, &s);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_delete_layers(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            if s.delete_layers() {
+                redraw(&app, &mut s.canvas);
             }
+            show(&app, &s);
+        });
+    }
+    {
+        // The opacity slider: live while it's dragged, one undo step when
+        // it's let go.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_opacity_changed(move |value| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            if !s.canvas.pressing() && s.canvas.piece.adjust_opacity(value / 100.0) {
+                redraw(&app, &mut s.canvas);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_opacity_released(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.canvas.piece.settle_props();
             show(&app, &s);
         });
     }

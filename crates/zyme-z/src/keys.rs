@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(dispatch(&escape(), Context::default()), None);
         let rows = sheet();
         for keys in [format!("{MOD}+]"), format!("{MOD}+["), format!("{MOD}+Shift+]"), format!("{MOD}+Shift+[")] {
-            assert!(rows.iter().any(|(k, what)| *k == keys && what.starts_with("Move the layer")), "{keys}");
+            assert!(rows.iter().any(|(k, what)| *k == keys && what.starts_with("Move the selected layers")), "{keys}");
         }
     }
 

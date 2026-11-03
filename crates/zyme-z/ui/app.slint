@@ -22,7 +22,10 @@
 // brushes paint it), Mod + click loads it as the selection (Shift adds, Alt
 // subtracts), Shift + click on the mask switches it off or on, and Alt +
 // click on it views it alone. Add mask sits under the rows (Alt + click
-// hides the selection instead). The MASK panel under the blend modes shows
+// hides the selection instead), with Duplicate and Delete. Mod + click on
+// a row adds the layer to the selection, Shift + click selects a range
+// (selected rows are washed, the current one outlined), and each row's eye
+// hides or shows it; the opacity slider sits under the blend modes ([102]). The MASK panel under the blend modes shows
 // only while the layer has a mask, and runs its commands; Erase on a mask
 // has a Restore toggle.
 // Mirror's control (its switch, Y; the axis, vertical, horizontal or both;
@@ -70,11 +73,14 @@ export struct SizePreset {
 
 // Top first. `thumb` is the layer's pixels; `mask-thumb` its mask, if it
 // has one (`has-mask`), enabled or not (`mask-on`), and targeted
-// (`on-mask`) while the brushes paint it.
+// (`on-mask`) while the brushes paint it. `selected` with the current
+// layer ([102]); `visible`, its eye.
 export struct LayerRow {
     name: string,
     blend: string,
     current: bool,
+    selected: bool,
+    visible: bool,
     thumb: image,
     has-mask: bool,
     mask-thumb: image,
@@ -290,6 +296,11 @@ export component App inherits AppWindow {
     in-out property <float> feather: 10;
     // The current layer's blend mode, as an index into the five, or -1.
     in property <int> blend: -1;
+    // The current layer's opacity, 0–100: the slider sets every selected
+    // layer's ([102]).
+    in-out property <float> layer-opacity: 100;
+    // More than one layer is selected.
+    in property <bool> several;
     in property <string> status;
     // The Keys sheet is open, and what it lists; Mod's name ("Ctrl", "Cmd").
     in-out property <bool> keys-open;
@@ -331,7 +342,18 @@ export component App inherits AppWindow {
     callback mirror-duplicate();
     // Flip H (true) or Flip V ([90]).
     callback flip(bool);
-    callback layer-chosen(int);
+    // A layer row clicked, with Mod held or not (Shift is winit's, in
+    // Rust): one layer, or added to or taken from the selection ([102]).
+    callback layer-chosen(int, bool);
+    // A row's eye: the layer hidden or shown, and the selected ones with
+    // it if it's one of them.
+    callback visibility-toggled(int);
+    // Duplicate and Delete under the rows: every selected layer.
+    callback duplicate-layers();
+    callback delete-layers();
+    // The opacity slider moved, and let go (one undo step).
+    callback opacity-changed(float);
+    callback opacity-released();
     // A layer row dragged from one row to another, both top first ([101]).
     callback layer-moved(int, int);
     // The row being dragged up or down the list, or -1; Rust sets it back
@@ -907,18 +929,23 @@ export component App inherits AppWindow {
                         property <bool> dragged-here: root.drag-row == index;
                         height: 36px;
                         border-width: Theme.hairline;
+                        // The current layer outlined in ink, every selected one washed ([102]).
                         border-color: layer.current ? Theme.ink : row-touch.has-hover && root.drag-row < 0 ? Theme.line : transparent;
-                        opacity: self.dragged-here ? 0.5 : 1;
+                        background: layer.selected ? Theme.wash : transparent;
+                        opacity: self.dragged-here || (root.drag-row >= 0 && layer.selected && root.layers[root.drag-row].selected) ? 0.5 : 1;
                         // Under the thumbnails, which take their own clicks.
                         row-touch := TouchArea {
                             // This press became a drag: its release isn't a click.
                             property <bool> dragging;
+                            // Mod was held at the press.
+                            property <bool> command;
                             pointer-event(event) => {
                                 if event.button != PointerEventButton.left {
                                     return;
                                 }
                                 if event.kind == PointerEventKind.down {
                                     self.dragging = false;
+                                    self.command = event.modifiers.control;
                                 } else if event.kind == PointerEventKind.up && root.drag-row == index {
                                     if root.drag-to >= 0 && root.drag-to != index {
                                         root.layer-moved(index, root.drag-to);
@@ -944,11 +971,11 @@ export component App inherits AppWindow {
                             }
                             clicked => {
                                 if !self.dragging {
-                                    root.layer-chosen(index);
+                                    root.layer-chosen(index, self.command);
                                     keys.focus();
                                 }
                             }
-                            changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, "Drag to move the layer in the stack — " + root.mod-name + "+] up, " + root.mod-name + "+[ down, with Shift to the top or bottom", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, root.mod-name + "+click or Shift+click to select several; drag to move them in the stack — " + root.mod-name + "+] up, " + root.mod-name + "+[ down", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         // Where the dragged row lands: an ink rule in the gap
                         // above this row (moving up) or below it (moving down).
@@ -963,6 +990,27 @@ export component App inherits AppWindow {
                             padding-left: 4px;
                             padding-right: 8px;
                             spacing: 4px;
+                            // The eye: open while the layer shows, a faint
+                            // ring while it's hidden.
+                            Rectangle {
+                                width: 20px;
+                                eye-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.visibility-toggled(index); keys.focus(); }
+                                    changed has-hover => { root.hover(self.has-hover, layer.visible ? "Hide the layer (and the selected ones with it)" : "Show the layer (and the selected ones with it)", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                                }
+                                Path {
+                                    x: 2px;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 16px;
+                                    height: 16px;
+                                    viewbox-width: 16;
+                                    viewbox-height: 16;
+                                    commands: layer.visible ? "M 1 8 Q 8 1 15 8 Q 8 15 1 8 Z M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8 Z" : "M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8 Z";
+                                    stroke: layer.visible ? Theme.ink : eye-touch.has-hover ? Theme.muted : Theme.line;
+                                    stroke-width: 1px;
+                                }
+                            }
                             VerticalLayout {
                                 alignment: center;
                                 Thumb {
@@ -983,7 +1031,7 @@ export component App inherits AppWindow {
                             Rectangle { width: 4px; }
                             Text {
                                 text: layer.name;
-                                color: Theme.ink;
+                                color: layer.visible ? Theme.ink : Theme.muted;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
@@ -1007,11 +1055,22 @@ export component App inherits AppWindow {
 
                     if root.blend >= 0: HorizontalLayout {
                         alignment: start;
+                        spacing: 4px;
                         ZButton {
                             text: "Add mask";
                             enabled: !root.has-mask;
                             clicked => { root.add-mask(); keys.focus(); }
                             changed hovered => { root.hover(self.hovered, "Add a mask: reveals the selection, or all. Alt+click hides it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Duplicate";
+                            clicked => { root.duplicate-layers(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, (root.several ? "Duplicate the selected layers" : "Duplicate the layer") + " — " + root.mod-name + "+J with nothing selected", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Delete";
+                            clicked => { root.delete-layers(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, root.several ? "Delete the selected layers" : "Delete the layer", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                     }
 
@@ -1026,6 +1085,17 @@ export component App inherits AppWindow {
                             active: index == root.blend;
                             clicked => { root.blend-chosen(index); keys.focus(); }
                         }
+                    }
+                    // The current layer's opacity; a drag sets every
+                    // selected layer's, one undo step when it's let go.
+                    if root.blend >= 0: ZSlider {
+                        label: "Opacity";
+                        value <=> root.layer-opacity;
+                        minimum: 0;
+                        maximum: 100;
+                        integer: true;
+                        changed(value) => { root.opacity-changed(value); }
+                        released => { root.opacity-released(); keys.focus(); }
                     }
 
                     if root.has-mask: Rectangle { height: 4px; }

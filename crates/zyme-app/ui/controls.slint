@@ -41,6 +41,8 @@ export component ZSlider inherits Rectangle {
     in property <float> maximum: 1;
     in property <bool> integer;
     callback changed(float);
+    // The track let go after a press: a drag (or a click) is over.
+    callback released();
 
     height: Theme.control;
 
@@ -92,6 +94,8 @@ export component ZSlider inherits Rectangle {
                 pointer-event(event) => {
                     if event.kind == PointerEventKind.down {
                         root.set-from(self.mouse-x);
+                    } else if event.kind == PointerEventKind.up {
+                        root.released();
                     }
                 }
                 moved => {
