@@ -19,24 +19,40 @@ pub use image::RgbaImage;
 use image::{DynamicImage, ImageBuffer};
 use md5::{Digest, Md5};
 
-/// The spec's sizes, each with its own cache directory. A thumbnail fits
-/// inside the square and keeps its proportions.
+/// The spec's sizes, each with its own cache directory, and past them a
+/// picture fitted to a box. A thumbnail fits inside the square (or the box)
+/// and keeps its proportions; sizes order smallest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Size {
     /// 128px: `zyme-files`' grid.
     Normal,
     /// 256px.
     Large,
-    /// 512px: Files' largest grid.
+    /// 512px: Files' largest cached size.
     XLarge,
+    /// Fitted inside `width` by `height` pixels, from the full picture and
+    /// never scaled up: Files' grid at one column. Never cached; the spec
+    /// stops at 512px, and a picture this size is quick to decode again
+    /// next to keeping a second copy of it on disk.
+    Fit(u32, u32),
 }
 
 impl Size {
+    /// The longest side it fits inside.
     pub fn pixels(self) -> u32 {
         match self {
             Size::Normal => 128,
             Size::Large => 256,
             Size::XLarge => 512,
+            Size::Fit(width, height) => width.max(height),
+        }
+    }
+
+    /// The box it fits inside.
+    fn bounds(self) -> (u32, u32) {
+        match self {
+            Size::Fit(width, height) => (width, height),
+            size => (size.pixels(), size.pixels()),
         }
     }
 
@@ -45,11 +61,13 @@ impl Size {
         [Size::Normal, Size::Large].into_iter().find(|size| size.pixels() >= pixels).unwrap_or(Size::XLarge)
     }
 
-    fn dir_name(self) -> &'static str {
+    /// Its cache directory, or `None` for a size that isn't cached.
+    fn dir_name(self) -> Option<&'static str> {
         match self {
-            Size::Normal => "normal",
-            Size::Large => "large",
-            Size::XLarge => "x-large",
+            Size::Normal => Some("normal"),
+            Size::Large => Some("large"),
+            Size::XLarge => Some("x-large"),
+            Size::Fit(..) => None,
         }
     }
 }
@@ -94,18 +112,24 @@ impl Thumbnailer {
     /// Thumbnails `paths` at `size`, in order (the first ones are on screen
     /// first).
     pub fn request(&self, paths: Vec<PathBuf>, size: Size) {
+        self.request_each(paths.into_iter().map(|path| (path, size)).collect());
+    }
+
+    /// Thumbnails each path at its own size, in order: a grid that wants
+    /// the pictures on screen larger than their neighbours.
+    pub fn request_each(&self, wanted: Vec<(PathBuf, Size)>) {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        if paths.is_empty() {
+        if wanted.is_empty() {
             return;
         }
         // Decoding a big scan is heavy; on a Pi, two at a time is plenty.
-        let workers = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 4)).min(paths.len());
-        let queue = Arc::new(Mutex::new(paths.into_iter().rev().collect::<Vec<_>>()));
+        let workers = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 4)).min(wanted.len());
+        let queue = Arc::new(Mutex::new(wanted.into_iter().rev().collect::<Vec<_>>()));
         for _ in 0..workers {
             let (queue, current, send) = (Arc::clone(&queue), Arc::clone(&self.generation), self.send.clone());
             std::thread::spawn(move || {
                 while current.load(Ordering::SeqCst) == generation {
-                    let Some(path) = queue.lock().ok().and_then(|mut queue| queue.pop()) else {
+                    let Some((path, size)) = queue.lock().ok().and_then(|mut queue| queue.pop()) else {
                         break;
                     };
                     let pixels = thumbnail(&path, size);
@@ -124,15 +148,23 @@ pub fn thumbnail(path: &Path, size: Size) -> Option<RgbaImage> {
     let path = fs::canonicalize(path).ok()?;
     let mtime = fs::metadata(&path).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
     let uri = file_uri(&path);
-    let cache =
-        cache_root().map(|root| root.join(size.dir_name()).join(format!("{:x}.png", Md5::digest(uri.as_bytes()))));
+    let cache = cache_root()
+        .zip(size.dir_name())
+        .map(|(root, dir)| root.join(dir).join(format!("{:x}.png", Md5::digest(uri.as_bytes()))));
     // Never thumbnail the thumbnails.
     let in_cache = cache_root().is_some_and(|root| path.starts_with(root));
 
     if let Some(pixels) = cache.as_deref().and_then(|cache| cached(cache, &uri, mtime)) {
         return Some(pixels);
     }
-    let thumb = decode(&path)?.thumbnail(size.pixels(), size.pixels()).to_rgba8();
+    let picture = decode(&path)?;
+    let (width, height) = size.bounds();
+    let small = picture.width() <= width && picture.height() <= height;
+    let thumb = if small && matches!(size, Size::Fit(..)) {
+        picture.to_rgba8()
+    } else {
+        picture.thumbnail(width, height).to_rgba8()
+    };
     if let Some(cache) = cache.filter(|_| !in_cache) {
         // A cache that can't be written only costs time next visit.
         let _ = store(&cache, &thumb, &uri, mtime);
@@ -254,6 +286,22 @@ mod tests {
         assert_eq!(Size::at_least(129), Size::Large);
         assert_eq!(Size::at_least(300), Size::XLarge);
         assert_eq!(Size::at_least(2000), Size::XLarge);
+        assert!(Size::XLarge < Size::Fit(512, 256), "a fitted picture outranks every cached size");
+        assert!(Size::Fit(768, 512) < Size::Fit(1024, 512));
+    }
+
+    #[test]
+    fn a_fitted_picture_is_never_scaled_up_nor_cached() {
+        let dir = std::env::temp_dir().join(format!("zyme-thumbs-fit-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let source = dir.join("wide.png");
+        image::RgbaImage::from_pixel(1200, 600, image::Rgba([30, 200, 30, 255])).save(&source).expect("save");
+        let fitted = thumbnail(&source, Size::Fit(800, 800)).expect("fitted");
+        assert_eq!((fitted.width(), fitted.height()), (800, 400));
+        let whole = thumbnail(&source, Size::Fit(2048, 2048)).expect("whole");
+        assert_eq!((whole.width(), whole.height()), (1200, 600));
+        assert_eq!(Size::Fit(800, 800).dir_name(), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

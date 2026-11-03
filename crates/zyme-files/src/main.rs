@@ -70,7 +70,11 @@
 //! The grid is the library's media grid: its pictures scale with the size
 //! slider (64 to 512px, one size for every folder, kept in `files.json`),
 //! each from `zyme-thumbs` at the cache size that's sharp at it, a smaller
-//! one showing until the larger arrives. A pane has rows only for the items
+//! one showing until the larger arrives. Past 512 the slider's last stretch
+//! grows them on to one column, each picture as wide as its pane (rows no
+//! taller than the pane shows), refitting as the window resizes; there they
+//! are decoded from the full picture at the size they're shown
+//! ([`Browser::fitted`]), never from the cache, and only those on screen. A pane has rows only for the items
 //! on screen and a screen either side ([`Browser::cells`]), in the list as
 //! in the grid, and keeps only their thumbnails: a folder can hold thousands
 //! of pictures. Each folder is shown as a list or a grid as it was last set,
@@ -163,8 +167,15 @@ slint::include_modules!();
 /// The grid's picture size when nothing is saved, in logical pixels: the
 /// size Files' grid always had, so the pickers look as they did.
 const DEFAULT_SIZE: u32 = 120;
-/// What the size slider goes between, as in the library.
-const SIZES: RangeInclusive<u32> = 64..=512;
+/// What the size slider goes between. Up to [`LARGEST`] it's the picture's
+/// size, as in the library; the rest is the stretch from there to one
+/// column as wide as the pane, where only the window knows the size.
+const SIZES: RangeInclusive<u32> = 64..=640;
+/// The largest picture size that's the slider's own, the cache's largest.
+const LARGEST: u32 = 512;
+/// Fitted pictures are asked for in steps this many device pixels apart, so
+/// a window being resized doesn't decode them again at every pixel.
+const FIT_STEP: u32 = 256;
 /// How many items a pane has rows for before the window says what's on
 /// screen (the library's first screen).
 const FIRST_SCREEN: usize = 120;
@@ -178,6 +189,10 @@ type View = (PathBuf, Option<RgbaImage>);
 /// What each pane has on screen, by place among its items, when the window
 /// said so while the panes were busy.
 type OnScreen = [Option<(usize, usize)>; 2];
+
+/// Each pane's grid picture box, when the window laid it out while the panes
+/// were busy.
+type Fitted = [Option<(f32, f32)>; 2];
 
 /// What the large view shows: PNG, JPEG, WebP and `.zyme` pieces, flattened.
 fn is_picture(entry: &Entry) -> bool {
@@ -442,6 +457,9 @@ struct Browser {
     /// device pixels per logical pixel, so thumbnails are sharp at it.
     size: u32,
     scale: f32,
+    /// The picture's box in the grid as the window laid it out, in logical
+    /// pixels: past [`LARGEST`] it follows the pane's width, not the slider.
+    fitted: Option<(f32, f32)>,
     thumbnailer: Thumbnailer,
     /// The thumbnails of the items with rows, with the size each was made
     /// at, and the files that had none to give.
@@ -531,6 +549,7 @@ impl Browser {
             zyme: zyme_io::home(),
             size: DEFAULT_SIZE,
             scale: 1.0,
+            fitted: None,
             thumbnailer,
             thumbs: HashMap::new(),
             unthumbable: HashSet::new(),
@@ -1529,12 +1548,22 @@ impl Browser {
     }
 
     /// The window says which items are on screen. The rows move only when
-    /// that leaves the ones it has. True when they did.
+    /// that leaves the ones it has, or when they're many screens' worth.
+    /// True when they did.
     fn set_visible(&mut self, first: usize, end: usize) -> bool {
+        let moved = self.visible != (first..end.max(first));
         self.visible = first..end.max(first);
         let len = self.shown.len();
         let on_screen = first.min(len)..end.min(len).max(first.min(len));
-        if self.stale || (self.cells.start <= on_screen.start && on_screen.end <= self.cells.end) {
+        let within = self.cells.start <= on_screen.start && on_screen.end <= self.cells.end;
+        // Far more rows than a few screens' worth: the pictures grew (the
+        // slider toward one column), so the rows shrink to what's near.
+        let roomy = self.cells.len() > 8 * on_screen.len().max(1);
+        if self.stale || (within && !roomy) {
+            // At one column, the pictures coming on screen want fitting.
+            if moved && !self.stale && matches!(self.wanted(), thumbs::Size::Fit(..)) {
+                self.request_thumbnails();
+            }
             return false;
         }
         self.rebuild_cells();
@@ -1555,34 +1584,60 @@ impl Browser {
         self.request_thumbnails();
     }
 
-    /// The cache size that's sharp at the grid's picture size.
+    /// The thumbnail size that's sharp at the grid's picture size: a cache
+    /// size up to [`LARGEST`], and past it the picture fitted to its box,
+    /// rounded up to [`FIT_STEP`].
     fn wanted(&self) -> thumbs::Size {
-        thumbs::Size::at_least((self.size as f32 * self.scale).ceil() as u32)
+        let device = |side: f32| (side * self.scale).ceil() as u32;
+        match self.fitted.filter(|_| self.size > LARGEST) {
+            Some((width, height)) => {
+                let step = |side: f32| device(side).max(1).div_ceil(FIT_STEP) * FIT_STEP;
+                thumbs::Size::Fit(step(width), step(height))
+            }
+            None => thumbs::Size::at_least(device(self.size as f32)),
+        }
+    }
+
+    /// The window laid the grid's pictures out at `width` by `height`
+    /// (logical pixels): they follow the pane's width at the slider's top
+    /// stretch, so a resize there may want them sharper.
+    fn fitted(&mut self, width: f32, height: f32) {
+        let before = self.wanted();
+        self.fitted = Some((width, height));
+        if self.wanted() != before {
+            self.request_thumbnails();
+        }
     }
 
     /// Asks for the thumbnails of the images with rows that are missing or
     /// too small, those on screen first. A smaller one keeps showing until
-    /// the larger arrives. Only while the grid shows them.
+    /// the larger arrives. Only while the grid shows them. A picture fitted
+    /// to one column is only for those on screen; the rest get the cache's
+    /// largest, so a large window holds a screen's worth of big pictures.
     fn request_thumbnails(&mut self) {
         if !self.grid {
             return;
         }
         let want = self.wanted();
+        let cached = want.min(thumbs::Size::XLarge);
         let cells = self.cell_indices();
         let base = self.cells.start;
         let on_screen = self.visible.start.saturating_sub(base).min(cells.len())
             ..self.visible.end.saturating_sub(base).min(cells.len());
         let on_screen = on_screen.start..on_screen.end.max(on_screen.start);
-        let wanted = cells[on_screen.clone()]
-            .iter()
-            .chain(&cells[..on_screen.start])
-            .chain(&cells[on_screen.end..])
-            .map(|&i| &self.entries[i])
-            .filter(|e| !e.dir && thumbs::can_thumbnail(&e.kind) && !self.unthumbable.contains(&e.path))
-            .filter(|e| self.thumbs.get(&e.path).is_none_or(|(size, _)| *size < want))
-            .map(|e| e.path.clone())
-            .collect();
-        self.thumbnailer.request(wanted, want);
+        let missing = |indices: &[usize], want: thumbs::Size| {
+            indices
+                .iter()
+                .map(|&i| &self.entries[i])
+                .filter(|e| !e.dir && thumbs::can_thumbnail(&e.kind) && !self.unthumbable.contains(&e.path))
+                .filter(|e| self.thumbs.get(&e.path).is_none_or(|(size, _)| *size < want))
+                .map(move |e| (e.path.clone(), want))
+                .collect::<Vec<_>>()
+        };
+        let mut wanted = missing(&cells[on_screen.clone()], want);
+        wanted.extend(missing(&cells[..on_screen.start], cached));
+        wanted.extend(missing(&cells[on_screen.end..], cached));
+        self.thumbnailer.request_each(wanted);
     }
 
     /// A thumbnail arrived. Results from an earlier request still count if
@@ -2490,11 +2545,13 @@ struct Ctx {
     /// What's on screen in each pane, when the window said so while the
     /// panes were busy: taken up by the next action.
     on_screen: Rc<Cell<OnScreen>>,
+    /// Each pane's picture box, likewise.
+    fitted: Rc<Cell<Fitted>>,
 }
 
 impl Ctx {
     fn new(app: &App, panes: Panes) -> Self {
-        Ctx { app: app.as_weak(), panes: Rc::new(RefCell::new(panes)), on_screen: Rc::default() }
+        Ctx { app: app.as_weak(), panes: Rc::new(RefCell::new(panes)), on_screen: Rc::default(), fitted: Rc::default() }
     }
 
     /// Runs one action on the panes. The last notes and errors go as it
@@ -2510,6 +2567,11 @@ impl Ctx {
         for (pane, said) in panes.panes.iter_mut().zip(self.on_screen.take()) {
             if let Some((first, end)) = said {
                 pane.set_visible(first, end);
+            }
+        }
+        for (pane, said) in panes.panes.iter_mut().zip(self.fitted.take()) {
+            if let Some((width, height)) = said {
+                pane.fitted(width, height);
             }
         }
         panes.present(&app);
@@ -2533,6 +2595,22 @@ impl Ctx {
             && browser.set_visible(first, end)
         {
             browser.present_pane(&app, pane);
+        }
+    }
+
+    /// The window laid pane `pane`'s grid pictures out at `width` by
+    /// `height`, as the slider or the window moved. Not an action either.
+    fn picture_fitted(&self, pane: usize, width: f32, height: f32) {
+        let Ok(mut panes) = self.panes.try_borrow_mut() else {
+            let mut said = self.fitted.get();
+            if let Some(slot) = said.get_mut(pane) {
+                *slot = Some((width, height));
+            }
+            self.fitted.set(said);
+            return;
+        };
+        if let Some(browser) = panes.panes.get_mut(pane) {
+            browser.fitted(width, height);
         }
     }
 
@@ -2926,6 +3004,12 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_size_changed(move |size| {
         if let Ok(mut panes) = c.panes.try_borrow_mut() {
             panes.set_size(size.round() as u32);
+        }
+    });
+    let c = ctx.clone();
+    app.on_fitted(move |pane, width, height| {
+        if let Ok(pane) = usize::try_from(pane) {
+            c.picture_fitted(pane, width, height);
         }
     });
     let c = ctx.clone();
@@ -3989,6 +4073,54 @@ mod tests {
     }
 
     #[test]
+    fn the_slider_at_its_end_is_one_column_as_wide_as_the_pane() {
+        i_slint_backend_testing::init_no_event_loop();
+        scratch_cache();
+        let files: Vec<String> = (0..300).map(|n| format!("{n:04}.png")).collect();
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let scratch = Scratch::new("one-column", &files, &[]);
+        let mut browser = browser_at(&scratch.0, Vec::new());
+        browser.set_layout(true);
+        let ui = Window::new(browser);
+        let cell = |label: &str| {
+            let element = ElementHandle::find_by_accessible_label(&ui.app, label).next().expect(label);
+            (element.absolute_position(), element.size())
+        };
+        let settle = || {
+            ui.ctx.with(|_| ());
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+        };
+        let (_, small) = cell("0000.png");
+        ui.app.set_size(640.0);
+        ui.app.invoke_size_changed(640.0);
+
+        for (width, height) in [(560.0, 700.0), (1800.0, 1000.0)] {
+            ui.app.window().set_size(LogicalSize::new(width, height));
+            settle();
+            let pane = ElementHandle::find_by_accessible_label(&ui.app, "pane 1").next().expect("pane").size();
+            let (at0, first) = cell("0000.png");
+            let (at1, _) = cell("0001.png");
+            let (x0, y0, x1, y1) = (at0.x, at0.y, at1.x, at1.y);
+            assert_eq!(x0, x1, "one column at {width} wide");
+            assert!(y1 >= y0 + first.height, "the next picture is under it");
+            assert!(first.width > small.width, "larger than the slider's old size");
+            assert!(
+                pane.width - first.width < 40.0,
+                "as wide as the pane, less its margins ({} of {})",
+                first.width,
+                pane.width
+            );
+            assert!(first.height < pane.height, "a row fits on screen");
+            // Only what's on screen still gets rows: a few pictures, not the folder.
+            let panes = ui.ctx.panes.borrow();
+            let browser = panes.active();
+            assert!(browser.rows.row_count() < 20, "rows for a few screens ({})", browser.rows.row_count());
+            // Decoded to fit its box, not the cache's largest.
+            assert!(matches!(browser.wanted(), thumbs::Size::Fit(w, _) if w as f32 >= first.width - 16.0));
+        }
+    }
+
+    #[test]
     fn space_shows_a_picture_large_and_the_arrows_step_through_the_folder() {
         i_slint_backend_testing::init_no_event_loop();
         scratch_cache();
@@ -4131,7 +4263,7 @@ mod tests {
         split.active_mut().go(pics.clone());
         assert!(!split.panes[1].grid);
         split.set_size(5000);
-        assert!(split.panes.iter().all(|pane| pane.size == 512), "held to the slider's range");
+        assert!(split.panes.iter().all(|pane| pane.size == 640), "held to the slider's range");
 
         // The pickers keep the view they have, folder to folder.
         let (send, _receive) = futures_channel::mpsc::unbounded();
@@ -4155,6 +4287,18 @@ mod tests {
         assert_eq!(browser.wanted(), thumbs::Size::XLarge);
         browser.size = 64;
         assert_eq!(browser.wanted(), thumbs::Size::Normal);
+
+        // Past the largest size the pane's width rules: the picture fitted
+        // to its box in device pixels, in steps so a resize isn't a decode
+        // at every pixel.
+        browser.fitted(400.0, 300.0);
+        assert_eq!(browser.wanted(), thumbs::Size::Normal, "the box only counts at the slider's top stretch");
+        browser.size = 640;
+        assert_eq!(browser.wanted(), thumbs::Size::Fit(1024, 768));
+        browser.fitted(1500.0, 700.0);
+        assert_eq!(browser.wanted(), thumbs::Size::Fit(3072, 1536));
+        browser.scale = 1.0;
+        assert_eq!(browser.wanted(), thumbs::Size::Fit(1536, 768));
     }
 
     /// The 5000-picture folder on the Qt backend, through its event loop,

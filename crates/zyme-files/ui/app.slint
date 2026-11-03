@@ -9,7 +9,8 @@
 // steps of the path (see `Drops`). F3 (or the split button) shows two folders
 // side by side, each a `Pane` with its own path, history, selection, sort and
 // view; the last one clicked is the active one, and Tab switches. The grid
-// scales with the size slider at the bottom right and has cells only for
+// scales with the size slider at the bottom right, whose top end is one
+// column as wide as the pane, and has cells only for
 // what's on screen and a screen either side, so a folder of thousands of
 // pictures scrolls as one of ten. Space or a double-click on a picture shows
 // it large over its pane; the arrows step through the folder's pictures. The
@@ -871,8 +872,12 @@ component Pane inherits Rectangle {
     // The box touches the items in columns `c0..=c1` and lines `r0..=r1` of
     // a listing `columns` wide (1 in the list).
     callback band(int, int, int, int, int);
-    // The grid's picture size, from the slider.
+    // The grid's picture size, from the slider: up to 512 the picture's
+    // size, and on to 640 the stretch to one column (`SIZES` in main.rs).
     in property <float> size: 120;
+    // Where the grid's pictures were laid out, as the slider or the window
+    // moves them: their box, so the library decodes them sharp at it.
+    callback fitted(length, length);
     // Which items are on screen, as it scrolls or resizes: only those and a
     // screen either side get rows and thumbnails.
     callback on-screen(int, int);
@@ -882,9 +887,16 @@ component Pane inherits Rectangle {
     callback hint(string, length, length);
     callback unhint();
 
-    // The library's cells: the picture, and its name under it.
-    property <length> cell-width: root.size * 1px + 12px;
-    property <length> cell-height: root.size * 1px + 34px;
+    // The library's cells: the picture, and its name under it. Past 512 the
+    // picture grows on to `fit`, one cell across the pane less its margins,
+    // so at the slider's end it's one column whatever the pane's width. A
+    // picture is never taller than the pane shows a row: all rows keep one
+    // height, and a picture fits inside its box, as at every size.
+    property <length> fit: max(32px, body.width - 28px);
+    property <length> picture: root.size <= 512 ? root.size * 1px : 512px + (root.fit - 512px) * min(1, (root.size - 512) / 128);
+    property <length> picture-height: min(root.picture, max(32px, root.view-height - 42px));
+    property <length> cell-width: root.picture + 12px;
+    property <length> cell-height: root.picture-height + 34px;
     property <length> row-pitch: Theme.control + 2px;
     property <int> columns: max(1, floor((body.width - 16px) / root.cell-width));
     property <length> pitch: root.state.grid ? root.cell-height : root.row-pitch;
@@ -944,6 +956,9 @@ component Pane inherits Rectangle {
     property <int> visible-end: max(0, ceil((-root.scroll + root.view-height - root.lead) / root.pitch)) * root.per-line;
     changed visible-first => { root.on-screen(root.visible-first, root.visible-end); }
     changed visible-end => { root.on-screen(root.visible-first, root.visible-end); }
+    changed picture => { root.fitted(root.picture, root.picture-height); }
+    changed picture-height => { root.fitted(root.picture, root.picture-height); }
+    init => { root.fitted(root.picture, root.picture-height); }
 
     // The list row whose blank part is at `y`, or -1 (the grid's empty space
     // is never a cell).
@@ -1852,6 +1867,8 @@ export component App inherits AppWindow {
     callback size-changed(float);
     // Pane `pane` has items `first` to `end` on screen.
     callback on-screen(int, int, int);
+    // Pane `pane`'s grid pictures are laid out this wide and tall.
+    callback fitted(int, length, length);
     // The large view, in the active pane: Space opens it on the picture at
     // the cursor; the arrows step by -1 or 1 picture; Esc, Space or a click
     // closes it.
@@ -2425,6 +2442,7 @@ export component App inherits AppWindow {
                         band(c0, r0, c1, r1, columns) => { root.band(c0, r0, c1, r1, columns); }
                         size: root.size;
                         on-screen(first, end) => { root.on-screen(0, first, end); }
+                        fitted(width, height) => { root.fitted(0, width, height); }
                         close-view => { root.close-view(); }
                         hint(text, x, y) => { root.show-tip(text, x, y); }
                         unhint => { root.tip-text = ""; }
@@ -2458,6 +2476,7 @@ export component App inherits AppWindow {
                         band(c0, r0, c1, r1, columns) => { root.band(c0, r0, c1, r1, columns); }
                         size: root.size;
                         on-screen(first, end) => { root.on-screen(1, first, end); }
+                        fitted(width, height) => { root.fitted(1, width, height); }
                         close-view => { root.close-view(); }
                         hint(text, x, y) => { root.show-tip(text, x, y); }
                         unhint => { root.tip-text = ""; }
@@ -2596,7 +2615,8 @@ export component App inherits AppWindow {
                     }
 
                     // The grid's picture size, at the right as in the
-                    // library. Browsing only: the pickers keep their grid.
+                    // library; its last stretch goes on to one column.
+                    // Browsing only: the pickers keep their grid.
                     if root.grid-view && !root.picking: Rectangle { width: 6px; }
                     if root.grid-view && !root.picking: VerticalLayout {
                         alignment: center;
@@ -2605,7 +2625,7 @@ export component App inherits AppWindow {
                             label: "SIZE";
                             value <=> root.size;
                             minimum: 64;
-                            maximum: 512;
+                            maximum: 640;
                             integer: true;
                             changed(value) => { root.size-changed(value); }
                         }
