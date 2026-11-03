@@ -23,7 +23,7 @@
 //! Cut out subject (Mod + Shift + O, and along the top) runs `zyme-matte`
 //! on the current layer on a thread of its own and leaves its subject as
 //! an ordinary selection, to refine and then cut or copy (`subject`).
-//! Export as PNG (Mod + E, and along the top) writes what's selected of
+//! Export as PNG (Mod + Shift + W, and along the top) writes what's selected of
 //! the current layer, or the whole layer, trimmed and with its alpha,
 //! straight into the output folder (`export`).
 //! Layer masks ([85]): each layer row shows its pixels and, if it has one,
@@ -59,6 +59,11 @@
 //! the opacity slider and the blend modes act on every selected layer, and
 //! a selected row dragged takes the others along; each is one undo step.
 //! Painting, masks and selections stay on the current layer.
+//! Merge ([103]): Mod + E merges the current layer down (or, with several
+//! selected, merges them), Mod + Shift + E merges the visible layers, and
+//! a layer row's right-click menu has those and Flatten image; masks are
+//! applied and each layer goes in through its blend and opacity
+//! (`zyme_canvas::Piece::merge`), one undo step each.
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -88,7 +93,9 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
-use zyme_canvas::{Arrange, Axis, Canvas, Cap, Combine, Finish, Flip, Kind, MaskOp, Pressed, SelectKey, Shape, Trace};
+use zyme_canvas::{
+    Arrange, Axis, Canvas, Cap, Combine, Finish, Flip, Kind, MaskOp, Merge, Pressed, SelectKey, Shape, Trace,
+};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw, Drawn};
 
@@ -418,6 +425,10 @@ impl Studio {
                 self.arrange(arrange);
                 Then::Show
             }
+            Action::Canvas(CanvasKey::Merge(merge)) => {
+                self.merge(merge);
+                Then::Show
+            }
             // Mod + J with nothing selected duplicates the layers ([102]).
             Action::Canvas(CanvasKey::Select(SelectKey::Copy)) if self.canvas.selection().is_none() => {
                 self.duplicate_layers();
@@ -515,6 +526,39 @@ impl Studio {
             (false, None, _) => "Import or open a picture first.".to_owned(),
             (false, Some(_), Arrange::Up | Arrange::Top) => format!("{} at the top already.", self.these()),
             (false, Some(_), Arrange::Down | Arrange::Bottom) => format!("{} at the bottom already.", self.these()),
+        };
+        done
+    }
+
+    /// Merge down (Mod + E), Merge selected (Mod + E with several),
+    /// Merge visible (Mod + Shift + E) or Flatten image, from the keys or
+    /// a layer row's menu ([103]): one undo step. Not during a press. One
+    /// that can't says why on the status line.
+    fn merge(&mut self, merge: Merge) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        let piece = &self.canvas.piece;
+        let several = piece.selected().len();
+        let visible = piece.doc.layers.iter().filter(|layer| layer.props.visible).count();
+        let below = piece
+            .current()
+            .and_then(|index| index.checked_sub(1))
+            .map(|index| piece.doc.layers[index].props.name.clone());
+        let name = piece.layer().map(|layer| layer.props.name.clone());
+        let done = self.canvas.merge(merge);
+        self.confirm_new = false;
+        let merge = if merge == Merge::Down && several > 1 { Merge::Selected } else { merge };
+        self.status = match (done, name, merge) {
+            (_, None, _) => "Import or open a picture first.".to_owned(),
+            (true, Some(name), Merge::Down) => format!("Merged {name} into {}.", below.unwrap_or_default()),
+            (true, _, Merge::Selected) => format!("Merged {several} layers."),
+            (true, _, Merge::Visible) => format!("Merged {visible} visible layers."),
+            (true, _, Merge::Flatten) => "Flattened the image.".to_owned(),
+            (false, _, Merge::Down) => "Nothing below this layer to merge into.".to_owned(),
+            (false, _, Merge::Selected) => "Select two layers or more to merge them.".to_owned(),
+            (false, _, Merge::Visible) => "Merge visible needs two visible layers or more.".to_owned(),
+            (false, _, Merge::Flatten) => String::new(),
         };
         done
     }
@@ -1139,6 +1183,9 @@ fn show(app: &App, studio: &Studio) {
     // The slider shows the current layer's opacity, whatever the others'.
     app.set_layer_opacity(studio.canvas.piece.layer().map_or(100.0, |layer| (layer.props.opacity * 100.0).round()));
     app.set_several(studio.canvas.piece.selected().len() > 1);
+    // What the layer rows' menu can do ([103]).
+    app.set_can_merge_down(studio.canvas.piece.current().is_some_and(|index| index > 0));
+    app.set_can_merge_visible(layers.iter().filter(|layer| layer.props.visible).count() > 1);
     let mirror = studio.canvas.piece.mirror;
     app.set_mirror_on(mirror.on);
     app.set_mirror_axis(Axis::ALL.iter().position(|&axis| axis == mirror.axis).map_or(0, |i| i as i32));
@@ -1672,6 +1719,24 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             if s.delete_layers() {
+                redraw(&app, &mut s.canvas);
+            }
+            show(&app, &s);
+        });
+    }
+    {
+        // The layer rows' right-click menu ([103]): 0 Merge down (or
+        // selected, with several), 1 Merge visible, 2 Flatten image.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_merge_chosen(move |which| {
+            let Some(app) = weak.upgrade() else { return };
+            let merge = match which {
+                0 => Merge::Down,
+                1 => Merge::Visible,
+                _ => Merge::Flatten,
+            };
+            let mut s = studio.borrow_mut();
+            if s.merge(merge) {
                 redraw(&app, &mut s.canvas);
             }
             show(&app, &s);

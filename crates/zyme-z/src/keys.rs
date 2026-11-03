@@ -6,14 +6,16 @@
 //! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), M and L
 //! for Marquee and Lasso, Q and A for Quick and Wand, U for Shape, Enter to
 //! close a polygon or magnetic lasso or (with Shift, Mod or both) commit a placed shape,
-//! Backspace (or Delete) taking a magnetic lasso's last anchor off mid-trace, Mod + E for
-//! Export as PNG, Mod + Shift + O for Cut out subject, and X, while a mask is targeted, switching Erase between
+//! Backspace (or Delete) taking a magnetic lasso's last anchor off mid-trace, Mod + Shift + W for
+//! Export as PNG (Photoshop's Export As, without its Alt), Mod + Shift + O for Cut out subject, and X, while a mask is targeted, switching Erase between
 //! hiding and restoring (Photoshop's swap of black and white), Y switching
 //! Mirror on and off and Shift + Y for Mirror duplicate ([89]), and H and
 //! Shift + H for Flip horizontal and Flip vertical ([90]), Photoshop's
 //! Arrange keys (Mod + ] and Mod + [ up and down the stack, with Shift to
 //! the top and the bottom, `zyme_canvas::keys::arrange`) and Esc
-//! cancelling a layer row's drag ([101]). Every
+//! cancelling a layer row's drag ([101]), and Photoshop's Merge keys (Mod +
+//! E merging down, or the selected layers, and Mod + Shift + E the visible
+//! ones, `zyme_canvas::keys::merge`, [103]). Every
 //! key-down in the window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
 //! gesture, then the window. The first scope that acts on a key takes it;
@@ -135,13 +137,14 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 }
 
 /// The window: the canvas's navigation keys and fit, undo and redo, the
-/// selection's keys, the Arrange keys, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + E, the tool letters,
+/// selection's keys, the Arrange and Merge keys, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + Shift + W, the tool letters,
 /// Import, and `?` for the sheet. New has no key: it ends the piece, so it's click only (§3.4).
 fn window(press: &KeyPress, context: &Context) -> Option<Action> {
     if let Some(key) = keys::navigation(press)
         .or_else(|| keys::history(press))
         .or_else(|| keys::selection(press))
         .or_else(|| keys::arrange(press))
+        .or_else(|| keys::merge(press))
     {
         return Some(Action::Canvas(key));
     }
@@ -152,8 +155,8 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
         if press.text.eq_ignore_ascii_case("c") {
             return press.shift.then_some(Action::CanvasSize);
         }
-        if press.text.eq_ignore_ascii_case("e") {
-            return (!press.shift).then_some(Action::Export);
+        if press.text.eq_ignore_ascii_case("w") {
+            return press.shift.then_some(Action::Export);
         }
         if press.text.eq_ignore_ascii_case("i") {
             return (!press.shift && context.on_mask).then_some(Action::InvertMask);
@@ -186,9 +189,10 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.extend(keys::history_sheet());
     rows.extend(keys::selection_sheet());
     rows.extend(keys::arrange_sheet());
+    rows.extend(keys::merge_sheet());
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
     rows.push(row(&format!("{MOD}+Shift+O"), "Cut out subject: select the current layer's subject"));
-    rows.push(row(&format!("{MOD}+E"), "Export as PNG: the selection, or the layer, trimmed"));
+    rows.push(row(&format!("{MOD}+Shift+W"), "Export as PNG: the selection, or the layer, trimmed"));
     rows.push(row("Shift+click a mask", "Disable or enable the layer's mask"));
     rows.push(row("Alt+click a mask  \\", "View the mask alone, or the piece again"));
     rows.push(row(&format!("{MOD}+click a thumbnail"), "Load the layer's pixels, or its mask, as the selection"));
@@ -366,18 +370,41 @@ mod tests {
         assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+J") && what.starts_with("Copy")));
     }
 
+    /// Export as PNG moved to Mod + Shift + W ([103]) when Mod + E became
+    /// Merge down; Mod + W alone is nothing.
     #[test]
-    fn mod_e_exports() {
-        let export = KeyPress { command: true, ..press("e") };
+    fn mod_shift_w_exports() {
+        let export = KeyPress { command: true, shift: true, ..press("W") };
         assert_eq!(dispatch(&export, Context::default()), Some(Action::Export));
-        assert_eq!(dispatch(&KeyPress { command: true, shift: true, ..press("E") }, Context::default()), None);
+        assert_eq!(dispatch(&KeyPress { command: true, ..press("w") }, Context::default()), None);
         assert_eq!(
             dispatch(&press("e"), Context::default()),
             Some(Action::Tool(Kind::Erase)),
             "plain E is still Erase"
         );
         assert_eq!(dispatch(&export, Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
-        assert!(sheet().iter().any(|(keys, what)| *keys == format!("{MOD}+E") && what.starts_with("Export as PNG")));
+        assert!(
+            sheet().iter().any(|(keys, what)| *keys == format!("{MOD}+Shift+W") && what.starts_with("Export as PNG"))
+        );
+    }
+
+    /// Photoshop's Merge keys ([103]): Mod + E merges down (or the
+    /// selected layers), Mod + Shift + E the visible ones, from any tool;
+    /// plain E is still Erase.
+    #[test]
+    fn mod_e_merges() {
+        use zyme_canvas::Merge;
+        let merge = |merge| Some(Action::Canvas(CanvasKey::Merge(merge)));
+        let brush = Context { brush: true, ..Context::default() };
+        for context in [Context::default(), brush] {
+            assert_eq!(dispatch(&KeyPress { command: true, ..press("e") }, context), merge(Merge::Down));
+            let visible = KeyPress { command: true, shift: true, ..press("E") };
+            assert_eq!(dispatch(&visible, context), merge(Merge::Visible));
+        }
+        assert_eq!(dispatch(&press("e"), Context::default()), Some(Action::Tool(Kind::Erase)));
+        let rows = sheet();
+        assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+E") && what.starts_with("Merge")));
+        assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+Shift+E") && what.starts_with("Merge")));
     }
 
     #[test]

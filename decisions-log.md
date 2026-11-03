@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-11-03 — Flatten severs lineage, in Z
+
+*[103] (#164) built Merge down, Merge selected, Merge visible and Flatten image in Z. §8's open "Flatten" question asked whether a flatten keeps a lineage summary; the issue answered it for Z under §4.2's [decided] "broken lineage is aesthetically legitimate".*
+
+- **[decided]** **In Z, a merge or a flatten is a deliberate severing.** The merged layer of Merge selected, Merge visible and Flatten image has no `derived_from`; Merge down keeps the lower layer's, since the result is that layer. *A summary string ("a + b + c") would grow without bound and say little; the piece's own lineage is untouched.* Other apps and the format itself stay open. → `CONTEXT.md` §8, `apps/z.md`
+- **[decided]** **Mod + E is Merge down in Z, and Export as PNG moves to Mod + Shift + W** (Photoshop's Export As without Alt). *Photoshop's hands win on the more frequent act; Export also has its button along the top.* → `apps/z.md`
+
+---
+
 ## 2026-10-29 — Alt is allowed
 
 *Testing Z's selections and masks, the author found them clunky next to Photoshop's. Many of Photoshop's habits sit on Alt, which `core/app-feel.md` §3.4 banned. The author: the key "was probably interfering with some other hotkey system when I was working on zymedraw. i would rather amend that rule in favor of better functionality and then see if the same issues arise".*

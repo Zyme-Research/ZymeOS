@@ -25,7 +25,10 @@
 // hides the selection instead), with Duplicate and Delete. Mod + click on
 // a row adds the layer to the selection, Shift + click selects a range
 // (selected rows are washed, the current one outlined), and each row's eye
-// hides or shows it; the opacity slider sits under the blend modes ([102]). The MASK panel under the blend modes shows
+// hides or shows it; the opacity slider sits under the blend modes ([102]).
+// A right-click on a row opens its menu (`ZMenu`): Merge down (Merge
+// selected with several), Merge visible and Flatten image ([103]); a row
+// that isn't selected is chosen first. The MASK panel under the blend modes shows
 // only while the layer has a mask, and runs its commands; Erase on a mask
 // has a Restore toggle.
 // Mirror's control (its switch, Y; the axis, vertical, horizontal or both;
@@ -43,7 +46,7 @@
 // the Keys sheet. Every key-down goes to Rust's one dispatcher
 // (src/keys.rs); a control with a key names it on hover.
 import { Theme, AppWindow } from "@zyme/theme.slint";
-import { ZButton, ZField, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZField, ZMenu, ZSlider } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -301,6 +304,10 @@ export component App inherits AppWindow {
     in-out property <float> layer-opacity: 100;
     // More than one layer is selected.
     in property <bool> several;
+    // The layer rows' menu ([103]): there's a layer under the current one,
+    // and two layers or more show.
+    in property <bool> can-merge-down;
+    in property <bool> can-merge-visible;
     in property <string> status;
     // The Keys sheet is open, and what it lists; Mod's name ("Ctrl", "Cmd").
     in-out property <bool> keys-open;
@@ -356,6 +363,9 @@ export component App inherits AppWindow {
     callback opacity-released();
     // A layer row dragged from one row to another, both top first ([101]).
     callback layer-moved(int, int);
+    // The rows' menu ([103]): 0 Merge down (or selected), 1 Merge visible,
+    // 2 Flatten image.
+    callback merge-chosen(int);
     // The row being dragged up or down the list, or -1; Rust sets it back
     // to -1 when Esc cancels the drag. `drag-to` is the row it would land
     // on.
@@ -573,7 +583,7 @@ export component App inherits AppWindow {
                     ZButton {
                         text: "Export PNG";
                         clicked => { root.export-png(); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Export as PNG: the selection, or the layer, trimmed, into the output folder — " + root.mod-name + "+E", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        changed hovered => { root.hover(self.hovered, "Export as PNG: the selection, or the layer, trimmed, into the output folder — " + root.mod-name + "+Shift+W", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                     }
                 }
                 VerticalLayout {
@@ -940,6 +950,16 @@ export component App inherits AppWindow {
                             // Mod was held at the press.
                             property <bool> command;
                             pointer-event(event) => {
+                                // A right-click opens the rows' menu, on
+                                // this layer: chosen first unless selected.
+                                if event.button == PointerEventButton.right && event.kind == PointerEventKind.down && root.drag-row < 0 {
+                                    if !layer.selected {
+                                        root.layer-chosen(index, false);
+                                    }
+                                    root.hover-name = "";
+                                    layer-menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                    return;
+                                }
                                 if event.button != PointerEventButton.left {
                                     return;
                                 }
@@ -975,7 +995,7 @@ export component App inherits AppWindow {
                                     keys.focus();
                                 }
                             }
-                            changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, root.mod-name + "+click or Shift+click to select several; drag to move them in the stack — " + root.mod-name + "+] up, " + root.mod-name + "+[ down", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, root.mod-name + "+click or Shift+click to select several; drag to move them in the stack — " + root.mod-name + "+] up, " + root.mod-name + "+[ down; right-click to merge", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         // Where the dragged row lands: an ink rule in the gap
                         // above this row (moving up) or below it (moving down).
@@ -1388,6 +1408,31 @@ export component App inherits AppWindow {
                         color: Theme.muted;
                         wrap: word-wrap;
                     }
+                }
+            }
+        }
+
+        // The layer rows' right-click menu ([103]), last so it draws over
+        // everything. Merge down's shortcut stands for Merge selected too.
+        layer-menu := ZMenu {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            items: [
+                { id: "merge", label: root.several ? "Merge selected" : "Merge down", shortcut: root.mod-name + "+E", enabled: root.several || root.can-merge-down },
+                { id: "visible", label: "Merge visible", shortcut: root.mod-name + "+Shift+E", enabled: root.can-merge-visible },
+                { separator: true },
+                { id: "flatten", label: "Flatten image", enabled: root.layers.length > 0 },
+            ];
+            closed => { keys.focus(); }
+            chosen(id) => {
+                if id == "merge" {
+                    root.merge-chosen(0);
+                } else if id == "visible" {
+                    root.merge-chosen(1);
+                } else if id == "flatten" {
+                    root.merge-chosen(2);
                 }
             }
         }

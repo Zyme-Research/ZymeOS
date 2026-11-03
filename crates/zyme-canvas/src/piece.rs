@@ -139,6 +139,26 @@ pub enum Arrange {
     Bottom,
 }
 
+/// What Merge does to the stack ([103]), Photoshop's: one undo step each,
+/// and each severs the lineage of what it merges (`CONTEXT.md` §4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Merge {
+    /// Mod + E: the current layer into the one below; with several
+    /// selected, they merge (`Selected`).
+    Down,
+    /// The selected layers into one, at the topmost one's place.
+    Selected,
+    /// Mod + Shift + E: the visible layers into one, at the topmost
+    /// one's place; the hidden ones stay as they are.
+    Visible,
+    /// Every visible layer into one the canvas's size; the hidden ones go.
+    Flatten,
+}
+
+/// The name Flatten image gives its one layer. Z has no locked Background
+/// layer, and its paper isn't a layer, so it isn't Photoshop's.
+pub const FLATTENED: &str = "Flattened";
+
 /// The layer worked on after layer `index` goes, of the `count` left: the
 /// one under it, or the bottom one; none with none left.
 fn below(index: usize, count: usize) -> Option<usize> {
@@ -1528,6 +1548,155 @@ impl Piece {
         self.touch(area);
     }
 
+    /// Merge ([103]): Merge down, Merge selected, Merge visible or Flatten
+    /// image (`Merge`), as Photoshop has them. Masks are applied first and
+    /// each layer goes in through its blend mode and opacity (the same
+    /// compositing as the flatten, `zyme_format::composite_area`); a hidden
+    /// layer merged is dropped. The merged layer is the current one, alone,
+    /// its kept warp or pose and its twins' link ended. One undo step.
+    /// Nothing happens during a gesture, with no layer, or with nothing to
+    /// merge (the bottom layer merging down, fewer than two visible). True
+    /// if it merged.
+    pub fn merge(&mut self, merge: Merge) -> bool {
+        let count = self.doc.layers.len();
+        if self.gesture || self.pending.is_some() || self.current.is_none_or(|current| current >= count) {
+            return false;
+        }
+        let selected = self.selected();
+        match merge {
+            Merge::Flatten => self.flatten_image(),
+            Merge::Down if selected.len() < 2 => self.merge_down(),
+            Merge::Down | Merge::Selected => self.merge_layers(&selected),
+            Merge::Visible => {
+                let visible: Vec<usize> = (0..count).filter(|&index| self.doc.layers[index].props.visible).collect();
+                self.merge_layers(&visible)
+            }
+        }
+    }
+
+    /// Merge down: the current layer composited onto the one below it,
+    /// both masks applied, and the result is that layer, covering both, its
+    /// name, blend mode, opacity and lineage kept (Photoshop's way: the
+    /// lower layer's own blend and opacity then apply to both).
+    fn merge_down(&mut self) -> bool {
+        let Some(upper) = self.current.filter(|&upper| upper > 0) else { return false };
+        let lower = upper - 1;
+        let rect = self.rect_of(lower).union(self.rect_of(upper));
+        let mut pixels = RgbaImage::new((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
+        let base = &self.doc.layers[lower];
+        let props = LayerProps { x: rect.x0, y: rect.y0, ..base.props.clone() };
+        let at = (i64::from(base.props.x - rect.x0), i64::from(base.props.y - rect.y0));
+        imageops::replace(&mut pixels, &*base.masked(), at.0, at.1);
+        self.composite_into(upper, &mut pixels, (rect.x0, rect.y0));
+        let mut merged = Layer::new(String::new(), pixels);
+        merged.props = props;
+        self.replace_merged(&[lower, upper], lower, merged)
+    }
+
+    /// Merge selected (or visible): `layers` (bottom first) composited
+    /// onto nothing, bottom to top, into one layer covering them all, at
+    /// the topmost one's place and with its name; normal, opaque, shown,
+    /// and with no lineage. Fewer than two merge nothing.
+    fn merge_layers(&mut self, layers: &[usize]) -> bool {
+        let (Some(&top), true) = (layers.last(), layers.len() > 1) else { return false };
+        let rect = layers.iter().fold(Rect::sized(0, 0, 0, 0), |rect, &index| rect.union(self.rect_of(index)));
+        let mut pixels = RgbaImage::new((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
+        for &index in layers {
+            self.composite_into(index, &mut pixels, (rect.x0, rect.y0));
+        }
+        let mut merged = Layer::new(self.doc.layers[top].props.name.clone(), pixels);
+        (merged.props.x, merged.props.y) = (rect.x0, rect.y0);
+        self.replace_merged(layers, top, merged)
+    }
+
+    /// Layer `index` composited onto `onto`, whose corner is at `origin`
+    /// on the canvas, through its mask, blend mode and opacity; a hidden
+    /// one adds nothing. The layer is shifted for the composite and back.
+    fn composite_into(&mut self, index: usize, onto: &mut RgbaImage, origin: (i32, i32)) {
+        let Some(layer) = self.doc.layers.get_mut(index) else { return };
+        let (width, height) = onto.dimensions();
+        layer.props.x -= origin.0;
+        layer.props.y -= origin.1;
+        zyme_format::composite_area(std::slice::from_ref(layer), onto, Area { x: 0, y: 0, width, height });
+        layer.props.x += origin.0;
+        layer.props.y += origin.1;
+    }
+
+    /// `layers` (bottom first) give way to `merged`, which takes layer
+    /// `into`'s place, one of them: the others are removed, top first, and
+    /// `into` becomes `merged`, as one step (the selection taken back, the
+    /// removals, and `into`'s change, so undo puts each back where it
+    /// was). It's the current layer, alone, unlinked, with nothing kept.
+    fn replace_merged(&mut self, layers: &[usize], into: usize, merged: Layer) -> bool {
+        self.settle_props();
+        self.view_mask(false);
+        let current = self.current;
+        let Some(mut snapshot) = self.snapshot(into) else { return false };
+        let old = self.rect_of(into);
+        let mut steps = vec![Step::Picked { picked: std::mem::take(&mut self.picked), forward: false }];
+        for &index in layers.iter().rev().filter(|&&index| index != into) {
+            let layer = self.remove(index);
+            steps.push(Step::Removed { index, current, layer: Some(layer) });
+        }
+        let at = into - layers.iter().filter(|&&index| index < into).count();
+        self.doc.layers[at] = merged;
+        snapshot.index = at;
+        steps.extend(Change::between(snapshot, &self.doc.layers[at], Some(at)).map(Step::Layer));
+        self.current = Some(at);
+        if self.mask_target == Some(at) {
+            self.mask_target = None;
+        }
+        self.forget_caches(at);
+        self.links.unlink(at);
+        self.landed = None;
+        self.drop_below();
+        self.touch(old.union(self.rect_of(at)));
+        steps.push(Step::Picked { picked: Vec::new(), forward: true });
+        self.push_steps(steps);
+        self.unsaved = true;
+        true
+    }
+
+    /// Flatten image: every visible layer composited, masks applied, into
+    /// one layer the canvas's size (`zyme_format::flatten`), named
+    /// `FLATTENED`; the hidden ones and everything off the canvas go. Its
+    /// transparency stays: the paper isn't a layer. One undo step, which
+    /// keeps the whole document before.
+    fn flatten_image(&mut self) -> bool {
+        self.settle_props();
+        self.view_mask(false);
+        let flat = zyme_format::flatten(&self.doc);
+        let mut doc = Document::new(self.doc.width, self.doc.height);
+        doc.derived_from.clone_from(&self.doc.derived_from);
+        doc.layers.push(Layer::new(FLATTENED, flat));
+        let before = std::mem::replace(&mut self.doc, doc);
+        let current = self.current.replace(0);
+        let picked = std::mem::take(&mut self.picked);
+        self.forget_stack();
+        self.push_steps(vec![
+            Step::Picked { picked, forward: false },
+            Step::Whole { doc: Box::new(before), current },
+            Step::Picked { picked: Vec::new(), forward: true },
+        ]);
+        self.unsaved = true;
+        true
+    }
+
+    /// The whole document was replaced: everything kept by layer index
+    /// goes, and it's all drawn again.
+    fn forget_stack(&mut self) {
+        self.picked.clear();
+        self.loose.clear();
+        self.kept.clear();
+        self.links.clear();
+        self.landed = None;
+        self.grown = None;
+        self.mask_target = None;
+        self.drop_below();
+        // The other document may be another size.
+        self.reframe();
+    }
+
     /// The whole document was replaced, and `before` is what it was, with
     /// `current` its current layer then: one step, for a change no layer's
     /// step can hold. It's the one step that keeps a whole document (Canvas
@@ -1650,13 +1819,7 @@ impl Piece {
             Step::Whole { mut doc, current } => {
                 std::mem::swap(&mut self.doc, &mut doc);
                 let current = std::mem::replace(&mut self.current, current);
-                self.picked.clear();
-                self.loose.clear();
-                self.kept.clear();
-                self.links.clear();
-                self.landed = None;
-                // The other document may be another size.
-                self.reframe();
+                self.forget_stack();
                 Step::Whole { doc, current }
             }
             Step::Canvas { before, after, shift } => {

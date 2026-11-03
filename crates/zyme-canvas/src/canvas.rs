@@ -42,7 +42,7 @@ use crate::magnetic::{Edges, Magnetic};
 use crate::mask;
 use crate::mirror::Flip;
 use crate::outline::{self, Finish, Lasso, Marquee, Outline, Trace};
-use crate::piece::{Anchor, Arrange, Piece};
+use crate::piece::{Anchor, Arrange, Merge, Piece};
 use crate::rect::Rect;
 use crate::region::{self, Grow, Quick, Sample, Wand};
 use crate::reveal::{Effect, Reveal};
@@ -538,6 +538,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             CanvasKey::Close => return self.close_outline(),
             CanvasKey::Unanchor => return self.unanchor(),
             CanvasKey::Arrange(arrange) => return self.arrange(arrange),
+            CanvasKey::Merge(merge) => return self.merge(merge),
             // Enter with no modifier is the panel's mode.
             CanvasKey::Place(Combine::Replace) => return self.place(self.combine),
             CanvasKey::Place(how) => return self.place(how),
@@ -716,6 +717,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// stack (`Piece::arrange`). One undo step; not during a press.
     pub fn arrange(&mut self, arrange: Arrange) -> bool {
         !self.pressing() && self.piece.arrange(arrange)
+    }
+
+    /// Merge down, Merge selected, Merge visible or Flatten image
+    /// (`Piece::merge`, [103]). One undo step; not during a press.
+    pub fn merge(&mut self, merge: Merge) -> bool {
+        !self.pressing() && self.piece.merge(merge)
     }
 
     /// Switches Mirror on or off. Not during a press. True if it changed.
@@ -5494,5 +5501,176 @@ mod tests {
         turn(&mut studio, 30.0, true);
         assert_eq!(mirrored(&studio), Ok(()), "turned");
         one_step(&mut studio, &before, "turn");
+    }
+
+    /// The piece as it shows: every visible layer flattened.
+    fn looks(studio: &Studio) -> RgbaImage {
+        zyme_format::flatten(&studio.piece.doc)
+    }
+
+    /// Merge down ([103]): the current layer goes into the one below
+    /// through its blend mode, opacity and mask, the lower one's mask
+    /// applied first; the result is the lower layer, covering both, with
+    /// its name, blend, opacity and lineage, and the piece shows the same.
+    /// A hidden upper layer is dropped. One undo step, exactly.
+    #[test]
+    fn merge_down_blends_the_layer_into_the_one_below() {
+        let mut studio = undoable(Cap::DEFAULT);
+        let lower = RgbaImage::from_fn(200, 160, |x, y| image::Rgba([(x % 256) as u8, (y % 256) as u8, 90, 255]));
+        studio.piece.place("lower".to_owned(), lower, "paper.png".to_owned());
+        let upper = RgbaImage::from_fn(150, 150, |x, _| image::Rgba([200, 60, 30, (x * 255 / 150) as u8]));
+        studio.piece.place("upper".to_owned(), upper, "ink.png".to_owned());
+        let layers = &mut studio.piece.doc.layers;
+        (layers[0].props.x, layers[0].props.y) = (300, 400);
+        (layers[1].props.x, layers[1].props.y) = (420, 380);
+        layers[1].props.blend = Blend::Multiply;
+        layers[1].props.opacity = 0.6;
+        // Each hides a band of itself.
+        let band =
+            |width, height| GrayImage::from_fn(width, height, |x, _| image::Luma([if x < 40 { 0 } else { 255 }]));
+        layers[0].mask = Some(zyme_format::Mask::new(0, 0, band(200, 160), 255));
+        layers[1].mask = Some(zyme_format::Mask::new(10, 0, band(60, 150), 255));
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        let (before, look) = (whole(&studio), looks(&studio));
+
+        assert!(studio.merge(Merge::Down));
+        assert_eq!(names(&studio), ["lower"]);
+        assert_eq!(studio.piece.current(), Some(0));
+        let merged = &studio.piece.doc.layers[0];
+        assert!(merged.mask.is_none(), "the masks applied");
+        assert_eq!((merged.props.x, merged.props.y), (300, 380));
+        assert_eq!(merged.pixels().dimensions(), (270, 180), "covering both");
+        assert_eq!(merged.props.derived_from.as_deref(), Some("paper.png"), "the lower layer's lineage");
+        assert_eq!(merged.pixels().get_pixel(10, 30)[3], 0, "where the lower mask hid it");
+        assert!(looks(&studio) == look, "the piece shows the same");
+        one_step(&mut studio, &before, "merge down");
+
+        // The lower layer's own blend and opacity stay, and apply to both.
+        studio.piece.doc.layers[0].props.blend = Blend::Screen;
+        studio.piece.doc.layers[0].props.opacity = 0.4;
+        assert!(studio.merge(Merge::Down));
+        let props = &studio.piece.doc.layers[0].props;
+        assert_eq!((props.name.as_str(), props.blend, props.opacity), ("lower", Blend::Screen, 0.4));
+        assert!(studio.undo());
+
+        // A hidden upper layer is dropped: the lower one, its mask applied.
+        studio.piece.doc.layers[0].props = before[0].0.clone();
+        studio.piece.doc.layers[1].props.visible = false;
+        let masked = studio.piece.doc.layers[0].masked().into_owned();
+        assert!(studio.merge(Merge::Down));
+        let merged = &studio.piece.doc.layers[0];
+        let kept = image::imageops::crop_imm(merged.pixels(), 0, 20, 200, 160).to_image();
+        assert!(kept == masked, "only the lower layer's pixels");
+        assert_eq!(merged.pixels().get_pixel(250, 10)[3], 0, "nothing of the upper");
+        assert!(studio.undo());
+
+        studio.piece.choose(0);
+        assert!(!studio.merge(Merge::Down), "nothing below the bottom layer");
+        assert!(!studio.merge(Merge::Visible), "one visible layer");
+    }
+
+    /// Merge selected ([103]): the selected layers become one at the
+    /// topmost one's place, with its name, normal and opaque, through their
+    /// blends, opacities and masks; Mod + E does it with several selected.
+    /// Merge visible merges the visible ones and leaves a hidden one as it
+    /// is. Each is one undo step, the selection back with it.
+    #[test]
+    fn merge_selected_and_visible_make_one_layer() {
+        let mut studio = stacked();
+        studio.piece.doc.layers[2].props.blend = Blend::Multiply;
+        studio.piece.doc.layers[2].props.opacity = 0.5;
+        studio.piece.doc.layers[1].mask.as_mut().expect("b's mask").pixels_mut().fill(120);
+        studio.piece.choose(1);
+        assert!(studio.piece.pick(2));
+        let before = whole(&studio);
+
+        // b and c onto nothing, at their joint bounds, as the flatten has them.
+        let (b, c) = (studio.piece.doc.layers[1].clone(), studio.piece.doc.layers[2].clone());
+        let rect = studio.piece.rect_of(1).union(studio.piece.rect_of(2));
+        let mut alone = zyme_format::Document::new((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
+        alone.layers = vec![b, c];
+        for layer in &mut alone.layers {
+            layer.props.x -= rect.x0;
+            layer.props.y -= rect.y0;
+        }
+        let expected = zyme_format::flatten(&alone);
+
+        assert!(studio.key(CanvasKey::Merge(Merge::Down)), "Mod + E with several");
+        assert_eq!(names(&studio), ["a", "c"]);
+        assert_eq!((studio.piece.current(), studio.piece.selected()), (Some(1), vec![1]));
+        let merged = &studio.piece.doc.layers[1];
+        assert!(*merged.pixels() == expected);
+        assert_eq!((merged.props.x, merged.props.y), (rect.x0, rect.y0));
+        assert_eq!((merged.props.blend, merged.props.opacity, merged.props.visible), (Blend::Normal, 1.0, true));
+        assert!(merged.mask.is_none() && merged.props.derived_from.is_none(), "no mask, lineage severed");
+        one_step(&mut studio, &before, "merge selected");
+        assert_eq!((studio.piece.current(), studio.piece.selected()), (Some(2), vec![1, 2]), "undone, as selected");
+
+        // Two not side by side: the merged layer lands at the topmost's place.
+        studio.piece.choose(0);
+        assert!(studio.piece.pick(2));
+        assert!(studio.merge(Merge::Selected));
+        assert_eq!(names(&studio), ["b", "c"]);
+        assert!(studio.undo());
+
+        // Merge visible with b hidden: a and c merge, b stays as it was.
+        studio.piece.choose(1);
+        assert!(studio.piece.toggle_visible(1));
+        let hidden = studio.piece.doc.layers[1].clone();
+        let look = looks(&studio);
+        assert!(studio.merge(Merge::Visible));
+        assert_eq!(names(&studio), ["b", "c"]);
+        assert!(studio.piece.doc.layers[0] == hidden, "the hidden layer untouched");
+        assert_eq!(studio.piece.current(), Some(1));
+        assert!(looks(&studio) == look);
+        assert!(studio.undo());
+        assert!(studio.piece.toggle_visible(2));
+        assert!(!studio.merge(Merge::Visible), "one visible layer");
+        assert!(!studio.merge(Merge::Selected), "one selected");
+    }
+
+    /// Flatten image ([103]): one layer the canvas's size, what the piece
+    /// shows, masks applied, hidden layers and what hangs off the canvas
+    /// gone, its transparency kept. One undo step, the selection back.
+    #[test]
+    fn flatten_image_leaves_one_layer_the_canvas_size() {
+        let mut studio = stacked();
+        studio.piece.doc.layers[1].mask.as_mut().expect("b's mask").pixels_mut().fill(0);
+        studio.piece.doc.layers[0].props.visible = false;
+        studio.piece.doc.layers[2].props.x = -50;
+        studio.piece.choose(1);
+        assert!(studio.piece.pick(2));
+        let (before, look) = (whole(&studio), looks(&studio));
+        assert!(studio.merge(Merge::Flatten));
+        assert_eq!(names(&studio), [crate::piece::FLATTENED]);
+        assert_eq!((studio.piece.current(), studio.piece.selected()), (Some(0), vec![0]));
+        let flat = &studio.piece.doc.layers[0];
+        assert_eq!((flat.props.x, flat.props.y, flat.pixels().dimensions()), (0, 0, SIZE));
+        assert!(*flat.pixels() == look && flat.mask.is_none());
+        let a = before[0].0.clone();
+        assert_eq!(flat.pixels().get_pixel(a.x as u32 + 1, a.y as u32 + 1)[3], 0, "hidden a is gone, b masked out");
+        assert_eq!(flat.pixels().get_pixel(SIZE.0 - 1, SIZE.1 - 1)[3], 0, "the paper stays clear");
+        one_step(&mut studio, &before, "flatten");
+        assert_eq!((studio.piece.current(), studio.piece.selected()), (Some(2), vec![1, 2]), "undone, as selected");
+        studio.piece.doc.layers.clear();
+        studio.piece.choose(0);
+        assert!(!studio.merge(Merge::Flatten), "no layer");
+    }
+
+    /// A merge ends the twins' link and the kept pose of the layers it
+    /// merges ([103]): the merged layer follows nothing.
+    #[test]
+    fn a_merge_ends_twins_and_kept_poses() {
+        let mut studio = mirror_studio(crate::mirror::Axis::Vertical);
+        studio.transforms = true;
+        studio.tool = Kind::Move;
+        turn(&mut studio, 25.0, false);
+        assert!(studio.piece.pose().is_some() && studio.piece.twin(0).is_some());
+        let current = studio.piece.current().expect("a twin");
+        studio.piece.choose(current.max(1));
+        assert!(studio.merge(Merge::Down));
+        assert_eq!(studio.piece.doc.layers.len(), 1);
+        assert!(studio.piece.twin(0).is_none(), "unlinked");
+        assert!(studio.piece.pose().is_none(), "its pose ended");
     }
 }

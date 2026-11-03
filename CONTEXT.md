@@ -354,7 +354,7 @@ The notes establish that a brush is an *operator* (what it samples, how it displ
 ### Next — before Phase 2–3
 
 - **Lineage reference target.** **[open]** Does it point at a chunk hash, a composition ID or a server image ID? How does it meet the recursion server's genealogy? *14 October 2026, partly answered: a layer pulled from the Pool's server cache points at the server's URL or ID (`core/pool.md`). Everything else stays open.*
-- **Flatten.** **[open]** Does it preserve a lineage summary, or is it a deliberate severing?
+- **Flatten.** **[open]** Does it preserve a lineage summary, or is it a deliberate severing? *Answered for Z (3 November 2026, #164): a deliberate severing. Merge selected, Merge visible and Flatten image leave the merged layer no lineage; Merge down keeps the lower layer's (`decisions-log.md`). Open for the format and other apps.*
 - **Garbage collection** of unreferenced chunks. **[open]** Who deletes them, and when? *This interacts with the Composter, which wants orphaned material to stay around.*
 - **Concurrent access.** **[open]** The default assumption is that other apps see nothing until a commit, and the last manifest write wins. Let it emerge in production.
 - **Foreign formats.** **[open]** Which are realistically readable: PSD, KRA, XCF, Affinity (proprietary, possibly out of reach)? Survey the Rust crates and study OpenRaster as prior art and a possible read target.

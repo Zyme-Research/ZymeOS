@@ -676,7 +676,7 @@ fn export_writes_the_layer_or_the_selection_trimmed() {
     std::fs::remove_dir_all(&output).expect("output gone");
     let mut studio = Studio::new(Some(io), Remembered::open(None));
     let key = |studio: &mut Studio| {
-        let press = zyme_canvas::keys::KeyPress { text: "e".into(), command: true, ..Default::default() };
+        let press = zyme_canvas::keys::KeyPress { text: "W".into(), command: true, shift: true, ..Default::default() };
         studio.key(keys::dispatch(&press, studio.context(false, false, false)).expect("taken"))
     };
     assert_eq!(key(&mut studio), Then::Export);
@@ -1607,4 +1607,59 @@ fn several_layers_act_together_through_z() {
     studio.canvas.release();
     let after: Vec<RgbaImage> = studio.canvas.piece.doc.layers.iter().map(|l| l.pixels().clone()).collect();
     assert_eq!((after[0] == before[0], after[1] == before[1], after[2] == before[2]), (true, true, false));
+}
+
+/// Merge through Z ([103]): Mod + E merges the current layer down, or the
+/// selected layers with several; Mod + Shift + E merges the visible ones;
+/// Flatten image (the rows' menu) leaves one layer; each says so on the
+/// status line and is one undo step, and one that can't says why.
+#[test]
+fn merges_through_z() {
+    let key = |studio: &mut Studio, shift: bool| {
+        let text = if shift { "E" } else { "e" };
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), command: true, shift, ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+        studio.key(action)
+    };
+    let names = |studio: &Studio| -> Vec<String> {
+        studio.canvas.piece.doc.layers.iter().map(|layer| layer.props.name.clone()).collect()
+    };
+    let undo = |studio: &mut Studio| {
+        let press = zyme_canvas::keys::KeyPress { text: "z".into(), command: true, ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+        studio.key(action);
+    };
+    let mut studio = studio_with_a_layer();
+    assert_eq!(key(&mut studio, false), Then::Show);
+    assert_eq!(studio.status, "Nothing below this layer to merge into.");
+    for name in ["two", "three"] {
+        let pixels = RgbaImage::from_pixel(80, 60, image::Rgba([200, 30, 30, 255]));
+        studio.canvas.piece.place(name.to_owned(), pixels, String::new());
+    }
+    key(&mut studio, false);
+    assert_eq!(names(&studio), ["noisy", "two"]);
+    assert_eq!(studio.status, "Merged three into two.");
+    undo(&mut studio);
+    assert_eq!(names(&studio), ["noisy", "two", "three"]);
+
+    // Rows are top first: three, two, noisy.
+    assert!(studio.choose_row(2, false));
+    assert!(studio.choose_row(0, true));
+    key(&mut studio, false);
+    assert_eq!(names(&studio), ["two", "three"]);
+    assert_eq!(studio.status, "Merged 2 layers.");
+    undo(&mut studio);
+
+    assert!(studio.toggle_row(1), "two hidden");
+    key(&mut studio, true);
+    assert_eq!(names(&studio), ["two", "three"]);
+    assert_eq!(studio.status, "Merged 2 visible layers.");
+    undo(&mut studio);
+
+    assert!(studio.merge(Merge::Flatten));
+    assert_eq!(names(&studio), [zyme_canvas::piece::FLATTENED]);
+    assert_eq!(studio.status, "Flattened the image.");
+    assert_eq!(studio.canvas.piece.doc.layers[0].pixels().dimensions(), studio.canvas.piece.size());
+    undo(&mut studio);
+    assert_eq!(names(&studio), ["noisy", "two", "three"]);
 }

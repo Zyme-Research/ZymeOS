@@ -15,7 +15,7 @@ use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 
 use crate::camera::NavKey;
-use crate::piece::Arrange;
+use crate::piece::{Arrange, Merge};
 use crate::selection::Combine;
 
 /// The name of Mod, the key Save is on: Cmd on macOS, Ctrl elsewhere. Slint
@@ -91,6 +91,8 @@ pub enum CanvasKey {
     Place(Combine),
     /// Move the current layer in the stack (`Canvas::arrange`).
     Arrange(Arrange),
+    /// Merge layers, or flatten the image (`Canvas::merge`).
+    Merge(Merge),
 }
 
 /// What a selection key asks for ([81]).
@@ -244,6 +246,29 @@ pub fn arrange_sheet() -> Vec<(String, String)> {
         row("Drag a layer row".to_owned(), "Move it in the stack, with the selected ones (Esc cancels)"),
         row(format!("{MOD}+click a layer row"), "Add the layer to the selected ones, or take it out"),
         row("Shift+click a layer row".to_owned(), "Select the layers from the current one to it"),
+    ]
+}
+
+/// Photoshop's Merge keys ([103]), for an app that lets layers be merged
+/// to put in its window's scope: Mod + E merges the current layer down, or
+/// the selected layers with several selected, and Mod + Shift + E merges
+/// the visible ones. Slint reports Shift + E as `E`. Flatten image has no
+/// key, as in Photoshop.
+pub fn merge(press: &KeyPress) -> Option<CanvasKey> {
+    (press.command && press.text.eq_ignore_ascii_case("e")).then_some(CanvasKey::Merge(if press.shift {
+        Merge::Visible
+    } else {
+        Merge::Down
+    }))
+}
+
+/// The Keys sheet's rows for the Merge keys, for an app that binds them.
+pub fn merge_sheet() -> Vec<(String, String)> {
+    let row = |keys: String, what: &str| (keys, what.to_owned());
+    vec![
+        row(format!("{MOD}+E"), "Merge the layer down, or merge the selected layers"),
+        row(format!("{MOD}+Shift+E"), "Merge the visible layers"),
+        row("Right-click a layer row".to_owned(), "Merge down, Merge selected, Merge visible, Flatten image"),
     ]
 }
 
@@ -437,6 +462,15 @@ mod tests {
         assert_eq!(selection(&mod_key("i", false)), None, "Mod + I");
         assert_eq!(selection(&mod_key("z", false)), None);
         assert_eq!(selection_sheet().len(), SelectKey::ALL.len());
+    }
+
+    #[test]
+    fn mod_e_merges_and_with_shift_merges_the_visible() {
+        assert_eq!(merge(&KeyPress { command: true, ..press("e") }), Some(CanvasKey::Merge(Merge::Down)));
+        let shift = KeyPress { command: true, shift: true, ..press("E") };
+        assert_eq!(merge(&shift), Some(CanvasKey::Merge(Merge::Visible)));
+        assert_eq!(merge(&press("e")), None, "plain E is a tool's");
+        assert_eq!(merge(&KeyPress { command: true, ..press("w") }), None);
     }
 
     #[test]

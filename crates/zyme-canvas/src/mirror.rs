@@ -233,6 +233,15 @@ impl Links {
         self.prune();
     }
 
+    /// The layer at `index` keeps its place but leaves its group: its
+    /// pixels are no longer its twins' (a merge, [103]).
+    pub fn unlink(&mut self, index: usize) {
+        if let Some(twin) = self.twins.get_mut(index) {
+            *twin = None;
+        }
+        self.prune();
+    }
+
     /// Every link is gone: the document was replaced.
     pub fn clear(&mut self) {
         self.twins.clear();
