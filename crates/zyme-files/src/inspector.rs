@@ -16,6 +16,13 @@
 //! only the plain details: name, kind, size and modified. With nothing
 //! selected, the open folder's name and how many pictures it holds.
 //!
+//! One picture anywhere (not only your own: it's read, never written) also
+//! shows the metadata embedded in it, if it has any (`zyme_files::metadata`):
+//! a ComfyUI or A1111 recipe in labelled fields, then every text field raw,
+//! each with Copy. It's read on a thread of its own, only for the one
+//! picture selected, and folded away or not as last chosen
+//! (`files.json`'s `metadata_folded`).
+//!
 //! In a tag view the selection comes from many folders: each picture's tags
 //! are its own folder's, and one picture says which folder that is, with
 //! "show in folder" to go there. Tags are read and written through the
@@ -27,13 +34,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use slint::{Image, Model, ModelRc, VecModel};
+use futures_channel::mpsc::UnboundedSender;
+use slint::{Image, Model, ModelRc, SharedString, VecModel};
 use zyme_files::listing::{self, Entry};
+use zyme_files::metadata::{self, Group};
 use zyme_files::{lineage, tags};
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 use crate::tagged::{MAX_FOLDERS, Tagged};
-use crate::{App, Browser, LineStep, SelectedTag, count, home_relative, to_image};
+use crate::{App, Browser, LineStep, MetaField, SelectedTag, count, home_relative, to_image};
 
 /// The picture's height in the panel, in logical pixels.
 const PICTURE: f32 = 180.0;
@@ -66,6 +75,37 @@ fn roots(dir: &Path, walked: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// How much of a metadata value the panel shows: a ComfyUI workflow runs to
+/// tens of kilobytes. Copy takes it whole.
+const SHOWN_CHARS: usize = 400;
+
+/// `value`, cut to [`SHOWN_CHARS`] with an ellipsis when longer.
+fn shortened(value: &str) -> SharedString {
+    match value.char_indices().nth(SHOWN_CHARS) {
+        Some((end, _)) => format!("{}…", &value[..end]).into(),
+        None => value.into(),
+    }
+}
+
+/// The panel's rows for `groups`: each group's heading on its first field.
+fn meta_rows(groups: &[Group]) -> Vec<MetaField> {
+    groups
+        .iter()
+        .flat_map(|group| {
+            group.fields.iter().enumerate().map(|(index, field)| MetaField {
+                heading: if index == 0 { group.heading.as_str().into() } else { Default::default() },
+                label: field.label.as_str().into(),
+                value: shortened(&field.value),
+                full: field.value.as_str().into(),
+            })
+        })
+        .collect()
+}
+
+/// A picture's metadata, read on a worker thread: its path, and what it
+/// carries.
+pub type ReadMetadata = (PathBuf, Vec<Group>);
+
 /// The folder a picture is in.
 fn folder_of(path: &Path) -> &Path {
     path.parent().unwrap_or(path)
@@ -93,6 +133,19 @@ pub struct Inspector {
     steps: Rc<VecModel<LineStep>>,
     /// Each step's file, for patching in thumbnails as they arrive.
     step_paths: Vec<Option<PathBuf>>,
+    /// Where read metadata goes: to the UI thread's loop, which hands it to
+    /// [`Inspector::metadata_done`]. `None` reads none.
+    pub metadata: Option<UnboundedSender<ReadMetadata>>,
+    /// The one picture whose metadata the panel wants, and the one last
+    /// asked of a worker (`None` to ask again).
+    meta_wanted: Option<PathBuf>,
+    meta_asked: Option<PathBuf>,
+    /// What was last read, and for which picture its rows show.
+    meta_read: Option<ReadMetadata>,
+    meta_shown: Option<PathBuf>,
+    meta_rows: Rc<VecModel<MetaField>>,
+    /// The metadata folded away: remembered in `files.json`.
+    pub meta_folded: bool,
 }
 
 impl Inspector {
@@ -108,7 +161,60 @@ impl Inspector {
             lineage_of: None,
             steps: Rc::new(VecModel::default()),
             step_paths: Vec::new(),
+            metadata: None,
+            meta_wanted: None,
+            meta_asked: None,
+            meta_read: None,
+            meta_shown: None,
+            meta_rows: Rc::new(VecModel::default()),
+            meta_folded: false,
         }
+    }
+
+    /// The metadata's heading: folded away, or unfolded, from now on.
+    pub fn toggle_metadata(&mut self) {
+        self.meta_folded = !self.meta_folded;
+    }
+
+    /// Wants `path`'s metadata, asking a worker thread for it unless it was
+    /// the last asked for.
+    fn want_metadata(&mut self, path: Option<PathBuf>) {
+        if path != self.meta_asked
+            && let (Some(path), Some(send)) = (&path, &self.metadata)
+        {
+            let (path, send) = (path.clone(), send.clone());
+            std::thread::spawn(move || {
+                let groups = metadata::read(&path);
+                let _ = send.unbounded_send((path, groups));
+            });
+        }
+        self.meta_asked.clone_from(&path);
+        self.meta_wanted = path;
+    }
+
+    /// A picture's metadata was read. Kept if it's still the one wanted.
+    pub fn metadata_done(&mut self, read: ReadMetadata, app: &App) {
+        // Read again unchanged (the folder changed around it): left be, so
+        // the panel doesn't jump while a busy folder fills.
+        if self.meta_wanted.as_ref() == Some(&read.0) && self.meta_read.as_ref() != Some(&read) {
+            self.meta_read = Some(read);
+            // Its rows are made again: the file may have changed.
+            self.meta_shown = None;
+            self.present_metadata(app);
+        }
+    }
+
+    /// Pushes the metadata to the window: the wanted picture's, once read.
+    fn present_metadata(&mut self, app: &App) {
+        let read = self.meta_read.as_ref().filter(|(path, _)| self.meta_wanted.as_ref() == Some(path));
+        let shown = read.map(|(path, _)| path.clone());
+        if shown != self.meta_shown {
+            self.meta_rows.set_vec(read.map(|(_, groups)| meta_rows(groups)).unwrap_or_default());
+            self.meta_shown = shown;
+        }
+        app.set_info_metadata(self.meta_rows.row_count() > 0);
+        app.set_info_meta_open(!self.meta_folded);
+        app.set_info_meta_fields(ModelRc::from(Rc::clone(&self.meta_rows)));
     }
 
     /// Whether the panel shows, for the active pane `pane`.
@@ -130,6 +236,7 @@ impl Inspector {
     /// The disk changed: the lineage is worked out again at the next look.
     pub fn forget(&mut self) {
         self.lineage_of = None;
+        self.meta_asked = None;
         self.step_paths.clear();
         self.steps.set_vec(Vec::new());
     }
@@ -327,6 +434,8 @@ impl Inspector {
         if !shown {
             self.showing = None;
             self.refresh_lineage(None, pane);
+            self.want_metadata(None);
+            self.present_metadata(app);
             return;
         }
         let selected: Vec<&Entry> = pane.entries.iter().filter(|entry| pane.selection.contains(&entry.path)).collect();
@@ -412,6 +521,13 @@ impl Inspector {
         app.set_info_has_thumb(thumb.is_some());
         app.set_info_thumb(thumb.unwrap_or_default());
         app.set_info_steps(ModelRc::from(Rc::clone(&self.steps)));
+        // One picture anywhere: its embedded metadata, read off this thread.
+        let one_picture = match selected.as_slice() {
+            [one] if is_picture(one) => Some(one.path.clone()),
+            _ => None,
+        };
+        self.want_metadata(one_picture);
+        self.present_metadata(app);
         if let Some(err) = error {
             pane.error = err;
         }

@@ -7066,7 +7066,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7075,6 +7075,7 @@ dependencies = [
  "futures-core",
  "i-slint-backend-testing",
  "open",
+ "png",
  "serde",
  "serde_json",
  "slint",

@@ -85,9 +85,10 @@
 //!
 //! The inspector on the right ([`inspector`]) shows the active pane's
 //! selection: its tags and lineage in your own folders, plain details
-//! elsewhere, and the open folder with nothing selected. The info button or
-//! I toggles it; it's shown by default inside `~/Zyme`. Not while picking or
-//! saving.
+//! elsewhere, and the open folder with nothing selected; one picture
+//! anywhere, the metadata embedded in it (a ComfyUI or A1111 recipe, then
+//! the raw text), read on a thread of its own. The info button or I toggles
+//! it; it's shown by default inside `~/Zyme`. Not while picking or saving.
 //!
 //! TAGS, under the places, lists every tag in `~/Zyme`'s tree with how many
 //! pictures have it ([`tagged`], followed on the one-second tick by reading
@@ -1808,7 +1809,8 @@ impl Remembered {
 /// `<config>/zyme/files.json`: whether the window was split, and then where
 /// each pane was and which was active; each folder's list or grid, for the
 /// folders it was chosen for; and the grid's picture size, one for every
-/// folder. A single window opens where it's asked to, or at home.
+/// folder. A single window opens where it's asked to, or at home. And
+/// whether the inspector's METADATA is folded away.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 struct Settings {
     #[serde(default)]
@@ -1821,6 +1823,8 @@ struct Settings {
     views: BTreeMap<PathBuf, Layout>,
     #[serde(default = "default_size")]
     size: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    metadata_folded: bool,
 }
 
 fn default_size() -> u32 {
@@ -1829,7 +1833,14 @@ fn default_size() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { split: false, panes: Vec::new(), active: 0, views: BTreeMap::new(), size: DEFAULT_SIZE }
+        Settings {
+            split: false,
+            panes: Vec::new(),
+            active: 0,
+            views: BTreeMap::new(),
+            size: DEFAULT_SIZE,
+            metadata_folded: false,
+        }
     }
 }
 
@@ -1987,7 +1998,8 @@ impl Panes {
     fn snapshot(&self) -> Settings {
         let first = &self.panes[0];
         let views = first.layouts.as_ref().map(|layouts| layouts.borrow().clone()).unwrap_or_default();
-        let kept = Settings { views, size: first.size, ..Settings::default() };
+        let kept =
+            Settings { views, size: first.size, metadata_folded: self.inspector.meta_folded, ..Settings::default() };
         if !self.split() {
             return kept;
         }
@@ -2007,6 +2019,7 @@ impl Panes {
             Some(Rc::new(RefCell::new(remembered.map(|settings| settings.views.clone()).unwrap_or_default())));
         if let Some(settings) = remembered {
             pane.size = settings.size.clamp(*SIZES.start(), *SIZES.end());
+            self.inspector.meta_folded = settings.metadata_folded;
         }
     }
 
@@ -2127,6 +2140,11 @@ impl Panes {
     /// The info button and I: the inspector shown or hidden from now on.
     fn toggle_inspector(&mut self) {
         self.inspector.toggle(&self.panes[self.active]);
+    }
+
+    /// The inspector's METADATA heading: folded or unfolded, from now on.
+    fn toggle_metadata(&mut self) {
+        self.inspector.toggle_metadata();
     }
 
     /// A tag typed in the inspector, for the active pane's selected pictures.
@@ -2499,7 +2517,9 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     // and Pull.
     panes.settings = Settings::path().filter(|_| !choosing);
     let (pulls, mut pulled) = futures_channel::mpsc::unbounded();
+    let (metadata, mut read_metadata) = futures_channel::mpsc::unbounded();
     if !choosing {
+        panes.inspector.metadata = Some(metadata);
         panes.follow_tags = true;
         panes.tagged.borrow_mut().refresh();
         panes.pull.send = Some(pulls);
@@ -2545,6 +2565,17 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
                 active.prompt_text = app.get_prompt_text().into();
             }
             panes.present(&app);
+        }
+    })
+    .map_err(|err| slint::PlatformError::Other(err.to_string()))?;
+
+    // A picture's metadata, read on a thread of its own, arrives here for
+    // the inspector. Not an action: messages stay.
+    let reading = ctx.clone();
+    slint::spawn_local(async move {
+        while let Some(read) = std::future::poll_fn(|cx| Pin::new(&mut read_metadata).poll_next(cx)).await {
+            let Some(app) = reading.app.upgrade() else { return };
+            reading.panes.borrow_mut().inspector.metadata_done(read, &app);
         }
     })
     .map_err(|err| slint::PlatformError::Other(err.to_string()))?;
@@ -2748,6 +2779,8 @@ fn wire(app: &App, ctx: &Ctx) {
     app.on_toggle_split(move || c.with(Panes::toggle_split));
     let c = ctx.clone();
     app.on_toggle_inspector(move || c.with(Panes::toggle_inspector));
+    let c = ctx.clone();
+    app.on_toggle_meta(move || c.with(Panes::toggle_metadata));
     let c = ctx.clone();
     app.on_add_tag(move |typed| c.with(|panes| panes.add_tag(&typed)));
     let c = ctx.clone();
@@ -4213,6 +4246,150 @@ mod tests {
         ui.type_key("i");
         ui.app.invoke_toggle_inspector();
         assert!(!ui.app.get_info_shown());
+    }
+
+    /// A 2×2 PNG carrying the text chunks `text`, as ComfyUI and A1111
+    /// write them.
+    fn picture_with_text(path: &Path, text: &[(&str, &str)]) {
+        let file = fs::File::create(path).expect("png");
+        let mut encoder = png::Encoder::new(io::BufWriter::new(file), 2, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        for (keyword, value) in text {
+            encoder.add_text_chunk((*keyword).to_owned(), (*value).to_owned()).expect("text chunk");
+        }
+        encoder.write_header().expect("header").write_image_data(&[90; 16]).expect("pixels");
+    }
+
+    /// Clicks `name`, then waits for its metadata to be read and hands it to
+    /// the inspector, as the window's loop does.
+    fn click_and_read(
+        ui: &Window,
+        name: &str,
+        read: &mut futures_channel::mpsc::UnboundedReceiver<inspector::ReadMetadata>,
+    ) {
+        ui.click(name);
+        let started = std::time::Instant::now();
+        let done = loop {
+            if let Ok(done) = read.try_recv() {
+                break done;
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "{name}'s metadata wasn't read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert!(done.0.ends_with(name));
+        ui.ctx.panes.borrow_mut().inspector.metadata_done(done, &ui.app);
+    }
+
+    fn meta_fields(ui: &Window) -> Vec<(String, String, String)> {
+        ui.app
+            .get_info_meta_fields()
+            .iter()
+            .map(|field| (field.heading.to_string(), field.label.to_string(), field.value.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn the_inspector_shows_a_pictures_embedded_metadata_anywhere() {
+        i_slint_backend_testing::init_no_event_loop();
+        scratch_cache();
+        let scratch = Scratch::new("inspector-metadata", &[], &["home/Zyme/made", "elsewhere"]);
+        let (home, elsewhere) = (scratch.0.join("home"), scratch.0.join("elsewhere"));
+        let made = home.join("Zyme/made");
+        let comfy = r#"{
+            "3": {"class_type": "KSampler", "inputs": {"seed": 42, "steps": 20, "cfg": 7.5, "sampler_name": "euler",
+                  "scheduler": "karras", "positive": ["6", 0], "negative": ["7", 0], "model": ["4", 0]}},
+            "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "sdxl.safetensors"}},
+            "6": {"class_type": "CLIPTextEncode", "inputs": {"text": "a fox in snow", "clip": ["4", 1]}},
+            "7": {"class_type": "CLIPTextEncode", "inputs": {"text": "blurry", "clip": ["4", 1]}}
+        }"#;
+        let workflow = format!(r#"{{"nodes": [{}]}}"#, "{},".repeat(400));
+        picture_with_text(&made.join("comfy.png"), &[("prompt", comfy), ("workflow", &workflow)]);
+        picture_with_text(
+            &elsewhere.join("a1111.png"),
+            &[("parameters", "a lighthouse\nNegative prompt: fog\nSteps: 30, Sampler: Euler a, Seed: 7")],
+        );
+        picture(&made.join("plain.png"), 4, 3);
+
+        let ui = window_with_home(&made, &home);
+        let (send, mut read) = futures_channel::mpsc::unbounded();
+        ui.ctx.with(|panes| panes.inspector.metadata = Some(send));
+        assert!(!ui.app.get_info_metadata(), "nothing selected");
+
+        // ComfyUI's graph, in labelled fields, then the chunks themselves.
+        click_and_read(&ui, "comfy.png", &mut read);
+        assert!(ui.app.get_info_metadata() && ui.app.get_info_meta_open());
+        let fields = meta_fields(&ui);
+        let labelled: Vec<(&str, &str)> =
+            fields.iter().take(7).map(|(_, label, value)| (label.as_str(), value.as_str())).collect();
+        assert_eq!(
+            labelled,
+            [
+                ("Prompt", "a fox in snow"),
+                ("Negative prompt", "blurry"),
+                ("Seed", "42"),
+                ("Steps", "20"),
+                ("CFG", "7.5"),
+                ("Sampler", "euler"),
+                ("Scheduler", "karras"),
+            ]
+        );
+        assert_eq!(fields[0].0, "COMFYUI");
+        let raw: Vec<&(String, String, String)> = fields.iter().skip_while(|(heading, ..)| heading != "RAW").collect();
+        assert_eq!(raw.iter().map(|(_, label, _)| label.as_str()).collect::<Vec<_>>(), ["prompt", "workflow"]);
+        assert!(raw[1].2.ends_with('…') && raw[1].2.chars().count() == 401, "a long value is cut short");
+        let full = ui.app.get_info_meta_fields().iter().find(|field| field.label == "workflow").expect("workflow").full;
+        assert_eq!(full, workflow.as_str(), "copy takes it whole");
+
+        // Copy puts a value on the clipboard: pasted into the filter here.
+        // Tall enough that every field is on screen, so the window has it.
+        ui.app.window().set_size(LogicalSize::new(980.0, 3000.0));
+        ElementHandle::find_by_accessible_label(&ui.app, "copy Seed")
+            .next()
+            .expect("a copy button")
+            .invoke_accessible_default_action();
+        ui.key_with_ctrl("f");
+        ui.key_with_ctrl("v");
+        assert_eq!(ui.app.get_filter_text(), "42");
+        ui.key(Key::Escape);
+
+        // A plain picture shows none.
+        click_and_read(&ui, "plain.png", &mut read);
+        assert!(!ui.app.get_info_metadata());
+        assert_eq!(meta_fields(&ui), Vec::new());
+
+        // Folded away, and remembered so.
+        click_and_read(&ui, "comfy.png", &mut read);
+        ui.app.invoke_toggle_meta();
+        assert!(ui.app.get_info_metadata() && !ui.app.get_info_meta_open());
+        assert!(ui.ctx.panes.borrow().snapshot().metadata_folded);
+        assert!(ElementHandle::find_by_accessible_label(&ui.app, "copy Seed").next().is_none());
+        ui.app.invoke_toggle_meta();
+        assert!(ui.app.get_info_meta_open());
+
+        // Outside your own folders too, the panel shown there: A1111's
+        // parameters.
+        ui.app.invoke_toggle_meta();
+        ui.ctx.act(|b| b.go(elsewhere.clone()));
+        ui.app.invoke_toggle_inspector();
+        click_and_read(&ui, "a1111.png", &mut read);
+        assert!(!ui.app.get_info_media(), "no tags or lineage here");
+        let fields = meta_fields(&ui);
+        assert_eq!(fields[0].0, "A1111");
+        assert_eq!(
+            fields.iter().take(5).map(|(_, label, value)| (label.as_str(), value.as_str())).collect::<Vec<_>>(),
+            [
+                ("Prompt", "a lighthouse"),
+                ("Negative prompt", "fog"),
+                ("Steps", "30"),
+                ("Sampler", "Euler a"),
+                ("Seed", "7")
+            ]
+        );
+        assert!(!ui.app.get_info_meta_open(), "still folded");
+        let mut next = Panes::new(browser_at(&made, Vec::new()), futures_channel::mpsc::unbounded().0);
+        next.recall(Some(&ui.ctx.panes.borrow().snapshot()));
+        assert!(next.inspector.meta_folded, "and so at the next launch");
     }
 
     #[test]

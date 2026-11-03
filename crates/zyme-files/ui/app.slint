@@ -13,7 +13,8 @@
 // pictures scrolls as one of ten. Space or a double-click on a picture shows
 // it large over its pane; the arrows step through the folder's pictures. The
 // inspector on the right (the info button, or I) shows the selection's tags
-// and lineage in your own folders, plain details elsewhere. TAGS, under the
+// and lineage in your own folders, plain details elsewhere, and one
+// picture's embedded metadata (a ComfyUI or A1111 recipe) anywhere. TAGS, under the
 // places, lists the tags in ~/Zyme with their counts; one opens a tag view,
 // its pictures from every folder, which takes no new folders, pastes or drops.
 // With nothing selected in a folder of your own, the inspector's PULL fetches
@@ -117,6 +118,16 @@ export struct LineStep {
     found: bool,
     thumb: image,
     has-thumb: bool,
+}
+
+// One field of the picture's embedded metadata. A non-empty `heading`
+// starts a new group: "COMFYUI", "A1111" or "RAW". `value` is what's shown,
+// cut short when long; `full` is what Copy puts on the clipboard.
+export struct MetaField {
+    heading: string,
+    label: string,
+    value: string,
+    full: string,
 }
 
 // Dragging, with Slint's DragArea and DropArea. On the Qt backend
@@ -1318,6 +1329,48 @@ component StepRow inherits HorizontalLayout {
     }
 }
 
+// A metadata field: its label and Copy, then its value, wrapped. Copy puts
+// the whole value on the system clipboard, through a hidden text input
+// (Slint's one way to it), and says "copied" until the fields change.
+component MetaLine inherits VerticalLayout {
+    in property <MetaField> field;
+    property <bool> copied;
+    spacing: 2px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.field.label;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+            // Out of the layout: only its clipboard is wanted.
+            copier := TextInput { visible: false; width: 0; height: 0; }
+        }
+        ZButton {
+            text: root.copied ? "copied" : "copy";
+            accessible-role: button;
+            accessible-label: "copy " + root.field.label;
+            accessible-action-default => { self.clicked(); }
+            clicked => {
+                copier.text = root.field.full;
+                copier.select-all();
+                copier.copy();
+                root.copied = true;
+            }
+        }
+    }
+    Text {
+        text: root.field.value;
+        font-family: Theme.mono;
+        font-size: Theme.text-xs;
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+}
+
 // A label and its value, one line: SIZE 2.1 MB.
 component Detail inherits HorizontalLayout {
     in property <string> label;
@@ -1341,7 +1394,9 @@ component Detail inherits HorizontalLayout {
 // folders) a selection of pictures shows its tags, edited for all of them at
 // once, and one picture its lineage: a strip for the piece and one per
 // sourced layer, or where it was fetched from. Elsewhere, and for what isn't
-// a picture, only the plain details. With nothing selected, the open
+// a picture, only the plain details. One picture anywhere also shows the
+// metadata embedded in it, if any (a ComfyUI or A1111 recipe), under the
+// lineage. With nothing selected, the open
 // folder's name and how many pictures it holds.
 component Inspector inherits VerticalLayout {
     // How many are selected; 0 shows the folder.
@@ -1364,6 +1419,12 @@ component Inspector inherits VerticalLayout {
     in property <[SelectedTag]> tags;
     in property <bool> lineage;
     in property <[LineStep]> steps;
+    // One picture's embedded metadata, wherever it is, when it has some;
+    // folded away when `meta-open` is off (remembered in files.json).
+    in property <bool> metadata;
+    in property <bool> meta-open;
+    in property <[MetaField]> meta-fields;
+    callback toggle-meta();
     // Pull, at the bottom: offered with nothing selected in a folder of your
     // own, and shown wherever the window is while one runs. `pull-status` is
     // its progress, or how the last one into this folder went.
@@ -1501,6 +1562,37 @@ component Inspector inherits VerticalLayout {
                 spacing: 6px;
                 if step.heading != "": Label { text: step.heading; height: 22px; }
                 StepRow { step: step; }
+            }
+
+            // Metadata, under the lineage and scrolling with it: a heading
+            // that folds it, then each group's fields.
+            if root.metadata: VerticalLayout {
+                spacing: 10px;
+                padding-top: root.lineage ? 4px : 0px;
+                HRule { }
+                Rectangle {
+                    height: 22px;
+                    accessible-role: button;
+                    accessible-label: root.meta-open ? "fold metadata" : "unfold metadata";
+                    accessible-action-default => { root.toggle-meta(); }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Label { text: "METADATA"; }
+                        Label { text: root.meta-open ? "▾" : "▸"; horizontal-stretch: 1; }
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-meta(); root.done(); }
+                    }
+                }
+                if root.meta-open: VerticalLayout {
+                    spacing: 10px;
+                    for field in root.meta-fields: VerticalLayout {
+                        spacing: 6px;
+                        if field.heading != "": Label { text: field.heading; height: 22px; }
+                        MetaLine { field: field; }
+                    }
+                }
             }
         }
     }
@@ -1666,6 +1758,9 @@ export component App inherits AppWindow {
     in property <[SelectedTag]> info-tags;
     in property <bool> info-lineage;
     in property <[LineStep]> info-steps;
+    in property <bool> info-metadata;
+    in property <bool> info-meta-open: true;
+    in property <[MetaField]> info-meta-fields;
     in property <string> info-folder;
     // Pull (`Pull`): browsing only, never while picking or saving.
     in property <bool> info-pull;
@@ -1674,6 +1769,7 @@ export component App inherits AppWindow {
     in property <bool> info-pull-alarm;
     in-out property <string> info-pull-count: "50";
     callback toggle-inspector();
+    callback toggle-meta();
     callback add-tag(string);
     callback remove-tag(string);
     callback show-in-folder();
@@ -2164,6 +2260,10 @@ export component App inherits AppWindow {
                     tags: root.info-tags;
                     lineage: root.info-lineage;
                     steps: root.info-steps;
+                    metadata: root.info-metadata;
+                    meta-open: root.info-meta-open;
+                    meta-fields: root.info-meta-fields;
+                    toggle-meta => { root.toggle-meta(); }
                     pull: root.info-pull;
                     pulling: root.info-pulling;
                     pull-status: root.info-pull-status;

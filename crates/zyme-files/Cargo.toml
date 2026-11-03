@@ -1,6 +1,6 @@
 [package]
 name = "zyme-files"
-version = "0.15.0"
+version = "0.16.0"
 description = "Zyme OS file browser: browse, open and choose files, in the desktop language"
 edition.workspace = true
 license.workspace = true
@@ -28,6 +28,10 @@ zyme-thumbs = { path = "../zyme-thumbs" }
 # Lineage, in the inspector: derived_from, read from .zyme
 # manifests.
 zyme-format = { path = "../zyme-format" }
+# Metadata, in the inspector: the text chunks a PNG carries (ComfyUI's and
+# A1111's recipes among them), read with the png crate the thumbnails already
+# link. A JPEG's EXIF, XMP and comment are read by hand (`metadata`).
+png = "0.18"
 # A folder renamed or moved is followed in the central input/output config.
 zyme-io = { path = "../zyme-io" }
 # The shared clipboard: a small JSON file every Zyme process reads.

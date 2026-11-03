@@ -8,7 +8,8 @@
 //!
 //! And what Files knows about pictures: their `tags` (`.zyme-library.json`
 //! beside them, the name kept from the retired library), where each was
-//! fetched from (`provenance`) and what each was made from (`lineage`).
+//! fetched from (`provenance`), what each was made from (`lineage`) and what
+//! each carries inside it, ComfyUI's and A1111's recipes among it (`metadata`).
 //! Moved here from the library when it merged into Files
 //! (`decisions-log.md`, 2026-10-23). So was `pull`,
 //! fetching pictures from the server into a folder, by hand (the `pull`
@@ -17,6 +18,7 @@
 pub mod clipboard;
 pub mod lineage;
 pub mod listing;
+pub mod metadata;
 pub mod ops;
 pub mod provenance;
 #[cfg(feature = "pull")]
