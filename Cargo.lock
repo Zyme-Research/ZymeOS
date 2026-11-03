@@ -7066,7 +7066,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.17.2"
+version = "0.18.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7120,6 +7120,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "zyme-look"
+version = "0.1.0"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "i-slint-backend-testing",
+ "image",
+ "slint",
+ "slint-build",
+ "zyme-app",
+ "zyme-files",
+ "zyme-thumbs",
+]
+
+[[package]]
 name = "zyme-matte"
 version = "0.1.1"
 dependencies = [
@@ -7148,7 +7163,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-session"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "zyme-io",
 ]

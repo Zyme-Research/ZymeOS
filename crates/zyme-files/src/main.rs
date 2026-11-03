@@ -81,11 +81,15 @@
 //! remembered in `files.json`; one never set is a grid inside `~/Zyme` and a
 //! list elsewhere.
 //!
-//! Space or a double-click on a picture (PNG, JPEG, WebP, a `.zyme` piece
-//! flattened) shows it large over its pane, read on a thread of its own as
-//! the library does; Left and Right step to the previous or next picture in
-//! the listing's order, and Esc, Space or a click close it, leaving that
-//! picture selected. Never while picking or saving.
+//! A double-click or Enter on a picture (PNG, JPEG, WebP, a `.zyme` piece
+//! flattened) opens it in Look (`zyme-look`), fullscreen, handed the
+//! pictures the listing shows in its order so its arrows step as Files'
+//! would (`zyme_files::look`). Space is the quick look: the picture large
+//! over its pane, read on a thread of its own as the library did; Left and
+//! Right step to the previous or next picture in the listing's order, and
+//! Esc, Space or a click close it, leaving that picture selected. Where
+//! Look can't be started, a double-click shows the large view instead.
+//! Never while picking or saving.
 //!
 //! The inspector on the right ([`inspector`]) shows the active pane's
 //! selection: its tags and lineage in your own folders, plain details
@@ -152,6 +156,7 @@ use slint::{
 
 use zyme_files::clipboard::{self, Clip, Clipboard, Pasted};
 use zyme_files::listing::{self, Column, Entry, Stamp};
+use zyme_files::look;
 use zyme_files::ops::{self, Paste, TrashItem};
 use zyme_thumbs::{self as thumbs, RgbaImage, Thumbnailer};
 
@@ -193,11 +198,6 @@ type OnScreen = [Option<(usize, usize)>; 2];
 /// Each pane's grid picture box, when the window laid it out while the panes
 /// were busy.
 type Fitted = [Option<(f32, f32)>; 2];
-
-/// What the large view shows: PNG, JPEG, WebP and `.zyme` pieces, flattened.
-fn is_picture(entry: &Entry) -> bool {
-    !entry.dir && matches!(entry.kind.as_str(), "png" | "jpg" | "jpeg" | "webp" | "zyme")
-}
 
 fn to_image(pixels: &RgbaImage) -> Image {
     Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height()))
@@ -478,6 +478,11 @@ struct Browser {
     /// Where pictures read for the large view go, from their thread. Without
     /// it (in tests) they're read in place.
     pictures: Option<futures_channel::mpsc::UnboundedSender<View>>,
+    /// Browsing in a real window: a double-click or Enter on a picture
+    /// starts Look. Off in tests, which find what Look would have been
+    /// handed (the picture, then the pictures in order) in `handed`.
+    look: bool,
+    handed: Vec<(PathBuf, Vec<PathBuf>)>,
     rows: Rc<VecModel<Row>>,
     /// The path along the top, and the sidebar with this folder marked in
     /// it: rebuilt with the rows.
@@ -558,6 +563,8 @@ impl Browser {
             viewing: None,
             view: None,
             pictures: None,
+            look: false,
+            handed: Vec::new(),
             rows: Rc::new(VecModel::default()),
             crumbs_model: Rc::new(VecModel::default()),
             places_model: Rc::new(VecModel::default()),
@@ -583,6 +590,7 @@ impl Browser {
         pane.size = self.size;
         pane.scale = self.scale;
         pane.pictures.clone_from(&self.pictures);
+        pane.look = self.look;
         pane.tagged.clone_from(&self.tagged);
         pane.roles.clone_from(&self.roles);
         pane
@@ -1045,8 +1053,8 @@ impl Browser {
         self.selection = self.shown.iter().map(|&i| self.entries[i].path.clone()).collect();
     }
 
-    /// Double-click or Enter: into a folder, a picture shown large, or open
-    /// (or pick) a file.
+    /// Double-click or Enter: into a folder, a picture opened in Look, or
+    /// open (or pick) a file.
     fn activate(&mut self, index: usize) {
         let Some(&i) = self.shown.get(index) else { return };
         let entry = &self.entries[i];
@@ -1065,11 +1073,34 @@ impl Browser {
                 // Ends `App::run`; main prints the choice.
                 let _ = slint::quit_event_loop();
             }
-        } else if is_picture(entry) {
+        } else if entry.viewable() {
             let path = entry.path.clone();
-            self.open_view(path);
+            self.look_at(path);
         } else if let Err(err) = open::that_detached(&entry.path) {
             self.error = format!("can't open {}: {err}", entry.name);
+        }
+    }
+
+    /// Opens `path` in Look (`zyme-look`), fullscreen, selected here, with
+    /// the pictures the listing shows in its order, so Look's arrows step
+    /// as the large view's do (`zyme_files::look`). Where Look can't be
+    /// started (an install without it, or a build from source that hasn't
+    /// built it), the large view shows it instead.
+    fn look_at(&mut self, path: PathBuf) {
+        let order: Vec<PathBuf> = self
+            .shown
+            .iter()
+            .map(|&i| &self.entries[i])
+            .filter(|entry| entry.viewable())
+            .map(|entry| entry.path.clone())
+            .collect();
+        if !self.look {
+            self.select_only(path.clone());
+            self.handed.push((path, order));
+        } else if look::start(&path, &order).is_ok() {
+            self.select_only(path);
+        } else {
+            self.open_view(path);
         }
     }
 
@@ -1083,7 +1114,7 @@ impl Browser {
             .cursor
             .as_deref()
             .and_then(|path| self.entry(path))
-            .filter(|entry| is_picture(entry))
+            .filter(|entry| entry.viewable())
             .map(|entry| entry.path.clone())
         {
             self.open_view(path);
@@ -1131,7 +1162,7 @@ impl Browser {
     /// listing's order, past anything that isn't one. At either end it stays.
     fn view_step(&mut self, forward: bool) {
         let Some(at) = self.viewing.as_deref().and_then(|path| self.index_of(path)) else { return };
-        let picture = |&&i: &&usize| is_picture(&self.entries[i]);
+        let picture = |&&i: &&usize| self.entries[i].viewable();
         let next = if forward {
             self.shown[at + 1..].iter().find(picture)
         } else {
@@ -2739,6 +2770,7 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     // The large view is for browsing; the pickers stay as they were.
     if !choosing {
         browser.pictures = Some(pictures);
+        browser.look = true;
     }
     app.set_separator(std::path::MAIN_SEPARATOR_STR.into());
     if options.saving {
@@ -4180,15 +4212,27 @@ mod tests {
         ui.key(Key::Space);
         assert!(!state().viewing);
 
-        // A double-click on a picture shows it large, on a folder opens it.
+        // A double-click on a picture opens it in Look, handed the folder's
+        // pictures in the listing's order; on a folder it goes in.
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
         for _ in 0..2 {
             ui.press("c.png");
             ui.release_at(ui.grip("c.png"));
         }
-        assert!(state().viewing);
-        assert_eq!(state().view_name, "c.png");
-        ui.key(Key::Escape);
+        assert!(!state().viewing, "not the large view");
+        let in_order: Vec<PathBuf> = ["a.png", "c.png", "d.png"].iter().map(|name| scratch.0.join(name)).collect();
+        assert_eq!(ui.ctx.panes.borrow().active().handed, [(scratch.0.join("c.png"), in_order.clone())]);
+        assert_eq!(ui.selected(), [scratch.0.join("c.png")]);
+        // So does Enter, in the listing's order as sorted now: by name,
+        // descending.
+        ui.ctx.act(|b| {
+            b.handed.clear();
+            b.sort_by(Column::Name);
+        });
+        ui.key(Key::Return);
+        let reversed: Vec<PathBuf> = in_order.iter().rev().cloned().collect();
+        assert_eq!(ui.ctx.panes.borrow().active().handed, [(scratch.0.join("c.png"), reversed)]);
+        ui.ctx.act(|b| b.sort_by(Column::Name));
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
         for _ in 0..2 {
             ui.press("sub");

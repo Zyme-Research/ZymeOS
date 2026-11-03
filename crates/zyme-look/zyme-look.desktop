@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Look
+Comment=One picture fullscreen, stepping through its folder
+Exec=zyme-look %f
+Terminal=false
+Categories=Graphics;Viewer;
+MimeType=image/png;image/jpeg;image/webp;
+X-Zyme-Glyph=Lo

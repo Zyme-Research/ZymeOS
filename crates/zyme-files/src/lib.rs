@@ -3,7 +3,8 @@
 //! it (`ops`: new folders, renames, copy, move and trash). The shell's
 //! desktop uses both on `~/Desktop`, so the desktop and `zyme-files` agree on
 //! what a folder holds, how a name is made free and where a file goes when
-//! it's thrown away. `clipboard` is the cut-and-copy both share, across
+//! it's thrown away. `look` hands a picture to Look (`zyme-look`), with
+//! the pictures to step through in order. `clipboard` is the cut-and-copy both share, across
 //! processes, so a file cut in one pastes in the other.
 //!
 //! And what Files knows about pictures: their `tags` (`.zyme-library.json`
@@ -18,6 +19,7 @@
 pub mod clipboard;
 pub mod lineage;
 pub mod listing;
+pub mod look;
 pub mod metadata;
 pub mod ops;
 pub mod provenance;

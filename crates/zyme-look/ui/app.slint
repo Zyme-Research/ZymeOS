@@ -1,0 +1,148 @@
+import { Theme, AppWindow } from "@zyme/theme.slint";
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+// One picture on the ground, and under it a solid strip with its name,
+// where it is in the order and the zoom: captions go outside the art
+// (`core/app-feel.md` §3.6). Rust holds the camera; this draws what it says
+// and reports the wheel, the drag and the keys.
+export component App inherits AppWindow {
+    title: root.name == "" ? "Look" : root.name + " · Look";
+    preferred-width: 1200px;
+    preferred-height: 800px;
+
+    // The picture showing, once read, and its place on screen in logical
+    // pixels from the picture area's top left.
+    in property <image> picture;
+    in property <bool> ready;
+    // It couldn't be read: said where it would be.
+    in property <bool> failed;
+    in property <length> picture-x;
+    in property <length> picture-y;
+    in property <length> picture-width;
+    in property <length> picture-height;
+    // Past 100%: its pixels show as squares.
+    in property <bool> pixelated;
+    in property <string> name;
+    // "3 / 41": its place in the order.
+    in property <string> position;
+    // "100%".
+    in property <string> zoom;
+
+    // The picture area's size, for the camera.
+    callback resized(length, length);
+    // A wheel turn at a point, by its vertical delta.
+    callback wheel(length, length, length);
+    // A drag on the picture area, from its press.
+    callback pressed(length, length);
+    callback dragged(length, length);
+    callback released();
+    // A key-down, to Rust: true if something took it.
+    callback dispatch(string) -> bool;
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if root.dispatch(event.text) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            area := Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+                accessible-role: image;
+                accessible-label: "picture";
+                accessible-description: root.name;
+                changed width => { root.resized(self.width, self.height); }
+                changed height => { root.resized(self.width, self.height); }
+                init => { root.resized(self.width, self.height); }
+
+                // A picture shows itself: the work carries the colour.
+                if root.ready: Image {
+                    x: root.picture-x;
+                    y: root.picture-y;
+                    width: root.picture-width;
+                    height: root.picture-height;
+                    source: root.picture;
+                    image-fit: fill;
+                    image-rendering: root.pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
+                }
+                if !root.ready: Text {
+                    text: root.failed ? "can't show " + root.name : "…";
+                    font-family: Theme.mono;
+                    font-size: Theme.text-md;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                TouchArea {
+                    mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.default;
+                    pointer-event(event) => {
+                        if event.button == PointerEventButton.left {
+                            if event.kind == PointerEventKind.down {
+                                keys.focus();
+                                root.pressed(self.mouse-x, self.mouse-y);
+                            } else if event.kind == PointerEventKind.up {
+                                root.released();
+                            }
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            root.dragged(self.mouse-x, self.mouse-y);
+                        }
+                    }
+                    // The wheel zooms toward the cursor: there's nothing
+                    // else here to scroll.
+                    scroll-event(event) => {
+                        root.wheel(self.mouse-x, self.mouse-y, event.delta-y);
+                        accept
+                    }
+                }
+            }
+
+            Rectangle { height: Theme.hairline; background: Theme.line; }
+
+            HorizontalLayout {
+                height: Theme.control;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 16px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.name;
+                    font-size: Theme.text-sm;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.position;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.zoom;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    min-width: 40px;
+                    horizontal-alignment: right;
+                }
+                Label { text: "← → TO STEP · 0 FIT · 1 100% · F FULLSCREEN · ESC"; }
+            }
+        }
+    }
+}

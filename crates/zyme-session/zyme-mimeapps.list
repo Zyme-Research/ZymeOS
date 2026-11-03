@@ -1,0 +1,8 @@
+# The Zyme session's default apps, read by xdg-open and GLib in a session
+# whose XDG_CURRENT_DESKTOP is Zyme (the freedesktop MIME apps spec reads
+# $XDG_CONFIG_DIRS/zyme-mimeapps.list before mimeapps.list). A person's own
+# ~/.config/mimeapps.list still wins. Installed as /etc/xdg/zyme-mimeapps.list.
+[Default Applications]
+image/png=zyme-look.desktop
+image/jpeg=zyme-look.desktop
+image/webp=zyme-look.desktop

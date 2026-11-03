@@ -38,6 +38,12 @@ impl Entry {
         self.name.starts_with('.')
     }
 
+    /// A picture to look at: PNG, JPEG, WebP or a `.zyme` piece (shown
+    /// flattened). What Files' large view and Look (`zyme-look`) show.
+    pub fn viewable(&self) -> bool {
+        !self.dir && VIEWABLE.contains(&self.kind.as_str())
+    }
+
     /// What a grid cell shows in place of an icon: the extension as type.
     pub fn glyph(&self) -> String {
         match self.kind.as_str() {
@@ -46,6 +52,9 @@ impl Entry {
         }
     }
 }
+
+/// The kinds [`Entry::viewable`] takes, by lowercase extension.
+const VIEWABLE: [&str; 5] = ["png", "jpg", "jpeg", "webp", "zyme"];
 
 /// Reads `dir`, following links so a link to a folder opens like one. A
 /// broken link still shows, as a file.
