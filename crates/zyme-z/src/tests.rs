@@ -487,8 +487,12 @@ fn selections_through_the_keys() {
     });
     assert!(studio.canvas.select(half, Combine::Replace));
     studio.canvas.feather = 4.0;
+    // Shift + F6 (and Select ▸ Feather…) asks for the radius first; the
+    // sheet's Feather feathers by it.
     let shift_f6 = char::from(Key::F6).to_string();
-    assert_eq!(key(&mut studio, &shift_f6, false, true), Then::Show);
+    assert_eq!(key(&mut studio, &shift_f6, false, true), Then::FeatherSheet(true));
+    assert_eq!(studio.menu("select.feather"), Then::FeatherSheet(true));
+    assert!(studio.feather_by(4.0));
     let mid = (rect.x0 + rect.x1) / 2;
     let edge = studio.canvas.selection().map_or(0, |selection| selection.at(mid, (rect.y0 + rect.y1) / 2));
     assert!(edge > 0 && edge < 255, "feathered: {edge}");
@@ -616,7 +620,10 @@ fn marquee_and_lasso_in_every_mode() {
         assert_eq!(key(&mut studio, "j", true, false), Then::Show);
         assert_eq!(studio.canvas.piece.doc.layers.len(), count + 1, "{what}: copied up");
         studio.canvas.piece.choose(0);
-        assert!(studio.select(SelectKey::Delete), "{what}: deleted through it");
+        let before = studio.canvas.piece.layer().map(|layer| layer.pixels().clone());
+        assert_eq!(studio.menu("edit.clear"), Then::Show);
+        let after = studio.canvas.piece.layer().map(|layer| layer.pixels().clone());
+        assert!(after != before, "{what}: Edit ▸ Clear deleted through it");
 
         // The settings' feather and anti-alias reach the mask.
         let finish = studio.finish().expect("a selection tool");
@@ -756,7 +763,7 @@ fn masks_through_z() {
     let pixels = studio.canvas.piece.layer().map(|layer| layer.pixels().clone());
 
     // No mask yet: its thumbnail isn't there to target, and the commands say so.
-    assert!(!studio.mask_op(MaskOp::Invert));
+    assert_eq!(studio.menu("layer.mask.invert"), Then::Nothing);
     assert_eq!(studio.status, "This layer has no mask.");
     assert!(studio.thumb(0, true, false) && !studio.canvas.piece.on_mask());
     assert_eq!(key(&mut studio, "x", false, false), None, "X is nothing off a mask");
@@ -765,8 +772,8 @@ fn masks_through_z() {
     let (width, height) = studio.canvas.piece.size();
     let half = image::GrayImage::from_fn(width, height, |x, _| image::Luma([if (x as i32) < mid { 255 } else { 0 }]));
     assert!(studio.canvas.select(half, Combine::Replace));
-    assert!(studio.mask_op(MaskOp::Add));
-    assert!(!studio.mask_op(MaskOp::Add));
+    assert_eq!(studio.menu("layer.add-mask"), Then::Show);
+    assert_eq!(studio.menu("layer.add-mask"), Then::Nothing);
     assert_eq!(studio.status, "This layer has a mask already.");
     assert_eq!((shows(&mut studio, cx - 50.0), shows(&mut studio, cx + 50.0)), (255, 0));
 
@@ -808,14 +815,26 @@ fn masks_through_z() {
     assert_eq!(key(&mut studio, "z", true, false), Some(Then::Show));
     assert_eq!(shows(&mut studio, cx - 45.0), hidden, "undone: on again");
 
-    // Invert, Apply and Delete, each undone.
-    for op in [MaskOp::Invert, MaskOp::Apply, MaskOp::Delete] {
+    // Layer ▸ Mask ▸ Invert, Disable, Apply and Delete, each undone.
+    for id in ["layer.mask.invert", "layer.mask.toggle", "layer.mask.apply", "layer.mask.delete"] {
         let before = studio.canvas.piece.doc.clone();
-        assert!(studio.mask_op(op), "{op:?}");
-        assert!(studio.canvas.piece.doc != before, "{op:?} changed the piece");
+        assert_eq!(studio.menu(id), Then::Show, "{id}");
+        assert!(studio.canvas.piece.doc != before, "{id} changed the piece");
         assert_eq!(key(&mut studio, "z", true, false), Some(Then::Show));
-        assert!(studio.canvas.piece.doc.layers == before.layers, "{op:?} undone");
+        assert!(studio.canvas.piece.doc.layers == before.layers, "{id} undone");
     }
+    // View alone and back, and Load as selection.
+    assert_eq!(studio.menu("layer.mask.view"), Then::Show);
+    assert!(studio.canvas.piece.viewing_mask());
+    assert_eq!(studio.menu("layer.mask.view"), Then::Show);
+    assert!(!studio.canvas.piece.viewing_mask());
+    studio.canvas.select(image::GrayImage::from_pixel(width, height, image::Luma([255])), Combine::Replace);
+    assert_eq!(studio.menu("select.deselect"), Then::Show);
+    assert_eq!(studio.menu("layer.mask.load"), Then::Show, "loads");
+    let shown = studio.canvas.piece.layer().and_then(|layer| layer.mask.clone()).expect("a mask");
+    let loaded = studio.canvas.selection().map_or(0, |selection| selection.at(cx as i32 - 45, cy as i32));
+    assert_eq!(loaded, shown.at(i64::from(cx as i32 - 45 - rect.x0), i64::from(cy as i32 - rect.y0)));
+    assert_eq!(studio.menu("select.deselect"), Then::Show);
     // The pixels' thumbnail goes back to them.
     assert!(studio.thumb(0, false, false) && !studio.canvas.piece.on_mask());
 
@@ -834,17 +853,27 @@ fn masks_through_z() {
     assert!(studio.thumb(0, true, false) && studio.canvas.piece.viewing_mask(), "Alt + click views it");
     assert!(studio.thumb(0, true, false) && !studio.canvas.piece.viewing_mask(), "and again goes back");
     studio.canvas.alt.set(false);
-    assert!(studio.mask_op(MaskOp::Delete));
-    // Alt + Add mask hides the selection.
+    assert_eq!(studio.menu("layer.mask.delete"), Then::Show);
+    // Layer ▸ Add mask, hiding: the selection hidden.
     assert!(studio.canvas.select(
         image::GrayImage::from_fn(width, height, |x, _| image::Luma([if (x as i32) < mid { 255 } else { 0 }])),
         Combine::Replace
     ));
+    assert_eq!(studio.menu("layer.add-hiding-mask"), Then::Show);
+    assert_eq!((shows(&mut studio, cx - 50.0), shows(&mut studio, cx + 50.0)), (0, 255), "hidden inside");
+    // The options bar's Mask, with a mask: the selection replaces it; so
+    // does Layer ▸ Mask ▸ Replace with selection, once it's changed.
+    assert_eq!(studio.menu("layer.selection-mask"), Then::Show, "with a mask: the selection replaces it");
+    assert_eq!((shows(&mut studio, cx - 50.0), shows(&mut studio, cx + 50.0)), (255, 0));
+    assert_eq!(studio.menu("layer.mask.from-selection"), Then::Nothing);
+    assert_eq!(studio.status, "The mask is the selection already.");
+    assert_eq!(studio.menu("layer.mask.delete"), Then::Show);
+    // Without one, Alt + the options bar's Mask hides it, as Alt + click did.
     studio.canvas.alt.set(true);
-    assert!(studio.add_mask());
+    assert_eq!(studio.menu("layer.selection-mask"), Then::Show);
     studio.canvas.alt.set(false);
     assert_eq!((shows(&mut studio, cx - 50.0), shows(&mut studio, cx + 50.0)), (0, 255), "hidden inside");
-    assert!(studio.add_mask(), "with a mask: the selection replaces it");
+    assert_eq!(studio.menu("layer.selection-mask"), Then::Show);
     assert_eq!((shows(&mut studio, cx - 50.0), shows(&mut studio, cx + 50.0)), (255, 0));
 
     // A masked piece saves and loads back the same.
@@ -855,7 +884,7 @@ fn masks_through_z() {
     assert!(zyme_format::flatten(&loaded) == flat(&mut studio), "and flattens as it showed");
 
     // Cut, Mod + Shift + J: a masked copy of the whole layer.
-    assert!(studio.mask_op(MaskOp::Delete));
+    assert_eq!(studio.menu("layer.mask.delete"), Then::Show);
     let source = studio.canvas.piece.layer().map(|layer| layer.pixels().clone());
     assert_eq!(key(&mut studio, "J", true, true), Some(Then::Show));
     let copy = studio.canvas.piece.layer().expect("the copy");
@@ -1346,14 +1375,15 @@ fn mirror_through_z() {
 
     // Both axes: three twins of a fresh layer, four-way.
     assert_eq!(key(&mut studio, "y", false, false), Then::Show);
-    assert!(studio.choose_axis(2) && !studio.choose_axis(2));
+    assert_eq!(studio.menu("image.axis-2"), Then::Show, "Image ▸ Mirror ▸ Both axes");
+    assert_eq!(studio.menu("image.axis-2"), Then::Nothing, "already");
     assert!(!studio.choose_axis(9));
     studio.canvas.piece.place(
         "other".to_owned(),
         RgbaImage::from_pixel(40, 30, image::Rgba([1, 2, 3, 255])),
         String::new(),
     );
-    assert!(studio.mirror_duplicate());
+    assert_eq!(studio.menu("image.mirror-duplicate"), Then::Show);
     assert_eq!(studio.canvas.piece.doc.layers.len(), 6);
     assert_eq!(studio.canvas.mirror_guide(), (true, true));
 
@@ -1473,7 +1503,7 @@ fn layers_reorder_by_key_and_by_drag() {
         studio.canvas.piece.place(name.to_owned(), pixels, String::new());
     }
     studio.canvas.piece.choose(0);
-    assert!(studio.mask_op(MaskOp::Add));
+    assert_eq!(studio.menu("layer.add-mask"), Then::Show);
     let current = |studio: &Studio| studio.canvas.piece.layer().map(|layer| layer.props.name.clone());
 
     assert_eq!(key(&mut studio, "]", false), Then::Show);
@@ -1559,7 +1589,7 @@ fn several_layers_act_together_through_z() {
     assert_eq!(key(&mut studio, "z", true), Then::Show);
     assert_eq!(corners(&studio), start, "one step");
 
-    assert!(studio.flip(true));
+    assert_eq!(studio.menu("layer.flip-h"), Then::Show);
     assert!(corners(&studio) != start, "flipped across the joint bounds");
     key(&mut studio, "z", true);
     assert_eq!(corners(&studio), start);
@@ -1588,7 +1618,7 @@ fn several_layers_act_together_through_z() {
     assert_eq!(studio.status, "Moved 2 layers.");
     key(&mut studio, "z", true);
 
-    assert!(studio.delete_layers());
+    assert_eq!(studio.menu("layer.delete"), Then::Show);
     assert_eq!(names(&studio), ["two"]);
     assert_eq!(studio.status, "Deleted 2 layers.");
     key(&mut studio, "z", true);
@@ -1652,7 +1682,7 @@ fn merges_through_z() {
     assert_eq!(studio.status, "Merged 2 visible layers.");
     undo(&mut studio);
 
-    assert!(studio.merge(Merge::Flatten));
+    assert_eq!(studio.menu("layer.flatten"), Then::Show);
     assert_eq!(names(&studio), [zyme_canvas::piece::FLATTENED]);
     assert_eq!(studio.status, "Flattened the image.");
     assert_eq!(studio.canvas.piece.doc.layers[0].pixels().dimensions(), studio.canvas.piece.size());
@@ -2170,4 +2200,82 @@ fn a_row_dragged_in_the_window_reorders_and_lets_its_file_go() {
     assert_eq!((app.get_drag_row(), app.get_drag_to()), (-1, -1));
     assert!(app.global::<CanvasState>().get_takes_drops());
     assert!(none_offered(), "let go inside Z, the file goes");
+}
+
+/// The menu bar in the window ([121], on the testing backend): a press on
+/// Layer opens its menu, and Flip horizontal there flips the layer through
+/// `menu-chosen`, as the key would; F10's `open-menus` opens File; a layer
+/// row's right-click has the same Layer items, Duplicate among them; and
+/// Select ▸ Feather… opens the feather sheet, whose Feather feathers.
+#[test]
+fn the_menus_reach_the_studio_through_the_window() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
+    let studio = Rc::new(RefCell::new(studio_with_a_layer()));
+    wire_menus(&app, &studio);
+    show(&app, &studio.borrow());
+    let centre = |label: &str| {
+        let found = ElementHandle::find_by_accessible_label(&app, label)
+            .find(|element| element.size().width > 0.0)
+            .unwrap_or_else(|| panic!("{label} shows"));
+        let (at, size) = (found.absolute_position(), found.size());
+        LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+    };
+    let press = |position: LogicalPosition, button: PointerEventButton| {
+        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        slint::platform::update_timers_and_animations();
+        app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+        app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        slint::platform::update_timers_and_animations();
+    };
+    let click = |label: &str| press(centre(label), PointerEventButton::Left);
+    let pixels = || studio.borrow().canvas.piece.layer().map(|layer| layer.pixels().clone());
+
+    assert_eq!(app.get_open_menu(), -1);
+    click("Layer");
+    assert_eq!(app.get_open_menu(), 3, "Layer is the fourth menu");
+    let before = pixels();
+    click("Flip horizontal");
+    assert_eq!(app.get_open_menu(), -1, "choosing closes it");
+    let after = pixels();
+    assert!(after != before, "flipped through the menu");
+    assert_eq!(studio.borrow().status, "Flipped horizontal.");
+
+    app.invoke_open_menus();
+    assert_eq!(app.get_open_menu(), 0, "F10's open-menus opens File");
+    app.window().dispatch_event(WindowEvent::KeyPressed { text: char::from(slint::platform::Key::Escape).into() });
+    assert_eq!(app.get_open_menu(), -1);
+
+    // A layer row's right-click: the Layer items.
+    let row = ElementHandle::find_by_element_id(&app, "App::row-touch").next().expect("a row");
+    let (at, size) = (row.absolute_position(), row.size());
+    press(LogicalPosition::new(at.x + size.width - 20.0, at.y + size.height / 2.0), PointerEventButton::Right);
+    click("Duplicate layer");
+    assert_eq!(studio.borrow().canvas.piece.doc.layers.len(), 2, "duplicated from the row's menu");
+
+    // Select ▸ All, then Select ▸ Feather… and the sheet's Feather.
+    click("Select");
+    click("All");
+    assert!(app.get_has_selection());
+    {
+        // The left half, which a feather softens.
+        let mut s = studio.borrow_mut();
+        let (width, height) = s.canvas.piece.size();
+        let half = image::GrayImage::from_fn(width, height, |x, _| image::Luma([if x < width / 2 { 255 } else { 0 }]));
+        assert!(s.canvas.select(half, zyme_canvas::Combine::Replace));
+    }
+    click("Select");
+    click("Feather…");
+    assert!(app.get_feather_open(), "the sheet asks for the radius");
+    let mask = studio.borrow().canvas.selection().map(|selection| selection.mask().clone());
+    app.set_feather(8.0);
+    app.invoke_feather_accepted();
+    app.invoke_close_feather_sheet();
+    assert!(!app.get_feather_open());
+    assert_eq!(studio.borrow().canvas.feather, 8.0);
+    assert!(studio.borrow().canvas.selection().map(|selection| selection.mask().clone()) != mask, "feathered");
 }

@@ -40,6 +40,10 @@ export component ZSlider inherits Rectangle {
     in property <float> minimum: 0;
     in property <float> maximum: 1;
     in property <bool> integer;
+    // The label's and the value's columns: narrower in a bar of options
+    // (Z's options bar) than in a panel.
+    in property <length> label-width: 76px;
+    in property <length> value-width: 52px;
     callback changed(float);
     // The track let go after a press: a drag (or a click) is over.
     callback released();
@@ -59,7 +63,7 @@ export component ZSlider inherits Rectangle {
         spacing: 10px;
 
         Text {
-            width: 76px;
+            width: root.label-width;
             text: root.label;
             font-size: Theme.text-xs;
             color: Theme.muted;
@@ -107,7 +111,7 @@ export component ZSlider inherits Rectangle {
         }
 
         Text {
-            width: 52px;
+            width: root.value-width;
             text: root.integer ? round(root.value) : root.value.to-fixed(2);
             font-family: Theme.mono;
             font-size: Theme.text-sm;

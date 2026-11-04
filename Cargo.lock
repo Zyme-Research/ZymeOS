@@ -7007,7 +7007,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "futures-channel",
  "qttypes",
@@ -7226,7 +7226,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-z"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "futures-channel",
  "i-slint-backend-testing",

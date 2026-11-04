@@ -1,54 +1,51 @@
 // Z: the master canvas app, every canvas tool with no limits (apps/z.md).
 // Promise's window without its opinion: the tools run down the left and
 // never fade; the canvas is in the middle, a page on a pasteboard under the
-// camera (`@zyme/canvas.slint`, shared with Promise); the tool's settings
-// and the layers are on the right. Import (at random from the input folder),
-// Shape (U) has a picker of mask shapes (the primitives and the .zb in the
-// shape library) and saves new ones from the layer's alpha or brightness
-// (with a threshold and softness) or from the selection.
-// Marquee and Lasso have a mode switch (rectangle or ellipse; freehand,
-// polygon or magnetic, which adds a width and a contrast), a feather and
-// anti-alias in the tool's settings; Quick (a
-// brush, with a size) and Wand add a tolerance, and Wand a Contiguous
-// toggle.
-// Every selection tool has Photoshop's mode switch (New, Add, Subtract,
-// Intersect: how a selection meets the one there is with nothing held;
-// Shift, Alt and both override it) ([96]).
-// The SELECTION panel shows only while something is selected, and runs its
-// operations (Deselect, Invert, Mask; Copy and Cut to a new layer, a masked
-// copy, and Delete; Feather by its radius); the ants are the canvas view's.
-// Each layer row shows the layer's pixels and, if it has one, its mask, as
-// Photoshop's Layers panel does: clicking a thumbnail targets it (the
-// brushes paint it), Mod + click loads it as the selection (Shift adds, Alt
-// subtracts), Shift + click on the mask switches it off or on, and Alt +
-// click on it views it alone. Add mask sits under the rows (Alt + click
-// hides the selection instead), with Duplicate and Delete. Mod + click on
-// a row adds the layer to the selection, Shift + click selects a range
-// (selected rows are washed, the current one outlined), and each row's eye
-// hides or shows it; the opacity slider sits under the blend modes ([102]).
-// A right-click on a row opens its menu (`ZMenu`): Merge down (Merge
-// selected with several), Merge visible and Flatten image ([103]); a row
-// that isn't selected is chosen first. The MASK panel under the blend modes shows
-// only while the layer has a mask, and runs its commands; Erase on a mask
-// has a Restore toggle.
-// Mirror's control (its switch, Y; the axis, vertical, horizontal or both;
-// and Mirror duplicate, Shift + Y) sits along the top; a layer linked as a
-// twin says "twin" in its row, lit while Mirror is on. Flip H and Flip V
-// (H, Shift + H) sit beside it; Move's settings say how it turns (just
-// outside a corner) and distorts (Mod on a corner) ([90]).
-// Open image… (chosen in Files' picker), Settings, Canvas size…, New,
-// Cut out subject (zyme-matte on the current layer, on a thread of its own:
-// its subject becomes the selection; the button reads "Cutting out…" while
-// it runs), Export PNG (the selection's part of the layer, or the layer, trimmed,
-// straight into the output folder), Save and Save As are along the top; New and Canvas size… open the size sheet
-// (width × height, presets, and for Canvas size a nine-point anchor); Settings opens a panel under it with the input and output
-// folders, which are Z's entry in the central io.json, and the TOOLBAR list:
-// every tool with an eye to take it off the bar (its key still works) and a
-// drag to move it along, and Reset ([105]). Keys (and `?`) opens
-// the Keys sheet. Every key-down goes to Rust's one dispatcher
-// (src/keys.rs); a control with a key names it on hover.
+// camera (`@zyme/canvas.slint`, shared with Promise); the layers are on the
+// right.
+// Photoshop's layout under the four visibility tiers ([119], [121],
+// `core/app-feel.md` §3.7). The top bar is tier 1 alone: the Z mark, the
+// menu bar's titles, the piece's name and Save. Under it the options bar
+// (tier 2) holds the tool in hand's settings in one row: a brush's size,
+// softness and strength (Blur's radius; on a mask, Erase's Restore), a
+// selection tool's mode (New, Add, Subtract, Intersect: how a selection
+// meets the one there is with nothing held; Shift, Alt and both override
+// it, [96]), Marquee's and Lasso's shapes, the magnetic lasso's width and
+// contrast, Quick's and Wand's tolerance (Wand's Contiguous), the feather
+// and anti-alias, Shape's picker (the primitives and the .zb in the shape
+// library, and new shapes from the layer's alpha or brightness, by a
+// threshold and softness, or from the selection), and the tool's line;
+// while something is selected its right end adds Deselect, Invert, Mask,
+// Copy up, Cut up and Delete. The menu bar (tier 3, `ZMenuBar`) has every
+// command with its key: File (New…, Open image… chosen in Files' picker,
+// Import at random, Save, Save As…, Export as PNG, Settings…), Edit (Undo,
+// Redo, Cut and Copy to a new layer, Clear, Keys…), Image (Canvas size…,
+// Mirror ▸ on or off, its axis and Mirror duplicate), Layer (Duplicate,
+// Delete, Add mask, Mask ▸, Flip, Arrange ▸, Merge, Flatten) and Select
+// (All, All layers, Deselect, Reselect, Inverse, Feather…, Cut out subject).
+// Right-clicks: a layer row has the Layer items, a mask thumbnail Layer ▸
+// Mask's, the canvas the Select and Edit items that apply.
+// On the right, LAYERS alone: each row shows the layer's eye, its pixels
+// and, if it has one, its mask, as Photoshop's Layers panel does: clicking
+// a thumbnail targets it (the brushes paint it), Mod + click loads it as
+// the selection (Shift adds, Alt subtracts), Shift + click on the mask
+// switches it off or on, and Alt + click on it views it alone. Mod + click
+// on a row adds the layer to the selection, Shift + click selects a range
+// (selected rows are washed, the current one outlined); a row drags to
+// reorder or out of Z as a PNG ([101], [117]). The blend modes and the
+// opacity slider sit under the rows ([102]).
+// New and Canvas size… open the size sheet (width × height, presets, and
+// for Canvas size a nine-point anchor), Feather… the feather sheet;
+// Settings… opens a panel under the bars with the input and output
+// folders, which are Z's entry in the central io.json, and the TOOLBAR
+// list: every tool with an eye to take it off the bar (its key still
+// works) and a drag to move it along, and Reset ([105]). Keys… (and `?`)
+// opens the Keys sheet. Every key-down goes to Rust's one dispatcher
+// (src/keys.rs), F10 opening the menu bar; a control with a key names it
+// on hover. What the last thing done said is on the status line along the
+// bottom.
 import { Theme, AppWindow } from "@zyme/theme.slint";
-import { ZButton, ZField, ZMenu, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZField, ZMenu, ZMenuBar, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -112,8 +109,10 @@ component Thumb inherits Rectangle {
     in property <image> source;
     in property <bool> targeted;
     in property <bool> off;
-    // A press, with Mod held or not (Shift and Alt are winit's, in Rust).
+    // A press, with Mod held or not (Shift and Alt are the canvas's, in
+    // Rust), and a right-click at its point in the window.
     callback clicked(bool);
+    callback menu(length, length);
 
     width: 28px;
     height: 28px;
@@ -144,6 +143,8 @@ component Thumb inherits Rectangle {
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 root.clicked(event.modifiers.control);
+            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
     }
@@ -164,6 +165,72 @@ component HRule inherits Rectangle {
 component VRule inherits Rectangle {
     width: Theme.hairline;
     background: Theme.line;
+}
+
+// A slider in the options bar: ZSlider with narrower columns.
+component BarSlider inherits ZSlider {
+    width: 184px;
+    label-width: 58px;
+    value-width: 30px;
+}
+
+// One of a selection tool's four modes, drawn as Photoshop draws them:
+// a square for New, two joined for Add, one bitten for Subtract, their
+// overlap for Intersect (`how`, an index into Rust's `COMBINES`).
+component CombineButton inherits Rectangle {
+    in property <int> how;
+    in property <bool> active;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+
+    property <[string]> fills: [
+        "M 3 3 L 13 3 L 13 13 L 3 13 Z",
+        "M 2 2 L 10 2 L 10 6 L 14 6 L 14 14 L 6 14 L 6 10 L 2 10 Z",
+        "M 2 2 L 10 2 L 10 6 L 6 6 L 6 10 L 2 10 Z",
+        "M 6 6 L 10 6 L 10 10 L 6 10 Z",
+    ];
+    // The squares' outlines where the fill leaves them.
+    property <[string]> lines: [
+        "",
+        "",
+        "M 6 6 L 14 6 L 14 14 L 6 14 Z",
+        "M 2 2 L 10 2 L 10 10 L 2 10 Z M 6 6 L 14 6 L 14 14 L 6 14 Z",
+    ];
+
+    width: Theme.control;
+    height: Theme.control;
+    border-width: Theme.hairline;
+    border-color: root.active ? Theme.ink : Theme.line;
+    background: root.active || touch.has-hover ? Theme.wash : transparent;
+    accessible-role: button;
+    accessible-label: ["New selection", "Add to selection", "Subtract from selection", "Intersect with selection"][root.how];
+
+    Path {
+        x: 7px;
+        y: 7px;
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.fills[root.how];
+        fill: Theme.ink;
+    }
+    if root.lines[root.how] != "": Path {
+        x: 7px;
+        y: 7px;
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.lines[root.how];
+        stroke: Theme.ink;
+        stroke-width: 1px;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
 // A tool: its key large, its name small. Nothing runs out.
@@ -247,10 +314,17 @@ export component App inherits AppWindow {
 
     in property <[ToolButton]> tools;
     in property <string> tool-name;
+    // The piece's file name, or "Untitled", and whether it has changes
+    // Save hasn't written.
+    in property <string> file-name: "Untitled";
+    in property <bool> unsaved;
     // No picture is being read, so Import and Open image… can start one.
     in property <bool> can-import: true;
     // Cut out subject is running.
     in property <bool> cutting;
+    // There's a step to undo, and one to redo.
+    in property <bool> can-undo;
+    in property <bool> can-redo;
     // Mirror: on, and its axis (an index into Rust's `Axis::ALL`).
     in property <bool> mirror-on;
     in property <int> mirror-axis;
@@ -284,16 +358,19 @@ export component App inherits AppWindow {
     in property <bool> wand;
     in-out property <float> tolerance: 32;
     in-out property <bool> contiguous: true;
-    // The selection tool's line under its settings.
+    // The selection tool's line in the options bar: how its press and its
+    // modifiers work.
     in property <string> selector-hint;
     // Move is in hand, and its line: the handles, turning, distorting and
     // flipping ([90]).
     in property <bool> move-tool;
     in property <string> move-hint;
-    // The Shape tool's ([88]): its picker, the brightness threshold and
-    // softness for Shape from layer brightness, and the library's folder.
+    // The Shape tool's ([88]): its picker and the shape in it, the
+    // brightness threshold and softness for Shape from layer brightness,
+    // and the library's folder.
     in property <bool> shape;
     in property <[ShapeTile]> shape-tiles;
+    in property <string> shape-name;
     in-out property <float> threshold: 128;
     in-out property <float> shape-softness: 32;
     in property <string> shapes-folder;
@@ -310,15 +387,16 @@ export component App inherits AppWindow {
     // Something is selected; Feather's radius in canvas pixels.
     in property <bool> has-selection;
     in-out property <float> feather: 10;
-    // The current layer's blend mode, as an index into the five, or -1.
+    // The current layer's blend mode, as an index into the five, or -1
+    // with no layer.
     in property <int> blend: -1;
     // The current layer's opacity, 0–100: the slider sets every selected
     // layer's ([102]).
     in-out property <float> layer-opacity: 100;
     // More than one layer is selected.
     in property <bool> several;
-    // The layer rows' menu ([103]): there's a layer under the current one,
-    // and two layers or more show.
+    // Merge's ([103]): there's a layer under the current one, and two
+    // layers or more show.
     in property <bool> can-merge-down;
     in property <bool> can-merge-visible;
     in property <string> status;
@@ -335,7 +413,7 @@ export component App inherits AppWindow {
     in property <string> output-note;
     // Where Import draws from now: the input folder, or its fallback.
     in property <string> draws-from: "~/Zyme";
-    // The piece's size, "1600 × 2000", shown on Canvas size… and the sheet.
+    // The piece's size, "1600 × 2000", shown on the size sheet.
     in property <string> size-label;
     // The size sheet: open, for Canvas size (with an anchor) or New, the
     // size typed in each field, the anchor (0–8, row by row from the top
@@ -348,38 +426,28 @@ export component App inherits AppWindow {
     in-out property <int> size-anchor: 4;
     in property <string> size-note;
     in property <[SizePreset]> presets;
+    // Select ▸ Feather…'s sheet (and Shift+F6): the radius is `feather`.
+    in-out property <bool> feather-open;
+    // The menu bar's open menu, or -1 (for the tests).
+    out property <int> open-menu: menubar.open-menu;
 
     // A tool on the bar, by its place in `tools::ALL` (`ToolButton.index`).
     callback tool-chosen(int);
-    callback import();
-    callback open-image();
-    callback new-piece();
-    callback save();
-    callback save-as();
-    callback export-png();
-    callback cut-out();
-    callback mirror-toggled();
-    callback axis-chosen(int);
-    callback mirror-duplicate();
-    // Flip H (true) or Flip V ([90]).
-    callback flip(bool);
-    // A layer row clicked, with Mod held or not (Shift is winit's, in
+    // Every menu's item, the right-click menus' and the options bar's
+    // selection buttons, by its id (`src/menus.rs` reads them): the menus
+    // tier ([119], `core/app-feel.md` §3.7), and what the tests go through.
+    callback menu-chosen(string);
+    // A layer row clicked, with Mod held or not (Shift is the canvas's, in
     // Rust): one layer, or added to or taken from the selection ([102]).
     callback layer-chosen(int, bool);
     // A row's eye: the layer hidden or shown, and the selected ones with
     // it if it's one of them.
     callback visibility-toggled(int);
-    // Duplicate and Delete under the rows: every selected layer.
-    callback duplicate-layers();
-    callback delete-layers();
     // The opacity slider moved, and let go (one undo step).
     callback opacity-changed(float);
     callback opacity-released();
     // A layer row dragged from one row to another, both top first ([101]).
     callback layer-moved(int, int);
-    // The rows' menu ([103]): 0 Merge down (or selected), 1 Merge visible,
-    // 2 Flatten image.
-    callback merge-chosen(int);
     // The row being dragged, or -1; Rust sets it back to -1 when Esc
     // cancels the drag. `drag-to` is the row it would land on, while it's
     // over one.
@@ -409,13 +477,6 @@ export component App inherits AppWindow {
     // A row's thumbnail: its pixels (`false`) or its mask (`true`), with
     // Mod held or not.
     callback thumb-chosen(int, bool, bool);
-    // The MASK panel's buttons, in `MaskOp::ALL`'s order.
-    callback mask-op(int);
-    // Add mask (Alt hides), the mask loaded as the selection, and the mask
-    // viewed alone or not.
-    callback add-mask();
-    callback mask-to-selection();
-    callback view-mask();
     // The selection tools' mode, by its index in `COMBINES`.
     callback combine-chosen(int);
     callback restore-toggled();
@@ -428,14 +489,10 @@ export component App inherits AppWindow {
     callback shape-from(int);
     // A selection tool's mode, by its index in `modes`.
     callback mode-chosen(int);
-    // A selection operation, by its index in Rust's `SelectKey::ALL`: All,
-    // None, Invert, Feather, Delete, Copy, Cut.
-    callback select-op(int);
     // A key-down, to the dispatcher: true if something took it.
     callback dispatch(KeyPress) -> bool;
     callback choose-input();
     callback choose-output();
-    callback canvas-size();
     // The sheet's Make or Resize, with the fields and the anchor: true when
     // the size was taken, and the sheet closes.
     callback size-accepted(string, string, int) -> bool;
@@ -449,9 +506,99 @@ export component App inherits AppWindow {
             root.close-size-sheet();
         }
     }
+    // The feather sheet's Feather: the selection feathered by `feather`.
+    callback feather-accepted();
+    callback close-feather-sheet();
+    close-feather-sheet => {
+        root.feather-open = false;
+        keys.focus();
+    }
+
+    // F10 (`src/keys.rs`): the menu bar opened from the keyboard, File
+    // first.
+    public function open-menus() {
+        root.hover-name = "";
+        menubar.open-by-keys(0);
+    }
 
     property <[string]> blends: ["Normal", "Multiply", "Screen", "Darken", "Lighten"];
     property <[string]> initials: ["N", "M", "S", "D", "L"];
+    // A layer to work on.
+    property <bool> has-layer: root.blend >= 0;
+
+    // The Layer menu, and a layer row's right-click menu: the same items.
+    property <[ZMenuItem]> layer-items: [
+        { id: "layer.duplicate", label: root.several ? "Duplicate layers" : "Duplicate layer", shortcut: root.has-selection ? "" : root.mod-name + "+J", enabled: root.has-layer },
+        { id: "layer.delete", label: root.several ? "Delete layers" : "Delete layer", enabled: root.has-layer },
+        { separator: true },
+        { id: "layer.add-mask", label: "Add mask", enabled: root.has-layer && !root.has-mask },
+        { id: "layer.add-hiding-mask", label: "Add mask, hiding", enabled: root.has-layer && !root.has-mask },
+        {
+            id: "layer.mask",
+            label: "Mask",
+            enabled: root.has-mask,
+            submenu: [
+                { id: "layer.mask.invert", label: "Invert", shortcut: root.mod-name + "+I", enabled: true },
+                { id: "layer.mask.from-selection", label: "Replace with selection", enabled: root.has-selection },
+                { id: "layer.mask.load", label: "Load as selection", shortcut: root.mod-name + "+click", enabled: true },
+                { id: "layer.mask.view", label: root.viewing-mask ? "View the piece" : "View alone", shortcut: "\\", enabled: true },
+                { separator: true },
+                { id: "layer.mask.apply", label: "Apply", enabled: true },
+                { id: "layer.mask.toggle", label: root.mask-on ? "Disable" : "Enable", shortcut: "Shift+click", enabled: true },
+                { id: "layer.mask.delete", label: "Delete", enabled: true },
+            ],
+        },
+        { separator: true },
+        { id: "layer.flip-h", label: "Flip horizontal", shortcut: "H", enabled: root.has-layer },
+        { id: "layer.flip-v", label: "Flip vertical", shortcut: "Shift+H", enabled: root.has-layer },
+        {
+            id: "layer.arrange",
+            label: "Arrange",
+            enabled: root.layers.length > 1,
+            submenu: [
+                { id: "layer.arrange.front", label: "Bring to front", shortcut: root.mod-name + "+Shift+]", enabled: true },
+                { id: "layer.arrange.forward", label: "Bring forward", shortcut: root.mod-name + "+]", enabled: true },
+                { id: "layer.arrange.backward", label: "Send backward", shortcut: root.mod-name + "+[", enabled: true },
+                { id: "layer.arrange.back", label: "Send to back", shortcut: root.mod-name + "+Shift+[", enabled: true },
+            ],
+        },
+        { separator: true },
+        { id: "layer.merge", label: root.several ? "Merge selected" : "Merge down", shortcut: root.mod-name + "+E", enabled: root.several || root.can-merge-down },
+        { id: "layer.merge-visible", label: "Merge visible", shortcut: root.mod-name + "+Shift+E", enabled: root.can-merge-visible },
+        { id: "layer.flatten", label: "Flatten image", enabled: root.layers.length > 0 },
+    ];
+    // The Edit menu's.
+    property <[ZMenuItem]> edit-items: [
+        { id: "edit.undo", label: "Undo", shortcut: root.mod-name + "+Z", enabled: root.can-undo },
+        { id: "edit.redo", label: "Redo", shortcut: root.mod-name + "+Shift+Z", enabled: root.can-redo },
+        { separator: true },
+        { id: "edit.cut", label: "Cut to new layer", shortcut: root.mod-name + "+Shift+J", enabled: root.has-selection && root.has-layer },
+        { id: "edit.copy", label: "Copy to new layer", shortcut: root.mod-name + "+J", enabled: root.has-selection && root.has-layer },
+        { id: "edit.clear", label: "Clear", shortcut: "Delete", enabled: root.has-selection && root.has-layer },
+        { separator: true },
+        { id: "edit.keys", label: "Keys…", shortcut: "?", enabled: true },
+    ];
+    // A right-click on the canvas: the Select and Edit items that apply,
+    // with a selection and without one.
+    property <[ZMenuItem]> selected-items: [
+        { id: "select.deselect", label: "Deselect", shortcut: root.mod-name + "+D", enabled: true },
+        { id: "select.invert", label: "Select inverse", shortcut: root.mod-name + "+Shift+I", enabled: true },
+        { id: "select.feather", label: "Feather…", shortcut: "Shift+F6", enabled: true },
+        { separator: true },
+        { id: "edit.copy", label: "Copy to new layer", shortcut: root.mod-name + "+J", enabled: root.has-layer },
+        { id: "edit.cut", label: "Cut to new layer", shortcut: root.mod-name + "+Shift+J", enabled: root.has-layer },
+        { id: "edit.clear", label: "Clear", shortcut: "Delete", enabled: root.has-layer },
+        { separator: true },
+        { id: "edit.undo", label: "Undo", shortcut: root.mod-name + "+Z", enabled: root.can-undo },
+        { id: "edit.redo", label: "Redo", shortcut: root.mod-name + "+Shift+Z", enabled: root.can-redo },
+    ];
+    property <[ZMenuItem]> unselected-items: [
+        { id: "select.all", label: "Select all", shortcut: root.mod-name + "+A", enabled: true },
+        { id: "select.reselect", label: "Reselect", shortcut: root.mod-name + "+Shift+D", enabled: true },
+        { separator: true },
+        { id: "edit.undo", label: "Undo", shortcut: root.mod-name + "+Z", enabled: root.can-undo },
+        { id: "edit.redo", label: "Redo", shortcut: root.mod-name + "+Shift+Z", enabled: root.can-redo },
+    ];
 
     // The hover name: the control under the pointer and its key, shown in
     // a solid label at a point in the window. A control sets it on hover
@@ -468,6 +615,10 @@ export component App inherits AppWindow {
             root.hover-name = "";
         }
     }
+
+    // The Shape tool's picker, open under its button in the options bar.
+    property <bool> shapes-open;
+    property <length> shapes-x;
 
     keys := FocusScope {
         init => { self.focus(); }
@@ -501,7 +652,8 @@ export component App inherits AppWindow {
         }
 
         VerticalLayout {
-            // The top bar.
+            // The top bar: tier 1 alone (`core/app-feel.md` §3.7): the Z
+            // mark, the menu bar's titles, the piece's name and Save.
             HorizontalLayout {
                 height: 44px;
                 padding-left: 16px;
@@ -511,139 +663,250 @@ export component App inherits AppWindow {
                 Label {
                     text: "Z";
                 }
-                Rectangle { width: 16px; }
+                Rectangle { width: 8px; }
+                // Room for the menu bar's titles (`menubar`, last in the
+                // window).
                 VerticalLayout {
                     alignment: center;
-                    ZButton {
-                        text: "Import";
-                        enabled: root.can-import;
-                        clicked => { root.import(); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Import at random — I", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    ZButton {
-                        text: "Open image…";
-                        enabled: root.can-import;
-                        clicked => { root.open-image(); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Open image… — " + root.mod-name + "+O", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    menu-slot := Rectangle {
+                        width: menubar.bar-width;
+                        height: menubar.bar-height;
                     }
                 }
                 Rectangle { }
                 Text {
-                    text: root.status;
+                    text: root.file-name + (root.unsaved ? " •" : "");
+                    font-family: Theme.mono;
                     font-size: Theme.text-sm;
-                    color: Theme.muted;
+                    color: root.unsaved ? Theme.ink : Theme.muted;
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                VerticalLayout {
-                    alignment: center;
-                    ZButton {
-                        text: "Keys";
-                        active: root.keys-open;
-                        clicked => { root.keys-open = true; keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Keys — ?", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    ZButton {
-                        text: "Settings";
-                        active: root.settings-open;
-                        clicked => { root.settings-open = !root.settings-open; keys.focus(); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    ZButton {
-                        text: "Canvas size…";
-                        clicked => { root.canvas-size(); }
-                        changed hovered => { root.hover(self.hovered, "Canvas size… " + root.size-label + " — " + root.mod-name + "+Shift+C", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    ZButton {
-                        text: "New";
-                        clicked => { root.new-piece(); keys.focus(); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    HorizontalLayout {
-                        spacing: 2px;
-                        ZButton {
-                            text: "Mirror";
-                            active: root.mirror-on;
-                            clicked => { root.mirror-toggled(); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Mirror on or off: twins follow each other — Y", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        for axis[index] in [
-                            { glyph: "|", what: "Vertical axis: twins left and right" },
-                            { glyph: "—", what: "Horizontal axis: twins above and below" },
-                            { glyph: "+", what: "Both axes: four-way twins" },
-                        ]: ZButton {
-                            text: axis.glyph;
-                            active: index == root.mirror-axis;
-                            clicked => { root.axis-chosen(index); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, axis.what, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Duplicate";
-                            clicked => { root.mirror-duplicate(); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Mirror duplicate: a flipped twin of the layer across the axis, linked — Shift+Y", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    HorizontalLayout {
-                        spacing: 2px;
-                        ZButton {
-                            text: "Flip H";
-                            clicked => { root.flip(true); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Flip the layer horizontal — H", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Flip V";
-                            clicked => { root.flip(false); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Flip the layer vertical — Shift+H", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    ZButton {
-                        text: root.cutting ? "Cutting out…" : "Cut out subject";
-                        active: root.cutting;
-                        clicked => { root.cut-out(); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Cut out subject: select the current layer's subject — " + root.mod-name + "+Shift+O", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    ZButton {
-                        text: "Export PNG";
-                        clicked => { root.export-png(); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Export as PNG: the selection, or the layer, trimmed, into the output folder — " + root.mod-name + "+Shift+W", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                    }
-                }
+                Rectangle { }
                 VerticalLayout {
                     alignment: center;
                     ZButton {
                         text: "Save";
-                        clicked => { root.save(); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Save — " + root.mod-name + "+S", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        clicked => { root.menu-chosen("file.save"); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Save — " + root.mod-name + "+S", self.absolute-position.x - 60px, self.absolute-position.y + self.height + 6px); }
                     }
                 }
-                VerticalLayout {
-                    alignment: center;
+            }
+            HRule { }
+
+            // The options bar: tier 2, the tool in hand's settings in one
+            // row, scrolled sideways where the window is too narrow for
+            // them, and while something is selected its actions at the
+            // right end.
+            HorizontalLayout {
+                height: 40px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 12px;
+
+                Label {
+                    min-width: self.preferred-width;
+                    text: root.tool-name.to-uppercase();
+                }
+                Flickable {
+                    content-width: max(self.width, tool-row.min-width);
+                    content-height: self.height;
+                    tool-row := HorizontalLayout {
+                        width: parent.width;
+                        height: parent.height;
+                        padding-top: 5px;
+                        padding-bottom: 5px;
+                        spacing: 8px;
+
+                        if CanvasState.brush: BarSlider {
+                            label: "Size";
+                            value <=> CanvasState.size;
+                            minimum: 6;
+                            maximum: 300;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                        }
+                        if CanvasState.brush && !CanvasState.selector: BarSlider {
+                            label: "Softness";
+                            value <=> root.softness;
+                            changed => { root.settings-changed(); }
+                        }
+                        if CanvasState.brush && !CanvasState.selector: BarSlider {
+                            label: "Strength";
+                            value <=> root.strength;
+                            minimum: 0.05;
+                            changed => { root.settings-changed(); }
+                        }
+                        if root.blur: BarSlider {
+                            label: "Radius";
+                            value <=> root.radius;
+                            minimum: 2;
+                            maximum: 80;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                        }
+                        if root.erase && root.on-mask: ZButton {
+                            text: "Restore";
+                            active: root.restore;
+                            clicked => { root.restore-toggled(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Erase restores the mask — X", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        // Photoshop's four: a new selection, added to,
+                        // subtracted from and intersected with the one
+                        // there is. Quick only adds or subtracts.
+                        if CanvasState.selector && !root.quick: CombineButton {
+                            how: 0;
+                            active: root.combine == 0;
+                            clicked => { root.combine-chosen(0); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "New selection", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        if CanvasState.selector: CombineButton {
+                            how: 1;
+                            active: root.combine == 1 || (root.quick && root.combine != 2);
+                            clicked => { root.combine-chosen(1); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Add to the selection — hold Shift", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        if CanvasState.selector: CombineButton {
+                            how: 2;
+                            active: root.combine == 2;
+                            clicked => { root.combine-chosen(2); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Subtract from the selection — hold Alt", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        if CanvasState.selector && !root.quick: CombineButton {
+                            how: 3;
+                            active: root.combine == 3;
+                            clicked => { root.combine-chosen(3); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Intersect with the selection — hold Shift+Alt", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        if CanvasState.selector: VRule { }
+                        for name[index] in root.modes: ZButton {
+                            text: name;
+                            active: index == root.mode;
+                            clicked => { root.mode-chosen(index); keys.focus(); }
+                        }
+                        if root.shape: ZButton {
+                            text: root.shape-name + " ▾";
+                            active: root.shapes-open;
+                            clicked => {
+                                root.shapes-x = self.absolute-position.x;
+                                root.shapes-open = !root.shapes-open;
+                                root.hover-name = "";
+                                keys.focus();
+                            }
+                            changed hovered => { root.hover(self.hovered, "The shape dragged out next, and new shapes for the library", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        if root.magnetic: BarSlider {
+                            label: "Width";
+                            value <=> root.magnet-width;
+                            minimum: 1;
+                            maximum: 40;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                        }
+                        if root.magnetic: BarSlider {
+                            label: "Contrast";
+                            value <=> root.contrast;
+                            minimum: 1;
+                            maximum: 100;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                        }
+                        if root.region: BarSlider {
+                            label: "Tolerance";
+                            value <=> root.tolerance;
+                            minimum: 0;
+                            maximum: 255;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                        }
+                        if root.wand: ZButton {
+                            text: "Contiguous";
+                            active: root.contiguous;
+                            clicked => {
+                                root.contiguous = !root.contiguous;
+                                root.settings-changed();
+                                keys.focus();
+                            }
+                        }
+                        if CanvasState.selector && !root.shape: BarSlider {
+                            label: "Feather";
+                            value <=> root.edge-feather;
+                            minimum: 0;
+                            maximum: 100;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                        }
+                        if CanvasState.selector && !root.shape: ZButton {
+                            text: "Anti-alias";
+                            active: root.anti-alias;
+                            clicked => {
+                                root.anti-alias = !root.anti-alias;
+                                root.settings-changed();
+                                keys.focus();
+                            }
+                        }
+                        // The tool's line: how its press and its modifiers
+                        // work, cut short where the row runs out; its whole
+                        // text on hover.
+                        hint := Text {
+                            property <string> line: CanvasState.brush && root.on-mask ? "Painting the mask: " + (root.erase ? (root.restore ? "Erase shows what it hid." : "Erase hides; X restores.") : "the brush works its edge.")
+                                : root.move-tool ? root.move-hint
+                                : CanvasState.selector ? root.selector-hint : "";
+                            horizontal-stretch: 1;
+                            min-width: 0;
+                            text: self.line;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            hint-touch := TouchArea {
+                                changed has-hover => { root.hover(self.has-hover && hint.line != "", hint.line, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            }
+                        }
+                    }
+                }
+                // What the selection's for: Photoshop keeps these in its
+                // menus and the options bar; Z has them here while
+                // something is selected, each with its key.
+                if root.has-selection: HorizontalLayout {
+                    padding-top: 5px;
+                    padding-bottom: 5px;
+                    spacing: 4px;
+                    VRule { }
+                    Rectangle { width: 4px; }
                     ZButton {
-                        text: "Save As";
-                        clicked => { root.save-as(); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Save As — " + root.mod-name + "+Shift+S", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        text: "Deselect";
+                        clicked => { root.menu-chosen("select.deselect"); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Deselect — " + root.mod-name + "+D", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                    ZButton {
+                        text: "Invert";
+                        clicked => { root.menu-chosen("select.invert"); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Invert the selection — " + root.mod-name + "+Shift+I", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                    ZButton {
+                        text: "Mask";
+                        enabled: root.has-layer;
+                        clicked => { root.menu-chosen("layer.selection-mask"); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, root.has-mask ? "The selection becomes the layer's mask" : "Mask the layer to the selection — Alt+click hides it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                    ZButton {
+                        text: "Copy up";
+                        enabled: root.has-layer;
+                        clicked => { root.menu-chosen("edit.copy"); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Copy to a new layer — " + root.mod-name + "+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                    ZButton {
+                        text: "Cut up";
+                        enabled: root.has-layer;
+                        clicked => { root.menu-chosen("edit.cut"); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Cut to a new layer, masked — " + root.mod-name + "+Shift+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                    ZButton {
+                        text: "Delete";
+                        enabled: root.has-layer;
+                        clicked => { root.menu-chosen("edit.clear"); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Clear what's selected of the layer — Delete", self.absolute-position.x - 120px, self.absolute-position.y + self.height + 6px); }
                     }
                 }
             }
@@ -665,11 +928,19 @@ export component App inherits AppWindow {
                 VRule { }
 
                 // The pasteboard: the canvas in a dark void, under the camera
-                // (`@zyme/canvas.slint`, shared with Z).
-                CanvasView { }
+                // (`@zyme/canvas.slint`, shared with Promise). A right-click
+                // opens the Select and Edit items that apply.
+                CanvasView {
+                    context-menu(x, y) => {
+                        root.hover-name = "";
+                        canvas-menu.open(x, y);
+                    }
+                }
                 VRule { }
 
-                // The tool's settings, then the layers.
+                // LAYERS alone: the rows, and the current layer's blend and
+                // opacity. Everything else a layer does is in the Layer
+                // menu and a row's right-click.
                 VerticalLayout {
                     width: 280px;
                     padding: 16px;
@@ -677,297 +948,11 @@ export component App inherits AppWindow {
                     alignment: start;
 
                     Label {
-                        text: root.tool-name.to-uppercase();
-                    }
-                    if CanvasState.brush: ZSlider {
-                        label: "Size";
-                        value <=> CanvasState.size;
-                        minimum: 6;
-                        maximum: 300;
-                        integer: true;
-                        changed => { root.settings-changed(); }
-                    }
-                    if CanvasState.brush && !CanvasState.selector: ZSlider {
-                        label: "Softness";
-                        value <=> root.softness;
-                        changed => { root.settings-changed(); }
-                    }
-                    if CanvasState.brush && !CanvasState.selector: ZSlider {
-                        label: "Strength";
-                        value <=> root.strength;
-                        minimum: 0.05;
-                        changed => { root.settings-changed(); }
-                    }
-                    if root.blur: ZSlider {
-                        label: "Radius";
-                        value <=> root.radius;
-                        minimum: 2;
-                        maximum: 80;
-                        integer: true;
-                        changed => { root.settings-changed(); }
-                    }
-                    if root.erase && root.on-mask: HorizontalLayout {
-                        alignment: start;
-                        ZButton {
-                            text: "Restore";
-                            active: root.restore;
-                            clicked => { root.restore-toggled(); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Erase restores the mask — X", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                    }
-                    if CanvasState.brush && root.on-mask: Text {
-                        text: "Painting the mask: " + (root.erase ? (root.restore ? "Erase shows what it hid." : "Erase hides; X restores.") : "the brush works its edge.");
-                        font-size: Theme.text-xs;
-                        color: Theme.muted;
-                        wrap: word-wrap;
-                    }
-                    if CanvasState.selector: HorizontalLayout {
-                        spacing: 4px;
-                        if !root.quick: ZButton {
-                            text: "New";
-                            active: root.combine == 0;
-                            clicked => { root.combine-chosen(0); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "New selection", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Add";
-                            active: root.combine == 1 || (root.quick && root.combine != 2);
-                            clicked => { root.combine-chosen(1); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Add to the selection — hold Shift", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Sub";
-                            active: root.combine == 2;
-                            clicked => { root.combine-chosen(2); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Subtract from the selection — hold Alt", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        if !root.quick: ZButton {
-                            text: "Intersect";
-                            active: root.combine == 3;
-                            clicked => { root.combine-chosen(3); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Intersect with the selection — hold Shift+Alt", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                    }
-                    if CanvasState.selector && root.modes.length > 0: HorizontalLayout {
-                        spacing: 4px;
-                        for name[index] in root.modes: ZButton {
-                            text: name;
-                            active: index == root.mode;
-                            clicked => { root.mode-chosen(index); keys.focus(); }
-                        }
-                    }
-                    if root.magnetic: ZSlider {
-                        label: "Width";
-                        value <=> root.magnet-width;
-                        minimum: 1;
-                        maximum: 40;
-                        integer: true;
-                        changed => { root.settings-changed(); }
-                    }
-                    if root.magnetic: ZSlider {
-                        label: "Contrast %";
-                        value <=> root.contrast;
-                        minimum: 1;
-                        maximum: 100;
-                        integer: true;
-                        changed => { root.settings-changed(); }
-                    }
-                    if root.region: ZSlider {
-                        label: "Tolerance";
-                        value <=> root.tolerance;
-                        minimum: 0;
-                        maximum: 255;
-                        integer: true;
-                        changed => { root.settings-changed(); }
-                    }
-                    if root.wand: HorizontalLayout {
-                        alignment: start;
-                        ZButton {
-                            text: "Contiguous";
-                            active: root.contiguous;
-                            clicked => {
-                                root.contiguous = !root.contiguous;
-                                root.settings-changed();
-                                keys.focus();
-                            }
-                        }
-                    }
-                    if root.shape: Rectangle {
-                        height: ceil(root.shape-tiles.length / 6) * 41px;
-                        for tile[index] in root.shape-tiles: Rectangle {
-                            x: (index - floor(index / 6) * 6) * 41px;
-                            y: floor(index / 6) * 41px;
-                            width: 37px;
-                            height: 37px;
-                            border-width: Theme.hairline;
-                            border-color: tile.active ? Theme.ink : tile-touch.has-hover ? Theme.line : transparent;
-                            background: tile.active ? Theme.wash : transparent;
-                            Image {
-                                x: 4px;
-                                y: 4px;
-                                width: parent.width - 8px;
-                                height: parent.height - 8px;
-                                source: tile.thumb;
-                                image-fit: contain;
-                            }
-                            tile-touch := TouchArea {
-                                clicked => { root.shape-chosen(index); keys.focus(); }
-                                changed has-hover => { root.hover(self.has-hover, tile.name, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                            }
-                        }
-                    }
-                    if root.shape: Text {
-                        text: "Shapes past the primitives are the .zb in " + root.shapes-folder + ".";
-                        font-size: Theme.text-xs;
-                        color: Theme.muted;
-                        wrap: word-wrap;
-                    }
-                    if root.shape: Label {
-                        text: "NEW SHAPE FROM";
-                    }
-                    if root.shape: HorizontalLayout {
-                        spacing: 4px;
-                        ZButton {
-                            text: "Alpha";
-                            clicked => { root.shape-from(0); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Shape from layer alpha, into the library", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Brightness";
-                            clicked => { root.shape-from(1); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Shape from layer brightness, by the threshold and softness", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Selection";
-                            enabled: root.has-selection;
-                            clicked => { root.shape-from(2); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Shape from the selection, into the library", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                    }
-                    if root.shape: ZSlider {
-                        label: "Threshold";
-                        value <=> root.threshold;
-                        minimum: 0;
-                        maximum: 255;
-                        integer: true;
-                        changed => { root.settings-changed(); }
-                    }
-                    if root.shape: ZSlider {
-                        label: "Softness";
-                        value <=> root.shape-softness;
-                        minimum: 0;
-                        maximum: 255;
-                        integer: true;
-                        changed => { root.settings-changed(); }
-                    }
-                    if CanvasState.selector && !root.shape: ZSlider {
-                        label: "Feather";
-                        value <=> root.edge-feather;
-                        minimum: 0;
-                        maximum: 100;
-                        integer: true;
-                        changed => { root.settings-changed(); }
-                    }
-                    if CanvasState.selector && !root.shape: HorizontalLayout {
-                        alignment: start;
-                        ZButton {
-                            text: "Anti-alias";
-                            active: root.anti-alias;
-                            clicked => {
-                                root.anti-alias = !root.anti-alias;
-                                root.settings-changed();
-                                keys.focus();
-                            }
-                        }
-                    }
-                    if root.move-tool: Text {
-                        text: root.move-hint;
-                        font-size: Theme.text-xs;
-                        color: Theme.muted;
-                        wrap: word-wrap;
-                    }
-                    if CanvasState.selector: Text {
-                        text: root.selector-hint;
-                        font-size: Theme.text-xs;
-                        color: Theme.muted;
-                        wrap: word-wrap;
-                    }
-
-                    Rectangle { height: 12px; }
-                    Label {
-                        text: root.has-selection ? "SELECTION" : "SELECTION · NONE";
-                    }
-                    HRule { }
-                    if !root.has-selection: Text {
-                        text: root.mod-name + "+A selects all; " + root.mod-name + "+Shift+D brings back the last.";
-                        font-size: Theme.text-xs;
-                        color: Theme.muted;
-                        wrap: word-wrap;
-                    }
-                    if root.has-selection: HorizontalLayout {
-                        spacing: 4px;
-                        ZButton {
-                            text: "Deselect";
-                            clicked => { root.select-op(1); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Deselect — " + root.mod-name + "+D", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Invert";
-                            clicked => { root.select-op(2); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Invert the selection — " + root.mod-name + "+Shift+I", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Mask";
-                            enabled: root.blend >= 0;
-                            clicked => { root.add-mask(); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, root.has-mask ? "The layer's mask becomes the selection" : "Mask the layer to the selection — Alt+click hides it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                    }
-                    if root.has-selection: HorizontalLayout {
-                        spacing: 4px;
-                        ZButton {
-                            text: "Copy up";
-                            clicked => { root.select-op(5); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Copy to a new layer — " + root.mod-name + "+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Cut up";
-                            clicked => { root.select-op(6); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Cut to a new layer, masked — " + root.mod-name + "+Shift+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Delete";
-                            clicked => { root.select-op(4); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Clear what's selected of the layer — Delete", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                    }
-                    if root.has-selection: HorizontalLayout {
-                        spacing: 8px;
-                        ZSlider {
-                            label: "By";
-                            value <=> root.feather;
-                            minimum: 1;
-                            maximum: 100;
-                            integer: true;
-                            changed => { root.settings-changed(); }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            ZButton {
-                                text: "Feather";
-                                clicked => { root.select-op(3); keys.focus(); }
-                                changed hovered => { root.hover(self.hovered, "Feather the selection by " + round(root.feather) + " px — Shift+F6", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                            }
-                        }
-                    }
-
-                    Rectangle { height: 12px; }
-                    Label {
                         text: "LAYERS";
                     }
                     HRule { }
                     if root.layers.length == 0: Text {
-                        text: "Import to drop in a picture at random from " + root.draws-from + ", or Open image… to choose one.";
+                        text: "File ▸ Import (I) drops in a picture at random from " + root.draws-from + "; File ▸ Open image… (" + root.mod-name + "+O) chooses one.";
                         font-size: Theme.text-sm;
                         color: Theme.muted;
                         wrap: word-wrap;
@@ -1022,7 +1007,7 @@ export component App inherits AppWindow {
                                 // Mod was held at the press.
                                 property <bool> command;
                                 pointer-event(event) => {
-                                    // A right-click opens the rows' menu, on
+                                    // A right-click opens the Layer items, on
                                     // this layer: chosen first unless selected.
                                     if event.button == PointerEventButton.right && event.kind == PointerEventKind.down && root.drag-row < 0 {
                                         if !layer.selected {
@@ -1049,7 +1034,7 @@ export component App inherits AppWindow {
                                     root.layer-chosen(index, self.command);
                                     keys.focus();
                                 }
-                                changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, root.mod-name + "+click or Shift+click to select several; drag to move them in the stack, or out of Z as PNGs — " + root.mod-name + "+] up, " + root.mod-name + "+[ down; right-click to merge", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                                changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, root.mod-name + "+click or Shift+click to select several; drag to move them in the stack, or out of Z as PNGs; right-click for the Layer menu", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                             }
                         }
                         // Where the dragged row lands: an ink rule in the gap
@@ -1092,8 +1077,17 @@ export component App inherits AppWindow {
                                     source: layer.thumb;
                                     targeted: layer.current && !layer.on-mask;
                                     clicked(command) => { root.thumb-chosen(index, false, command); keys.focus(); }
+                                    menu(x, y) => {
+                                        if !layer.selected {
+                                            root.layer-chosen(index, false);
+                                        }
+                                        root.hover-name = "";
+                                        layer-menu.open(x, y);
+                                    }
                                 }
                             }
+                            // The mask's: a click targets it ([96]), and a
+                            // right-click opens Layer ▸ Mask's items.
                             if layer.has-mask: VerticalLayout {
                                 alignment: center;
                                 Thumb {
@@ -1101,6 +1095,13 @@ export component App inherits AppWindow {
                                     targeted: layer.on-mask;
                                     off: !layer.mask-on;
                                     clicked(command) => { root.thumb-chosen(index, true, command); keys.focus(); }
+                                    menu(x, y) => {
+                                        if !layer.current {
+                                            root.layer-chosen(index, false);
+                                        }
+                                        root.hover-name = "";
+                                        mask-menu.open(x, y);
+                                    }
                                 }
                             }
                             Rectangle { width: 4px; }
@@ -1158,32 +1159,11 @@ export component App inherits AppWindow {
                         }
                     }
 
-                    if root.blend >= 0: HorizontalLayout {
-                        alignment: start;
-                        spacing: 4px;
-                        ZButton {
-                            text: "Add mask";
-                            enabled: !root.has-mask;
-                            clicked => { root.add-mask(); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Add a mask: reveals the selection, or all. Alt+click hides it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Duplicate";
-                            clicked => { root.duplicate-layers(); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, (root.several ? "Duplicate the selected layers" : "Duplicate the layer") + " — " + root.mod-name + "+J with nothing selected", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Delete";
-                            clicked => { root.delete-layers(); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, root.several ? "Delete the selected layers" : "Delete the layer", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                    }
-
-                    if root.blend >= 0: Rectangle { height: 4px; }
-                    if root.blend >= 0: Label {
+                    if root.has-layer: Rectangle { height: 4px; }
+                    if root.has-layer: Label {
                         text: "BLEND · " + root.blends[root.blend].to-uppercase();
                     }
-                    if root.blend >= 0: HorizontalLayout {
+                    if root.has-layer: HorizontalLayout {
                         spacing: 4px;
                         for _[index] in root.blends: ZButton {
                             text: root.initials[index];
@@ -1193,7 +1173,7 @@ export component App inherits AppWindow {
                     }
                     // The current layer's opacity; a drag sets every
                     // selected layer's, one undo step when it's let go.
-                    if root.blend >= 0: ZSlider {
+                    if root.has-layer: ZSlider {
                         label: "Opacity";
                         value <=> root.layer-opacity;
                         minimum: 0;
@@ -1202,57 +1182,127 @@ export component App inherits AppWindow {
                         changed(value) => { root.opacity-changed(value); }
                         released => { root.opacity-released(); keys.focus(); }
                     }
+                }
+            }
+            HRule { }
 
-                    if root.has-mask: Rectangle { height: 4px; }
-                    if root.has-mask: Label {
-                        text: root.viewing-mask ? "MASK · VIEWING" : !root.mask-on ? "MASK · OFF" : root.on-mask ? "MASK · PAINTING" : "MASK";
+            // The status line: what the last thing done said.
+            HorizontalLayout {
+                height: 24px;
+                padding-left: 16px;
+                padding-right: 16px;
+                Text {
+                    text: root.status;
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // The Shape tool's picker, under its button in the options bar: the
+        // shapes, and new ones made for the library. A press outside closes
+        // it.
+        if root.shapes-open && root.shape: TouchArea {
+            clicked => { root.shapes-open = false; keys.focus(); }
+
+            Rectangle {
+                x: max(8px, min(root.shapes-x, parent.width - self.width - 8px));
+                y: 44px + 41px + 4px;
+                width: 280px;
+                height: picker.preferred-height;
+                background: Theme.ground;
+                border-width: Theme.hairline;
+                border-color: Theme.line;
+
+                TouchArea { }
+
+                picker := VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+
+                    Label {
+                        text: "SHAPES";
                     }
-                    if root.has-mask: HorizontalLayout {
+                    Rectangle {
+                        height: ceil(root.shape-tiles.length / 6) * 41px;
+                        for tile[index] in root.shape-tiles: Rectangle {
+                            x: (index - floor(index / 6) * 6) * 41px;
+                            y: floor(index / 6) * 41px;
+                            width: 37px;
+                            height: 37px;
+                            border-width: Theme.hairline;
+                            border-color: tile.active ? Theme.ink : tile-touch.has-hover ? Theme.line : transparent;
+                            background: tile.active ? Theme.wash : transparent;
+                            Image {
+                                x: 4px;
+                                y: 4px;
+                                width: parent.width - 8px;
+                                height: parent.height - 8px;
+                                source: tile.thumb;
+                                image-fit: contain;
+                            }
+                            tile-touch := TouchArea {
+                                clicked => { root.shape-chosen(index); keys.focus(); }
+                                changed has-hover => { root.hover(self.has-hover, tile.name, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            }
+                        }
+                    }
+                    Text {
+                        text: "Shapes past the primitives are the .zb in " + root.shapes-folder + ".";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    HRule { }
+                    Label {
+                        text: "NEW SHAPE FROM";
+                    }
+                    HorizontalLayout {
                         spacing: 4px;
                         ZButton {
-                            text: "Invert";
-                            clicked => { root.mask-op(5); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Invert the mask — " + root.mod-name + "+I on the mask", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            text: "Alpha";
+                            clicked => { root.shape-from(0); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Shape from layer alpha, into the library", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Brightness";
+                            clicked => { root.shape-from(1); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Shape from layer brightness, by the threshold and softness", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         ZButton {
                             text: "Selection";
-                            clicked => { root.mask-to-selection(); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Load the mask as the selection — " + root.mod-name + "+click its thumbnail", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "View";
-                            active: root.viewing-mask;
-                            clicked => { root.view-mask(); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "View the mask alone — Alt+click its thumbnail, or \\", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            enabled: root.has-selection;
+                            clicked => { root.shape-from(2); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Shape from the selection, into the library", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                     }
-                    if root.has-mask: HorizontalLayout {
-                        spacing: 4px;
-                        ZButton {
-                            text: "Apply";
-                            clicked => { root.mask-op(2); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Bake the mask into the layer, and remove it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: root.mask-on ? "Disable" : "Enable";
-                            clicked => { root.mask-op(4); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Switch the mask off or on — Shift+click its thumbnail", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Delete";
-                            clicked => { root.mask-op(3); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Remove the mask, the pixels untouched", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
+                    ZSlider {
+                        label: "Threshold";
+                        value <=> root.threshold;
+                        minimum: 0;
+                        maximum: 255;
+                        integer: true;
+                        changed => { root.settings-changed(); }
+                    }
+                    ZSlider {
+                        label: "Softness";
+                        value <=> root.shape-softness;
+                        minimum: 0;
+                        maximum: 255;
+                        integer: true;
+                        changed => { root.settings-changed(); }
                     }
                 }
             }
         }
 
-        // The settings panel, under the top bar at the right, over the
-        // canvas. A press inside it stays inside it.
+        // The settings panel (File ▸ Settings…), under the bars at the
+        // right, over the canvas. A press inside it stays inside it.
         if root.settings-open: Rectangle {
             x: parent.width - self.width - 16px;
-            y: 44px + 8px;
+            y: 44px + 41px + 8px;
             width: 420px;
             height: panel.preferred-height;
             background: Theme.ground;
@@ -1265,8 +1315,15 @@ export component App inherits AppWindow {
                 padding: 16px;
                 spacing: 8px;
 
-                Label {
-                    text: "SETTINGS";
+                HorizontalLayout {
+                    Label {
+                        text: "SETTINGS";
+                    }
+                    ZButton {
+                        text: "Close";
+                        clicked => { root.settings-open = false; keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Close — Esc", self.absolute-position.x - 40px, self.absolute-position.y + self.height + 6px); }
+                    }
                 }
                 HRule { }
                 FolderSetting {
@@ -1400,22 +1457,33 @@ export component App inherits AppWindow {
         }
 
         // The hover name, solid, over everything but the sheet. It takes
-        // no pointer, so the pointer passes through it.
+        // no pointer, so the pointer passes through it. A long one (a
+        // tool's line) wraps.
         if root.hover-name != "" && !root.keys-open: Rectangle {
             x: max(8px, min(root.hover-x, root.width - self.width - 8px));
             y: root.hover-y;
-            width: tip.preferred-width + 16px;
-            height: 24px;
+            width: min(tip-width.preferred-width, 480px) + 16px;
+            height: tip.preferred-height + 10px;
             background: Theme.ground;
             border-width: Theme.hairline;
             border-color: Theme.line;
+            // The name on one line, measured and never drawn.
+            tip-width := Text {
+                visible: false;
+                text: root.hover-name;
+                font-family: Theme.mono;
+                font-size: Theme.text-xs;
+            }
             tip := Text {
+                x: 8px;
+                y: 5px;
+                width: parent.width - 16px;
                 text: root.hover-name;
                 font-family: Theme.mono;
                 font-size: Theme.text-xs;
                 color: Theme.ink;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-alignment: tip-width.preferred-width > 480px ? left : center;
             }
         }
 
@@ -1558,6 +1626,76 @@ export component App inherits AppWindow {
             }
         }
 
+        // The feather sheet (Select ▸ Feather…, Shift+F6): the radius, and
+        // Feather. Modal as the size sheet is: Enter feathers, Esc cancels.
+        if root.feather-open: TouchArea {
+            scroll-event(event) => { accept }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: max(52px, (parent.height - self.height) / 2);
+                width: 360px;
+                height: feather-sheet.preferred-height;
+                background: Theme.ground;
+                border-width: Theme.hairline;
+                border-color: Theme.line;
+
+                TouchArea { }
+
+                feather-keys := FocusScope {
+                    init => { self.focus(); }
+                    key-pressed(event) => {
+                        if event.text == Key.Escape {
+                            root.close-feather-sheet();
+                            return accept;
+                        }
+                        if event.text == Key.Return {
+                            root.feather-accepted();
+                            root.close-feather-sheet();
+                            return accept;
+                        }
+                        accept
+                    }
+
+                    feather-sheet := VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+
+                        Label {
+                            text: "FEATHER SELECTION";
+                        }
+                        HRule { }
+                        ZSlider {
+                            label: "Radius (px)";
+                            value <=> root.feather;
+                            minimum: 1;
+                            maximum: 100;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                            released => { feather-keys.focus(); }
+                        }
+                        HRule { }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+                            ZButton {
+                                text: "Cancel";
+                                clicked => { root.close-feather-sheet(); }
+                            }
+                            ZButton {
+                                text: "Feather";
+                                active: true;
+                                clicked => {
+                                    root.feather-accepted();
+                                    root.close-feather-sheet();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // The Keys sheet: every binding, on a solid sheet over the middle.
         // It's modal: the dispatcher swallows every key but Esc while it's
         // open, and a click anywhere closes it.
@@ -1609,29 +1747,112 @@ export component App inherits AppWindow {
             }
         }
 
-        // The layer rows' right-click menu ([103]), last so it draws over
-        // everything. Merge down's shortcut stands for Merge selected too.
+        // The right-click menus, last but the menu bar so they draw over
+        // everything: a layer row's (the Layer menu's items), a mask
+        // thumbnail's (Layer ▸ Mask's) and the canvas's (the Select and
+        // Edit items that apply).
         layer-menu := ZMenu {
             x: 0;
             y: 0;
             width: parent.width;
             height: parent.height;
+            items: root.layer-items;
+            closed => { keys.focus(); }
+            chosen(id) => { root.menu-chosen(id); }
+        }
+        mask-menu := ZMenu {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
             items: [
-                { id: "merge", label: root.several ? "Merge selected" : "Merge down", shortcut: root.mod-name + "+E", enabled: root.several || root.can-merge-down },
-                { id: "visible", label: "Merge visible", shortcut: root.mod-name + "+Shift+E", enabled: root.can-merge-visible },
+                { id: "layer.mask.invert", label: "Invert", shortcut: root.mod-name + "+I", enabled: root.has-mask },
+                { id: "layer.mask.from-selection", label: "Replace with selection", enabled: root.has-mask && root.has-selection },
+                { id: "layer.mask.load", label: "Load as selection", shortcut: root.mod-name + "+click", enabled: root.has-mask },
+                { id: "layer.mask.view", label: root.viewing-mask ? "View the piece" : "View alone", shortcut: "\\", enabled: root.has-mask },
                 { separator: true },
-                { id: "flatten", label: "Flatten image", enabled: root.layers.length > 0 },
+                { id: "layer.mask.apply", label: "Apply", enabled: root.has-mask },
+                { id: "layer.mask.toggle", label: root.mask-on ? "Disable" : "Enable", shortcut: "Shift+click", enabled: root.has-mask },
+                { id: "layer.mask.delete", label: "Delete", enabled: root.has-mask },
             ];
             closed => { keys.focus(); }
-            chosen(id) => {
-                if id == "merge" {
-                    root.merge-chosen(0);
-                } else if id == "visible" {
-                    root.merge-chosen(1);
-                } else if id == "flatten" {
-                    root.merge-chosen(2);
-                }
-            }
+            chosen(id) => { root.menu-chosen(id); }
+        }
+        canvas-menu := ZMenu {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            items: root.has-selection ? root.selected-items : root.unselected-items;
+            closed => { keys.focus(); }
+            chosen(id) => { root.menu-chosen(id); }
+        }
+
+        // The menu bar: tier 3 ([119], [120]), every command with its key.
+        // Last, so its menus draw over everything; its titles sit in the
+        // top bar's room for them (`menu-slot`).
+        menubar := ZMenuBar {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            bar-x: menu-slot.absolute-position.x;
+            bar-y: menu-slot.absolute-position.y;
+            menus: [
+                {
+                    title: "File",
+                    items: [
+                        { id: "file.new", label: "New…", enabled: true },
+                        { id: "file.open", label: "Open image…", shortcut: root.mod-name + "+O", enabled: root.can-import },
+                        { id: "file.import", label: "Import at random", shortcut: "I", enabled: root.can-import },
+                        { separator: true },
+                        { id: "file.save", label: "Save", shortcut: root.mod-name + "+S", enabled: true },
+                        { id: "file.save-as", label: "Save As…", shortcut: root.mod-name + "+Shift+S", enabled: true },
+                        { id: "file.export", label: "Export as PNG", shortcut: root.mod-name + "+Shift+W", enabled: root.has-layer },
+                        { separator: true },
+                        { id: "file.settings", label: "Settings…", enabled: true },
+                    ],
+                },
+                { title: "Edit", items: root.edit-items },
+                {
+                    title: "Image",
+                    items: [
+                        { id: "image.canvas-size", label: "Canvas size… " + root.size-label, shortcut: root.mod-name + "+Shift+C", enabled: true },
+                        { separator: true },
+                        {
+                            id: "image.mirror-menu",
+                            label: "Mirror",
+                            enabled: true,
+                            submenu: [
+                                { id: "image.mirror", label: root.mirror-on ? "Turn mirror off" : "Turn mirror on", shortcut: "Y", enabled: true },
+                                { separator: true },
+                                { id: "image.axis-0", label: "Vertical axis", shortcut: root.mirror-axis == 0 ? "✓" : "", enabled: true },
+                                { id: "image.axis-1", label: "Horizontal axis", shortcut: root.mirror-axis == 1 ? "✓" : "", enabled: true },
+                                { id: "image.axis-2", label: "Both axes", shortcut: root.mirror-axis == 2 ? "✓" : "", enabled: true },
+                                { separator: true },
+                                { id: "image.mirror-duplicate", label: "Mirror duplicate", shortcut: "Shift+Y", enabled: root.has-layer },
+                            ],
+                        },
+                    ],
+                },
+                { title: "Layer", items: root.layer-items },
+                {
+                    title: "Select",
+                    items: [
+                        { id: "select.all", label: "All", shortcut: root.mod-name + "+A", enabled: true },
+                        { id: "select.all-layers", label: "All layers", enabled: root.layers.length > 0 },
+                        { id: "select.deselect", label: "Deselect", shortcut: root.mod-name + "+D", enabled: root.has-selection },
+                        { id: "select.reselect", label: "Reselect", shortcut: root.mod-name + "+Shift+D", enabled: true },
+                        { id: "select.invert", label: "Inverse", shortcut: root.mod-name + "+Shift+I", enabled: root.has-selection },
+                        { separator: true },
+                        { id: "select.feather", label: "Feather…", shortcut: "Shift+F6", enabled: root.has-selection },
+                        { separator: true },
+                        { id: "select.cut-out", label: root.cutting ? "Cutting out…" : "Cut out subject", shortcut: root.mod-name + "+Shift+O", enabled: root.has-layer && !root.cutting },
+                    ],
+                },
+            ];
+            closed => { keys.focus(); }
+            chosen(id) => { root.menu-chosen(id); }
         }
     }
 }

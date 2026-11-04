@@ -15,7 +15,8 @@
 //! the top and the bottom, `zyme_canvas::keys::arrange`) and Esc
 //! cancelling a layer row's drag ([101]), and Photoshop's Merge keys (Mod +
 //! E merging down, or the selected layers, and Mod + Shift + E the visible
-//! ones, `zyme_canvas::keys::merge`, [103]). Every
+//! ones, `zyme_canvas::keys::merge`, [103]), and F10 opening the menu bar
+//! ([121]), whose items show these keys (`menus`). Every
 //! key-down in the window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
 //! gesture, then the window. The first scope that acts on a key takes it;
@@ -34,6 +35,8 @@ pub struct Context {
     pub sheet: bool,
     /// The size sheet (New's or Canvas size's) is open.
     pub size_sheet: bool,
+    /// The feather sheet (Select ▸ Feather…, Shift + F6) is open.
+    pub feather_sheet: bool,
     /// The Settings panel is open.
     pub settings: bool,
     /// The tool in hand is a brush, so it has a size.
@@ -67,7 +70,10 @@ pub enum Action {
     OpenSheet,
     CloseSheet,
     CloseSizeSheet,
+    CloseFeatherSheet,
     CloseSettings,
+    /// F10: the menu bar, opened from the keyboard ([120], [121]).
+    MenuBar,
     /// Esc during a layer row's or a tool row's drag: it lands nowhere.
     CancelDrag,
     /// One of the canvas's own: back out, size, fit, the hand.
@@ -107,10 +113,10 @@ pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
     keys::dispatch(press, &context, &scopes)
 }
 
-/// An open panel. The Keys sheet and the size sheet are modal: Esc closes
-/// them, and they swallow every other key (the size sheet's fields take
-/// their own keys before the dispatcher, and Esc there closes it in the
-/// sheet itself). A layer row being dragged takes Esc, to cancel it.
+/// An open panel. The Keys sheet, the size sheet and the feather sheet
+/// are modal: Esc closes them, and they swallow every other key (the size
+/// sheet's fields and the feather sheet take their own keys before the
+/// dispatcher, and Esc there closes it in the sheet itself). A layer row being dragged takes Esc, to cancel it.
 /// Settings closes on Esc and lets the rest through.
 fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     let escape = press.is(Key::Escape);
@@ -119,6 +125,9 @@ fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     }
     if context.size_sheet {
         return Some(if escape { Action::CloseSizeSheet } else { Action::Swallow });
+    }
+    if context.feather_sheet {
+        return Some(if escape { Action::CloseFeatherSheet } else { Action::Swallow });
     }
     if context.sheet {
         return Some(if escape { Action::CloseSheet } else { Action::Swallow });
@@ -139,8 +148,12 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 
 /// The window: the canvas's navigation keys and fit, undo and redo, the
 /// selection's keys, the Arrange and Merge keys, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + Shift + W, the tool letters,
-/// Import, and `?` for the sheet. New has no key: it ends the piece, so it's click only (§3.4).
+/// Import, F10 for the menu bar, and `?` for the sheet. New has no key: it
+/// ends the piece, so it's click only (§3.4).
 fn window(press: &KeyPress, context: &Context) -> Option<Action> {
+    if press.is(Key::F10) && !press.command {
+        return Some(Action::MenuBar);
+    }
     if let Some(key) = keys::navigation(press)
         .or_else(|| keys::history(press))
         .or_else(|| keys::selection(press))
@@ -198,7 +211,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row("Alt+click a mask  \\", "View the mask alone, or the piece again"));
     rows.push(row(&format!("{MOD}+click a thumbnail"), "Load the layer's pixels, or its mask, as the selection"));
     rows.push(row(&format!("{MOD}+Shift/Alt+click"), "Add the thumbnail to the selection, or subtract it"));
-    rows.push(row("Alt+click Add mask", "A mask hiding the selection, or hiding all"));
+    rows.push(row("Layer ▸ Add mask, hiding", "A mask hiding the selection, or hiding all"));
     rows.push(row(&format!("{MOD}+I"), "On a mask: invert it"));
     rows.push(row("X", "On a mask: Erase hides, or restores"));
     rows.push(row("Y", "Mirror on or off"));
@@ -213,6 +226,8 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.extend([
         row(&format!("{MOD}+S"), "Save"),
         row(&format!("{MOD}+Shift+S"), "Save As"),
+        row("F10", "The menu bar: arrows move, Enter chooses, Esc closes"),
+        row("Right-click", "A layer row's Layer menu, a mask's, or the canvas's Select and Edit"),
         row("Esc", "Close a panel, or abandon a press that hasn't marked"),
         row("?", "These keys"),
     ]);
@@ -408,6 +423,19 @@ mod tests {
         let rows = sheet();
         assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+E") && what.starts_with("Merge")));
         assert!(rows.iter().any(|(keys, what)| *keys == format!("{MOD}+Shift+E") && what.starts_with("Merge")));
+    }
+
+    /// F10 opens the menu bar ([121]), but not past a modal sheet; the
+    /// feather sheet is modal, Esc closing it.
+    #[test]
+    fn f10_opens_the_menus_and_the_feather_sheet_is_modal() {
+        let f10 = press(&char::from(Key::F10).to_string());
+        assert_eq!(dispatch(&f10, Context::default()), Some(Action::MenuBar));
+        assert_eq!(dispatch(&f10, Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+        let feather = Context { feather_sheet: true, ..Context::default() };
+        assert_eq!(dispatch(&escape(), feather), Some(Action::CloseFeatherSheet));
+        assert_eq!(dispatch(&press("b"), feather), Some(Action::Swallow), "no tool behind it");
+        assert!(sheet().iter().any(|(keys, _)| keys == "F10"));
     }
 
     #[test]

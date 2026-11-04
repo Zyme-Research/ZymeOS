@@ -168,6 +168,10 @@ export global CanvasState {
 
 // The pasteboard: the canvas in a dark void, under the camera.
 export component CanvasView inherits Rectangle {
+    // A right-click in the view, at its point in the window, for the app's
+    // own right-click menu (Z's, [121]). The canvas never sees it.
+    callback context-menu(length, length);
+
     // The crop matte's hole, the canvas on screen, held to a pixel past the
     // view on each side.
     private property <float> hole-x0: max(CanvasState.origin-x, -1);
@@ -511,6 +515,9 @@ export component CanvasView inherits Rectangle {
                 : root.grip-cursor == 3 || root.grip-cursor == 7 ? MouseCursor.ew-resize
                 : MouseCursor.default;
             pointer-event(event) => {
+                if event.button == PointerEventButton.right && event.kind == PointerEventKind.down {
+                    root.context-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
                 if event.button == PointerEventButton.left {
                     if event.kind == PointerEventKind.down {
                         CanvasState.pressed(self.mouse-x / 1px, self.mouse-y / 1px, event.modifiers.control);

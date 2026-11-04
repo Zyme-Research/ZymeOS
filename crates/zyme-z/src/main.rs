@@ -9,7 +9,7 @@
 //! Selections are the canvas's (a whole-canvas greyscale mask with marching
 //! ants): Select all, Deselect, Invert and Feather, and Delete, Copy and
 //! Cut to a new layer through it, each of those three one undo step, from
-//! the SELECTION panel or their Photoshop keys. Marquee (M: rectangle or
+//! the Select and Edit menus, the options bar or their Photoshop keys. Marquee (M: rectangle or
 //! ellipse) and Lasso (L: freehand, polygon or magnetic) make selections by hand,
 //! Shift adding, Mod subtracting, each with its own feather and
 //! anti-alias. Quick (Q: a brush whose dabs grow over similar colour to
@@ -20,21 +20,22 @@
 //! and Enter commits it to the selection (Shift adds, Mod subtracts); its
 //! settings save new shapes from the current layer's alpha or brightness,
 //! or from the selection, into the library (`shapes`).
-//! Cut out subject (Mod + Shift + O, and along the top) runs `zyme-matte`
+//! Cut out subject (Mod + Shift + O, and Select ▸) runs `zyme-matte`
 //! on the current layer on a thread of its own and leaves its subject as
 //! an ordinary selection, to refine and then cut or copy (`subject`).
-//! Export as PNG (Mod + Shift + W, and along the top) writes what's selected of
+//! Export as PNG (Mod + Shift + W, and File ▸) writes what's selected of
 //! the current layer, or the whole layer, trimmed and with its alpha,
 //! straight into the output folder (`export`).
 //! Layer masks ([85]): each layer row shows its pixels and, if it has one,
 //! its mask (`thumb`); clicking the mask's thumbnail targets it, and then
 //! every brush paints the mask (Erase hides, or with Restore, X, shows),
 //! clicking the pixels' goes back, and Shift + click on the mask disables
-//! or enables it. The MASK panel adds one (from the selection, or white),
+//! or enables it. Layer ▸ Add mask adds one (from the selection, or
+//! white), and Layer ▸ Mask (or a right-click on the mask's thumbnail)
 //! makes it from the selection, applies, deletes, switches and inverts it,
 //! each one undo step. Cut to a new layer makes a masked copy of the whole
 //! layer, so a rough cut can be touched up after.
-//! Mirror ([89]): Y switches it on and off, the control along the top
+//! Mirror ([89]): Y switches it on and off, Image ▸ Mirror
 //! picks its axis through the canvas's centre (vertical, horizontal or
 //! both) and Mirror duplicate (Shift + Y) makes flipped twins of the
 //! current layer, linked for the session: with Mirror on, a move, a
@@ -44,7 +45,7 @@
 //! Move turns, distorts and flips ([90], `zyme_canvas::transform`): a
 //! drag just outside a corner turns the layer about its centre (Shift
 //! snaps to 15°), Mod + drag on a corner moves that corner alone (Mod +
-//! Shift skews), and H and Shift + H (and Flip H / Flip V along the top)
+//! Shift skews), and H and Shift + H (and Layer ▸ Flip)
 //! flip it, each one undo step.
 //! Layers reorder ([101]): a layer row dragged up or down the list lands
 //! where a line shows it will (Esc cancels), and Photoshop's Mod + ] and
@@ -61,7 +62,7 @@
 //! Painting, masks and selections stay on the current layer.
 //! Merge ([103]): Mod + E merges the current layer down (or, with several
 //! selected, merges them), Mod + Shift + E merges the visible layers, and
-//! a layer row's right-click menu has those and Flatten image; masks are
+//! the Layer menu (and a layer row's right-click) has those and Flatten image; masks are
 //! applied and each layer goes in through its blend and opacity
 //! (`zyme_canvas::Piece::merge`), one undo step each.
 //! The tool bar ([105]): the settings panel's TOOLBAR list shows every
@@ -77,6 +78,13 @@
 //! drag inside the selection, lands on Files or the desktop as the PNG
 //! Export as PNG writes, `<layer name>.png`, a temporary file offered as a
 //! file path; a row let go on the list still reorders (`drag`).
+//! Menus ([121], `menus`): Photoshop's layout under the visibility tiers
+//! (`core/app-feel.md` §3.7): a menu bar (File, Edit, Image, Layer, Select)
+//! with every command and its key, F10 opening it; an options bar with the
+//! tool's settings in one row and, while something is selected, its
+//! actions; LAYERS alone on the right; and right-click menus on the
+//! canvas, the layer rows and the mask thumbnails. Every item goes by its
+//! id through `Studio::menu`, a key's `Action` where it has one.
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -90,6 +98,7 @@
 mod drag;
 mod export;
 mod keys;
+mod menus;
 mod settings;
 mod shapes;
 mod size;
@@ -196,7 +205,15 @@ enum Then {
     Sheet(bool),
     /// Open the size sheet for Canvas size (`true`), or close it.
     SizeSheet(bool),
+    /// New's size sheet: New chosen on a saved piece, or twice.
+    New,
+    /// Open (`true`) or close the feather sheet.
+    FeatherSheet(bool),
+    /// The settings panel opened, or closed.
+    Settings,
     CloseSettings,
+    /// The menu bar opened from the keyboard.
+    MenuBar,
     /// A layer row's or a tool row's drag cancelled: it lands nowhere.
     CancelDrag,
     Nothing,
@@ -461,6 +478,8 @@ impl Studio {
         Context {
             sheet,
             size_sheet,
+            // The window's to say, as `dragging` is.
+            feather_sheet: false,
             settings,
             brush: self.canvas.tool().sized(),
             pressing: self.canvas.abandonable(),
@@ -546,7 +565,9 @@ impl Studio {
             Action::OpenSheet => Then::Sheet(true),
             Action::CloseSheet => Then::Sheet(false),
             Action::CloseSizeSheet => Then::SizeSheet(false),
+            Action::CloseFeatherSheet => Then::FeatherSheet(false),
             Action::CloseSettings => Then::CloseSettings,
+            Action::MenuBar => Then::MenuBar,
             Action::CancelDrag => Then::CancelDrag,
             Action::Canvas(CanvasKey::Arrange(arrange)) => {
                 self.arrange(arrange);
@@ -560,6 +581,11 @@ impl Studio {
             Action::Canvas(CanvasKey::Select(SelectKey::Copy)) if self.canvas.selection().is_none() => {
                 self.duplicate_layers();
                 Then::Show
+            }
+            // Shift + F6 and Select ▸ Feather… ask for the radius first, as
+            // Photoshop's do.
+            Action::Canvas(CanvasKey::Select(SelectKey::Feather)) if self.canvas.selection().is_some() => {
+                if self.canvas.pressing() { Then::Nothing } else { Then::FeatherSheet(true) }
             }
             Action::Canvas(CanvasKey::Select(key)) => {
                 self.select(key);
@@ -622,9 +648,53 @@ impl Studio {
         }
     }
 
-    /// Flip horizontal (`across`) or vertical (H, Shift + H, or Flip H /
-    /// Flip V along the top): the current layer flipped in place, one undo
-    /// step. Not during a press. True if it flipped.
+    /// A menu item, by its id in `ui/app.slint` (`menus::item`): what its
+    /// key does if it has one, or Z's own. `Then::Show` when the studio
+    /// changed, or what's left for the window; one that can't act says why
+    /// on the status line, and the window shows that whatever comes back.
+    fn menu(&mut self, id: &str) -> Then {
+        use menus::Item;
+        let Some(item) = menus::item(id) else { return Then::Nothing };
+        let done = match item {
+            Item::Key(action) => return self.key(action),
+            Item::New => return if self.new_piece() { Then::New } else { Then::Nothing },
+            Item::Settings => return Then::Settings,
+            Item::Axis(index) => self.choose_axis(index),
+            Item::AddMask { hides } => self.mask_op(if hides { MaskOp::AddHidden } else { MaskOp::Add }),
+            Item::SelectionMask => self.add_mask(),
+            Item::Mask(op) => self.mask_op(op),
+            Item::LoadMask => self.mask_to_selection(),
+            Item::Duplicate => self.duplicate_layers(),
+            Item::Delete => self.delete_layers(),
+            Item::AllLayers => self.select_all_layers(),
+        };
+        if done { Then::Show } else { Then::Nothing }
+    }
+
+    /// Select ▸ All layers ([102]): every layer selected, the top one
+    /// current. Not during a stroke. True if the selection changed.
+    fn select_all_layers(&mut self) -> bool {
+        let count = self.canvas.piece.doc.layers.len();
+        if count == 0 || self.canvas.stroking() {
+            return false;
+        }
+        let before = self.canvas.piece.selected();
+        self.canvas.piece.choose(count - 1);
+        self.canvas.piece.pick_range(0);
+        self.canvas.piece.selected() != before
+    }
+
+    /// The feather sheet's Feather: the selection feathered by `radius`
+    /// canvas pixels, which the sheet offers next time. One that can't
+    /// says why.
+    fn feather_by(&mut self, radius: f32) -> bool {
+        self.canvas.feather = radius.round().clamp(1.0, 100.0);
+        self.select(SelectKey::Feather)
+    }
+
+    /// Flip horizontal (`across`) or vertical (H, Shift + H, or Layer ▸
+    /// Flip): the current layer flipped in place, one undo step. Not during
+    /// a press. True if it flipped.
     fn flip(&mut self, across: bool) -> bool {
         if self.canvas.pressing() {
             return false;
@@ -730,7 +800,7 @@ impl Studio {
         self.canvas.piece.toggle_visible(index)
     }
 
-    /// Duplicate (the button, or Mod + J with nothing selected): a copy of
+    /// Duplicate (Layer ▸ Duplicate, or Mod + J with nothing selected): a copy of
     /// every selected layer above it, one undo step.
     fn duplicate_layers(&mut self) -> bool {
         let count = self.canvas.piece.selected().len();
@@ -745,7 +815,7 @@ impl Studio {
         done
     }
 
-    /// Delete (the button): every selected layer goes, one undo step.
+    /// Delete (Layer ▸ Delete): every selected layer goes, one undo step.
     fn delete_layers(&mut self) -> bool {
         let count = self.canvas.piece.selected().len();
         let done = self.canvas.delete_layers();
@@ -828,7 +898,7 @@ impl Studio {
         }
     }
 
-    /// Mirror on or off (Y, or the control's switch). Not during a press.
+    /// Mirror on or off (Y, or Image ▸ Mirror). Not during a press.
     fn toggle_mirror(&mut self) -> bool {
         let on = !self.canvas.piece.mirror.on;
         let done = self.canvas.set_mirror(on);
@@ -848,7 +918,7 @@ impl Studio {
         changed
     }
 
-    /// Mirror duplicate (Shift + Y, or the control's button): flipped twins
+    /// Mirror duplicate (Shift + Y, or Image ▸ Mirror): flipped twins
     /// of the current layer across the axis, linked, one undo step, and
     /// Mirror on. One that can't says why on the status line.
     fn mirror_duplicate(&mut self) -> bool {
@@ -920,7 +990,7 @@ impl Studio {
         true
     }
 
-    /// Add mask, under the layers, and the selection's Mask ([96]): with no
+    /// The options bar's Mask, while something is selected ([96]): with no
     /// mask, one revealing the selection, or with none all white; with Alt
     /// held, hiding it instead (Photoshop's Alt + click). A layer that has a
     /// mask gets the selection as its mask. One undo step.
@@ -934,8 +1004,8 @@ impl Studio {
         self.mask_op(op)
     }
 
-    /// Loads the current layer's mask as the selection (the MASK panel's
-    /// Selection; Shift adds, Alt subtracts, both intersect).
+    /// Loads the current layer's mask as the selection (Layer ▸ Mask ▸
+    /// Load as selection; Shift adds, Alt subtracts, both intersect).
     fn mask_to_selection(&mut self) -> bool {
         let Some(index) = self.canvas.piece.current() else { return false };
         let how = zyme_canvas::canvas::combining(self.canvas.shift.held(), self.canvas.alt.held(), Combine::Replace);
@@ -951,8 +1021,8 @@ impl Studio {
         changed
     }
 
-    /// A command on the current layer's mask (`Canvas::mask_op`), from the
-    /// MASK panel. One that can't act says why on the status line. True
+    /// A command on the current layer's mask (`Canvas::mask_op`), from
+    /// Layer ▸ Mask and its keys. One that can't act says why on the status line. True
     /// when something changed.
     fn mask_op(&mut self, op: MaskOp) -> bool {
         let done = self.canvas.mask_op(op);
@@ -1099,8 +1169,8 @@ impl Studio {
         }
     }
 
-    /// A selection operation (`Canvas::selecting`), from its key or the
-    /// panel. One that can't act says why on the status line. True when
+    /// A selection operation (`Canvas::selecting`), from its key or a
+    /// menu. One that can't act says why on the status line. True when
     /// something changed.
     fn select(&mut self, key: SelectKey) -> bool {
         if self.canvas.pressing() {
@@ -1276,6 +1346,18 @@ fn show(app: &App, studio: &Studio) {
     app.set_strength(settings.strength);
     app.set_radius(settings.radius);
     app.set_can_import(!studio.importing);
+    let piece = &studio.canvas.piece;
+    app.set_file_name(
+        piece
+            .saved_to
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map_or_else(|| "Untitled".to_owned(), |name| name.to_string_lossy().into_owned())
+            .into(),
+    );
+    app.set_unsaved(piece.unsaved);
+    app.set_can_undo(piece.can_undo());
+    app.set_can_redo(piece.can_redo());
     app.set_cutting(studio.cutting.is_some());
     app.set_has_selection(studio.canvas.selection().is_some());
     app.set_combine(COMBINES.iter().position(|&how| how == studio.canvas.combine).map_or(0, |i| i as i32));
@@ -1320,6 +1402,7 @@ fn show(app: &App, studio: &Studio) {
         })
         .collect();
     app.set_shape_tiles(ModelRc::new(VecModel::from(tiles)));
+    app.set_shape_name(studio.shapes.entries().nth(chosen).map_or("Shape", |entry| entry.stencil.name.as_str()).into());
     app.set_threshold(studio.threshold);
     app.set_shape_softness(studio.softness);
     app.set_shapes_folder(studio.shapes.dir().map(pretty).unwrap_or_else(|| "no home folder".to_owned()).into());
@@ -1760,6 +1843,74 @@ fn choose_folder(app: &App, studio: &Rc<RefCell<Studio>>, input: bool) {
     });
 }
 
+/// What's left for the window after a key or a menu item: a picture to
+/// read, a dialog, a sheet or panel to open or close. Runs with the studio
+/// free, since most of these borrow it again.
+fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
+    match then {
+        Then::Import => import(app, studio),
+        Then::Open => open_image(app, studio),
+        Then::Save(ask) => save(app, studio, ask),
+        Then::Export => export_png(app, studio),
+        Then::CutOut => cut_out(app, studio),
+        Then::Sheet(open) => app.set_keys_open(open),
+        Then::SizeSheet(true) => open_size_sheet(app, &studio.borrow(), true),
+        Then::SizeSheet(false) => app.invoke_close_size_sheet(),
+        Then::New => open_size_sheet(app, &studio.borrow(), false),
+        Then::FeatherSheet(open) => {
+            if open {
+                app.set_feather(studio.borrow().canvas.feather);
+                app.set_feather_open(true);
+            } else {
+                app.invoke_close_feather_sheet();
+            }
+        }
+        Then::Settings => app.set_settings_open(!app.get_settings_open()),
+        Then::CloseSettings => app.set_settings_open(false),
+        Then::MenuBar => app.invoke_open_menus(),
+        Then::CancelDrag => {
+            app.set_drag_row(-1);
+            app.set_tool_drag_row(-1);
+        }
+        Then::Show | Then::Nothing => {}
+    }
+}
+
+/// The menus ([121]): every item of the menu bar and the right-click
+/// menus, and the options bar's selection buttons, by id through
+/// `Studio::menu`; and the feather sheet's Feather.
+fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_menu_chosen(move |id| {
+            let Some(app) = weak.upgrade() else { return };
+            let then = {
+                let mut s = studio.borrow_mut();
+                let then = s.menu(&id);
+                s.settle();
+                // Whatever it did, or why it couldn't, shows.
+                redraw(&app, &mut s.canvas);
+                show(&app, &s);
+                show_camera(&app, &s.canvas);
+                show_size(&app, &s.canvas);
+                then
+            };
+            follow(&app, &studio, then);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_feather_accepted(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.feather_by(app.get_feather());
+            app.set_feather(s.canvas.feather);
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
@@ -1826,6 +1977,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let press = key_press(press);
                 let context = Context {
                     dragging: app.get_drag_row() >= 0 || app.get_tool_drag_row() >= 0,
+                    feather_sheet: app.get_feather_open(),
                     ..s.context(app.get_keys_open(), app.get_size_open(), app.get_settings_open())
                 };
                 let Some(action) = keys::dispatch(&press, context) else {
@@ -1846,22 +1998,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 then
             };
-            match then {
-                Then::Import => import(&app, &studio),
-                Then::Open => open_image(&app, &studio),
-                Then::Save(ask) => save(&app, &studio, ask),
-                Then::Export => export_png(&app, &studio),
-                Then::CutOut => cut_out(&app, &studio),
-                Then::Sheet(open) => app.set_keys_open(open),
-                Then::SizeSheet(true) => open_size_sheet(&app, &studio.borrow(), true),
-                Then::SizeSheet(false) => app.invoke_close_size_sheet(),
-                Then::CloseSettings => app.set_settings_open(false),
-                Then::CancelDrag => {
-                    app.set_drag_row(-1);
-                    app.set_tool_drag_row(-1);
-                }
-                Then::Show | Then::Nothing => {}
-            }
+            follow(&app, &studio, then);
             true
         });
     }
@@ -1955,6 +2092,8 @@ fn main() -> Result<(), slint::PlatformError> {
     state.set_takes_drops(true);
     // Dragging out of Z: a lift from the view, or a layer row ([117]).
     wire_drags(&app, &studio);
+    // The menus, and the options bar's selection buttons ([121]).
+    wire_menus(&app, &studio);
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         state.on_files_dropped(move |x, y, data| {
@@ -1993,18 +2132,6 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
-        // The SELECTION panel's buttons, in `SelectKey::ALL`'s order.
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_select_op(move |index| {
-            let Some(app) = weak.upgrade() else { return };
-            let Some(&key) = usize::try_from(index).ok().and_then(|i| SelectKey::ALL.get(i)) else { return };
-            let mut s = studio.borrow_mut();
-            s.select(key);
-            redraw(&app, &mut s.canvas);
-            show(&app, &s);
-        });
-    }
-    {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_layer_chosen(move |row, command| {
             let Some(app) = weak.upgrade() else { return };
@@ -2025,47 +2152,6 @@ fn main() -> Result<(), slint::PlatformError> {
             let Ok(row) = usize::try_from(row) else { return };
             let mut s = studio.borrow_mut();
             if s.toggle_row(row) {
-                redraw(&app, &mut s.canvas);
-            }
-            show(&app, &s);
-        });
-    }
-    {
-        // Duplicate and Delete under the rows.
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_duplicate_layers(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            if s.duplicate_layers() {
-                redraw(&app, &mut s.canvas);
-            }
-            show(&app, &s);
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_delete_layers(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            if s.delete_layers() {
-                redraw(&app, &mut s.canvas);
-            }
-            show(&app, &s);
-        });
-    }
-    {
-        // The layer rows' right-click menu ([103]): 0 Merge down (or
-        // selected, with several), 1 Merge visible, 2 Flatten image.
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_merge_chosen(move |which| {
-            let Some(app) = weak.upgrade() else { return };
-            let merge = match which {
-                0 => Merge::Down,
-                1 => Merge::Visible,
-                _ => Merge::Flatten,
-            };
-            let mut s = studio.borrow_mut();
-            if s.merge(merge) {
                 redraw(&app, &mut s.canvas);
             }
             show(&app, &s);
@@ -2119,92 +2205,6 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
-        // The MASK panel's buttons, in `MaskOp::ALL`'s order.
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_mask_op(move |index| {
-            let Some(app) = weak.upgrade() else { return };
-            let Some(&op) = usize::try_from(index).ok().and_then(|i| MaskOp::ALL.get(i)) else { return };
-            let mut s = studio.borrow_mut();
-            s.mask_op(op);
-            redraw(&app, &mut s.canvas);
-            show(&app, &s);
-        });
-    }
-    {
-        // Mirror's control: its switch, its axis, and Mirror duplicate.
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_mirror_toggled(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.toggle_mirror();
-            show(&app, &s);
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_axis_chosen(move |index| {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            if usize::try_from(index).is_ok_and(|index| s.choose_axis(index)) {
-                show(&app, &s);
-            }
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_mirror_duplicate(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.mirror_duplicate();
-            redraw(&app, &mut s.canvas);
-            show(&app, &s);
-        });
-    }
-    {
-        // Flip H and Flip V along the top.
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_flip(move |across| {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.flip(across);
-            redraw(&app, &mut s.canvas);
-            show(&app, &s);
-        });
-    }
-    {
-        // Add mask, under the layers, and the selection's Mask.
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_add_mask(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.add_mask();
-            redraw(&app, &mut s.canvas);
-            show(&app, &s);
-        });
-    }
-    {
-        // The MASK panel's Selection: the mask loaded as the selection.
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_mask_to_selection(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.mask_to_selection();
-            redraw(&app, &mut s.canvas);
-            show(&app, &s);
-        });
-    }
-    {
-        // The MASK panel's View: the mask alone, or the piece again.
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_view_mask(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.view_mask();
-            redraw(&app, &mut s.canvas);
-            show(&app, &s);
-        });
-    }
-    {
         // The selection tools' mode: New, Add, Subtract, Intersect.
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_combine_chosen(move |index| {
@@ -2234,76 +2234,6 @@ fn main() -> Result<(), slint::PlatformError> {
             s.canvas.piece.set_blend(blend);
             redraw(&app, &mut s.canvas);
             show(&app, &s);
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_import(move || {
-            if let Some(app) = weak.upgrade() {
-                import(&app, &studio);
-            }
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_open_image(move || {
-            if let Some(app) = weak.upgrade() {
-                open_image(&app, &studio);
-            }
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_save(move || {
-            if let Some(app) = weak.upgrade() {
-                save(&app, &studio, false);
-            }
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_save_as(move || {
-            if let Some(app) = weak.upgrade() {
-                save(&app, &studio, true);
-            }
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_export_png(move || {
-            if let Some(app) = weak.upgrade() {
-                export_png(&app, &studio);
-            }
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_cut_out(move || {
-            if let Some(app) = weak.upgrade() {
-                cut_out(&app, &studio);
-            }
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_new_piece(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            if s.new_piece() {
-                open_size_sheet(&app, &s, false);
-            }
-            show(&app, &s);
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_canvas_size(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let s = studio.borrow();
-            // A drag lands first.
-            if !s.canvas.pressing() {
-                open_size_sheet(&app, &s, true);
-            }
         });
     }
     {
