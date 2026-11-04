@@ -1,7 +1,7 @@
 [package]
 name = "zyme-look"
-version = "0.1.1"
-description = "Zyme OS Look: one picture fullscreen, stepping through its folder"
+version = "0.1.2"
+description = "Zyme OS Look: one picture in a window, fullscreen on F, stepping through its folder"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

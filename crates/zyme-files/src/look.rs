@@ -1,10 +1,10 @@
 //! Handing a picture to Look (`zyme-look`), the picture viewer: Files opens
-//! a picture there on a double-click or Enter, fullscreen, with the pictures
+//! a picture there on a double-click or Enter, in a window, with the pictures
 //! its listing shows in the listing's order, so Look's arrows step through
 //! what Files shows (its sort, its filter, a tag view's pictures from every
 //! folder) and not some order of Look's own.
 //!
-//! `zyme-look --fullscreen --order PICTURE` reads that order from its
+//! `zyme-look --order PICTURE` reads that order from its
 //! standard input: each path's bytes, ended by a NUL, the one byte no path
 //! holds. *Not arguments: a folder of thousands of pictures would pass
 //! Windows' 32K command line, and stdin has no limit on any platform.* Both
@@ -32,12 +32,12 @@ pub fn decode(bytes: &[u8]) -> Vec<PathBuf> {
     bytes.split(|&byte| byte == 0).filter(|name| !name.is_empty()).map(path_from).collect()
 }
 
-/// Starts Look on `picture`, fullscreen, to step through `order`. It's
+/// Starts Look on `picture`, in a window (F makes it fullscreen), to step
+/// through `order`. It's
 /// written to Look on a thread of its own, which then waits for Look to
 /// close, so it's never left a zombie. Fails only if Look can't be started.
 pub fn start(picture: &Path, order: &[PathBuf]) -> io::Result<()> {
-    let mut child =
-        Command::new(program()).args(["--fullscreen", "--order"]).arg(picture).stdin(Stdio::piped()).spawn()?;
+    let mut child = Command::new(program()).arg("--order").arg(picture).stdin(Stdio::piped()).spawn()?;
     let bytes = encode(order);
     let stdin = child.stdin.take();
     std::thread::spawn(move || {

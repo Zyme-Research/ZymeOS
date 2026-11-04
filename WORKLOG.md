@@ -10,6 +10,16 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [126] #209 — Look: open in a window, F toggles fullscreen (2026-11-04)
+What: Files (0.20.1) starts Look without `--fullscreen`, so a double-click on a picture opens Look in a window and one Esc closes it; F toggles fullscreen both ways and Esc in fullscreen leaves it first, as before. Look 0.1.2: docs, `.desktop` comment and package description no longer say fullscreen; a test that it opens windowed and one Esc closes it.
+Where: PR (fix/126-look-windowed)
+Choices:
+- Opening size: Look's existing preferred 1200×800 (logical px), the picture fitted inside, for Files and the default-app path alike. Not fitted to the picture: stepping through pictures of different shapes would resize the window each time.
+- Kept Look's `--fullscreen` flag for command-line use; nothing in Zyme passes it now.
+- The Keys strip already named F ("F FULLSCREEN"); Look has no Keys sheet or hovers of its own, so nothing else to change there.
+- decisions-log entry recording that [126] changes [111]'s "starts fullscreen from Files".
+Files: crates/zyme-files/src/look.rs, crates/zyme-look/src/{main,tests}.rs, crates/zyme-look/ui/app.slint, crates/zyme-look/zyme-look.desktop, components.md, apps/look.md, decisions-log.md
+
 ## [137] #217 — Which terminal tools ship in the image (2026-11-04)
 What: Rumination settled: a `zyme-tools` metapackage with the image-making core, terminal comforts and fetching tools, with shell init for zoxide and fzf.
 Where: spawned #218 ([138])

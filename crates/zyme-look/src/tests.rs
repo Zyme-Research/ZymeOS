@@ -176,6 +176,17 @@ fn zoom_fit_one_to_one_and_a_drag() {
 }
 
 #[test]
+fn it_opens_in_a_window_and_one_esc_closes_it() {
+    let scratch = Scratch::new("windowed");
+    let a = scratch.picture("a.png", 4, 3);
+    let (app, _look) = window(&a, Vec::new());
+    app.show().expect("show");
+    assert!(!app.window().is_fullscreen());
+    key(&app, Key::Escape);
+    assert!(!app.window().is_visible());
+}
+
+#[test]
 fn f_toggles_fullscreen_and_esc_leaves_it_then_closes() {
     let scratch = Scratch::new("keys");
     let a = scratch.picture("a.png", 4, 3);

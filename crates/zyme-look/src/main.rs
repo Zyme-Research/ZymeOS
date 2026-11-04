@@ -1,15 +1,18 @@
-//! Look: one picture, fullscreen, and the rest of its folder a key away
+//! Look: one picture, in a window or fullscreen on F, and the rest of its
+//! folder a key away
 //! (`apps/look.md`).
 //!
 //! `zyme-look PICTURE` shows the picture in a window, stepping through the
-//! pictures of its folder in Files' order by name. `zyme-look --fullscreen
-//! --order PICTURE` is how Files opens it (`zyme_files::look`): fullscreen,
+//! pictures of its folder in Files' order by name. `zyme-look --order
+//! PICTURE` is how Files opens it (`zyme_files::look`): in a window too,
 //! stepping through the pictures Files' listing shows, in its order, read
-//! from standard input. With no picture it asks for one in Files' picker.
+//! from standard input. `--fullscreen` starts it fullscreen; nothing in
+//! Zyme passes it since [126], so a glance at a picture is one Esc to close. With no picture it asks for one in Files' picker.
 //! It shows what Files' large view shows (PNG, JPEG, WebP, a `.zyme` piece
 //! flattened), decoded by `zyme-thumbs` as Files' grid decodes them.
 //!
-//! F toggles fullscreen; Esc leaves it, then closes. Left and Right step;
+//! F toggles fullscreen both ways; Esc closes a window, and in fullscreen
+//! leaves it first. Left and Right step;
 //! the wheel zooms toward the cursor, + and − about the middle, 0 fits and
 //! 1 is 100%; a drag pans. The camera keeps the canvas apps' feel
 //! ([`camera`]).

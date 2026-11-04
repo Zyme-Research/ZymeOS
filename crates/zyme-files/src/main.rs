@@ -82,7 +82,7 @@
 //! list elsewhere.
 //!
 //! A double-click or Enter on a picture (PNG, JPEG, WebP, a `.zyme` piece
-//! flattened) opens it in Look (`zyme-look`), fullscreen, handed the
+//! flattened) opens it in Look (`zyme-look`), in a window, handed the
 //! pictures the listing shows in its order so its arrows step as Files'
 //! would (`zyme_files::look`). Space is the quick look: the picture large
 //! over its pane, read on a thread of its own as the library did; Left and
@@ -1081,7 +1081,7 @@ impl Browser {
         }
     }
 
-    /// Opens `path` in Look (`zyme-look`), fullscreen, selected here, with
+    /// Opens `path` in Look (`zyme-look`), in a window, selected here, with
     /// the pictures the listing shows in its order, so Look's arrows step
     /// as the large view's do (`zyme_files::look`). Where Look can't be
     /// started (an install without it, or a build from source that hasn't

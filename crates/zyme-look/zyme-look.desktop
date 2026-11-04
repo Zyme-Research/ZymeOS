@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Look
-Comment=One picture fullscreen, stepping through its folder
+Comment=One picture, fullscreen on F, stepping through its folder
 Exec=zyme-look %f
 Terminal=false
 Categories=Graphics;Viewer;

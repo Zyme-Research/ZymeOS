@@ -13,6 +13,8 @@ component Label inherits Text {
 // and reports the wheel, the drag and the keys.
 export component App inherits AppWindow {
     title: root.name == "" ? "Look" : root.name + " · Look";
+    // It opens in a window this size ([126]), the picture fitted inside;
+    // F makes it fullscreen.
     preferred-width: 1200px;
     preferred-height: 800px;
 

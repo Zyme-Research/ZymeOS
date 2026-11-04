@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-11-04 — Look opens in a window
+
+*[126] (#209). Changes [111]'s "starts fullscreen when opened from Files".*
+
+- **[decided]** **Look opens in a normal window, from Files and as the default app alike; F toggles fullscreen both ways.** Esc closes the window; in fullscreen Esc leaves fullscreen first. *Opening a picture to glance at it should be quick: starting fullscreen made every close two Esc presses. Now only someone who chose fullscreen pays the second.* → `apps/look.md`, `components.md` (Look, File browser)
+- The opening window is 1200×800 (the executor's choice, Look's existing preferred size), the picture fitted; not sized to the picture, since stepping would resize it each time.
+
+---
+
 ## 2026-11-04 — A Settings app, and the command-line tools in the image
 
 *Ruminations [77] Settings (#120) and [137] terminal tools (#217).*
