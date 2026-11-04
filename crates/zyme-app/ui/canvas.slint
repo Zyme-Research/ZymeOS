@@ -166,6 +166,42 @@ export global CanvasState {
     callback drag-ended(bool);
 }
 
+// Turning's cursor (there's no system one): a curved double arrow, 24px
+// square, dark under light so it shows on any picture. Put its middle at
+// the pointer. The canvas's Move shows it, and Viz's turn zone.
+export component TurnCursor inherits Rectangle {
+    width: 24px;
+    height: 24px;
+    Path {
+        width: 24px;
+        height: 24px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M 5 15 A 8 8 0 1 1 19 15 M 5 15 L 3 10 M 5 15 L 10 14 M 19 15 L 21 10 M 19 15 L 14 14";
+        stroke: #000000c0;
+        stroke-width: 3px;
+    }
+    Path {
+        width: 24px;
+        height: 24px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M 5 15 A 8 8 0 1 1 19 15 M 5 15 L 3 10 M 5 15 L 10 14 M 19 15 L 21 10 M 19 15 L 14 14";
+        stroke: #ffffff;
+        stroke-width: 1.25px;
+    }
+}
+
+// A handle: a 10px square, white with a black hairline, its size on the
+// screen whatever the zoom. Put its middle on the point it holds.
+export component Grip inherits Rectangle {
+    width: 10px;
+    height: 10px;
+    background: #ffffff;
+    border-width: Theme.hairline;
+    border-color: #000000;
+}
+
 // The pasteboard: the canvas in a dark void, under the camera.
 export component CanvasView inherits Rectangle {
     // A right-click in the view, at its point in the window, for the app's
@@ -424,14 +460,9 @@ export component CanvasView inherits Rectangle {
         y: 0;
         width: parent.width;
         height: parent.height;
-        for at in root.grip-at: Rectangle {
+        for at in root.grip-at: Grip {
             x: (root.grip-x0 + (root.grip-x1 - root.grip-x0) * at.fx) * 1px - 5px;
             y: (root.grip-y0 + (root.grip-y1 - root.grip-y0) * at.fy) * 1px - 5px;
-            width: 10px;
-            height: 10px;
-            background: #ffffff;
-            border-width: Theme.hairline;
-            border-color: #000000;
         }
     }
 
@@ -459,29 +490,9 @@ export component CanvasView inherits Rectangle {
 
     // Turning's cursor (there's no system one): a curved double arrow at
     // the pointer, dark under light so it shows on any picture.
-    if root.turn-cursor && touch.has-hover: Rectangle {
+    if root.turn-cursor && touch.has-hover: TurnCursor {
         x: touch.mouse-x - 12px;
         y: touch.mouse-y - 12px;
-        width: 24px;
-        height: 24px;
-        Path {
-            width: 24px;
-            height: 24px;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            commands: "M 5 15 A 8 8 0 1 1 19 15 M 5 15 L 3 10 M 5 15 L 10 14 M 19 15 L 21 10 M 19 15 L 14 14";
-            stroke: #000000c0;
-            stroke-width: 3px;
-        }
-        Path {
-            width: 24px;
-            height: 24px;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            commands: "M 5 15 A 8 8 0 1 1 19 15 M 5 15 L 3 10 M 5 15 L 10 14 M 19 15 L 21 10 M 19 15 L 14 14";
-            stroke: #ffffff;
-            stroke-width: 1.25px;
-        }
     }
 
     // A press the app answers with something to carry (`drag-data`) is

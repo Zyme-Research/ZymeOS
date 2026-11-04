@@ -359,7 +359,7 @@ impl Studio {
             .filter_map(|index| piece.doc.layers.get(index))
             .map(|layer| drag::Part {
                 name: export::stem(&layer.props.name),
-                pixels: drag::Pixels::Whole(layer.clone()),
+                pixels: drag::Pixels::Whole(Box::new(layer.clone())),
             })
             .collect();
         self.outbox.offer(parts)
@@ -1301,6 +1301,11 @@ impl Studio {
         match read {
             Ok(pixels) => {
                 // A fallback note from the draw stays; anything else clears.
+                // A piece is one picture here, flattened: a board's scaled,
+                // turned and flipped pictures ([123]) come baked in.
+                if transformed(&from.path) {
+                    self.status = format!("Opened {name} flattened: its pictures' scale, turn and flip are baked in.");
+                }
                 self.canvas.piece.place(name, pixels, from.derived_from.clone());
                 if self.canvas.piece.doc.layers.len() == 1 {
                     self.canvas.camera.fit();
@@ -1318,6 +1323,7 @@ impl Studio {
     /// line says how many were skipped. True if any landed.
     fn dropped(&mut self, pictures: Vec<piece::Dropped>, skipped: usize, at: (i32, i32)) -> bool {
         let read = pictures.len();
+        let boards = pictures.iter().filter(|picture| transformed(Path::new(&picture.derived_from))).count();
         let landed = self.canvas.drop_layers(pictures, at);
         let files = if skipped == 1 { "1 file".to_owned() } else { format!("{skipped} files") };
         self.status = match (landed, read, skipped) {
@@ -1326,6 +1332,10 @@ impl Studio {
             (false, 0, _) => format!("Nothing added: Z can't open the {files} dropped."),
             (false, _, _) => "Nothing added: let go of the canvas first.".to_owned(),
         };
+        if landed && boards > 0 {
+            let note = "Flattened: a board's scaled, turned and flipped pictures are baked in.";
+            self.status = if self.status.is_empty() { note.to_owned() } else { format!("{} {note}", self.status) };
+        }
         landed
     }
 
@@ -1702,6 +1712,13 @@ fn load(app: &App, studio: &Rc<RefCell<Studio>>, from: Drawn) {
         redraw(&app, &mut s.canvas);
         show(&app, &s);
     });
+}
+
+/// `path` is a `.zyme` piece some of whose layers are scaled, turned or
+/// flipped ([123], a Viz board): Z keeps pixels only, so opening it bakes
+/// that in, and says so.
+fn transformed(path: &Path) -> bool {
+    zyme_format::is_bundle(path) && zyme_format::load_manifest(path).is_ok_and(|manifest| manifest.transformed())
 }
 
 /// Files dropped on the canvas at the view's point (`x`, `y`) ([116]):

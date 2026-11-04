@@ -10,7 +10,8 @@
 //! drag runs and made once, at full resolution, at the release, as a warp
 //! is (`core/app-feel.md` §3.2).
 //!
-//! `.zyme` layers have no transform, so the result is baked into pixels.
+//! Z's layers are pixels (a `.zyme` layer's own transform, [123], is
+//! Viz's), so the result is baked into pixels.
 //! What keeps repeated transforms from compounding blur is the kept
 //! `Pose`: the pixels the layer had before its first turn or distort and
 //! where their corners sit now, kept beside the layer (as warp keeps its

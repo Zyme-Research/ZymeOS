@@ -29,6 +29,9 @@ use image::{ImageFormat, Rgb, RgbImage};
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use image::{GrayImage, RgbaImage};
+pub use transform::{Affine, Transform};
+
+mod transform;
 
 /// The format version this crate reads and writes.
 pub const VERSION: u32 = 1;
@@ -101,6 +104,10 @@ pub struct LayerProps {
     /// `lightness` in the layer's entry, each left out at 0.
     #[serde(flatten)]
     pub hsl: Hsl,
+    /// Its scale, turn and flip about its centre ([123]): a `transform`
+    /// entry, left out when it changes nothing.
+    #[serde(default, skip_serializing_if = "Transform::is_identity")]
+    pub transform: Transform,
 }
 
 /// A layer's hue, saturation and lightness ([122]): Photoshop's
@@ -341,6 +348,14 @@ pub struct Manifest {
     pub layers: Vec<ManifestLayer>,
 }
 
+impl Manifest {
+    /// Some layer is scaled, turned or flipped ([123]): an app that keeps
+    /// layers as plain pixels bakes that in (the flatten shows it).
+    pub fn transformed(&self) -> bool {
+        self.layers.iter().any(|layer| !layer.props.transform.is_identity())
+    }
+}
+
 /// `alpha` scaled by a mask's `value`, both 0–255 as 0–1, rounded: how a
 /// mask hides a pixel, in a flatten and when it's applied.
 pub fn mask_alpha(alpha: u8, value: u8) -> u8 {
@@ -463,6 +478,7 @@ impl Layer {
             visible: true,
             derived_from: None,
             hsl: Hsl::default(),
+            transform: Transform::IDENTITY,
         };
         Layer { props, mask: None, pixels, chunk: None, adjusted: Adjusted::default() }
     }
@@ -571,6 +587,12 @@ impl Layer {
     /// load or save.
     pub fn chunk(&self) -> Option<&str> {
         self.chunk.as_deref()
+    }
+
+    /// The canvas pixels the layer covers, through its transform ([123]):
+    /// `[x0, y0, x1, y1]`, x1 and y1 past the last.
+    pub fn extent(&self) -> [i64; 4] {
+        self.props.transform.extent((self.props.x, self.props.y), self.pixels.dimensions())
     }
 }
 
@@ -873,9 +895,24 @@ fn paint_area(layers: &[Layer], canvas: &mut RgbaImage, area: Area, clear: bool)
     if x0 == x1 || y0 == y1 {
         return;
     }
-    let layers: Vec<_> = layers
+    let shown: Vec<&Layer> = layers.iter().filter(|layer| layer.props.visible && layer.props.opacity > 0.0).collect();
+    // A transformed layer ([123]) is mapped onto the canvas first, as much
+    // of it as reaches the area, through its HSL and mask; then it
+    // composites as any other. None transformed, and nothing is made.
+    let clip = [i64::from(x0), i64::from(y0), i64::from(x1), i64::from(y1)];
+    let warped: Vec<Option<Layer>> = shown
         .iter()
-        .filter(|layer| layer.props.visible && layer.props.opacity > 0.0)
+        .filter(|layer| !layer.props.transform.is_identity())
+        .map(|layer| transform::warped(layer, clip))
+        .collect();
+    let mut warped_layers = warped.iter();
+    let layers: Vec<_> = shown
+        .into_iter()
+        .filter_map(
+            |layer| {
+                if layer.props.transform.is_identity() { Some(layer) } else { warped_layers.next()?.as_ref() }
+            },
+        )
         .map(|layer| (layer, Paint::new(layer)))
         .collect();
     let stride = canvas.width() as usize * 4;
@@ -1902,5 +1939,181 @@ mod tests {
             }
             eprintln!("{name}: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0 / f64::from(runs));
         }
+    }
+
+    /// A row of three pixels, red, green and blue, opaque.
+    fn rgb_row() -> RgbaImage {
+        RgbaImage::from_fn(3, 1, |x, _| Rgba([[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]][x as usize]))
+    }
+
+    #[test]
+    fn a_transform_round_trips_and_is_left_out_when_it_does_nothing() {
+        let scratch = Scratch::new("transform");
+        let mut doc = two_layers();
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let plain = fs::read(scratch.bundle().join(MANIFEST)).expect("manifest");
+        assert!(!String::from_utf8_lossy(&plain).contains("transform"), "left out at the identity");
+
+        // The identity written by hand reads the same, and writes nothing.
+        doc.layers[1].props.transform = Transform { scale: 1.0, ..Transform::IDENTITY };
+        save(&scratch.bundle(), &mut doc).expect("save");
+        assert_eq!(fs::read(scratch.bundle().join(MANIFEST)).expect("manifest"), plain, "byte for byte");
+
+        doc.layers[1].props.transform =
+            Transform { scale: 0.25, scale_y: Some(0.5), rotation: 30.0, flip_x: true, flip_y: false };
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let manifest = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");
+        assert!(manifest.contains("\"transform\": {"), "{manifest}");
+        assert!(manifest.contains("\"scale\": 0.25") && manifest.contains("\"rotation\": 30.0"));
+        assert!(manifest.contains("\"flip_x\": true") && !manifest.contains("flip_y"), "defaults left out");
+        let back = load(&scratch.bundle()).expect("load");
+        assert_eq!(back, doc);
+        assert_eq!(back.layers[0].props.transform, Transform::IDENTITY);
+
+        // A reader before [123] sees none; one after reads a manifest without
+        // it as the identity, and a part of one with the rest at defaults.
+        let json = format!(
+            r#"{{"zyme": 1, "width": 4, "height": 3, "layers": [{{"name": "a", "chunk": "{}", "x": 0, "y": 0,
+                "width": 4, "height": 3, "transform": {{"rotation": 90.0}}}}]}}"#,
+            doc.layers[0].chunk().expect("chunk")
+        );
+        fs::write(scratch.bundle().join(MANIFEST), json).expect("write");
+        let read = load(&scratch.bundle()).expect("load").layers[0].props.transform;
+        assert_eq!(read, Transform { rotation: 90.0, ..Transform::IDENTITY });
+    }
+
+    #[test]
+    fn flips_and_quarter_turns_move_pixels_exactly() {
+        let mut doc = Document::new(3, 3);
+        let mut row = Layer::new("row", rgb_row());
+        row.props.y = 1;
+        doc.layers.push(row);
+        let at = |flat: &RgbaImage, x: u32, y: u32| flat.get_pixel(x, y).0;
+        let (red, green, blue) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]);
+
+        doc.layers[0].props.transform.flip_x = true;
+        let flat = flatten(&doc);
+        assert_eq!([at(&flat, 0, 1), at(&flat, 1, 1), at(&flat, 2, 1)], [blue, green, red]);
+        assert_eq!(at(&flat, 0, 0), [0; 4]);
+
+        // A quarter turn clockwise about its centre (1.5, 1.5): the left end
+        // goes to the top, a column at x = 1.
+        doc.layers[0].props.transform = Transform { rotation: 90.0, ..Transform::IDENTITY };
+        assert_eq!(doc.layers[0].extent(), [1, 0, 2, 3]);
+        let flat = flatten(&doc);
+        assert_eq!([at(&flat, 1, 0), at(&flat, 1, 1), at(&flat, 1, 2)], [red, green, blue]);
+        assert_eq!([at(&flat, 0, 1), at(&flat, 2, 1)], [[0; 4], [0; 4]]);
+
+        // A half turn is both flips.
+        doc.layers[0].props.transform = Transform { rotation: -180.0, ..Transform::IDENTITY };
+        let turned = flatten(&doc);
+        doc.layers[0].props.transform = Transform { flip_x: true, flip_y: true, ..Transform::IDENTITY };
+        assert_eq!(flatten(&doc), turned);
+        assert_eq!([at(&turned, 0, 1), at(&turned, 2, 1)], [blue, red]);
+    }
+
+    #[test]
+    fn a_scale_grows_about_the_centre_with_soft_edges() {
+        let mut doc = Document::new(6, 6);
+        let mut layer = Layer::new("red", solid(2, 2, [200, 10, 10, 255]));
+        (layer.props.x, layer.props.y) = (1, 1);
+        layer.props.transform.scale = 2.0;
+        assert_eq!(layer.extent(), [0, 0, 4, 4]);
+        doc.layers.push(layer);
+        let flat = flatten(&doc);
+        assert_eq!(flat.get_pixel(1, 1).0, [200, 10, 10, 255], "inside, the picture");
+        assert_eq!(flat.get_pixel(2, 2).0, [200, 10, 10, 255]);
+        // The edge pixels are partly covered, their colour kept.
+        let edge = flat.get_pixel(0, 0).0;
+        assert_eq!(&edge[..3], &[200, 10, 10]);
+        assert_eq!(edge[3], 143, "a quarter pixel outside on each axis: 0.75²");
+        assert_eq!(flat.get_pixel(4, 4).0, [0; 4], "past its extent, nothing");
+
+        // Stretched: twice as wide, as tall as it was.
+        doc.layers[0].props.transform.scale_y = Some(1.0);
+        assert_eq!(doc.layers[0].extent(), [0, 1, 4, 3]);
+    }
+
+    #[test]
+    fn a_picture_shown_small_is_averaged_not_aliased() {
+        // A one-pixel checker, black and white, shown at a quarter: grey.
+        let checker = RgbaImage::from_fn(64, 64, |x, y| {
+            let v = if (x + y) % 2 == 0 { 0 } else { 255 };
+            Rgba([v, v, v, 255])
+        });
+        let mut doc = Document::new(16, 16);
+        let mut layer = Layer::new("checker", checker);
+        (layer.props.x, layer.props.y) = (-24, -24);
+        layer.props.transform.scale = 0.25;
+        assert_eq!(layer.extent(), [0, 0, 16, 16]);
+        doc.layers.push(layer);
+        let flat = flatten(&doc);
+        for (x, y) in [(3, 3), (8, 8), (12, 5)] {
+            let p = flat.get_pixel(x, y).0;
+            assert!(p[0].abs_diff(128) <= 1 && p[3] == 255, "{p:?} at {x}, {y}");
+        }
+    }
+
+    #[test]
+    fn a_transformed_layer_shows_its_hsl_and_mask_and_flattens_by_areas() {
+        let mut doc = Document::new(40, 30);
+        doc.layers.push(Layer::new("paper", solid(40, 30, [240, 235, 220, 255])));
+        let mut picture =
+            Layer::new("photo", RgbaImage::from_fn(17, 9, |x, y| Rgba([x as u8 * 15, y as u8 * 28, 90, 220])));
+        (picture.props.x, picture.props.y) = (11, 9);
+        picture.props.blend = Blend::Multiply;
+        picture.props.opacity = 0.8;
+        picture.props.hsl = Hsl { hue: 40.0, ..Hsl::default() };
+        picture.mask = Some(Mask::new(0, 0, GrayImage::from_fn(17, 9, |x, _| image::Luma([x as u8 * 15])), 255));
+        picture.props.transform =
+            Transform { scale: 1.6, scale_y: Some(1.2), rotation: 33.0, flip_x: false, flip_y: true };
+        doc.layers.push(picture);
+        let whole = flatten(&doc);
+
+        // The HSL and mask go in before the transform: baked into the pixels
+        // first, the picture flattens the same.
+        let mut baked = doc.clone();
+        baked.layers[1].apply_hsl();
+        baked.layers[1].apply_mask();
+        assert_eq!(flatten(&baked), whole);
+
+        // Any area flattens as that part of the whole.
+        for area in [Area { x: 0, y: 0, width: 13, height: 30 }, Area { x: 13, y: 4, width: 20, height: 9 }] {
+            let mut canvas = whole.clone();
+            for y in area.y..area.y + area.height {
+                for x in area.x..area.x + area.width {
+                    canvas.put_pixel(x, y, Rgba([1, 2, 3, 4]));
+                }
+            }
+            flatten_area(&doc, &mut canvas, area);
+            assert_eq!(canvas, whole);
+        }
+        // Turned 33°, it shows outside its own rectangle.
+        let untransformed = {
+            let mut plain = doc.clone();
+            plain.layers[1].props.transform = Transform::IDENTITY;
+            flatten(&plain)
+        };
+        assert_ne!(untransformed, whole);
+    }
+
+    #[test]
+    fn the_maps_go_there_and_back() {
+        let transform = Transform { scale: 2.5, scale_y: Some(0.5), rotation: 71.0, flip_x: true, flip_y: false };
+        let (corner, size) = ((-30, 12), (40, 22));
+        let (there, back) = (transform.to_canvas(corner, size), transform.to_layer(corner, size));
+        for point in [(0.0, 0.0), (40.0, 22.0), (13.5, 3.25)] {
+            let (x, y) = back.apply(there.apply(point));
+            assert!((x - point.0).abs() < 1e-9 && (y - point.1).abs() < 1e-9);
+        }
+        // The centre stays put.
+        let (cx, cy) = there.apply((20.0, 11.0));
+        assert!((cx + 10.0).abs() < 1e-9 && (cy - 23.0).abs() < 1e-9);
+        // Flipped across, the top left corner is on the right.
+        let flipped = Transform { flip_x: true, ..Transform::IDENTITY }.corners((0, 0), (4, 2));
+        assert_eq!(flipped, [(4.0, 0.0), (0.0, 0.0), (0.0, 2.0), (4.0, 2.0)]);
+        // A scale that isn't a positive number reads as 1.
+        assert!(Transform { scale: f32::NAN, ..Transform::IDENTITY }.is_identity());
+        assert!(Transform { scale: -2.0, ..Transform::IDENTITY }.is_identity());
     }
 }

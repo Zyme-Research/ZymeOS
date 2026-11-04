@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-03 — Viz, a reference board, saved as `.zyme` with layer transforms
+
+*[123] (#183), spawned from [112] Reference board (#173).*
+
+- **[decided]** **Viz (`zyme-viz`) is its own app:** a reference board, pictures gathered on one board with no edge and arranged while you work, in its own window beside Z. Zyme's own app with the mechanics reference boards share, not a copy of any one product's look or name. The first version is the core board: drop, paste and import pictures; select, move, scale, turn, flip, reorder and delete them, each one undo step; the canvas apps' camera. → `apps/viz.md`
+- **[decided]** **A board is a `.zyme` piece:** each picture a layer holding its original pixels, its `derived_from` the source path, the canvas the union of the pictures. *A reference board must keep each picture at full resolution however often it's scaled, so nothing is baked in.* → `apps/viz.md`, `core/file-format.md`
+- **[decided]** **`.zyme` layers gain an optional `transform`** (`scale`, `rotation` in degrees, `flip_x`, `flip_y`, about the layer's centre; plus `scale_y` when stretched, the executor's addition for Shift's free scale), left out at the identity; older readers ignore it and the `zyme` version stays 1. `zyme-format`'s flatten applies it to the layer's pixels as they show (HSL, then mask), before opacity and blend, so Files' thumbnails, Promise and Look see the board as it was arranged; a piece without transforms flattens byte for byte as before. *Until now Z baked rotations into pixels ([90]) because the format had no transform; Z still does, since its model is pixels, and a board opened in it comes flattened with its transforms baked in, the status line saying so.* → `core/file-format.md`, `crates/zyme-format/`, `apps/z.md`
+
+---
+
 ## 2026-11-03 — Hue, saturation and lightness are a live property of each layer
 
 *[122] (#182), spawned from [104] HSV per layer (#165).*

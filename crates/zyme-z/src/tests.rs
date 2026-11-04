@@ -1916,6 +1916,33 @@ fn frame_times_at_4096() {
 /// line; Mod + Z takes the whole drop back at once. A drop of nothing Z
 /// can open adds nothing.
 #[test]
+fn a_board_with_transformed_pictures_opens_flattened_and_says_so() {
+    let (_, dir) = scratch("board");
+    let mut doc = zyme_format::Document::new(40, 20);
+    let mut turned = zyme_format::Layer::new("turned", RgbaImage::from_pixel(20, 10, image::Rgba([200, 0, 0, 255])));
+    turned.props.transform = zyme_format::Transform { scale: 2.0, rotation: 90.0, ..zyme_format::Transform::IDENTITY };
+    (turned.props.x, turned.props.y) = (10, 5);
+    doc.layers.push(turned);
+    let board = dir.join("board.zyme");
+    zyme_format::save(&board, &mut doc).expect("board");
+    let flat = zyme_format::save(&dir.join("plain.zyme"), &mut zyme_format::Document::new(4, 4));
+    flat.expect("plain");
+
+    let mut studio = studio_with_a_layer();
+    let read = piece::read(&board);
+    assert_eq!(read.as_ref().map(|pixels| pixels.get_pixel(20, 0).0), Ok([200, 0, 0, 255]), "turned, as it showed");
+    assert!(!studio.land(&chosen(board.clone()), read));
+    assert_eq!(studio.status, "Opened board flattened: its pictures' scale, turn and flip are baked in.");
+    studio.status.clear();
+    assert!(!studio.land(&chosen(dir.join("plain.zyme")), piece::read(&dir.join("plain.zyme"))));
+    assert_eq!(studio.status, "", "a piece with none says nothing");
+
+    let (pictures, skipped) = piece::read_dropped(&[board], studio.canvas.piece.size());
+    assert!(studio.dropped(pictures, skipped, (100, 100)));
+    assert_eq!(studio.status, "Flattened: a board's scaled, turned and flipped pictures are baked in.");
+}
+
+#[test]
 fn files_dropped_on_the_canvas_land_as_layers_at_the_point() {
     let (_, dir) = scratch("drop");
     RgbaImage::from_pixel(80, 40, image::Rgba([200, 0, 0, 255])).save(dir.join("red.png")).expect("png");

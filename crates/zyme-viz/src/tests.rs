@@ -1,0 +1,246 @@
+//! Viz driven headless: drops, a paste, the pointer and the keys through
+//! the window, the menus' ids, and a board saved and opened again.
+
+use std::fs;
+
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{DataTransfer, LogicalPosition};
+use zyme_files::clipboard::Clip;
+use zyme_files::ops::Paste;
+use zyme_format::{RgbaImage, Transform};
+
+use super::*;
+
+/// A scratch folder of its own per test.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(test: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("zyme-viz-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch");
+        Scratch(dir)
+    }
+
+    fn picture(&self, name: &str, width: u32, height: u32, rgba: [u8; 4]) -> PathBuf {
+        let path = self.0.join(name);
+        RgbaImage::from_pixel(width, height, image::Rgba(rgba)).save(&path).expect("save");
+        path
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A window on an empty board, the board 1000 × 800 at 100% with its
+/// origin in the middle, pictures read in place, Files' clipboard in
+/// `scratch`.
+fn window(scratch: &Scratch) -> (App, Rc<RefCell<Viz>>) {
+    // Once a thread: each test has its own, and one opens two windows.
+    thread_local!(static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if !READY.replace(true) {
+        i_slint_backend_testing::init_no_event_loop();
+    }
+    let app = App::new().expect("window");
+    let viz = Rc::new(RefCell::new(Viz::new(None, Clipboard::at(&scratch.0), false)));
+    wire(&app, &viz);
+    // The bars take 44 + 1 above and 1 + 24 below.
+    app.window().set_size(slint::LogicalSize::new(1000.0, 870.0));
+    app.invoke_view_resized(1000.0, 800.0);
+    viz.borrow_mut().board.camera.fit(None);
+    present(&app, &viz.borrow());
+    (app, viz)
+}
+
+fn key(app: &App, text: impl Into<slint::SharedString>) {
+    let text = text.into();
+    app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    app.window().dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// Mod + `text`.
+fn command(app: &App, text: &str) {
+    let control: slint::SharedString = char::from(Key::Control).into();
+    app.window().dispatch_event(WindowEvent::KeyPressed { text: control.clone() });
+    key(app, text);
+    app.window().dispatch_event(WindowEvent::KeyReleased { text: control });
+}
+
+fn carrying(paths: Vec<PathBuf>) -> DataTransfer {
+    let mut data = DataTransfer::default();
+    data.set_file_paths(paths);
+    data
+}
+
+#[test]
+fn files_dropped_land_where_they_re_let_go() {
+    let scratch = Scratch::new("drop");
+    let red = scratch.picture("red.png", 80, 40, [200, 0, 0, 255]);
+    let blue = scratch.picture("blue.png", 30, 30, [0, 0, 200, 255]);
+    let notes = scratch.0.join("notes.txt");
+    fs::write(&notes, "words").expect("text");
+    let (app, viz) = window(&scratch);
+    assert!(app.get_empty());
+    assert!(app.invoke_carries_files(carrying(vec![red.clone()])));
+    assert!(!app.invoke_carries_files(DataTransfer::default()));
+
+    // At (600, 500) on screen: (100, 100) on the board.
+    app.invoke_files_dropped(600.0, 500.0, carrying(vec![red.clone(), notes, blue]));
+    let v = viz.borrow();
+    assert_eq!(v.board.pictures.len(), 2);
+    assert_eq!(v.board.pictures[0].centre(), (100.0, 100.0));
+    assert_eq!(v.board.pictures[1].centre(), (136.0, 136.0), "the next cascades");
+    assert_eq!(v.status, "Dropped 2; skipped 1 file Viz can't open.");
+    assert!(!app.get_empty() && app.get_has_selection() && app.get_unsaved());
+    assert_eq!(app.get_pictures().row_count(), 2);
+    assert_eq!(app.get_handles().row_count(), 4, "the box round both");
+    assert_eq!(app.get_edges().row_count(), 3, "each one's edge and the box");
+    let red_layer = v.board.with_document(|doc| doc.layers[0].props.derived_from.clone());
+    assert_eq!(red_layer.as_deref(), Some(red.to_string_lossy().as_ref()), "its path is its lineage");
+}
+
+#[test]
+fn a_paste_lands_what_files_copied() {
+    let scratch = Scratch::new("paste");
+    let picture = scratch.picture("copied.png", 50, 50, [0, 120, 0, 255]);
+    let (app, viz) = window(&scratch);
+    command(&app, "v");
+    assert_eq!(viz.borrow().status, "Nothing to paste: the clipboard holds no pictures.");
+    Clipboard::at(&scratch.0).write(&Clip { paths: vec![picture], how: Paste::Copy }).expect("copy");
+    command(&app, "v");
+    let v = viz.borrow();
+    assert_eq!(v.board.pictures.len(), 1);
+    // The pointer isn't over the board: the middle of the view.
+    assert_eq!(v.board.pictures[0].centre(), (0.0, 0.0));
+    assert_eq!(v.status, "");
+}
+
+#[test]
+fn the_pointer_and_the_keys_arrange_with_undo() {
+    let scratch = Scratch::new("arrange");
+    let red = scratch.picture("red.png", 100, 100, [200, 0, 0, 255]);
+    let (app, viz) = window(&scratch);
+    app.invoke_files_dropped(500.0, 400.0, carrying(vec![red]));
+    key(&app, char::from(Key::Escape));
+    assert!(!app.get_has_selection(), "Esc selects nothing");
+
+    // Press on the picture, drag it 40 right, let go.
+    let window = app.window();
+    let at = |x: f32, y: f32| LogicalPosition::new(x, y);
+    window.dispatch_event(WindowEvent::PointerMoved { position: at(500.0, 444.0) });
+    let (x, y) = (500.0, 400.0 + 44.0 + 1.0);
+    window.dispatch_event(WindowEvent::PointerMoved { position: at(x, y) });
+    window.dispatch_event(WindowEvent::PointerPressed { position: at(x, y), button: PointerEventButton::Left });
+    window.dispatch_event(WindowEvent::PointerMoved { position: at(x + 20.0, y) });
+    window.dispatch_event(WindowEvent::PointerMoved { position: at(x + 40.0, y) });
+    window.dispatch_event(WindowEvent::PointerReleased { position: at(x + 40.0, y), button: PointerEventButton::Left });
+    assert!(app.get_has_selection());
+    assert_eq!(viz.borrow().board.pictures[0].centre(), (40.0, 0.0));
+    assert_eq!(app.get_cursor(), board::Cursor::Move.index());
+
+    key(&app, "h");
+    assert!(viz.borrow().board.pictures[0].transform.flip_x);
+    command(&app, "z");
+    assert!(!viz.borrow().board.pictures[0].transform.flip_x, "the flip undone");
+    command(&app, "z");
+    assert_eq!(viz.borrow().board.pictures[0].centre(), (0.0, 0.0), "the move undone");
+    assert!(app.get_can_redo());
+    key(&app, char::from(Key::Delete));
+    assert!(viz.borrow().board.pictures.is_empty());
+    assert!(app.get_empty());
+    command(&app, "z");
+    assert_eq!(viz.borrow().board.pictures.len(), 1);
+
+    // The Keys sheet is modal.
+    key(&app, "?");
+    assert!(app.get_keys_open());
+    key(&app, "h");
+    assert!(!viz.borrow().board.pictures[0].transform.flip_x, "swallowed");
+    key(&app, char::from(Key::Escape));
+    assert!(!app.get_keys_open());
+}
+
+#[test]
+fn a_saved_board_opens_again_exactly_as_it_was_left() {
+    let scratch = Scratch::new("save");
+    let red = scratch.picture("red.png", 120, 60, [200, 0, 0, 255]);
+    let blue = scratch.picture("blue.png", 40, 80, [0, 0, 200, 255]);
+    let (app, viz) = window(&scratch);
+    app.invoke_files_dropped(500.0, 400.0, carrying(vec![red, blue]));
+    {
+        let mut v = viz.borrow_mut();
+        let pictures = &mut v.board.pictures;
+        pictures[0].transform = Transform { scale: 0.25, scale_y: None, rotation: 30.0, flip_x: true, flip_y: false };
+        pictures[1].transform = Transform { scale: 3.0, scale_y: Some(1.5), ..Transform::IDENTITY };
+        pictures[1].x = -400;
+        assert!(v.save(Some(scratch.0.join("refs"))), "{}", v.status);
+        assert_eq!(v.status, "Saved refs.zyme.");
+        assert!(!v.board.unsaved);
+    }
+    let path = scratch.0.join("refs.zyme");
+    let manifest = fs::read_to_string(path.join("manifest.json")).expect("manifest");
+    assert!(manifest.contains("\"transform\"") && manifest.contains("\"rotation\": 30.0"));
+
+    // Opened again: the same pictures, in the same places, the same pixels.
+    let saved: Vec<(i32, i32, Transform)> = {
+        let v = viz.borrow();
+        let [x0, y0, ..] = v.board.bounds().expect("bounds");
+        v.board.pictures.iter().map(|p| (p.x - x0 as i32, p.y - y0 as i32, p.transform)).collect()
+    };
+    let (other, reopened) = window(&scratch);
+    open_path(&other, &reopened, path.clone());
+    let r = reopened.borrow();
+    let back: Vec<(i32, i32, Transform)> = r.board.pictures.iter().map(|p| (p.x, p.y, p.transform)).collect();
+    assert_eq!(back, saved);
+    assert_eq!(r.board.pictures[0].size(), (120, 60), "full resolution, however it shows");
+    assert_eq!(r.name(), "refs.zyme");
+    assert!(!r.board.unsaved);
+    drop(r);
+
+    // Saved again in place, one moved: the canvas follows the pictures.
+    {
+        let mut v = reopened.borrow_mut();
+        v.board.pictures[1].x += 5;
+        assert!(v.save(None));
+    }
+    let doc = zyme_format::load(&path).expect("load");
+    assert_eq!(doc.layers[1].props.x - doc.layers[0].props.x, saved[1].0 - saved[0].0 + 5);
+
+    // What Files' thumbnails and Promise see: the board flattened, its
+    // canvas the pictures' bounds.
+    let flat = zyme_thumbs::picture(&path).expect("flattened");
+    let bounds = reopened.borrow().board.bounds().expect("bounds");
+    assert_eq!(i64::from(flat.width()), bounds[2] - bounds[0]);
+    assert_eq!(i64::from(flat.height()), bounds[3] - bounds[1]);
+    let blue_middle = reopened.borrow().board.pictures[1].centre();
+    let pixel = flat.get_pixel((blue_middle.0 - bounds[0] as f64) as u32, (blue_middle.1 - bounds[1] as f64) as u32);
+    assert_eq!(pixel.0, [0, 0, 200, 255]);
+}
+
+#[test]
+fn new_asks_twice_on_an_unsaved_board() {
+    let scratch = Scratch::new("new");
+    let red = scratch.picture("red.png", 10, 10, [200, 0, 0, 255]);
+    let (app, viz) = window(&scratch);
+    app.invoke_files_dropped(500.0, 400.0, carrying(vec![red]));
+    app.invoke_menu_chosen("file.new".into());
+    assert_eq!(viz.borrow().board.pictures.len(), 1);
+    assert_eq!(viz.borrow().status, "This board isn't saved. New again to leave it.");
+    app.invoke_menu_chosen("file.new".into());
+    assert!(viz.borrow().board.pictures.is_empty());
+    assert!(!app.get_unsaved());
+}
+
+#[test]
+fn every_menu_item_does_something() {
+    let ui = include_str!("../ui/app.slint");
+    let ids: Vec<&str> = ui.split("id: \"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
+    assert!(ids.len() > 20, "{ids:?}");
+    for id in ids {
+        assert!(id == "file.new" || menu_action(id).is_some(), "{id} isn't an item");
+    }
+    assert_eq!(menu_action("arrange.front"), Some(Action::Arrange(Arrange::Top)));
+}

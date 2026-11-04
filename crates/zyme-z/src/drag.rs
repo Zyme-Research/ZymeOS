@@ -39,7 +39,7 @@ pub struct Part {
 /// the writer's thread.
 pub enum Pixels {
     Cut(RgbaImage),
-    Whole(Layer),
+    Whole(Box<Layer>),
 }
 
 impl Pixels {
@@ -214,7 +214,7 @@ mod tests {
     }
 
     fn part(name: &str) -> Part {
-        Part { name: name.to_owned(), pixels: Pixels::Whole(layer(name, 4)) }
+        Part { name: name.to_owned(), pixels: Pixels::Whole(Box::new(layer(name, 4))) }
     }
 
     #[test]
@@ -259,7 +259,10 @@ mod tests {
     #[test]
     fn a_part_with_nothing_showing_says_so_when_the_drag_starts() {
         let mut outbox = outbox("empty");
-        let empty = Part { name: "blank".to_owned(), pixels: Pixels::Whole(Layer::new("blank", RgbaImage::new(3, 3))) };
+        let empty = Part {
+            name: "blank".to_owned(),
+            pixels: Pixels::Whole(Box::new(Layer::new("blank", RgbaImage::new(3, 3)))),
+        };
         assert_eq!(outbox.offer(vec![empty]).len(), 1);
         assert!(outbox.began().unwrap_err().contains("nothing of blank shows"));
         assert!(outbox.offer(Vec::new()).is_empty());

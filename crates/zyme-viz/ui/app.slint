@@ -1,0 +1,472 @@
+// Viz: a reference board. Pictures on one board with no edge, under the
+// camera, each drawn by Slint as its own image, placed, scaled, turned and
+// flipped (Rust says where: nothing is composited). Along the top the Viz
+// mark, the menu bar's titles (File, Edit, Arrange; F10 opens it), the
+// board's name and Save; along the bottom the status line and the zoom.
+// Every key-down goes to Rust's one dispatcher (src/keys.rs); the pointer
+// over the board goes to Rust, which says what it takes (the cursor).
+// Pictures dropped on the board land where they're let go.
+import { Theme, AppWindow } from "@zyme/theme.slint";
+import { ZButton, ZMenu, ZMenuBar, ZMenuItem } from "@zyme/controls.slint";
+import { KeyPress, KeyRow, Node, TurnCursor, Grip } from "@zyme/canvas.slint";
+
+export { KeyPress, KeyRow, Node }
+
+// A picture on screen: the level of its pixels to draw, its unturned
+// rectangle in screen pixels (its middle is its centre), and how it's
+// turned and flipped about that middle.
+export struct Shown {
+    image: image,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    // Degrees clockwise, as Slint turns it (a flip already folded in).
+    rotation: float,
+    flip-x: bool,
+    flip-y: bool,
+    opacity: float,
+    // Shown past its own size: its pixels show as squares.
+    pixelated: bool,
+}
+
+// A selected picture's edge, or the selection's box, in screen pixels,
+// turned about its middle.
+export struct Edge {
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    rotation: float,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component HRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+export component App inherits AppWindow {
+    title: (root.name == "" ? "Untitled" : root.name) + (root.unsaved ? " •" : "") + " · Viz";
+    preferred-width: 1280px;
+    preferred-height: 860px;
+
+    // What the board shows, bottom to top, and what's selected.
+    in property <[Shown]> pictures;
+    in property <[Edge]> edges;
+    // The handles: the frame's four corners, on screen.
+    in property <[Node]> handles;
+    // The band being drawn, on screen, if one is.
+    in property <bool> band-shown;
+    in property <Edge> band;
+    // What a press would take: 0 nothing, 1 a picture (move), 2 a corner
+    // running down to the right, 3 one running up to the right, 4 the turn
+    // zone, 5 the hand, 6 the hand holding.
+    in property <int> cursor;
+    in property <bool> empty: true;
+    // The board's file name, "" until it's saved, and whether it's changed
+    // since.
+    in property <string> name;
+    in property <bool> unsaved;
+    in property <string> status;
+    // "100%".
+    in property <string> zoom;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <bool> has-selection;
+    // The Keys sheet is open, and what it lists.
+    in-out property <bool> keys-open;
+    in property <[KeyRow]> key-rows;
+    // Where the pointer is over the board, for a paste at the cursor.
+    out property <bool> pointer-in: touch.has-hover;
+    out property <length> pointer-x: touch.mouse-x;
+    out property <length> pointer-y: touch.mouse-y;
+    // The open menu of the menu bar, or -1.
+    out property <int> open-menu: menubar.open-menu;
+
+    // A key-down, to the dispatcher: true if something took it.
+    callback dispatch(KeyPress) -> bool;
+    // Every key going down (true) or up, before anything takes it, so
+    // Rust keeps Shift held from them (zyme_canvas::keys::modifier_key);
+    // Space going up; the keys gone elsewhere.
+    callback modifier-key(string, bool);
+    callback space-up();
+    callback keys-lost();
+    // The pointer on the board, in screen pixels from its top left: a
+    // press (Mod held; the middle button), the pointer moving (pressed or
+    // not), the release, a wheel turn by its vertical delta.
+    callback pressed(float, float, bool, bool);
+    callback pointer(float, float);
+    callback released();
+    callback wheel(float, float, float);
+    callback view-resized(float, float);
+    // Files dragged over the board, and dropped at a point on it.
+    pure callback carries-files(data-transfer) -> bool;
+    callback files-dropped(float, float, data-transfer);
+    // A menu item (the menu bar's or the right-click menu's), by its id.
+    callback menu-chosen(string);
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        focus-lost(reason) => { root.keys-lost(); }
+        capture-key-pressed(event) => {
+            root.modifier-key(event.text, true);
+            reject
+        }
+        capture-key-released(event) => {
+            root.modifier-key(event.text, false);
+            reject
+        }
+        key-released(event) => {
+            if event.text == " " {
+                root.space-up();
+                return accept;
+            }
+            reject
+        }
+        key-pressed(event) => {
+            // F10 opens the menu bar from the keyboard.
+            if event.text == Key.F10 {
+                menubar.open-by-keys(0);
+                return accept;
+            }
+            if root.dispatch({
+                text: event.text,
+                command: event.modifiers.control,
+                shift: false,
+                alt: event.modifiers.alt,
+                repeat: event.repeat,
+                typing: !self.has-focus,
+            }) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // The top bar: the mark, the menu bar's titles, the name, Save.
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                Label {
+                    text: "VIZ";
+                }
+                Rectangle { width: 4px; }
+                VerticalLayout {
+                    alignment: center;
+                    slot := Rectangle {
+                        width: menubar.bar-width;
+                        height: menubar.bar-height;
+                    }
+                }
+                Rectangle { }
+                Text {
+                    text: (root.name == "" ? "Untitled" : root.name) + (root.unsaved ? " •" : "");
+                    font-size: Theme.text-sm;
+                    color: Theme.ink;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Save";
+                        clicked => { root.menu-chosen("file.save"); keys.focus(); }
+                    }
+                }
+            }
+            HRule { }
+
+            // The board: a dark void, as the canvas apps' pasteboard is, so
+            // the pictures carry the colour.
+            board := Rectangle {
+                vertical-stretch: 1;
+                background: #0e0e0f;
+                clip: true;
+                accessible-role: image;
+                accessible-label: "board";
+                changed width => { root.view-resized(self.width / 1px, self.height / 1px); }
+                changed height => { root.view-resized(self.width / 1px, self.height / 1px); }
+                init => { root.view-resized(self.width / 1px, self.height / 1px); }
+
+                for picture in root.pictures: Image {
+                    x: picture.x * 1px;
+                    y: picture.y * 1px;
+                    width: picture.width * 1px;
+                    height: picture.height * 1px;
+                    source: picture.image;
+                    image-fit: fill;
+                    image-rendering: picture.pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
+                    opacity: picture.opacity;
+                    transform-rotation: picture.rotation * 1deg;
+                    transform-scale-x: picture.flip-x ? -100% : 100%;
+                    transform-scale-y: picture.flip-y ? -100% : 100%;
+                }
+
+                if root.empty: Text {
+                    text: "Drop pictures here, paste them (" + Theme.mod-name + "+V) or File ▸ Import…";
+                    font-family: Theme.mono;
+                    font-size: Theme.text-sm;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                // Each selected picture's edge, and the selection's box: a
+                // hairline dark outside light, so it shows on any picture.
+                for edge in root.edges: Rectangle {
+                    x: (edge.x - 1) * 1px;
+                    y: (edge.y - 1) * 1px;
+                    width: (edge.width + 2) * 1px;
+                    height: (edge.height + 2) * 1px;
+                    transform-rotation: edge.rotation * 1deg;
+                    border-width: Theme.hairline;
+                    border-color: #000000a0;
+                    Rectangle {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                        border-width: Theme.hairline;
+                        border-color: #ffffffc0;
+                    }
+                }
+                for handle in root.handles: Grip {
+                    x: handle.x * 1px - 5px;
+                    y: handle.y * 1px - 5px;
+                }
+
+                // The band, Files' box selection: ink over the wash.
+                if root.band-shown: Rectangle {
+                    x: root.band.x * 1px;
+                    y: root.band.y * 1px;
+                    width: root.band.width * 1px;
+                    height: root.band.height * 1px;
+                    background: Theme.wash;
+                    border-width: Theme.hairline;
+                    border-color: Theme.ink;
+                }
+
+                if root.cursor == 4 && touch.has-hover: TurnCursor {
+                    x: touch.mouse-x - 12px;
+                    y: touch.mouse-y - 12px;
+                }
+
+                touch := TouchArea {
+                    mouse-cursor: root.cursor == 1 ? MouseCursor.move
+                        : root.cursor == 2 ? MouseCursor.nwse-resize
+                        : root.cursor == 3 ? MouseCursor.nesw-resize
+                        : root.cursor == 4 ? MouseCursor.none
+                        : root.cursor == 5 ? MouseCursor.grab
+                        : root.cursor == 6 ? MouseCursor.grabbing
+                        : MouseCursor.default;
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.down {
+                            keys.focus();
+                            if event.button == PointerEventButton.left || event.button == PointerEventButton.middle {
+                                root.pressed(self.mouse-x / 1px, self.mouse-y / 1px, event.modifiers.control, event.button == PointerEventButton.middle);
+                            } else if event.button == PointerEventButton.right {
+                                context.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        } else if event.kind == PointerEventKind.up {
+                            if event.button == PointerEventButton.left || event.button == PointerEventButton.middle {
+                                root.released();
+                            }
+                        } else if event.kind == PointerEventKind.move {
+                            root.pointer(self.mouse-x / 1px, self.mouse-y / 1px);
+                        }
+                    }
+                    // The wheel zooms toward the cursor: there's nothing on
+                    // a board to scroll.
+                    scroll-event(event) => {
+                        root.wheel(self.mouse-x / 1px, self.mouse-y / 1px, event.delta-y / 1px);
+                        accept
+                    }
+                }
+
+                // Files dragged over the board: it's framed dark and light
+                // while they'd be taken. A drop is always a copy, so the
+                // source never deletes the original.
+                if dropper.has-drag: Rectangle {
+                    border-width: 2px;
+                    border-color: #000000a0;
+                    Rectangle {
+                        x: 2px;
+                        y: 2px;
+                        width: parent.width - 4px;
+                        height: parent.height - 4px;
+                        border-width: 2px;
+                        border-color: #ffffffc0;
+                    }
+                }
+                dropper := DropArea {
+                    can-drop(event) => { return root.carries-files(event.data) ? DragAction.copy : DragAction.none; }
+                    dropped(event) => {
+                        root.files-dropped(event.position.x / 1px, event.position.y / 1px, event.data);
+                        return DragAction.copy;
+                    }
+                }
+            }
+
+            HRule { }
+            // The status line and the zoom.
+            HorizontalLayout {
+                height: 24px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 16px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.status;
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.zoom;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    min-width: 40px;
+                    horizontal-alignment: right;
+                }
+                Label { text: "? KEYS"; }
+            }
+        }
+
+        // The Keys sheet: every binding, on a solid sheet over the middle.
+        // It's modal: the dispatcher swallows every key but Esc while it's
+        // open, and a click anywhere closes it.
+        if root.keys-open: TouchArea {
+            clicked => { root.keys-open = false; keys.focus(); }
+            scroll-event(event) => { accept }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: max(52px, (parent.height - self.height) / 2);
+                width: 520px;
+                height: sheet.preferred-height;
+                background: Theme.ground;
+                border-width: Theme.hairline;
+                border-color: Theme.line;
+
+                sheet := VerticalLayout {
+                    padding: 16px;
+                    spacing: 6px;
+
+                    Label {
+                        text: "KEYS";
+                    }
+                    HRule { }
+                    for row in root.key-rows: HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            width: 210px;
+                            text: row.keys;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                        }
+                        Text {
+                            text: row.what;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                    }
+                    HRule { }
+                    Text {
+                        text: "New has no key: it ends the board, and asks twice if it isn't saved. Esc or a click closes this.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+
+    // The right-click menu: on the board, what Edit and Arrange can do now.
+    context := ZMenu {
+        width: parent.width;
+        height: parent.height;
+        items: [
+            { id: "edit.paste", label: "Paste", shortcut: Theme.mod-name + "+V", enabled: true },
+            { id: "edit.select-all", label: "Select all", shortcut: Theme.mod-name + "+A", enabled: !root.empty },
+            { separator: true },
+            { id: "arrange.front", label: "Bring to front", shortcut: Theme.mod-name + "+Shift+]", enabled: root.has-selection },
+            { id: "arrange.forward", label: "Bring forward", shortcut: Theme.mod-name + "+]", enabled: root.has-selection },
+            { id: "arrange.backward", label: "Send backward", shortcut: Theme.mod-name + "+[", enabled: root.has-selection },
+            { id: "arrange.back", label: "Send to back", shortcut: Theme.mod-name + "+Shift+[", enabled: root.has-selection },
+            { separator: true },
+            { id: "arrange.flip-h", label: "Flip horizontal", shortcut: "H", enabled: root.has-selection },
+            { id: "arrange.flip-v", label: "Flip vertical", shortcut: "Shift+H", enabled: root.has-selection },
+            { separator: true },
+            { id: "edit.delete", label: "Delete", shortcut: "Delete", enabled: root.has-selection },
+        ];
+        closed => { keys.focus(); }
+        chosen(id) => { root.menu-chosen(id); }
+    }
+
+    // Last, so its menus draw over everything; its titles sit in the top
+    // bar's room for them.
+    menubar := ZMenuBar {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        bar-x: slot.absolute-position.x;
+        bar-y: slot.absolute-position.y;
+        menus: [
+            {
+                title: "File",
+                items: [
+                    { id: "file.new", label: "New", enabled: true },
+                    { id: "file.open", label: "Open…", shortcut: Theme.mod-name + "+O", enabled: true },
+                    { id: "file.import", label: "Import…", shortcut: "I", enabled: true },
+                    { separator: true },
+                    { id: "file.save", label: "Save", shortcut: Theme.mod-name + "+S", enabled: true },
+                    { id: "file.save-as", label: "Save As…", shortcut: Theme.mod-name + "+Shift+S", enabled: true },
+                ],
+            },
+            {
+                title: "Edit",
+                items: [
+                    { id: "edit.undo", label: "Undo", shortcut: Theme.mod-name + "+Z", enabled: root.can-undo },
+                    { id: "edit.redo", label: "Redo", shortcut: Theme.mod-name + "+Shift+Z", enabled: root.can-redo },
+                    { separator: true },
+                    { id: "edit.paste", label: "Paste", shortcut: Theme.mod-name + "+V", enabled: true },
+                    { id: "edit.delete", label: "Delete", shortcut: "Delete", enabled: root.has-selection },
+                    { id: "edit.select-all", label: "Select all", shortcut: Theme.mod-name + "+A", enabled: !root.empty },
+                    { separator: true },
+                    { id: "edit.keys", label: "Keys…", shortcut: "?", enabled: true },
+                ],
+            },
+            {
+                title: "Arrange",
+                items: [
+                    { id: "arrange.front", label: "Bring to front", shortcut: Theme.mod-name + "+Shift+]", enabled: root.has-selection },
+                    { id: "arrange.forward", label: "Bring forward", shortcut: Theme.mod-name + "+]", enabled: root.has-selection },
+                    { id: "arrange.backward", label: "Send backward", shortcut: Theme.mod-name + "+[", enabled: root.has-selection },
+                    { id: "arrange.back", label: "Send to back", shortcut: Theme.mod-name + "+Shift+[", enabled: root.has-selection },
+                    { separator: true },
+                    { id: "arrange.flip-h", label: "Flip horizontal", shortcut: "H", enabled: root.has-selection },
+                    { id: "arrange.flip-v", label: "Flip vertical", shortcut: "Shift+H", enabled: root.has-selection },
+                ],
+            },
+        ];
+        closed => { keys.focus(); }
+        chosen(id) => { root.menu-chosen(id); }
+    }
+}

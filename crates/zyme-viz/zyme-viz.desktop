@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Viz
+Comment=A reference board: pictures on an infinite canvas
+Exec=zyme-viz %f
+Terminal=false
+Categories=Graphics;
+X-Zyme-Glyph=Vi
