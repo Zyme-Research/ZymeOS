@@ -1,5 +1,5 @@
 //! Promise: a collage tool with no undo (`apps/promise.md`). Pictures drop in
-//! blind from its input folder (`~/Zyme/Default` unless it's set elsewhere in
+//! blind from its input folder (`~/Zyme` unless it's set elsewhere in
 //! its settings, which are its entry in the central `io.json`) as layers; blur, noise, erase, smudge and warp work
 //! them, each with a number of strokes per composition that runs down as
 //! its button fades. Nothing can be taken back. Moving a layer, resizing it
@@ -186,14 +186,17 @@ impl Studio {
     }
 
     /// Draws a picture from the input folder as `io.json` has it now (read
-    /// again if it changed), or from `~/Zyme/Default` if that folder is
+    /// again if it changed), or from `~/Zyme` if that folder is
     /// missing. What it says goes on the status line: an empty folder, or
     /// the fallback.
     fn draw(&mut self) -> Result<Option<zyme_io::Drawn>, String> {
         let Some(io) = &mut self.io else { return Err("no home folder to draw from".to_owned()) };
         io.refresh();
         let Some(input) = io.input() else { return Err("no input folder".to_owned()) };
-        let drawn = self.draw.draw(&input.folder).map_err(|e| format!("can't read {}: {e}", pretty(&input.folder)))?;
+        let drawn = self
+            .draw
+            .draw(&input.folder, &io.config().skipped())
+            .map_err(|e| format!("can't read {}: {e}", pretty(&input.folder)))?;
         self.status = match (&drawn, &input.missing) {
             (None, None) => format!("Nothing to import: put pictures in {}.", pretty(&input.folder)),
             (None, Some(missing)) => {
@@ -702,8 +705,8 @@ mod tests {
 
         // Gone: the fallback is drawn from, and said.
         std::fs::remove_dir_all(&mine).expect("remove");
-        RgbaImage::new(2, 2).save(dir.join("Zyme/Default/b.png")).expect("png");
-        assert_eq!(studio.draw().expect("draw").map(|d| d.path), Some(dir.join("Zyme/Default/b.png")));
+        RgbaImage::new(2, 2).save(dir.join("Zyme/b.png")).expect("png");
+        assert_eq!(studio.draw().expect("draw").map(|d| d.path), Some(dir.join("Zyme/b.png")));
         assert!(studio.status.contains("is missing: drawing from"), "{}", studio.status);
         assert_eq!(config.read().expect("read")[SLUG].input, Some(mine), "the setting stays");
     }
@@ -715,7 +718,7 @@ mod tests {
         let mut doc = zyme_format::Document::new(40, 50);
         doc.layers.push(zyme_format::Layer::new("red", RgbaImage::from_pixel(40, 50, image::Rgba([255, 0, 0, 255]))));
         doc.layers.push(zyme_format::Layer::new("blue", RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 255, 255]))));
-        let path = dir.join("Zyme/Default/old.zyme");
+        let path = dir.join("Zyme/old.zyme");
         zyme_format::save_as(&path, &mut doc).expect("save");
 
         let mut studio = Studio::new(Some(io));
@@ -737,10 +740,7 @@ mod tests {
     fn save_opens_in_the_output_folder() {
         let (config, dir) = scratch("save");
         let (mut io, _) = config.join(SLUG, true);
-        assert_eq!(
-            Piece::new(SIZE.0, SIZE.1).suggested(Some(&io.output())),
-            dir.join("Zyme/promise_output/untitled.zyme")
-        );
+        assert_eq!(Piece::new(SIZE.0, SIZE.1).suggested(Some(&io.output())), dir.join("Zyme/Promise/untitled.zyme"));
         io.set_output(dir.join("gone")).expect("set");
         assert_eq!(Some(io.output()), std::env::home_dir());
     }

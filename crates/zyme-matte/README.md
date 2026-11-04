@@ -11,7 +11,7 @@ zyme-matte --run <file|folder> [--out <folder>] [--mask] [--no-trim]
 Every picture (PNG, JPEG, WebP, or a `.zyme` piece, flattened) is written as a
 PNG with alpha, trimmed to its subject, named `<source>-<UTC stamp>.png`
 (`-2`, `-3`… when the name is taken) into `--out`, or into Matte's output
-folder in `io.json` (`matte` → `~/Zyme/matte_output`). A folder is walked as
+folder in `io.json` (`matte` → `~/Zyme/Matte`). A folder is walked as
 an app's input is (subfolders included, hidden files skipped), leaving out
 anything inside the output folder. `--mask` writes the greyscale mask beside
 each cut-out as `<source>-<stamp>-mask.png`; `--no-trim` keeps the picture's

@@ -126,7 +126,7 @@ qemu-system-aarch64 -machine virt -accel tcg,thread=multi -cpu max -smp 8 -m 6G 
   -nic user,model=virtio-net-pci -serial stdio
 ```
 
-`-device virtio-gpu-gl-pci -display gtk,gl=on` gives the guest virgl, as UTM does. The serial console has a getty (user `zyme`, password `live`).
+`-device virtio-gpu-gl-pci -display gtk,gl=on` gives the guest virgl, as UTM does. The serial console has a getty (user `user`, password `live`).
 
 In **UTM on an Apple Silicon Mac**, at native speed:
 

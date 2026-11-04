@@ -4,12 +4,16 @@
 //! `decisions-log.md`, 22 October 2026). It replaces the Pool, whose draw
 //! this is.
 //!
-//! Every input starts at `~/Zyme/Default` ([`default_input`]) and every
-//! output at `~/Zyme/<slug>_output`; either can be pointed anywhere.
+//! Every input starts at `~/Zyme` itself ([`default_input`]) and every
+//! output at `~/Zyme/<App>`, the app's name ([`app_name`]): `~/Zyme/Z`,
+//! `~/Zyme/Promise` (`decisions-log.md`, 3 November 2026). Either can be
+//! pointed anywhere.
 //!
 //! The folder is read straight from disk on every draw, with no daemon and no
 //! index, so anything put in it is in the next draw. Its subfolders count
-//! too; hidden files and folders don't. `.zyme` pieces count as one picture
+//! too; hidden files and folders don't, and neither do the folders the walk
+//! is told to skip: every app's output and Z's shapes ([`Config::skipped`]),
+//! so `~/Zyme` as an input never draws an app's results back in. `.zyme` pieces count as one picture
 //! each ([`is_piece`]): an app that can't open layers flattens them.
 //!
 //! A [`Draw`] is one app session's draws from it. Drawing uses nothing up,
@@ -52,22 +56,35 @@ pub fn home() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join("Zyme"))
 }
 
-/// Where every app draws from until it can be pointed elsewhere:
-/// `~/Zyme/Default`, whether or not it exists yet.
+/// Where every app draws from until it can be pointed elsewhere: `~/Zyme`
+/// itself, whether or not it exists yet. Subfolders split it for one app.
 pub fn default_input() -> Option<PathBuf> {
-    home().map(|zyme| zyme.join("Default"))
+    home()
+}
+
+/// Z's shape library, a folder in `~/Zyme` that's no app's input: the walk
+/// skips it ([`Config::skipped`]).
+pub const SHAPES: &str = "shapes";
+
+/// An app's name from its slug, as menus show it and its default output is
+/// called: `z` is Z, `promise` Promise, `brush-designer` Brush designer.
+pub fn app_name(slug: &str) -> String {
+    let words = slug.replace(['-', '_'], " ");
+    let mut chars = words.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 /// Everything that can be drawn from the folder at `root`, sorted: the
-/// rasters, and `.zyme` pieces whole.
-pub fn images(root: &Path) -> io::Result<Vec<PathBuf>> {
+/// rasters, and `.zyme` pieces whole. A subfolder in `skip` (other apps'
+/// outputs: [`Config::skipped`]) isn't walked; `root` itself always is.
+pub fn images(root: &Path, skip: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
-    walk(root, &mut found)?;
+    walk(root, skip, &mut found)?;
     found.sort();
     Ok(found)
 }
 
-fn walk(dir: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
+fn walk(dir: &Path, skip: &[PathBuf], found: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         if entry.file_name().to_string_lossy().starts_with('.') {
@@ -79,8 +96,8 @@ fn walk(dir: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
         if entry.file_type()?.is_dir() {
             if is_piece(&path) {
                 found.push(path);
-            } else if !is_bundle(&path) {
-                walk(&path, found)?;
+            } else if !is_bundle(&path) && !skip.contains(&path) {
+                walk(&path, skip, found)?;
             }
         } else if is_image(&path) && path.is_file() {
             found.push(path);
@@ -139,15 +156,16 @@ impl Draw {
     /// starts, and its first draw is never the image the last round ended
     /// on. A folder that's gone is made again, and is empty. The folder is
     /// passed each time because it's the config's to say ([`AppIo::input`]);
-    /// when it changes, what was seen is forgotten.
-    pub fn draw(&mut self, root: &Path) -> io::Result<Option<Drawn>> {
+    /// when it changes, what was seen is forgotten. Subfolders in `skip`
+    /// aren't drawn from ([`images`]).
+    pub fn draw(&mut self, root: &Path, skip: &[PathBuf]) -> io::Result<Option<Drawn>> {
         if self.root.as_deref() != Some(root) {
             self.seen.clear();
             self.last = None;
             self.root = Some(root.to_owned());
         }
         fs::create_dir_all(root)?;
-        let all = images(root)?;
+        let all = images(root, skip)?;
         let mut fresh: Vec<&PathBuf> = all.iter().filter(|path| !self.seen.contains(*path)).collect();
         if fresh.is_empty() {
             self.seen.clear();
@@ -200,7 +218,7 @@ mod tests {
         ] {
             touch(&root.join(name));
         }
-        let found: Vec<String> = images(&root)
+        let found: Vec<String> = images(&root, &[])
             .expect("images")
             .iter()
             .map(|path| path.strip_prefix(&root).expect("inside").to_string_lossy().into_owned())
@@ -224,10 +242,10 @@ mod tests {
         }
         // `art.zyme` has a manifest, so it's a piece and drawn whole; the
         // others are bundles without one, or brushes, and skipped.
-        assert_eq!(images(&root).expect("images"), [root.join("a.png"), root.join("art.zyme")]);
+        assert_eq!(images(&root, &[]).expect("images"), [root.join("a.png"), root.join("art.zyme")]);
         let mut draw = Draw::seeded(3);
         let drawn: HashSet<PathBuf> =
-            (0..2).map(|_| draw.draw(&root).expect("draw").map(|drawn| drawn.path).expect("one")).collect();
+            (0..2).map(|_| draw.draw(&root, &[]).expect("draw").map(|drawn| drawn.path).expect("one")).collect();
         assert_eq!(drawn, HashSet::from([root.join("a.png"), root.join("art.zyme")]));
     }
 
@@ -235,7 +253,7 @@ mod tests {
     fn a_piece_derives_from_its_own_path() {
         let root = scratch("piece");
         touch(&root.join("refs/Collage.ZYME/manifest.json"));
-        let drawn = Draw::new().draw(&root).expect("draw").expect("the piece");
+        let drawn = Draw::new().draw(&root, &[]).expect("draw").expect("the piece");
         assert_eq!(drawn.path, root.join("refs/Collage.ZYME"));
         assert!(is_piece(&drawn.path));
         assert_eq!(drawn.derived_from, root.join("refs/Collage.ZYME").to_string_lossy());
@@ -247,20 +265,20 @@ mod tests {
         touch(&one.join("a.png"));
         touch(&two.join("b.png"));
         let mut draw = Draw::new();
-        assert_eq!(draw.draw(&one).expect("draw").map(|d| d.path), Some(one.join("a.png")));
-        assert_eq!(draw.draw(&two).expect("draw").map(|d| d.path), Some(two.join("b.png")));
-        assert_eq!(draw.draw(&one).expect("draw").map(|d| d.path), Some(one.join("a.png")));
+        assert_eq!(draw.draw(&one, &[]).expect("draw").map(|d| d.path), Some(one.join("a.png")));
+        assert_eq!(draw.draw(&two, &[]).expect("draw").map(|d| d.path), Some(two.join("b.png")));
+        assert_eq!(draw.draw(&one, &[]).expect("draw").map(|d| d.path), Some(one.join("a.png")));
     }
 
     #[test]
     fn an_empty_folder_draws_nothing() {
-        assert_eq!(Draw::new().draw(&scratch("empty")).expect("draw"), None);
+        assert_eq!(Draw::new().draw(&scratch("empty"), &[]).expect("draw"), None);
     }
 
     #[test]
     fn a_missing_folder_is_made_and_draws_nothing() {
-        let root = scratch("missing").join("Default");
-        assert_eq!(Draw::new().draw(&root).expect("draw"), None);
+        let root = scratch("missing").join("Zyme");
+        assert_eq!(Draw::new().draw(&root, &[]).expect("draw"), None);
         assert!(root.is_dir());
     }
 
@@ -275,7 +293,7 @@ mod tests {
         for _ in 0..5 {
             let round: HashSet<PathBuf> = (0..4)
                 .map(|_| {
-                    let drawn = draw.draw(&root).expect("draw").expect("an image");
+                    let drawn = draw.draw(&root, &[]).expect("draw").expect("an image");
                     assert_ne!(Some(&drawn.path), previous.as_ref(), "the same image twice in a row");
                     previous = Some(drawn.path.clone());
                     drawn.path
@@ -291,7 +309,7 @@ mod tests {
         touch(&root.join("only.png"));
         let mut draw = Draw::new();
         for _ in 0..3 {
-            assert_eq!(draw.draw(&root).expect("draw").map(|drawn| drawn.path), Some(root.join("only.png")));
+            assert_eq!(draw.draw(&root, &[]).expect("draw").map(|drawn| drawn.path), Some(root.join("only.png")));
         }
     }
 
@@ -299,9 +317,37 @@ mod tests {
     fn sees_what_is_put_in_while_running_and_derives_from_its_path() {
         let root = scratch("dropped");
         let mut draw = Draw::new();
-        assert_eq!(draw.draw(&root).expect("draw"), None);
+        assert_eq!(draw.draw(&root, &[]).expect("draw"), None);
         touch(&root.join("new.png"));
-        let drawn = draw.draw(&root).expect("draw").expect("the new image");
+        let drawn = draw.draw(&root, &[]).expect("draw").expect("the new image");
         assert_eq!(drawn.derived_from, root.join("new.png").to_string_lossy());
+    }
+
+    #[test]
+    fn skips_the_folders_it_is_told_to_but_not_its_own() {
+        let root = scratch("skip");
+        for name in ["a.png", "Z/out.png", "Promise/deep/out.png", "shapes/s.png", "refs/b.png", "refs/Z/c.png"] {
+            touch(&root.join(name));
+        }
+        let skip = [root.join("Z"), root.join("Promise"), root.join("shapes")];
+        let found = images(&root, &skip).expect("images");
+        // `refs/Z` is a folder that happens to share a name: only the
+        // folders named are skipped.
+        assert_eq!(found, [root.join("a.png"), root.join("refs/Z/c.png"), root.join("refs/b.png")]);
+        // An output walked as the input is walked whole.
+        assert_eq!(images(&root.join("Z"), &skip).expect("images"), [root.join("Z/out.png")]);
+        assert_eq!(
+            Draw::new().draw(&root.join("Promise"), &skip).expect("draw").map(|d| d.path),
+            Some(root.join("Promise/deep/out.png"))
+        );
+    }
+
+    #[test]
+    fn app_names_come_from_slugs() {
+        assert_eq!(app_name("z"), "Z");
+        assert_eq!(app_name("promise"), "Promise");
+        assert_eq!(app_name("brush-designer"), "Brush designer");
+        assert_eq!(app_name("a_b"), "A b");
+        assert_eq!(app_name(""), "");
     }
 }

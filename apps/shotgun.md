@@ -21,11 +21,11 @@ updated: 2026-11-03
 *23 October 2026 (#83), built 25 October 2026.*
 
 - **Canvas, then Fire, Reroll, Export.** The picture shows; Fire draws the holes over it, Reroll shoots again as often as you like, Export writes the current blast. *Nothing is written until you export, so firing is free.*
-- **Input:** open a file or press a key for a random picture from its input folder (`zyme-io`, `~/Zyme/Default` by default). A `.zyme` is flattened (`zyme_format::flatten`).
+- **Input:** open a file or press a key for a random picture from its input folder (`zyme-io`, `~/Zyme` by default, every app's output left out). A `.zyme` is flattened (`zyme_format::flatten`).
 - **Spread:** uniform over the whole picture by default; a click **aims** the blast, the holes clustering round the point like a shotgun's spread, with a **choke** for how tight.
 - **Holes:** squares, never rotated, each a random size between a min and a max share of the picture's short side; they may overlap, and each sits wholly inside the picture.
 - **Count:** 1–64, default 12.
-- **Export:** every crop resampled to one square size (512, 1024 or 2048; default 1024) and written as a PNG straight into its output folder (`zyme-io`, `~/Zyme/shotgun_output` by default), named from the source and the blast so they sort together.
+- **Export:** every crop resampled to one square size (512, 1024 or 2048; default 1024) and written as a PNG straight into its output folder (`zyme-io`, `~/Zyme/Shotgun` by default), named from the source and the blast so they sort together.
 - **Seeded:** one seed per blast lays the holes on screen and the crops exported, so the export is exactly what's shown.
 - **Crops record their lineage in the folder's sidecar** *(3 November 2026, [114], #175; it was "no lineage for now")*. Crops stay plain PNGs; Export adds a `derived` entry per crop to the output folder's `.zyme-library.json`, `{"from": <the picture shot>, "how": "zyme-shotgun crop <x>,<y> <side>px"}` (`core/file-format.md` §2), so Files' lineage leads from a crop back to its picture. A record that can't be written is said in the status line; the crops are there.
 - **Plain Slint, on its Qt backend** (every app's since #176; winit before). The picture is a Slint `Image` and the holes rectangles over it; there's nothing to paint, so no `zyme-canvas` (`CONTEXT.md` §4.5).
@@ -60,7 +60,7 @@ updated: 2026-11-03
 - **Keys:** I imports at random, Mod + O opens, F fires, R rerolls, Esc scatters an aimed blast over the whole picture again (or closes Settings), Mod + E exports. A click on the picture aims a new blast there.
 - **Loading:** read on a thread of its own, a `.zyme` flattened with `zyme_format::flatten`; one at a time. A new picture takes a new seed and isn't fired yet.
 - **Export** runs on a thread of its own and writes `<source>-<YYYYMMDD-HHMMSS>-NN.png` (UTC, NN from 01) into the output folder as `io.json` names it, making it again if it's gone. A stamp already taken there (two exports in one second) becomes `<stamp>-2`, so nothing is overwritten.
-- **Tested without a window** (`src/tests.rs`): holes always fit at every size, aim and choke; the seed lays the same blast and settings re-lay it; aiming clusters and choke tightens it; crops are exactly what each hole covers; Import draws a `.zyme` from its input and flattens it; Export writes exactly the blast on screen, sorted, at the chosen size, into `~/Zyme/shotgun_output`.
+- **Tested without a window** (`src/tests.rs`): holes always fit at every size, aim and choke; the seed lays the same blast and settings re-lay it; aiming clusters and choke tightens it; crops are exactly what each hole covers; Import draws a `.zyme` from its input and flattens it; Export writes exactly the blast on screen, sorted, at the chosen size, into `~/Zyme/Shotgun`.
 - **Gaps:** no drag-in (the Qt backend could take drops since #176, but nothing does yet; §4); no lineage (§2); the window hasn't been driven by hand yet.
 
 ## 8. Connects to

@@ -214,19 +214,19 @@ mod tests {
     fn a_chain_reads_left_to_right() {
         let graph = Graph::new(
             &entries(&[
-                ("promise", Some("/Default"), "/promise_output"),
-                ("other", Some("/promise_output"), "/other_output"),
+                ("promise", Some("/Zyme"), "/Zyme/Promise"),
+                ("other", Some("/Zyme/Promise"), "/Zyme/Other"),
                 ("brush-designer", None, "/brushes"),
-                ("late", Some("/Default"), "/late_output"),
+                ("late", Some("/Zyme"), "/Zyme/Late"),
             ]),
             None,
         );
         let layers = columns(&graph);
-        assert_eq!(column_of(&graph, &layers, folder("/Default")), 0);
+        assert_eq!(column_of(&graph, &layers, folder("/Zyme")), 0);
         assert_eq!(column_of(&graph, &layers, app("promise")), 1);
-        assert_eq!(column_of(&graph, &layers, folder("/promise_output")), 2);
+        assert_eq!(column_of(&graph, &layers, folder("/Zyme/Promise")), 2);
         assert_eq!(column_of(&graph, &layers, app("other")), 3);
-        assert_eq!(column_of(&graph, &layers, folder("/other_output")), 4);
+        assert_eq!(column_of(&graph, &layers, folder("/Zyme/Other")), 4);
         // No input: with the apps, its output with the outputs.
         assert_eq!(column_of(&graph, &layers, app("brush-designer")), 1);
         assert_eq!(column_of(&graph, &layers, folder("/brushes")), 2);
@@ -235,14 +235,14 @@ mod tests {
         // Evenly spaced columns and rows; one-node columns centred on the tallest.
         let points = arrange(&graph);
         let at = |key: NodeKey| points[find(&graph, &key).expect("node")];
-        assert_eq!(at(folder("/Default")).x, MARGIN);
+        assert_eq!(at(folder("/Zyme")).x, MARGIN);
         assert_eq!(at(app("promise")).x, MARGIN + COLUMN_PITCH);
         assert_eq!(at(app("other")).x, MARGIN + 3.0 * COLUMN_PITCH);
         // Fed apps first, in slug order (late before promise), the unfed last.
         assert_eq!(at(app("late")).y, MARGIN);
         assert_eq!(at(app("promise")).y, MARGIN + ROW_PITCH);
         assert_eq!(at(app("brush-designer")).y, MARGIN + 2.0 * ROW_PITCH);
-        assert_eq!(at(folder("/Default")).y, MARGIN + ROW_PITCH, "centred on the three apps");
+        assert_eq!(at(folder("/Zyme")).y, MARGIN + ROW_PITCH, "centred on the three apps");
         assert_eq!(at(app("other")).y, MARGIN + ROW_PITCH);
     }
 

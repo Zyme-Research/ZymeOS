@@ -1122,14 +1122,17 @@ impl Studio {
     }
 
     /// Draws a picture from the input folder as `io.json` has it now (read
-    /// again if it changed), or from `~/Zyme/Default` if that folder is
+    /// again if it changed), or from `~/Zyme` if that folder is
     /// missing. What it says goes on the status line: an empty folder, or
     /// the fallback.
     fn draw(&mut self) -> Result<Option<Drawn>, String> {
         let Some(io) = &mut self.io else { return Err("no home folder to draw from".to_owned()) };
         io.refresh();
         let Some(input) = io.input() else { return Err("no input folder".to_owned()) };
-        let drawn = self.draw.draw(&input.folder).map_err(|e| format!("can't read {}: {e}", pretty(&input.folder)))?;
+        let drawn = self
+            .draw
+            .draw(&input.folder, &io.config().skipped())
+            .map_err(|e| format!("can't read {}: {e}", pretty(&input.folder)))?;
         self.status = match (&drawn, &input.missing) {
             (None, None) => format!("Nothing to import: put pictures in {}.", pretty(&input.folder)),
             (None, Some(missing)) => {

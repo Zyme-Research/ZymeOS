@@ -1,8 +1,8 @@
 //! Connections: every app's input and output folders, as `io.json` sets
 //! them (`zyme_io::config`), drawn as a node graph. One node per app, one per
 //! folder however many apps use it, and a hairline wire for each input
-//! (folder → app) and output (app → folder), so a chain like `Default` →
-//! Promise → `promise_output` → another app reads left to right.
+//! (folder → app) and output (app → folder), so a chain like `~/Zyme` →
+//! Promise → `~/Zyme/Promise` → another app reads left to right.
 //!
 //! It only looks, for now: dragging a node moves it and dragging empty
 //! space pans, but nothing here writes `io.json`. Where nodes were put is
@@ -239,15 +239,15 @@ mod tests {
         let (_promise, error) = scratch.config.join("promise", true);
         assert!(error.is_none());
         connections.follow();
-        assert_eq!(wires(&connections), ["Default → Promise", "Promise → promise_output"]);
+        assert_eq!(wires(&connections), ["Zyme → Promise", "Promise → Promise"]);
         let shown: Vec<_> =
             connections.nodes.iter().map(|node| (node.title.to_string(), node.detail.to_string())).collect();
-        assert_eq!(shown[1], ("Default".to_owned(), "~/Zyme/Default".to_owned()));
+        assert_eq!(shown[1], ("Zyme".to_owned(), "~/Zyme".to_owned()));
         assert_eq!(connections.wires.row_count(), 2);
         // Left to right.
-        let default = at(&connections, &NodeKey::Folder(scratch.dir.join("Zyme/Default")));
+        let default = at(&connections, &NodeKey::Folder(scratch.dir.join("Zyme")));
         let promise = at(&connections, &NodeKey::App("promise".into()));
-        let output = at(&connections, &NodeKey::Folder(scratch.dir.join("Zyme/promise_output")));
+        let output = at(&connections, &NodeKey::Folder(scratch.dir.join("Zyme/Promise")));
         assert!(default.x < promise.x && promise.x < output.x);
 
         // Pointed elsewhere (as the library's "Use as input for"): the wire
@@ -255,11 +255,12 @@ mod tests {
         let refs = scratch.dir.join("Zyme/Refs");
         Watch::new(scratch.config.clone()).set("promise", Role::Input, refs.clone()).expect("set");
         connections.follow();
-        assert_eq!(wires(&connections), ["Refs → Promise", "Promise → promise_output"]);
-        assert!(connections.nodes.row_data(1).expect("Refs").missing);
+        assert_eq!(wires(&connections), ["Refs → Promise", "Promise → Promise"]);
+        // Folders sort by path: ~/Zyme/Promise, then ~/Zyme/Refs.
+        assert!(connections.nodes.row_data(2).expect("Refs").missing);
         fs::create_dir_all(&refs).expect("make Refs");
         connections.follow();
-        assert!(!connections.nodes.row_data(1).expect("Refs").missing, "a folder made is seen on the tick");
+        assert!(!connections.nodes.row_data(2).expect("Refs").missing, "a folder made is seen on the tick");
         let _ = fs::remove_dir_all(&scratch.dir);
     }
 
@@ -268,7 +269,7 @@ mod tests {
         let scratch = Scratch::new("drag");
         let (_promise, _) = scratch.config.join("promise", true);
         let promise = NodeKey::App("promise".into());
-        let default = NodeKey::Folder(scratch.dir.join("Zyme/Default"));
+        let default = NodeKey::Folder(scratch.dir.join("Zyme"));
         let mut connections = scratch.open();
         let auto = at(&connections, &promise);
         let auto_default = at(&connections, &default);

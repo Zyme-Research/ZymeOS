@@ -2757,8 +2757,8 @@ fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     };
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
     let (pictures, mut views) = futures_channel::mpsc::unbounded();
-    // `~/Zyme` heads the places and is where browsing starts, so it's made
-    // here with `Default` in it, as `zyme-session` does at login.
+    // `~/Zyme` heads the places, is where browsing starts and is every
+    // app's default input, so it's made here, as `zyme-session` does at login.
     if !choosing
         && let Some(zyme) = zyme_io::default_input()
         && let Err(err) = std::fs::create_dir_all(&zyme)
@@ -5452,33 +5452,37 @@ mod tests {
         let scratch = Scratch::new(
             "io",
             &["home/Desktop/note.txt"],
-            &["home/Zyme/pics", "home/Desktop/refs", "home/Desktop/more"],
+            &["home/Zyme/pics", "home/Zyme/cutouts", "home/Desktop/refs", "home/Desktop/more"],
         );
         let home = scratch.0.join("home");
         let zyme = home.join("Zyme");
-        let (default, refs, desktop) = (zyme.join("Default"), home.join("Desktop/refs"), home.join("Desktop"));
+        let (pics, refs, desktop) = (zyme.join("pics"), home.join("Desktop/refs"), home.join("Desktop"));
         let (ui, config) = io_window(&zyme, &home, &scratch.0);
+        // Joined at the defaults, Promise draws from ~/Zyme itself; pointed
+        // at `pics`, a folder in it carries the input.
+        config.join("promise", true).0.set_input(pics.clone()).expect("set");
+        assert!(ui.ctx.panes.borrow_mut().follow_disk());
 
-        // ~/Zyme as a grid: Default carries Promise's `in`, its output `out`;
-        // hovering a badge says whose it is.
+        // ~/Zyme as a grid: pics carries Promise's `in`, its output `out`
+        // (named after the app); hovering a badge says whose it is.
         ui.ctx.act(|b| b.set_layout(true));
-        assert_eq!(badges_of(&ui, "Default"), ("Input for Promise".to_owned(), String::new()));
-        assert_eq!(badges_of(&ui, "promise_output"), (String::new(), "Output for Promise".to_owned()));
-        assert_eq!(badges_of(&ui, "brush-designer_output"), (String::new(), "Output for Brush designer".to_owned()));
-        assert_eq!(badges_of(&ui, "pics"), Default::default());
+        assert_eq!(badges_of(&ui, "pics"), ("Input for Promise".to_owned(), String::new()));
+        assert_eq!(badges_of(&ui, "Promise"), (String::new(), "Output for Promise".to_owned()));
+        assert_eq!(badges_of(&ui, "Brush designer"), (String::new(), "Output for Brush designer".to_owned()));
+        assert_eq!(badges_of(&ui, "cutouts"), Default::default());
         hover(&ui, "in badge");
         assert_eq!(ui.app.get_tip_text(), "Input for Promise");
         ui.send(WindowEvent::PointerMoved { position: LogicalPosition::new(5.0, 600.0) });
         assert_eq!(ui.app.get_tip_text(), "");
         // In the list, after the name, the same.
         ui.ctx.act(|b| b.set_layout(false));
-        assert_eq!(badges_of(&ui, "Default"), ("Input for Promise".to_owned(), String::new()));
+        assert_eq!(badges_of(&ui, "pics"), ("Input for Promise".to_owned(), String::new()));
         hover(&ui, "in badge");
         assert_eq!(ui.app.get_tip_text(), "Input for Promise");
         assert!(elsewhere(&ui).is_empty(), "everything's in ~/Zyme");
 
         // With nothing selected, the inspector says the open folder's roles.
-        ui.ctx.act(|b| _ = b.open_dir(&default, true));
+        ui.ctx.act(|b| _ = b.open_dir(&pics, true));
         assert!(ui.app.get_info_io());
         assert_eq!(ui.app.get_info_inputs(), "Input for Promise");
         assert_eq!(ui.app.get_info_outputs(), "");
@@ -5512,7 +5516,7 @@ mod tests {
         assert_eq!(ui.app.get_error(), "");
         let entries = config.read().expect("read");
         assert_eq!(entries["promise"].input.as_deref(), Some(refs.as_path()));
-        assert_eq!(entries["promise"].output, zyme.join("promise_output"), "only the input changed");
+        assert_eq!(entries["promise"].output, zyme.join("Promise"), "only the input changed");
         assert_eq!(badges_of(&ui, "refs"), ("Input for Promise".to_owned(), String::new()));
         assert_eq!(elsewhere(&ui), [("refs".to_owned(), "Input for Promise".to_owned(), String::new())]);
         // Its output too: one row, both badges.
@@ -5536,18 +5540,16 @@ mod tests {
         // Changed elsewhere (Promise's settings, Connections): the next tick
         // follows it, badges, section and all.
         let mut promise = config.join("promise", true).0;
-        promise.set_input(default.clone()).expect("set");
+        promise.set_input(pics.clone()).expect("set");
         config
-            .change(|entries| {
-                entries.get_mut("brush-designer").expect("joined").output = zyme.join("brush-designer_output")
-            })
+            .change(|entries| entries.get_mut("brush-designer").expect("joined").output = zyme.join("Brush designer"))
             .expect("change");
         assert!(ui.ctx.panes.borrow_mut().follow_disk());
         ui.ctx.with(|_| {});
         assert!(elsewhere(&ui).is_empty());
         assert_eq!(ui.app.get_info_inputs(), "");
         ui.ctx.act(|b| _ = b.open_dir(&zyme, true));
-        assert_eq!(badges_of(&ui, "Default"), ("Input for Promise".to_owned(), String::new()));
+        assert_eq!(badges_of(&ui, "pics"), ("Input for Promise".to_owned(), String::new()));
         assert!(!ui.ctx.panes.borrow_mut().follow_disk(), "nothing more changed");
     }
 
@@ -5605,7 +5607,7 @@ mod tests {
             panes.restyle();
         });
         assert!(ui.ctx.panes.borrow().active().roles.is_none());
-        assert_eq!(badges_of(&ui, "Default"), Default::default());
+        assert_eq!(badges_of(&ui, "Promise"), Default::default());
         assert!(!ui.app.get_io_menu());
         assert!(!ui.app.get_info_io());
     }

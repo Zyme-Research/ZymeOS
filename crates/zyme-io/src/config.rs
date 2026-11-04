@@ -6,13 +6,16 @@
 //!
 //! ```json
 //! {
-//!   "promise": { "input": "/home/me/Zyme/Default", "output": "/home/me/Zyme/promise_output" },
-//!   "brush-designer": { "output": "/home/me/Zyme/brush-designer_output" }
+//!   "promise": { "input": "/home/user/Zyme", "output": "/home/user/Zyme/Promise" },
+//!   "brush-designer": { "output": "/home/user/Zyme/Brush designer" }
 //! }
 //! ```
 //!
 //! An app with no image input has no `input` key. Each app adds its entry,
-//! at the defaults, the first time it runs ([`Config::join`]).
+//! at the defaults, the first time it runs ([`Config::join`]): `~/Zyme` in,
+//! `~/Zyme/<App>` out (`decisions-log.md`, 3 November 2026). An input left at
+//! the old default, `~/Zyme/Default`, reads as `~/Zyme` and is written so
+//! with the next change; the folder itself is let be.
 //!
 //! Every write reads the file afresh, changes one entry (or, for a rename,
 //! the entries that point into the renamed folder) and replaces the file in
@@ -74,14 +77,28 @@ impl Config {
     }
 
     /// Every input's default, and where a missing input falls back to:
-    /// `~/Zyme/Default`.
+    /// `~/Zyme` itself.
     pub fn default_input(&self) -> PathBuf {
-        self.home.join("Default")
+        self.home.clone()
     }
 
-    /// An app's default output: `~/Zyme/<slug>_output`.
+    /// An app's default output: `~/Zyme/<App>`, its name
+    /// ([`crate::app_name`]), so `z` writes to `~/Zyme/Z`.
     pub fn default_output(&self, slug: &str) -> PathBuf {
-        self.home.join(format!("{slug}_output"))
+        self.home.join(crate::app_name(slug))
+    }
+
+    /// The folders an input walk leaves out ([`crate::images`]): every
+    /// app's output as the file has it, and Z's shape library, so `~/Zyme`
+    /// as an input never draws results back in. A file that can't be read
+    /// leaves only the shapes.
+    pub fn skipped(&self) -> Vec<PathBuf> {
+        let mut skipped: Vec<PathBuf> =
+            self.read().unwrap_or_default().into_values().map(|folders| folders.output).collect();
+        skipped.push(self.home.join(crate::SHAPES));
+        skipped.sort();
+        skipped.dedup();
+        skipped
     }
 
     /// An app's entry at the defaults.
@@ -92,6 +109,13 @@ impl Config {
     /// Every entry. A file that isn't there yet holds none; one that can't
     /// be read or parsed is an error, so nothing writes over it blind.
     pub fn read(&self) -> io::Result<Entries> {
+        let mut entries = self.read_stored()?;
+        self.retire_default(&mut entries);
+        Ok(entries)
+    }
+
+    /// The entries exactly as the file has them.
+    fn read_stored(&self) -> io::Result<Entries> {
         match fs::read(&self.file) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", self.file.display()))),
@@ -100,12 +124,24 @@ impl Config {
         }
     }
 
+    /// An input that is exactly the old default, `~/Zyme/Default`, becomes
+    /// `~/Zyme` (3 November 2026). Nothing is moved.
+    fn retire_default(&self, entries: &mut Entries) {
+        let old = self.home.join("Default");
+        for folders in entries.values_mut() {
+            if folders.input.as_ref() == Some(&old) {
+                folders.input = Some(self.home.clone());
+            }
+        }
+    }
+
     /// Reads the file, lets `change` edit the entries and, if it changed
     /// anything, writes it back: beside, then renamed in. Returns whether it
-    /// wrote.
+    /// wrote. An old default input retired on reading is written so too.
     pub fn change(&self, change: impl FnOnce(&mut Entries)) -> io::Result<bool> {
-        let before = self.read()?;
+        let before = self.read_stored()?;
         let mut entries = before.clone();
+        self.retire_default(&mut entries);
         change(&mut entries);
         if entries == before {
             return Ok(false);
@@ -242,7 +278,7 @@ impl AppIo {
         Ok(())
     }
 
-    /// Where to draw from now: the input folder, or `~/Zyme/Default` (made
+    /// Where to draw from now: the input folder, or `~/Zyme` (made
     /// if it's missing) when the chosen one is missing. The setting is
     /// kept, so it comes back with the folder. `None` for an app with no
     /// input.
@@ -393,20 +429,20 @@ mod tests {
     fn a_new_app_gets_the_defaults_and_its_folders() {
         let (config, dir) = scratch("defaults");
         let app = joined(&config, "promise", true);
-        let expected = Folders { input: Some(dir.join("Zyme/Default")), output: dir.join("Zyme/promise_output") };
+        let expected = Folders { input: Some(dir.join("Zyme")), output: dir.join("Zyme/Promise") };
         assert_eq!(app.folders(), &expected);
         assert_eq!(config.read().expect("read").get("promise"), Some(&expected));
-        assert!(dir.join("Zyme/Default").is_dir());
-        assert!(dir.join("Zyme/promise_output").is_dir());
-        assert_eq!(app.input(), Some(Input { folder: dir.join("Zyme/Default"), missing: None }));
-        assert_eq!(app.output(), dir.join("Zyme/promise_output"));
+        assert!(dir.join("Zyme").is_dir());
+        assert!(dir.join("Zyme/Promise").is_dir());
+        assert_eq!(app.input(), Some(Input { folder: dir.join("Zyme"), missing: None }));
+        assert_eq!(app.output(), dir.join("Zyme/Promise"));
 
         // No image input: no input key.
         joined(&config, "brush-designer", false);
         let text = fs::read_to_string(config.file()).expect("file");
         let json: serde_json::Value = serde_json::from_str(&text).expect("json");
         assert!(json["brush-designer"].get("input").is_none());
-        assert_eq!(json["brush-designer"]["output"], dir.join("Zyme/brush-designer_output").to_string_lossy().as_ref());
+        assert_eq!(json["brush-designer"]["output"], dir.join("Zyme/Brush designer").to_string_lossy().as_ref());
     }
 
     #[test]
@@ -460,7 +496,7 @@ mod tests {
         assert_eq!(entries["promise"].input, Some(dir.join("Zyme/Old/Refs/faces")));
         assert_eq!(entries["other"].input, Some(dir.join("Zyme/Old/Refs")));
         assert_eq!(entries["other"].output, dir.join("Zyme/Refsy"), "a name that only starts the same stays");
-        assert_eq!(entries["promise"].output, dir.join("Zyme/promise_output"));
+        assert_eq!(entries["promise"].output, dir.join("Zyme/Promise"));
         assert!(!config.follow_rename(&dir.join("unrelated"), &dir.join("x")).expect("follow"));
 
         // No file: a rename writes none.
@@ -476,7 +512,7 @@ mod tests {
         let chosen = dir.join("gone");
         app.set_input(chosen.clone()).expect("set");
         app.set_output(dir.join("gone-out")).expect("set");
-        assert_eq!(app.input(), Some(Input { folder: dir.join("Zyme/Default"), missing: Some(chosen.clone()) }));
+        assert_eq!(app.input(), Some(Input { folder: dir.join("Zyme"), missing: Some(chosen.clone()) }));
         assert_eq!(Some(app.output()), std::env::home_dir());
         assert_eq!(config.read().expect("read")["promise"].input, Some(chosen.clone()));
 
@@ -512,7 +548,7 @@ mod tests {
         watch.set("promise", Role::Input, dir.join("Zyme/Refs")).expect("set");
         assert!(promise.refresh());
         assert_eq!(promise.folders().input, Some(dir.join("Zyme/Refs")));
-        assert_eq!(promise.folders().output, dir.join("Zyme/promise_output"));
+        assert_eq!(promise.folders().output, dir.join("Zyme/Promise"));
         watch.set("outputs-only", Role::Output, dir.join("Zyme/Out")).expect("set");
         assert_eq!(config.read().expect("read")["outputs-only"].output, dir.join("Zyme/Out"));
 
@@ -522,8 +558,76 @@ mod tests {
         assert!(config.read().expect("read")["outputs-only"].input.is_none());
 
         // The app's own change shows in the watch.
-        promise.set_input(dir.join("Zyme/Default")).expect("back");
+        promise.set_input(dir.join("Zyme")).expect("back");
         assert!(watch.refresh());
-        assert_eq!(watch.entries()["promise"].input, Some(dir.join("Zyme/Default")));
+        assert_eq!(watch.entries()["promise"].input, Some(dir.join("Zyme")));
+    }
+
+    #[test]
+    fn no_default_folder_is_made() {
+        let (config, dir) = scratch("no-default");
+        joined(&config, "z", true);
+        assert!(dir.join("Zyme/Z").is_dir(), "outputs are named after the app");
+        assert!(!dir.join("Zyme/Default").exists());
+    }
+
+    #[test]
+    fn the_old_default_input_reads_as_zyme_and_its_folder_is_let_be() {
+        let (config, dir) = scratch("old-default");
+        let old = dir.join("Zyme/Default");
+        fs::create_dir_all(&old).expect("old folder");
+        let stored = Folders { input: Some(old.clone()), output: dir.join("Zyme/promise_output") };
+        fs::create_dir_all(config.file().parent().expect("dir")).expect("dir");
+        fs::write(config.file(), serde_json::to_vec(&Entries::from([("promise".to_owned(), stored)])).expect("json"))
+            .expect("write");
+        let read = &config.read().expect("read")["promise"];
+        assert_eq!(read.input, Some(dir.join("Zyme")));
+        assert_eq!(read.output, dir.join("Zyme/promise_output"), "outputs aren't changed");
+        // Joining writes it so; the folder stays, and so does anything else.
+        let app = joined(&config, "promise", true);
+        assert_eq!(app.folders().input, Some(dir.join("Zyme")));
+        assert!(fs::read_to_string(config.file()).expect("file").contains(&*dir.join("Zyme").to_string_lossy()));
+        assert!(!fs::read_to_string(config.file()).expect("file").contains("Default"));
+        assert!(old.is_dir());
+        // A chosen folder that only starts the same is kept.
+        let mut app = app;
+        app.set_input(dir.join("Zyme/Default/faces")).expect("set");
+        assert_eq!(config.read().expect("read")["promise"].input, Some(dir.join("Zyme/Default/faces")));
+    }
+
+    #[test]
+    fn an_input_walk_skips_every_output_and_the_shapes() {
+        let (config, dir) = scratch("skipped");
+        let zyme = dir.join("Zyme");
+        let mut z = joined(&config, "z", true);
+        joined(&config, "promise", true);
+        let mut refs = joined(&config, "refs", true);
+        refs.set_output(zyme.join("refs/made")).expect("set");
+        assert_eq!(
+            config.skipped(),
+            [zyme.join("Promise"), zyme.join("Z"), zyme.join("refs/made"), zyme.join("shapes")]
+        );
+        for name in [
+            "mine.png",
+            "Z/result.png",
+            "Promise/collage.png",
+            "shapes/s.png",
+            "refs/a.png",
+            "refs/made/b.png",
+            "cutouts/fox/fox.png",
+        ] {
+            fs::create_dir_all(zyme.join(name).parent().expect("parent")).expect("dir");
+            fs::write(zyme.join(name), b"").expect("file");
+        }
+        let input = z.input().expect("an input").folder;
+        assert_eq!(input, zyme);
+        assert_eq!(
+            crate::images(&input, &config.skipped()).expect("images"),
+            [zyme.join("cutouts/fox/fox.png"), zyme.join("mine.png"), zyme.join("refs/a.png")]
+        );
+        // Pointed at an output, an app reads it whole.
+        z.set_input(zyme.join("Promise")).expect("set");
+        let input = z.input().expect("an input").folder;
+        assert_eq!(crate::images(&input, &config.skipped()).expect("images"), [zyme.join("Promise/collage.png")]);
     }
 }

@@ -147,12 +147,9 @@ impl Graph {
 }
 
 /// An app's name from its slug, as Files' menus show it: `promise`
-/// is Promise, `brush-designer` Brush designer.
-pub fn app_name(slug: &str) -> String {
-    let words = slug.replace(['-', '_'], " ");
-    let mut chars = words.chars();
-    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
-}
+/// is Promise, `brush-designer` Brush designer. `zyme-io`'s, which names
+/// its default output after it.
+pub use zyme_io::app_name;
 
 /// A folder's own name; the root has none, so its path stands in.
 fn folder_name(path: &Path) -> String {
@@ -195,23 +192,21 @@ pub(crate) mod tests {
 
     #[test]
     fn promise_by_default() {
-        let graph = Graph::new(
-            &entries(&[("promise", Some("/h/Zyme/Default"), "/h/Zyme/promise_output")]),
-            Some(Path::new("/h")),
-        );
+        let graph = Graph::new(&entries(&[("promise", Some("/h/Zyme"), "/h/Zyme/Promise")]), Some(Path::new("/h")));
         let titles: Vec<_> = graph.nodes.iter().map(|node| node.title.as_str()).collect();
-        assert_eq!(titles, ["Promise", "Default", "promise_output"]);
-        assert_eq!(graph.nodes[1].detail, "~/Zyme/Default");
-        assert!(graph.nodes[1].missing, "/h/Zyme/Default isn't there");
+        assert_eq!(titles, ["Promise", "Zyme", "Promise"]);
+        assert_eq!(graph.nodes[1].detail, "~/Zyme");
+        assert_eq!(graph.nodes[2].detail, "~/Zyme/Promise", "the folder named after its app, told apart by its path");
+        assert!(graph.nodes[1].missing, "/h/Zyme isn't there");
         assert!(!graph.nodes[0].missing);
         let promise = &graph.nodes[0];
         assert!(promise.inlet && promise.outlet);
-        // Default → Promise → promise_output.
+        // ~/Zyme → Promise → ~/Zyme/Promise.
         assert_eq!(graph.wires[0], Wire { from: 1, to: 0, app: "promise".into(), role: Role::Input });
         assert_eq!(graph.wires[1], Wire { from: 0, to: 2, app: "promise".into(), role: Role::Output });
         assert_eq!(graph.wires[0].end(), Port { node: 0, side: Side::Left });
         assert_eq!(graph.wires[1].start(), Port { node: 0, side: Side::Right });
-        // Default only feeds; promise_output only receives.
+        // ~/Zyme only feeds; ~/Zyme/Promise only receives.
         assert!(!graph.nodes[1].inlet && graph.nodes[1].outlet);
         assert!(graph.nodes[2].inlet && !graph.nodes[2].outlet);
     }

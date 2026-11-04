@@ -178,12 +178,8 @@ fn imports_both_ways_and_saves_with_lineage() {
     let (config, dir) = scratch("both");
     let (io, error) = config.join(SLUG, true);
     assert!(error.is_none());
-    assert_eq!(
-        config.read().expect("read")[SLUG].input,
-        Some(dir.join("Zyme/Default")),
-        "Z's own entry, at the defaults"
-    );
-    let drawn_from = dir.join("Zyme/Default/drawn.png");
+    assert_eq!(config.read().expect("read")[SLUG].input, Some(dir.join("Zyme")), "Z's own entry, at the defaults");
+    let drawn_from = dir.join("Zyme/drawn.png");
     RgbaImage::from_pixel(40, 30, image::Rgba([10, 200, 30, 255])).save(&drawn_from).expect("png");
     let elsewhere = dir.join("elsewhere");
     std::fs::create_dir_all(&elsewhere).expect("elsewhere");
@@ -226,7 +222,7 @@ fn imports_both_ways_and_saves_with_lineage() {
     // Save opens in Z's own output folder.
     let output = studio.io.as_ref().map(AppIo::output).expect("io");
     let suggested = studio.canvas.piece.suggested(Some(&output));
-    assert_eq!(suggested, dir.join("Zyme/z_output/untitled.zyme"));
+    assert_eq!(suggested, dir.join("Zyme/Z/untitled.zyme"));
     let saved = studio.canvas.piece.save(Some(&suggested)).expect("saved");
     assert!(!studio.canvas.piece.unsaved);
 
@@ -247,7 +243,7 @@ fn imports_both_ways_and_saves_with_lineage() {
 fn save_opens_in_its_own_output_folder() {
     let (config, dir) = scratch("save");
     let (mut io, _) = config.join(SLUG, true);
-    assert_eq!(Piece::new(1600, 2000).suggested(Some(&io.output())), dir.join("Zyme/z_output/untitled.zyme"));
+    assert_eq!(Piece::new(1600, 2000).suggested(Some(&io.output())), dir.join("Zyme/Z/untitled.zyme"));
     io.set_output(dir.join("gone")).expect("set");
     assert_eq!(Some(io.output()), std::env::home_dir());
 }
@@ -672,7 +668,7 @@ fn export_writes_the_layer_or_the_selection_trimmed() {
     use zyme_canvas::Combine;
     let (config, dir) = scratch("export");
     let (io, _) = config.join(SLUG, true);
-    let output = dir.join("Zyme/z_output");
+    let output = dir.join("Zyme/Z");
     std::fs::remove_dir_all(&output).expect("output gone");
     let mut studio = Studio::new(Some(io), Remembered::open(None));
     let key = |studio: &mut Studio| {

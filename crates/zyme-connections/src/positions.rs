@@ -5,7 +5,7 @@
 //! ```json
 //! {
 //!   "apps": { "promise": [320.0, 124.0] },
-//!   "folders": { "/home/me/Zyme/Default": [40.0, 124.0] }
+//!   "folders": { "/home/user/Zyme": [40.0, 124.0] }
 //! }
 //! ```
 //!
@@ -101,7 +101,7 @@ mod tests {
 
         let mut positions = Positions::default();
         let promise = NodeKey::App("promise".into());
-        let default = NodeKey::Folder("/home/me/Zyme/Default".into());
+        let default = NodeKey::Folder("/home/user/Zyme".into());
         assert!(positions.set(&promise, Point { x: 320.4, y: 124.6 }));
         assert!(!positions.set(&promise, Point { x: 320.0, y: 125.0 }), "the same pixel");
         assert!(positions.set(&default, Point { x: -40.0, y: 10.0 }));
@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(loaded.get(&default), Some(Point { x: -40.0, y: 10.0 }));
         assert_eq!(loaded.get(&NodeKey::App("other".into())), None);
         let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).expect("file")).expect("json");
-        assert_eq!(json["folders"]["/home/me/Zyme/Default"][0], -40.0);
+        assert_eq!(json["folders"]["/home/user/Zyme"][0], -40.0);
 
         let mut cleared = loaded;
         cleared.clear();

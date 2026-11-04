@@ -7,7 +7,7 @@
 //! Every picture (PNG, JPEG, WebP, or a `.zyme` piece, flattened) is written
 //! as a PNG with alpha, trimmed to its subject, into `--out`, a cutout
 //! library (`--library`, `~/Zyme/cutouts/<name>`), or Matte's output folder
-//! in `io.json` (`matte`, `~/Zyme/matte_output`). Each part's source is
+//! in `io.json` (`matte`, `~/Zyme/Matte`). Each part's source is
 //! recorded in that folder's `.zyme-library.json` (`derived`), so Files'
 //! lineage leads back to the picture it was cut from. Each file
 //! written is printed on its own line; everything else goes to stderr.
@@ -34,7 +34,7 @@ usage: zyme-matte --run <file|folder> [--out <folder> | --library <name>] [--mas
 
 Cuts the subject out of every picture (PNG, JPEG, WebP, .zyme) and writes it
 as a PNG with alpha, trimmed to the subject, into --out or Matte's output
-folder (io.json, \"matte\"; ~/Zyme/matte_output). Where each part came from
+folder (io.json, \"matte\"; ~/Zyme/Matte). Where each part came from
 is recorded in the folder's .zyme-library.json, for Files' lineage.
 
   --out <folder>    write here instead
@@ -124,7 +124,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let inputs = match run::inputs(&options.from, &out) {
+    // Every app's output is left out of a folder walked, as an input's draw.
+    let skip = Config::open().map(|config| config.skipped()).unwrap_or_default();
+    let inputs = match run::inputs(&options.from, &out, &skip) {
         Ok(inputs) => inputs,
         Err(e) => {
             eprintln!("zyme-matte: {e}");

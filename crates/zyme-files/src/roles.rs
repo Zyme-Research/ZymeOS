@@ -126,12 +126,9 @@ impl Roles {
 }
 
 /// An app's name from its slug, as menus and hovers show it: `promise` is
-/// Promise, `brush-designer` Brush designer. The library's.
-pub fn app_name(slug: &str) -> String {
-    let words = slug.replace(['-', '_'], " ");
-    let mut chars = words.chars();
-    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
-}
+/// Promise, `brush-designer` Brush designer. `zyme-io`'s, which names its
+/// default output after it.
+pub use zyme_io::app_name;
 
 /// The role a window callback names: "input", else output.
 pub fn role(name: &str) -> Role {

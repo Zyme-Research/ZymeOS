@@ -7053,7 +7053,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-connections"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dirs",
  "serde",
@@ -7066,7 +7066,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.19.1"
+version = "0.19.2"
 dependencies = [
  "chrono",
  "dirs",
@@ -7111,7 +7111,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-io"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dirs",
  "fastrand",
@@ -7136,7 +7136,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-matte"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "image",
@@ -7150,7 +7150,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "futures-channel",
  "image",
@@ -7164,7 +7164,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-session"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "zyme-io",
 ]
@@ -7197,7 +7197,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-shotgun"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "fastrand",
  "futures-channel",
@@ -7225,7 +7225,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-z"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "futures-channel",
  "i-slint-backend-testing",

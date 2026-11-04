@@ -1457,7 +1457,7 @@ mod tests {
 
     #[test]
     fn dragged_files_become_uris_that_read_back_as_the_same_paths() {
-        assert_eq!(file_uri(Path::new("/home/zyme/Desktop/a.txt")), "file:///home/zyme/Desktop/a.txt");
+        assert_eq!(file_uri(Path::new("/home/user/Desktop/a.txt")), "file:///home/user/Desktop/a.txt");
         assert_eq!(file_uri(Path::new("/tmp/f two.txt")), "file:///tmp/f%20two.txt");
         assert_eq!(file_uri(Path::new("/tmp/100%#?\u{2713}")), "file:///tmp/100%25%23%3F%E2%9C%93");
         let odd = PathBuf::from(OsString::from_vec(b"/tmp/\xffraw\r\nname".to_vec()));

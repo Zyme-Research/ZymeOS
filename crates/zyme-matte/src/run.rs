@@ -26,9 +26,10 @@ pub struct Options {
 
 /// The pictures `from` names: itself if it's a picture or a piece, or every
 /// picture and piece in it, subfolders included, as an app's input is drawn
-/// (`zyme_io::images`), leaving out anything in `out`, so a run over a
-/// folder holding its own output doesn't cut its cut-outs.
-pub fn inputs(from: &Path, out: &Path) -> Result<Vec<PathBuf>, String> {
+/// (`zyme_io::images`, so the subfolders in `skip`, every app's output in
+/// `io.json`, are left out), and leaving out anything in `out`, so a run over
+/// a folder holding its own output doesn't cut its cut-outs.
+pub fn inputs(from: &Path, out: &Path, skip: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     if zyme_io::is_piece(from) || from.is_file() {
         return Ok(vec![from.to_owned()]);
     }
@@ -36,7 +37,7 @@ pub fn inputs(from: &Path, out: &Path) -> Result<Vec<PathBuf>, String> {
         return Err(format!("{} isn't a file or a folder", from.display()));
     }
     let out = fs::canonicalize(out).unwrap_or_else(|_| out.to_owned());
-    let found = zyme_io::images(from).map_err(|e| format!("can't read {}: {e}", from.display()))?;
+    let found = zyme_io::images(from, skip).map_err(|e| format!("can't read {}: {e}", from.display()))?;
     Ok(found
         .into_iter()
         .filter(|path| !fs::canonicalize(path).unwrap_or_else(|_| path.clone()).starts_with(&out))
@@ -264,13 +265,13 @@ mod tests {
         for name in ["a.png", "sub/b.jpg", "out/a-20261027-120000.png", "notes.txt"] {
             fs::write(root.join(name), b"").expect("a file");
         }
-        assert_eq!(inputs(&root, &out).expect("listed"), vec![root.join("a.png"), root.join("sub/b.jpg")]);
+        assert_eq!(inputs(&root, &out, &[]).expect("listed"), vec![root.join("a.png"), root.join("sub/b.jpg")]);
         assert_eq!(
-            inputs(&root.join("notes.txt"), &out).expect("listed"),
+            inputs(&root.join("notes.txt"), &out, &[]).expect("listed"),
             vec![root.join("notes.txt")],
             "a file is taken as asked"
         );
-        assert!(inputs(&root.join("missing"), &out).is_err());
+        assert!(inputs(&root.join("missing"), &out, &[]).is_err());
     }
 
     #[test]
@@ -280,7 +281,7 @@ mod tests {
         doc.layers.push(zyme_format::Layer::new("one", RgbaImage::from_pixel(4, 3, Rgba([10, 20, 30, 255]))));
         let piece = root.join("p.zyme");
         zyme_format::save(&piece, &mut doc).expect("saved");
-        assert_eq!(inputs(&piece, &root.join("out")).expect("listed"), vec![piece.clone()]);
+        assert_eq!(inputs(&piece, &root.join("out"), &[]).expect("listed"), vec![piece.clone()]);
         assert_eq!(read(&piece).expect("flattened").get_pixel(1, 1).0, [10, 20, 30, 255]);
     }
 
@@ -303,7 +304,7 @@ mod tests {
         disc(300, 400).save(root.join("tall.png")).expect("a picture");
         let matte = Matte::open(Model::default(), |line| eprintln!("{line}")).expect("the model");
         let options = Options { from: root.clone(), out: Some(out.clone()), library: None, mask: true, trim: true };
-        for path in inputs(&root, &out).expect("listed") {
+        for path in inputs(&root, &out, &[]).expect("listed") {
             let Done::Written(files) = one(&matte, &path, &out, &options, "20261027-120000").expect("cut out") else {
                 panic!("no subject in {}", path.display())
             };

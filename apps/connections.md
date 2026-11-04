@@ -12,7 +12,7 @@ updated: 2026-10-22
 
 ## 1. Purpose
 
-A picture of how the apps feed each other. Every app's input and output folders are set in one file, `<config>/zyme/io.json` (`zyme_io::config`, #53); Connections draws that file as a node graph: one node per app, one per folder, a wire for each input and output. A chain such as `Default` → Promise → `promise_output` → another app can be seen at a glance, and later rewired by hand.
+A picture of how the apps feed each other. Every app's input and output folders are set in one file, `<config>/zyme/io.json` (`zyme_io::config`, #53); Connections draws that file as a node graph: one node per app, one per folder, a wire for each input and output. A chain such as `~/Zyme` → Promise → `~/Zyme/Promise` → another app can be seen at a glance, and later rewired by hand.
 
 ## 2. Decided
 

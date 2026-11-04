@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-11-03 — Home layout: user `user`, `~/Zyme` as the default input
+
+*[118] (#178), spawned from [98] Home folder (#159). The author: "the default input is `/home/zyme/Zyme/Default`, which feels clunky."*
+
+- **[decided]** **The live user is `user`** (`build/live/auto/config`: `username=user`; the hostname stays `zyme`). The author, settling #159: "user `user`; `~/Zyme` is the default input (no `Default`; a fresh ISO has nothing in it, so no migration); outputs at `~/Zyme/<App name>`; input walks skip other apps' output folders." *Names can be sorted out at install later; the baseline VM's hand-made `zyme` user (`vm/README.md`) is a separate machine and unchanged.* → `vm/README.md`, `core/distro.md`
+- **Revised [decided]: "`~/Zyme/Default` and `~/Zyme/<app>_output` by default"** (22 October 2026, `CONTEXT.md` §4.7, `components.md` I/O config). **`~/Zyme` itself is every app's default input**, and the folder a missing input falls back to; no `Default` folder is made anywhere; people add subfolders to split it for one app. **Default outputs are `~/Zyme/<App>`**, the app's display name from its slug (`zyme_io::app_name`: `~/Zyme/Z`, `~/Zyme/Promise`, `~/Zyme/Brush designer`). An `io.json` input that is exactly `~/Zyme/Default` reads as `~/Zyme` (written so with the next change), the folder left alone; existing outputs aren't changed. → `crates/zyme-io/`, `components.md`
+- **[decided]** **An input walk skips every app's output.** `zyme_io::images` and `Draw::draw` leave out any subfolder that is some app's output in `io.json`, and `~/Zyme/shapes` (`Config::skipped`), unless it's the input being walked, so `~/Zyme` as an input never draws Z's or Promise's results back in. `~/Zyme/cutouts` stays ordinary material. *Outputs inside the input would otherwise feed back on the next draw.* → `crates/zyme-io/`
+- **Revised [decided]: `zyme-session` "makes `~/Zyme/Default`"**: it makes `~/Zyme`. → `components.md` (Session)
+
+---
+
 ## 2026-11-03 — Every app on Slint's Qt backend
 
 *[115] (#176), spawned from [97] Drag and drop in every app (#158). Slint's winit backend can't take drops from, or start drags to, other programs on any platform until winit's drag-and-drop API lands (winit PR #4571, Slint PR #11966); its Qt backend can.*

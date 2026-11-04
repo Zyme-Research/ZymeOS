@@ -68,7 +68,7 @@ The guest has `/etc/apt/sources.list.d/zyme.sources` pointing at `http://10.0.2.
 ./zvm live                # boots the newest amd64 one with no disk, fresh UEFI vars; ssh on 2223
 ```
 
-The live system auto-logs in as `zyme` on tty1, which starts the Zyme session (Wayfire + the shell). For a shell, switch to tty2 (`sendkey ctrl-alt-f2`, user `zyme`, password `live`); the session's log is `~/.local/state/zyme/session.log`. SSH only accepts keys (live-config refuses passwords, because every live image shares the password "live"). To test without a keyboard:
+The live system auto-logs in as `user` on tty1, which starts the Zyme session (Wayfire + the shell). For a shell, switch to tty2 (`sendkey ctrl-alt-f2`, user `user`, password `live`); the session's log is `~/.local/state/zyme/session.log`. SSH only accepts keys (live-config refuses passwords, because every live image shares the password "live"). To test without a keyboard:
 
 - `ZVM_GL=0 ./zvm live`, then `./zvm screenshot live` to see the screen. Screenshots fail with "no surface" while virgl GL is active. Without GL, Slint app windows (not the shell) fail to open: there's no GPU adapter at all, only CPU ones, and Wayfire renders on llvmpipe.
 - Without GL, `screendump` can show a stale or patchy screen while nothing moves: the compositor has drawn the new frame, but the host's copy of the scanout only gets the changed rectangles of some buffers. Before blaming the shell for a frozen clock or a missing icon, capture the compositor's own output in the guest (`apt install grim`, then `grim` with the session's `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR`).

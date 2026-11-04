@@ -153,21 +153,21 @@ fn crops_take_what_the_hole_covers() {
 
 /// Shotgun joins io.json as `shotgun`; Import draws from its input, a
 /// `.zyme` flattened; nothing is written before Export, and Export writes
-/// the blast on screen into `~/Zyme/shotgun_output`, sorted together.
+/// the blast on screen into `~/Zyme/Shotgun`, sorted together.
 #[test]
 fn exports_the_blast_into_its_own_output_folder() {
     let (config, dir) = scratch("export");
     let (io, error) = config.join(SLUG, true);
     assert!(error.is_none());
     let entry = &config.read().expect("read")[SLUG];
-    assert_eq!(entry.input, Some(dir.join("Zyme/Default")));
-    let output = dir.join("Zyme/shotgun_output");
+    assert_eq!(entry.input, Some(dir.join("Zyme")));
+    let output = dir.join("Zyme/Shotgun");
     assert_eq!(entry.output, output);
     assert!(output.is_dir(), "joining makes the output folder");
 
     let mut piece = zyme_format::Document::new(320, 240);
     piece.layers.push(zyme_format::Layer::new("ground", gradient(320, 240)));
-    let piece_at = dir.join("Zyme/Default/mine.zyme");
+    let piece_at = dir.join("Zyme/mine.zyme");
     zyme_format::save_as(&piece_at, &mut piece).expect("save");
 
     let mut studio = Studio::new(Some(io), fastrand::Rng::with_seed(83));
