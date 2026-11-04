@@ -1,6 +1,6 @@
 //! Export as PNG ([127]): the whole canvas, flattened as `zyme-format`
 //! flattens it (every visible layer through its mask, blend mode, opacity
-//! and HSL), at canvas size with its alpha and untrimmed, named after the
+//! and adjustment), at canvas size with its alpha and untrimmed, named after the
 //! piece: `<piece name, or untitled>-<UTC stamp>.png`.
 //!
 //! Export layer as PNG ([91]): Z as a source of parts for photobashing.

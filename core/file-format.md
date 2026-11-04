@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [library, brush-designer, file-browser, composter, brush-format]
-updated: 2026-11-03
+updated: 2026-11-04
 ---
 
 # File format
@@ -112,7 +112,18 @@ updated: 2026-11-03
   - **The model is Photoshop's Hue/Saturation, as GIMP models it:** each pixel to HSL; the hue turned by `hue`; HSL saturation scaled by `1 + saturation / 100` (so −100 is HSL's grey, the mean of the brightest and darkest channel, as Photoshop's is) and clamped; back to RGB; then `lightness` mixes towards black (below 0, `c × (1 + L)`) or white (above, `c + (1 − c) × L`), so −100 is black and 100 white. Alpha stays; a fully clear pixel is left as it is. Rounded to bytes as the flatten rounds.
   - **Flattening applies it to the layer's pixels first**, before the mask, the opacity and the blend.
   - A reader that doesn't know the fields skips them and shows the layer unadjusted; the `zyme` version stays 1. Such a reader saving the file drops them.
-  - *Choices (#182):* no Colorize. The `zyme-format` crate has it as `Hsl` (`LayerProps::hsl`, `Hsl::adjust` for one pixel), with `Layer::adjusted` (the pixels through it), `Layer::shown` (through it and the mask), `Layer::apply_hsl` (baked in, as Apply mask is) and `Layer::keep_adjusted`, which keeps the adjusted pixels in memory beside the layer until its pixels or HSL change, so an app's redraws read them rather than adjusting each time. The flatten adjusts a row at a time as it paints for a layer that doesn't keep them; both give the same bytes.
+  - *Choices (#182):* no Colorize. The `zyme-format` crate has it as part of `Adjust` (`LayerProps::adjust`, `Adjust::adjust` for one pixel; `Hsl` and `LayerProps::hsl` until [131]), with `Layer::adjusted` (the pixels through it), `Layer::shown` (through it and the mask), `Layer::apply_adjust` (baked in, as Apply mask is) and `Layer::keep_adjusted`, which keeps the adjusted pixels in memory beside the layer until its pixels or adjustment change, so an app's redraws read them rather than adjusting each time. The flatten adjusts a row at a time as it paints for a layer that doesn't keep them; both give the same bytes.
+- **Brightness and contrast** *(4 November 2026, #214, [131])*: beside its HSL a layer may carry `brightness` and `contrast` (each −100–100), live properties of the layer as the HSL is.
+
+  ```json
+  "hue": 120.0, "brightness": -30.0, "contrast": 40.0
+  ```
+
+  - Each is left out at 0; a layer with both at 0 writes no new field, so a piece without them is byte for byte what it was. Out of range reads as clamped; a value that isn't a number reads as 0.
+  - **Applied after the HSL**, on each channel, before the mask, the opacity and the blend, so a flatten (and Merge, Export, a drag out, Files' thumbnails, Look, Promise and Viz, which all flatten through `zyme-format`) shows it.
+  - **The model is GIMP's Brightness-Contrast** (its default, not the legacy one): brightness mixes towards black (`c × (1 + b)`) or white (`c + (1 − c) × b`) with `b = brightness / 200`, so ±100 goes halfway, as GIMP's does; then contrast scales about the middle grey, `(c − ½) × tan((contrast / 100 + 1) × π / 4) + ½`, so −100 is flat mid-grey, 0 changes nothing and 100 is a threshold at the middle (exactly ½ stays ½). In sRGB values as stored, as the HSL is; alpha stays; a fully clear pixel is left as it is.
+  - A reader before them skips the fields and shows the layer without them; the `zyme` version stays 1. Such a reader saving the file drops them.
+  - *Choices (#214):* the crate keeps one `Adjust` for all five values (`#[serde(flatten)]`, so the keys sit in the layer's entry beside the others), one pass over the pixels and one kept image. `zyme-format` 0.6.0.
 - **Transforms** *(3 November 2026, #183, [123])*: a layer may carry a `transform` entry, its pixels **scaled, turned and flipped about their centre** as they show, never baked in, so a picture on a reference board (Viz) keeps its full resolution however often it's scaled.
 
   ```json
@@ -121,7 +132,7 @@ updated: 2026-11-03
 
   - `scale` (1 its own size), `scale_y` (its scale down, only when it isn't `scale`: stretched), `rotation` (degrees, clockwise on screen, the canvas's y running down), `flip_x` and `flip_y` (mirrored in the pixels' own axes). Each is left out at its default, and the entry itself at the identity, so a piece without transforms is byte for byte what it was. A scale that isn't a positive number reads as 1; scales are held to 0.0001–10000.
   - **The layer's `x`, `y` and chunk size are unchanged:** the pixels' corner sits where it always does, and the transform moves them about the middle of that rectangle (`x + width / 2`, `y + height / 2`): flipped first, then scaled, then turned. So moving a transformed layer is still only `x`/`y`, and its mask (relative to its corner) goes with its pixels.
-  - **Flattening maps the layer's pixels as they show** (through its HSL, then its mask) onto the canvas through the transform, before its opacity and blend: each canvas pixel's centre is mapped back into the pixels and read bilinearly with premultiplied alpha, clear outside them, so a turned edge is soft rather than stepped; a quarter turn or a flip lands on whole pixels and moves them exactly. A layer shown at less than half its size is first averaged down by the whole factor (a box of that many pixels a side), so it isn't aliased. What falls outside the canvas is clipped, as an untransformed layer's is.
+  - **Flattening maps the layer's pixels as they show** (through its HSL, brightness and contrast, then its mask) onto the canvas through the transform, before its opacity and blend: each canvas pixel's centre is mapped back into the pixels and read bilinearly with premultiplied alpha, clear outside them, so a turned edge is soft rather than stepped; a quarter turn or a flip lands on whole pixels and moves them exactly. A layer shown at less than half its size is first averaged down by the whole factor (a box of that many pixels a side), so it isn't aliased. What falls outside the canvas is clipped, as an untransformed layer's is.
   - A reader that doesn't know the entry skips it and shows the layer untransformed; the `zyme` version stays 1. Such a reader saving the file drops it.
   - *Choices (#183):* the order is the layer's own adjustments first (HSL, then mask, which are in its pixels' coordinates), then the transform, then opacity and blend: the natural one for a picture that's moved as a whole. `scale_y` is the executor's addition to the spec's single `scale`, for the spec's "Shift frees the aspect". The `zyme-format` crate has it as `Transform` (`LayerProps::transform`; `to_canvas`/`to_layer` the affine maps, `corners`, `extent`), `Layer::extent` (the canvas pixels a layer covers) and `Manifest::transformed`. Z keeps layers as pixels, so a piece opened in it comes flattened, its transforms baked in, and its status line says so.
 - **Chunks are 8-bit RGBA PNGs, sRGB, straight (not premultiplied) alpha.** *It's what scans, JPEGs and every image crate produce, and what other tools expect when someone opens a chunk directly. Revisit for 16-bit if levels show banding, as with brush masks.*

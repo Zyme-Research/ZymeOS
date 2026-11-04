@@ -719,7 +719,7 @@ mod tests {
         doc.layers.push(zyme_format::Layer::new("red", RgbaImage::from_pixel(40, 50, image::Rgba([255, 0, 0, 255]))));
         doc.layers.push(zyme_format::Layer::new("blue", RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 255, 255]))));
         // Its hue turned in Z ([122]): it lands as Z shows it.
-        doc.layers[1].props.hsl.hue = 180.0;
+        doc.layers[1].props.adjust.hue = 180.0;
         let path = dir.join("Zyme/old.zyme");
         zyme_format::save_as(&path, &mut doc).expect("save");
 

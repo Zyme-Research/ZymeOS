@@ -24,13 +24,18 @@
 // Mirror ▸ on or off, its axis and Mirror duplicate), Layer (Duplicate,
 // Delete, Add mask, Mask ▸, Flip, Arrange ▸, Merge, Flatten) and Select
 // (All, All layers, Deselect, Reselect, Inverse, Feather…, Cut out subject).
-// Layer ▸ Hue/Saturation… (Mod+U) opens its sheet ([122]): hue, saturation
-// and lightness, each a slider and a field, live on the selected layers;
-// Reset, Cancel and OK. A layer with an HSL has a badge on its row, whose
-// double-click opens the sheet.
+// The right panel reads top to bottom ([131]): ADJUST, always there (an
+// exception to the tiers the author asked for): the current layer's hue,
+// saturation, lightness ([122]), brightness and contrast as five sliders,
+// live as they drag and one undo step let go, a double-click putting one
+// back to 0 and Reset all all five; Layer ▸ Hue/Saturation (Mod+U) focuses
+// it, and then Up and Down pick a slider, Left and Right nudge it (Shift
+// by 10), Esc gives the keys back. Then the blend and opacity, then LAYERS
+// down to the bottom. An adjusted layer has an `adj` badge on its row,
+// whose double-click makes it current and focuses ADJUST.
 // Right-clicks: a layer row has the Layer items, a mask thumbnail Layer ▸
 // Mask's, the canvas the Select and Edit items that apply.
-// On the right, LAYERS alone: each row shows the layer's eye, its pixels
+// LAYERS: each row shows the layer's eye, its pixels
 // and, if it has one, its mask, as Photoshop's Layers panel does: clicking
 // a thumbnail targets it (the brushes paint it), Mod + click loads it as
 // the selection (Shift adds, Alt subtracts), Shift + click on the mask
@@ -38,7 +43,7 @@
 // on a row adds the layer to the selection, Shift + click selects a range
 // (selected rows are washed, the current one outlined); a row drags to
 // reorder or out of Z as a PNG ([101], [117]). The blend modes and the
-// opacity slider sit under the rows ([102]).
+// opacity slider sit above the rows ([102], [131]).
 // New and Canvas size… open the size sheet (width × height, presets, and
 // for Canvas size a nine-point anchor), Feather… the feather sheet;
 // Settings… opens a panel under the bars with the input and output
@@ -175,53 +180,41 @@ component HRule inherits Rectangle {
     background: Theme.line;
 }
 
-// A line of the Hue/Saturation sheet ([122]): a slider and a field for
-// the same whole number, each moving the other. The field takes a number
-// as it's typed, clamped to the range; Enter in it is the sheet's OK.
-component HslRow inherits Rectangle {
+// One slider of the Adjust section ([131]): centred on 0, from −limit to
+// limit, whole numbers; a double-click asks for 0 (`reset`). `marked` is
+// the slider the keys move while the section has them.
+component AdjustSlider inherits Rectangle {
     in property <string> label;
     in-out property <float> value;
-    in property <float> minimum;
-    in property <float> maximum;
+    in property <float> limit: 100;
+    in property <bool> marked;
     callback changed();
     callback released();
-    callback accepted();
+    callback reset();
 
-    height: Theme.control;
-    // Slider or Reset moved it: the field follows, unless it already says it.
-    changed value => {
-        if !field.text.is-float() || field.text.to-float() != root.value {
-            field.text = round(root.value);
-        }
+    height: 26px;
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: Theme.rule;
+        height: 14px;
+        background: root.marked ? Theme.ink : transparent;
     }
-
-    HorizontalLayout {
-        spacing: 12px;
-        ZSlider {
-            label: root.label;
-            value <=> root.value;
-            minimum: root.minimum;
-            maximum: root.maximum;
-            integer: true;
-            show-value: false;
-            changed => { root.changed(); }
-            released => { root.released(); }
-        }
-        field := ZField {
-            width: 56px;
-            mono: true;
-            text: round(root.value);
-            edited(text) => {
-                if text.is-float() {
-                    let next = clamp(round(text.to-float()), root.minimum, root.maximum);
-                    if next != root.value {
-                        root.value = next;
-                        root.changed();
-                    }
-                }
-            }
-            accepted => { root.accepted(); }
-        }
+    ZSlider {
+        x: 8px;
+        width: parent.width - 8px;
+        height: parent.height;
+        label: root.label;
+        value <=> root.value;
+        minimum: -root.limit;
+        maximum: root.limit;
+        origin: 0;
+        integer: true;
+        label-width: 72px;
+        value-width: 36px;
+        changed => { root.changed(); }
+        released => { root.released(); }
+        double-clicked => { root.reset(); }
     }
 }
 
@@ -539,12 +532,17 @@ export component App inherits AppWindow {
     in property <[SizePreset]> presets;
     // Select ▸ Feather…'s sheet (and Shift+F6): the radius is `feather`.
     in-out property <bool> feather-open;
-    // Layer ▸ Hue/Saturation…'s sheet (and Mod+U, [122]): its hue (−180–180°),
-    // saturation and lightness (−100–100), live on the selected layers.
-    in-out property <bool> hsl-open;
-    in-out property <float> hsl-hue;
-    in-out property <float> hsl-saturation;
-    in-out property <float> hsl-lightness;
+    // The Adjust section ([122], [131]): the current layer's hue
+    // (−180–180°), saturation, lightness, brightness and contrast
+    // (−100–100), whole numbers.
+    in-out property <float> adjust-hue;
+    in-out property <float> adjust-saturation;
+    in-out property <float> adjust-lightness;
+    in-out property <float> adjust-brightness;
+    in-out property <float> adjust-contrast;
+    // The section has the keys (Mod+U), and which slider they move, 0–4.
+    out property <bool> adjust-focused: adjust-keys.has-focus;
+    in-out property <int> adjust-row;
     // The menu bar's open menu, or -1 (for the tests).
     out property <int> open-menu: menubar.open-menu;
 
@@ -638,17 +636,35 @@ export component App inherits AppWindow {
         root.feather-open = false;
         keys.focus();
     }
-    // The Hue/Saturation sheet's values moved (live, no undo step yet), its
-    // OK (one step) and its Cancel (none); Rust closes it after either.
-    // A row's HSL badge double-clicked, by its row from the top.
-    callback hsl-changed();
-    callback hsl-accepted();
-    callback hsl-cancelled();
-    callback hsl-badge(int);
-    callback close-hsl-sheet();
-    close-hsl-sheet => {
-        root.hsl-open = false;
-        keys.focus();
+    // The Adjust section's values moved (live, no undo step yet) and let
+    // go (one step). A row's `adj` badge double-clicked, by its row from
+    // the top.
+    callback adjust-changed();
+    callback adjust-released();
+    callback adjust-badge(int);
+    // Mod+U and Layer ▸ Hue/Saturation: the section takes the keys.
+    public function focus-adjust() {
+        adjust-keys.focus();
+    }
+    // One of the five back to 0 (`which` 0–4), or all five (-1): one step.
+    function adjust-reset(which: int) {
+        if which < 0 || which == 0 { root.adjust-hue = 0; }
+        if which < 0 || which == 1 { root.adjust-saturation = 0; }
+        if which < 0 || which == 2 { root.adjust-lightness = 0; }
+        if which < 0 || which == 3 { root.adjust-brightness = 0; }
+        if which < 0 || which == 4 { root.adjust-contrast = 0; }
+        root.adjust-changed();
+        root.adjust-released();
+    }
+    // The focused slider moved by `by`, clamped to its range: one step.
+    function adjust-nudge(by: float) {
+        if root.adjust-row == 0 { root.adjust-hue = clamp(root.adjust-hue + by, -180, 180); }
+        if root.adjust-row == 1 { root.adjust-saturation = clamp(root.adjust-saturation + by, -100, 100); }
+        if root.adjust-row == 2 { root.adjust-lightness = clamp(root.adjust-lightness + by, -100, 100); }
+        if root.adjust-row == 3 { root.adjust-brightness = clamp(root.adjust-brightness + by, -100, 100); }
+        if root.adjust-row == 4 { root.adjust-contrast = clamp(root.adjust-contrast + by, -100, 100); }
+        root.adjust-changed();
+        root.adjust-released();
     }
 
     // F10 (`src/keys.rs`): the menu bar opened from the keyboard, File
@@ -686,7 +702,7 @@ export component App inherits AppWindow {
             ],
         },
         { separator: true },
-        { id: "layer.hsl", label: "Hue/Saturation…", shortcut: root.mod-name + "+U", enabled: root.has-layer },
+        { id: "layer.hsl", label: "Hue/Saturation", shortcut: root.mod-name + "+U", enabled: root.has-layer },
         { separator: true },
         { id: "layer.flip-h", label: "Flip horizontal", shortcut: "H", enabled: root.has-layer },
         { id: "layer.flip-v", label: "Flip vertical", shortcut: "Shift+H", enabled: root.has-layer },
@@ -1088,8 +1104,9 @@ export component App inherits AppWindow {
                 }
                 VRule { }
 
-                // LAYERS alone: the rows, and the current layer's blend and
-                // opacity. Everything else a layer does is in the Layer
+                // The right panel ([131]), top to bottom: ADJUST, the
+                // current layer's blend and opacity, and LAYERS down to the
+                // bottom. Everything else a layer does is in the Layer
                 // menu and a row's right-click.
                 VerticalLayout {
                     width: 280px;
@@ -1097,6 +1114,142 @@ export component App inherits AppWindow {
                     spacing: 10px;
                     alignment: start;
 
+                    // ADJUST: always there, the current layer's five
+                    // values (greyed without a layer). Mod+U gives it the
+                    // keys: Up and Down pick a slider, Left and Right nudge
+                    // it (Shift by 10), each nudge one step; Esc gives the
+                    // keys back. Other keys go on to the window's.
+                    adjust-keys := FocusScope {
+                        height: adjust-box.preferred-height;
+                        enabled: root.has-layer;
+                        key-pressed(event) => {
+                            if event.text == Key.Escape {
+                                keys.focus();
+                                return accept;
+                            }
+                            if event.text == Key.UpArrow {
+                                root.adjust-row = max(0, root.adjust-row - 1);
+                                return accept;
+                            }
+                            if event.text == Key.DownArrow {
+                                root.adjust-row = min(4, root.adjust-row + 1);
+                                return accept;
+                            }
+                            if event.text == Key.LeftArrow {
+                                root.adjust-nudge(event.modifiers.shift ? -10 : -1);
+                                return accept;
+                            }
+                            if event.text == Key.RightArrow {
+                                root.adjust-nudge(event.modifiers.shift ? 10 : 1);
+                                return accept;
+                            }
+                            reject
+                        }
+
+                        adjust-box := VerticalLayout {
+                            spacing: 6px;
+                            HorizontalLayout {
+                                height: 22px;
+                                Label {
+                                    text: root.several ? "ADJUST · CURRENT LAYER" : "ADJUST";
+                                    color: adjust-keys.has-focus ? Theme.ink : Theme.muted;
+                                }
+                                Rectangle { }
+                                // Reset all: the five back to 0, one step.
+                                Text {
+                                    text: "Reset all";
+                                    font-size: Theme.text-xs;
+                                    color: reset-touch.has-hover && root.has-layer ? Theme.ink : Theme.muted;
+                                    vertical-alignment: center;
+                                    reset-touch := TouchArea {
+                                        enabled: root.has-layer;
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.adjust-reset(-1);
+                                            if !adjust-keys.has-focus { keys.focus(); }
+                                        }
+                                    }
+                                }
+                            }
+                            HRule { }
+                            Rectangle {
+                                height: adjust-sliders.preferred-height;
+                                opacity: root.has-layer ? 1 : 0.4;
+                                adjust-sliders := VerticalLayout {
+                                    AdjustSlider {
+                                        label: "Hue";
+                                        limit: 180;
+                                        value <=> root.adjust-hue;
+                                        marked: adjust-keys.has-focus && root.adjust-row == 0;
+                                        changed => { root.adjust-row = 0; root.adjust-changed(); }
+                                        released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
+                                        reset => { root.adjust-reset(0); }
+                                    }
+                                    AdjustSlider {
+                                        label: "Saturation";
+                                        value <=> root.adjust-saturation;
+                                        marked: adjust-keys.has-focus && root.adjust-row == 1;
+                                        changed => { root.adjust-row = 1; root.adjust-changed(); }
+                                        released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
+                                        reset => { root.adjust-reset(1); }
+                                    }
+                                    AdjustSlider {
+                                        label: "Lightness";
+                                        value <=> root.adjust-lightness;
+                                        marked: adjust-keys.has-focus && root.adjust-row == 2;
+                                        changed => { root.adjust-row = 2; root.adjust-changed(); }
+                                        released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
+                                        reset => { root.adjust-reset(2); }
+                                    }
+                                    AdjustSlider {
+                                        label: "Brightness";
+                                        value <=> root.adjust-brightness;
+                                        marked: adjust-keys.has-focus && root.adjust-row == 3;
+                                        changed => { root.adjust-row = 3; root.adjust-changed(); }
+                                        released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
+                                        reset => { root.adjust-reset(3); }
+                                    }
+                                    AdjustSlider {
+                                        label: "Contrast";
+                                        value <=> root.adjust-contrast;
+                                        marked: adjust-keys.has-focus && root.adjust-row == 4;
+                                        changed => { root.adjust-row = 4; root.adjust-changed(); }
+                                        released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
+                                        reset => { root.adjust-reset(4); }
+                                    }
+                                }
+                                // Without a layer there's nothing to adjust.
+                                if !root.has-layer: TouchArea { }
+                            }
+                        }
+                    }
+
+                    // The current layer's blend and opacity ([102]).
+                    if root.has-layer: Rectangle { height: 4px; }
+                    if root.has-layer: Label {
+                        text: "BLEND · " + root.blends[root.blend].to-uppercase();
+                    }
+                    if root.has-layer: HorizontalLayout {
+                        spacing: 4px;
+                        for _[index] in root.blends: ZButton {
+                            text: root.initials[index];
+                            active: index == root.blend;
+                            clicked => { root.blend-chosen(index); keys.focus(); }
+                        }
+                    }
+                    // The current layer's opacity; a drag sets every
+                    // selected layer's, one undo step when it's let go.
+                    if root.has-layer: ZSlider {
+                        label: "Opacity";
+                        value <=> root.layer-opacity;
+                        minimum: 0;
+                        maximum: 100;
+                        integer: true;
+                        changed(value) => { root.opacity-changed(value); }
+                        released => { root.opacity-released(); keys.focus(); }
+                    }
+
+                    Rectangle { height: 4px; }
                     Label {
                         text: "LAYERS";
                     }
@@ -1268,15 +1421,15 @@ export component App inherits AppWindow {
                                 color: root.mirror-on ? Theme.ink : Theme.muted;
                                 vertical-alignment: center;
                             }
-                            // Its hue, saturation or lightness ([122]): a
-                            // double-click opens the sheet. A single click
+                            // Adjusted ([122], [131]): a double-click makes
+                            // it current and focuses ADJUST. A single click
                             // does nothing, so the selection stays.
                             if layer.adjusted: Rectangle {
                                 width: badge-text.preferred-width + 8px;
                                 border-width: Theme.hairline;
                                 border-color: badge-touch.has-hover ? Theme.ink : Theme.line;
                                 badge-text := Text {
-                                    text: "hsl";
+                                    text: "adj";
                                     font-family: Theme.mono;
                                     font-size: Theme.text-xs;
                                     color: layer.visible ? Theme.ink : Theme.muted;
@@ -1285,8 +1438,8 @@ export component App inherits AppWindow {
                                 }
                                 badge-touch := TouchArea {
                                     mouse-cursor: pointer;
-                                    double-clicked => { root.hsl-badge(index); }
-                                    changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, "Hue/Saturation: double-click to change it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                                    double-clicked => { root.adjust-badge(index); }
+                                    changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, "Adjusted: double-click to show it in Adjust", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                                 }
                             }
                             Text {
@@ -1330,29 +1483,6 @@ export component App inherits AppWindow {
                         }
                     }
 
-                    if root.has-layer: Rectangle { height: 4px; }
-                    if root.has-layer: Label {
-                        text: "BLEND · " + root.blends[root.blend].to-uppercase();
-                    }
-                    if root.has-layer: HorizontalLayout {
-                        spacing: 4px;
-                        for _[index] in root.blends: ZButton {
-                            text: root.initials[index];
-                            active: index == root.blend;
-                            clicked => { root.blend-chosen(index); keys.focus(); }
-                        }
-                    }
-                    // The current layer's opacity; a drag sets every
-                    // selected layer's, one undo step when it's let go.
-                    if root.has-layer: ZSlider {
-                        label: "Opacity";
-                        value <=> root.layer-opacity;
-                        minimum: 0;
-                        maximum: 100;
-                        integer: true;
-                        changed(value) => { root.opacity-changed(value); }
-                        released => { root.opacity-released(); keys.focus(); }
-                    }
                 }
             }
             HRule { }
@@ -1860,101 +1990,6 @@ export component App inherits AppWindow {
                                     root.feather-accepted();
                                     root.close-feather-sheet();
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // The Hue/Saturation sheet (Layer ▸ Hue/Saturation…, Mod+U, [122]):
-        // hue, saturation and lightness, live on the selected layers while
-        // it's open. Modal as the feather sheet is: Enter is OK, Esc Cancel.
-        if root.hsl-open: TouchArea {
-            scroll-event(event) => { accept }
-
-            Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: 96px;
-                width: 420px;
-                height: hsl-sheet.preferred-height;
-                background: Theme.ground;
-                border-width: Theme.hairline;
-                border-color: Theme.line;
-
-                TouchArea { }
-
-                hsl-keys := FocusScope {
-                    init => { self.focus(); }
-                    key-pressed(event) => {
-                        if event.text == Key.Escape {
-                            root.hsl-cancelled();
-                            return accept;
-                        }
-                        if event.text == Key.Return {
-                            root.hsl-accepted();
-                            return accept;
-                        }
-                        accept
-                    }
-
-                    hsl-sheet := VerticalLayout {
-                        padding: 16px;
-                        spacing: 8px;
-
-                        Label {
-                            text: root.several ? "HUE / SATURATION · SELECTED LAYERS" : "HUE / SATURATION";
-                        }
-                        HRule { }
-                        HslRow {
-                            label: "Hue (°)";
-                            value <=> root.hsl-hue;
-                            minimum: -180;
-                            maximum: 180;
-                            changed => { root.hsl-changed(); }
-                            released => { hsl-keys.focus(); }
-                            accepted => { root.hsl-accepted(); }
-                        }
-                        HslRow {
-                            label: "Saturation";
-                            value <=> root.hsl-saturation;
-                            minimum: -100;
-                            maximum: 100;
-                            changed => { root.hsl-changed(); }
-                            released => { hsl-keys.focus(); }
-                            accepted => { root.hsl-accepted(); }
-                        }
-                        HslRow {
-                            label: "Lightness";
-                            value <=> root.hsl-lightness;
-                            minimum: -100;
-                            maximum: 100;
-                            changed => { root.hsl-changed(); }
-                            released => { hsl-keys.focus(); }
-                            accepted => { root.hsl-accepted(); }
-                        }
-                        HRule { }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            ZButton {
-                                text: "Reset";
-                                clicked => {
-                                    root.hsl-hue = 0;
-                                    root.hsl-saturation = 0;
-                                    root.hsl-lightness = 0;
-                                    root.hsl-changed();
-                                    hsl-keys.focus();
-                                }
-                            }
-                            Rectangle { }
-                            ZButton {
-                                text: "Cancel";
-                                clicked => { root.hsl-cancelled(); }
-                            }
-                            ZButton {
-                                text: "OK";
-                                active: true;
-                                clicked => { root.hsl-accepted(); }
                             }
                         }
                     }

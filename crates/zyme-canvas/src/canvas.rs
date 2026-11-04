@@ -2217,8 +2217,13 @@ mod tests {
             for tool in [Kind::Noise, Kind::Erase, Kind::Smudge, Kind::Move, Kind::Warp] {
                 let mut studio = studio_with_a_stack();
                 for (index, hue) in [(1, 120.0), (2, -60.0), (4, 30.0)] {
-                    studio.piece.doc.layers[index].props.hsl =
-                        zyme_format::Hsl { hue, saturation: -30.0, lightness: 15.0 };
+                    studio.piece.doc.layers[index].props.adjust = zyme_format::Adjust {
+                        hue,
+                        saturation: -30.0,
+                        lightness: 15.0,
+                        brightness: 20.0,
+                        contrast: -10.0,
+                    };
                 }
                 studio.piece.touch(studio.piece.bounds());
                 studio.piece.redraw();
@@ -5507,29 +5512,29 @@ mod tests {
         assert!(studio.piece.doc.layers[0].pixels() != &pixels[0]);
     }
 
-    /// Hue/Saturation ([122]): the sheet's values go live onto every
-    /// selected layer, its OK is one undo step and its Cancel puts them
-    /// back with none; Merge down bakes the lower layer's HSL into its
-    /// pixels, the upper going in through its own, and the piece shows the
-    /// same.
+    /// Adjust ([122], [131]): the values go live onto the current layer
+    /// alone, whatever else is selected; letting go is one undo step and
+    /// putting them back records none; Merge down bakes the lower layer's
+    /// adjustment into its pixels, the upper going in through its own,
+    /// and the piece shows the same.
     #[test]
-    fn hue_saturation_is_live_on_the_selected_layers() {
-        use zyme_format::Hsl;
+    fn adjust_is_live_on_the_current_layer() {
+        use zyme_format::Adjust;
         let mut studio = stacked();
         assert!(studio.piece.pick(2));
         let before = whole(&studio);
-        let hsl = |hue, saturation, lightness| Hsl { hue, saturation, lightness };
-        let of = |studio: &Studio| studio.piece.doc.layers.iter().map(|l| l.props.hsl).collect::<Vec<_>>();
+        let hsl = Adjust::hsl;
+        let of = |studio: &Studio| studio.piece.doc.layers.iter().map(|l| l.props.adjust).collect::<Vec<_>>();
 
-        assert!(studio.piece.adjust_hsl(hsl(40.0, 10.0, -20.0)));
-        assert!(studio.piece.adjust_hsl(hsl(400.0, 10.0, -30.0)));
-        assert!(!studio.piece.adjust_hsl(hsl(180.0, 10.0, -30.0)), "clamped: the same");
+        assert!(studio.piece.adjust_layer(hsl(40.0, 10.0, -20.0)));
+        assert!(studio.piece.adjust_layer(hsl(400.0, 10.0, -30.0)));
+        assert!(!studio.piece.adjust_layer(hsl(180.0, 10.0, -30.0)), "clamped: the same");
         studio.piece.settle_props();
         let set = hsl(180.0, 10.0, -30.0);
-        assert_eq!(of(&studio), [Hsl::default(), set, set]);
-        one_step(&mut studio, &before, "hue/saturation");
+        assert_eq!(of(&studio), [Adjust::default(), Adjust::default(), set], "the current layer alone");
+        one_step(&mut studio, &before, "adjust");
 
-        assert!(studio.piece.adjust_hsl(hsl(0.0, 0.0, 50.0)));
+        assert!(studio.piece.adjust_layer(hsl(0.0, 0.0, 50.0)));
         assert!(studio.piece.revert_props());
         assert_eq!(whole(&studio), before, "Cancel puts it back");
         assert!(!studio.undo(), "and records nothing");
@@ -5537,12 +5542,12 @@ mod tests {
         // Merge down: the lower layer's HSL baked in.
         studio.piece.choose(2);
         let layers = &mut studio.piece.doc.layers;
-        layers[1].props.hsl = hsl(0.0, 0.0, -50.0);
-        layers[2].props.hsl = hsl(0.0, 0.0, 40.0);
+        layers[1].props.adjust = Adjust { brightness: 30.0, contrast: 45.0, ..hsl(0.0, 0.0, -50.0) };
+        layers[2].props.adjust = Adjust { contrast: -20.0, ..hsl(0.0, 0.0, 40.0) };
         layers[2].props.x += 30;
         let look = looks(&studio);
         assert!(studio.merge(Merge::Down));
-        assert_eq!(studio.piece.doc.layers[1].props.hsl, Hsl::default(), "baked in");
+        assert_eq!(studio.piece.doc.layers[1].props.adjust, Adjust::default(), "baked in");
         assert!(looks(&studio) == look, "the piece shows the same");
     }
 

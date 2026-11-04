@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
-use zyme_format::{Area, Blend, Document, Hsl, Layer, LayerProps, Mask};
+use zyme_format::{Adjust, Area, Blend, Document, Layer, LayerProps, Mask};
 
 use crate::history::{Cap, Change, History, Snapshot, Step};
 use crate::mask;
@@ -71,7 +71,7 @@ pub struct Piece {
     /// layer first hangs off the canvas and again after its pixels change:
     /// what shows of it past the edge, under the crop matte. Each with the
     /// HSL it was made through: another makes it again.
-    loose: Vec<Option<(Hsl, Image)>>,
+    loose: Vec<Option<(Adjust, Image)>>,
     /// Where the last import landed, for the next one to cascade from.
     landed: Option<Landing>,
     /// The layer a stroke grew to cover the canvas, until it's trimmed.
@@ -512,43 +512,33 @@ impl Piece {
         true
     }
 
-    /// Sets the selected layers' hue, saturation and lightness live
-    /// ([122]), as the Hue/Saturation sheet's sliders move: no step yet,
-    /// until its OK (`settle_props`) or Cancel (`revert_props`). True if
-    /// anything changed.
-    pub fn adjust_hsl(&mut self, hsl: Hsl) -> bool {
+    /// Sets the current layer's adjustment live, as the Adjust section's
+    /// sliders move: hue, saturation and lightness ([122]), brightness and
+    /// contrast ([131]). The current layer alone, whatever else is
+    /// selected. No step yet, until the slider is let go (`settle_props`).
+    /// True if anything changed.
+    pub fn adjust_layer(&mut self, adjust: Adjust) -> bool {
         if self.pending.is_some() || self.gesture {
             return false;
         }
-        let hsl = Hsl {
-            hue: hsl.hue.clamp(-180.0, 180.0),
-            saturation: hsl.saturation.clamp(-100.0, 100.0),
-            lightness: hsl.lightness.clamp(-100.0, 100.0),
-        };
-        let selected = self.selected();
-        if self.adjusting.is_empty() {
-            self.adjusting =
-                selected.iter().filter_map(|&i| Some((i, self.doc.layers.get(i)?.props.clone()))).collect();
-        }
-        let mut area = Rect::sized(0, 0, 0, 0);
-        for &index in &selected {
-            let rect = self.rect_of(index);
-            let Some(layer) = self.doc.layers.get_mut(index).filter(|l| l.props.hsl != hsl) else { continue };
-            layer.props.hsl = hsl;
-            area = area.union(rect);
-        }
-        if area.is_empty() {
+        let adjust = adjust.clamped();
+        let Some(index) = self.current.filter(|&index| index < self.doc.layers.len()) else { return false };
+        if self.doc.layers[index].props.adjust == adjust {
             return false;
         }
-        self.touch(area);
+        if !self.adjusting.iter().any(|(at, _)| *at == index) {
+            self.adjusting.push((index, self.doc.layers[index].props.clone()));
+        }
+        let rect = self.rect_of(index);
+        self.doc.layers[index].props.adjust = adjust;
+        self.touch(rect);
         self.unsaved = true;
         self.drop_below();
         true
     }
 
-    /// What a slider or a sheet changed live (`adjust_opacity`,
-    /// `adjust_hsl`) put back, with no step: the sheet's Cancel. True if
-    /// anything was changed.
+    /// What a slider changed live (`adjust_opacity`, `adjust_layer`) put
+    /// back, with no step. True if anything was changed.
     pub fn revert_props(&mut self) -> bool {
         let adjusting = std::mem::take(&mut self.adjusting);
         let mut area = Rect::sized(0, 0, 0, 0);
@@ -1647,7 +1637,7 @@ impl Piece {
         let rect = self.rect_of(lower).union(self.rect_of(upper));
         let mut pixels = RgbaImage::new((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
         let base = &self.doc.layers[lower];
-        let props = LayerProps { x: rect.x0, y: rect.y0, hsl: Hsl::default(), ..base.props.clone() };
+        let props = LayerProps { x: rect.x0, y: rect.y0, adjust: Adjust::default(), ..base.props.clone() };
         let at = (i64::from(base.props.x - rect.x0), i64::from(base.props.y - rect.y0));
         imageops::replace(&mut pixels, &*base.shown(), at.0, at.1);
         self.composite_into(upper, &mut pixels, (rect.x0, rect.y0));
@@ -2021,7 +2011,7 @@ impl Piece {
         if self.loose.len() < self.doc.layers.len() {
             self.loose.resize(self.doc.layers.len(), None);
         }
-        let Some(hsl) = self.doc.layers.get(current).map(|layer| layer.props.hsl) else { return };
+        let Some(hsl) = self.doc.layers.get(current).map(|layer| layer.props.adjust) else { return };
         // Through the layer's HSL, as the canvas shows it ([122]).
         let image = if hsl.is_none() {
             loose_image(shown)
@@ -2052,7 +2042,7 @@ impl Piece {
                 if at.is_empty() || canvas.union(at) == canvas {
                     return None;
                 }
-                let hsl = layer.props.hsl;
+                let hsl = layer.props.adjust;
                 if loose.as_ref().is_none_or(|(made, _)| *made != hsl) {
                     // As it shows: through its HSL and its mask.
                     *loose = Some((hsl, loose_image(&layer.shown())));

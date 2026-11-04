@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-11-04 — Z's right panel: Adjust always visible, then blend and opacity, then layers
+
+*[131] (#214). Changes [121]'s layers-only right side and [122]'s Hue/Saturation sheet; an exception to [119]'s tiers the author asked for.*
+
+- **[decided]** **Hue/saturation and brightness/contrast are everyday utilities, so they're always visible**: Z's right panel reads **Adjust** (hue, saturation, lightness, brightness, contrast), then **blend mode and opacity**, then **Layers** down to the bottom. Promoted from the menu tier by the author; recorded in `core/app-feel.md` §3.7 as an exception, not a precedent.
+- **[decided]** The section shows and edits the **current layer** only, live as a slider drags and exact on release; a double-click on a slider resets it, Reset all clears the five. **Mod + U** and **Layer ▸ Hue/Saturation** stay and focus the section; there's no dialog.
+- **[decided]** **Brightness and contrast are per-layer properties** in `.zyme` beside the HSL, applied after it in the flatten (so merge, export and drag-out too); left out at 0, so old pieces are byte for byte the same. `zyme-format` 0.6.0.
+- The executor's choices: **GIMP's Brightness-Contrast** (not the legacy one): brightness mixes towards black or white by `b/200` (halfway at ±100), contrast scales about mid-grey by `tan((c/100 + 1)·π/4)` (−100 flat grey, 100 a threshold); one `Adjust` struct for all five values (`Hsl` renamed); sliders 26 px high, the ink running from 0 (`ZSlider` `origin`, `double-clicked`, zyme-app 0.13.0); with the section focused Up/Down pick a slider, Left/Right nudge it (Shift by 10), Esc hands the keys back; the row badge reads `adj`.
+- Routed to `apps/z.md` §7, `core/file-format.md`, `core/app-feel.md` §3.7, `components.md`.
+
+---
+
 ## 2026-11-04 — Z's selection tools share one tool bar slot with a flyout
 
 *[130] (#213). Photoshop's tool groups; changes [105]'s bar, where each selection tool had its own slot.*

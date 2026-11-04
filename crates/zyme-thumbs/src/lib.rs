@@ -317,7 +317,7 @@ mod tests {
         zyme_format::save(&collage, &mut doc).expect("save zyme");
         // A layer's hue turned ([122]) shows as Z draws it: the same flatten.
         let turned = dir.join("turned.zyme");
-        doc.layers[0].props.hsl.hue = 120.0;
+        doc.layers[0].props.adjust.hue = 120.0;
         zyme_format::save(&turned, &mut doc).expect("save turned");
 
         let brush = dir.join("round.zb");

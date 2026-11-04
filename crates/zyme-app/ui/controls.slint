@@ -47,9 +47,15 @@ export component ZSlider inherits Rectangle {
     // Off, the value isn't written beside the track: a field there shows
     // it instead (Z's Hue/Saturation sheet).
     in property <bool> show-value: true;
+    // Where the ink of the track starts: the minimum, or the middle of a
+    // centred value (Z's Adjust sliders, −100 to 100 about 0).
+    in property <float> origin: root.minimum;
     callback changed(float);
     // The track let go after a press: a drag (or a click) is over.
     callback released();
+    // A double-click on the track (after its two presses' changes): Z's
+    // Adjust sliders put the value back to 0.
+    callback double-clicked();
 
     height: Theme.control;
 
@@ -75,6 +81,7 @@ export component ZSlider inherits Rectangle {
 
         track := Rectangle {
             property <float> fraction: (root.value - root.minimum) / max(root.maximum - root.minimum, 0.000001);
+            property <float> from: (clamp(root.origin, root.minimum, root.maximum) - root.minimum) / max(root.maximum - root.minimum, 0.000001);
 
             Rectangle {
                 y: (parent.height - self.height) / 2;
@@ -82,9 +89,9 @@ export component ZSlider inherits Rectangle {
                 background: Theme.line;
             }
             Rectangle {
-                x: 0;
+                x: parent.width * min(parent.from, parent.fraction);
                 y: (parent.height - self.height) / 2;
-                width: parent.width * parent.fraction;
+                width: parent.width * abs(parent.fraction - parent.from);
                 height: Theme.hairline;
                 background: Theme.ink;
             }
@@ -110,6 +117,7 @@ export component ZSlider inherits Rectangle {
                         root.set-from(self.mouse-x);
                     }
                 }
+                double-clicked => { root.double-clicked(); }
             }
         }
 

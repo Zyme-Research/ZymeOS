@@ -10,7 +10,7 @@
 
 use image::RgbaImage;
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
-use zyme_format::{Hsl, Mask};
+use zyme_format::{Adjust, Mask};
 
 /// The longer side of a thumbnail, in pixels: twice its size on screen, so
 /// it stays sharp at a scale of 2.
@@ -41,11 +41,11 @@ fn sampled(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 3]) -> Imag
     Image::from_rgb8(buffer)
 }
 
-/// The layer's pixels through its HSL ([122]), on white (the paper),
+/// The layer's pixels through its adjustment ([122], [131]), on white (the paper),
 /// unmasked. Only the sampled pixels are adjusted.
-pub fn pixels(pixels: &RgbaImage, hsl: Hsl) -> Image {
+pub fn pixels(pixels: &RgbaImage, adjust: Adjust) -> Image {
     sampled(pixels.width(), pixels.height(), |x, y| {
-        let pixel = hsl.adjust(pixels.get_pixel(x, y).0);
+        let pixel = adjust.adjust(pixels.get_pixel(x, y).0);
         let alpha = u16::from(pixel[3]);
         std::array::from_fn(|i| ((u16::from(pixel[i]) * alpha + 255 * (255 - alpha) + 127) / 255) as u8)
     })
@@ -72,7 +72,7 @@ mod tests {
         assert_eq!(fitted(10, 4000), (1, SIDE));
         assert_eq!(fitted(0, 0), (1, 1));
         let half = RgbaImage::from_fn(200, 100, |x, _| image::Rgba([0, 0, 0, if x < 100 { 255 } else { 0 }]));
-        let image = pixels(&half, Hsl::default());
+        let image = pixels(&half, Adjust::default());
         let buffer = image.to_rgb8().expect("rgb");
         let row = buffer.as_slice();
         assert_eq!((row[0].r, row[SIDE as usize - 1].r), (0, 255), "black on the left, the paper on the right");

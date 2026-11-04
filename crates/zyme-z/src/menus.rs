@@ -81,7 +81,7 @@ pub fn item(id: &str) -> Option<Item> {
         "layer.mask.apply" => Some(Item::Mask(MaskOp::Apply)),
         "layer.mask.toggle" => Some(Item::Mask(MaskOp::Toggle)),
         "layer.mask.delete" => Some(Item::Mask(MaskOp::Delete)),
-        "layer.hsl" => key(Action::HueSaturation),
+        "layer.hsl" => key(Action::Adjust),
         "layer.flip-h" => key(Action::Flip { across: true }),
         "layer.flip-v" => key(Action::Flip { across: false }),
         "layer.arrange.front" => canvas(CanvasKey::Arrange(Arrange::Top)),

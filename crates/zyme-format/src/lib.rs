@@ -100,23 +100,24 @@ pub struct LayerProps {
     /// Lineage: what this layer came from, as a free string for now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived_from: Option<String>,
-    /// Its hue, saturation and lightness ([122]): `hue`, `saturation` and
-    /// `lightness` in the layer's entry, each left out at 0.
+    /// Its hue, saturation and lightness ([122]) and its brightness and
+    /// contrast ([131]): `hue`, `saturation`, `lightness`, `brightness`
+    /// and `contrast` in the layer's entry, each left out at 0.
     #[serde(flatten)]
-    pub hsl: Hsl,
+    pub adjust: Adjust,
     /// Its scale, turn and flip about its centre ([123]): a `transform`
     /// entry, left out when it changes nothing.
     #[serde(default, skip_serializing_if = "Transform::is_identity")]
     pub transform: Transform,
 }
 
-/// A layer's hue, saturation and lightness ([122]): Photoshop's
-/// Hue/Saturation, live, as opacity is. A flatten applies it to the
-/// layer's pixels before their mask, opacity and blend; all three at 0
-/// change nothing, byte for byte. A reader that doesn't know the fields
-/// skips them and shows the layer unadjusted.
+/// A layer's adjustment, live, as opacity is: Photoshop's Hue/Saturation
+/// ([122]), then Brightness/Contrast ([131]). A flatten applies it to the
+/// layer's pixels before their mask, opacity and blend; all five at 0
+/// change nothing, byte for byte. A reader that doesn't know a field skips
+/// it and shows the layer without it.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-pub struct Hsl {
+pub struct Adjust {
     /// Degrees round the colour wheel, −180–180.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hue: f32,
@@ -126,16 +127,41 @@ pub struct Hsl {
     /// −100–100: −100 is black, 100 white.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub lightness: f32,
+    /// −100–100: GIMP's brightness, halfway to black or white at the ends.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub brightness: f32,
+    /// −100–100: GIMP's contrast, −100 flat mid-grey, 100 a threshold at
+    /// the middle.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub contrast: f32,
 }
 
 fn is_zero(value: &f32) -> bool {
     *value == 0.0
 }
 
-impl Hsl {
-    /// All three at 0 (or not numbers): the pixels as they are.
+impl Adjust {
+    /// All five at 0 (or not numbers): the pixels as they are.
     pub fn is_none(&self) -> bool {
         self.shift().is_none()
+    }
+
+    /// Only the hue, saturation and lightness: brightness and contrast at 0.
+    pub fn hsl(hue: f32, saturation: f32, lightness: f32) -> Self {
+        Adjust { hue, saturation, lightness, ..Adjust::default() }
+    }
+
+    /// Each value in its range (hue ±180, the others ±100), one that isn't
+    /// a number at 0: what a flatten applies.
+    pub fn clamped(&self) -> Self {
+        let value = |v: f32, limit: f32| if v.is_finite() { v.clamp(-limit, limit) } else { 0.0 };
+        Adjust {
+            hue: value(self.hue, 180.0),
+            saturation: value(self.saturation, 100.0),
+            lightness: value(self.lightness, 100.0),
+            brightness: value(self.brightness, 100.0),
+            contrast: value(self.contrast, 100.0),
+        }
     }
 
     /// One straight-alpha RGBA pixel through it, its alpha kept.
@@ -150,24 +176,34 @@ impl Hsl {
     /// What the pixels go through, clamped to the ranges; `None` when it
     /// changes nothing.
     fn shift(&self) -> Option<Shift> {
-        let value = |v: f32, limit: f32| if v.is_finite() { v.clamp(-limit, limit) } else { 0.0 };
-        let (hue, saturation, lightness) =
-            (value(self.hue, 180.0), value(self.saturation, 100.0), value(self.lightness, 100.0));
-        (hue != 0.0 || saturation != 0.0 || lightness != 0.0).then(|| Shift {
+        let Adjust { hue, saturation, lightness, brightness, contrast } = self.clamped();
+        let any = [hue, saturation, lightness, brightness, contrast].iter().any(|&v| v != 0.0);
+        // GIMP's slant, tan((c + 1)·π/4): 0 at −100, 1 at 0, a step at 100.
+        let slant = if contrast >= 100.0 {
+            f32::INFINITY
+        } else {
+            (f64::from(contrast / 100.0 + 1.0) * std::f64::consts::FRAC_PI_4).tan() as f32
+        };
+        any.then(|| Shift {
             hue: hue / 360.0,
             saturation: 1.0 + saturation / 100.0,
             lightness: lightness / 100.0,
+            brightness: brightness / 200.0,
+            slant,
         })
     }
 }
 
-/// [`Hsl`] worked out for the pixels: the hue's turn as a fraction of the
-/// wheel, the factor on HSL saturation, and lightness −1–1.
+/// [`Adjust`] worked out for the pixels: the hue's turn as a fraction of
+/// the wheel, the factor on HSL saturation, lightness −1–1, brightness
+/// −½–½ and contrast's slant about the middle.
 #[derive(Debug, Clone, Copy)]
 struct Shift {
     hue: f32,
     saturation: f32,
     lightness: f32,
+    brightness: f32,
+    slant: f32,
 }
 
 impl Shift {
@@ -175,8 +211,11 @@ impl Shift {
     /// its hue turned and its saturation scaled (0 is HSL's grey, the mean
     /// of the brightest and darkest channel, as Photoshop's −100 is), back
     /// to RGB, and then lightness mixing towards black or white, so −100
-    /// is black and 100 white. Alpha stays; a clear pixel is left alone,
-    /// since nothing of it shows.
+    /// is black and 100 white. Then GIMP's Brightness-Contrast ([131]) on
+    /// each channel: brightness mixes towards black or white as lightness
+    /// does, at half strength, and contrast scales about the middle grey
+    /// by its slant. Alpha stays; a clear pixel is left alone, since
+    /// nothing of it shows.
     #[inline]
     fn pixel(&self, pixel: &mut [u8; 4]) {
         if pixel[3] == 0 {
@@ -200,10 +239,22 @@ impl Shift {
             let hue = (hue / 6.0 + self.hue).rem_euclid(1.0);
             from_hsl(hue, (saturation * self.saturation).clamp(0.0, 1.0), light)
         };
-        if self.lightness < 0.0 {
-            rgb.iter_mut().for_each(|c| *c *= 1.0 + self.lightness);
-        } else if self.lightness > 0.0 {
-            rgb.iter_mut().for_each(|c| *c += (1.0 - *c) * self.lightness);
+        toward(&mut rgb, self.lightness);
+        toward(&mut rgb, self.brightness);
+        if self.slant != 1.0 {
+            for c in &mut rgb {
+                *c = if self.slant.is_infinite() {
+                    if *c > 0.5 {
+                        1.0
+                    } else if *c < 0.5 {
+                        0.0
+                    } else {
+                        0.5
+                    }
+                } else {
+                    (*c - 0.5) * self.slant + 0.5
+                };
+            }
         }
         for (out, c) in pixel.iter_mut().zip(rgb) {
             *out = byte(c);
@@ -213,6 +264,16 @@ impl Shift {
     /// A row of RGBA bytes through it.
     fn row(&self, row: &mut [u8]) {
         row.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| self.pixel(pixel));
+    }
+}
+
+/// Each channel mixed towards black by `−by` or white by `by` (−1–1).
+#[inline]
+fn toward(rgb: &mut [f32; 3], by: f32) {
+    if by < 0.0 {
+        rgb.iter_mut().for_each(|c| *c *= 1.0 + by);
+    } else if by > 0.0 {
+        rgb.iter_mut().for_each(|c| *c += (1.0 - *c) * by);
     }
 }
 
@@ -262,12 +323,12 @@ fn adjust_image(pixels: &RgbaImage, shift: Shift) -> RgbaImage {
     adjusted
 }
 
-/// A layer's pixels through its HSL, kept with the HSL they were made for
+/// A layer's pixels through its adjustment, kept with the adjustment they were made for
 /// (`Layer::keep_adjusted`), so a flatten reads them rather than adjusting
 /// each time. A cache: a copy of the layer starts without it, and two
 /// layers compare the same whatever they keep.
 #[derive(Default)]
-struct Adjusted(Option<Box<(Hsl, RgbaImage)>>);
+struct Adjusted(Option<Box<(Adjust, RgbaImage)>>);
 
 impl Clone for Adjusted {
     fn clone(&self) -> Self {
@@ -462,7 +523,7 @@ pub struct Layer {
     /// The chunk holding `pixels`, while they're unchanged since the last
     /// load or save.
     chunk: Option<String>,
-    /// `pixels` through the HSL, while they're kept.
+    /// `pixels` through the adjustment, while they're kept.
     adjusted: Adjusted,
 }
 
@@ -477,7 +538,7 @@ impl Layer {
             opacity: 1.0,
             visible: true,
             derived_from: None,
-            hsl: Hsl::default(),
+            adjust: Adjust::default(),
             transform: Transform::IDENTITY,
         };
         Layer { props, mask: None, pixels, chunk: None, adjusted: Adjusted::default() }
@@ -488,13 +549,13 @@ impl Layer {
     }
 
     /// The pixels through an enabled mask, their alpha times the mask's;
-    /// otherwise the pixels themselves. Not through the HSL: [`Layer::shown`]
+    /// otherwise the pixels themselves. Not through the adjustment: [`Layer::shown`]
     /// is that too.
     pub fn masked(&self) -> Cow<'_, RgbaImage> {
         self.hide(Cow::Borrowed(&self.pixels))
     }
 
-    /// The pixels as they show ([122]): through the HSL, then the mask.
+    /// The pixels as they show ([122]): through the adjustment, then the mask.
     pub fn shown(&self) -> Cow<'_, RgbaImage> {
         self.hide(self.adjusted())
     }
@@ -512,25 +573,25 @@ impl Layer {
         Cow::Owned(pixels)
     }
 
-    /// The pixels through the HSL ([122]): the kept ones if
-    /// [`Layer::keep_adjusted`] made them for this HSL, else made now; with
+    /// The pixels through the adjustment ([122]): the kept ones if
+    /// [`Layer::keep_adjusted`] made them for this adjustment, else made now; with
     /// none, the pixels themselves.
     pub fn adjusted(&self) -> Cow<'_, RgbaImage> {
         if let Some(kept) = self.kept() {
             return Cow::Borrowed(kept);
         }
-        match self.props.hsl.shift() {
+        match self.props.adjust.shift() {
             Some(shift) => Cow::Owned(adjust_image(&self.pixels, shift)),
             None => Cow::Borrowed(&self.pixels),
         }
     }
 
-    /// Makes the pixels through the HSL and keeps them, so every flatten
+    /// Makes the pixels through the adjustment and keeps them, so every flatten
     /// after reads them and costs what an unadjusted layer does, until the
-    /// pixels or the HSL change. Nothing to do if they're kept for this HSL
+    /// pixels or the adjustment change. Nothing to do if they're kept for this adjustment
     /// already; with none, any kept go.
     pub fn keep_adjusted(&mut self) {
-        let hsl = self.props.hsl;
+        let hsl = self.props.adjust;
         match hsl.shift() {
             None => self.adjusted.0 = None,
             Some(_) if self.kept().is_some() => {}
@@ -538,21 +599,21 @@ impl Layer {
         }
     }
 
-    /// The kept pixels through the HSL, if they were made for the HSL it
+    /// The kept pixels through the adjustment, if they were made for the adjustment it
     /// has now.
     fn kept(&self) -> Option<&RgbaImage> {
-        self.adjusted.0.as_deref().filter(|(hsl, _)| *hsl == self.props.hsl).map(|(_, pixels)| pixels)
+        self.adjusted.0.as_deref().filter(|(hsl, _)| *hsl == self.props.adjust).map(|(_, pixels)| pixels)
     }
 
-    /// Bakes the HSL into the pixels, and it's 0 after: the layer shows the
+    /// Bakes the adjustment into the pixels, and it's 0 after: the layer shows the
     /// same. True if it had one.
-    pub fn apply_hsl(&mut self) -> bool {
-        if self.props.hsl.is_none() {
+    pub fn apply_adjust(&mut self) -> bool {
+        if self.props.adjust.is_none() {
             return false;
         }
         let pixels = self.adjusted().into_owned();
         self.set_pixels(pixels);
-        self.props.hsl = Hsl::default();
+        self.props.adjust = Adjust::default();
         true
     }
 
@@ -897,7 +958,7 @@ fn paint_area(layers: &[Layer], canvas: &mut RgbaImage, area: Area, clear: bool)
     }
     let shown: Vec<&Layer> = layers.iter().filter(|layer| layer.props.visible && layer.props.opacity > 0.0).collect();
     // A transformed layer ([123]) is mapped onto the canvas first, as much
-    // of it as reaches the area, through its HSL and mask; then it
+    // of it as reaches the area, through its adjustment and mask; then it
     // composites as any other. None transformed, and nothing is made.
     let clip = [i64::from(x0), i64::from(y0), i64::from(x1), i64::from(y1)];
     let warped: Vec<Option<Layer>> = shown
@@ -987,7 +1048,7 @@ fn composite(rows: &mut [u8], stride: usize, layer: &Layer, paint: &Paint, clip:
     let from = (columns.start - x) as usize * 4..(columns.end - x) as usize * 4;
     let backdrops =
         rows.chunks_exact_mut(stride).skip((lines.start - clip.1) as usize).take((lines.end - lines.start) as usize);
-    // The HSL's kept pixels, or the HSL applied here a row at a time, as
+    // The adjustment's kept pixels, or the adjustment applied here a row at a time, as
     // they're painted ([122]).
     let (pixels, shift) = match layer.kept() {
         Some(kept) => (kept, None),
@@ -1037,7 +1098,7 @@ struct Paint {
     onto_empty: bool,
     /// `byte(unit(a) · opacity)` for each source alpha `a`.
     alpha: [u8; 256],
-    /// The layer's HSL, if it has one, for a layer that doesn't keep its
+    /// The layer's adjustment, if it has one, for a layer that doesn't keep its
     /// adjusted pixels.
     shift: Option<Shift>,
 }
@@ -1051,7 +1112,7 @@ impl Paint {
             copies: layer.props.blend == Blend::Normal && opacity == 1.0,
             onto_empty: opacity >= 1e-30,
             alpha: std::array::from_fn(|a| byte(UNIT[a] * opacity)),
-            shift: layer.props.hsl.shift(),
+            shift: layer.props.adjust.shift(),
         }
     }
 
@@ -1547,7 +1608,7 @@ mod tests {
             for cy in y.max(clip.1)..(y + height).min(clip.3) {
                 for cx in x.max(clip.0)..(x + width).min(clip.2) {
                     let source =
-                        Rgba(layer.props.hsl.adjust(layer.pixels.get_pixel((cx - x) as u32, (cy - y) as u32).0));
+                        Rgba(layer.props.adjust.adjust(layer.pixels.get_pixel((cx - x) as u32, (cy - y) as u32).0));
                     let backdrop = canvas.get_pixel_mut(cx as u32, cy as u32);
                     *backdrop = blend_pixel(layer.props.blend, source, *backdrop, opacity);
                 }
@@ -1583,7 +1644,7 @@ mod tests {
     /// alpha stays and nothing at 0 changes.
     #[test]
     fn hue_saturation_and_lightness_move_colours_as_photoshop_s_do() {
-        let hsl = |hue, saturation, lightness| Hsl { hue, saturation, lightness };
+        let hsl = Adjust::hsl;
         let red = [255, 0, 0, 200];
         assert_eq!(hsl(180.0, 0.0, 0.0).adjust(red), [0, 255, 255, 200], "red turns to cyan");
         assert_eq!(hsl(120.0, 0.0, 0.0).adjust(red), [0, 255, 0, 200]);
@@ -1599,7 +1660,7 @@ mod tests {
         assert_eq!(hsl(360.0, 0.0, 0.0).adjust(red), hsl(180.0, 0.0, 0.0).adjust(red), "clamped to ±180");
         for v in 0..=255 {
             let pixel = [v, 255 - v, v / 3, 255];
-            assert_eq!(Hsl::default().adjust(pixel), pixel);
+            assert_eq!(Adjust::default().adjust(pixel), pixel);
             assert_eq!(hsl(-180.0, 0.0, 0.0).adjust(pixel), hsl(180.0, 0.0, 0.0).adjust(pixel));
         }
     }
@@ -1619,20 +1680,20 @@ mod tests {
         assert!(!manifest.contains("hue") && !manifest.contains("lightness"), "left out at 0");
         let plain = flatten(&doc);
 
-        doc.layers[1].props.hsl = Hsl { hue: 120.0, saturation: -25.5, lightness: 10.0 };
+        doc.layers[1].props.adjust = Adjust::hsl(120.0, -25.5, 10.0);
         save(&scratch.bundle(), &mut doc).expect("save");
         let manifest = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");
         assert!(manifest.contains("\"hue\": 120.0") && manifest.contains("\"saturation\": -25.5"));
         let back = load(&scratch.bundle()).expect("load");
         assert_eq!(back, doc);
-        assert_eq!(back.layers[1].props.hsl, doc.layers[1].props.hsl);
-        assert_eq!(back.layers[0].props.hsl, Hsl::default());
+        assert_eq!(back.layers[1].props.adjust, doc.layers[1].props.adjust);
+        assert_eq!(back.layers[0].props.adjust, Adjust::default());
 
         let flat = flatten(&doc);
         assert!(flat != plain, "it shows");
         let mut adjusted = doc.clone();
-        adjusted.layers[1].apply_hsl();
-        assert_eq!(adjusted.layers[1].props.hsl, Hsl::default());
+        adjusted.layers[1].apply_adjust();
+        assert_eq!(adjusted.layers[1].props.adjust, Adjust::default());
         assert_eq!(flatten(&adjusted), flat, "baked, it shows the same");
         doc.layers[1].keep_adjusted();
         assert_eq!(flatten(&doc), flat, "kept, the same");
@@ -1649,7 +1710,67 @@ mod tests {
         let older = manifest.replace("\"hue\": 120.0,", "").replace("\"saturation\": -25.5,", "");
         let older = older.replace("\"lightness\": 10.0,", "");
         fs::write(scratch.bundle().join(MANIFEST), older).expect("write");
-        assert_eq!(load(&scratch.bundle()).expect("load").layers[1].props.hsl, Hsl::default());
+        assert_eq!(load(&scratch.bundle()).expect("load").layers[1].props.adjust, Adjust::default());
+    }
+
+    /// GIMP's Brightness-Contrast at its edges ([131]): brightness goes
+    /// halfway to white or black, contrast −100 is mid-grey and 100 a
+    /// threshold at the middle, and both come after the HSL.
+    #[test]
+    fn brightness_and_contrast_move_colours_as_gimp_s_do() {
+        let bc = |brightness, contrast| Adjust { brightness, contrast, ..Adjust::default() };
+        assert_eq!(bc(100.0, 0.0).adjust([0, 100, 255, 255]), [128, 178, 255, 255], "halfway to white");
+        assert_eq!(bc(-100.0, 0.0).adjust([200, 100, 50, 7]), [100, 50, 25, 7], "halfway to black");
+        assert_eq!(bc(0.0, -100.0).adjust([200, 100, 50, 255]), [128, 128, 128, 255], "flat grey");
+        assert_eq!(bc(0.0, 100.0).adjust([200, 100, 128, 255]), [255, 0, 255, 255], "a threshold");
+        assert_eq!(bc(0.0, 50.0).adjust([153, 102, 0, 255]), [189, 66, 0, 255], "a slant of tan(67.5°)");
+        assert_eq!(bc(30.0, 40.0).adjust([10, 20, 30, 0]), [10, 20, 30, 0], "a clear pixel is left alone");
+        assert!(bc(0.0, 0.0).is_none() && bc(f32::NAN, f32::INFINITY).is_none());
+        assert_eq!(bc(250.0, -400.0).adjust([1, 2, 3, 255]), bc(100.0, -100.0).adjust([1, 2, 3, 255]), "clamped");
+        let after = Adjust { lightness: -100.0, contrast: -100.0, ..Adjust::default() };
+        assert_eq!(after.adjust([200, 100, 50, 255]), [128, 128, 128, 255], "contrast after lightness");
+        let after = Adjust { lightness: 100.0, brightness: -100.0, ..Adjust::default() };
+        assert_eq!(after.adjust([200, 100, 50, 255]), [128, 128, 128, 255], "brightness after lightness");
+    }
+
+    /// A layer's brightness and contrast ([131]) are written only when
+    /// set, read back next to its HSL, and flatten as `Adjust::adjust` of
+    /// each pixel does; a manifest from before them reads and writes back
+    /// byte for byte.
+    #[test]
+    fn a_layer_s_brightness_and_contrast_round_trip_and_flatten() {
+        let scratch = Scratch::new("brightness");
+        let mut doc = two_layers();
+        doc.layers[1].props.adjust = Adjust::hsl(30.0, 0.0, 0.0);
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let before = fs::read(scratch.bundle().join(MANIFEST)).expect("manifest");
+        let text = String::from_utf8(before.clone()).expect("utf-8");
+        assert!(!text.contains("brightness") && !text.contains("contrast"), "left out at 0");
+        let mut again = load(&scratch.bundle()).expect("load");
+        save(&scratch.bundle(), &mut again).expect("save");
+        assert_eq!(fs::read(scratch.bundle().join(MANIFEST)).expect("manifest"), before, "byte for byte");
+
+        doc.layers[1].props.adjust.brightness = -35.0;
+        doc.layers[1].props.adjust.contrast = 62.5;
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let text = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");
+        assert!(text.contains("\"brightness\": -35.0") && text.contains("\"contrast\": 62.5"));
+        let back = load(&scratch.bundle()).expect("load");
+        assert_eq!(back.layers[1].props.adjust, doc.layers[1].props.adjust);
+
+        // The flatten of the adjusted layer is the flatten of its pixels
+        // put through `adjust` one at a time.
+        let mut by_hand = doc.clone();
+        let adjust = by_hand.layers[1].props.adjust;
+        by_hand.layers[1].pixels_mut().pixels_mut().for_each(|pixel| pixel.0 = adjust.adjust(pixel.0));
+        by_hand.layers[1].props.adjust = Adjust::default();
+        let flat = flatten(&doc);
+        assert_eq!(flat, flatten(&by_hand));
+        doc.layers[1].keep_adjusted();
+        assert_eq!(flatten(&doc), flat, "kept, the same");
+        let mut baked = doc.clone();
+        assert!(baked.layers[1].apply_adjust());
+        assert_eq!(flatten(&baked), flat, "baked, the same");
     }
 
     /// Every f32 from 0 to 1 (and past both ends) rounds to the same byte as
@@ -1690,14 +1811,20 @@ mod tests {
             from[self.below(from.len() as u64) as usize]
         }
 
-        /// An HSL, often with a value at an edge or at 0.
-        fn hsl(&mut self) -> Hsl {
+        /// An adjustment, often with a value at an edge or at 0.
+        fn adjust(&mut self) -> Adjust {
             let mut value = |limit: f32| match self.below(4) {
                 0 => 0.0,
                 1 => self.pick(&[-limit, limit, 1.0, -1.0]),
                 _ => (self.below(2001) as f32 / 1000.0 - 1.0) * limit,
             };
-            Hsl { hue: value(180.0), saturation: value(100.0), lightness: value(100.0) }
+            Adjust {
+                hue: value(180.0),
+                saturation: value(100.0),
+                lightness: value(100.0),
+                brightness: value(100.0),
+                contrast: value(100.0),
+            }
         }
 
         /// A byte, often an edge value.
@@ -1770,7 +1897,7 @@ mod tests {
                 layer.props.opacity = dice.pick(&OPACITIES);
                 layer.props.visible = dice.below(8) != 0;
                 if dice.below(3) == 0 {
-                    layer.props.hsl = dice.hsl();
+                    layer.props.adjust = dice.adjust();
                     // Kept or adjusted as it's painted: the same either way.
                     if dice.below(2) == 0 {
                         layer.keep_adjusted();
@@ -1816,7 +1943,7 @@ mod tests {
             // Two adjusted ([122]): one kept, made in bands, one adjusted
             // as it's painted.
             if i % 2 == 1 {
-                layer.props.hsl = dice.hsl();
+                layer.props.adjust = dice.adjust();
                 if i == 1 {
                     layer.keep_adjusted();
                 }
@@ -2063,7 +2190,7 @@ mod tests {
         (picture.props.x, picture.props.y) = (11, 9);
         picture.props.blend = Blend::Multiply;
         picture.props.opacity = 0.8;
-        picture.props.hsl = Hsl { hue: 40.0, ..Hsl::default() };
+        picture.props.adjust = Adjust { hue: 40.0, ..Adjust::default() };
         picture.mask = Some(Mask::new(0, 0, GrayImage::from_fn(17, 9, |x, _| image::Luma([x as u8 * 15])), 255));
         picture.props.transform =
             Transform { scale: 1.6, scale_y: Some(1.2), rotation: 33.0, flip_x: false, flip_y: true };
@@ -2073,7 +2200,7 @@ mod tests {
         // The HSL and mask go in before the transform: baked into the pixels
         // first, the picture flattens the same.
         let mut baked = doc.clone();
-        baked.layers[1].apply_hsl();
+        baked.layers[1].apply_adjust();
         baked.layers[1].apply_mask();
         assert_eq!(flatten(&baked), whole);
 

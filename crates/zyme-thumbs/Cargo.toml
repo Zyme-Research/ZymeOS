@@ -1,6 +1,6 @@
 [package]
 name = "zyme-thumbs"
-version = "0.1.1"
+version = "0.1.2"
 description = "Thumbnails for every Zyme app, cached the freedesktop way"
 edition.workspace = true
 license.workspace = true
