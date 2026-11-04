@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-11-04 — A Settings app, and the command-line tools in the image
+
+*Ruminations [77] Settings (#120) and [137] terminal tools (#217).*
+
+- **[decided]** **Settings is its own app, `zyme-settings`:** a sidebar of areas, one page each, changes applied live with no OK or Apply. *One place for what belongs to the session rather than to one app.* → [139] #219
+- **[decided]** **Session settings live in `<config>/zyme/settings.json`**, written atomically like `io.json`. `zyme-session` generates the user's `wayfire.ini` from the packaged base plus the settings, and Wayfire reloads it live. *Wayfire reads one config file, so the packaged file becomes a base that updates still reach.* → [139]
+- **[decided]** **The first areas:** Displays (with a 15-second revert on risky changes), Network (NetworkManager through `nmcli`), Background and Sound (PipeWire through `wpctl`), and Input and Windows & keys (session binds on Super or Ctrl+Space). Night light, VPN and the rest wait until there is evidence of use. → [140]–[143] #220–#223
+- **[decided]** **A `zyme-tools` metapackage** ships the image-making command-line core (ffmpeg, imagemagick, exiftool, oxipng, pngquant, libvips-tools), a nicer terminal (zoxide, btop, fzf, ripgrep, fd, bat, jq) and fetching (yt-dlp, gallery-dl, rsync, git, curl), with zoxide and fzf wired into bash. → [138] #218
+
+---
+
 ## 2026-11-03 — A packaged text editor: mousepad
 
 *[124] (#184), spawned from [113] Text editor (#174).*

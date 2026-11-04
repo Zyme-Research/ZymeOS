@@ -10,6 +10,18 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [137] #217 — Which terminal tools ship in the image (2026-11-04)
+What: Rumination settled: a `zyme-tools` metapackage with the image-making core, terminal comforts and fetching tools, with shell init for zoxide and fzf.
+Where: spawned #218 ([138])
+Choices: —
+Files: decisions-log.md
+
+## [77] #120 — Settings: the OS's settings app, its first minimal list (2026-11-04)
+What: Rumination settled: Settings is its own app, with the store in settings.json and a wayfire.ini generated from the packaged base. v1 areas: Displays, Network (nmcli), Background + Sound (wpctl), Input + Windows & keys.
+Where: spawned #219 ([139]), #220 ([140]), #221 ([141]), #222 ([142]), #223 ([143])
+Choices: —
+Files: decisions-log.md, CONTEXT.md
+
 ## [124] #184 — Text editor: ship mousepad, opened from Files and the start menu (2026-11-03)
 What: zyme-desktop 0.4.0 depends on `mousepad` and ships its start-menu entry (`zyme-text-editor.desktop`: Text Editor, glyph Tx, `StartupWMClass=org.xfce.mousepad`). zyme-session 0.1.13: `zyme-mimeapps.list` makes mousepad the default for `text/plain`, `text/markdown`, `application/json`, `application/toml`. zyme-files 0.20.0: new `zyme_files::opener`, which Files (double-click/Enter on a non-picture) and the desktop (zyme-shell 0.9.1) use: on Linux it reads the MIME apps lists and `.desktop` files itself and runs the default's Exec; otherwise `open`. zyme-shell 0.9.1 reads `StartupWMClass` as an app's id; drops its direct `open` dependency.
 Where: PR (fix/124-mousepad)
