@@ -1,17 +1,26 @@
-//! The tool bar as the user arranges it ([105]): the tools' order and the
+//! The tool bar as the user arranges it ([105]): the slots' order and the
 //! hidden ones, set in the settings panel and kept in Z's settings file
 //! (`settings`) under `toolbar`:
 //!
 //! ```json
-//! "toolbar": { "order": ["move", "blur", …], "hidden": ["noise"] }
+//! "toolbar": { "order": ["move", "blur", …, "select", "shape"], "hidden": ["noise"] }
 //! ```
 //!
-//! Tools are stored by `tools::id`, never by index or by the name on
-//! screen, so the order outlives tools added, moved or renamed later: a
-//! stored name with no tool any more is skipped, and a tool the file
-//! doesn't name (a new one) goes at the end, shown. Hiding takes a tool off
-//! the bar only: its key still picks it up. Reset takes the key out of the
-//! file, back to `tools::ALL`'s order with every tool shown.
+//! A slot is a tool, or the selection tools' group ([130], `select`), one
+//! slot showing the last one used, stored as `select`. Slots are stored by
+//! name (`tools::id`), never by index or by the name on screen, so the order
+//! outlives tools added, moved or renamed later: a stored name with no slot
+//! any more is skipped, and a slot the file doesn't name (a new one) goes at
+//! the end, shown. Hiding takes a slot off the bar only: its keys still pick
+//! its tools up. Reset takes the key out of the file, back to `tools::ALL`'s
+//! order with every slot shown.
+//!
+//! Before [130] each selection tool had a slot of its own. Such a file
+//! still reads: the group takes the place of the first selection tool it
+//! names, and it's hidden only if every one of them was.
+//!
+//! The group's face, the selection tool last used, is kept beside it under
+//! `select` (a member's `select::Member::id`), so Reset doesn't forget it.
 
 use std::io;
 use std::path::PathBuf;
@@ -19,18 +28,98 @@ use std::path::PathBuf;
 use serde_json::Value;
 use zyme_canvas::Kind;
 
+use crate::select::{self, Member};
 use crate::{settings, tools};
 
 /// The key in `z.json`.
 const KEY: &str = "toolbar";
+/// The group's face in `z.json`.
+const FACE: &str = "select";
+/// The group's name in the stored order.
+const GROUP: &str = "select";
+
+/// A place on the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// A tool of its own.
+    Tool(Kind),
+    /// The selection tools ([130]).
+    Select,
+}
+
+impl Slot {
+    /// Its name in the settings file.
+    fn id(self) -> &'static str {
+        match self {
+            Slot::Tool(tool) => tools::id(tool),
+            Slot::Select => GROUP,
+        }
+    }
+
+    /// Its name in the settings panel and the status line.
+    pub fn name(self) -> &'static str {
+        match self {
+            Slot::Tool(tool) => tools::name(tool),
+            Slot::Select => "Select",
+        }
+    }
+
+    /// Its keys, as the settings panel's row shows them.
+    pub fn keys(self) -> String {
+        match self {
+            Slot::Tool(tool) => tools::key(tool).to_owned(),
+            Slot::Select => select::KINDS.map(tools::key).join(" "),
+        }
+    }
+
+    /// Its keys in a sentence: "B", or "M, L, Q and A".
+    pub fn keys_said(self) -> String {
+        match self {
+            Slot::Tool(tool) => tools::key(tool).to_owned(),
+            Slot::Select => {
+                let keys = select::KINDS.map(tools::key);
+                let (last, rest) = keys.split_last().unwrap_or((&"", &[]));
+                format!("{} and {last}", rest.join(", "))
+            }
+        }
+    }
+
+    /// The slot a tool sits in.
+    pub fn of(tool: Kind) -> Slot {
+        if select::holds(tool) { Slot::Select } else { Slot::Tool(tool) }
+    }
+
+    /// The slot stored as `id`, the old names of the selection tools
+    /// reading as the group.
+    fn from_id(id: &str) -> Option<Slot> {
+        if id == GROUP {
+            return Some(Slot::Select);
+        }
+        tools::from_id(id).map(Slot::of)
+    }
+}
+
+/// Every slot, once each, in `tools::ALL`'s order: the group where its
+/// first tool is.
+pub fn default_order() -> Vec<Slot> {
+    let mut order = Vec::new();
+    for slot in tools::ALL.map(Slot::of) {
+        if !order.contains(&slot) {
+            order.push(slot);
+        }
+    }
+    order
+}
 
 pub struct Toolbar {
     /// `<config>/zyme/z.json`; `None` without a config folder, when the
     /// arrangement lasts the session only.
     file: Option<PathBuf>,
-    /// Every tool, once each, top first.
-    order: Vec<Kind>,
-    hidden: Vec<Kind>,
+    /// Every slot, once each, top first.
+    order: Vec<Slot>,
+    hidden: Vec<Slot>,
+    /// The selection tool the group's slot shows: the last one used.
+    face: Member,
 }
 
 impl Toolbar {
@@ -39,47 +128,70 @@ impl Toolbar {
     pub fn open(file: Option<PathBuf>) -> Toolbar {
         let stored = file.as_deref().and_then(settings::read);
         let (order, hidden) = parse(stored.as_ref().map_or(&Value::Null, |settings| &settings[KEY]));
-        Toolbar { file, order, hidden }
+        let face = stored
+            .as_ref()
+            .and_then(|settings| settings[FACE].as_str())
+            .and_then(Member::from_id)
+            .unwrap_or(select::DEFAULT);
+        Toolbar { file, order, hidden, face }
     }
 
-    /// Every tool, top first, hidden ones too: the settings panel's list.
-    pub fn order(&self) -> &[Kind] {
+    /// Every slot, top first, hidden ones too: the settings panel's list.
+    pub fn order(&self) -> &[Slot] {
         &self.order
     }
 
-    /// The tools on the bar, top first.
-    pub fn shown(&self) -> impl Iterator<Item = Kind> + '_ {
-        self.order.iter().copied().filter(|&tool| self.is_shown(tool))
+    /// The slots on the bar, top first.
+    pub fn shown(&self) -> impl Iterator<Item = Slot> + '_ {
+        self.order.iter().copied().filter(|&slot| self.is_shown(slot))
     }
 
-    pub fn is_shown(&self, tool: Kind) -> bool {
-        !self.hidden.contains(&tool)
+    pub fn is_shown(&self, slot: Slot) -> bool {
+        !self.hidden.contains(&slot)
     }
 
-    /// Shows or hides the tool at `row` of the list. `Ok(false)` if there's
+    /// The selection tool the group's slot shows.
+    pub fn face(&self) -> Member {
+        self.face
+    }
+
+    /// `member` was used: the group's slot shows it from now on, this
+    /// launch and the next. `Ok(false)` if it already did.
+    pub fn use_member(&mut self, member: Member) -> io::Result<bool> {
+        if member == self.face {
+            return Ok(false);
+        }
+        self.face = member;
+        match &self.file {
+            Some(file) => settings::store(file, FACE, Some(Value::from(member.id()))).map(|()| true),
+            None => Ok(true),
+        }
+    }
+
+    /// Shows or hides the slot at `row` of the list. `Ok(false)` if there's
     /// no such row.
     pub fn toggle(&mut self, row: usize) -> io::Result<bool> {
-        let Some(&tool) = self.order.get(row) else { return Ok(false) };
-        if self.is_shown(tool) {
-            self.hidden.push(tool);
+        let Some(&slot) = self.order.get(row) else { return Ok(false) };
+        if self.is_shown(slot) {
+            self.hidden.push(slot);
         } else {
-            self.hidden.retain(|&hidden| hidden != tool);
+            self.hidden.retain(|&hidden| hidden != slot);
         }
         self.save().map(|()| true)
     }
 
-    /// Moves the tool at row `from` of the list to row `to`. `Ok(false)` if
+    /// Moves the slot at row `from` of the list to row `to`. `Ok(false)` if
     /// nothing moved.
-    pub fn move_tool(&mut self, from: usize, to: usize) -> io::Result<bool> {
+    pub fn move_slot(&mut self, from: usize, to: usize) -> io::Result<bool> {
         if from == to || from >= self.order.len() || to >= self.order.len() {
             return Ok(false);
         }
-        let tool = self.order.remove(from);
-        self.order.insert(to, tool);
+        let slot = self.order.remove(from);
+        self.order.insert(to, slot);
         self.save().map(|()| true)
     }
 
-    /// Back to the default order, every tool shown.
+    /// Back to the default order, every slot shown. The group's face stays.
     pub fn reset(&mut self) -> io::Result<()> {
         (self.order, self.hidden) = parse(&Value::Null);
         match &self.file {
@@ -92,28 +204,38 @@ impl Toolbar {
     /// whether or not the write works.
     fn save(&self) -> io::Result<()> {
         let Some(file) = &self.file else { return Ok(()) };
-        let ids = |tools: &[Kind]| tools.iter().map(|&tool| tools::id(tool)).collect::<Vec<_>>();
+        let ids = |slots: &[Slot]| slots.iter().map(|&slot| slot.id()).collect::<Vec<_>>();
         let toolbar = serde_json::json!({ "order": ids(&self.order), "hidden": ids(&self.hidden) });
         settings::store(file, KEY, Some(toolbar))
     }
 }
 
-/// The order and the hidden tools in a stored `toolbar`: names no tool has
-/// any more, and repeats, skipped; tools it doesn't name appended in the
-/// default order. Anything that isn't a list reads as an empty one.
-fn parse(toolbar: &Value) -> (Vec<Kind>, Vec<Kind>) {
-    let named = |key: &str| -> Vec<Kind> {
-        let mut tools = Vec::new();
-        for tool in toolbar[key].as_array().into_iter().flatten().filter_map(Value::as_str).filter_map(tools::from_id) {
-            if !tools.contains(&tool) {
-                tools.push(tool);
+/// The order and the hidden slots in a stored `toolbar`: names no slot has
+/// any more, and repeats, skipped; slots it doesn't name appended in the
+/// default order. Anything that isn't a list reads as an empty one. The
+/// selection tools' old names read as the group, at the first one's place;
+/// the group is hidden if `select` is, or if every one of them is.
+fn parse(toolbar: &Value) -> (Vec<Slot>, Vec<Slot>) {
+    let ids =
+        |key: &str| -> Vec<&str> { toolbar[key].as_array().into_iter().flatten().filter_map(Value::as_str).collect() };
+    let slots = |ids: &[&str]| -> Vec<Slot> {
+        let mut slots = Vec::new();
+        for slot in ids.iter().filter_map(|id| Slot::from_id(id)) {
+            if !slots.contains(&slot) {
+                slots.push(slot);
             }
         }
-        tools
+        slots
     };
-    let mut order = named("order");
-    order.extend(tools::ALL.into_iter().filter(|tool| !order.contains(tool)).collect::<Vec<_>>());
-    (order, named("hidden"))
+    let mut order = slots(&ids("order"));
+    order.extend(default_order().into_iter().filter(|slot| !order.contains(slot)).collect::<Vec<_>>());
+    let stored = ids("hidden");
+    let every_one = select::KINDS.iter().all(|&tool| stored.contains(&tools::id(tool)));
+    let hidden = slots(&stored)
+        .into_iter()
+        .filter(|&slot| slot != Slot::Select || stored.contains(&GROUP) || every_one)
+        .collect();
+    (order, hidden)
 }
 
 #[cfg(test)]
@@ -121,65 +243,138 @@ mod tests {
     use super::*;
     use std::fs;
 
-    #[test]
-    fn the_arrangement_is_kept_by_name_and_survives_a_restart() {
-        let dir = std::env::temp_dir().join(format!("zyme-z-toolbar-{}", std::process::id()));
+    fn scratch(name: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("zyme-z-toolbar-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let file = settings::beside(&dir.join("zyme/io.json")).expect("beside");
+        (dir, file)
+    }
+
+    #[test]
+    fn the_default_folds_the_selection_tools_into_one_slot() {
+        let order = default_order();
+        assert_eq!(order.len(), tools::ALL.len() - select::KINDS.len() + 1);
+        assert_eq!(order.iter().filter(|&&slot| slot == Slot::Select).count(), 1);
+        assert_eq!(order[6], Slot::Select, "where Marquee was");
+        assert_eq!(order.last(), Some(&Slot::Tool(Kind::Shape)));
+        assert!(!order.iter().any(|slot| matches!(slot, Slot::Tool(tool) if select::holds(*tool))));
+        assert_eq!(Slot::Select.keys(), "M L Q A");
+        assert_eq!(Slot::Select.keys_said(), "M, L, Q and A");
+    }
+
+    #[test]
+    fn the_arrangement_is_kept_by_name_and_survives_a_restart() {
+        let (dir, file) = scratch("kept");
         let toolbar = Toolbar::open(Some(file.clone()));
-        assert_eq!(toolbar.order(), tools::ALL, "nothing stored: the default");
-        assert!(toolbar.shown().eq(tools::ALL));
+        assert_eq!(toolbar.order(), default_order(), "nothing stored: the default");
+        assert!(toolbar.shown().eq(default_order()));
 
         let mut toolbar = Toolbar::open(Some(file.clone()));
-        assert!(toolbar.move_tool(0, 2).expect("written"), "Move down two");
+        assert!(toolbar.move_slot(0, 2).expect("written"), "Move down two");
         assert!(toolbar.toggle(0).expect("written"), "Blur, now first, hidden");
-        assert!(!toolbar.move_tool(3, 3).expect("nothing"), "no move");
+        assert!(!toolbar.move_slot(3, 3).expect("nothing"), "no move");
         assert!(!toolbar.toggle(99).expect("nothing"), "no such row");
-        let expected = [Kind::Blur, Kind::Noise, Kind::Move];
+        let expected = [Slot::Tool(Kind::Blur), Slot::Tool(Kind::Noise), Slot::Tool(Kind::Move)];
         assert_eq!(toolbar.order()[..3], expected);
-        assert!(!toolbar.is_shown(Kind::Blur));
-        assert_eq!(toolbar.shown().next(), Some(Kind::Noise));
+        assert!(!toolbar.is_shown(Slot::Tool(Kind::Blur)));
+        assert_eq!(toolbar.shown().next(), Some(Slot::Tool(Kind::Noise)));
+
+        // The group moves and hides as one.
+        let group = toolbar.order().iter().position(|&slot| slot == Slot::Select).expect("the group");
+        assert!(toolbar.move_slot(group, 0).expect("written"));
+        assert!(toolbar.toggle(0).expect("written"));
+        assert!(!toolbar.is_shown(Slot::Select));
 
         // The next start reads the same, as names.
         let again = Toolbar::open(Some(file.clone()));
         assert_eq!(again.order(), toolbar.order());
         assert!(again.shown().eq(toolbar.shown()));
         let stored = settings::read(&file).expect("z.json");
-        assert_eq!(stored[KEY]["order"][0], "blur");
-        assert_eq!(stored[KEY]["hidden"], serde_json::json!(["blur"]));
+        assert_eq!(stored[KEY]["order"][0], "select");
+        assert_eq!(stored[KEY]["hidden"], serde_json::json!(["blur", "select"]));
 
         // Shown again.
         let mut again = again;
         again.toggle(0).expect("written");
-        assert!(Toolbar::open(Some(file.clone())).is_shown(Kind::Blur));
+        assert!(Toolbar::open(Some(file.clone())).is_shown(Slot::Select));
 
-        // A tool gone (or renamed) is skipped, a repeat too, and a tool the
+        // A tool gone (or renamed) is skipped, a repeat too, and a slot the
         // file doesn't name comes in at the end; the size New offers stays.
         fs::write(
             &file,
-            r#"{"new": {"width": 777, "height": 333}, "toolbar": {"order": ["shape", "gone", "wand", "shape"], "hidden": ["gone", "wand", 3]}}"#,
+            r#"{"new": {"width": 777, "height": 333}, "toolbar": {"order": ["shape", "gone", "select", "shape"], "hidden": ["gone", "select", 3]}}"#,
         )
         .expect("scratch");
         let older = Toolbar::open(Some(file.clone()));
-        assert_eq!(older.order().len(), tools::ALL.len(), "every tool once");
-        assert_eq!(older.order()[..3], [Kind::Shape, Kind::Wand, Kind::Move]);
-        assert_eq!(older.order().last(), Some(&Kind::Quick));
-        assert!(!older.is_shown(Kind::Wand));
+        assert_eq!(older.order().len(), default_order().len(), "every slot once");
+        assert_eq!(older.order()[..3], [Slot::Tool(Kind::Shape), Slot::Select, Slot::Tool(Kind::Move)]);
+        assert_eq!(older.order().last(), Some(&Slot::Tool(Kind::Warp)));
+        assert!(!older.is_shown(Slot::Select));
 
         // Reset: the default, and the key out of the file, the rest kept.
         let mut older = older;
         older.reset().expect("written");
-        assert_eq!(older.order(), tools::ALL);
-        assert!(older.shown().eq(tools::ALL));
+        assert_eq!(older.order(), default_order());
+        assert!(older.shown().eq(default_order()));
         let stored = settings::read(&file).expect("z.json");
         assert!(stored.get(KEY).is_none());
         assert_eq!(stored["new"]["width"], 777);
-        assert_eq!(Toolbar::open(Some(file)).order(), tools::ALL);
+        assert_eq!(Toolbar::open(Some(file)).order(), default_order());
 
         // No config folder: for the session.
         let mut session = Toolbar::open(None);
         session.toggle(0).expect("nothing to write");
-        assert!(!session.is_shown(Kind::Move));
+        assert!(!session.is_shown(Slot::Tool(Kind::Move)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_order_from_before_the_group_maps_onto_it() {
+        let (dir, file) = scratch("older");
+        fs::create_dir_all(file.parent().expect("folder")).expect("scratch");
+        // [105]'s file: each selection tool a slot, Lasso moved to the top.
+        let old = |hidden: &str| {
+            format!(
+                r#"{{"toolbar": {{"order": ["lasso", "move", "blur", "noise", "erase", "smudge", "warp", "marquee", "quick", "wand", "shape"], "hidden": [{hidden}]}}}}"#
+            )
+        };
+        fs::write(&file, old(r#""blur", "wand""#)).expect("scratch");
+        let toolbar = Toolbar::open(Some(file.clone()));
+        assert_eq!(toolbar.order().len(), default_order().len(), "the four are one");
+        assert_eq!(toolbar.order()[..2], [Slot::Select, Slot::Tool(Kind::Move)], "where the first of them was");
+        assert!(toolbar.is_shown(Slot::Select), "only Wand was hidden: the group stays");
+        assert!(!toolbar.is_shown(Slot::Tool(Kind::Blur)));
+
+        // Every one hidden: the group is.
+        fs::write(&file, old(r#""marquee", "lasso", "quick", "wand""#)).expect("scratch");
+        let mut toolbar = Toolbar::open(Some(file.clone()));
+        assert!(!toolbar.is_shown(Slot::Select));
+        assert!(toolbar.shown().all(|slot| slot != Slot::Select));
+
+        // The next change writes the new names.
+        toolbar.toggle(1).expect("written");
+        let stored = settings::read(&file).expect("z.json");
+        assert_eq!(stored[KEY]["order"][0], "select");
+        assert_eq!(stored[KEY]["hidden"], serde_json::json!(["select", "move"]));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_face_is_the_last_used_and_outlives_a_restart_and_a_reset() {
+        let (dir, file) = scratch("face");
+        let mut toolbar = Toolbar::open(Some(file.clone()));
+        assert_eq!(toolbar.face(), select::DEFAULT);
+        assert!(!toolbar.use_member(select::DEFAULT).expect("nothing to write"));
+        assert!(toolbar.use_member(Member::Polygon).expect("written"));
+        assert_eq!(Toolbar::open(Some(file.clone())).face(), Member::Polygon);
+        assert_eq!(settings::read(&file).expect("z.json")[FACE], "polygon");
+
+        toolbar.reset().expect("written");
+        assert_eq!(Toolbar::open(Some(file.clone())).face(), Member::Polygon, "Reset is the arrangement's");
+
+        // A face no member has any more: the default.
+        fs::write(&file, r#"{"select": "gone"}"#).expect("scratch");
+        assert_eq!(Toolbar::open(Some(file)).face(), select::DEFAULT);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1774,37 +1774,194 @@ fn merges_through_z() {
 /// restart through `z.json`; Reset puts back the default.
 #[test]
 fn the_tool_bar_is_arranged_in_the_settings_and_kept() {
+    use toolbar::default_order;
     let (config, dir) = scratch("toolbar");
     let file = settings::beside(config.file()).expect("beside");
     let mut studio = Studio { toolbar: Toolbar::open(Some(file.clone())), ..Studio::new(None, Remembered::open(None)) };
-    assert!(studio.toolbar.shown().eq(tools::ALL), "every tool, in the default order");
+    assert!(studio.toolbar.shown().eq(default_order()), "every slot, in the default order");
 
     // Blur (row 1) off the bar, Shape (the last row) to the top.
     assert!(studio.toggle_tool_row(1));
     assert_eq!(studio.status, "Took Blur off the tool bar: B still picks it up.");
-    assert!(studio.move_tool_row(tools::ALL.len() - 1, 0));
-    assert_eq!(studio.status, "Moved Shape to 1 of 11 on the tool bar.");
+    assert!(studio.move_tool_row(default_order().len() - 1, 0));
+    assert_eq!(studio.status, "Moved Shape to 1 of 8 on the tool bar.");
     assert!(!studio.move_tool_row(99, 0), "no such row");
-    let shown: Vec<Kind> = studio.toolbar.shown().collect();
-    assert_eq!(shown[..3], [Kind::Shape, Kind::Move, Kind::Noise]);
-    assert!(!shown.contains(&Kind::Blur));
+    let shown: Vec<Slot> = studio.toolbar.shown().collect();
+    assert_eq!(shown[..3], [Slot::Tool(Kind::Shape), Slot::Tool(Kind::Move), Slot::Tool(Kind::Noise)]);
+    assert!(!shown.contains(&Slot::Tool(Kind::Blur)));
+
+    // The selection tools are one row: it moves and hides as one ([130]).
+    let group = studio.toolbar.order().iter().position(|&slot| slot == Slot::Select).expect("the group");
+    assert!(studio.move_tool_row(group, 1));
+    assert_eq!(studio.status, "Moved Select to 2 of 8 on the tool bar.");
+    assert!(studio.toggle_tool_row(1));
+    assert_eq!(studio.status, "Took Select off the tool bar: M, L, Q and A still pick its tools up.");
+    let press = |text: &str| zyme_canvas::keys::KeyPress { text: text.into(), ..Default::default() };
+    let action = keys::dispatch(&press("l"), studio.context(false, false, false)).expect("taken");
+    studio.key(action);
+    assert_eq!(studio.canvas.tool(), Kind::Lasso, "its keys still work");
+    assert!(studio.toggle_tool_row(1));
+    assert_eq!(studio.status, "Select is back on the tool bar.");
+    let shown: Vec<Slot> = studio.toolbar.shown().collect();
 
     // Its key still works.
-    let press = zyme_canvas::keys::KeyPress { text: "b".into(), ..Default::default() };
-    let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+    let action = keys::dispatch(&press("b"), studio.context(false, false, false)).expect("taken");
     studio.key(action);
     assert_eq!(studio.canvas.tool(), Kind::Blur);
 
     // A restart reads it back.
     let again = Studio { toolbar: Toolbar::open(Some(file.clone())), ..Studio::new(None, Remembered::open(None)) };
     assert!(again.toolbar.shown().eq(shown.iter().copied()));
-    assert!(!again.toolbar.is_shown(Kind::Blur));
+    assert!(!again.toolbar.is_shown(Slot::Tool(Kind::Blur)));
 
     // Reset.
     studio.reset_toolbar();
-    assert!(studio.toolbar.shown().eq(tools::ALL));
-    assert!(Toolbar::open(Some(file)).shown().eq(tools::ALL), "and so it starts");
+    assert!(studio.toolbar.shown().eq(default_order()));
+    assert!(Toolbar::open(Some(file)).shown().eq(default_order()), "and so it starts");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The Select slot ([130]): one tile for the selection tools, showing the
+/// last one used, kept for the next launch; the keys pick them, a shared
+/// key cycling; the flyout picks any of them.
+#[test]
+fn the_selection_tools_share_one_slot_and_cycle_on_their_keys() {
+    let (config, dir) = scratch("select-slot");
+    let file = settings::beside(config.file()).expect("beside");
+    let mut studio = Studio { toolbar: Toolbar::open(Some(file.clone())), ..Studio::new(None, Remembered::open(None)) };
+    let key = |studio: &mut Studio, text: &str| {
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+        studio.key(action);
+        studio.member()
+    };
+    assert_eq!(studio.toolbar.face(), Member::Rectangle, "the first, before any is used");
+    assert_eq!(studio.member(), None, "Move in hand");
+
+    // M, then M again: the other marquee; again, back.
+    assert_eq!(key(&mut studio, "m"), Some(Member::Rectangle));
+    assert_eq!(key(&mut studio, "m"), Some(Member::Ellipse));
+    assert_eq!(studio.canvas.marquee.shape, Shape::Ellipse);
+    assert_eq!(key(&mut studio, "m"), Some(Member::Rectangle));
+    assert_eq!(key(&mut studio, "m"), Some(Member::Ellipse));
+    // L: the three lassos in turn; Q and A alone on theirs.
+    assert_eq!(key(&mut studio, "l"), Some(Member::Lasso));
+    assert_eq!(key(&mut studio, "l"), Some(Member::Polygon));
+    assert_eq!(key(&mut studio, "l"), Some(Member::Magnetic));
+    assert_eq!(key(&mut studio, "l"), Some(Member::Lasso));
+    assert_eq!(key(&mut studio, "a"), Some(Member::Wand));
+    assert_eq!(key(&mut studio, "a"), Some(Member::Wand));
+    // From another tool, M takes the marquee as it was left.
+    assert_eq!(key(&mut studio, "b"), None);
+    assert_eq!(studio.toolbar.face(), Member::Wand, "the slot shows the last one used");
+    assert_eq!(key(&mut studio, "m"), Some(Member::Ellipse));
+
+    // The options bar's switch is a pick too: the face follows it.
+    assert!(studio.choose_mode(0));
+    assert_eq!(studio.toolbar.face(), Member::Rectangle);
+
+    // The flyout's pick: tool and mode at once.
+    assert!(studio.pick(Member::Magnetic));
+    assert_eq!((studio.canvas.tool(), studio.canvas.lasso.trace), (Kind::Lasso, Trace::Magnetic));
+    assert_eq!(studio.toolbar.face(), Member::Magnetic);
+    assert!(studio.pick(Member::Quick));
+    assert_eq!(studio.canvas.tool(), Kind::Quick);
+    assert_eq!(studio.canvas.lasso.trace, Trace::Magnetic, "Lasso keeps its way");
+
+    // The face outlives the launch, in z.json.
+    assert_eq!(settings::read(&file).expect("z.json")["select"], "quick");
+    let again = Studio { toolbar: Toolbar::open(Some(file)), ..Studio::new(None, Remembered::open(None)) };
+    assert_eq!(again.toolbar.face(), Member::Quick);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The Select slot in the window ([130]): its face, a click picking it, a
+/// right-click or a held press opening the flyout, a line of it picking its
+/// tool and the face following; Esc and a press outside close it.
+#[test]
+fn the_select_slot_and_its_flyout_in_the_window() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
+    let studio = Rc::new(RefCell::new(studio_with_a_layer()));
+    wire_tools(&app, &studio);
+    show(&app, &studio.borrow());
+    let centre = |label: &str| {
+        let found = ElementHandle::find_by_accessible_label(&app, label)
+            .find(|element| element.size().width > 0.0)
+            .unwrap_or_else(|| panic!("{label} shows"));
+        let (at, size) = (found.absolute_position(), found.size());
+        LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+    };
+    let down = |position: LogicalPosition, button: PointerEventButton| {
+        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        slint::platform::update_timers_and_animations();
+        app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+        slint::platform::update_timers_and_animations();
+    };
+    let up = |position: LogicalPosition, button: PointerEventButton| {
+        app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        slint::platform::update_timers_and_animations();
+    };
+    let press = |position: LogicalPosition, button: PointerEventButton| {
+        down(position, button);
+        up(position, button);
+    };
+    let face = || {
+        let tools = app.get_tools();
+        let slot = tools.iter().find(|tool| tool.group).expect("the Select slot");
+        (slot.key.to_string(), slot.name.to_string(), slot.active)
+    };
+    let tiles = app.get_tools().row_count();
+    assert_eq!(tiles, toolbar::default_order().len(), "one slot for the selection tools");
+    assert_eq!(face(), ("M".to_owned(), "Marquee".to_owned(), false));
+
+    // A click picks the face.
+    let slot = centre("Selection tools");
+    press(slot, PointerEventButton::Left);
+    assert_eq!(studio.borrow().member(), Some(Member::Rectangle));
+    assert!(face().2, "active");
+    assert!(!app.get_select_open(), "a click opens nothing");
+
+    // A right-click opens the flyout; a line picks its tool and is the face.
+    press(slot, PointerEventButton::Right);
+    assert!(app.get_select_open());
+    assert_eq!(app.get_select_members().row_count(), select::MEMBERS.len());
+    press(centre("Polygonal lasso"), PointerEventButton::Left);
+    assert!(!app.get_select_open(), "choosing closes it");
+    assert_eq!(studio.borrow().member(), Some(Member::Polygon));
+    assert_eq!(face(), ("L".to_owned(), "Polygon".to_owned(), true));
+
+    // A held press opens it, and its release isn't a click.
+    studio.borrow_mut().choose_tool(Kind::Blur);
+    show(&app, &studio.borrow());
+    down(slot, PointerEventButton::Left);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(350));
+    slint::platform::update_timers_and_animations();
+    assert!(app.get_select_open(), "held");
+    up(slot, PointerEventButton::Left);
+    assert_eq!(studio.borrow().canvas.tool(), Kind::Blur, "the release picked nothing");
+    assert!(app.get_select_open());
+    // Esc closes it.
+    app.window().dispatch_event(WindowEvent::KeyPressed { text: char::from(slint::platform::Key::Escape).into() });
+    assert!(!app.get_select_open());
+
+    // A press outside closes it too, and picks nothing.
+    press(slot, PointerEventButton::Right);
+    assert!(app.get_select_open());
+    press(LogicalPosition::new(900.0, 600.0), PointerEventButton::Left);
+    assert!(!app.get_select_open());
+    assert_eq!(studio.borrow().canvas.tool(), Kind::Blur);
+
+    // A short press is a click: the face, the polygon lasso.
+    down(slot, PointerEventButton::Left);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
+    up(slot, PointerEventButton::Left);
+    assert!(!app.get_select_open());
+    assert_eq!(studio.borrow().member(), Some(Member::Polygon));
 }
 
 /// Shift and Alt held as the window's key events say, as on the Qt

@@ -69,7 +69,10 @@
 //! The tool bar ([105]): the settings panel's TOOLBAR list shows every
 //! tool with an eye to hide it from the bar (its key still works) and a
 //! drag to reorder it, and Reset puts back the default; the arrangement is
-//! kept by name in `z.json` (`toolbar`).
+//! kept by name in `z.json` (`toolbar`). The selection tools are one Select
+//! slot there and on the bar ([130], `select`): it shows the last one used
+//! (kept in `z.json`), a click picks that, and a held press or a
+//! right-click opens `@zyme`'s flyout of them all.
 //! Drops ([116]): pictures dragged from Files, the desktop or another
 //! program onto the canvas land as new layers above the current one, the
 //! first centred on the drop point and the rest cascading from it, read as
@@ -106,6 +109,7 @@ mod drag;
 mod export;
 mod keys;
 mod menus;
+mod select;
 mod settings;
 mod shapes;
 mod size;
@@ -132,8 +136,9 @@ use zyme_format::{Blend, Hsl};
 use zyme_io::{AppIo, Config, Draw, Drawn};
 
 use keys::{Action, Context};
+use select::Member;
 use size::Remembered;
-use toolbar::Toolbar;
+use toolbar::{Slot, Toolbar};
 
 slint::include_modules!();
 
@@ -409,8 +414,52 @@ impl Studio {
             if tool == Kind::Shape {
                 self.reload_shapes();
             }
+            self.note_member();
         }
         chosen
+    }
+
+    /// The selection tool in hand, as the flyout names it ([130]); `None`
+    /// for a tool outside the group.
+    fn member(&self) -> Option<Member> {
+        Member::of(self.canvas.tool(), self.canvas.marquee.shape, self.canvas.lasso.trace)
+    }
+
+    /// A selection tool in hand becomes the Select slot's face, kept in
+    /// `z.json` for the next launch.
+    fn note_member(&mut self) {
+        let Some(member) = self.member() else { return };
+        if let Err(e) = self.toolbar.use_member(member) {
+            self.status = format!("Couldn't keep the tool bar: {e}");
+        }
+    }
+
+    /// Picks the selection tool `member` ([130]): from the Select slot, its
+    /// flyout, or a key. False if the tool can't be taken now.
+    fn pick(&mut self, member: Member) -> bool {
+        if !self.choose_tool(member.tool()) {
+            return false;
+        }
+        let mode = match (member.shape(), member.trace()) {
+            (Some(shape), _) => Shape::ALL.iter().position(|&each| each == shape),
+            (_, Some(trace)) => Trace::ALL.iter().position(|&each| each == trace),
+            _ => None,
+        };
+        if let Some(mode) = mode {
+            self.choose_mode(mode);
+        }
+        true
+    }
+
+    /// A tool's key: the tool, or for a selection tool the one the key picks
+    /// (`select::keyed`): as last left, or the next on the key when it's in
+    /// hand already.
+    fn key_tool(&mut self, tool: Kind) -> bool {
+        let held = Member::of(tool, self.canvas.marquee.shape, self.canvas.lasso.trace);
+        match held {
+            Some(held) => self.pick(select::keyed(self.member(), held)),
+            None => self.choose_tool(tool),
+        }
     }
 
     /// Reads the shape library again, keeping the chosen shape if it's
@@ -552,6 +601,7 @@ impl Studio {
         };
         if changed {
             self.canvas.drop_outline();
+            self.note_member();
         }
         changed
     }
@@ -620,7 +670,7 @@ impl Studio {
                 }
             }
             Action::Tool(tool) => {
-                if self.choose_tool(tool) {
+                if self.key_tool(tool) {
                     Then::Show
                 } else {
                     Then::Nothing
@@ -931,29 +981,33 @@ impl Studio {
         done
     }
 
-    /// The settings panel's tool row `row` shown or hidden on the bar
-    /// ([105]): kept in `z.json` at once.
+    /// The settings panel's row `row` (a tool, or the selection tools'
+    /// group) shown or hidden on the bar ([105], [130]): kept in `z.json` at
+    /// once.
     fn toggle_tool_row(&mut self, row: usize) -> bool {
-        let Some(&tool) = self.toolbar.order().get(row) else { return false };
+        let Some(&slot) = self.toolbar.order().get(row) else { return false };
         let done = self.toolbar.toggle(row);
-        let name = tools::name(tool);
+        let name = slot.name();
         self.status = match done {
             Ok(false) => return false,
-            Ok(true) if self.toolbar.is_shown(tool) => format!("{name} is back on the tool bar."),
-            Ok(true) => format!("Took {name} off the tool bar: {} still picks it up.", tools::key(tool)),
+            Ok(true) if self.toolbar.is_shown(slot) => format!("{name} is back on the tool bar."),
+            Ok(true) if slot == Slot::Select => {
+                format!("Took {name} off the tool bar: {} still pick its tools up.", slot.keys_said())
+            }
+            Ok(true) => format!("Took {name} off the tool bar: {} still picks it up.", slot.keys_said()),
             Err(e) => format!("Couldn't keep the tool bar: {e}"),
         };
         true
     }
 
-    /// A tool row dragged from `from` to `to` in the settings panel: the
-    /// tool moves there on the bar, kept in `z.json` at once.
+    /// A row dragged from `from` to `to` in the settings panel: its tool,
+    /// or the group, moves there on the bar, kept in `z.json` at once.
     fn move_tool_row(&mut self, from: usize, to: usize) -> bool {
-        let Some(&tool) = self.toolbar.order().get(from) else { return false };
+        let Some(&slot) = self.toolbar.order().get(from) else { return false };
         let count = self.toolbar.order().len();
-        self.status = match self.toolbar.move_tool(from, to) {
+        self.status = match self.toolbar.move_slot(from, to) {
             Ok(false) => return false,
-            Ok(true) => format!("Moved {} to {} of {count} on the tool bar.", tools::name(tool), to + 1),
+            Ok(true) => format!("Moved {} to {} of {count} on the tool bar.", slot.name(), to + 1),
             Err(e) => format!("Couldn't keep the tool bar: {e}"),
         };
         true
@@ -1451,17 +1505,42 @@ fn selector_hint(tool: Kind, trace: Trace) -> String {
 /// Puts everything but the canvas on screen.
 fn show(app: &App, studio: &Studio) {
     // As arranged in the settings ([105]); `index` is the tool's place in
-    // `tools::ALL`, whatever its place on the bar.
+    // `tools::ALL`, whatever its place on the bar. The selection tools are
+    // one slot showing the last one used ([130]).
+    let in_hand = studio.member();
+    let face = studio.toolbar.face();
     let tools: Vec<ToolButton> = studio
         .toolbar
         .shown()
-        .map(|tool| ToolButton {
-            index: tools::index(tool),
-            name: tools::name(tool).into(),
-            key: tools::key(tool).into(),
-            active: tool == studio.canvas.tool(),
+        .map(|slot| match slot {
+            Slot::Tool(tool) => ToolButton {
+                index: tools::index(tool),
+                name: tools::name(tool).into(),
+                key: tools::key(tool).into(),
+                active: tool == studio.canvas.tool(),
+                group: false,
+            },
+            Slot::Select => ToolButton {
+                index: -1,
+                name: face.short().into(),
+                key: face.key().into(),
+                active: in_hand.is_some(),
+                group: true,
+            },
         })
         .collect();
+    let members: Vec<ZFlyoutItem> = select::MEMBERS
+        .into_iter()
+        .map(|member| ZFlyoutItem {
+            id: member.id().into(),
+            glyph: member.glyph().into(),
+            name: member.name().into(),
+            key: member.key().into(),
+            active: in_hand == Some(member),
+        })
+        .collect();
+    app.set_select_members(ModelRc::new(VecModel::from(members)));
+    app.set_select_face(face.id().into());
     app.set_tools(ModelRc::new(VecModel::from(tools)));
     app.set_tool_name(tools::name(studio.canvas.tool()).into());
     show_tool(app, &studio.canvas);
@@ -1649,11 +1728,7 @@ fn show_toolbar(app: &App, toolbar: &Toolbar) {
     let rows: Vec<ToolbarRow> = toolbar
         .order()
         .iter()
-        .map(|&tool| ToolbarRow {
-            name: tools::name(tool).into(),
-            key: tools::key(tool).into(),
-            shown: toolbar.is_shown(tool),
-        })
+        .map(|&slot| ToolbarRow { name: slot.name().into(), key: slot.keys().into(), shown: toolbar.is_shown(slot) })
         .collect();
     app.set_toolbar_rows(ModelRc::new(VecModel::from(rows)));
 }
@@ -2023,6 +2098,32 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
 /// menus, and the options bar's selection buttons, by id through
 /// `Studio::menu`; the feather sheet's Feather; and the Hue/Saturation
 /// sheet's values, OK and Cancel, and a row's HSL badge.
+/// The tool bar: a tool's tile, and the Select slot and its flyout
+/// ([130]), which pick a selection tool by its `select::Member::id`.
+fn wire_tools(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_tool_chosen(move |index| {
+            let (Some(app), Some(tool)) = (weak.upgrade(), tools::from_index(index)) else { return };
+            let mut s = studio.borrow_mut();
+            if s.choose_tool(tool) {
+                show(&app, &s);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_select_chosen(move |id| {
+            let (Some(app), Some(member)) = (weak.upgrade(), Member::from_id(&id)) else { return };
+            let mut s = studio.borrow_mut();
+            if s.pick(member) {
+                redraw(&app, &mut s.canvas);
+                show(&app, &s);
+            }
+        });
+    }
+}
+
 fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(studio));
@@ -2149,16 +2250,7 @@ fn main() -> Result<(), slint::PlatformError> {
         show_camera(&app, &s.canvas);
     }
 
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_tool_chosen(move |index| {
-            let (Some(app), Some(tool)) = (weak.upgrade(), tools::from_index(index)) else { return };
-            let mut s = studio.borrow_mut();
-            if s.choose_tool(tool) {
-                show(&app, &s);
-            }
-        });
-    }
+    wire_tools(&app, &studio);
     {
         // Every key-down in the window, through the one dispatcher.
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));

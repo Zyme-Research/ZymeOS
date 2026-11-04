@@ -10,6 +10,23 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [130] #213 — Z: selection tools fold into one toolbar slot with a flyout (2026-11-04)
+What: Z's bar has one Select slot for Marquee, Lasso, Quick and Wand: it shows the last selection tool used (key large, short name small, a corner triangle), a click picks it, a 300 ms held press or a right-click opens `@zyme`'s new `ZFlyout` beside the bar listing all seven members (glyph, name, key); a choice picks the tool and its mode and becomes the face; Esc or a press elsewhere closes it. M and L pressed with their tool in hand go to the next member on the key. The face is kept in `z.json` (`select`). The settings' TOOLBAR list has the group as one row; old per-tool orders map onto it. zyme-app 0.12.0 (`ZFlyout`, `ZFlyoutItem`), Z 0.27.0 (`select.rs`, `toolbar::Slot`). Tests: members and cycling (`select`), default order, migration, face persistence (`toolbar`), the studio's keys/picks/face, and the slot and flyout driven through the window (click, right-click, hold with mocked time, Esc, press outside).
+Where: PR (feature/130-selection-flyout)
+Choices:
+- Hold delay 300 ms (a Slint `Timer` in the tile); a held press's release is no click.
+- Corner mark: a 5 px filled triangle in the tile's bottom-right, ink while a selection tool is in hand, muted otherwise.
+- Members are the hand's tools: Marquee's two shapes and Lasso's three ways are members of their own (seven: Rectangular/Elliptical marquee, Lasso, Polygonal/Magnetic lasso, Quick selection, Magic wand); picking one sets tool and mode. The options bar's mode switch stays and moves the face too.
+- The slot's "glyph" on the bar is its key large plus a short name, as every tile in Z; drawn glyphs (16 × 16 path strokes) are in the flyout lines.
+- Repeated key: with that tool in hand, the next member on the key (M: rectangle↔ellipse; L: lasso→polygon→magnetic); from another tool the key takes the tool as last left. No Shift needed.
+- Members can't be hidden one by one: the group is one settings row (*Select*, keys *M L Q A*), hidden and moved as one; the flyout always lists all seven.
+- Cut out subject stays an action (Select ▸, Mod + Shift + O), not in the flyout.
+- The face is stored under its own `select` key in `z.json`, not inside `toolbar`, so Reset keeps it. An old `toolbar` reads with the group at the first selection tool's place, hidden only if all four were hidden (or `select` is); the next change rewrites the file with `select`.
+- `ZFlyout` keys: Up/Down (wrapping), Home/End, Enter/Space, Esc; clamped inside the window. The tile's accessible label is "Selection tools" (not "Select", which the menu bar has).
+- Keys sheet gains "M  L again" and "Hold or right-click Select" rows.
+- Verified: fmt, Clippy (`--workspace --all-targets --locked -D warnings`), `cargo test --workspace --locked`, Z run 6 s on Qt offscreen under a throwaway HOME. Not driven by hand: the author's desktop was live.
+Files: crates/zyme-app/{ui/controls.slint,src/lib.rs,Cargo.toml}, crates/zyme-z/src/{select,toolbar,main,keys,settings,tests}.rs, crates/zyme-z/ui/app.slint, crates/zyme-z/Cargo.toml, components.md, apps/z.md, core/app-feel.md, decisions-log.md.
+
 ## [129] #212 — Z Move: double-click picks the layer under the cursor, a click off any layer hides the handles (2026-11-04)
 What: With Move in Z, a double-click makes the topmost visible layer showing under the cursor the current layer, alone, handles shown; a click without a drag where no layer shows (paper or pasteboard) hides the handles, the layer staying current; a press on a selected layer's pixels or choosing Move again brings them back. `zyme-canvas` 0.19.0 (`Piece::shows_at`/`layer_at`, `Canvas::double_click`, `handles_hidden`, the `picks` switch), `zyme-app` 0.11.0 (`CanvasState.double-clicked`), Z 0.26.0. Tests in zyme-canvas (picking, the double-click, hiding and bringing back, `picks` off) and Z (through the screen).
 Where: PR (fix/129-move-picking)

@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-11-04 — Z's selection tools share one tool bar slot with a flyout
+
+*[130] (#213). Photoshop's tool groups; changes [105]'s bar, where each selection tool had its own slot.*
+
+- **[decided]** **One Select slot** on Z's bar shows the **last selection tool used**, with a corner mark that says it's a group. A **click** picks it; a **held press** or a **right-click** opens a **flyout** beside the bar listing every selection tool (glyph, name, key); a choice picks it and becomes the face; Esc or a press elsewhere closes it.
+- **[decided]** **The keys still pick the tools; a key shared by several cycles** through them when pressed again, as in Photoshop. The last one used is **remembered across launches** in Z's settings.
+- **[decided]** In the settings' tool bar list the group is **one entry**, moved or hidden as one. The flyout is a **`@zyme` control** (`ZFlyout`), for other groups later.
+- The executor's choices: the hold is **300 ms**; the mark is a **5 px triangle** in the tile's bottom-right corner (ink when a selection tool is in hand, muted otherwise); members are the hand's tools, so **Marquee's shapes and Lasso's ways are members of their own** (seven in all), and picking one sets the tool and its mode; the face shows its key large and a short name; **members can't be hidden one by one** (the flyout always lists all seven); **Cut out subject stays an action**, out of the flyout; the face lives in `z.json` under `select`, apart from `toolbar`, so Reset keeps it; an old `toolbar` reads with the group at the first selection tool's place, hidden only if all four were.
+- Routed to `apps/z.md` §7, `core/app-feel.md` §3.6, `components.md`.
+
+---
+
 ## 2026-11-04 — Z's Move picks by double-click and hides its handles off every layer
 
 *[129] (#212). Photoshop's and Affinity's habits.*

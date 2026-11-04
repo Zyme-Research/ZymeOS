@@ -5,7 +5,8 @@
 //! build script maps it; `build/template/` writes that script). It provides
 //! `Theme` (the tokens), `AppWindow` (the base every app window inherits) and the
 //! embedded fonts, and in `@zyme/controls.slint` the shared controls: `ZButton`,
-//! `ZSlider`, `ZField`, `ZMenu`, the right-click menu, and `ZMenuBar`; and in
+//! `ZSlider`, `ZField`, `ZMenu`, the right-click menu, `ZMenuBar`, and
+//! `ZFlyout`, a tool group's flyout; and in
 //! `@zyme/canvas.slint` the canvas on screen for the apps on `zyme-canvas`
 //! (`CanvasView`, filled through its `CanvasState` by
 //! `zyme_canvas::canvas_glue!`). The Rust side is
@@ -89,6 +90,29 @@
 //! ```
 //!
 //! `zyme-hello` shows one (`crates/zyme-hello/ui/hello.slint`).
+//!
+//! # The tool group's flyout
+//!
+//! `ZFlyout` lists the members of a tool group that shares one slot of a tool
+//! bar ([130]), each a `ZFlyoutItem`: a glyph (SVG path commands in a 16 × 16
+//! box), a name, a key hint, and whether it's the one in hand. It is an
+//! overlay as `ZMenu` is: put it last in the window, filling it, and open it
+//! beside the slot (a press held on it, or a right-click). The slot and its
+//! hold are the app's; Z's Select slot is the first
+//! (`crates/zyme-z/ui/app.slint`):
+//!
+//! ```slint
+//! import { ZFlyout, ZFlyoutItem } from "@zyme/controls.slint";
+//!
+//! flyout := ZFlyout {
+//!     width: parent.width;
+//!     height: parent.height;
+//!     items: root.members;
+//!     closed => { keys.focus(); }
+//!     chosen(id) => { root.member-chosen(id); }
+//! }
+//! // From the slot: flyout.open(slot.absolute-position.x + slot.width + 4px, slot.absolute-position.y);
+//! ```
 
 use std::ffi::OsStr;
 use std::io;

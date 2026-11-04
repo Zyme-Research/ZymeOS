@@ -4,7 +4,8 @@
 //! Shift + Z for undo and redo, Mod + Shift + C for Canvas size, and the
 //! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
 //! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), M and L
-//! for Marquee and Lasso, Q and A for Quick and Wand, U for Shape, Enter to
+//! for Marquee and Lasso (again, the next on the key: the other marquee,
+//! the next lasso, [130], `select::keyed`), Q and A for Quick and Wand, U for Shape, Enter to
 //! close a polygon or magnetic lasso or (with Shift, Mod or both) commit a placed shape,
 //! Backspace (or Delete) taking a magnetic lasso's last anchor off mid-trace, Mod + Shift + W for
 //! Export as PNG, the whole canvas (Photoshop's Export As, without its Alt), Mod + Alt + Shift + W
@@ -224,6 +225,8 @@ pub fn sheet() -> Vec<(String, String)> {
     let row = |keys: &str, what: &str| (keys.to_owned(), what.to_owned());
     let mut rows: Vec<(String, String)> =
         tools::ALL.into_iter().map(|tool| row(tools::key(tool), tools::name(tool))).collect();
+    rows.push(row("M  L again", "The next selection tool on the key: marquee or ellipse; lasso, polygon, magnetic"));
+    rows.push(row("Hold or right-click Select", "Every selection tool, to pick one"));
     rows.push(row("I", "Import a picture at random"));
     rows.push(row(&format!("{MOD}+O"), "Open an image…"));
     rows.extend(keys::sheet());

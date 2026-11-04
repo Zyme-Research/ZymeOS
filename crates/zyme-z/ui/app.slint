@@ -44,13 +44,15 @@
 // Settings… opens a panel under the bars with the input and output
 // folders, which are Z's entry in the central io.json, and the TOOLBAR
 // list: every tool with an eye to take it off the bar (its key still
-// works) and a drag to move it along, and Reset ([105]). Keys… (and `?`)
+// works) and a drag to move it along, and Reset ([105]). The selection
+// tools share one Select slot on the bar, showing the last one used, and a
+// press held on it (or a right-click) opens the flyout of them all ([130]). Keys… (and `?`)
 // opens the Keys sheet. Every key-down goes to Rust's one dispatcher
 // (src/keys.rs), F10 opening the menu bar; a control with a key names it
 // on hover. What the last thing done said is on the status line along the
 // bottom.
 import { Theme, AppWindow } from "@zyme/theme.slint";
-import { ZButton, ZField, ZMenu, ZMenuBar, ZMenuItem, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZField, ZFlyout, ZFlyoutItem, ZMenu, ZMenuBar, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -58,11 +60,15 @@ export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
 
 // A tool on the bar. `index` is its place in Rust's `tools::ALL`, which
 // `tool-chosen` takes, wherever the settings put it on the bar ([105]).
+// `group` is the Select slot ([130]): the selection tool last used (its key
+// and short name), -1 for `index`; a click picks it (`select-face`), a
+// held press or a right-click opens the flyout.
 export struct ToolButton {
     index: int,
     name: string,
     key: string,
     active: bool,
+    group: bool,
 }
 
 // A shape in the Shape tool's picker: its mask, its name, and whether
@@ -290,16 +296,27 @@ component CombineButton inherits Rectangle {
     }
 }
 
-// A tool: its key large, its name small. Nothing runs out.
+// A tool: its key large, its name small. Nothing runs out. The Select slot
+// ([130]) has a mark in its corner, a small triangle as Photoshop's tool
+// groups have, and opens its flyout (`opened`) on a press held for
+// `hold` or a right-click; a held press is no click.
 component ToolTile inherits Rectangle {
     in property <ToolButton> tool;
     out property <bool> hovered: touch.has-hover;
     callback clicked();
+    callback opened();
+
+    property <duration> hold: 300ms;
+    property <bool> pressing;
+    property <bool> held;
 
     height: 56px;
     border-width: Theme.hairline;
     border-color: root.tool.active ? Theme.ink : touch.has-hover ? Theme.line : transparent;
     background: root.tool.active ? Theme.wash : transparent;
+    accessible-role: button;
+    accessible-label: root.tool.group ? "Selection tools" : root.tool.name;
+    accessible-action-default => { root.clicked(); }
 
     VerticalLayout {
         padding: 6px;
@@ -319,9 +336,46 @@ component ToolTile inherits Rectangle {
         }
     }
 
+    if root.tool.group: Path {
+        x: parent.width - 9px;
+        y: parent.height - 9px;
+        width: 5px;
+        height: 5px;
+        viewbox-width: 5;
+        viewbox-height: 5;
+        commands: "M 5 0 L 5 5 L 0 5 Z";
+        fill: root.tool.active ? Theme.ink : Theme.muted;
+    }
+
+    Timer {
+        interval: root.hold;
+        running: root.tool.group && root.pressing && !root.held;
+        triggered => {
+            root.held = true;
+            root.opened();
+        }
+    }
+
     touch := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                if event.button == PointerEventButton.left {
+                    root.held = false;
+                    root.pressing = true;
+                } else if event.button == PointerEventButton.right && root.tool.group {
+                    root.opened();
+                }
+            } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                root.pressing = false;
+            }
+        }
+        clicked => {
+            if !root.held {
+                root.clicked();
+            }
+            root.held = false;
+        }
     }
 }
 
@@ -496,6 +550,14 @@ export component App inherits AppWindow {
 
     // A tool on the bar, by its place in `tools::ALL` (`ToolButton.index`).
     callback tool-chosen(int);
+    // The Select slot ([130]): every selection tool for its flyout, the
+    // id of the one on its face, and a selection tool picked from either,
+    // by id (Rust's `select::Member::id`).
+    in property <[ZFlyoutItem]> select-members;
+    in property <string> select-face;
+    callback select-chosen(string);
+    // The flyout is open (for the tests).
+    out property <bool> select-open: select-flyout.is-open;
     // Every menu's item, the right-click menus' and the options bar's
     // selection buttons, by its id (`src/menus.rs` reads them): the menus
     // tier ([119], `core/app-feel.md` §3.7), and what the tests go through.
@@ -998,8 +1060,19 @@ export component App inherits AppWindow {
                     alignment: start;
                     for tool in root.tools: ToolTile {
                         tool: tool;
-                        clicked => { root.tool-chosen(tool.index); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, tool.name + " — " + tool.key, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
+                        clicked => {
+                            if tool.group {
+                                root.select-chosen(root.select-face);
+                            } else {
+                                root.tool-chosen(tool.index);
+                            }
+                            keys.focus();
+                        }
+                        opened => {
+                            root.hover-name = "";
+                            select-flyout.open(self.absolute-position.x + self.width + 4px, self.absolute-position.y);
+                        }
+                        changed hovered => { root.hover(self.hovered, tool.group ? tool.name + " — " + tool.key + " · hold or right-click for every selection tool" : tool.name + " — " + tool.key, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
                     }
                 }
                 VRule { }
@@ -1984,6 +2057,17 @@ export component App inherits AppWindow {
         // The menu bar: tier 3 ([119], [120]), every command with its key.
         // Last, so its menus draw over everything; its titles sit in the
         // top bar's room for them (`menu-slot`).
+        // The Select slot's flyout ([130]), beside the tool bar.
+        select-flyout := ZFlyout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            items: root.select-members;
+            closed => { keys.focus(); }
+            chosen(id) => { root.select-chosen(id); }
+        }
+
         menubar := ZMenuBar {
             x: 0;
             y: 0;

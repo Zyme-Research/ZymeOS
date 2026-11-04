@@ -1,7 +1,8 @@
 //! Z's own settings file, `<config>/zyme/z.json`, beside the central
 //! `io.json` (which holds only folders). Each part of Z keeps its own key in
-//! it: `new`, the size New offers (`size`), and `toolbar`, the tools' order
-//! and the hidden ones ([105], `toolbar`). A part rewrites only its key;
+//! it: `new`, the size New offers (`size`), `toolbar`, the tools' order
+//! and the hidden ones ([105], `toolbar`), and `select`, the selection tool
+//! the Select slot shows ([130], `toolbar` too). A part rewrites only its key;
 //! whatever else the file holds stays.
 
 use std::fs;
