@@ -55,6 +55,7 @@ pub fn item(id: &str) -> Option<Item> {
         "file.save" => key(Action::Save),
         "file.save-as" => key(Action::SaveAs),
         "file.export" => key(Action::Export),
+        "file.export-layer" => key(Action::ExportLayer),
         "file.settings" => Some(Item::Settings),
         "edit.undo" => canvas(CanvasKey::Undo),
         "edit.redo" => canvas(CanvasKey::Redo),

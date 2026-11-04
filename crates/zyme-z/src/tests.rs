@@ -666,12 +666,13 @@ fn the_selection_tools_keep_their_own_settings() {
     assert_eq!(studio.modes().0.len(), 0);
 }
 
-/// Export as PNG ([91]): the whole layer and then a selection's part, each
-/// trimmed with its alpha, straight into Z's output folder (made though it
-/// was missing), named for the layer and the stamp, a second in the same
-/// second taking `-2`; nothing showing writes nothing and says so.
+/// Export layer as PNG ([91], its own item since [127]): the whole layer
+/// and then a selection's part, each trimmed with its alpha, straight into
+/// Z's output folder (made though it was missing), named for the layer and
+/// the stamp, a second in the same second taking `-2`; nothing showing
+/// writes nothing and says so.
 #[test]
-fn export_writes_the_layer_or_the_selection_trimmed() {
+fn export_layer_writes_the_layer_or_the_selection_trimmed() {
     use zyme_canvas::Combine;
     let (config, dir) = scratch("export");
     let (io, _) = config.join(SLUG, true);
@@ -679,11 +680,17 @@ fn export_writes_the_layer_or_the_selection_trimmed() {
     std::fs::remove_dir_all(&output).expect("output gone");
     let mut studio = Studio::new(Some(io), Remembered::open(None));
     let key = |studio: &mut Studio| {
-        let press = zyme_canvas::keys::KeyPress { text: "W".into(), command: true, shift: true, ..Default::default() };
+        let press = zyme_canvas::keys::KeyPress {
+            text: "W".into(),
+            command: true,
+            shift: true,
+            alt: true,
+            ..Default::default()
+        };
         studio.key(keys::dispatch(&press, studio.context(false, false, false)).expect("taken"))
     };
-    assert_eq!(key(&mut studio), Then::Export);
-    assert!(studio.export("s".to_owned()).is_none());
+    assert_eq!(key(&mut studio), Then::Export(true));
+    assert!(studio.export_layer("s".to_owned()).is_none());
     assert_eq!(studio.status, "Import or open a picture first.");
 
     // A 60 × 50 layer, transparent but for an opaque 20 × 10 block at
@@ -699,8 +706,9 @@ fn export_writes_the_layer_or_the_selection_trimmed() {
     let rect = studio.canvas.piece.layer_rect();
 
     let run = |studio: &mut Studio| {
-        let job = studio.export("20261027-120000".to_owned()).expect("a job");
-        assert!(studio.export("x".to_owned()).is_none(), "one at a time");
+        let job = studio.export_layer("20261027-120000".to_owned()).expect("a job");
+        assert!(studio.export_layer("x".to_owned()).is_none(), "one at a time");
+        assert!(studio.export("x".to_owned()).is_none(), "one at a time, of either");
         let result = job.run();
         studio.exported(result);
         let name = studio.status.strip_prefix("Exported ").expect("confirmed").to_owned();
@@ -738,9 +746,80 @@ fn export_writes_the_layer_or_the_selection_trimmed() {
         image::Luma([if x as i32 - rect.x0 == 1 && y as i32 - rect.y0 == 1 { 255 } else { 0 }])
     });
     assert!(studio.canvas.select(mask, Combine::Replace));
-    assert!(studio.export("s".to_owned()).is_none());
+    assert!(studio.export_layer("s".to_owned()).is_none());
     assert!(studio.status.starts_with("Nothing of this layer shows"), "{}", studio.status);
     assert_eq!(std::fs::read_dir(&output).expect("output").count(), 2);
+}
+
+/// Export as PNG ([127]): the whole canvas, every visible layer through
+/// its mask, blend mode, opacity and HSL, at canvas size with its alpha
+/// and untrimmed, equal to `zyme-format`'s flatten of the piece, whatever
+/// is selected; named `untitled` until the piece is saved, then after it.
+#[test]
+fn export_writes_the_whole_canvas_flattened() {
+    use zyme_canvas::Combine;
+    let (config, dir) = scratch("export-canvas");
+    let (io, _) = config.join(SLUG, true);
+    let output = dir.join("Zyme/Z");
+    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    let press = zyme_canvas::keys::KeyPress { text: "W".into(), command: true, shift: true, ..Default::default() };
+    let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+    assert_eq!(studio.key(action), Then::Export(false));
+    assert!(studio.export("s".to_owned()).is_none());
+    assert_eq!(studio.status, "Import or open a picture first.");
+
+    // Three layers on the canvas, none covering all of it: an opaque one,
+    // a half-transparent multiplied one with its hue turned, and a masked
+    // one at 60 %, with a hidden one on top.
+    let size = studio.canvas.piece.size();
+    let block = |w: u32, h: u32, colour: [u8; 4]| RgbaImage::from_pixel(w, h, image::Rgba(colour));
+    studio.canvas.piece.place("base".to_owned(), block(size.0 / 2, size.1 / 2, [40, 160, 220, 255]), String::new());
+    studio.canvas.piece.place("tint".to_owned(), block(size.0 / 2, size.1 / 3, [250, 120, 30, 128]), String::new());
+    let tint = studio.canvas.piece.current().expect("current");
+    {
+        let props = &mut studio.canvas.piece.doc.layers[tint].props;
+        props.blend = Blend::Multiply;
+        props.x += 7;
+        props.hsl = Hsl { hue: 40.0, ..props.hsl };
+    }
+    studio.canvas.piece.place("masked".to_owned(), block(size.0 / 3, size.1 / 3, [10, 200, 90, 255]), String::new());
+    let masked = studio.canvas.piece.current().expect("current");
+    let (w, h) = (size.0 / 3, size.1 / 3);
+    let mask = image::GrayImage::from_fn(w, h, |x, _| image::Luma([(x * 255 / w) as u8]));
+    {
+        let layer = &mut studio.canvas.piece.doc.layers[masked];
+        layer.props.opacity = 0.6;
+        layer.props.y -= 11;
+        layer.mask = Some(zyme_format::Mask::new(0, 0, mask, 0));
+    }
+    studio.canvas.piece.place("hidden".to_owned(), block(size.0, size.1, [255, 0, 0, 255]), String::new());
+    let hidden = studio.canvas.piece.current().expect("current");
+    studio.canvas.piece.doc.layers[hidden].props.visible = false;
+    // A selection doesn't narrow it.
+    let selected = image::GrayImage::from_fn(size.0, size.1, |x, _| image::Luma([if x < 10 { 255 } else { 0 }]));
+    assert!(studio.canvas.select(selected, Combine::Replace));
+
+    let flat = zyme_format::flatten(&studio.canvas.piece.doc);
+    assert!(flat.pixels().any(|p| p[3] == 0), "some of the canvas is transparent");
+    let run = |studio: &mut Studio| {
+        let job = studio.export("20261104-120000".to_owned()).expect("a job");
+        assert!(studio.export_layer("x".to_owned()).is_none(), "one at a time, of either");
+        let result = job.run();
+        studio.exported(result);
+        let name = studio.status.strip_prefix("Exported ").expect("confirmed").to_owned();
+        (name.clone(), image::open(output.join(&name)).expect("a png").to_rgba8())
+    };
+    let (name, written) = run(&mut studio);
+    assert_eq!(name, "untitled-20261104-120000.png");
+    assert_eq!(written.dimensions(), size, "canvas size, untrimmed");
+    assert!(written == flat, "the flatten, pixel for pixel");
+
+    // Saved, it's named after the piece.
+    let saved = dir.join("my piece.zyme");
+    studio.canvas.piece.save(Some(&saved)).expect("saved");
+    let (name, written) = run(&mut studio);
+    assert_eq!(name, "my piece-20261104-120000.png");
+    assert!(written == flat);
 }
 
 /// Layer masks through Z ([85]): Add from the selection, the mask's
@@ -2025,7 +2104,7 @@ fn a_dragged_row_and_a_lift_carry_what_export_writes() {
     let rect = studio.canvas.piece.layer_rect();
 
     let exported = |studio: &mut Studio| {
-        let job = studio.export(zyme_io::stamp_now()).expect("a job");
+        let job = studio.export_layer(zyme_io::stamp_now()).expect("a job");
         let path = job.run().expect("written");
         studio.exported(Ok(path.clone()));
         std::fs::read(path).expect("exported")

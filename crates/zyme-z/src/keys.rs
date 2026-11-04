@@ -7,7 +7,8 @@
 //! for Marquee and Lasso, Q and A for Quick and Wand, U for Shape, Enter to
 //! close a polygon or magnetic lasso or (with Shift, Mod or both) commit a placed shape,
 //! Backspace (or Delete) taking a magnetic lasso's last anchor off mid-trace, Mod + Shift + W for
-//! Export as PNG (Photoshop's Export As, without its Alt), Mod + Shift + O for Cut out subject, and X, while a mask is targeted, switching Erase between
+//! Export as PNG, the whole canvas (Photoshop's Export As, without its Alt), Mod + Alt + Shift + W
+//! for Export layer as PNG ([127], Z's one Alt key: `alt`), Mod + Shift + O for Cut out subject, and X, while a mask is targeted, switching Erase between
 //! hiding and restoring (Photoshop's swap of black and white), Y switching
 //! Mirror on and off and Shift + Y for Mirror duplicate ([89]), and H and
 //! Shift + H for Flip horizontal and Flip vertical ([90]), Photoshop's
@@ -92,8 +93,11 @@ pub enum Action {
     SaveAs,
     /// The size sheet, for Canvas size.
     CanvasSize,
-    /// Export as PNG: the selection's part of the layer, or the layer.
+    /// Export as PNG: the whole canvas, flattened ([127]).
     Export,
+    /// Export layer as PNG: the selection's part of the layer, or the
+    /// layer, trimmed ([91]).
+    ExportLayer,
     /// Cut out subject: the current layer's subject, selected.
     CutOut,
     /// On a mask, Erase switches between hiding and restoring.
@@ -117,6 +121,11 @@ pub enum Action {
 
 /// What a key-down does here, or `None` for a key nothing takes.
 pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
+    // The shared dispatcher declines every Alt key (§3.4); Z's one is
+    // taken here, after the panels, which swallow it as any other.
+    if press.alt && !press.typing {
+        return panel(press, &context).or_else(|| alt(press));
+    }
     let scopes: [Scope<Context, Action>; 3] = [panel, tool, window];
     keys::dispatch(press, &context, &scopes)
 }
@@ -144,6 +153,12 @@ fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
         return Some(if escape { Action::CloseSheet } else { Action::Swallow });
     }
     (context.settings && escape).then_some(Action::CloseSettings)
+}
+
+/// Z's Alt keys: Mod + Alt + Shift + W for Export layer as PNG
+/// (Photoshop's Export As, with its Alt).
+fn alt(press: &KeyPress) -> Option<Action> {
+    (press.command && press.shift && press.text.eq_ignore_ascii_case("w")).then_some(Action::ExportLayer)
 }
 
 /// The tool in hand: the canvas's Esc and size keys, Enter closing a
@@ -220,7 +235,8 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.extend(keys::merge_sheet());
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
     rows.push(row(&format!("{MOD}+Shift+O"), "Cut out subject: select the current layer's subject"));
-    rows.push(row(&format!("{MOD}+Shift+W"), "Export as PNG: the selection, or the layer, trimmed"));
+    rows.push(row(&format!("{MOD}+Shift+W"), "Export as PNG: the whole canvas"));
+    rows.push(row(&format!("{MOD}+Alt+Shift+W"), "Export layer as PNG: the selection, or the layer, trimmed"));
     rows.push(row(&format!("{MOD}+U"), "Hue/Saturation of the selected layers"));
     rows.push(row("Shift+click a mask", "Disable or enable the layer's mask"));
     rows.push(row("Alt+click a mask  \\", "View the mask alone, or the piece again"));
@@ -404,11 +420,24 @@ mod tests {
     }
 
     /// Export as PNG moved to Mod + Shift + W ([103]) when Mod + E became
-    /// Merge down; Mod + W alone is nothing.
+    /// Merge down; Mod + W alone is nothing. Since [127] it's the whole
+    /// canvas, and Mod + Alt + Shift + W the layer; Alt with anything else
+    /// is still nothing.
     #[test]
     fn mod_shift_w_exports() {
         let export = KeyPress { command: true, shift: true, ..press("W") };
         assert_eq!(dispatch(&export, Context::default()), Some(Action::Export));
+        let layer = KeyPress { alt: true, ..export.clone() };
+        assert_eq!(dispatch(&layer, Context::default()), Some(Action::ExportLayer));
+        assert_eq!(dispatch(&layer, Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+        assert_eq!(dispatch(&KeyPress { typing: true, ..layer.clone() }, Context::default()), None);
+        assert_eq!(dispatch(&KeyPress { alt: true, ..press("e") }, Context::default()), None);
+        assert_eq!(dispatch(&KeyPress { alt: true, command: true, ..press("w") }, Context::default()), None);
+        assert!(
+            sheet()
+                .iter()
+                .any(|(keys, what)| *keys == format!("{MOD}+Alt+Shift+W") && what.starts_with("Export layer"))
+        );
         assert_eq!(dispatch(&KeyPress { command: true, ..press("w") }, Context::default()), None);
         assert_eq!(
             dispatch(&press("e"), Context::default()),

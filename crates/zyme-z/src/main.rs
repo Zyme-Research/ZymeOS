@@ -23,9 +23,10 @@
 //! Cut out subject (Mod + Shift + O, and Select ▸) runs `zyme-matte`
 //! on the current layer on a thread of its own and leaves its subject as
 //! an ordinary selection, to refine and then cut or copy (`subject`).
-//! Export as PNG (Mod + Shift + W, and File ▸) writes what's selected of
-//! the current layer, or the whole layer, trimmed and with its alpha,
-//! straight into the output folder (`export`).
+//! Export as PNG (Mod + Shift + W, and File ▸) writes the whole canvas,
+//! flattened, and Export layer as PNG (Mod + Alt + Shift + W, and File ▸)
+//! what's selected of the current layer, or the whole layer, trimmed;
+//! both with their alpha, straight into the output folder (`export`).
 //! Layer masks ([85]): each layer row shows its pixels and, if it has one,
 //! its mask (`thumb`); clicking the mask's thumbnail targets it, and then
 //! every brush paints the mask (Erase hides, or with Restore, X, shows),
@@ -158,6 +159,10 @@ const OPENS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "zyme"];
 /// tick Files follows it on.
 const TICK: Duration = Duration::from_secs(1);
 
+/// Export as PNG's name for a piece not yet saved, as the save dialog
+/// offers `untitled.zyme`.
+const UNTITLED: &str = "untitled";
+
 struct Studio {
     /// The piece, the camera, the tool in hand and the gesture. No budget,
     /// and undo on.
@@ -170,7 +175,7 @@ struct Studio {
     importing: bool,
     /// The save dialog is open.
     asking_where: bool,
-    /// A part is being written by Export as PNG: one at a time.
+    /// Export as PNG or Export layer as PNG is writing: one at a time.
     exporting: bool,
     /// What a press offers to drag out of Z as PNGs ([117]).
     outbox: drag::Outbox,
@@ -205,7 +210,8 @@ enum Then {
     Open,
     /// Save, or Save As (`true`).
     Save(bool),
-    Export,
+    /// Export as PNG (the canvas) or Export layer as PNG (`true`).
+    Export(bool),
     CutOut,
     /// Open (`true`) or close the Keys sheet.
     Sheet(bool),
@@ -627,9 +633,10 @@ impl Studio {
             // As a save waits, so does Canvas size: a drag lands first.
             Action::CanvasSize if self.canvas.pressing() => Then::Nothing,
             Action::CanvasSize => Then::SizeSheet(true),
-            // Export reads the layer as a save does, and a drag lands first.
-            Action::Export if self.canvas.pressing() => Then::Nothing,
-            Action::Export => Then::Export,
+            // Export reads the piece as a save does, and a drag lands first.
+            Action::Export | Action::ExportLayer if self.canvas.pressing() => Then::Nothing,
+            Action::Export => Then::Export(false),
+            Action::ExportLayer => Then::Export(true),
             // Cut out subject copies the layer as Export reads it.
             Action::CutOut if self.canvas.pressing() => Then::Nothing,
             Action::CutOut => Then::CutOut,
@@ -1120,11 +1127,34 @@ impl Studio {
         done
     }
 
-    /// Export as PNG: what the worker needs to write the selection's part
-    /// of the current layer, or the whole layer, at `stamp`. Nothing to
-    /// write (no layer, nothing showing) says so on the status line and
-    /// writes nothing.
+    /// Export as PNG ([127]): what the worker needs to write the whole
+    /// canvas, flattened, at `stamp`, named after the piece (`untitled`
+    /// until it's saved). A copy of the piece goes, and the worker
+    /// flattens it. With no layer, says so and writes nothing.
     fn export(&mut self, stamp: String) -> Option<export::Job> {
+        if self.exporting || self.canvas.pressing() {
+            return None;
+        }
+        self.confirm_new = false;
+        let piece = &self.canvas.piece;
+        if piece.layer().is_none() {
+            self.status = "Import or open a picture first.".to_owned();
+            return None;
+        }
+        let name = piece
+            .saved_to
+            .as_ref()
+            .and_then(|path| path.file_stem())
+            .map_or_else(|| UNTITLED.to_owned(), |stem| export::stem_or(&stem.to_string_lossy(), UNTITLED));
+        let what = export::What::Canvas(piece.doc.clone());
+        self.export_to(what, name, stamp)
+    }
+
+    /// Export layer as PNG ([91]): what the worker needs to write the
+    /// selection's part of the current layer, or the whole layer, at
+    /// `stamp`. Nothing to write (no layer, nothing showing) says so on
+    /// the status line and writes nothing.
+    fn export_layer(&mut self, stamp: String) -> Option<export::Job> {
         if self.exporting || self.canvas.pressing() {
             return None;
         }
@@ -1142,6 +1172,12 @@ impl Studio {
             };
             return None;
         };
+        self.export_to(export::What::Part(pixels), name, stamp)
+    }
+
+    /// Either export's job, bound for the output folder; with no home
+    /// folder, says so.
+    fn export_to(&mut self, what: export::What, name: String, stamp: String) -> Option<export::Job> {
         let Some(io) = &mut self.io else {
             self.status = "No home folder to export to.".to_owned();
             return None;
@@ -1152,10 +1188,10 @@ impl Studio {
         let folder = io.folders().output.clone();
         self.exporting = true;
         self.status = format!("Exporting {name}…");
-        Some(export::Job { pixels, folder, name, stamp })
+        Some(export::Job { what, folder, name, stamp })
     }
 
-    /// Export as PNG finished: the status line names the file.
+    /// An export finished: the status line names the file.
     fn exported(&mut self, result: Result<PathBuf, String>) {
         self.exporting = false;
         self.status = match result {
@@ -1837,12 +1873,14 @@ fn wire_drags(app: &App, studio: &Rc<RefCell<Studio>>) {
     }
 }
 
-/// Export as PNG: the part is cut on the UI thread (a few milliseconds),
-/// then encoded and written on a thread of its own.
-fn export_png(app: &App, studio: &Rc<RefCell<Studio>>) {
+/// Export as PNG, or Export layer as PNG (`layer`): a layer's part is cut
+/// on the UI thread (a few milliseconds), the piece copied there; the
+/// flattening, encoding and writing happen on a thread of their own.
+fn export_png(app: &App, studio: &Rc<RefCell<Studio>>, layer: bool) {
     let job = {
         let mut s = studio.borrow_mut();
-        let job = s.export(zyme_io::stamp_now());
+        let stamp = zyme_io::stamp_now();
+        let job = if layer { s.export_layer(stamp) } else { s.export(stamp) };
         show(app, &s);
         let Some(job) = job else { return };
         job
@@ -1945,7 +1983,7 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
         Then::Import => import(app, studio),
         Then::Open => open_image(app, studio),
         Then::Save(ask) => save(app, studio, ask),
-        Then::Export => export_png(app, studio),
+        Then::Export(layer) => export_png(app, studio, layer),
         Then::CutOut => cut_out(app, studio),
         Then::Sheet(open) => app.set_keys_open(open),
         Then::SizeSheet(true) => open_size_sheet(app, &studio.borrow(), true),

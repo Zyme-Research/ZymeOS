@@ -1,6 +1,6 @@
 //! Drag out ([117]): a layer row, or with Move a Mod + drag inside the
 //! selection, dragged out of Z lands on Files or the desktop as a PNG.
-//! What it carries is what Export as PNG would write (`export::encode`):
+//! What it carries is what Export layer as PNG would write (`export::encode`):
 //! the layer's pixels as they show (its mask applied), with a selection
 //! only what it selects, trimmed to where anything shows, with alpha.
 //!
@@ -35,7 +35,7 @@ pub struct Part {
 }
 
 /// A part's pixels: cut already (the selection's, by `Canvas::part`, as
-/// Export as PNG cuts it), or a whole layer as it was at the press, cut on
+/// Export layer as PNG cuts it), or a whole layer as it was at the press, cut on
 /// the writer's thread.
 pub enum Pixels {
     Cut(RgbaImage),
@@ -43,7 +43,7 @@ pub enum Pixels {
 }
 
 impl Pixels {
-    /// What Export as PNG writes of them, a whole layer cut as with nothing
+    /// What Export layer as PNG writes of them, a whole layer cut as with nothing
     /// selected (`selection::part`, as `Canvas::part`); `None` if nothing
     /// of it shows.
     fn cut(self) -> Option<RgbaImage> {

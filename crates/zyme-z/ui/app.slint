@@ -18,7 +18,8 @@
 // while something is selected its right end adds Deselect, Invert, Mask,
 // Copy up, Cut up and Delete. The menu bar (tier 3, `ZMenuBar`) has every
 // command with its key: File (New…, Open image… chosen in Files' picker,
-// Import at random, Save, Save As…, Export as PNG, Settings…), Edit (Undo,
+// Import at random, Save, Save As…, Export as PNG, Export layer as PNG,
+// Settings…), Edit (Undo,
 // Redo, Cut and Copy to a new layer, Clear, Keys…), Image (Canvas size…,
 // Mirror ▸ on or off, its axis and Mirror duplicate), Layer (Duplicate,
 // Delete, Add mask, Mask ▸, Flip, Arrange ▸, Merge, Flatten) and Select
@@ -2001,6 +2002,7 @@ export component App inherits AppWindow {
                         { id: "file.save", label: "Save", shortcut: root.mod-name + "+S", enabled: true },
                         { id: "file.save-as", label: "Save As…", shortcut: root.mod-name + "+Shift+S", enabled: true },
                         { id: "file.export", label: "Export as PNG", shortcut: root.mod-name + "+Shift+W", enabled: root.has-layer },
+                        { id: "file.export-layer", label: "Export layer as PNG", shortcut: root.mod-name + "+Alt+Shift+W", enabled: root.has-layer },
                         { separator: true },
                         { id: "file.settings", label: "Settings…", enabled: true },
                     ],

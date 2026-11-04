@@ -10,6 +10,17 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [127] #210 — Z: Export as PNG writes the whole canvas; layer export becomes its own item (2026-11-04)
+What: Z 0.25.0. File ▸ Export as PNG (Mod + Shift + W) writes the whole canvas flattened (`zyme_format::flatten` of a copy of the piece, on the worker thread), canvas-sized, alpha, untrimmed, as `<piece name, or untitled>-<UTC stamp>.png`. [91]'s behaviour is File ▸ Export layer as PNG (Mod + Alt + Shift + W), unchanged. Both share the output folder, naming, collision rule, worker and confirmation; one at a time across both. A test compares the written PNG with `zyme-format`'s flatten of a masked, multiplied, HSL-shifted, part-opacity piece with a hidden layer; [91]'s test runs on the layer item.
+Where: PR (fix/127-export-whole-canvas)
+Choices:
+- Layer export key: Mod + Alt + Shift + W, Photoshop's Export As (Mod + Shift + W is that key without its Alt). Z's first Alt key (`core/app-feel.md` §3.4 allows Alt with Mod): taken in Z's own `keys::dispatch` after the panels (so the Keys sheet still swallows it) and before the shared dispatcher, which still declines Alt; noted in §3.4.
+- Unsaved piece: `untitled-<stamp>.png`, as the save dialog offers `untitled.zyme`; a saved piece uses its file stem through the same sanitising as layer names (`export::stem_or`).
+- No layers: Export as PNG says "Import or open a picture first." and writes nothing, as the layer export did, rather than writing an empty transparent canvas. A selection doesn't narrow the canvas export.
+- The piece is cloned on the UI thread (a memcpy) and flattened on the worker, so a big piece doesn't stall the window.
+- Drags out ([117]) still carry what Export layer as PNG writes.
+Files: crates/zyme-z/src/{export,main,keys,menus,drag,tests}.rs, crates/zyme-z/ui/app.slint, crates/zyme-z/Cargo.toml, components.md, apps/z.md, core/app-feel.md, decisions-log.md
+
 ## [126] #209 — Look: open in a window, F toggles fullscreen (2026-11-04)
 What: Files (0.20.1) starts Look without `--fullscreen`, so a double-click on a picture opens Look in a window and one Esc closes it; F toggles fullscreen both ways and Esc in fullscreen leaves it first, as before. Look 0.1.2: docs, `.desktop` comment and package description no longer say fullscreen; a test that it opens windowed and one Esc closes it.
 Where: PR (fix/126-look-windowed)

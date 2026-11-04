@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-04 — Z's Export as PNG writes the whole canvas
+
+*[127] (#210). Changes [91] (#138): its behaviour moves to a second item.*
+
+- **[decided]** **File ▸ Export as PNG (Mod + Shift + W) writes the whole canvas flattened**, at canvas size, with alpha, untrimmed, named `<piece name, or untitled>-<UTC stamp>.png`. *Someone who reaches for "Export as PNG" expects the whole picture, not the current layer.*
+- **[decided]** **[91]'s layer export becomes File ▸ Export layer as PNG**, unchanged: the selection from the current layer, or the layer, trimmed. Both write straight into the output folder, no dialog.
+- The layer export's key is **Mod + Alt + Shift + W** (the executor's choice: Photoshop's Export As key, Z's first Alt key under `core/app-feel.md` §3.4); an unsaved piece's file is `untitled-<stamp>.png`, as the save dialog offers `untitled.zyme`.
+
+---
+
 ## 2026-11-04 — Look opens in a window
 
 *[126] (#209). Changes [111]'s "starts fullscreen when opened from Files".*
