@@ -1,6 +1,6 @@
 [package]
 name = "zyme-shell"
-version = "0.9.0"
+version = "0.9.1"
 description = "Zyme OS desktop shell: desktop, top bar, taskbar and start menu"
 edition.workspace = true
 license.workspace = true
@@ -14,10 +14,9 @@ zyme-app.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The desktop: the platform's Desktop folder, read and ordered the way the
 # file browser reads it, with the thumbnails (and cache) it shares with
-# Files. Files open in the platform's default app, as in zyme-files.
+# Files. Files open in their default app through zyme-files' opener.
 # Without Files' Pull: the desktop links no HTTP client.
 dirs = "7"
-open = "5"
 zyme-files = { path = "../zyme-files", default-features = false }
 zyme-thumbs = { path = "../zyme-thumbs" }
 # Where ~/Zyme is, which the launcher opens Files on.

@@ -290,8 +290,8 @@ impl Shell {
     }
 
     /// A double-click on the desktop. The launcher opens Files on `~/Zyme`, the Trash opens Files on the trash, a folder opens in
-    /// Files, a file in the platform's default
-    /// app (as zyme-files opens it).
+    /// Files, a file in its default app (`zyme_files::opener`, as Files
+    /// opens it).
     fn open_icon(&self, index: usize) {
         let opening = self.desktop.borrow().opening(index);
         if let Some(opening) = opening {
@@ -692,7 +692,7 @@ fn cell_of(value: i32) -> u32 {
 }
 
 fn open_path(path: &Path) {
-    if let Err(err) = open::that_detached(path) {
+    if let Err(err) = zyme_files::opener::open(path) {
         eprintln!("zyme-shell: could not open {}: {err}", path.display());
     }
 }

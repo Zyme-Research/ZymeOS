@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-03 — A packaged text editor: mousepad
+
+*[124] (#184), spawned from [113] Text editor (#174).*
+
+- **[decided]** **The text editor is Debian's mousepad (GTK3), packaged, not built.** It's in `zyme-desktop`'s depends, listed in the start menu as Text Editor, and the session's default for text in `/etc/xdg/zyme-mimeapps.list`, beside Look's pictures. *Small, and enough for notes, prompts and configs; building Zyme's own is revisited only if it earns a place.* → `components.md` (Text editor)
+- **[decided]** **The contained world on macOS and Windows uses the platform's editor for now**, through the platform's opener; mousepad is Linux only, as foot is. → `components.md`
+- Files and the desktop open a file that isn't a folder or a picture through `zyme_files::opener`: on Linux it reads the MIME apps lists and `.desktop` files itself, the 13 October "Zyme's own registry" (the ISO still has no `xdg-utils`), a type by extension or sniffed as UTF-8, every textual type falling back to `text/plain`; elsewhere, and where no default is listed, the platform's opener (`open`). The shell reads a `.desktop` file's `StartupWMClass` as the app's id, so a packaged app whose Wayland app_id can't be chosen (mousepad's is `org.xfce.mousepad`) still matches its taskbar cell. *Executor's choices.* → `crates/zyme-files/src/opener.rs`, `crates/zyme-shell/src/apps.rs`
+
+---
+
 ## 2026-11-03 — Viz, a reference board, saved as `.zyme` with layer transforms
 
 *[123] (#183), spawned from [112] Reference board (#173).*

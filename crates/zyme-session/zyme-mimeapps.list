@@ -6,3 +6,9 @@
 image/png=zyme-look.desktop
 image/jpeg=zyme-look.desktop
 image/webp=zyme-look.desktop
+# Text in mousepad (zyme-desktop depends on it). Files falls back to
+# text/plain for any textual type not named here, as GLib does.
+text/plain=org.xfce.mousepad.desktop
+text/markdown=org.xfce.mousepad.desktop
+application/json=org.xfce.mousepad.desktop
+application/toml=org.xfce.mousepad.desktop

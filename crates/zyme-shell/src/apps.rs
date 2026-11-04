@@ -13,8 +13,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
 pub struct AppInfo {
-    /// The `.desktop` file name without its extension. A Wayland window's
-    /// app_id names its app the same way.
+    /// The `.desktop` file name without its extension, or its
+    /// `StartupWMClass` when it has one: a Wayland window's app_id names its
+    /// app the same way. A packaged app whose app_id can't be chosen
+    /// (mousepad's is `org.xfce.mousepad`) names it there.
     pub id: String,
     pub name: String,
     pub glyph: String,
@@ -103,7 +105,7 @@ fn workspace_crates() -> Vec<PathBuf> {
 /// not a visible Zyme application.
 fn parse(id: &str, text: &str) -> Option<AppInfo> {
     let mut in_entry = false;
-    let (mut name, mut glyph, mut exec) = (None, None, None);
+    let (mut name, mut glyph, mut exec, mut window) = (None, None, None, None);
     let mut application = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -119,12 +121,14 @@ fn parse(id: &str, text: &str) -> Option<AppInfo> {
             ("Name", value) => name = Some(value.to_owned()),
             ("Exec", value) => exec = Some(exec_args(value)),
             ("X-Zyme-Glyph", value) => glyph = Some(value.to_owned()),
+            ("StartupWMClass", value) => window = Some(value.to_owned()),
             ("NoDisplay" | "Hidden", "true") => return None,
             _ => {}
         }
     }
     let exec = exec.filter(|args| !args.is_empty())?;
-    application.then_some(AppInfo { id: id.to_owned(), name: name?, glyph: glyph?, exec })
+    let id = window.unwrap_or_else(|| id.to_owned());
+    application.then_some(AppInfo { id, name: name?, glyph: glyph?, exec })
 }
 
 /// Splits an Exec line into arguments and drops field codes (`%f`, `%U`…),
@@ -149,6 +153,15 @@ mod tests {
         assert_eq!(app.name, "Zyme Hello");
         assert_eq!(app.glyph, "He");
         assert_eq!(app.exec, ["zyme-hello", "--window"]);
+    }
+
+    #[test]
+    fn a_window_class_names_the_app() {
+        let app = parse(
+            "zyme-text-editor",
+            "[Desktop Entry]\nType=Application\nName=Text\nExec=mousepad\nStartupWMClass=org.xfce.mousepad\nX-Zyme-Glyph=Tx\n",
+        );
+        assert_eq!(app.expect("a Zyme app").id, "org.xfce.mousepad");
     }
 
     #[test]

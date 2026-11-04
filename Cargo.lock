@@ -7069,7 +7069,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.19.3"
+version = "0.20.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7168,21 +7168,20 @@ dependencies = [
 
 [[package]]
 name = "zyme-session"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "zyme-io",
 ]
 
 [[package]]
 name = "zyme-shell"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chrono",
  "dirs",
  "futures-channel",
  "futures-core",
  "i-slint-backend-testing",
- "open",
  "pollster 1.0.1",
  "raw-window-handle",
  "serde",

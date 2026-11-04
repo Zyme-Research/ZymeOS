@@ -1076,7 +1076,7 @@ impl Browser {
         } else if entry.viewable() {
             let path = entry.path.clone();
             self.look_at(path);
-        } else if let Err(err) = open::that_detached(&entry.path) {
+        } else if let Err(err) = zyme_files::opener::open(&entry.path) {
             self.error = format!("can't open {}: {err}", entry.name);
         }
     }

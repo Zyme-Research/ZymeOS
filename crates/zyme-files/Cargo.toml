@@ -1,6 +1,6 @@
 [package]
 name = "zyme-files"
-version = "0.19.3"
+version = "0.20.0"
 description = "Zyme OS file browser: browse, open and choose files, in the desktop language"
 edition.workspace = true
 license.workspace = true
@@ -17,7 +17,8 @@ dirs = "7"
 # Delete moves to the trash: the freedesktop spec on Linux, the Recycle Bin and
 # the Bin on Windows and macOS.
 trash = "5"
-# Opening a file hands it to the platform's default app.
+# Opening a file hands it to the platform's default app where Files' own
+# opener (the freedesktop MIME apps lists, on Linux) finds none.
 open = "5"
 # Finished copies and thumbnails report back to the UI thread.
 futures-channel = "0.3"
