@@ -1,0 +1,8 @@
+# The aspell program and its English dictionary come in through Recommends
+# (mousepad → gspell → enchant → libaspell15). Rootless podman can't make device
+# nodes, so the chroot's /dev/null is a plain file; dictionaries-common's
+# aspell-autobuildhash reads it as a config file and fails the build. Enchant
+# spell-checks with hunspell-en-us instead.
+Package: aspell aspell-en
+Pin: release *
+Pin-Priority: -1
