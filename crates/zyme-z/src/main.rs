@@ -272,6 +272,9 @@ impl Studio {
         let mut canvas = Canvas::new(&tools::ALL, zyme_canvas::Unlimited, sizes.size()).with_undo(Cap::DEFAULT);
         // Move turns and distorts the layer too ([90]).
         canvas.transforms = true;
+        // A double-click picks the layer under it, and a click off every
+        // layer puts the handles away ([129]).
+        canvas.picks = true;
         // The shape library is `shapes` in `~/Zyme`, beside the folders
         // `io.json` names; without a home there are only the primitives.
         let shapes = shapes::Library::open(io.as_ref().map(|io| io.config().home().join(shapes::FOLDER)));
@@ -1417,10 +1420,10 @@ fn chosen(path: PathBuf) -> Drawn {
 }
 
 /// Move's line under its settings: what its handles, the corners and the
-/// keys do ([90]).
+/// keys do ([90]), and how a click picks or puts the handles away ([129]).
 fn move_hint() -> String {
     format!(
-        "Drag to move; a handle resizes (Shift keeps the aspect). Drag just outside a corner to turn (Shift snaps to 15°); {MOD} + drag a corner distorts it, {MOD} + Shift skews. H flips horizontal, Shift + H vertical."
+        "Drag to move; a handle resizes (Shift keeps the aspect). Drag just outside a corner to turn (Shift snaps to 15°); {MOD} + drag a corner distorts it, {MOD} + Shift skews. H flips horizontal, Shift + H vertical. Double-click a layer to pick it; click where none shows to hide the handles."
     )
 }
 
@@ -2273,6 +2276,19 @@ fn main() -> Result<(), slint::PlatformError> {
             show(&app, &s);
             show_camera(&app, &s.canvas);
             show_size(&app, &s.canvas);
+        });
+    }
+    {
+        // Move's double-click picks the layer under it ([129]).
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        state.on_double_clicked(move |x, y| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            if s.canvas.double_click(x, y) {
+                // The view of a mask ends when another layer is current.
+                redraw(&app, &mut s.canvas);
+                show(&app, &s);
+            }
         });
     }
     // The view's own callbacks (a drag's move, zoom, its size, the

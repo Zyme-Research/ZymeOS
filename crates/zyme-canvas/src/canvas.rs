@@ -64,10 +64,13 @@ enum Stroke {
     Reveal(Reveal),
     Smudge(Smudge),
     /// Move's press: the press, on the canvas, and each layer it moves
-    /// (the current one, or a group's, [102]) with its corner then.
+    /// (the current one, or a group's, [102]) with its corner then; and
+    /// whether it's still a click, the pointer never `outline::CLICK`
+    /// screen px from the press ([129]).
     Move {
         from: (f32, f32),
         starts: Vec<(usize, (i32, i32))>,
+        click: bool,
     },
     /// Move's press on one of the current layer's handles: a resize, free.
     Scale {
@@ -309,10 +312,19 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// the layer ([90], `transform`): off unless an app turns it on, so
     /// Promise's Move stays as it was.
     pub transforms: bool,
+    /// Move picks a layer by a double-click on it, and a click where no
+    /// layer shows puts its handles away ([129]): off unless an app turns
+    /// it on, so Promise's Move stays as it was.
+    pub picks: bool,
     /// A brush stroke on the current layer's mask: the mask as opaque grey
     /// (`mask::proxy`), which the stroke works and the mask is copied
     /// back from.
     mask_stroke: Option<RgbaImage>,
+    /// Move's handles are put away ([129]): a click where no layer shows
+    /// hides them, the current layer staying current; a press on a
+    /// selected layer's pixels, a double-click's pick, or taking Move up
+    /// again brings them back.
+    handles_hidden: bool,
 }
 
 /// How a selection tool's mask meets the selection, from the modifiers at
@@ -368,7 +380,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             placement: None,
             restore: false,
             transforms: false,
+            picks: false,
             mask_stroke: None,
+            handles_hidden: false,
         }
     }
 
@@ -396,6 +410,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.outline = None;
         self.placement = None;
         self.mask_stroke = None;
+        self.handles_hidden = false;
         self.camera.set_canvas(size.0, size.1);
         self.camera.fit();
         self.set_selection(None);
@@ -516,7 +531,33 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             self.placement = None;
         }
         self.tool = tool;
+        // Taking Move up again, from another tool or from itself, brings
+        // its handles back ([129]).
+        self.handles_hidden = false;
         true
+    }
+
+    /// A double-click at the screen point (`x`, `y`) with Move in hand
+    /// ([129], Photoshop's and Affinity's habit): the topmost layer that
+    /// shows there (`Piece::layer_at`) becomes the current layer, alone
+    /// (a multi-select gives way to it), with its handles shown. Where no
+    /// layer shows it does nothing: its clicks already put the handles
+    /// away. The view sends it after the second click's release, so no
+    /// gesture is under way. True if a layer was picked.
+    pub fn double_click(&mut self, x: f32, y: f32) -> bool {
+        if !self.picks || self.tool.kind() != Kind::Move || self.pressing() || self.hand_out() {
+            return false;
+        }
+        let (x, y) = self.camera.to_canvas(x, y);
+        let Some(index) = self.piece.layer_at(x, y) else { return false };
+        self.piece.choose(index);
+        self.handles_hidden = false;
+        true
+    }
+
+    /// Move's handles are put away by a click off every layer ([129]).
+    pub fn handles_hidden(&self) -> bool {
+        self.handles_hidden
     }
 
     /// Does what a key asks of the canvas. No key spends a use: the ones that
@@ -1028,7 +1069,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             Kind::Move => self.grip(x, y, command).or_else(|| {
                 let starts = self.piece.gesture_layers().into_iter().map(|index| (index, self.piece.rect_of(index)));
                 let starts = starts.map(|(index, rect)| (index, (rect.x0, rect.y0))).collect();
-                Some(Stroke::Move { from: (x, y), starts })
+                Some(Stroke::Move { from: (x, y), starts, click: true })
             }),
             Kind::Blur => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Blur(settings.radius), settings))),
             Kind::Noise => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Noise(fastrand::u64(..)), settings))),
@@ -1040,6 +1081,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         if self.stroke.is_none() {
             self.piece.end_step();
             return Pressed::Missed;
+        }
+        // A press on a selected layer's pixels brings Move's handles back
+        // ([129]); the hidden handles took no part in what it started.
+        if kind == Kind::Move && self.handles_hidden {
+            self.handles_hidden = !self.piece.selected().into_iter().any(|index| self.piece.shows_at(index, x, y));
         }
         // Every tool but a group's Move changes only the current layer, so
         // the ones under it stay flat for the whole gesture.
@@ -1494,7 +1540,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     pub fn grips(&self) -> Option<Rect> {
         // A group's are around all of its layers ([102]).
         let rect = self.piece.group_rect();
-        (self.tool.kind() == Kind::Move && self.piece.layer().is_some() && !rect.is_empty()).then_some(rect)
+        // Put away by a click off every layer, they're none ([129]).
+        let shown = self.tool.kind() == Kind::Move && !self.handles_hidden;
+        (shown && self.piece.layer().is_some() && !rect.is_empty()).then_some(rect)
     }
 
     /// The handle being dragged, if a layer resize is under way.
@@ -1575,7 +1623,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 self.piece.touch_layer(changed);
             }
             // Every layer it moves, by the same amount.
-            Stroke::Move { from, starts } => {
+            Stroke::Move { from, starts, click } => {
+                let reach = outline::CLICK / self.camera.zoom();
+                if (x - from.0).abs() >= reach || (y - from.1).abs() >= reach {
+                    *click = false;
+                }
                 let by = ((x - from.0).round() as i32, (y - from.1).round() as i32);
                 let mut moved = false;
                 for &(index, start) in starts.iter() {
@@ -1937,11 +1989,18 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 self.commit_pose(*posing);
                 false
             }
-            Stroke::Move { .. }
-            | Stroke::Outline
-            | Stroke::Wand { .. }
-            | Stroke::Quick { .. }
-            | Stroke::Place { .. } => false,
+            // A click where no layer shows puts Move's handles away
+            // ([129]); the current layer stays current. Only a click: a
+            // drag from there still moved the layer, as ever. The first
+            // click of a double-click on a layer's pixels never hides
+            // them, and the pick that follows shows them anyway.
+            Stroke::Move { from, click, .. } => {
+                if self.picks && click && self.piece.layer_at(from.0, from.1).is_none() {
+                    self.handles_hidden = true;
+                }
+                false
+            }
+            Stroke::Outline | Stroke::Wand { .. } | Stroke::Quick { .. } | Stroke::Place { .. } => false,
         };
         self.piece.end_step();
         if marked {
@@ -5760,5 +5819,124 @@ mod tests {
         assert_eq!(studio.piece.doc.layers.len(), 1);
         assert!(studio.piece.twin(0).is_none(), "unlinked");
         assert!(studio.piece.pose().is_none(), "its pose ended");
+    }
+
+    /// Four layers over the same 400 px square at (100, 100), bottom up: an
+    /// opaque one; one opaque on its left quarter and faint (alpha 20,
+    /// under `PICK_ALPHA`) elsewhere; one hidden; one masked out wholly.
+    /// And an opaque 100 px one at (700, 700) on top, current.
+    fn picking() -> Studio {
+        let mut studio = new_studio();
+        studio.picks = true;
+        let square = |name: &str, pixels: RgbaImage, studio: &mut Studio| {
+            studio.piece.place(name.to_owned(), pixels, String::new());
+            let layer = studio.piece.layer_mut().expect("placed");
+            (layer.props.x, layer.props.y) = (100, 100);
+        };
+        square("opaque", RgbaImage::from_pixel(400, 400, image::Rgba([40, 40, 40, 255])), &mut studio);
+        let faint = RgbaImage::from_fn(400, 400, |x, _| image::Rgba([90, 90, 90, if x < 100 { 255 } else { 20 }]));
+        square("faint", faint, &mut studio);
+        square("hidden", RgbaImage::from_pixel(400, 400, image::Rgba([0, 0, 0, 255])), &mut studio);
+        studio.piece.layer_mut().expect("placed").props.visible = false;
+        square("masked", RgbaImage::from_pixel(400, 400, image::Rgba([0, 0, 0, 255])), &mut studio);
+        studio.piece.layer_mut().expect("placed").mask = Some(zyme_format::Mask::new(0, 0, GrayImage::new(0, 0), 0));
+        studio.piece.place(
+            "top".to_owned(),
+            RgbaImage::from_pixel(100, 100, image::Rgba([200, 0, 0, 255])),
+            String::new(),
+        );
+        let layer = studio.piece.layer_mut().expect("placed");
+        (layer.props.x, layer.props.y) = (700, 700);
+        studio.camera.set_view(900.0, 800.0);
+        studio.camera.fit();
+        studio
+    }
+
+    fn click(studio: &mut Studio, (x, y): (f32, f32)) {
+        studio.press(x, y);
+        studio.release();
+    }
+
+    fn double_click(studio: &mut Studio, (x, y): (f32, f32)) -> bool {
+        click(studio, (x, y));
+        click(studio, (x, y));
+        let (sx, sy) = studio.camera.to_screen(x, y);
+        studio.double_click(sx, sy)
+    }
+
+    /// Picking ([129]): the topmost layer that shows at a point, past a
+    /// hidden one, one masked out and one too faint there.
+    #[test]
+    fn the_topmost_layer_that_shows_is_picked() {
+        let studio = picking();
+        assert_eq!(studio.piece.layer_at(150.0, 150.0), Some(1), "the faint layer's opaque quarter");
+        assert_eq!(studio.piece.layer_at(300.0, 300.0), Some(0), "through its faint part, the hidden and the masked");
+        assert_eq!(studio.piece.layer_at(750.0, 750.0), Some(4));
+        assert_eq!(studio.piece.layer_at(600.0, 300.0), None, "the paper");
+        assert_eq!(studio.piece.layer_at(-50.0, 300.0), None, "the pasteboard");
+        // A layer at a low opacity lets the pick through too.
+        let mut studio = picking();
+        studio.piece.doc.layers[1].props.opacity = 0.05;
+        assert_eq!(studio.piece.layer_at(150.0, 150.0), Some(0));
+    }
+
+    /// A double-click with Move makes the layer under it current, with its
+    /// handles, out of a multi-select too; on nothing it picks nothing.
+    /// No other tool picks.
+    #[test]
+    fn a_double_click_picks_the_layer_under_it() {
+        let mut studio = picking();
+        assert!(studio.piece.pick(1), "a multi-select of two");
+        assert!(double_click(&mut studio, (300.0, 300.0)));
+        assert_eq!((studio.piece.current(), studio.piece.selected()), (Some(0), vec![0]));
+        assert_eq!(studio.grips(), Some(Rect::sized(100, 100, 400, 400)), "its handles show at once");
+        assert!(!double_click(&mut studio, (600.0, 300.0)), "nothing there");
+        assert_eq!(studio.piece.current(), Some(0), "the current layer stays");
+        assert!(studio.handles_hidden(), "its clicks put the handles away");
+        assert!(double_click(&mut studio, (750.0, 750.0)));
+        assert!(!studio.handles_hidden(), "a pick shows them");
+        assert_eq!(studio.piece.layer_rect(), Rect::sized(700, 700, 100, 100), "the clicks moved nothing");
+        studio.tool = Kind::Erase;
+        let (x, y) = studio.camera.to_screen(150.0, 150.0);
+        assert!(!studio.double_click(x, y), "Move's alone");
+        assert_eq!(studio.piece.current(), Some(4));
+    }
+
+    /// A click where no layer shows hides the handles, the layer staying
+    /// current; a click on a layer that isn't current doesn't (the first
+    /// of a double-click). A press on the current layer's pixels, or
+    /// taking Move up again, brings them back, and a drag from nowhere
+    /// still moves the layer.
+    #[test]
+    fn a_click_off_every_layer_hides_the_handles() {
+        let mut studio = picking();
+        click(&mut studio, (300.0, 300.0));
+        assert!(!studio.handles_hidden(), "a layer shows there, if not the current one");
+        for at in [(600.0, 300.0), (-80.0, -80.0)] {
+            click(&mut studio, at);
+            assert!(studio.handles_hidden(), "{at:?}: the paper and the pasteboard hide them");
+            assert!(studio.grips().is_none() && studio.nodes().is_empty() && studio.corners().is_empty());
+            assert_eq!(studio.piece.current(), Some(4), "the layer stays current");
+            click(&mut studio, (750.0, 750.0));
+            assert!(!studio.handles_hidden(), "a press on its pixels brings them back");
+        }
+        click(&mut studio, (600.0, 300.0));
+        assert!(studio.choose_tool(Kind::Move), "Move again");
+        assert!(!studio.handles_hidden());
+        // A drag from the paper moves the layer, handles and all.
+        stroke(&mut studio, (600.0, 300.0), (640.0, 300.0));
+        assert!(!studio.handles_hidden(), "a drag isn't a click");
+        assert_eq!(studio.piece.layer_rect(), Rect::sized(740, 700, 100, 100));
+        // Hidden, a press where a handle was is a move, not a resize.
+        click(&mut studio, (600.0, 300.0));
+        stroke(&mut studio, (740.0, 700.0), (750.0, 700.0));
+        assert_eq!(studio.piece.layer_rect(), Rect::sized(750, 700, 100, 100), "moved, not resized");
+        // Without `picks` (Promise), Move is as it was.
+        let mut studio = picking();
+        studio.picks = false;
+        click(&mut studio, (600.0, 300.0));
+        assert!(!studio.handles_hidden());
+        assert!(!double_click(&mut studio, (300.0, 300.0)));
+        assert_eq!(studio.piece.current(), Some(4));
     }
 }

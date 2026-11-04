@@ -129,6 +129,10 @@ export global CanvasState {
     callback pressed(float, float, bool);
     callback moved(float, float);
     callback released();
+    // A left double-click, at its point: sent after the second click's
+    // `released`, so the press it ended is over (Z's Move picks the layer
+    // under it, [129]).
+    callback double-clicked(float, float);
     // Ctrl/Cmd + scroll at a point, by the wheel's vertical delta.
     callback zoomed(float, float, float);
     callback view-resized(float, float);
@@ -207,6 +211,9 @@ export component CanvasView inherits Rectangle {
     // A right-click in the view, at its point in the window, for the app's
     // own right-click menu (Z's, [121]). The canvas never sees it.
     callback context-menu(length, length);
+    // A double-click came before the up that ends its press, which passes
+    // it on (`CanvasState.double-clicked`).
+    private property <bool> doubled;
 
     // The crop matte's hole, the canvas on screen, held to a pixel past the
     // view on each side.
@@ -534,9 +541,16 @@ export component CanvasView inherits Rectangle {
                         CanvasState.pressed(self.mouse-x / 1px, self.mouse-y / 1px, event.modifiers.control);
                     } else if event.kind == PointerEventKind.up {
                         CanvasState.released();
+                        // Slint calls `double-clicked` before this up:
+                        // it's passed on after the release.
+                        if root.doubled {
+                            root.doubled = false;
+                            CanvasState.double-clicked(self.mouse-x / 1px, self.mouse-y / 1px);
+                        }
                     }
                 }
             }
+            double-clicked => { root.doubled = true; }
             moved => {
                 if self.pressed || CanvasState.tracing {
                     CanvasState.moved(self.mouse-x / 1px, self.mouse-y / 1px);

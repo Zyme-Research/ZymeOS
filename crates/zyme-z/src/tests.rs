@@ -2502,3 +2502,37 @@ fn the_hue_saturation_sheet_in_the_window() {
     assert!(!app.get_hsl_open());
     assert_eq!(hsl(), Hsl { hue: 90.0, saturation: 0.0, lightness: -25.0 }, "put back");
 }
+
+/// Move picks by double-click and puts its handles away by a click off
+/// every layer ([129]), through the screen as the window has it: a
+/// double-click on the lower layer's pixels makes it current (its row
+/// the current one), and a click on the pasteboard hides the handles.
+#[test]
+fn move_picks_by_double_click_and_hides_its_handles_on_the_pasteboard() {
+    let mut studio = studio_with_a_layer();
+    let lower = middle(&studio);
+    let pixels = RgbaImage::from_pixel(60, 60, image::Rgba([200, 30, 30, 255]));
+    studio.canvas.piece.place("small".to_owned(), pixels, "small.png".to_owned());
+    assert!(studio.choose_tool(Kind::Move));
+    assert_eq!(studio.canvas.piece.current(), Some(1));
+    // Off the small layer, on the noisy one under it.
+    let (x, y) = (lower.0 - 120.0, lower.1 - 100.0);
+    let (sx, sy) = studio.canvas.camera.to_screen(x, y);
+    let corner =
+        |studio: &Studio| studio.canvas.piece.doc.layers.iter().map(|l| (l.props.x, l.props.y)).collect::<Vec<_>>();
+    let before = corner(&studio);
+    for _ in 0..2 {
+        studio.pointer_down(sx, sy, false);
+        studio.canvas.pointer_up();
+    }
+    assert!(studio.canvas.double_click(sx, sy));
+    assert_eq!(studio.canvas.piece.current(), Some(0), "the lower layer is current");
+    assert!(studio.canvas.grips().is_some(), "with its handles");
+    assert_eq!(corner(&studio), before, "the clicks moved nothing");
+    // The pasteboard, left of the canvas.
+    let (px, py) = studio.canvas.camera.to_screen(-40.0, y);
+    studio.pointer_down(px, py, false);
+    studio.canvas.pointer_up();
+    assert!(studio.canvas.grips().is_none(), "the handles are put away");
+    assert_eq!(studio.canvas.piece.current(), Some(0), "the layer stays current");
+}

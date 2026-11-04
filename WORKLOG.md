@@ -10,6 +10,22 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [129] #212 — Z Move: double-click picks the layer under the cursor, a click off any layer hides the handles (2026-11-04)
+What: With Move in Z, a double-click makes the topmost visible layer showing under the cursor the current layer, alone, handles shown; a click without a drag where no layer shows (paper or pasteboard) hides the handles, the layer staying current; a press on a selected layer's pixels or choosing Move again brings them back. `zyme-canvas` 0.19.0 (`Piece::shows_at`/`layer_at`, `Canvas::double_click`, `handles_hidden`, the `picks` switch), `zyme-app` 0.11.0 (`CanvasState.double-clicked`), Z 0.26.0. Tests in zyme-canvas (picking, the double-click, hiding and bringing back, `picks` off) and Z (through the screen).
+Where: PR (fix/129-move-picking)
+Choices:
+- Threshold: alpha more than 25 of 255 (`PICK_ALPHA`, just under 10%), after the mask and multiplied by the layer's opacity (a near-clear layer lets the pick through).
+- Picking reads the layers' pixels directly at the click (through each layer's transform), no cached hit map: one pixel per layer per click is cheap, and it's never stale.
+- Adjustment layers don't exist yet (HSL is a layer property), so only hidden layers are skipped today.
+- Pixels hanging off the canvas count as showing (Move shows them there); the pasteboard counts as empty only where no layer is.
+- A click is a press whose pointer stayed under 6 screen px from it (`outline::CLICK`, the selection tools' click).
+- Slint calls `double-clicked` before the second click's pointer-up, so `@zyme/canvas.slint` holds it and passes it on after `released`: the pick never happens mid-gesture.
+- The press that brings the handles back is on any selected layer's pixels (the current one alone without a multi-select).
+- While hidden, a press where a handle was is a plain move (the handles take no part).
+- Behind a `picks` switch on `Canvas`, on in Z and off in Promise, as `transforms` is ([90]), so Promise's Move is unchanged.
+- Move's options-bar hint mentions the double-click and the click off every layer.
+Files: crates/zyme-canvas/src/{canvas,piece}.rs, crates/zyme-app/ui/canvas.slint, crates/zyme-z/src/{main,tests}.rs, the three Cargo.toml, components.md, apps/z.md, decisions-log.md.
+
 ## [128] #211 — Noise: pixel-fine grain instead of 4×4 cells (2026-11-04)
 What: `zyme-canvas` noise lays one ±90 grey offset per canvas pixel (was per 4 × 4 cell, [59]); Noise opens at 0.15 (was 0.11). Z and Promise both get it. [59]'s fit-zoom test, built on a box average, is replaced by one modelling the screen's bilinear scale, plus a test that the grain is per pixel.
 Where: PR (fix/128-fine-grain); comment on #111.

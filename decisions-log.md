@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-04 — Z's Move picks by double-click and hides its handles off every layer
+
+*[129] (#212). Photoshop's and Affinity's habits.*
+
+- **[decided]** **A double-click with Move makes the topmost visible layer showing under the cursor the current layer**, alone (a multi-select gives way), with its handles at once. Hidden layers are skipped (adjustment layers too, once they exist).
+- **[decided]** **A click without a drag where no layer shows** (the paper, the pasteboard) **puts Move's handles away**; the current layer stays current. A press on its pixels, or taking Move up again, brings them back; a drag anywhere still moves the layer.
+- The executor's choices: a layer shows where its alpha is **more than 25 of 255** (just under 10%) after its mask **and its opacity**; read straight from the layers at the double-click, no cached hit map; what hangs off the canvas counts, as Move shows it; a click is under 6 screen px (`outline::CLICK`); the press that brings the handles back is on any selected layer's pixels; it's `zyme-canvas`'s `picks` switch, on in Z, off in Promise.
+
+---
+
 ## 2026-11-04 — Noise grain is one canvas pixel
 
 *[128] (#211). Changes [59] (#96): its 4 × 4 cells go. One piece of the open rumination [69] (#111).*

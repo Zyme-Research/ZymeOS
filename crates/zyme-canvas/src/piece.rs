@@ -25,6 +25,11 @@ const PLACED: f32 = 0.65;
 /// landed, so every one stays grabbable (`core/app-feel.md` §3.2).
 const CASCADE: i32 = 36;
 
+/// A pixel at this alpha or below (25 of 255, just under 10%) doesn't count
+/// as the layer showing there, for Move's picking ([129]): a soft edge's
+/// faint fringe, or a near-clear wash, lets the click through.
+pub const PICK_ALPHA: u8 = 25;
+
 /// Where the top layer landed: the centre of its landing slot and the
 /// rectangle it covered then. While it still covers that, it hasn't been
 /// moved, and the next import cascades from that slot.
@@ -1915,6 +1920,33 @@ impl Piece {
         self.doc.layers.get(index).map_or(Rect::sized(0, 0, 0, 0), |layer| {
             Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height())
         })
+    }
+
+    /// Layer `index` shows at (`x`, `y`) on the canvas ([129]): it's
+    /// visible, and its pixel there (through its transform) is more than
+    /// `PICK_ALPHA` opaque after its mask and its opacity. Read straight
+    /// from the layer, so it's always as the layer is now. Where it hangs
+    /// off the canvas counts too, as Move shows it there.
+    pub fn shows_at(&self, index: usize, x: f32, y: f32) -> bool {
+        let Some(layer) = self.doc.layers.get(index).filter(|layer| layer.props.visible) else { return false };
+        let pixels = layer.pixels();
+        let corner = (layer.props.x, layer.props.y);
+        let (lx, ly) = layer.props.transform.to_layer(corner, pixels.dimensions()).apply((f64::from(x), f64::from(y)));
+        let (lx, ly) = (lx.floor() as i64, ly.floor() as i64);
+        let (Ok(px), Ok(py)) = (u32::try_from(lx), u32::try_from(ly)) else { return false };
+        let Some(pixel) = pixels.get_pixel_checked(px, py) else { return false };
+        let mut alpha = pixel[3];
+        if let Some(mask) = layer.mask.as_ref().filter(|mask| mask.enabled) {
+            alpha = zyme_format::mask_alpha(alpha, mask.at(lx, ly));
+        }
+        f32::from(alpha) * layer.props.opacity.clamp(0.0, 1.0) > f32::from(PICK_ALPHA)
+    }
+
+    /// The topmost layer that shows at (`x`, `y`) on the canvas
+    /// (`shows_at`), by index; none where only the paper or the pasteboard
+    /// is. A double-click with Move picks it ([129]).
+    pub fn layer_at(&self, x: f32, y: f32) -> Option<usize> {
+        (0..self.doc.layers.len()).rev().find(|&index| self.shows_at(index, x, y))
     }
 
     /// Layer `index`'s pixels changed: what shows of it past the edge is
