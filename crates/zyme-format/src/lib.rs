@@ -1110,6 +1110,18 @@ fn remove_any(path: &Path) {
     };
 }
 
+/// One pixel under an adjustment layer ([132]): `below` (the composite
+/// under it) mixed towards `effect` (that composite through its effect)
+/// through the layer's mask value there (`mask`, 0–255), its `opacity`
+/// and its `blend`, exactly as a flatten mixes it. For an app that keeps
+/// the effect of what's below at hand while the mask is painted ([133]).
+pub fn mix_effect(blend: Blend, below: [u8; 4], effect: [u8; 4], mask: u8, opacity: f32) -> [u8; 4] {
+    if mask == 0 {
+        return below;
+    }
+    effect::mix(blend, below, effect, UNIT[usize::from(mask)] * opacity.clamp(0.0, 1.0))
+}
+
 /// Composites the visible layers bottom to top onto a transparent canvas the
 /// document's size, in sRGB with straight alpha, as Photoshop, Krita and GIMP
 /// do by default.
@@ -1279,10 +1291,15 @@ fn paint(layers: &[Layer], view: &mut View, rect: [i64; 4], clear: bool, base: O
     let mask = layer.mask.as_ref();
     let (dx, dy) = (i64::from(layer.props.x), i64::from(layer.props.y));
     let span = (rect[2] - rect[0]) as usize;
-    for (row, y) in effected.chunks_exact(span * 4).zip(rect[1]..) {
-        let onto = ((y - view.y) as usize * view.width + (rect[0] - view.x) as usize) * 4;
-        let below = view.pixels[onto..onto + span * 4].as_chunks_mut::<4>().0;
-        for ((pixel, effect), x) in below.iter_mut().zip(row.as_chunks::<4>().0).zip(rect[0]..) {
+    let stride = view.width * 4;
+    let rows = &mut view.pixels[(rect[1] - view.y) as usize * stride..(rect[3] - view.y) as usize * stride];
+    let (left, blend) = ((rect[0] - view.x) as usize * 4, layer.props.blend);
+    // Bands of rows on threads of their own ([133]), each pixel the same
+    // whichever band it falls in.
+    effect::in_bands(rows, stride, rect[1], |row, y| {
+        let effected = &effected[(y - rect[1]) as usize * span * 4..][..span * 4];
+        let below = row[left..left + span * 4].as_chunks_mut::<4>().0;
+        for ((pixel, effect), x) in below.iter_mut().zip(effected.as_chunks::<4>().0).zip(rect[0]..) {
             let value = match mask {
                 Some(mask) if mask.enabled => mask.at(x - dx, y - dy),
                 Some(_) => u8::MAX,
@@ -1291,9 +1308,9 @@ fn paint(layers: &[Layer], view: &mut View, rect: [i64; 4], clear: bool, base: O
             if value == 0 {
                 continue;
             }
-            *pixel = effect::mix(layer.props.blend, *pixel, *effect, UNIT[usize::from(value)] * opacity);
+            *pixel = effect::mix(blend, *pixel, *effect, UNIT[usize::from(value)] * opacity);
         }
-    }
+    });
     paint(&layers[top + 1..], view, rect, false, base, size);
 }
 

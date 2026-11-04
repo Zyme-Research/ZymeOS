@@ -5,7 +5,10 @@
 //!   hand (the navigation keys).
 //! - `piece`: the `.zyme` document being worked, which layer is current, the
 //!   flatten of only what changed, the layers under a gesture held flat, and
-//!   what hangs off the canvas.
+//!   what hangs off the canvas. Adjustment layers ([133]) live in its stack
+//!   when an app turns them on (`Canvas::adjustments`): their masks painted
+//!   by every brush, their settings changed live, the redraw kept exact
+//!   around a blur's reach.
 //! - `brush`, `reveal`, `smudge`: the brush engine (blur, noise and erase
 //!   reveal an effect made once; smudge picks up and lays down).
 //! - `warp`: a 3 × 3 lattice per layer, kept between drags.

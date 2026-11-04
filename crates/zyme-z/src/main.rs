@@ -159,7 +159,8 @@ const COMBINES: [Combine; 4] = [Combine::Replace, Combine::Add, Combine::Subtrac
 const SLUG: &str = "z";
 
 /// What Open image… offers: what the canvas reads (`piece::read`), a
-/// `.zyme` piece flattened.
+/// `.zyme` piece flattened, or opened whole onto an empty canvas
+/// (`Studio::opens_whole`, [133]).
 const OPENS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "zyme"];
 
 /// How often a change to the config made elsewhere is looked for: the
@@ -281,6 +282,9 @@ impl Studio {
         // A double-click picks the layer under it, and a click off every
         // layer puts the handles away ([129]).
         canvas.picks = true;
+        // Blur, Noise and HSV adjustment layers ([133]), and a `.zyme`
+        // opened onto an empty canvas keeps them live.
+        canvas.adjustments = true;
         // The shape library is `shapes` in `~/Zyme`, beside the folders
         // `io.json` names; without a home there are only the primitives.
         let shapes = shapes::Library::open(io.as_ref().map(|io| io.config().home().join(shapes::FOLDER)));
@@ -1391,6 +1395,38 @@ impl Studio {
         false
     }
 
+    /// A `.zyme` piece read whole (`piece::open`) opens as the piece
+    /// itself ([133]): its layers, masks and adjustment layers live, the
+    /// canvas its size, and Save writes back to it. Only onto an empty
+    /// canvas (`opens_whole`), so nothing is lost. True when it opened,
+    /// which starts it from a fit.
+    fn open_piece(&mut self, from: &Drawn, read: Result<zyme_format::Document, String>) -> bool {
+        self.importing = false;
+        let name = from.path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+        match read {
+            Ok(doc) => {
+                self.canvas.open(doc, from.path.clone());
+                self.confirm_new = false;
+                true
+            }
+            Err(e) => {
+                self.status = format!("Couldn't read {name}: {e}");
+                false
+            }
+        }
+    }
+
+    /// A `.zyme` at `path` opens as the piece rather than landing as a
+    /// layer, flattened ([133]): the canvas is empty, so there's nothing
+    /// to lose, and it isn't a board whose pictures are scaled, turned or
+    /// flipped, which Z bakes in as it always has.
+    fn opens_whole(&self, path: &Path) -> bool {
+        self.canvas.piece.doc.layers.is_empty()
+            && !self.canvas.piece.unsaved
+            && zyme_format::is_bundle(path)
+            && !transformed(path)
+    }
+
     /// Pictures dropped on the canvas ([116]), read and fitted
     /// (`piece::read_dropped`), with how many files couldn't be: they land
     /// at canvas point `at` as new layers, one undo step, and the status
@@ -1795,6 +1831,9 @@ fn open_image(app: &App, studio: &Rc<RefCell<Studio>>) {
 /// Reads and scales a picture on a thread of its own (a `.zyme` piece
 /// flattened), and drops it in as the top layer.
 fn load(app: &App, studio: &Rc<RefCell<Studio>>, from: Drawn) {
+    if studio.borrow().opens_whole(&from.path) {
+        return open_piece(app, studio, from);
+    }
     let (send, receive) = oneshot::channel();
     let path = from.path.clone();
     // Fitted to the canvas as it is now.
@@ -1809,6 +1848,27 @@ fn load(app: &App, studio: &Rc<RefCell<Studio>>, from: Drawn) {
         let Some(app) = app.upgrade() else { return };
         let mut s = studio.borrow_mut();
         if s.land(&from, read) {
+            show_camera(&app, &s.canvas);
+        }
+        redraw(&app, &mut s.canvas);
+        show(&app, &s);
+    });
+}
+
+/// Reads a `.zyme` piece whole on a thread of its own, and opens it as the
+/// piece (`Studio::open_piece`, [133]).
+fn open_piece(app: &App, studio: &Rc<RefCell<Studio>>, from: Drawn) {
+    let (send, receive) = oneshot::channel();
+    let path = from.path.clone();
+    std::thread::spawn(move || {
+        let _ = send.send(piece::open(&path));
+    });
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        let read = receive.await.unwrap_or_else(|_| Err("the reader stopped".to_owned()));
+        let Some(app) = app.upgrade() else { return };
+        let mut s = studio.borrow_mut();
+        if s.open_piece(&from, read) {
             show_camera(&app, &s.canvas);
         }
         redraw(&app, &mut s.canvas);

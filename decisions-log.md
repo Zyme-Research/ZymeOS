@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-11-04 — The adjustment-layer engine in `zyme-canvas`, and Z reopening a piece whole
+
+*[133] (#118). Builds on [132]'s format; [134] is Z's interface.*
+
+- **[decided]** `Piece` holds adjustment layers in the stack behind a switch on `Canvas` (`adjustments`), on in Z and off in Promise. Add one of the three types above the current layer (current after, mask black), change its settings live and exactly on release, reorder and delete it; Move and Warp don't apply. Every brush paints its mask; painting never touches pixels; undo covers mask strokes and settings.
+- **[decided]** Z saves a piece with adjustment layers as any piece, and **Open image… on a `.zyme` with an empty canvas opens it as the piece**, layers, masks and adjustment layers whole, Save writing back to it. Onto a canvas with layers a `.zyme` still lands as one flattened picture, and a Viz board with transformed pictures still opens flattened.
+- The executor's choices: **Noise paints the effect in** (white, at the brush's size, softness and strength) since Z has no paint brush, Erase takes it out (Restore flips it), Blur softens the mask's edge, Smudge drags it. A blur reaching past **24 px** (`EXACT_REACH`) is mixed in from an averaged-down effect while its mask is painted; a settings drag draws a blur averaged down by the display scale (and to about 24 px at that size); HSV and Noise are drawn exactly as they move. Merge down bakes an adjustment layer into the layer below alone (which grows as far as a blur spreads it); nothing merges down onto one; apply mask, delete mask, flip and Mirror duplicate don't apply. `zyme-format` 0.7.1 threads the noise/HSV pass and the mix (same bytes) and adds `mix_effect`.
+- Measured at 4096² (release, 24 threads): painting the mask 3–11 ms a frame at any radius; an exact full flatten 0.5 s for a radius-8 blur, 1.6 s at 24, 8.8 s at 100, 78 s at 400 ([132]'s Gaussian is O(radius) a pixel), 0.1 s for HSV; a settings drag about 0.1 s a frame. **[open]** the exact blur's cost at large radii on large canvases (the release after a radius drag, a reopen, an undo): a faster exact-consistent blur is a format decision.
+- Routed to `components.md`, `apps/z.md`, `core/app-feel.md` §3.2.
+
+---
+
 ## 2026-11-04 — Adjustment layers in `.zyme`: Blur, Noise and HSV, brushed on
 
 *[132] (#117). Picks up [73]'s parked adjustment layers (rumination [70], #114) for three brushed effects.*

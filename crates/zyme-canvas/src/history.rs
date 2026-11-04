@@ -29,7 +29,7 @@
 use std::collections::VecDeque;
 
 use image::{GrayImage, RgbaImage};
-use zyme_format::{Document, Layer, LayerProps, Mask};
+use zyme_format::{Document, Effect, Layer, LayerProps, Mask};
 
 use crate::rect::Rect;
 
@@ -295,6 +295,9 @@ pub(crate) enum Step {
     /// moved by `shift`. Its pixels don't change, so it keeps nothing but
     /// the numbers.
     Canvas { before: (u32, u32), after: (u32, u32), shift: (i32, i32) },
+    /// An adjustment layer's settings ([133]): its effect went from
+    /// `before` to `after`. It has no pixels, so it keeps only the two.
+    Effect { index: usize, before: Effect, after: Effect },
     /// Several steps as one, done in order and undone in reverse: a cut to
     /// a new layer is its layer's change and the layer it added.
     Many(Vec<Step>),
@@ -306,7 +309,7 @@ impl Step {
             Step::Layer(change) => change.bytes(),
             Step::Added { layer, .. } | Step::Removed { layer, .. } => layer.as_ref().map_or(0, layer_bytes),
             Step::Whole { doc, .. } => doc.layers.iter().map(layer_bytes).sum(),
-            Step::Canvas { .. } | Step::Moved { .. } | Step::Order(_) | Step::Picked { .. } => 0,
+            Step::Canvas { .. } | Step::Moved { .. } | Step::Order(_) | Step::Picked { .. } | Step::Effect { .. } => 0,
             Step::Many(steps) => steps.iter().map(Step::bytes).sum(),
         }
     }

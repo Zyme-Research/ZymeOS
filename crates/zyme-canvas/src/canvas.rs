@@ -30,9 +30,11 @@
 //! Wand at its release, Quick dab by dab, the selection following the
 //! stroke live and finished at the release. Neither touches the piece.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use image::{GrayImage, RgbaImage};
+use zyme_format::Document;
 
 use crate::brush::{self, Settings};
 use crate::camera::{Camera, Hand};
@@ -42,7 +44,7 @@ use crate::magnetic::{Edges, Magnetic};
 use crate::mask;
 use crate::mirror::Flip;
 use crate::outline::{self, Finish, Lasso, Marquee, Outline, Trace};
-use crate::piece::{Anchor, Arrange, Dropped, Merge, Piece};
+use crate::piece::{self, Anchor, Arrange, Dropped, Merge, Piece};
 use crate::rect::Rect;
 use crate::region::{self, Grow, Quick, Sample, Wand};
 use crate::reveal::{Effect, Reveal};
@@ -316,6 +318,12 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// layer shows puts its handles away ([129]): off unless an app turns
     /// it on, so Promise's Move stays as it was.
     pub picks: bool,
+    /// Adjustment layers ([133]): Blur, Noise and HSV layers that change
+    /// what's below them where their mask is painted
+    /// (`add_adjustment`, `adjust_effect`), and a `.zyme` opened with them
+    /// live (`open`). Off unless an app turns it on, so Promise stays as
+    /// it was.
+    pub adjustments: bool,
     /// A brush stroke on the current layer's mask: the mask as opaque grey
     /// (`mask::proxy`), which the stroke works and the mask is copied
     /// back from.
@@ -381,6 +389,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             restore: false,
             transforms: false,
             picks: false,
+            adjustments: false,
             mask_stroke: None,
             handles_hidden: false,
         }
@@ -728,6 +737,41 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
     }
 
+    /// A new adjustment layer of `effect` ([133]) directly above the
+    /// current layer, current after, its mask black so it changes nothing
+    /// until a brush paints it in (`Piece::add_adjustment`). One undo
+    /// step. Only with adjustment layers on, and not during a press.
+    pub fn add_adjustment(&mut self, effect: zyme_format::Effect) -> bool {
+        self.adjustments && !self.pressing() && self.piece.add_adjustment(effect)
+    }
+
+    /// The current adjustment layer's effect becomes `effect` (the same
+    /// type) live, as its settings' sliders move: drawn cheaply near the
+    /// display scale while it changes, and exactly, as one undo step, when
+    /// the slider's let go (`Piece::settle_props`). Only with adjustment
+    /// layers on, and not during a press. True if it changed.
+    pub fn adjust_effect(&mut self, effect: zyme_format::Effect) -> bool {
+        self.adjustments && !self.pressing() && self.piece.adjust_effect(effect, self.camera.zoom().min(1.0))
+    }
+
+    /// The current layer's effect, if it's an adjustment layer ([133]).
+    pub fn effect(&self) -> Option<zyme_format::Effect> {
+        self.piece.layer().and_then(|layer| layer.effect)
+    }
+
+    /// Opens `doc`, read from `path` (`piece::open`), as the piece: its
+    /// layers, masks and (with adjustment layers on) adjustment layers
+    /// whole, the top layer current, refitted, with no history; saving
+    /// writes back to `path`. With adjustment layers off, a piece that has
+    /// any opens flattened into one layer, as Promise reads one, and
+    /// isn't tied to `path`, so a save can't overwrite its layers.
+    pub fn open(&mut self, doc: Document, path: PathBuf) {
+        let flattened = !self.adjustments && doc.layers.iter().any(zyme_format::Layer::is_adjustment);
+        let doc = if flattened { piece::flattened(&doc) } else { doc };
+        self.clear((doc.width, doc.height));
+        self.piece.open(doc, (!flattened).then_some(path));
+    }
+
     /// Mirror duplicate (`Piece::mirror_duplicate`): flipped, linked
     /// copies of the current layer across the axis, one undo step, and
     /// Mirror on. Not during a press.
@@ -1031,7 +1075,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             return Pressed::Spent;
         }
         let kind = self.tool.kind();
-        // A brush on a targeted mask paints the mask, not the pixels.
+        // Move and Warp don't apply to an adjustment layer ([133]).
+        if self.piece.on_adjustment() && matches!(kind, Kind::Move | Kind::Warp) {
+            return Pressed::Missed;
+        }
+        // A brush on a targeted mask paints the mask, not the pixels; on
+        // an adjustment layer it always does ([133]).
         let on_mask = kind.is_brush() && self.piece.on_mask();
         // Move works on every selected layer at once ([102]); the rest work
         // on the current layer alone.
@@ -1065,6 +1114,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             (true, false) => Effect::Flat(mask::CONCEAL),
             (true, true) => Effect::Flat(mask::REVEAL),
         };
+        // On an adjustment layer's mask, Noise paints the effect in
+        // (white), as a paint brush would ([133]); Blur softens the mask's
+        // edge and Smudge drags it, as on any mask.
+        let noise =
+            if self.piece.on_adjustment() { Effect::Flat(mask::REVEAL) } else { Effect::Noise(fastrand::u64(..)) };
         self.stroke = match kind {
             Kind::Move => self.grip(x, y, command).or_else(|| {
                 let starts = self.piece.gesture_layers().into_iter().map(|index| (index, self.piece.rect_of(index)));
@@ -1072,7 +1126,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 Some(Stroke::Move { from: (x, y), starts, click: true })
             }),
             Kind::Blur => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Blur(settings.radius), settings))),
-            Kind::Noise => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Noise(fastrand::u64(..)), settings))),
+            Kind::Noise => Some(Stroke::Reveal(Reveal::begin(pixels, noise, settings))),
             Kind::Erase => Some(Stroke::Reveal(Reveal::begin(pixels, erase, settings))),
             Kind::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, fastrand::u64(..)))),
             Kind::Warp => self.grab(x, y),
@@ -2016,7 +2070,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     fn lattice(&self) -> Option<(Lattice, (i32, i32))> {
         match &self.stroke {
             Some(Stroke::Warp { bend, at, .. }) => Some((bend.lattice.clone(), *at)),
-            _ => match self.piece.layer() {
+            _ => match self.piece.layer().filter(|layer| !layer.is_adjustment()) {
                 Some(layer) if self.tool.kind() == Kind::Warp && self.budget.can_use(self.tool) => {
                     let corner = (layer.props.x, layer.props.y);
                     Some(match self.piece.bend() {
@@ -5943,5 +5997,416 @@ mod tests {
         assert!(!studio.handles_hidden());
         assert!(!double_click(&mut studio, (300.0, 300.0)));
         assert_eq!(studio.piece.current(), Some(4));
+    }
+
+    /// A studio for adjustment layers ([133]): 400 × 300, undo on,
+    /// adjustment layers on, two picture layers (a gradient under a smaller
+    /// patch), the top one current.
+    fn adjusting() -> Studio {
+        let mut studio = Canvas::new(&Kind::ALL, Counted::default(), (400, 300)).with_undo(Cap::DEFAULT);
+        studio.adjustments = true;
+        let gradient = RgbaImage::from_fn(400, 300, |x, y| {
+            image::Rgba([(x * 255 / 400) as u8, (y * 255 / 300) as u8, ((x + y) % 256) as u8, 255])
+        });
+        studio.piece.place("base".to_owned(), gradient, String::new());
+        let patch = RgbaImage::from_fn(120, 80, |x, _| image::Rgba([250, 20, 40, if x < 60 { 255 } else { 160 }]));
+        studio.piece.place("patch".to_owned(), patch, String::new());
+        studio.piece.redraw();
+        studio
+    }
+
+    /// The view is the whole flatten, exactly.
+    fn shows_the_flatten(studio: &mut Studio) -> bool {
+        studio.piece.redraw();
+        *studio.piece.flat() == zyme_format::flatten(&studio.piece.doc)
+    }
+
+    /// A brush of `tool`, `size` canvas pixels across, hard, at `strength`.
+    fn mask_brush(studio: &mut Studio, tool: Kind, size: f32, strength: f32) {
+        studio.tool = tool;
+        let zoom = studio.camera.zoom();
+        let settings = &mut studio.settings[tool as usize];
+        (settings.size, settings.softness, settings.strength) = (size * zoom, 0.0, strength);
+    }
+
+    /// The current layer's mask, whole.
+    fn mask_of(studio: &Studio) -> GrayImage {
+        studio.piece.layer().and_then(|layer| layer.mask.as_ref()).map(|mask| mask.pixels().clone()).unwrap_or_default()
+    }
+
+    const BLUR: zyme_format::Effect = zyme_format::Effect::Blur { radius: 6.0 };
+    const NOISE: zyme_format::Effect = zyme_format::Effect::Noise { amount: 0.6, size: 1, seed: 11 };
+    const HSV: zyme_format::Effect = zyme_format::Effect::Hsv { hue: 120.0, saturation: -40.0, lightness: 10.0 };
+
+    /// Each type lands above the current layer, current after, named for
+    /// its type, its mask black over the canvas: the view doesn't change.
+    /// One undo step each. With adjustment layers off, nothing is added.
+    #[test]
+    fn each_type_is_added_above_the_current_layer_empty() {
+        let mut off = adjusting();
+        off.adjustments = false;
+        assert!(!off.add_adjustment(BLUR), "off unless the app turns it on");
+        let mut studio = adjusting();
+        let before = studio.piece.flat().clone();
+        studio.piece.choose(0);
+        for (effect, name) in [(BLUR, "Blur"), (NOISE, "Noise"), (HSV, "Hue/Saturation")] {
+            let below = studio.piece.current().expect("a layer");
+            assert!(studio.add_adjustment(effect));
+            let layer = studio.piece.layer().expect("current");
+            assert_eq!(studio.piece.current(), Some(below + 1), "{name}: above the current layer");
+            assert_eq!((layer.props.name.as_str(), layer.effect), (name, Some(effect)));
+            assert_eq!(studio.effect(), Some(effect));
+            let mask = layer.mask.as_ref().expect("a mask");
+            assert_eq!(mask.pixels().dimensions(), (400, 300));
+            assert!(mask.pixels().iter().all(|&v| v == 0), "{name}: empty");
+            assert!(shows_the_flatten(&mut studio));
+            assert!(*studio.piece.flat() == before, "{name}: nothing changes until it's painted");
+        }
+        assert_eq!(studio.piece.doc.layers.len(), 5);
+        assert_eq!(studio.piece.doc.layers[4].props.name, "patch", "the top layer stays on top");
+        assert!(studio.undo() && studio.undo() && studio.undo());
+        assert_eq!(studio.piece.doc.layers.len(), 2);
+        assert!(studio.redo());
+        assert_eq!(studio.effect(), Some(BLUR));
+    }
+
+    /// The brushes paint an adjustment layer's mask: Noise paints the
+    /// effect in (white) and Erase takes it out (black); painting in and
+    /// erasing all of it out leaves the mask black again. The pixels
+    /// below never change, the view is the flatten after every stroke,
+    /// and undo takes a stroke back.
+    #[test]
+    fn brushes_paint_the_effect_in_and_erase_it_out() {
+        for effect in [BLUR, NOISE, HSV] {
+            let mut studio = adjusting();
+            let pictures: Vec<RgbaImage> = studio.piece.doc.layers.iter().map(|l| l.pixels().clone()).collect();
+            assert!(studio.add_adjustment(effect));
+            mask_brush(&mut studio, Kind::Noise, 40.0, 1.0);
+            drag_stroke(&mut studio, (100.0, 150.0), (300.0, 150.0), 8);
+            let mask = mask_of(&studio);
+            assert_eq!(mask.get_pixel(200, 150)[0], 255, "{effect:?}: painted in");
+            assert_eq!(mask.get_pixel(200, 50)[0], 0, "{effect:?}: only where it was painted");
+            assert!(shows_the_flatten(&mut studio), "{effect:?}");
+            let with = studio.piece.flat().get_pixel(200, 150).0;
+            if let Some(layer) = studio.piece.layer_mut() {
+                layer.props.visible = false;
+            }
+            assert!(zyme_format::flatten(&studio.piece.doc).get_pixel(200, 150).0 != with, "{effect:?} shows");
+            if let Some(layer) = studio.piece.layer_mut() {
+                layer.props.visible = true;
+            }
+            // Undo takes the stroke back, redo brings it.
+            assert!(studio.undo());
+            assert!(mask_of(&studio).iter().all(|&v| v == 0), "{effect:?}: undone");
+            assert!(studio.redo());
+            assert!(mask_of(&studio) == mask);
+            mask_brush(&mut studio, Kind::Erase, 70.0, 1.0);
+            drag_stroke(&mut studio, (90.0, 150.0), (310.0, 150.0), 8);
+            assert!(mask_of(&studio).iter().all(|&v| v == 0), "{effect:?}: erased out, all black");
+            assert!(shows_the_flatten(&mut studio));
+            let after: Vec<RgbaImage> =
+                studio.piece.doc.layers.iter().filter(|l| !l.is_adjustment()).map(|l| l.pixels().clone()).collect();
+            assert!(after == pictures, "{effect:?}: the pixels below never change");
+        }
+    }
+
+    /// Blur softens an adjustment layer's mask and Smudge drags it, as on
+    /// any mask; Move and Warp don't apply, and show no handles.
+    #[test]
+    fn blur_and_smudge_work_the_mask_and_move_and_warp_do_not_apply() {
+        let mut studio = adjusting();
+        assert!(studio.add_adjustment(HSV));
+        mask_brush(&mut studio, Kind::Noise, 60.0, 1.0);
+        drag_stroke(&mut studio, (200.0, 150.0), (201.0, 150.0), 1);
+        let painted = mask_of(&studio);
+        mask_brush(&mut studio, Kind::Blur, 120.0, 1.0);
+        drag_stroke(&mut studio, (200.0, 150.0), (201.0, 150.0), 1);
+        let edge = mask_of(&studio).get_pixel(232, 150)[0];
+        assert!(edge > 0 && edge < 255, "softened: {edge}");
+        mask_brush(&mut studio, Kind::Smudge, 60.0, 1.0);
+        drag_stroke(&mut studio, (200.0, 150.0), (260.0, 150.0), 12);
+        assert!(mask_of(&studio).get_pixel(250, 150)[0] > painted.get_pixel(250, 150)[0], "dragged along");
+        assert!(shows_the_flatten(&mut studio));
+        let before = masked(&studio);
+        for tool in [Kind::Move, Kind::Warp] {
+            studio.tool = tool;
+            assert_eq!(studio.grips(), None, "{tool:?}: no handles");
+            assert!(studio.nodes().is_empty(), "{tool:?}: no lattice");
+            assert_eq!(studio.press(200.0, 150.0), Pressed::Missed, "{tool:?}");
+            studio.drag(260.0, 200.0);
+            studio.release();
+        }
+        assert!(masked(&studio) == before, "nothing moved");
+    }
+
+    /// Settings dragged live: a blur's drawn from what's below averaged
+    /// down while it moves, and the release (`settle_props`) draws it
+    /// exactly, the same as the flatten, as one undo step. HSV and noise
+    /// are drawn exactly as they move.
+    #[test]
+    fn live_edits_equal_the_flatten_on_release() {
+        for (effect, then) in [
+            (BLUR, [zyme_format::Effect::Blur { radius: 30.0 }, zyme_format::Effect::Blur { radius: 90.0 }]),
+            (HSV, [zyme_format::Effect::Hsv { hue: -60.0, saturation: 30.0, lightness: 0.0 }, HSV]),
+            (NOISE, [zyme_format::Effect::Noise { amount: 0.2, size: 3, seed: 2 }, NOISE]),
+        ] {
+            let mut studio = adjusting();
+            // Zoomed out, as on a large canvas: the display scale is a third.
+            studio.camera.zoom_at((0.0, 0.0), 0.3);
+            assert!(studio.add_adjustment(effect));
+            mask_brush(&mut studio, Kind::Noise, 160.0, 1.0);
+            drag_stroke(&mut studio, (80.0, 150.0), (320.0, 150.0), 6);
+            assert!(shows_the_flatten(&mut studio));
+            for (i, live) in then.into_iter().enumerate() {
+                let changed = studio.adjust_effect(live);
+                assert!(changed || live == effect, "{live:?}");
+                studio.piece.redraw();
+                if !matches!(live, zyme_format::Effect::Blur { .. }) {
+                    assert!(shows_the_flatten(&mut studio), "{live:?} is exact as it moves");
+                } else if i == 1 {
+                    assert!(*studio.piece.flat() != zyme_format::flatten(&studio.piece.doc), "a cheap preview");
+                }
+            }
+            assert!(!studio.adjust_effect(BLUR) || matches!(effect, zyme_format::Effect::Blur { .. }));
+            studio.piece.settle_props();
+            assert!(shows_the_flatten(&mut studio), "{effect:?}: exact on release");
+            let settled = studio.effect();
+            assert!(studio.undo());
+            assert_eq!(studio.effect(), Some(effect), "one step back to where it started");
+            assert!(shows_the_flatten(&mut studio));
+            assert!(studio.redo());
+            assert_eq!(studio.effect(), settled);
+        }
+    }
+
+    /// A blur reaching past `EXACT_REACH` is mixed in from its averaged-down
+    /// effect while its mask is painted, and drawn exactly at the release;
+    /// one within it is exact all along. Painting a layer under a blur
+    /// redraws as far as the blur spreads it.
+    #[test]
+    fn the_redraw_stays_exact_around_blurs() {
+        for radius in [6.0, 80.0] {
+            let mut studio = adjusting();
+            assert!(studio.add_adjustment(zyme_format::Effect::Blur { radius }));
+            mask_brush(&mut studio, Kind::Noise, 50.0, 1.0);
+            studio.press(120.0, 140.0);
+            for x in [150.0, 200.0, 250.0] {
+                studio.drag(x, 140.0);
+                studio.piece.redraw();
+                if radius < piece::EXACT_REACH as f32 {
+                    assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc), "exact as it paints");
+                }
+            }
+            studio.release();
+            assert!(shows_the_flatten(&mut studio), "radius {radius}: exact after the release");
+            // A layer under the blur, painted: the change spreads.
+            studio.piece.choose(1);
+            mask_brush(&mut studio, Kind::Erase, 30.0, 1.0);
+            drag_stroke(&mut studio, (180.0, 140.0), (220.0, 150.0), 4);
+            assert!(shows_the_flatten(&mut studio), "radius {radius}: under the blur");
+            // And one above it.
+            assert!(studio.add_adjustment(HSV));
+            studio.piece.choose(2);
+            mask_brush(&mut studio, Kind::Noise, 30.0, 1.0);
+            drag_stroke(&mut studio, (100.0, 100.0), (140.0, 120.0), 4);
+            assert!(shows_the_flatten(&mut studio), "radius {radius}: a blur's mask under another layer");
+        }
+    }
+
+    /// An adjustment layer moves up and down the stack as any layer does,
+    /// changing what it reaches, and is deleted; the view is the flatten
+    /// each time, and undo puts each back.
+    #[test]
+    fn adjustment_layers_reorder_and_delete() {
+        let mut studio = adjusting();
+        studio.piece.choose(0);
+        assert!(studio.add_adjustment(HSV));
+        mask_brush(&mut studio, Kind::Noise, 400.0, 1.0);
+        drag_stroke(&mut studio, (200.0, 150.0), (201.0, 150.0), 1);
+        assert!(shows_the_flatten(&mut studio));
+        let under = studio.piece.flat().clone();
+        assert!(studio.piece.arrange(Arrange::Up), "above the patch");
+        assert_eq!(studio.piece.current(), Some(2));
+        assert!(studio.piece.is_adjustment(2));
+        assert!(shows_the_flatten(&mut studio));
+        assert!(*studio.piece.flat() != under, "the patch is changed too now");
+        assert!(studio.move_layer(2, 0), "to the bottom: nothing under it");
+        assert!(shows_the_flatten(&mut studio));
+        assert!(studio.undo() && studio.undo());
+        assert!(shows_the_flatten(&mut studio));
+        assert!(*studio.piece.flat() == under);
+        assert!(studio.delete_layers());
+        assert_eq!(studio.piece.doc.layers.len(), 2);
+        assert!(shows_the_flatten(&mut studio));
+        assert!(studio.undo());
+        assert!(studio.piece.is_adjustment(1));
+        assert!(shows_the_flatten(&mut studio));
+        assert!(*studio.piece.flat() == under);
+    }
+
+    /// Merge down bakes an adjustment layer into the layer below, and
+    /// Merge visible and Flatten image bake it into what's under it: each
+    /// leaves the view as it was. Nothing merges down onto one.
+    #[test]
+    fn merging_bakes_an_adjustment_layer_in() {
+        for merge in [Merge::Down, Merge::Visible, Merge::Flatten] {
+            let mut studio = adjusting();
+            studio.piece.choose(0);
+            assert!(studio.add_adjustment(zyme_format::Effect::Hsv { hue: 90.0, saturation: 0.0, lightness: 0.0 }));
+            mask_brush(&mut studio, Kind::Noise, 120.0, 1.0);
+            drag_stroke(&mut studio, (150.0, 150.0), (250.0, 150.0), 4);
+            let shown = zyme_format::flatten(&studio.piece.doc);
+            assert!(studio.piece.merge(merge), "{merge:?}");
+            assert!(studio.piece.doc.layers.iter().all(|layer| !layer.is_adjustment()), "{merge:?}: baked in");
+            assert!(zyme_format::flatten(&studio.piece.doc) == shown, "{merge:?}: shows the same");
+            assert!(shows_the_flatten(&mut studio));
+        }
+        // A blur merged down onto the patch alone blurs it outward, the
+        // layer growing as far as the blur spread it, and no further.
+        let mut studio = adjusting();
+        assert!(studio.add_adjustment(BLUR));
+        mask_brush(&mut studio, Kind::Noise, 400.0, 1.0);
+        drag_stroke(&mut studio, (200.0, 150.0), (201.0, 150.0), 1);
+        let patch = studio.piece.rect_of(1);
+        assert!(studio.piece.merge(Merge::Down));
+        let merged = studio.piece.rect_of(1);
+        assert!(merged.x0 < patch.x0 && merged.x1 > patch.x1, "a blur spreads the layer below: {merged:?}");
+        assert!(merged.x0 >= patch.x0 - 6 && merged.x1 <= patch.x1 + 6, "as far as it reaches: {merged:?}");
+        assert!(studio.piece.layer().is_some_and(|layer| layer.props.name == "patch" && !layer.is_adjustment()));
+        assert!(shows_the_flatten(&mut studio));
+        studio.piece.choose(1);
+        assert!(studio.add_adjustment(HSV));
+        studio.piece.choose(1);
+        assert!(studio.piece.arrange(Arrange::Up));
+        assert!(!studio.piece.merge(Merge::Down), "nothing merges down onto an adjustment layer");
+    }
+
+    /// A piece with adjustment layers saves and reopens the same: each
+    /// layer's effect, mask and props, and the view. With adjustment layers
+    /// off, it opens flattened, and isn't tied to the file.
+    #[test]
+    fn adjustment_layers_save_and_reopen() {
+        let dir = std::env::temp_dir().join(format!("zyme-canvas-adjust-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut studio = adjusting();
+        for (effect, at) in [(BLUR, 120.0), (NOISE, 200.0), (HSV, 280.0)] {
+            assert!(studio.add_adjustment(effect));
+            mask_brush(&mut studio, Kind::Noise, 70.0, 0.8);
+            drag_stroke(&mut studio, (at, 60.0), (at, 240.0), 6);
+        }
+        if let Some(layer) = studio.piece.layer_mut() {
+            (layer.props.opacity, layer.props.blend) = (0.7, Blend::Multiply);
+        }
+        assert!(shows_the_flatten(&mut studio));
+        let shown = studio.piece.flat().clone();
+        let path = studio.piece.save(Some(&dir.join("adjusted"))).expect("saved");
+        let doc = piece::open(&path).expect("read");
+        let mut reopened = Canvas::new(&Kind::ALL, Counted::default(), (10, 10)).with_undo(Cap::DEFAULT);
+        reopened.adjustments = true;
+        reopened.open(doc, path.clone());
+        assert_eq!(reopened.piece.size(), (400, 300));
+        assert_eq!(reopened.piece.current(), Some(4), "the top layer current");
+        assert_eq!(reopened.piece.saved_to.as_deref(), Some(path.as_path()));
+        let effects = |studio: &Studio| studio.piece.doc.layers.iter().map(|layer| layer.effect).collect::<Vec<_>>();
+        assert_eq!(effects(&reopened), effects(&studio));
+        let seen = |studio: &Studio| {
+            studio
+                .piece
+                .doc
+                .layers
+                .iter()
+                .map(|layer| {
+                    let mask = layer.mask.as_ref().map(|mask| mask.covering(400, 300).pixels().clone());
+                    (layer.props.clone(), layer.pixels().clone(), mask)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(seen(&reopened) == seen(&studio), "the same layers");
+        assert!(shows_the_flatten(&mut reopened));
+        assert!(*reopened.piece.flat() == shown, "and shows the same");
+        // Painted again and saved back where it came from.
+        mask_brush(&mut reopened, Kind::Erase, 400.0, 1.0);
+        drag_stroke(&mut reopened, (200.0, 150.0), (201.0, 150.0), 1);
+        assert_eq!(reopened.piece.save(None).expect("saved back"), path);
+        let again = piece::open(&path).expect("read again");
+        assert!(again.layers[4].mask.as_ref().is_some_and(|mask| mask.pixels().iter().all(|&v| v == 0)));
+        let mut off = Canvas::new(&Kind::ALL, Counted::default(), (10, 10));
+        off.open(piece::open(&path).expect("read"), path.clone());
+        assert_eq!(off.piece.doc.layers.len(), 1, "flattened with adjustment layers off");
+        assert_eq!(off.piece.saved_to, None);
+        assert!(shows_the_flatten(&mut off));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Times an adjustment layer covering a 4096² canvas ([133]): a Blur
+    /// (radius 8, 24, 100 and 400) and an HSV layer, over one picture
+    /// layer. For each: the full flatten, the press's hold (and the
+    /// averaged-down effect, past `EXACT_REACH`), a frame of its mask
+    /// painted with a 600 px brush moving 40 px, the release's exact
+    /// redraw, and a settings drag's frame and its settle. Run in release:
+    /// `cargo test --release -p zyme-canvas -- --ignored --nocapture adjustment_timing`.
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn adjustment_timing() {
+        let ms = |start: std::time::Instant| start.elapsed().as_secs_f64() * 1000.0;
+        let side = 4096;
+        for effect in [
+            zyme_format::Effect::Blur { radius: 8.0 },
+            zyme_format::Effect::Blur { radius: 24.0 },
+            zyme_format::Effect::Blur { radius: 100.0 },
+            zyme_format::Effect::Blur { radius: 400.0 },
+            HSV,
+        ] {
+            let mut studio = Canvas::new(&Kind::ALL, Counted::default(), (side, side)).with_undo(Cap::DEFAULT);
+            studio.adjustments = true;
+            let picture = RgbaImage::from_fn(side, side, |x, y| {
+                image::Rgba([(x % 256) as u8, (y % 256) as u8, ((x ^ y) % 256) as u8, 255])
+            });
+            studio.piece.place("picture".to_owned(), picture, String::new());
+            studio.camera.zoom_at((0.0, 0.0), 0.25);
+            studio.piece.redraw();
+            assert!(studio.add_adjustment(effect));
+            if let Some(mask) = studio.piece.layer_mut().and_then(|layer| layer.mask.as_mut()) {
+                mask.pixels_mut().fill(255);
+            }
+            studio.piece.touch(studio.piece.bounds());
+            let start = std::time::Instant::now();
+            studio.piece.redraw();
+            let full = ms(start);
+            mask_brush(&mut studio, Kind::Erase, 600.0, 1.0);
+            let start = std::time::Instant::now();
+            studio.press(1000.0, 2000.0);
+            studio.piece.redraw();
+            let press = ms(start);
+            let frames = 20;
+            let start = std::time::Instant::now();
+            for i in 1..=frames {
+                studio.drag(1000.0 + 40.0 * i as f32, 2000.0);
+                studio.piece.redraw();
+            }
+            let frame = ms(start) / f64::from(frames);
+            studio.release();
+            let start = std::time::Instant::now();
+            studio.piece.redraw();
+            let release = ms(start);
+            let drags = 10;
+            let start = std::time::Instant::now();
+            for i in 1..=drags {
+                let live = match effect {
+                    zyme_format::Effect::Blur { radius } => zyme_format::Effect::Blur { radius: radius + i as f32 },
+                    _ => zyme_format::Effect::Hsv { hue: 10.0 * i as f32, saturation: 0.0, lightness: 0.0 },
+                };
+                studio.adjust_effect(live);
+                studio.piece.redraw();
+            }
+            let drag = ms(start) / f64::from(drags);
+            let start = std::time::Instant::now();
+            studio.piece.settle_props();
+            studio.piece.redraw();
+            let settle = ms(start);
+            eprintln!(
+                "{effect:?}: flatten {full:.0} ms, press {press:.0} ms, painting {frame:.1} ms a frame, release {release:.0} ms; settings drag {drag:.1} ms a frame, settle {settle:.0} ms"
+            );
+        }
     }
 }

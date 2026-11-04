@@ -112,16 +112,16 @@ impl Effect {
             return blur(Effect::radius(radius), base, rect, canvas);
         }
         let width = (rect[2] - rect[0]) as usize;
-        let mut out = Vec::with_capacity(width * (rect[3] - rect[1]) as usize * 4);
-        for y in rect[1]..rect[3] {
-            out.extend_from_slice(base.span(y, rect[0], rect[2]));
-        }
+        let mut out = vec![0u8; width * (rect[3] - rect[1]) as usize * 4];
+        // Row by row, so bands of rows go on threads of their own ([133]):
+        // each pixel is the same whichever band it falls in.
         match *self {
             Effect::Blur { .. } => {}
             Effect::Noise { amount, size, seed } => {
                 let amount = if amount.is_finite() { amount.clamp(0.0, 1.0) } else { 0.0 };
                 let size = i64::from(size.clamp(1, MOST_SIZE));
-                for (row, y) in out.chunks_exact_mut(width * 4).zip(rect[1]..) {
+                in_bands(&mut out, width * 4, rect[1], |row, y| {
+                    row.copy_from_slice(base.span(y, rect[0], rect[2]));
                     for (pixel, x) in row.as_chunks_mut::<4>().0.iter_mut().zip(rect[0]..) {
                         if pixel[3] == 0 {
                             continue;
@@ -131,12 +131,16 @@ impl Effect {
                             *channel = (i32::from(*channel) + offset as i32).clamp(0, 255) as u8;
                         }
                     }
-                }
+                });
             }
             Effect::Hsv { hue, saturation, lightness } => {
-                if let Some(shift) = Adjust::hsl(hue, saturation, lightness).shift() {
-                    shift.row(&mut out);
-                }
+                let shift = Adjust::hsl(hue, saturation, lightness).shift();
+                in_bands(&mut out, width * 4, rect[1], |row, y| {
+                    row.copy_from_slice(base.span(y, rect[0], rect[2]));
+                    if let Some(shift) = &shift {
+                        shift.row(row);
+                    }
+                });
             }
         }
         out
@@ -235,7 +239,7 @@ fn blur(radius: f32, base: &Frame, rect: [i64; 4], canvas: (u32, u32)) -> Vec<u8
 
 /// Runs `fill` on each row of `rows` (`width` items each, the first canvas
 /// row `top`), in bands on their own threads when there are enough.
-fn in_bands<T: Send>(rows: &mut [T], width: usize, top: i64, fill: impl Fn(&mut [T], i64) + Sync) {
+pub(crate) fn in_bands<T: Send>(rows: &mut [T], width: usize, top: i64, fill: impl Fn(&mut [T], i64) + Sync) {
     if width == 0 || rows.is_empty() {
         return;
     }

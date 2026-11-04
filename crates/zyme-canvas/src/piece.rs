@@ -8,15 +8,16 @@ use std::path::{Path, PathBuf};
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
-use zyme_format::{Adjust, Area, Blend, Document, Layer, LayerProps, Mask};
+use zyme_format::{Adjust, Area, Blend, Document, Effect, Layer, LayerProps, Mask};
 
 use crate::history::{Cap, Change, History, Snapshot, Step};
 use crate::mask;
 use crate::mirror::{Flip, Links, Mirror, Twin};
 use crate::rect::Rect;
+use crate::reveal::{premultiply, unpremultiply};
 use crate::selection::{self, Selection};
 use crate::transform::Pose;
-use crate::warp::Bend;
+use crate::warp::{self, Bend};
 
 /// An import lands this large, at most, on each side of the canvas.
 const PLACED: f32 = 0.65;
@@ -29,6 +30,17 @@ const CASCADE: i32 = 36;
 /// as the layer showing there, for Move's picking ([129]): a soft edge's
 /// faint fringe, or a near-clear wash, lets the click through.
 pub const PICK_ALPHA: u8 = 25;
+
+/// How far a blur adjustment layer ([133]) may reach, in canvas pixels,
+/// and still be drawn exactly while its mask is painted: past it, the
+/// blur of what's below is made once at the press, averaged down so it
+/// reaches about this far at its own size, and each dab mixes it in from
+/// there (`Effected`); the release draws it exactly. Measured at 4096²
+/// in a release build (`adjustment_timing`), a frame of a 600-pixel brush
+/// on the mask costs about 6 ms drawn exactly at a reach of 8 and 11 ms at
+/// 24, and about 3 ms from the averaged-down effect at any reach, so up to
+/// 24 the strokes stay exact and within a frame.
+pub const EXACT_REACH: u32 = 24;
 
 /// Where the top layer landed: the centre of its landing slot and the
 /// rectangle it covered then. While it still covers that, it hasn't been
@@ -58,8 +70,24 @@ pub struct Piece {
     shown: usize,
     /// How far behind `flat` each view is, on the canvas.
     behind: [Rect; 2],
-    /// What's changed since the view was last drawn, on the canvas.
+    /// What's changed since the view was last drawn, on the canvas: a
+    /// change to a layer under a blur adjustment layer ([133]) spreads by
+    /// the blur's reach, so `redraw` grows it by every blur's.
     dirty: Rect,
+    /// What's changed since the view was last drawn that spreads no
+    /// further: an adjustment layer's own mask painted, grown already by
+    /// the blurs above it.
+    exact: Rect,
+    /// The effect of the current blur adjustment layer on `below`, made
+    /// averaged down while its mask is painted or its settings dragged
+    /// (`EXACT_REACH`, `adjust_effect`), and what's been drawn from it
+    /// since: the next redraw after `drop_below` draws that exactly.
+    effected: Option<Effected>,
+    coarse: Rect,
+    /// The current adjustment layer's effect before its settings started
+    /// changing live (`adjust_effect`), until they're let go
+    /// (`settle_props`): one undo step.
+    adjusting_effect: Option<(usize, Effect)>,
     /// The flatten of every layer under the current one, the canvas's size,
     /// while a gesture runs: it changes only the current layer, so a redraw
     /// copies this in and composites from the current layer up. Allocated at
@@ -132,6 +160,70 @@ enum Kept {
 struct Grown {
     index: usize,
     at: Rect,
+}
+
+/// The effect of a blur adjustment layer on the layers under it, averaged
+/// down `factor` times each way and blurred at that size: a preview of it
+/// to mix in while its mask is painted or its radius dragged ([133]).
+struct Effected {
+    small: RgbaImage,
+    factor: u32,
+}
+
+impl Effected {
+    /// `effect` of `below` averaged down `factor` times, if it's a blur and
+    /// the factor is more than 1.
+    fn of(below: &RgbaImage, effect: Effect, factor: u32) -> Option<Effected> {
+        let Effect::Blur { radius } = effect else { return None };
+        // Half over the whole factor, so `shrink` takes exactly it.
+        let mut small = warp::shrink(below, 1.0 / (factor as f32 + 0.5))?;
+        let mut blur = Layer::adjustment(String::new(), Effect::Blur { radius: radius / factor as f32 }, 0, 0);
+        if let Some(mask) = &mut blur.mask {
+            mask.enabled = false;
+        }
+        let (width, height) = small.dimensions();
+        zyme_format::composite_area(std::slice::from_ref(&blur), &mut small, Area { x: 0, y: 0, width, height });
+        Some(Effected { small, factor })
+    }
+
+    /// The effect at canvas pixel (`x`, `y`): the averaged-down blur
+    /// sampled between its four nearest pixels, in premultiplied alpha.
+    fn at(&self, x: u32, y: u32) -> [u8; 4] {
+        let (width, height) = self.small.dimensions();
+        let along = |at: u32, side: u32| {
+            let at = ((at as f32 + 0.5) / self.factor as f32 - 0.5).clamp(0.0, (side - 1) as f32);
+            let low = at.floor() as u32;
+            (low, (low + 1).min(side - 1), at - low as f32)
+        };
+        let ((x0, x1, fx), (y0, y1, fy)) = (along(x, width), along(y, height));
+        let mut sum = [0.0f32; 4];
+        for (px, py, weight) in
+            [(x0, y0, (1.0 - fx) * (1.0 - fy)), (x1, y0, fx * (1.0 - fy)), (x0, y1, (1.0 - fx) * fy), (x1, y1, fx * fy)]
+        {
+            let pixel = premultiply(*self.small.get_pixel(px, py));
+            sum.iter_mut().zip(pixel).for_each(|(sum, c)| *sum += c * weight);
+        }
+        unpremultiply(sum).0
+    }
+}
+
+/// How far the blur adjustment layers ([133]) among `layers` reach
+/// together, in canvas pixels: what a change under them spreads by.
+fn reach(layers: &[Layer]) -> i32 {
+    layers
+        .iter()
+        .filter(|layer| layer.props.visible && layer.props.opacity > 0.0)
+        .filter_map(|layer| layer.effect.filter(|effect| !effect.is_none()))
+        .fold(0i32, |reach, effect| reach.saturating_add(effect.margin() as i32))
+}
+
+/// The name a new adjustment layer gets ([133]): its effect's.
+pub fn adjustment_name(effect: Effect) -> &'static str {
+    match effect {
+        Effect::Blur { .. } => "Blur",
+        Effect::Noise { .. } => "Noise",
+        Effect::Hsv { .. } => "Hue/Saturation",
+    }
 }
 
 /// Where Arrange moves the current layer in the stack ([101]):
@@ -272,6 +364,10 @@ impl Piece {
             shown: 0,
             behind: [Rect::sized(0, 0, 0, 0); 2],
             dirty: Rect::sized(0, 0, width, height),
+            exact: Rect::sized(0, 0, 0, 0),
+            effected: None,
+            coarse: Rect::sized(0, 0, 0, 0),
+            adjusting_effect: None,
             below: RgbaImage::new(0, 0),
             below_of: None,
             loose: Vec::new(),
@@ -439,14 +535,15 @@ impl Piece {
 
     /// The selected layers a group's gesture moves or transforms ([102]),
     /// the current one first: with Mirror on, a twin of one already in
-    /// isn't, since it follows that one by mirroring (`mirror`).
+    /// isn't, since it follows that one by mirroring (`mirror`). Nor is an
+    /// adjustment layer ([133]): Move and Warp don't apply to one.
     pub fn sources(&self) -> Vec<usize> {
         let count = self.doc.layers.len();
         let Some(current) = self.current.filter(|&current| current < count) else { return Vec::new() };
         let mut sources: Vec<usize> = Vec::new();
         let mut followers: Vec<usize> = Vec::new();
         for index in std::iter::once(current).chain(self.selected().into_iter().filter(|&i| i != current)) {
-            if followers.contains(&index) {
+            if followers.contains(&index) || self.is_adjustment(index) {
                 continue;
             }
             sources.push(index);
@@ -518,7 +615,8 @@ impl Piece {
     /// selected. No step yet, until the slider is let go (`settle_props`).
     /// True if anything changed.
     pub fn adjust_layer(&mut self, adjust: Adjust) -> bool {
-        if self.pending.is_some() || self.gesture {
+        // An adjustment layer's own adjustment isn't used ([132]).
+        if self.pending.is_some() || self.gesture || self.on_adjustment() {
             return false;
         }
         let adjust = adjust.clamped();
@@ -537,11 +635,74 @@ impl Piece {
         true
     }
 
+    /// A new adjustment layer of `effect` ([133]) directly above the
+    /// current layer (at the top with none), its mask black, so it changes
+    /// nothing until it's painted on; it's the current layer after, alone.
+    /// One undo step. Nothing happens during a gesture. True if it did.
+    pub(crate) fn add_adjustment(&mut self, effect: Effect) -> bool {
+        if self.gesture || self.pending.is_some() {
+            return false;
+        }
+        self.settle_props();
+        self.view_mask(false);
+        let current = self.current;
+        let index = current.map_or(self.doc.layers.len(), |current| current + 1).min(self.doc.layers.len());
+        let (width, height) = self.size();
+        let layer = Layer::adjustment(adjustment_name(effect), effect, width, height);
+        let picked = std::mem::take(&mut self.picked);
+        self.insert(index, layer);
+        self.push_steps(vec![
+            Step::Picked { picked, forward: false },
+            Step::Added { index, current, layer: None },
+            Step::Picked { picked: Vec::new(), forward: true },
+        ]);
+        self.unsaved = true;
+        true
+    }
+
+    /// Sets the current adjustment layer's effect live ([133]), as its
+    /// settings' sliders move: the layers under it are held flat, and a
+    /// blur is drawn from what's below averaged down near the display
+    /// `scale` (and no further than `EXACT_REACH` at that size), so a drag
+    /// costs about the same at any radius (`core/app-feel.md` §3.2:
+    /// preview cheap, commit once). No step yet, until it's let go
+    /// (`settle_props`), which draws it exactly. Not during a gesture, or
+    /// on a layer that isn't an adjustment layer, or for another type of
+    /// effect. True if it changed.
+    pub(crate) fn adjust_effect(&mut self, effect: Effect, scale: f32) -> bool {
+        if self.pending.is_some() || self.gesture {
+            return false;
+        }
+        let Some(index) = self.current.filter(|&index| self.is_adjustment(index)) else { return false };
+        let Some(before) = self.doc.layers[index].effect else { return false };
+        if before == effect || std::mem::discriminant(&before) != std::mem::discriminant(&effect) {
+            return false;
+        }
+        if self.adjusting_effect.is_none() {
+            self.adjusting_effect = Some((index, before));
+        }
+        self.doc.layers[index].effect = Some(effect);
+        if self.below_of != Some(index) {
+            self.drop_below();
+            self.hold_under();
+        }
+        self.effected = self.coarse_effect(scale);
+        self.exact = self.bounds();
+        self.unsaved = true;
+        true
+    }
+
     /// What a slider changed live (`adjust_opacity`, `adjust_layer`) put
     /// back, with no step. True if anything was changed.
     pub fn revert_props(&mut self) -> bool {
         let adjusting = std::mem::take(&mut self.adjusting);
         let mut area = Rect::sized(0, 0, 0, 0);
+        if let Some((index, before)) = self.adjusting_effect.take()
+            && let Some(layer) = self.doc.layers.get_mut(index).filter(|layer| layer.effect != Some(before))
+        {
+            layer.effect = Some(before);
+            area = self.bounds();
+        }
         for (index, before) in adjusting {
             let rect = self.rect_of(index);
             let Some(layer) = self.doc.layers.get_mut(index).filter(|layer| layer.props != before) else { continue };
@@ -562,6 +723,14 @@ impl Piece {
     pub fn settle_props(&mut self) {
         let adjusting = std::mem::take(&mut self.adjusting);
         let current = self.current;
+        // An adjustment layer's settings dragged live ([133]): their step,
+        // and what was drawn from the averaged-down effect is drawn exactly.
+        if let Some((index, before)) = self.adjusting_effect.take() {
+            if let Some(after) = self.doc.layers.get(index).and_then(|layer| layer.effect).filter(|e| *e != before) {
+                self.push_steps(vec![Step::Effect { index, before, after }]);
+            }
+            self.drop_below();
+        }
         let steps: Vec<Step> = adjusting
             .into_iter()
             .filter_map(|(index, before)| {
@@ -620,6 +789,30 @@ impl Piece {
     /// that's about to change only the current layer. It costs one flatten of
     /// those layers, once, at the press.
     pub fn hold_below(&mut self) {
+        self.hold_under();
+        // A blur adjustment layer reaching far has its effect made once,
+        // averaged down, for its mask's strokes to mix in ([133]).
+        self.effected = self.coarse_effect(1.0);
+    }
+
+    /// The effect of the current adjustment layer on `below`, averaged
+    /// down, if it's a blur whose reach past `EXACT_REACH`, or a display
+    /// `scale` under 1 (a live drag, `adjust_effect`), makes that worth
+    /// it; `None` draws it exactly.
+    fn coarse_effect(&self, scale: f32) -> Option<Effected> {
+        let index = self.below_of.filter(|&index| Some(index) == self.current)?;
+        let layer = self.doc.layers.get(index).filter(|layer| layer.props.visible && layer.props.opacity > 0.0)?;
+        let effect = layer.effect.filter(|effect| !effect.is_none())?;
+        let by_reach = effect.margin().div_ceil(EXACT_REACH);
+        let by_scale = (1.0 / scale.clamp(1e-3, 1.0)).floor() as u32;
+        let factor = by_reach.max(by_scale);
+        (factor > 1).then(|| Effected::of(&self.below, effect, factor)).flatten()
+    }
+
+    /// Flattens the layers under the current one into `below` (`hold_below`
+    /// without the averaged-down effect).
+    fn hold_under(&mut self) {
+        self.effected = None;
         let Some(current) = self.current.filter(|&current| current < self.doc.layers.len()) else { return };
         let size = self.size();
         if self.below.dimensions() == size {
@@ -629,12 +822,10 @@ impl Piece {
         }
         self.keep_adjusted();
         // Only where those layers are: there the flatten splits into bands
-        // that all have work, and everywhere else stays clear.
-        let under = &self.doc.layers[..current];
-        let covered = under.iter().fold(Rect::sized(0, 0, 0, 0), |covered, layer| {
-            covered.union(Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height()))
-        });
-        zyme_format::composite_area(under, &mut self.below, area(covered, size));
+        // that all have work, and everywhere else stays clear. An
+        // adjustment layer among them covers the canvas.
+        let covered = (0..current).fold(Rect::sized(0, 0, 0, 0), |covered, index| covered.union(self.rect_of(index)));
+        zyme_format::composite_area(&self.doc.layers[..current], &mut self.below, area(covered, size));
         self.below_of = Some(current);
     }
 
@@ -642,6 +833,9 @@ impl Piece {
     /// under it. Its buffer stays for the next gesture.
     pub fn drop_below(&mut self) {
         self.below_of = None;
+        // What was drawn from an averaged-down effect is drawn exactly.
+        self.effected = None;
+        self.exact = self.exact.union(std::mem::replace(&mut self.coarse, Rect::sized(0, 0, 0, 0)));
     }
 
     /// What's been flattened so far: what the view shows, on the canvas.
@@ -664,9 +858,7 @@ impl Piece {
 
     /// Where the current layer covers the canvas.
     pub fn layer_rect(&self) -> Rect {
-        self.layer().map_or(Rect::sized(0, 0, 0, 0), |layer| {
-            Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height())
-        })
+        self.current.map_or(Rect::sized(0, 0, 0, 0), |index| self.rect_of(index))
     }
 
     /// Marks `area`, on the canvas, to be drawn again.
@@ -698,6 +890,13 @@ impl Piece {
     /// Marks `area`, in the current layer's own pixels, to be drawn again.
     pub fn touch_layer(&mut self, area: Rect) {
         let origin = self.layer().map_or((0, 0), |layer| (layer.props.x, layer.props.y));
+        // An adjustment layer's mask ([133]) changes the flatten where it
+        // changed and no further, but through the blurs above it.
+        if let Some(current) = self.current.filter(|_| self.on_adjustment() && !self.viewing_mask) {
+            let spread = reach(&self.doc.layers[current + 1..]);
+            self.exact = self.exact.union(area.offset(origin.0, origin.1).grown(spread));
+            return;
+        }
         self.touch(area.offset(origin.0, origin.1));
         if !area.is_empty() {
             self.repixeled();
@@ -1034,8 +1233,9 @@ impl Piece {
     /// Whether the brushes paint the current layer's mask rather than its
     /// pixels: it has a mask, and it's been targeted (`target_mask`).
     pub fn on_mask(&self) -> bool {
-        self.mask_target.is_some_and(|target| Some(target) == self.current)
-            && self.layer().is_some_and(|layer| layer.mask.is_some())
+        self.on_adjustment()
+            || self.mask_target.is_some_and(|target| Some(target) == self.current)
+                && self.layer().is_some_and(|layer| layer.mask.is_some())
     }
 
     /// Targets the current layer's mask (`true`), if it has one, or its
@@ -1053,7 +1253,14 @@ impl Piece {
     /// (`Mask::covering`), so a brush, a resize or a warp lines up with
     /// them; it hides the same. Recorded with the gesture it's for.
     pub(crate) fn cover_mask(&mut self) {
+        let size = self.size();
         let Some(layer) = self.layer_mut() else { return };
+        // An adjustment layer's mask covers the canvas from its corner
+        // ([133]); an absent one is black, the effect nowhere.
+        if layer.is_adjustment() {
+            cover_canvas(layer, size);
+            return;
+        }
         let (width, height) = layer.pixels().dimensions();
         if let Some(mask) =
             layer.mask.as_mut().filter(|m| (m.x, m.y, m.pixels().dimensions()) != (0, 0, (width, height)))
@@ -1087,9 +1294,11 @@ impl Piece {
     /// or with none, all white, unless it has one; inverted if it `hides`
     /// (Photoshop's Hide Selection and Hide All). One undo step.
     pub fn add_mask(&mut self, selection: Option<&Selection>, hides: bool) -> bool {
+        let canvas = self.size();
         self.change_layer(|layer| {
             layer.mask.is_none() && {
-                let mut made = mask::made(layer.pixels().dimensions(), (layer.props.x, layer.props.y), selection);
+                let (size, at) = mask_frame(layer, canvas);
+                let mut made = mask::made(size, at, selection);
                 if hides {
                     made.invert();
                 }
@@ -1103,8 +1312,10 @@ impl Piece {
     /// `selection` selects of it, replacing the one it has (enabled). One
     /// undo step.
     pub fn mask_from_selection(&mut self, selection: &Selection) -> bool {
+        let canvas = self.size();
         self.change_layer(|layer| {
-            let made = mask::made(layer.pixels().dimensions(), (layer.props.x, layer.props.y), Some(selection));
+            let (size, at) = mask_frame(layer, canvas);
+            let made = mask::made(size, at, Some(selection));
             let same = layer.mask.as_ref().is_some_and(|mask| mask.same(&made));
             layer.mask = Some(made);
             !same
@@ -1112,15 +1323,16 @@ impl Piece {
     }
 
     /// Apply mask: the current layer's enabled mask is baked into its
-    /// alpha, and it's gone (a disabled one just goes). One undo step.
+    /// alpha, and it's gone (a disabled one just goes). One undo step. Not
+    /// on an adjustment layer ([133]): its mask is where its effect is.
     pub fn apply_mask(&mut self) -> bool {
-        self.change_layer(Layer::apply_mask)
+        !self.on_adjustment() && self.change_layer(Layer::apply_mask)
     }
 
     /// Delete mask: the current layer's mask goes, its pixels untouched.
-    /// One undo step.
+    /// One undo step. Not on an adjustment layer, as `apply_mask`.
     pub fn delete_mask(&mut self) -> bool {
-        self.change_layer(|layer| layer.mask.take().is_some())
+        !self.on_adjustment() && self.change_layer(|layer| layer.mask.take().is_some())
     }
 
     /// Disable or enable the current layer's mask (Shift + click on its
@@ -1152,7 +1364,9 @@ impl Piece {
     /// before the first. One undo step, mirrored onto twins as any layer
     /// step is. True if it flipped.
     pub fn flip(&mut self, flip: Flip) -> bool {
-        if flip.is_none() || self.gesture {
+        // An adjustment layer has nothing to flip but where its effect is
+        // ([133]), and its Move and Warp don't apply either.
+        if flip.is_none() || self.gesture || self.on_adjustment() {
             return false;
         }
         if self.grouped() {
@@ -1242,7 +1456,7 @@ impl Piece {
     /// a layer that's linked already. True if it did.
     pub fn mirror_duplicate(&mut self) -> bool {
         let (Some(index), None, false) = (self.current, &self.pending, self.gesture) else { return false };
-        if index >= self.doc.layers.len() || self.links.get(index).is_some() {
+        if index >= self.doc.layers.len() || self.links.get(index).is_some() || self.is_adjustment(index) {
             return false;
         }
         let canvas = self.size();
@@ -1631,18 +1845,31 @@ impl Piece {
     /// lower layer's own blend and opacity then apply to both). Its HSL
     /// ([122]) is baked into its pixels first, and the merged layer has
     /// none: the upper layer goes in through its own.
+    ///
+    /// An adjustment layer ([133]) merges down by baking its effect into
+    /// the layer below, through its mask, opacity and blend, the layer
+    /// growing by as far as a blur reaches; nothing merges down onto one.
     fn merge_down(&mut self) -> bool {
         let Some(upper) = self.current.filter(|&upper| upper > 0) else { return false };
         let lower = upper - 1;
-        let rect = self.rect_of(lower).union(self.rect_of(upper));
+        if self.is_adjustment(lower) {
+            return false;
+        }
+        let rect = if self.is_adjustment(upper) {
+            self.rect_of(lower).grown(reach(&self.doc.layers[upper..=upper]))
+        } else {
+            self.rect_of(lower).union(self.rect_of(upper))
+        };
         let mut pixels = RgbaImage::new((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
         let base = &self.doc.layers[lower];
         let props = LayerProps { x: rect.x0, y: rect.y0, adjust: Adjust::default(), ..base.props.clone() };
         let at = (i64::from(base.props.x - rect.x0), i64::from(base.props.y - rect.y0));
+        let keep = if self.is_adjustment(upper) { self.rect_of(lower) } else { rect };
         imageops::replace(&mut pixels, &*base.shown(), at.0, at.1);
         self.composite_into(upper, &mut pixels, (rect.x0, rect.y0));
         let mut merged = Layer::new(String::new(), pixels);
         merged.props = props;
+        trim_merged(&mut merged, keep);
         self.replace_merged(&[lower, upper], lower, merged)
     }
 
@@ -1650,15 +1877,28 @@ impl Piece {
     /// onto nothing, bottom to top, into one layer covering them all, at
     /// the topmost one's place and with its name; normal, opaque, shown,
     /// and with no lineage. Fewer than two merge nothing.
+    /// Adjustment layers among them ([133]) are baked into what's merged
+    /// under them, which grows by as far as their blurs reach; with only
+    /// adjustment layers, nothing merges.
     fn merge_layers(&mut self, layers: &[usize]) -> bool {
         let (Some(&top), true) = (layers.last(), layers.len() > 1) else { return false };
-        let rect = layers.iter().fold(Rect::sized(0, 0, 0, 0), |rect, &index| rect.union(self.rect_of(index)));
+        let (adjustments, pictures): (Vec<usize>, Vec<usize>) =
+            layers.iter().partition(|&&index| self.is_adjustment(index));
+        if pictures.is_empty() {
+            return false;
+        }
+        let keep = pictures.iter().fold(Rect::sized(0, 0, 0, 0), |rect, &index| rect.union(self.rect_of(index)));
+        let spread = adjustments
+            .iter()
+            .fold(0i32, |spread, &index| spread.saturating_add(reach(&self.doc.layers[index..=index])));
+        let rect = keep.grown(spread);
         let mut pixels = RgbaImage::new((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
         for &index in layers {
             self.composite_into(index, &mut pixels, (rect.x0, rect.y0));
         }
         let mut merged = Layer::new(self.doc.layers[top].props.name.clone(), pixels);
         (merged.props.x, merged.props.y) = (rect.x0, rect.y0);
+        trim_merged(&mut merged, keep);
         self.replace_merged(layers, top, merged)
     }
 
@@ -1733,6 +1973,18 @@ impl Piece {
         ]);
         self.unsaved = true;
         true
+    }
+
+    /// `doc` becomes the piece, opened from `path` ([133]): the top layer
+    /// current, nothing kept from before, saved (to `path`, if given) and
+    /// drawn whole. The piece is new and the document its size
+    /// (`Canvas::open`), so there's no history to keep.
+    pub(crate) fn open(&mut self, doc: Document, path: Option<PathBuf>) {
+        self.doc = doc;
+        self.current = self.doc.layers.len().checked_sub(1);
+        self.saved_to = path;
+        self.unsaved = false;
+        self.forget_stack();
     }
 
     /// The whole document was replaced: everything kept by layer index
@@ -1875,6 +2127,13 @@ impl Piece {
                 self.forget_stack();
                 Step::Whole { doc, current }
             }
+            Step::Effect { index, before, after } => {
+                let layer = self.doc.layers.get_mut(index).filter(|layer| layer.is_adjustment())?;
+                layer.effect = Some(if forward { after } else { before });
+                self.current = Some(index);
+                self.touch(self.bounds());
+                Step::Effect { index, before, after }
+            }
             Step::Canvas { before, after, shift } => {
                 if forward {
                     self.reshape(after, shift);
@@ -1905,11 +2164,25 @@ impl Piece {
         Some(step)
     }
 
-    /// Where layer `index` covers the canvas; empty if there's no such layer.
+    /// Where layer `index` covers the canvas; empty if there's no such
+    /// layer. An adjustment layer ([133]) covers the whole canvas.
     pub(crate) fn rect_of(&self, index: usize) -> Rect {
-        self.doc.layers.get(index).map_or(Rect::sized(0, 0, 0, 0), |layer| {
-            Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height())
-        })
+        match self.doc.layers.get(index) {
+            None => Rect::sized(0, 0, 0, 0),
+            Some(layer) if layer.is_adjustment() => self.bounds(),
+            Some(layer) => Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height()),
+        }
+    }
+
+    /// Layer `index` is an adjustment layer ([133]).
+    pub fn is_adjustment(&self, index: usize) -> bool {
+        self.doc.layers.get(index).is_some_and(Layer::is_adjustment)
+    }
+
+    /// The current layer is an adjustment layer: Move and Warp don't
+    /// apply to it, and every brush paints its mask.
+    pub fn on_adjustment(&self) -> bool {
+        self.layer().is_some_and(Layer::is_adjustment)
     }
 
     /// Layer `index` shows at (`x`, `y`) on the canvas ([129]): it's
@@ -2142,8 +2415,12 @@ impl Piece {
 
     /// The view, if anything has changed since it was last drawn.
     pub fn redraw(&mut self) -> Option<Image> {
-        let changed = self.dirty.clip(self.doc.width, self.doc.height);
+        // A change under a blur adjustment layer spreads as far as it
+        // reaches ([133]); with none, nothing grows.
+        let spread = reach(&self.doc.layers);
+        let changed = self.dirty.grown(spread).union(self.exact).clip(self.doc.width, self.doc.height);
         self.dirty = Rect::sized(0, 0, 0, 0);
+        self.exact = Rect::sized(0, 0, 0, 0);
         if changed.is_empty() {
             return None;
         }
@@ -2178,18 +2455,37 @@ impl Piece {
             return;
         }
         self.keep_adjusted();
-        let changed = area(changed, self.size());
+        let size = self.size();
         match self.below_of.filter(|&below_of| Some(below_of) == self.current) {
-            Some(current) => {
-                let (x0, x1) = (changed.x as usize, (changed.x + changed.width) as usize);
-                let (stride, span) = (self.doc.width as usize * 4, x0 * 4..x1 * 4);
-                let rows = self.flat.chunks_exact_mut(stride).zip(self.below.chunks_exact(stride));
-                for (onto, from) in rows.skip(changed.y as usize).take(changed.height as usize) {
-                    onto[span.clone()].copy_from_slice(&from[span.clone()]);
-                }
-                zyme_format::composite_area(&self.doc.layers[current..], &mut self.flat, changed);
-            }
-            None => zyme_format::flatten_area(&self.doc, &mut self.flat, changed),
+            Some(current) => self.flatten_held(current, changed.clip(size.0, size.1)),
+            None => zyme_format::flatten_area(&self.doc, &mut self.flat, area(changed, size)),
+        }
+    }
+
+    /// Flattens `changed` (inside the canvas) from `below` and the current
+    /// layer up. A blur adjustment layer ([133]) among them reads what's
+    /// under it past `changed`, so `below` is laid in that far too for
+    /// the flatten, and what `flat` held there is put back after. With an
+    /// averaged-down effect at hand (`effected`), the current layer is
+    /// mixed in from it, and the flatten goes on from the layer above.
+    fn flatten_held(&mut self, current: usize, changed: Rect) {
+        let size = self.size();
+        let from = if self.effected.is_some() { current + 1 } else { current };
+        let grown = changed.grown(reach(&self.doc.layers[from..])).clip(size.0, size.1);
+        let kept = (grown != changed).then(|| crop(&self.flat, grown));
+        let stride = size.0 as usize * 4;
+        let span = grown.x0 as usize * 4..grown.x1 as usize * 4;
+        let rows = self.flat.chunks_exact_mut(stride).zip(self.below.chunks_exact(stride));
+        for (onto, from) in rows.skip(grown.y0 as usize).take((grown.y1 - grown.y0) as usize) {
+            onto[span.clone()].copy_from_slice(&from[span.clone()]);
+        }
+        if let (Some(effected), Some(layer)) = (&self.effected, self.doc.layers.get(current)) {
+            mix_effected(&mut self.flat, layer, effected, grown);
+            self.coarse = self.coarse.union(changed);
+        }
+        zyme_format::composite_area(&self.doc.layers[from..], &mut self.flat, area(changed, size));
+        if let Some(kept) = kept {
+            restore(&mut self.flat, &kept, grown, changed);
         }
     }
 
@@ -2284,8 +2580,95 @@ const PAINT_THREADS: usize = 8;
 /// The fewest pixels a band of that gets, so a thread is worth starting.
 const PAINT_PIXELS: usize = 64 * 1024;
 
-/// `rect`, clipped to a canvas `size`, as zyme-format's `Area`; empty if
-/// it's off the canvas.
+/// `rect` (inside it) of `image`, its rows one after another.
+fn crop(image: &RgbaImage, rect: Rect) -> Vec<u8> {
+    let stride = image.width() as usize * 4;
+    let span = rect.x0 as usize * 4..rect.x1 as usize * 4;
+    let rows = image.chunks_exact(stride).skip(rect.y0 as usize).take((rect.y1 - rect.y0) as usize);
+    rows.flat_map(|row| &row[span.clone()]).copied().collect()
+}
+
+/// `kept` (`crop` of `rect`) put back into `image`, but for `inside`, which
+/// `rect` holds.
+fn restore(image: &mut RgbaImage, kept: &[u8], rect: Rect, inside: Rect) {
+    let stride = image.width() as usize * 4;
+    let width = (rect.x1 - rect.x0) as usize * 4;
+    let rows = image.chunks_exact_mut(stride).skip(rect.y0 as usize).zip(kept.chunks_exact(width));
+    for ((row, from), y) in rows.zip(rect.y0..rect.y1) {
+        let row = &mut row[rect.x0 as usize * 4..rect.x1 as usize * 4];
+        if (inside.y0..inside.y1).contains(&y) {
+            let (left, right) = ((inside.x0 - rect.x0) as usize * 4, (inside.x1 - rect.x0) as usize * 4);
+            row[..left].copy_from_slice(&from[..left]);
+            row[right..].copy_from_slice(&from[right..]);
+        } else {
+            row.copy_from_slice(from);
+        }
+    }
+}
+
+/// The adjustment `layer`'s effect, from `effected`, mixed into `rect`
+/// (inside the canvas) of `flat` through its mask, opacity and blend, as
+/// a flatten mixes it ([133]), in bands of rows on threads of their own.
+fn mix_effected(flat: &mut RgbaImage, layer: &Layer, effected: &Effected, rect: Rect) {
+    let width = flat.width();
+    let stride = width as usize * 4;
+    let (dx, dy) = (i64::from(layer.props.x), i64::from(layer.props.y));
+    let (blend, opacity, mask) = (layer.props.blend, layer.props.opacity, layer.mask.as_ref());
+    let rows = &mut flat.as_mut()[rect.y0 as usize * stride..rect.y1 as usize * stride];
+    warp::in_bands(rows, width, rect.y0 as u32, |top, rows| {
+        for (y, row) in (top..).zip(rows.chunks_exact_mut(stride)) {
+            let pixels = &mut row.as_chunks_mut::<4>().0[rect.x0 as usize..rect.x1 as usize];
+            for (pixel, x) in pixels.iter_mut().zip(rect.x0 as u32..) {
+                let value = match mask {
+                    Some(mask) if mask.enabled => mask.at(i64::from(x) - dx, i64::from(y) - dy),
+                    Some(_) => u8::MAX,
+                    None => 0,
+                };
+                if value != 0 {
+                    *pixel = zyme_format::mix_effect(blend, *pixel, effected.at(x, y), value, opacity);
+                }
+            }
+        }
+    });
+}
+
+/// A merged layer that grew for a blur ([133]) cut back to `keep` (on the
+/// canvas) and whatever the blur spread past it: only clear pixels go.
+fn trim_merged(layer: &mut Layer, keep: Rect) {
+    let (x, y) = (layer.props.x, layer.props.y);
+    let keep = keep.union(opaque_bounds(layer.pixels()).offset(x, y));
+    let (width, height) = ((keep.x1 - keep.x0) as u32, (keep.y1 - keep.y0) as u32);
+    if (width, height) == layer.pixels().dimensions() {
+        return;
+    }
+    let trimmed = imageops::crop_imm(layer.pixels(), (keep.x0 - x) as u32, (keep.y0 - y) as u32, width, height);
+    layer.set_pixels(trimmed.to_image());
+    (layer.props.x, layer.props.y) = (keep.x0, keep.y0);
+}
+
+/// The size and canvas corner a new mask for `layer` covers: its pixels,
+/// or for an adjustment layer ([133]) the canvas (a `canvas` in size),
+/// lined up with it first (`cover_canvas`).
+fn mask_frame(layer: &mut Layer, canvas: (u32, u32)) -> ((u32, u32), (i32, i32)) {
+    if layer.is_adjustment() {
+        recorner(layer, (0, 0));
+        return (canvas, (0, 0));
+    }
+    (layer.pixels().dimensions(), (layer.props.x, layer.props.y))
+}
+
+/// An adjustment layer ([133]) made to line up with the canvas: its corner
+/// at the canvas's (its mask moving the other way, so it stays where it
+/// is) and its mask covering the canvas exactly (`Mask::covering`), black
+/// if it had none. It shows the same.
+fn cover_canvas(layer: &mut Layer, size: (u32, u32)) {
+    recorner(layer, (0, 0));
+    let mask = layer.mask.get_or_insert_with(|| Mask::new(0, 0, image::GrayImage::new(size.0, size.1), 0));
+    if (mask.x, mask.y, mask.pixels().dimensions()) != (0, 0, size) {
+        *mask = mask.covering(size.0, size.1);
+    }
+}
+
 /// Moves `layer`'s corner to `to` while its pixels stay where they are on
 /// the canvas (a grow or a trim): its mask, relative to the corner, moves
 /// the other way, so it stays on the same pixels.
@@ -2298,6 +2681,8 @@ fn recorner(layer: &mut Layer, to: (i32, i32)) {
     (layer.props.x, layer.props.y) = to;
 }
 
+/// `rect`, clipped to a canvas `size`, as zyme-format's `Area`; empty if
+/// it's off the canvas.
 fn area(rect: Rect, size: (u32, u32)) -> Area {
     let rect = rect.clip(size.0, size.1);
     let (width, height) = ((rect.x1 - rect.x0).max(0) as u32, (rect.y1 - rect.y0).max(0) as u32);
@@ -2345,6 +2730,27 @@ pub fn read(path: &Path) -> Result<RgbaImage, String> {
         return zyme_format::load(path).map(|doc| zyme_format::flatten(&doc)).map_err(|e| e.to_string());
     }
     image::open(path).map(|image| image.to_rgba8()).map_err(|e| e.to_string())
+}
+
+/// Reads a `.zyme` piece whole, to open as the piece (`Canvas::open`,
+/// [133]): its layers, masks and adjustment layers as saved. A piece with
+/// scaled, turned or flipped layers ([123], a Viz board) is flattened into
+/// one layer, since the canvas keeps pixels only. A free function, so it
+/// can run on a thread of its own.
+pub fn open(path: &Path) -> Result<Document, String> {
+    let doc = zyme_format::load(path).map_err(|e| e.to_string())?;
+    if doc.layers.iter().all(|layer| layer.props.transform.is_identity()) {
+        return Ok(doc);
+    }
+    Ok(flattened(&doc))
+}
+
+/// `doc` as one layer, `FLATTENED`, its size, as Flatten image leaves it.
+pub(crate) fn flattened(doc: &Document) -> Document {
+    let mut flat = Document::new(doc.width, doc.height);
+    flat.derived_from.clone_from(&doc.derived_from);
+    flat.layers.push(Layer::new(FLATTENED, zyme_format::flatten(doc)));
+    flat
 }
 
 /// A picture read for a drop (`read_dropped`), fitted and ready to land

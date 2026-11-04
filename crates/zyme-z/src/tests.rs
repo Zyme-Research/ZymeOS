@@ -2701,3 +2701,47 @@ fn move_picks_by_double_click_and_hides_its_handles_on_the_pasteboard() {
     assert!(studio.canvas.grips().is_none(), "the handles are put away");
     assert_eq!(studio.canvas.piece.current(), Some(0), "the layer stays current");
 }
+
+/// Z saves a piece with adjustment layers ([133]) as any piece, and opens
+/// it back whole onto an empty canvas: its layers, their masks and effects
+/// live, the canvas its size, Save writing back to it. Onto a canvas with
+/// layers it lands flattened, as ever, the adjustments baked in. Merge,
+/// Flatten and Export as PNG take them in.
+#[test]
+fn a_piece_with_adjustment_layers_saves_and_reopens_whole() {
+    let (_, dir) = scratch("adjusted");
+    let mut studio = studio_with_a_layer();
+    assert!(studio.canvas.adjustments, "Z turns adjustment layers on");
+    let blur = zyme_format::Effect::Blur { radius: 5.0 };
+    assert!(studio.canvas.add_adjustment(blur));
+    if let Some(mask) = studio.canvas.piece.layer_mut().and_then(|layer| layer.mask.as_mut()) {
+        let (width, height) = mask.pixels().dimensions();
+        *mask.pixels_mut() = image::GrayImage::from_fn(width, height, |x, _| image::Luma([(x % 256) as u8]));
+    }
+    studio.canvas.piece.touch(studio.canvas.piece.bounds());
+    let shown = flat(&mut studio);
+    assert!(shown == zyme_format::flatten(&studio.canvas.piece.doc));
+    let path = studio.canvas.piece.save(Some(&dir.join("adjusted"))).expect("saved");
+
+    let mut fresh = Studio::new(None, Remembered::open(None));
+    assert!(fresh.opens_whole(&path), "an empty canvas opens it whole");
+    assert!(fresh.open_piece(&chosen(path.clone()), piece::open(&path)));
+    assert_eq!(fresh.canvas.piece.size(), studio.canvas.piece.size());
+    assert_eq!(fresh.canvas.piece.doc.layers.len(), 2);
+    assert_eq!(fresh.canvas.effect(), Some(blur), "the adjustment layer current, live");
+    assert_eq!(fresh.canvas.piece.saved_to.as_deref(), Some(path.as_path()));
+    assert!(flat(&mut fresh) == shown, "and it shows the same");
+
+    // Onto a canvas with layers, it lands as one picture, flattened.
+    assert!(!fresh.opens_whole(&path));
+    let mut other = studio_with_a_layer();
+    other.land(&chosen(path.clone()), piece::read(&path).map(|p| piece::fit(p, other.canvas.piece.size())));
+    assert!(other.canvas.piece.doc.layers.iter().all(|layer| !layer.is_adjustment()));
+
+    // Flatten bakes it in: its one layer is what showed.
+    assert!(fresh.canvas.piece.merge(zyme_canvas::Merge::Flatten));
+    assert!(*fresh.canvas.piece.doc.layers[0].pixels() == shown);
+    assert!(flat(&mut fresh) == zyme_format::flatten(&fresh.canvas.piece.doc));
+    assert!(fresh.canvas.undo());
+    assert_eq!(fresh.canvas.effect(), Some(blur));
+}

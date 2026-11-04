@@ -70,6 +70,19 @@ impl Rect {
         .fold(Rect::sized(0, 0, 0, 0), Rect::union)
     }
 
+    /// Grown by `by` pixels on every side; an empty one stays empty.
+    pub fn grown(self, by: i32) -> Rect {
+        if self.is_empty() || by <= 0 {
+            return self;
+        }
+        Rect {
+            x0: self.x0.saturating_sub(by),
+            y0: self.y0.saturating_sub(by),
+            x1: self.x1.saturating_add(by),
+            y1: self.y1.saturating_add(by),
+        }
+    }
+
     pub fn offset(self, dx: i32, dy: i32) -> Rect {
         Rect { x0: self.x0 + dx, y0: self.y0 + dy, x1: self.x1 + dx, y1: self.y1 + dy }
     }
