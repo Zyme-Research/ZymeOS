@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-11-04 — Noise grain is one canvas pixel
+
+*[128] (#211). Changes [59] (#96): its 4 × 4 cells go. One piece of the open rumination [69] (#111).*
+
+- **[decided]** **Noise lays one ±90 grey offset per canvas pixel**, white noise, seeded and monochrome, in `zyme-canvas`, so Z and Promise both have it. *"The noise in Z is very large, and should be much smaller grains."*
+- **[decided]** **It opens at strength 0.15** (was 0.11), Zyme Draw's own: 4 × 4 cells at 0.11 showed at fit at about 0.10, and pixel grain at 0.15 shows the same there.
+- [59]'s cells assumed the screen box-averages the canvas when it shows it small. It doesn't: Slint's Qt renderer and femtovg both scale bilinearly without mipmaps, so pixel grain survives at about two thirds of its amplitude at fit, drawn a grain per screen pixel (measured through Qt 6 offscreen; held by `grain_survives_the_screen_at_fit`). No separate screen-scale preview was needed.
+- The executor's choices: white noise (blue noise would cancel more in the screen's 2 × 2 mix), no grain-size constant kept (`GRAIN_CELL` removed; one pixel needs none), 0.15.
+
+---
+
 ## 2026-11-04 — Z's Export as PNG writes the whole canvas
 
 *[127] (#210). Changes [91] (#138): its behaviour moves to a second item.*

@@ -10,6 +10,12 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [128] #211 — Noise: pixel-fine grain instead of 4×4 cells (2026-11-04)
+What: `zyme-canvas` noise lays one ±90 grey offset per canvas pixel (was per 4 × 4 cell, [59]); Noise opens at 0.15 (was 0.11). Z and Promise both get it. [59]'s fit-zoom test, built on a box average, is replaced by one modelling the screen's bilinear scale, plus a test that the grain is per pixel.
+Where: PR (fix/128-fine-grain); comment on #111.
+Choices: white noise (blue noise cancels more in the screen's 2 × 2 bilinear mix); no grain-size constant kept (`GRAIN_CELL` removed); strength 0.15, Zyme Draw's own, which shows at fit (×⅔) what 0.11 × 0.92 did with cells. No separate screen-scale preview: measured through Qt 6 offscreen, Slint's Qt renderer (and femtovg, no mipmaps) scale bilinearly, so pixel grain already shows a grain per screen pixel at about ⅔ amplitude at 0.38–0.45 (½ at exactly 0.5); the stroke paints the master, so preview and release are the same pixels. Versions: zyme-canvas 0.18.2, Z 0.25.1, Promise 0.11.2.
+Files: crates/zyme-canvas/src/reveal.rs, crates/zyme-canvas/src/tool.rs, apps/z.md, apps/promise.md, core/app-feel.md, components.md, decisions-log.md.
+
 ## [127] #210 — Z: Export as PNG writes the whole canvas; layer export becomes its own item (2026-11-04)
 What: Z 0.25.0. File ▸ Export as PNG (Mod + Shift + W) writes the whole canvas flattened (`zyme_format::flatten` of a copy of the piece, on the worker thread), canvas-sized, alpha, untrimmed, as `<piece name, or untitled>-<UTC stamp>.png`. [91]'s behaviour is File ▸ Export layer as PNG (Mod + Alt + Shift + W), unchanged. Both share the output folder, naming, collision rule, worker and confirmation; one at a time across both. A test compares the written PNG with `zyme-format`'s flatten of a masked, multiplied, HSL-shifted, part-opacity piece with a hidden layer; [91]'s test runs on the layer item.
 Where: PR (fix/127-export-whole-canvas)

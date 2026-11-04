@@ -81,15 +81,16 @@ impl Kind {
     /// them, so a first stroke covers as much of the picture as it did.
     /// Zyme Draw's own (180, 180, 60, 120) cover more of a page this size.
     ///
-    /// Noise opens at 0.11, not Zyme Draw's 0.15: 0.15 was the grain as it
-    /// looked at fit when its cells were 2 × 2, which the screen showed at
-    /// about 57% (0.15 × 0.57 ≈ 0.085). The 4 × 4 cells show at about 78%
-    /// (`reveal::GRAIN_CELL`), so 0.11 keeps that look on screen, and now
-    /// the saved piece has the grain you saw instead of more.
+    /// Noise opens at 0.15, Zyme Draw's own, since its grain is one canvas
+    /// pixel again ([128]). [59]'s 4 × 4 cells at 0.11 showed on screen at
+    /// fit at about 0.10 (the screen keeps about 92% of them); pixel grain
+    /// keeps about two thirds (`reveal::noise`), so 0.15 shows the same
+    /// 0.10 there, and at 1:1 a grain a pixel wide reads fainter than a
+    /// block at the same amplitude, so a first stroke looks about as strong.
     pub fn defaults(self) -> Settings {
         let (size, strength) = match self {
             Kind::Blur => (115.0, 0.7),
-            Kind::Noise => (115.0, 0.11),
+            Kind::Noise => (115.0, 0.15),
             Kind::Erase => (45.0, 1.0),
             Kind::Smudge => (75.0, 0.6),
             // Quick's dab: small enough to keep to a part of a subject at

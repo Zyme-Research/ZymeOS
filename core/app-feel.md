@@ -57,7 +57,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 
 - **A full-resolution master is the truth; the screen is a proxy.** Saves and exports read the master, never the screen, and every one goes through one choke point. *Zyme Draw's first export upscaled the screen 3×, which went blurry after the first flatten.* Promise already works this way: the canvas buffer is the master, and Save flattens from the layers.
 - **Preview cheap, commit once.** While a gesture runs, preview at display scale (sharper at rest, coarser under the hand); the full-resolution result is made once, at release. The shape never changes on release, only its sharpness. *Mid-drag you're steering, and frame rate is worth more than sharpness.*
-- **The preview must match the export.** Detail generated finer than the preview shows gets averaged away on screen, so the saved piece looks different from the one you made. Generate detail at a scale that survives the preview, and test that preview equals output. **Hard-won** (7cb44d3: grain per master pixel, shown at ⅓ scale, made exports grainier than the editor).
+- **The preview must match the export.** Detail generated finer than the preview shows gets averaged away on screen, so the saved piece looks different from the one you made. Generate detail at a scale that survives the preview, and test that preview equals output. **Hard-won** (7cb44d3: grain per master pixel, shown at ⅓ scale, made exports grainier than the editor). *That was Zyme Draw's browser canvas, which averages when it scales down; Slint's Qt and femtovg renderers sample bilinearly instead, so pixel grain shows a grain per screen pixel at about two thirds of its amplitude ([128], #211). Model the screen the app actually has.*
 - **A commit and the next state land in one frame.** Never paint the empty in-between.
 - **New images land fitted within 65% of the artboard**, aspect kept, centred; when several land, each cascades 36 px down and right of the last *so every one stays grabbable*. Each keeps its native-resolution source however small it's shown.
 - **Snap pixel copies to the master grid** (marquees, stamps) so a commit lands 1:1 without resampling. A drag under 6 px a side is a click, not a selection.
@@ -259,7 +259,7 @@ Zyme Draw, where each part came from:
 | [56] Brush size in screen pixels | §3.3, §3.4 size keys | Canvas px 10–600; `[ ]` ±20; no Shift + drag | 47ceccd, 0.5.1 |
 | [57] Keys | §3.4 | Bare letters in one `key-pressed`; no Keys sheet; hovers don't name keys; Esc only closes Settings | b66ab26, 0.5.2 |
 | [58] Warp previews at display scale | §3.2, §3.3 lattice, §3.6 handles | ~60 ms per drag step on a 1000 px layer; nodes drawn without the surface | PR #99, 0.6.0 |
-| [59] Grain that survives the preview | §3.2 | Grain per canvas pixel, softened on screen at fit | 01e4813, 0.6.1 (4 × 4 cells) |
+| [59] Grain that survives the preview | §3.2 | Grain per canvas pixel, softened on screen at fit | 01e4813, 0.6.1 (4 × 4 cells); back to pixel grain in [128] (#211, `zyme-canvas` 0.18.2) |
 | [60] Imports cascade | §3.2 | Each import lands at the same centre | 8de8578, 0.6.2 |
 | — | §3.9 notices, §3.4 New click-only | Already: "Blur is spent." on the status line, cleared by the next mark; New is a button, asked twice on an unsaved piece | already |
 
