@@ -46,7 +46,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 ## 4. Open questions
 
-- **Adjustment layers in `.zyme`** *(parked, 24 October 2026)*. Rumination [70] (#114) worked out a design (a live layer of settings applied to everything below, with an amount and a mask every brush paints; `core/file-format.md` §3), framed as "finishing layers". The author then parked it: the finishing idea is iOS Zyme's constraint, and Z wants plain adjustment layers usable any time. The design is a starting point, not a decision; #117–#119 hold it, proposed.
+- **Adjustment layers in `.zyme`** *(parked, 24 October 2026)*. Rumination [70] (#114) worked out a design (a live layer of settings applied to everything below, with an amount and a mask every brush paints; `core/file-format.md` §3), framed as "finishing layers". The author then parked it: the finishing idea is iOS Zyme's constraint, and Z wants plain adjustment layers usable any time. The design is a starting point, not a decision; #117–#119 hold it, proposed. *4 November 2026: the format half is built (#117, [132]): Blur, Noise and HSV adjustment layers, brushed on through a mask that starts black (`core/file-format.md`). Z still opens a `.zyme` flattened, so it shows them baked in; editing them in Z is [133].*
 - **Which adjustments:** hue/saturation/value, a colour wash and curves/levels first (direction); LUTs, colour balance, gradient maps later if production asks for them.
 - **What iOS Zyme brings:** its radial menu, pull-to-commit flow and manipulations; the Swift repo isn't in reach of this machine yet.
 - **What's base and what's opinion**, case by case: random import, the blend modes (the canvas size is settled: any, in Z) (rumination [65]).

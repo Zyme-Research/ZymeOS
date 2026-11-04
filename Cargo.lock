@@ -7069,7 +7069,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "chrono",
  "dirs",
@@ -7093,7 +7093,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-format"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "blake3",
  "image",
@@ -7228,7 +7228,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-viz"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "futures-channel",

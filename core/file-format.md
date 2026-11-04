@@ -32,13 +32,12 @@ updated: 2026-11-04
 
 ## 3. Leaning
 
-- **Adjustment layers** *(parked, 24 October 2026; #117)*: a layer that holds settings instead of pixels (`"kind": "adjust"`), applied at flatten to the composite of everything below it, as Photoshop's adjustment layers: a whole-canvas blur or noise, colour, hue/saturation/value, brightness/contrast, curves. It would keep `blend`, `opacity` (the amount) and `visible`, and would carry the same `mask` entry pixel layers have (below, #132), unchanged. A reader would skip a layer kind it doesn't know, and every save would also write a flattened `preview.png`. *Talked through in rumination [70] as "finishing layers", then parked by the author: a layer applied only once the composition is committed is a constraint (iOS Zyme's), not Z's; Z wants ordinary adjustment layers, usable any time. Not decided until it's picked up again.*
-
 - **Bundle layout:**
 
   ```
   harbour.zyme/
   ├── manifest.json
+  ├── preview.png        the flatten, written by every save (#117, [132])
   └── chunks/
       ├── 9f2c…e1.png     one file per layer state, named <blake3 hex>.png
       └── 41ab…07.png
@@ -97,7 +96,7 @@ updated: 2026-11-04
   ```
 
   - The chunk is an **8-bit greyscale PNG**, white showing the layer, black hiding it, in the same `chunks/` directory and named the same way (a mask and a layer that happened to encode the same bytes would share a file, harmlessly). Its `width`/`height` repeat its size and are checked like a layer's.
-  - It has **bounds of its own**: its corner at `x`/`y` **relative to the layer's corner**, so moving a layer rewrites only the layer's `x`/`y` and the mask goes with it. Everywhere outside its bounds the mask is `default` (0–255; 255 when absent). A layer without pixels of its own (an adjustment layer, later) would use the same entry, its corner being the canvas's.
+  - It has **bounds of its own**: its corner at `x`/`y` **relative to the layer's corner**, so moving a layer rewrites only the layer's `x`/`y` and the mask goes with it. Everywhere outside its bounds the mask is `default` (0–255; 255 when absent). A layer without pixels of its own (an adjustment layer, below) uses the same entry, its corner being the canvas's.
   - `enabled: false` keeps the mask but hides nothing (Photoshop's Shift + click). Absent, it's `true`.
   - **Flattening multiplies the layer's alpha by the mask** before blending, `round(alpha × mask / 255)` per pixel, the same sum Apply mask bakes in, so applying a mask doesn't change the picture.
   - A reader that doesn't know the field skips it, as it skips any unknown field, and shows the layer unmasked; the `zyme` version stays 1. Such a reader saving the file drops the mask.
@@ -135,11 +134,69 @@ updated: 2026-11-04
   - **Flattening maps the layer's pixels as they show** (through its HSL, brightness and contrast, then its mask) onto the canvas through the transform, before its opacity and blend: each canvas pixel's centre is mapped back into the pixels and read bilinearly with premultiplied alpha, clear outside them, so a turned edge is soft rather than stepped; a quarter turn or a flip lands on whole pixels and moves them exactly. A layer shown at less than half its size is first averaged down by the whole factor (a box of that many pixels a side), so it isn't aliased. What falls outside the canvas is clipped, as an untransformed layer's is.
   - A reader that doesn't know the entry skips it and shows the layer untransformed; the `zyme` version stays 1. Such a reader saving the file drops it.
   - *Choices (#183):* the order is the layer's own adjustments first (HSL, then mask, which are in its pixels' coordinates), then the transform, then opacity and blend: the natural one for a picture that's moved as a whole. `scale_y` is the executor's addition to the spec's single `scale`, for the spec's "Shift frees the aspect". The `zyme-format` crate has it as `Transform` (`LayerProps::transform`; `to_canvas`/`to_layer` the affine maps, `corners`, `extent`), `Layer::extent` (the canvas pixels a layer covers) and `Manifest::transformed`. Z keeps layers as pixels, so a piece opened in it comes flattened, its transforms baked in, and its status line says so.
+- **Adjustment layers** *(4 November 2026, #117, [132]; parked 24 October as [73], picked up again for three brushed effects)*: a layer may be an **adjustment layer**, `"kind": "adjust"`, holding an effect instead of pixels: **Blur, Noise or HSV**. As in Affinity, it's **painted on with a brush** through its mask and affects **every layer below it**. A layer with no `kind` is a layer of pixels exactly as before, so pieces without adjustment layers read and write back byte for byte.
+
+  ```json
+  {
+    "zyme": 1,
+    "width": 2400,
+    "height": 1600,
+    "layers": [
+      {
+        "name": "paper",
+        "x": 0, "y": 0,
+        "blend": "normal", "opacity": 1.0, "visible": true,
+        "chunk": "9f2c…e1",
+        "width": 2400, "height": 1600
+      },
+      {
+        "kind": "adjust",
+        "name": "soften the sky",
+        "blend": "normal",
+        "opacity": 0.8,
+        "visible": true,
+        "effect": { "type": "blur", "radius": 12.0 },
+        "mask": {
+          "chunk": "77b0…3c",
+          "x": 0, "y": 0,
+          "width": 2400, "height": 1600,
+          "default": 0,
+          "enabled": true
+        }
+      },
+      {
+        "kind": "adjust",
+        "name": "grain",
+        "blend": "normal", "opacity": 1.0, "visible": true,
+        "effect": { "type": "noise", "amount": 0.5, "seed": 2718 },
+        "mask": { "chunk": "c3d9…01", "x": 0, "y": 0, "width": 2400, "height": 1600, "default": 0, "enabled": true }
+      },
+      {
+        "kind": "adjust",
+        "name": "warmer",
+        "blend": "normal", "opacity": 1.0, "visible": true,
+        "effect": { "type": "hsv", "hue": -12.0, "saturation": 15.0, "lightness": 0.0 }
+      }
+    ]
+  }
+  ```
+
+  - It keeps `name`, `blend`, `opacity` (the amount) and `visible`, and has **no position or size of its own**: it covers the whole canvas.
+  - **Its mask starts empty.** The `mask` entry is the one pixel layers carry (above), its corner the canvas's, a greyscale chunk the canvas's size: **white is where the effect applies**. A new adjustment layer's mask is **all black**, so it changes nothing until it's painted on; an absent `mask` is all black too (the `warmer` layer above does nothing yet), and a disabled one applies the effect everywhere.
+  - **The effects**, in the `effect` entry, named by `type`:
+    - `blur`: a Gaussian reaching `radius` canvas pixels (0–1000; σ is a third of it, so the kernel ends at 3σ), in premultiplied alpha, what lies past the canvas's edge read from the edge.
+    - `noise`: monochrome grain as the Noise brush lays it after [128]: a grey offset per canvas pixel (or per `size` × `size` cell; `size` is left out at 1), up to ±90 at an `amount` of 1 (0–1). The offset is a hash of `seed` and the cell's place on the canvas, so a flatten is **reproducible** and any area of it matches the whole. A clear pixel is left alone.
+    - `hsv`: `hue` (degrees, ±180), `saturation` and `lightness` (±100), **the same model as a layer's own hue, saturation and lightness** (above).
+  - **Flattening applies it to everything below:** at an adjustment layer, the composite so far goes through the effect, and the result is mixed over the composite so far through the layer's blend, opacity and mask, `k = mask × opacity`: with the colour `B(below, effect)` (the blend mode; `normal` is the effect itself), the premultiplied pixel moves from the composite towards it by `k`. Where the composite is opaque that's source-over at alpha `k`; where it isn't, the alpha moves towards the effect's rather than thickening. Layers above composite on top as usual.
+  - **An area flattens as the whole does:** `flatten_area` and `composite_area` give the same bytes as `flatten` for the same area; a blur's area reads a **margin of its radius** round it (several blurs, the sum), and `composite_area` reads that margin of the canvas it's given, which must hold the layers below there.
+  - A reader **skips a `kind` it doesn't know**, and an adjustment layer of a `type` it doesn't know (a known one that's broken, a blur without a `radius`, refuses the file). Saving such a file drops them. The `zyme` version stays 1.
+  - **Every save writes `preview.png`** beside the manifest: the flatten, 8-bit RGBA, sRGB, straight alpha, for anything that wants a look without decoding layers. It's written before the manifest, with fast PNG compression, since it's made again on every save.
+  - *Choices (#117):* the settings' key is **`effect`**, not `adjust`, so it can't be mistaken for a layer's own `Adjust` ([131], whose keys sit flat in the entry). A **true Gaussian** (separable, two passes, f32), not a box approximation: exact at fractional radii, an area's margin is exactly the kernel's reach, and it's the reference a GPU engine ([133]) matches; it's O(radius) a pixel, fine for a reference flatten and thumbnails. **Noise's seed is a `u32`** in the entry (JSON-safe), hashed with the cell through SplitMix64's finaliser. The mix keeps a half-clear composite half clear (rather than the spec's literal "composite over", which would thicken its alpha) and is the same as it wherever the composite is opaque. An adjustment layer's `x`/`y` in memory only move its mask, folded into the mask's corner on save. The `zyme-format` crate has it as `Effect`, `Layer::effect`, `Layer::adjustment` (a new one, mask black), `ManifestEntry` (`Pixels` or `Adjust`, `ManifestAdjust`), `Manifest::adjusted` and `PREVIEW`. Z and Promise read a `.zyme` flattened, so they show adjustment layers baked in; Viz leaves them off a board it opens; Files' thumbnails and Look flatten through the crate.
 - **Chunks are 8-bit RGBA PNGs, sRGB, straight (not premultiplied) alpha.** *It's what scans, JPEGs and every image crate produce, and what other tools expect when someone opens a chunk directly. Revisit for 16-bit if levels show banding, as with brush masks.*
 - **The hash is over the PNG file's bytes**, not the decoded pixels. *Anyone can check a chunk with `b3sum` and nothing else, as with Git. The cost is that the same pixels encoded twice give two chunks, which is harmless.*
 - **Chunks are never overwritten.** Saving writes only chunks that don't exist yet, then writes `manifest.json.tmp` and renames it over `manifest.json`. *A crash mid-save leaves the old manifest pointing at chunks that all still exist. This is the commit and manifest-update speeds of §4.4; the live speed is the app's business.*
 - **Unreferenced chunks stay on disk** until garbage collection is decided (§4).
-- **Flattening:** start from a transparent canvas of the document's size; for each visible layer from the bottom, adjust its pixels by its hue, saturation and lightness, multiply its alpha by its enabled mask, map them through its transform, apply its blend mode, scale by its opacity, and composite source-over, all in sRGB space with straight alpha in and out. The separable blend formulas are the W3C Compositing and Blending ones. *Working in sRGB rather than linear light matches what Photoshop, Krita and GIMP do by default, so a flattened `.zyme` looks like the same stack in those tools.*
+- **Flattening:** start from a transparent canvas of the document's size; for each visible layer from the bottom (an adjustment layer applies its effect to the composite so far instead, above), adjust its pixels by its hue, saturation and lightness, multiply its alpha by its enabled mask, map them through its transform, apply its blend mode, scale by its opacity, and composite source-over, all in sRGB space with straight alpha in and out. The separable blend formulas are the W3C Compositing and Blending ones. *Working in sRGB rather than linear light matches what Photoshop, Krita and GIMP do by default, so a flattened `.zyme` looks like the same stack in those tools.*
 - **A flat image read as a `.zyme` is a one-layer document** the image's size, with `derived_from` set to its path. *That way importing a scan starts its lineage.*
 - **A flat picture's lineage lives in its folder's sidecar** *(3 November 2026, [114], #175; `decisions-log.md`)*. A PNG can't carry `derived_from`, so the folder's hidden `.zyme-library.json` (where tags and pulled pictures' `fetched` already live) gains `derived`: file name → `{"from": "<source: a path relative to this folder, or absolute>", "how": "<short text: zyme-matte u2netp, zyme-shotgun crop 120,40 300px>"}`. `from` means what `derived_from` means and is walked the same way (Files' lineage: a path that resolves links and keeps walking, anything else is shown as text). Written by Matte's `--run` and Shotgun's export through `zyme_io::record_derived`, a read-modify-rename of the whole file that keeps every other field; read by `zyme_files::tags::FolderTags`, which also keeps fields it doesn't know. Like `fetched`, an entry goes when its file does, and a picture renamed or moved by Files (or anything else) leaves its entry behind. Older readers ignore it. *A part stays a plain PNG with alpha that any tool opens; the lineage travels with the folder.*
 - **Code:** a `zyme-format` crate, no GPU, linked by every app that touches `.zyme`: the types, load, save, flatten to an RGBA buffer, and opening PNG/JPEG as one-layer documents.

@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-11-04 — Adjustment layers in `.zyme`: Blur, Noise and HSV, brushed on
+
+*[132] (#117). Picks up [73]'s parked adjustment layers (rumination [70], #114) for three brushed effects.*
+
+- **[decided]** A layer may be `"kind": "adjust"`, holding an effect instead of pixels: **`blur`** (Gaussian, `radius` in canvas pixels), **`noise`** (`amount`, the Noise brush's grain after [128], seeded and deterministic), **`hsv`** (the per-layer HSL's model). It keeps `name`, `blend`, `opacity` and `visible`, covers the whole canvas, and applies to **everything below it** through a **mask that starts all black** (absent is black too); white is where it applies. A layer with no `kind` is unchanged, byte for byte.
+- **[decided]** `flatten_area` and `composite_area` match `flatten`; a blur's area reads a margin of its radius. Readers skip unknown kinds and types. Every save writes a flattened `preview.png`. `zyme-format` 0.7.0; the manifest stays `"zyme": 1`.
+- The executor's choices: the settings' key is **`effect`** (not `adjust`, to stay clear of the layer's own `Adjust`); a **true separable Gaussian** with σ = radius / 3 rather than a box approximation (exact at fractional radii, margin = kernel reach, the reference for [133]); noise's **`seed` is a `u32`**, hashed with the canvas cell (SplitMix64's finaliser), `size` optional (1); the mix **moves the premultiplied pixel towards the effect by mask × opacity**, equal to source-over wherever the composite is opaque but not thickening a half-clear one; the preview is written with fast PNG compression.
+- Routed to `core/file-format.md`, `apps/z.md`, `components.md`.
+
+---
+
 ## 2026-11-04 — Z's right panel: Adjust always visible, then blend and opacity, then layers
 
 *[131] (#214). Changes [121]'s layers-only right side and [122]'s Hue/Saturation sheet; an exception to [119]'s tiers the author asked for.*

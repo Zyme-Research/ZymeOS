@@ -1,0 +1,46 @@
+{
+  "zyme": 1,
+  "width": 4,
+  "height": 3,
+  "derived_from": "a sketch",
+  "layers": [
+    {
+      "name": "paper",
+      "x": 0,
+      "y": 0,
+      "blend": "normal",
+      "opacity": 1.0,
+      "visible": true,
+      "chunk": "fd19aae76ba17be924cba444322a5ee8cce2bcd82d9eee33489512c8efabd457",
+      "width": 4,
+      "height": 3
+    },
+    {
+      "name": "torn map",
+      "x": -1,
+      "y": 1,
+      "blend": "multiply",
+      "opacity": 0.5,
+      "visible": true,
+      "derived_from": "scans/harbour-map.jpg",
+      "hue": 30.0,
+      "contrast": 12.5,
+      "transform": {
+        "scale": 0.5,
+        "rotation": 15.0
+      },
+      "chunk": "ed7e4868efa4bf78187ad5a18528918156af3e597c8b894f2bc3e003f5508dff",
+      "width": 2,
+      "height": 5,
+      "mask": {
+        "chunk": "ac59d2a7f0ac31da855f3f88306ef2924e135df9e774a1a42210aba45fffbbd2",
+        "x": 0,
+        "y": 1,
+        "width": 2,
+        "height": 2,
+        "default": 200,
+        "enabled": true
+      }
+    }
+  ]
+}

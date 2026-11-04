@@ -302,10 +302,11 @@ impl Board {
     }
 
     /// Opens a `.zyme` piece as the board: each layer a picture, where it
-    /// was and as it showed, the view framing them.
+    /// was and as it showed, the view framing them. An adjustment layer
+    /// (zyme-format's [132]) has no picture to show and is left out.
     pub fn open(&mut self, doc: Document) {
         self.clear();
-        for layer in doc.layers {
+        for layer in doc.layers.into_iter().filter(|layer| !layer.is_adjustment()) {
             let (x, y, transform) = (layer.props.x, layer.props.y, layer.props.transform);
             let id = self.fresh_id();
             self.pictures.push(Picture { id, source: Source::new(layer), x, y, transform });
@@ -847,6 +848,17 @@ mod tests {
 
     fn screen(board: &Board, point: Point) -> (f32, f32) {
         board.camera.to_screen(point)
+    }
+
+    #[test]
+    fn a_piece_s_adjustment_layers_are_left_out() {
+        let mut doc = Document::new(20, 10);
+        doc.layers.push(Layer::new("a", RgbaImage::from_pixel(20, 10, image::Rgba([1, 2, 3, 255]))));
+        doc.layers.push(Layer::adjustment("blur", zyme_format::Effect::Blur { radius: 4.0 }, 20, 10));
+        let mut board = board();
+        board.open(doc);
+        assert_eq!(board.pictures.len(), 1);
+        assert_eq!(board.bounds(), Some([0, 0, 20, 10]));
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! ```text
 //! name.zyme/
 //! ├── manifest.json   size, layers bottom to top, lineage
+//! ├── preview.png     the flatten, written by every save
 //! └── chunks/
 //!     └── <blake3>.png   8-bit RGBA, sRGB, straight alpha; never overwritten
 //!                        (a layer mask's: 8-bit greyscale)
@@ -17,6 +18,9 @@
 //! knows which layers changed: an untouched layer keeps its chunk and costs
 //! nothing, a changed one is encoded and hashed into a new chunk. A layer's
 //! [`Mask`] keeps its own chunk the same way.
+//!
+//! An adjustment layer ([132], [`Effect`]) has no pixels: its effect
+//! applies to everything below it, through its mask.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -28,9 +32,12 @@ use std::borrow::Cow;
 use image::{ImageFormat, Rgb, RgbImage};
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub use effect::Effect;
+use effect::Frame;
 pub use image::{GrayImage, RgbaImage};
 pub use transform::{Affine, Transform};
 
+mod effect;
 mod transform;
 
 /// The format version this crate reads and writes.
@@ -39,6 +46,10 @@ pub const VERSION: u32 = 1;
 pub const EXTENSION: &str = "zyme";
 
 const MANIFEST: &str = "manifest.json";
+/// The flattened piece every save writes beside the manifest: 8-bit RGBA
+/// PNG, sRGB, straight alpha, for whatever wants a look without decoding
+/// layers.
+pub const PREVIEW: &str = "preview.png";
 const CHUNKS: &str = "chunks";
 
 /// How a layer mixes with what's under it. The separable modes of the W3C
@@ -396,6 +407,110 @@ pub struct ManifestLayer {
     pub mask: Option<ManifestMask>,
 }
 
+/// An adjustment layer ([132]) as the manifest records it: `"kind":
+/// "adjust"`, then these. No position or size: it covers the canvas.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ManifestAdjust {
+    pub name: String,
+    #[serde(default)]
+    pub blend: Blend,
+    /// The amount, 0.0–1.0.
+    #[serde(default = "opaque")]
+    pub opacity: f32,
+    #[serde(default = "shown")]
+    pub visible: bool,
+    pub effect: Effect,
+    /// Where the effect applies, white fully; its corner relative to the
+    /// canvas's. Absent, it's all black: the effect applies nowhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<ManifestMask>,
+}
+
+/// One entry of the manifest's `layers`: a layer of pixels (no `kind`,
+/// exactly as before [132]) or an adjustment layer (`"kind": "adjust"`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ManifestEntry {
+    Pixels(ManifestLayer),
+    Adjust(ManifestAdjust),
+}
+
+impl ManifestEntry {
+    /// The entry's layer of pixels, if it is one.
+    pub fn pixels(&self) -> Option<&ManifestLayer> {
+        match self {
+            ManifestEntry::Pixels(layer) => Some(layer),
+            ManifestEntry::Adjust(_) => None,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            ManifestEntry::Pixels(layer) => &layer.props.name,
+            ManifestEntry::Adjust(adjust) => &adjust.name,
+        }
+    }
+
+    /// Every chunk the entry names: its pixels' and its mask's.
+    fn chunks(&self) -> impl Iterator<Item = &String> {
+        let (pixels, mask) = match self {
+            ManifestEntry::Pixels(layer) => (Some(&layer.chunk), layer.mask.as_ref()),
+            ManifestEntry::Adjust(adjust) => (None, adjust.mask.as_ref()),
+        };
+        pixels.into_iter().chain(mask.map(|mask| &mask.chunk))
+    }
+}
+
+/// A layer of pixels writes exactly the entry it always has; an
+/// adjustment layer leads with its `kind`.
+impl Serialize for ManifestEntry {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Tagged<'a> {
+            kind: &'static str,
+            #[serde(flatten)]
+            adjust: &'a ManifestAdjust,
+        }
+        match self {
+            ManifestEntry::Pixels(layer) => layer.serialize(serializer),
+            ManifestEntry::Adjust(adjust) => Tagged { kind: KIND_ADJUST, adjust }.serialize(serializer),
+        }
+    }
+}
+
+/// The `kind` of an adjustment layer's entry.
+const KIND_ADJUST: &str = "adjust";
+
+/// The manifest's `layers`, skipping any entry of a `kind` this crate
+/// doesn't know and any adjustment layer of an unknown `type`, so a file
+/// from a newer app still opens (what it has of them is dropped if it's
+/// saved again).
+fn entries<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<ManifestEntry>, D::Error> {
+    use serde::de::Error as _;
+    let values = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    let mut entries = Vec::with_capacity(values.len());
+    for value in values {
+        let entry = match value.get("kind") {
+            None | Some(serde_json::Value::Null) => {
+                ManifestEntry::Pixels(ManifestLayer::deserialize(value).map_err(D::Error::custom)?)
+            }
+            Some(kind) if kind == KIND_ADJUST => {
+                let known = value
+                    .get("effect")
+                    .and_then(|effect| effect.get("type"))
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|name| Effect::TYPES.contains(&name));
+                if !known {
+                    continue;
+                }
+                ManifestEntry::Adjust(ManifestAdjust::deserialize(value).map_err(D::Error::custom)?)
+            }
+            Some(_) => continue,
+        };
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
     /// Format version; always [`VERSION`] when written.
@@ -406,14 +521,20 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived_from: Option<String>,
     /// Bottom to top: the order they're composited in.
-    pub layers: Vec<ManifestLayer>,
+    #[serde(deserialize_with = "entries")]
+    pub layers: Vec<ManifestEntry>,
 }
 
 impl Manifest {
     /// Some layer is scaled, turned or flipped ([123]): an app that keeps
     /// layers as plain pixels bakes that in (the flatten shows it).
     pub fn transformed(&self) -> bool {
-        self.layers.iter().any(|layer| !layer.props.transform.is_identity())
+        self.layers.iter().filter_map(ManifestEntry::pixels).any(|layer| !layer.props.transform.is_identity())
+    }
+
+    /// Some layer is an adjustment layer ([132]).
+    pub fn adjusted(&self) -> bool {
+        self.layers.iter().any(|entry| matches!(entry, ManifestEntry::Adjust(_)))
     }
 }
 
@@ -525,6 +646,13 @@ pub struct Layer {
     chunk: Option<String>,
     /// `pixels` through the adjustment, while they're kept.
     adjusted: Adjusted,
+    /// An adjustment layer's effect ([132]): set, the layer has no pixels
+    /// of its own (any it has are ignored and not saved), covers the whole
+    /// canvas and applies the effect to everything below it through its
+    /// mask, where `None` is all black (no effect anywhere) and a disabled
+    /// one is all white. Its `x`/`y` only move the mask; its own
+    /// adjustment, transform and lineage aren't used or saved.
+    pub effect: Option<Effect>,
 }
 
 impl Layer {
@@ -541,7 +669,22 @@ impl Layer {
             adjust: Adjust::default(),
             transform: Transform::IDENTITY,
         };
-        Layer { props, mask: None, pixels, chunk: None, adjusted: Adjusted::default() }
+        Layer { props, mask: None, pixels, chunk: None, adjusted: Adjusted::default(), effect: None }
+    }
+
+    /// A new adjustment layer ([132]) on a canvas `width` × `height`: its
+    /// mask all black, the canvas's size, so it changes nothing until it's
+    /// painted on.
+    pub fn adjustment(name: impl Into<String>, effect: Effect, width: u32, height: u32) -> Self {
+        let mut layer = Layer::new(name, RgbaImage::new(0, 0));
+        layer.effect = Some(effect);
+        layer.mask = Some(Mask::new(0, 0, GrayImage::new(width, height), 0));
+        layer
+    }
+
+    /// It's an adjustment layer.
+    pub fn is_adjustment(&self) -> bool {
+        self.effect.is_some()
     }
 
     pub fn pixels(&self) -> &RgbaImage {
@@ -727,10 +870,7 @@ pub fn load_manifest(dir: &Path) -> Result<Manifest, Error> {
         return Err(Error::Version(manifest.zyme));
     }
     // The name becomes a path, so it must be a hash and nothing else.
-    let chunks = manifest
-        .layers
-        .iter()
-        .flat_map(|layer| std::iter::once(&layer.chunk).chain(layer.mask.as_ref().map(|mask| &mask.chunk)));
+    let chunks = manifest.layers.iter().flat_map(ManifestEntry::chunks);
     if let Some(bad) = chunks.into_iter().find(|chunk| !is_hash(chunk)) {
         return Err(Error::Chunk(format!("\"{bad}\" isn't a BLAKE3 hash")));
     }
@@ -744,32 +884,45 @@ pub fn load(dir: &Path) -> Result<Document, Error> {
     let layers = manifest
         .layers
         .into_iter()
-        .map(|entry| {
-            let pixels = read_chunk(dir, &entry.chunk, &entry.props.name, (entry.width, entry.height))?;
-            let mask = match entry.mask {
-                Some(mask) => {
-                    let pixels = read_chunk(dir, &mask.chunk, &entry.props.name, (mask.width, mask.height))?;
-                    Some(Mask {
-                        x: mask.x,
-                        y: mask.y,
-                        default: mask.default,
-                        enabled: mask.enabled,
-                        pixels: pixels.to_luma8(),
-                        chunk: Some(mask.chunk),
-                    })
-                }
-                None => None,
-            };
-            Ok(Layer {
-                props: entry.props,
-                mask,
-                pixels: pixels.to_rgba8(),
-                chunk: Some(entry.chunk),
-                adjusted: Adjusted::default(),
-            })
+        .map(|entry| match entry {
+            ManifestEntry::Pixels(entry) => {
+                let pixels = read_chunk(dir, &entry.chunk, &entry.props.name, (entry.width, entry.height))?;
+                let mask = entry.mask.map(|mask| read_mask(dir, mask, &entry.props.name)).transpose()?;
+                Ok(Layer {
+                    props: entry.props,
+                    mask,
+                    pixels: pixels.to_rgba8(),
+                    chunk: Some(entry.chunk),
+                    adjusted: Adjusted::default(),
+                    effect: None,
+                })
+            }
+            ManifestEntry::Adjust(entry) => {
+                let mask = entry.mask.map(|mask| read_mask(dir, mask, &entry.name)).transpose()?;
+                let mut layer = Layer::new(entry.name, RgbaImage::new(0, 0));
+                layer.props.blend = entry.blend;
+                layer.props.opacity = entry.opacity;
+                layer.props.visible = entry.visible;
+                layer.mask = mask;
+                layer.effect = Some(entry.effect);
+                Ok(layer)
+            }
         })
         .collect::<Result<_, Error>>()?;
     Ok(Document { width: manifest.width, height: manifest.height, derived_from: manifest.derived_from, layers })
+}
+
+/// A mask's chunk, read and checked, as its manifest entry places it.
+fn read_mask(dir: &Path, mask: ManifestMask, layer: &str) -> Result<Mask, Error> {
+    let pixels = read_chunk(dir, &mask.chunk, layer, (mask.width, mask.height))?;
+    Ok(Mask {
+        x: mask.x,
+        y: mask.y,
+        default: mask.default,
+        enabled: mask.enabled,
+        pixels: pixels.to_luma8(),
+        chunk: Some(mask.chunk),
+    })
 }
 
 /// Opens a `.zyme` bundle, or a flat image (PNG, JPEG) as a one-layer
@@ -794,12 +947,34 @@ pub fn open(path: &Path) -> Result<Document, Error> {
 /// last load or save become new chunks; existing chunks are never
 /// overwritten, and chunks no longer referenced stay on disk. The manifest is
 /// replaced last and in one rename, so a failed save leaves the old document
-/// whole.
+/// whole. Every save also writes the flatten as [`PREVIEW`].
 pub fn save(dir: &Path, doc: &mut Document) -> Result<(), Error> {
     let chunks = dir.join(CHUNKS);
     fs::create_dir_all(&chunks)?;
     let mut layers = Vec::with_capacity(doc.layers.len());
     for layer in &mut doc.layers {
+        if let Some(effect) = layer.effect {
+            // The mask's corner is the canvas's on disk: a move of the
+            // layer is folded into it.
+            let mask = match &mut layer.mask {
+                Some(mask) => {
+                    let mut entry = save_mask(dir, mask)?;
+                    entry.x = entry.x.saturating_add(layer.props.x);
+                    entry.y = entry.y.saturating_add(layer.props.y);
+                    Some(entry)
+                }
+                None => None,
+            };
+            layers.push(ManifestEntry::Adjust(ManifestAdjust {
+                name: layer.props.name.clone(),
+                blend: layer.props.blend,
+                opacity: layer.props.opacity,
+                visible: layer.props.visible,
+                effect,
+                mask,
+            }));
+            continue;
+        }
         // A layer loaded from elsewhere has a chunk that isn't here yet.
         let kept = layer.chunk.take().filter(|hash| chunk_path(dir, hash).is_file());
         let hash = match kept {
@@ -810,15 +985,16 @@ pub fn save(dir: &Path, doc: &mut Document) -> Result<(), Error> {
             Some(mask) => Some(save_mask(dir, mask)?),
             None => None,
         };
-        layers.push(ManifestLayer {
+        layers.push(ManifestEntry::Pixels(ManifestLayer {
             props: layer.props.clone(),
             chunk: hash.clone(),
             width: layer.pixels.width(),
             height: layer.pixels.height(),
             mask,
-        });
+        }));
         layer.chunk = Some(hash);
     }
+    write_preview(dir, doc)?;
     let manifest = Manifest {
         zyme: VERSION,
         width: doc.width,
@@ -828,6 +1004,26 @@ pub fn save(dir: &Path, doc: &mut Document) -> Result<(), Error> {
     };
     let json = serde_json::to_string_pretty(&manifest).map_err(Error::Manifest)?;
     write_atomic(&dir.join(MANIFEST), (json + "\n").as_bytes())
+}
+
+/// Writes the flatten of `doc` as the bundle's [`PREVIEW`], with fast
+/// compression: it's made again on every save, and a save shouldn't wait
+/// on squeezing it. Nothing for an empty canvas.
+fn write_preview(dir: &Path, doc: &Document) -> Result<(), Error> {
+    use image::ImageEncoder;
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    if doc.width == 0 || doc.height == 0 {
+        return Ok(());
+    }
+    let flat = flatten(doc);
+    let mut bytes = Vec::new();
+    PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, FilterType::Adaptive).write_image(
+        flat.as_raw(),
+        flat.width(),
+        flat.height(),
+        image::ExtendedColorType::Rgba8,
+    )?;
+    write_atomic(&dir.join(PREVIEW), &bytes)
 }
 
 /// Writes a mask's chunk, unless it's there already, and gives back its
@@ -956,15 +1152,166 @@ fn paint_area(layers: &[Layer], canvas: &mut RgbaImage, area: Area, clear: bool)
     if x0 == x1 || y0 == y1 {
         return;
     }
-    let shown: Vec<&Layer> = layers.iter().filter(|layer| layer.props.visible && layer.props.opacity > 0.0).collect();
+    let size = canvas.dimensions();
+    let rect = [i64::from(x0), i64::from(y0), i64::from(x1), i64::from(y1)];
+    // Compositing onto what the canvas holds, a blur below reads the
+    // canvas past the area: what it held there before any of this, kept
+    // as wide as every blur together can reach.
+    let reach: i64 = layers.iter().filter_map(effect_of).map(|(_, effect)| i64::from(effect.margin())).sum();
+    let base = (!clear && reach > 0).then(|| {
+        let whole = Frame { pixels: canvas.as_raw(), x: 0, y: 0, width: size.0 as usize };
+        Scratch::copy(&whole, grow(rect, reach, size))
+    });
+    let width = size.0 as usize;
+    let mut view = View { pixels: canvas.as_mut(), x: 0, y: 0, width };
+    paint(layers, &mut view, rect, clear, base.as_ref(), size);
+}
+
+/// Part of the canvas being painted: whole rows `width` pixels wide, the
+/// first pixel at canvas (`x`, `y`).
+struct View<'a> {
+    pixels: &'a mut [u8],
+    x: i64,
+    y: i64,
+    width: usize,
+}
+
+impl View<'_> {
+    fn frame(&self) -> Frame<'_> {
+        Frame { pixels: self.pixels, x: self.x, y: self.y, width: self.width }
+    }
+}
+
+/// A rectangle of canvas pixels of its own, `[x0, y0, x1, y1]`: the
+/// composite below a blur, as wide as the blur reaches.
+struct Scratch {
+    pixels: Vec<u8>,
+    rect: [i64; 4],
+}
+
+impl Scratch {
+    /// Clear, `rect` in size.
+    fn clear(rect: [i64; 4]) -> Scratch {
+        Scratch { pixels: vec![0; ((rect[2] - rect[0]) * (rect[3] - rect[1])) as usize * 4], rect }
+    }
+
+    /// `rect` of `from`, which covers it.
+    fn copy(from: &Frame, rect: [i64; 4]) -> Scratch {
+        let mut pixels = Vec::with_capacity(((rect[2] - rect[0]) * (rect[3] - rect[1])) as usize * 4);
+        for y in rect[1]..rect[3] {
+            let start = ((y - from.y) as usize * from.width + (rect[0] - from.x) as usize) * 4;
+            pixels.extend_from_slice(&from.pixels[start..start + (rect[2] - rect[0]) as usize * 4]);
+        }
+        Scratch { pixels, rect }
+    }
+
+    fn view(&mut self) -> View<'_> {
+        View {
+            pixels: &mut self.pixels,
+            x: self.rect[0],
+            y: self.rect[1],
+            width: (self.rect[2] - self.rect[0]) as usize,
+        }
+    }
+}
+
+/// `rect` grown by `by` all round, within a canvas `size`.
+fn grow(rect: [i64; 4], by: i64, size: (u32, u32)) -> [i64; 4] {
+    [
+        (rect[0] - by).max(0),
+        (rect[1] - by).max(0),
+        (rect[2] + by).min(i64::from(size.0)),
+        (rect[3] + by).min(i64::from(size.1)),
+    ]
+}
+
+/// A layer's effect, if it's an adjustment layer that changes anything:
+/// shown, its effect not nothing, with a mask (none is all black).
+fn effect_of(layer: &Layer) -> Option<(&Layer, Effect)> {
+    let effect = layer.effect?;
+    (layer.props.visible && layer.props.opacity > 0.0 && layer.mask.is_some() && !effect.is_none())
+        .then_some((layer, effect))
+}
+
+/// Clears (`clear`) and paints `layers` over `rect` of `view`, which
+/// covers it. At the topmost adjustment layer the layers below it are
+/// painted first (for a blur, into a scratch as wide as it reaches, from
+/// `base` when compositing), the effect is taken of them and mixed in, and
+/// the layers above go on top.
+fn paint(layers: &[Layer], view: &mut View, rect: [i64; 4], clear: bool, base: Option<&Scratch>, size: (u32, u32)) {
+    let Some(top) = layers.iter().rposition(|layer| effect_of(layer).is_some()) else {
+        paint_plain(layers, view, rect, clear);
+        return;
+    };
+    let Some((layer, effect)) = effect_of(&layers[top]) else { return };
+    let reach = i64::from(effect.margin());
+    let effected = if reach == 0 {
+        paint(&layers[..top], view, rect, clear, base, size);
+        effect.apply(&view.frame(), rect, size)
+    } else {
+        let grown = grow(rect, reach, size);
+        let mut below = match base {
+            Some(base) => {
+                let from = Frame {
+                    pixels: &base.pixels,
+                    x: base.rect[0],
+                    y: base.rect[1],
+                    width: (base.rect[2] - base.rect[0]) as usize,
+                };
+                Scratch::copy(&from, grown)
+            }
+            None => Scratch::clear(grown),
+        };
+        paint(&layers[..top], &mut below.view(), grown, clear, base, size);
+        let below = below.view();
+        let effected = effect.apply(&below.frame(), rect, size);
+        let span = (rect[2] - rect[0]) as usize * 4;
+        for y in rect[1]..rect[3] {
+            let from = ((y - below.y) as usize * below.width + (rect[0] - below.x) as usize) * 4;
+            let onto = ((y - view.y) as usize * view.width + (rect[0] - view.x) as usize) * 4;
+            view.pixels[onto..onto + span].copy_from_slice(&below.pixels[from..from + span]);
+        }
+        effected
+    };
+    // Mixed in through the mask (in the canvas's pixels, less the layer's
+    // offset), opacity and blend.
+    let opacity = layer.props.opacity.clamp(0.0, 1.0);
+    let mask = layer.mask.as_ref();
+    let (dx, dy) = (i64::from(layer.props.x), i64::from(layer.props.y));
+    let span = (rect[2] - rect[0]) as usize;
+    for (row, y) in effected.chunks_exact(span * 4).zip(rect[1]..) {
+        let onto = ((y - view.y) as usize * view.width + (rect[0] - view.x) as usize) * 4;
+        let below = view.pixels[onto..onto + span * 4].as_chunks_mut::<4>().0;
+        for ((pixel, effect), x) in below.iter_mut().zip(row.as_chunks::<4>().0).zip(rect[0]..) {
+            let value = match mask {
+                Some(mask) if mask.enabled => mask.at(x - dx, y - dy),
+                Some(_) => u8::MAX,
+                None => 0,
+            };
+            if value == 0 {
+                continue;
+            }
+            *pixel = effect::mix(layer.props.blend, *pixel, *effect, UNIT[usize::from(value)] * opacity);
+        }
+    }
+    paint(&layers[top + 1..], view, rect, false, base, size);
+}
+
+/// Clears (`clear`) and composites `layers` of pixels (adjustment layers
+/// are skipped) over `rect` of `view`.
+fn paint_plain(layers: &[Layer], view: &mut View, rect: [i64; 4], clear: bool) {
+    let [x0, y0, x1, y1] = rect;
+    let shown: Vec<&Layer> = layers
+        .iter()
+        .filter(|layer| layer.effect.is_none() && layer.props.visible && layer.props.opacity > 0.0)
+        .collect();
     // A transformed layer ([123]) is mapped onto the canvas first, as much
     // of it as reaches the area, through its adjustment and mask; then it
     // composites as any other. None transformed, and nothing is made.
-    let clip = [i64::from(x0), i64::from(y0), i64::from(x1), i64::from(y1)];
     let warped: Vec<Option<Layer>> = shown
         .iter()
         .filter(|layer| !layer.props.transform.is_identity())
-        .map(|layer| transform::warped(layer, clip))
+        .map(|layer| transform::warped(layer, rect))
         .collect();
     let mut warped_layers = warped.iter();
     let layers: Vec<_> = shown
@@ -976,23 +1323,25 @@ fn paint_area(layers: &[Layer], canvas: &mut RgbaImage, area: Area, clear: bool)
         )
         .map(|layer| (layer, Paint::new(layer)))
         .collect();
-    let stride = canvas.width() as usize * 4;
-    let columns = (i64::from(x0), i64::from(x1));
-    let rows = &mut canvas.as_mut()[y0 as usize * stride..y1 as usize * stride];
+    let stride = view.width * 4;
+    let columns = (x0, x1);
+    let left = view.x;
+    let rows = &mut view.pixels[(y0 - view.y) as usize * stride..(y1 - view.y) as usize * stride];
     // Rows don't depend on each other, so bands of them flatten on their own
     // threads. Each band is big enough to be worth a thread; a small area
     // (a brush dab, a thumbnail) is one band, drawn here.
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS));
-    let band = (y1 - y0).div_ceil(threads as u32).max(BAND_PIXELS.div_ceil(x1 - x0)) as usize * stride;
+    let band =
+        ((y1 - y0) as u32).div_ceil(threads as u32).max(BAND_PIXELS.div_ceil((x1 - x0) as u32)) as usize * stride;
     if rows.len() <= band {
-        paint_band(rows, i64::from(y0), stride, columns, &layers, clear);
+        paint_band(rows, y0, left, stride, columns, &layers, clear);
         return;
     }
     std::thread::scope(|scope| {
         for (i, rows) in rows.chunks_mut(band).enumerate() {
-            let top = i64::from(y0) + (i * band / stride) as i64;
+            let top = y0 + (i * band / stride) as i64;
             let layers = &layers;
-            scope.spawn(move || paint_band(rows, top, stride, columns, layers, clear));
+            scope.spawn(move || paint_band(rows, top, left, stride, columns, layers, clear));
         }
     });
 }
@@ -1004,18 +1353,27 @@ const MAX_THREADS: usize = 8;
 /// The fewest pixels a band of a flatten gets, so a thread is worth starting.
 const BAND_PIXELS: u32 = 64 * 1024;
 
-/// Clears (`clear`) and composites onto a band of whole canvas rows, `rows`,
-/// whose first row is canvas row `top`, within `columns` (x0, x1).
-fn paint_band(rows: &mut [u8], top: i64, stride: usize, columns: (i64, i64), layers: &[(&Layer, Paint)], clear: bool) {
+/// Clears (`clear`) and composites onto a band of whole rows, `rows`,
+/// whose first row is canvas row `top` and first column canvas column
+/// `left`, within `columns` (x0, x1).
+fn paint_band(
+    rows: &mut [u8],
+    top: i64,
+    left: i64,
+    stride: usize,
+    columns: (i64, i64),
+    layers: &[(&Layer, Paint)],
+    clear: bool,
+) {
     if clear {
-        let span = columns.0 as usize * 4..columns.1 as usize * 4;
+        let span = (columns.0 - left) as usize * 4..(columns.1 - left) as usize * 4;
         for row in rows.chunks_exact_mut(stride) {
             row[span.clone()].fill(0);
         }
     }
     let clip = (columns.0, top, columns.1, top + (rows.len() / stride) as i64);
     for (layer, paint) in layers {
-        composite(rows, stride, layer, paint, clip);
+        composite(rows, left, stride, layer, paint, clip);
     }
 }
 
@@ -1031,11 +1389,12 @@ pub fn export(doc: &Document, path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// Composites `layer` onto `rows` (whole canvas rows, `stride` bytes each,
-/// the first at canvas row `clip.1`) within `clip` (x0, y0, x1, y1), a row
+/// Composites `layer` onto `rows` (whole rows, `stride` bytes each, the
+/// first at canvas row `clip.1`, starting at canvas column `left`) within
+/// `clip` (x0, y0, x1, y1), a row
 /// slice at a time. The blend mode is matched once here, so each mode gets its
 /// own inner loop with the blend function inlined.
-fn composite(rows: &mut [u8], stride: usize, layer: &Layer, paint: &Paint, clip: (i64, i64, i64, i64)) {
+fn composite(rows: &mut [u8], left: i64, stride: usize, layer: &Layer, paint: &Paint, clip: (i64, i64, i64, i64)) {
     let (x, y) = (i64::from(layer.props.x), i64::from(layer.props.y));
     let (width, height) = (i64::from(layer.pixels.width()), i64::from(layer.pixels.height()));
     let columns = x.max(clip.0)..(x + width).min(clip.2);
@@ -1044,7 +1403,7 @@ fn composite(rows: &mut [u8], stride: usize, layer: &Layer, paint: &Paint, clip:
         return;
     }
     // Both are inside their images: the ranges are the intersection.
-    let onto = columns.start as usize * 4..columns.end as usize * 4;
+    let onto = (columns.start - left) as usize * 4..(columns.end - left) as usize * 4;
     let from = (columns.start - x) as usize * 4..(columns.end - x) as usize * 4;
     let backdrops =
         rows.chunks_exact_mut(stride).skip((lines.start - clip.1) as usize).take((lines.end - lines.start) as usize);
@@ -1850,6 +2209,7 @@ mod tests {
                     let mut canvas = solid(width, 1, backdrop);
                     composite(
                         &mut canvas,
+                        0,
                         width as usize * 4,
                         &source,
                         &Paint::new(&source),
@@ -2242,5 +2602,320 @@ mod tests {
         // A scale that isn't a positive number reads as 1.
         assert!(Transform { scale: f32::NAN, ..Transform::IDENTITY }.is_identity());
         assert!(Transform { scale: -2.0, ..Transform::IDENTITY }.is_identity());
+    }
+
+    /// A busy picture: every pixel different, some of it half clear.
+    fn busy(width: u32, height: u32, clear_from: u32) -> RgbaImage {
+        RgbaImage::from_fn(width, height, |x, y| {
+            let alpha = if x >= clear_from { 90 + (y * 13 % 120) as u8 } else { 255 };
+            Rgba([(x * 37 + y * 11) as u8, (y * 53 + 7) as u8, (x * y * 5 + 40) as u8, alpha])
+        })
+    }
+
+    /// Pixel layers with three adjustment layers among them: a blur partly
+    /// painted on, grain on half, HSV with its mask off (everywhere), and
+    /// a second blur, moved, on top of them.
+    fn adjusted() -> Document {
+        let (width, height) = (23, 17);
+        let mut doc = Document::new(width, height);
+        doc.layers.push(Layer::new("paper", busy(width, height, 19)));
+        let mut cut = Layer::new("cut", busy(6, 8, 3));
+        cut.props.x = 3;
+        cut.props.y = -2;
+        cut.props.blend = Blend::Multiply;
+        doc.layers.push(cut);
+        let mut blur = Layer::adjustment("blur", Effect::Blur { radius: 3.5 }, width, height);
+        if let Some(mask) = &mut blur.mask {
+            *mask.pixels_mut() = GrayImage::from_fn(width, height, |x, _| image::Luma([(x * 28).min(255) as u8]));
+        }
+        doc.layers.push(blur);
+        let mut over = Layer::new("over", busy(5, 5, 2));
+        over.props.x = 15;
+        over.props.y = 10;
+        doc.layers.push(over);
+        let mut noise = Layer::adjustment("grain", Effect::Noise { amount: 0.6, size: 1, seed: 7 }, width, height);
+        noise.props.opacity = 0.8;
+        noise.props.blend = Blend::Screen;
+        if let Some(mask) = &mut noise.mask {
+            *mask.pixels_mut() = GrayImage::from_fn(width, height, |_, y| image::Luma([if y < 9 { 255 } else { 0 }]));
+        }
+        doc.layers.push(noise);
+        let mut hsv =
+            Layer::adjustment("hsv", Effect::Hsv { hue: 60.0, saturation: -30.0, lightness: 10.0 }, width, height);
+        if let Some(mask) = &mut hsv.mask {
+            mask.enabled = false;
+        }
+        doc.layers.push(hsv);
+        let mut again = Layer::adjustment("blur again", Effect::Blur { radius: 2.0 }, width, height);
+        again.props.x = 2;
+        if let Some(mask) = &mut again.mask {
+            mask.set_pixels(GrayImage::from_pixel(10, 12, image::Luma([255])));
+        }
+        doc.layers.push(again);
+        let mut top = Layer::new("top", busy(4, 3, 9));
+        top.props.x = 1;
+        top.props.y = 1;
+        doc.layers.push(top);
+        doc
+    }
+
+    /// Adjustment layers ([132]) are written as `"kind": "adjust"` with
+    /// their `effect` and mask, and read back the same, again and again.
+    #[test]
+    fn adjustment_layers_round_trip_exactly() {
+        let scratch = Scratch::new("adjust-round-trip");
+        let mut doc = adjusted();
+        let flat = flatten(&doc);
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let manifest = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");
+        assert!(manifest.contains("\"kind\": \"adjust\""), "{manifest}");
+        assert!(manifest.contains("\"effect\": {\n        \"type\": \"blur\",\n        \"radius\": 3.5"), "{manifest}");
+        assert!(manifest.contains("\"type\": \"noise\"") && manifest.contains("\"seed\": 7"));
+        assert!(!manifest.contains("\"size\""), "a grain of one pixel is left out");
+        let loaded = load(&scratch.bundle()).expect("load");
+        // The moved blur's mask comes back with the move folded in.
+        let mut expected = doc.clone();
+        expected.layers[6].props.x = 0;
+        if let Some(mask) = &mut expected.layers[6].mask {
+            mask.x = 2;
+        }
+        assert_eq!(loaded, expected);
+        assert_eq!(flatten(&loaded), flat, "and flattens the same");
+        assert!(load_manifest(&scratch.bundle()).expect("manifest").adjusted());
+        let mut again = loaded;
+        save(&scratch.bundle(), &mut again).expect("save again");
+        assert_eq!(fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest"), manifest, "byte for byte");
+        // The preview is the flatten.
+        let preview = image::open(scratch.bundle().join(PREVIEW)).expect("preview").to_rgba8();
+        assert_eq!(preview, flat);
+    }
+
+    /// A piece from before [132] reads and writes back byte for byte, and
+    /// every save leaves a preview beside it.
+    #[test]
+    fn an_old_piece_writes_back_byte_for_byte() {
+        let scratch = Scratch::new("old-piece");
+        let old = include_str!("old-manifest.json");
+        // The chunks it names.
+        let mut doc = Document::new(4, 3);
+        doc.layers.push(Layer::new("paper", solid(4, 3, [250, 245, 235, 255])));
+        doc.layers.push(Layer::new("torn", solid(2, 5, [10, 80, 160, 200])));
+        doc.layers[1].mask = Some(Mask::new(0, 1, GrayImage::from_pixel(2, 2, image::Luma([90])), 200));
+        save(&scratch.bundle(), &mut doc).expect("chunks");
+        fs::write(scratch.bundle().join(MANIFEST), old).expect("old manifest");
+        let mut loaded = load(&scratch.bundle()).expect("load");
+        assert!(loaded.layers.iter().all(|layer| layer.effect.is_none()));
+        fs::remove_file(scratch.bundle().join(PREVIEW)).expect("preview was written");
+        save(&scratch.bundle(), &mut loaded).expect("save");
+        assert_eq!(fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest"), old, "byte for byte");
+        let preview = image::open(scratch.bundle().join(PREVIEW)).expect("preview").to_rgba8();
+        assert_eq!(preview, flatten(&loaded));
+    }
+
+    /// A new adjustment layer's mask is all black, and so is none: either
+    /// way, nothing changes, byte for byte.
+    #[test]
+    fn a_black_mask_changes_nothing() {
+        let (width, height) = (23, 17);
+        let mut plain = Document::new(width, height);
+        plain.layers.push(Layer::new("paper", busy(width, height, 19)));
+        let flat = flatten(&plain);
+        for effect in [
+            Effect::Blur { radius: 4.0 },
+            Effect::Noise { amount: 1.0, size: 1, seed: 3 },
+            Effect::Hsv { hue: 90.0, saturation: 50.0, lightness: -20.0 },
+        ] {
+            let mut doc = plain.clone();
+            doc.layers.push(Layer::adjustment("new", effect, width, height));
+            assert!(doc.layers[1].mask.as_ref().is_some_and(|mask| mask.pixels().dimensions() == (width, height)));
+            assert_eq!(flatten(&doc), flat, "{effect:?}, new");
+            doc.layers[1].mask = None;
+            assert_eq!(flatten(&doc), flat, "{effect:?}, no mask");
+            // All white, it does something.
+            doc.layers[1].mask = Some(Mask::new(0, 0, GrayImage::new(0, 0), 255));
+            assert_ne!(flatten(&doc), flat, "{effect:?}, white");
+        }
+    }
+
+    /// Any area of a piece with adjustment layers flattens as the whole
+    /// does, a blur's margin included; and the layers above any point,
+    /// composited onto the flatten of those below it, give the same.
+    #[test]
+    fn an_area_with_adjustment_layers_flattens_as_the_whole_does() {
+        let doc = adjusted();
+        let whole = flatten(&doc);
+        let areas = [
+            Area { x: 0, y: 0, width: 1, height: 1 },
+            Area { x: 22, y: 16, width: 5, height: 5 },
+            Area { x: 4, y: 3, width: 3, height: 2 },
+            Area { x: 10, y: 0, width: 1, height: 17 },
+            Area { x: 0, y: 8, width: 23, height: 1 },
+            Area { x: 1, y: 14, width: 21, height: 3 },
+            Area { x: 7, y: 5, width: 9, height: 8 },
+        ];
+        for area in areas {
+            let mut part = RgbaImage::from_pixel(23, 17, Rgba([1, 2, 3, 4]));
+            flatten_area(&doc, &mut part, area);
+            for (x, y, pixel) in part.enumerate_pixels() {
+                let inside = (area.x..area.x + area.width).contains(&x) && (area.y..area.y + area.height).contains(&y);
+                let expected = if inside { *whole.get_pixel(x, y) } else { Rgba([1, 2, 3, 4]) };
+                assert_eq!(*pixel, expected, "{area:?} at {x},{y}");
+            }
+            for split in 0..=doc.layers.len() {
+                let (under, over) = doc.layers.split_at(split);
+                let mut canvas = flatten(&Document { layers: under.to_vec(), ..doc.clone() });
+                composite_area(over, &mut canvas, area);
+                for (x, y, pixel) in canvas.enumerate_pixels() {
+                    let inside =
+                        (area.x..area.x + area.width).contains(&x) && (area.y..area.y + area.height).contains(&y);
+                    if inside {
+                        assert_eq!(pixel, whole.get_pixel(x, y), "split {split}, {area:?} at {x},{y}");
+                    }
+                }
+            }
+        }
+        // Each effect alone does something, and the blur reaches past its
+        // painted edge.
+        for index in [2, 4, 5, 6] {
+            let mut without = doc.clone();
+            without.layers.remove(index);
+            assert_ne!(flatten(&without), whole, "layer {index}");
+        }
+    }
+
+    /// A big blur and its area, larger than a band, so the threads split it.
+    #[test]
+    fn a_wide_blur_s_area_matches_the_whole() {
+        let (width, height) = (300, 260);
+        let mut doc = Document::new(width, height);
+        doc.layers.push(Layer::new("paper", busy(width, height, 250)));
+        let mut blur = Layer::adjustment("blur", Effect::Blur { radius: 9.25 }, width, height);
+        if let Some(mask) = &mut blur.mask {
+            *mask.pixels_mut() = GrayImage::from_fn(width, height, |x, y| image::Luma([((x + y) % 256) as u8]));
+        }
+        doc.layers.push(blur);
+        let whole = flatten(&doc);
+        let area = Area { x: 280, y: 3, width: 40, height: 250 };
+        let mut part = RgbaImage::new(width, height);
+        flatten_area(&doc, &mut part, area);
+        for y in 3..253 {
+            for x in 280..300 {
+                assert_eq!(part.get_pixel(x, y), whole.get_pixel(x, y), "at {x},{y}");
+            }
+        }
+    }
+
+    /// The blur is a Gaussian: a dot spreads evenly round itself, an even
+    /// field stays even, and what's clear past an edge softens it.
+    #[test]
+    fn a_blur_spreads_a_dot_evenly() {
+        let mut dot = Document::new(15, 15);
+        let mut black = solid(15, 15, [0, 0, 0, 255]);
+        black.put_pixel(7, 7, Rgba([255, 255, 255, 255]));
+        dot.layers.push(Layer::new("dot", black));
+        let mut blur = Layer::adjustment("blur", Effect::Blur { radius: 3.0 }, 15, 15);
+        blur.mask = Some(Mask::new(0, 0, GrayImage::new(0, 0), 255));
+        dot.layers.push(blur.clone());
+        let flat = flatten(&dot);
+        let at = |x, y| flat.get_pixel(x, y)[0];
+        assert!(at(7, 7) < 255 && at(7, 7) > at(8, 7) && at(8, 7) > at(9, 7) && at(9, 7) > 0);
+        assert_eq!((at(6, 7), at(7, 6), at(7, 8)), (at(8, 7), at(8, 7), at(8, 7)), "even all round");
+        assert_eq!(at(7, 11), 0, "past the radius nothing");
+        let mut field = Document::new(9, 9);
+        field.layers.push(Layer::new("field", solid(9, 9, [120, 60, 30, 255])));
+        let mut blur = Layer::adjustment("blur", Effect::Blur { radius: 3.0 }, 9, 9);
+        blur.mask = Some(Mask::new(0, 0, GrayImage::new(0, 0), 255));
+        field.layers.push(blur.clone());
+        assert!(flatten(&field).pixels().all(|pixel| pixel.0 == [120, 60, 30, 255]), "the edge reads the edge");
+        let mut edge = Document::new(9, 1);
+        edge.layers
+            .push(Layer::new("half", RgbaImage::from_fn(9, 1, |x, _| Rgba([200, 0, 0, if x < 4 { 255 } else { 0 }]))));
+        edge.layers.push(blur);
+        let flat = flatten(&edge);
+        assert!(flat.get_pixel(3, 0)[3] < 255 && flat.get_pixel(4, 0)[3] > 0, "softened both ways");
+        assert_eq!(flat.get_pixel(4, 0)[0], 200, "its colour, not darkened by the clear");
+    }
+
+    /// Grain is grey, as the Noise brush's is, up to ±90 at full amount,
+    /// one offset a pixel (or a cell of `size`), and the same every time
+    /// for a seed.
+    #[test]
+    fn noise_is_seeded_grey_and_fine() {
+        let grey = |seed, size, amount| {
+            let mut doc = Document::new(40, 30);
+            doc.layers.push(Layer::new("grey", solid(40, 30, [128, 128, 128, 255])));
+            let mut noise = Layer::adjustment("grain", Effect::Noise { amount, size, seed }, 40, 30);
+            noise.mask = Some(Mask::new(0, 0, GrayImage::new(0, 0), 255));
+            doc.layers.push(noise);
+            flatten(&doc)
+        };
+        let flat = grey(5, 1, 1.0);
+        assert_eq!(flat, grey(5, 1, 1.0), "the same every time");
+        assert_ne!(flat, grey(6, 1, 1.0), "another seed, another grain");
+        assert!(flat.pixels().all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255), "grey");
+        assert!(flat.pixels().all(|p| (38..=218).contains(&p[0])), "within ±90");
+        let (least, most) = flat.pixels().fold((255, 0), |(least, most), p| (least.min(p[0]), most.max(p[0])));
+        assert!(least < 60 && most > 196, "the whole range: {least}–{most}");
+        let neighbours = flat.pixels().zip(flat.pixels().skip(1)).filter(|(a, b)| a[0] != b[0]).count();
+        assert!(neighbours > 1000, "a grain per pixel");
+        let half = grey(5, 1, 0.5);
+        assert!(half.pixels().all(|p| (83..=173).contains(&p[0])), "half the amount, half the reach");
+        let cells = grey(5, 4, 1.0);
+        assert!(cells.enumerate_pixels().all(|(x, y, p)| p == cells.get_pixel(x / 4 * 4, y / 4 * 4)), "cells of 4");
+    }
+
+    /// The HSV effect, at full strength, is a layer's own hue, saturation
+    /// and lightness applied to the composite.
+    #[test]
+    fn hsv_is_the_layer_hsl_of_the_composite() {
+        let mut doc = Document::new(23, 17);
+        doc.layers.push(Layer::new("paper", busy(23, 17, 30)));
+        let mut hsv = Layer::adjustment("hsv", Effect::Hsv { hue: -75.0, saturation: 40.0, lightness: -15.0 }, 23, 17);
+        hsv.mask = Some(Mask::new(0, 0, GrayImage::new(0, 0), 255));
+        doc.layers.push(hsv);
+        let adjust = Adjust::hsl(-75.0, 40.0, -15.0);
+        let paper = busy(23, 17, 30);
+        for (x, y, pixel) in flatten(&doc).enumerate_pixels() {
+            assert_eq!(pixel.0, adjust.adjust(paper.get_pixel(x, y).0), "at {x},{y}");
+        }
+    }
+
+    /// A reader skips a layer kind or an adjustment type it doesn't know,
+    /// and refuses a known one that's broken.
+    #[test]
+    fn unknown_kinds_and_effects_are_skipped() {
+        let scratch = Scratch::new("unknown-kinds");
+        let mut doc = Document::new(1, 1);
+        doc.layers.push(Layer::new("only", solid(1, 1, [9, 9, 9, 255])));
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let hash = doc.layers[0].chunk().expect("chunk");
+        let manifest = |extra: &str| {
+            format!(
+                r#"{{"zyme": 1, "width": 1, "height": 1, "layers": [
+                {{"name": "only", "chunk": "{hash}", "x": 0, "y": 0, "width": 1, "height": 1}},
+                {extra}]}}"#
+            )
+        };
+        let read = |json: String| {
+            fs::write(scratch.bundle().join(MANIFEST), json).expect("write manifest");
+            load(&scratch.bundle())
+        };
+        let skipped = [
+            r#"{"kind": "text", "name": "words", "text": "hello"}"#,
+            r#"{"kind": "adjust", "name": "curves", "effect": {"type": "curves", "points": [0, 1]}}"#,
+            r#"{"kind": "adjust", "name": "nothing"}"#,
+        ];
+        for extra in skipped {
+            let loaded = read(manifest(extra)).expect("load");
+            assert_eq!(loaded.layers.len(), 1, "{extra}");
+        }
+        let blur =
+            r#"{"kind": "adjust", "name": "soft", "effect": {"type": "blur", "radius": 2, "from_the_future": 1}}"#;
+        let loaded = read(manifest(blur)).expect("load");
+        assert_eq!(loaded.layers[1].effect, Some(Effect::Blur { radius: 2.0 }));
+        assert!(loaded.layers[1].mask.is_none(), "no mask: all black");
+        assert_eq!((loaded.layers[1].props.opacity, loaded.layers[1].props.blend), (1.0, Blend::Normal));
+        let broken = r#"{"kind": "adjust", "name": "soft", "effect": {"type": "blur"}}"#;
+        assert!(matches!(read(manifest(broken)), Err(Error::Manifest(_))));
     }
 }

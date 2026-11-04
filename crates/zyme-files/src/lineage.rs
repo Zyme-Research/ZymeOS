@@ -66,7 +66,8 @@ pub fn lineage(item: &Path, roots: &[&Path]) -> Vec<Strip> {
     if let Some(origin) = &manifest.derived_from {
         strips.push(Strip { title: "made from".to_owned(), steps: walk(item, origin, base, roots) });
     }
-    for layer in manifest.layers.iter().rev() {
+    // Adjustment layers have no lineage of their own.
+    for layer in manifest.layers.iter().rev().filter_map(zyme_format::ManifestEntry::pixels) {
         if let Some(origin) = &layer.props.derived_from {
             strips.push(Strip { title: layer.props.name.clone(), steps: walk(item, origin, base, roots) });
         }
