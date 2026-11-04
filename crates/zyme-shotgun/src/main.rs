@@ -47,6 +47,8 @@ struct Source {
     pixels: Arc<RgbaImage>,
     /// Its file's name without the extension: the start of every crop's name.
     name: String,
+    /// Where it was read from: what every crop records it was made from.
+    path: PathBuf,
 }
 
 /// Everything Shotgun knows, with no window.
@@ -92,12 +94,27 @@ struct Job {
     folder: PathBuf,
     name: String,
     stamp: String,
+    /// The picture shot, recorded as each crop's source.
+    from: PathBuf,
 }
 
 impl Job {
-    fn run(&self) -> Result<Vec<PathBuf>, String> {
-        blast::export(&self.pixels, &self.holes, self.size, &self.folder, &self.name, &self.stamp)
+    /// Writes the crops, then records each one's source in the folder's
+    /// `.zyme-library.json` (`blast::record`). The crops are there even if
+    /// the record can't be written: that's said, not a failure.
+    fn run(&self) -> Result<Exported, String> {
+        let written = blast::export(&self.pixels, &self.holes, self.size, &self.folder, &self.name, &self.stamp)?;
+        let unrecorded = blast::record(&self.folder, &self.from, &written, &self.holes).err().map(|e| e.to_string());
+        Ok(Exported { written, unrecorded })
     }
+}
+
+/// What an export wrote.
+#[derive(Debug, Clone)]
+struct Exported {
+    written: Vec<PathBuf>,
+    /// Why where the crops came from couldn't be recorded, if it couldn't.
+    unrecorded: Option<String>,
 }
 
 impl Studio {
@@ -218,7 +235,7 @@ impl Studio {
         let name = from.file_stem().map_or_else(|| "shot".to_owned(), |stem| stem.to_string_lossy().into_owned());
         match read {
             Ok(pixels) if pixels.width() > 0 && pixels.height() > 0 => {
-                self.source = Some(Source { pixels: Arc::new(pixels), name });
+                self.source = Some(Source { pixels: Arc::new(pixels), name, path: from.to_owned() });
                 self.seed = self.rng.u64(..);
                 self.fired = false;
                 self.aim.at = None;
@@ -271,13 +288,17 @@ impl Studio {
             folder,
             name: source.name.clone(),
             stamp,
+            from: source.path.clone(),
         })
     }
 
-    fn exported(&mut self, folder: &Path, result: Result<Vec<PathBuf>, String>) {
+    fn exported(&mut self, folder: &Path, result: Result<Exported, String>) {
         self.exporting = false;
         self.status = match result {
-            Ok(written) => format!("Exported {} to {}", written.len(), pretty(folder)),
+            Ok(Exported { written, unrecorded: None }) => format!("Exported {} to {}", written.len(), pretty(folder)),
+            Ok(Exported { written, unrecorded: Some(e) }) => {
+                format!("Exported {} to {} (where they came from wasn't recorded: {e})", written.len(), pretty(folder))
+            }
             Err(e) => format!("Couldn't export: {e}"),
         };
     }

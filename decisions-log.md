@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-11-03 — Flat pictures keep their lineage in the folder's sidecar
+
+*[114] (#175), spawned from [80] Cutouts (#127). Matte's parts, like Shotgun's crops, forgot where they came from: lineage was read only from `.zyme` manifests.*
+
+- **[decided]** **A part is a plain PNG with alpha; its lineage lives in its folder's `.zyme-library.json`, under `derived`:** file name → `{"from": <path relative to the folder, or absolute>, "how": <short text>}`, walked by Files' lineage as `derived_from` is. *One fix for Matte, Shotgun and anything else that writes flat files; the PNG stays readable everywhere and the record travels with the folder, as `fetched` already does.* Written through `zyme_io::record_derived` (read-modify-rename, every other field kept), so the writers need not link Files. Routed to `core/file-format.md` §2.
+- **[decided]** **Cutout libraries are folders, `~/Zyme/cutouts/<name>`,** filled by `zyme-matte --run … --library <name>` and sorted in Files with tags. Routed to `components.md` (Matte).
+
+---
+
 ## 2026-11-03 — Flatten severs lineage, in Z
 
 *[103] (#164) built Merge down, Merge selected, Merge visible and Flatten image in Z. §8's open "Flatten" question asked whether a flatten keeps a lineage summary; the issue answered it for Z under §4.2's [decided] "broken lineage is aesthetically legitimate".*

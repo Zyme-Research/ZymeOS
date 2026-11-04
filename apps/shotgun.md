@@ -5,7 +5,7 @@ priority: unranked
 constraint: chance
 platforms: linux, mac, windows
 connects: [io, file-format, app-template, files]
-updated: 2026-10-25
+updated: 2026-11-03
 ---
 
 # Shotgun
@@ -27,7 +27,7 @@ updated: 2026-10-25
 - **Count:** 1–64, default 12.
 - **Export:** every crop resampled to one square size (512, 1024 or 2048; default 1024) and written as a PNG straight into its output folder (`zyme-io`, `~/Zyme/shotgun_output` by default), named from the source and the blast so they sort together.
 - **Seeded:** one seed per blast lays the holes on screen and the crops exported, so the export is exactly what's shown.
-- **No lineage for now.** Crops are plain PNGs. *Lineage is only read from `.zyme` manifests (`zyme_files::lineage`), so carrying it means one-layer `.zyme`s or Files reading lineage for flat images: a later issue.*
+- **Crops record their lineage in the folder's sidecar** *(3 November 2026, [114], #175; it was "no lineage for now")*. Crops stay plain PNGs; Export adds a `derived` entry per crop to the output folder's `.zyme-library.json`, `{"from": <the picture shot>, "how": "zyme-shotgun crop <x>,<y> <side>px"}` (`core/file-format.md` §2), so Files' lineage leads from a crop back to its picture. A record that can't be written is said in the status line; the crops are there.
 - **Plain Slint, on winit.** The picture is a Slint `Image` and the holes rectangles over it; there's nothing to paint, so no `zyme-canvas` (`CONTEXT.md` §4.5).
 
 ## 3. Leaning
@@ -37,7 +37,6 @@ updated: 2026-10-25
 
 ## 4. Open questions
 
-- **Lineage:** one-layer `.zyme` crops, or Files reading lineage for flat images (a sidecar, or PNG text chunks)?
 - **Drag-in from other apps:** the design wants it, but winit can't take a drop from another program (`core/drag-and-drop.md`). Qt would, but Shotgun then leaves the canvas apps' backend.
 - Should the output folder feed straight back into a canvas app's input by default, closing the loop without a setting?
 

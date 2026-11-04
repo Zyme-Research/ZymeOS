@@ -5010,6 +5010,23 @@ mod tests {
         let record = zyme_files::tags::FolderTags::load(&pics).expect("record");
         assert_eq!((record.of("b.png"), record.fetched.contains_key("b.png")), (&["pulled".to_owned()][..], true));
 
+        // A part Matte cut from the piece: its folder's record leads back
+        // through the piece to a.png, and where it was fetched from stays.
+        let made = zyme_files::tags::Derived { from: "piece.zyme".to_owned(), how: "zyme-matte u2netp".to_owned() };
+        zyme_io::record_derived(&pics, [("b.png".to_owned(), made)]).expect("recorded");
+        ui.click("a.png");
+        ui.click("b.png");
+        assert_eq!(
+            steps(&ui),
+            [
+                ("MADE FROM".to_owned(), "piece.zyme".to_owned(), true, String::new()),
+                (String::new(), "a.png".to_owned(), true, String::new()),
+                ("FETCHED FROM".to_owned(), "may-b.png".to_owned(), false, "https://box/may/b.png".to_owned())
+            ]
+        );
+        let record = zyme_files::tags::FolderTags::load(&pics).expect("record");
+        assert_eq!(record.of("b.png"), ["pulled"], "recording kept the tags");
+
         // A tag file changed by another program (the library) shows at the next look.
         let mut record = zyme_files::tags::FolderTags::load(&pics).expect("record");
         record.add("b.png", "kept");

@@ -14,6 +14,10 @@
 //!
 //! A [`Draw`] is one app session's draws from it. Drawing uses nothing up,
 //! but a session sees every image once before any comes round again.
+//!
+//! A flat picture made from another records where it came from in its
+//! folder's `.zyme-library.json` ([`record_derived`]), so an app that writes
+//! them needs only this crate.
 
 use std::collections::HashSet;
 use std::fs;
@@ -21,8 +25,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub mod config;
+mod derived;
 mod stamp;
 pub use config::{AppIo, Config, Folders, Input, Role, Watch, follow_rename};
+pub use derived::{Derived, LIBRARY_FILE, LIBRARY_VERSION, record_derived, reference};
 pub use stamp::{stamp, stamp_now, unclaimed, write_whole};
 
 /// What can be drawn, by lowercase extension: the rasters scanners, cameras

@@ -12,6 +12,13 @@
 //! what's present: saving drops the entries whose files have gone, and keeps
 //! the rest as they are.
 //!
+//! Under `derived` it records what each flat picture made in the folder was
+//! made from (`zyme_io::Derived`: a source path and how), written by
+//! Matte's `--run` and Shotgun's export; lineage walks it as a piece's
+//! `derived_from`. Like `fetched`, an entry goes when its file does, and a
+//! picture renamed or moved leaves it behind. Fields this doesn't know are
+//! kept as read.
+//!
 //! A tag matches without regard to case and keeps the spelling it was first
 //! given: `Paper` and `paper` are one tag, shown as whichever came first.
 
@@ -22,11 +29,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+pub use zyme_io::Derived;
 
 /// The format version this library reads and writes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = zyme_io::LIBRARY_VERSION;
 /// The file, hidden, in each folder that has tags.
-pub const FILE: &str = ".zyme-library.json";
+pub const FILE: &str = zyme_io::LIBRARY_FILE;
 /// Longer than this isn't a tag, it's a note.
 const MAX_LEN: usize = 64;
 
@@ -42,6 +51,13 @@ pub struct FolderTags {
     /// tags are.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fetched: BTreeMap<String, Fetched>,
+    /// File name → what it was made from. Sorted by name on disk.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub derived: BTreeMap<String, Derived>,
+    /// Fields a later library added, kept as read so saving here doesn't
+    /// lose them.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 /// Where one pulled picture came from:
@@ -114,12 +130,18 @@ impl FolderTags {
     }
 
     /// Writes the folder's tag file, or removes it once nothing is tagged
-    /// or fetched, so a folder you've stopped tagging is left as it was. A
-    /// `fetched` entry whose file has gone goes with it.
+    /// or recorded, so a folder you've stopped tagging is left as it was. A
+    /// `fetched` or `derived` entry whose file has gone goes with it. Written
+    /// whole beside its place and renamed in, as Matte and Shotgun write it.
     pub fn save(&mut self, dir: &Path) -> Result<(), Error> {
         let path = dir.join(FILE);
         self.fetched.retain(|name, _| dir.join(name).exists());
-        if self.tags.values().all(Vec::is_empty) && self.fetched.is_empty() {
+        self.derived.retain(|name, _| dir.join(name).exists());
+        if self.tags.values().all(Vec::is_empty)
+            && self.fetched.is_empty()
+            && self.derived.is_empty()
+            && self.other.is_empty()
+        {
             return match fs::remove_file(&path) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err.into()),
                 _ => Ok(()),
@@ -129,11 +151,11 @@ impl FolderTags {
             zyme_library: VERSION,
             tags: self.tags.iter().filter(|(_, tags)| !tags.is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect(),
             fetched: self.fetched.clone(),
+            derived: self.derived.clone(),
+            other: self.other.clone(),
         };
         let json = serde_json::to_string_pretty(&tags).map_err(Error::Json)?;
-        let temp = dir.join(format!("{FILE}.tmp"));
-        fs::write(&temp, json + "\n")?;
-        fs::rename(&temp, &path)?;
+        zyme_io::write_whole(&path, (json + "\n").as_bytes())?;
         Ok(())
     }
 
@@ -300,6 +322,49 @@ mod tests {
         fs::remove_file(dir.join("scan.png")).expect("deleted");
         tags.save(&dir).expect("save after");
         assert!(!dir.join(FILE).exists(), "the entry went with its file");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn derived_records_round_trip_and_unknown_fields_stay() {
+        let dir = scratch("derived");
+        fs::write(dir.join("cat-cut.png"), "x").expect("part");
+        fs::write(dir.join("dog-cut.png"), "x").expect("part");
+        // Matte writes its records without this library…
+        let made = |from: &str| Derived { from: from.to_owned(), how: "zyme-matte u2netp".to_owned() };
+        zyme_io::record_derived(&dir, [("cat-cut.png".to_owned(), made("/in/cat.png"))]).expect("recorded");
+        // …a later library's field is there too…
+        let mut raw: Value = serde_json::from_slice(&fs::read(dir.join(FILE)).expect("read")).expect("json");
+        raw["later"] = Value::from("kept");
+        fs::write(dir.join(FILE), raw.to_string()).expect("write");
+        // …and Files tags the folder, and reads both back.
+        let mut tags = FolderTags::load(&dir).expect("load");
+        assert_eq!(tags.derived.get("cat-cut.png"), Some(&made("/in/cat.png")));
+        tags.add("dog-cut.png", "dog");
+        tags.save(&dir).expect("save");
+        zyme_io::record_derived(&dir, [("dog-cut.png".to_owned(), made("../dog.png"))]).expect("recorded");
+        let tags = FolderTags::load(&dir).expect("load");
+        assert_eq!(tags.of("dog-cut.png"), ["dog"], "recording keeps the tags");
+        assert_eq!(tags.derived.len(), 2);
+        assert_eq!(tags.other.get("later"), Some(&Value::from("kept")), "an unknown field survives a save");
+
+        // An older reader, which knew only tags and fetched, still reads it.
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct Older {
+            zyme_library: u32,
+            #[serde(default)]
+            tags: BTreeMap<String, Vec<String>>,
+        }
+        let older: Older = serde_json::from_slice(&fs::read(dir.join(FILE)).expect("read")).expect("older reads it");
+        assert_eq!(older.tags["dog-cut.png"], ["dog"]);
+
+        // A part that's gone takes its record with it.
+        fs::remove_file(dir.join("cat-cut.png")).expect("deleted");
+        let mut tags = FolderTags::load(&dir).expect("load");
+        tags.save(&dir).expect("save");
+        let tags = FolderTags::load(&dir).expect("load");
+        assert!(!tags.derived.contains_key("cat-cut.png") && tags.derived.contains_key("dog-cut.png"));
         let _ = fs::remove_dir_all(&dir);
     }
 

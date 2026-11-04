@@ -187,7 +187,9 @@ fn exports_the_blast_into_its_own_output_folder() {
     assert!(studio.export("again".to_owned()).is_none(), "one export at a time");
     assert_eq!(job.folder, output);
     let result = job.run();
-    let written = result.clone().expect("written");
+    let exported = result.clone().expect("written");
+    assert_eq!(exported.unrecorded, None);
+    let written = exported.written;
     studio.exported(&job.folder, result);
     assert!(!studio.exporting);
     assert!(studio.status.starts_with("Exported 7 to"), "{}", studio.status);
@@ -197,8 +199,19 @@ fn exports_the_blast_into_its_own_output_folder() {
         .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    let expected: Vec<String> = (1..=7).map(|n| format!("mine-20261025-120000-{n:02}.png")).collect();
+    let mut expected: Vec<String> = (1..=7).map(|n| format!("mine-20261025-120000-{n:02}.png")).collect();
+    expected.insert(0, zyme_io::LIBRARY_FILE.to_owned());
     assert_eq!(names, expected);
+
+    // Each crop records the piece it was shot from, and which hole.
+    let sidecar: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output.join(zyme_io::LIBRARY_FILE)).expect("sidecar")).expect("json");
+    let first = &sidecar["derived"]["mine-20261025-120000-01.png"];
+    let piece_from = piece_at.canonicalize().expect("canonical").display().to_string();
+    assert_eq!(first["from"], piece_from.as_str());
+    let hole = studio.holes[0];
+    assert_eq!(first["how"], format!("zyme-shotgun crop {},{} {}px", hole.x, hole.y, hole.side).as_str());
+    assert_eq!(sidecar["derived"].as_object().map(serde_json::Map::len), Some(7));
     for (path, &hole) in written.iter().zip(&studio.holes) {
         let crop = image::open(path).expect("png").to_rgba8();
         assert_eq!(crop.dimensions(), (512, 512));
@@ -206,16 +219,16 @@ fn exports_the_blast_into_its_own_output_folder() {
     }
 
     // The same second again: the stamp steps aside rather than overwrite.
-    let again = studio.export("20261025-120000".to_owned()).expect("a job").run().expect("written");
+    let again = studio.export("20261025-120000".to_owned()).expect("a job").run().expect("written").written;
     assert_eq!(again[0].file_name().and_then(|n| n.to_str()), Some("mine-20261025-120000-2-01.png"));
-    assert_eq!(std::fs::read_dir(&output).expect("output").count(), 14);
+    assert_eq!(std::fs::read_dir(&output).expect("output").count(), 15, "14 crops and the sidecar");
 
     // A missing output folder is made again, not swapped for home.
     std::fs::remove_dir_all(&output).expect("remove");
     studio.exporting = false;
     let job = studio.export("20261025-120001".to_owned()).expect("a job");
     assert_eq!(job.folder, output);
-    assert_eq!(job.run().expect("written").len(), 7);
+    assert_eq!(job.run().expect("written").written.len(), 7);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

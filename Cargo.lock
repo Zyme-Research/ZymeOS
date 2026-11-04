@@ -7066,7 +7066,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7111,7 +7111,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-io"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "dirs",
  "fastrand",
@@ -7136,10 +7136,11 @@ dependencies = [
 
 [[package]]
 name = "zyme-matte"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "image",
+ "serde_json",
  "sha2",
  "tract-onnx",
  "ureq",
@@ -7196,11 +7197,12 @@ dependencies = [
 
 [[package]]
 name = "zyme-shotgun"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "fastrand",
  "futures-channel",
  "image",
+ "serde_json",
  "slint",
  "slint-build",
  "zyme-app",

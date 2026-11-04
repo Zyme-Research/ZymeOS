@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [library, brush-designer, file-browser, composter, brush-format]
-updated: 2026-10-28
+updated: 2026-11-03
 ---
 
 # File format
@@ -108,12 +108,13 @@ updated: 2026-10-28
 - **Unreferenced chunks stay on disk** until garbage collection is decided (§4).
 - **Flattening:** start from a transparent canvas of the document's size; for each visible layer from the bottom, multiply its alpha by its enabled mask, apply its blend mode, scale by its opacity, and composite source-over, all in sRGB space with straight alpha in and out. The separable blend formulas are the W3C Compositing and Blending ones. *Working in sRGB rather than linear light matches what Photoshop, Krita and GIMP do by default, so a flattened `.zyme` looks like the same stack in those tools.*
 - **A flat image read as a `.zyme` is a one-layer document** the image's size, with `derived_from` set to its path. *That way importing a scan starts its lineage.*
+- **A flat picture's lineage lives in its folder's sidecar** *(3 November 2026, [114], #175; `decisions-log.md`)*. A PNG can't carry `derived_from`, so the folder's hidden `.zyme-library.json` (where tags and pulled pictures' `fetched` already live) gains `derived`: file name → `{"from": "<source: a path relative to this folder, or absolute>", "how": "<short text: zyme-matte u2netp, zyme-shotgun crop 120,40 300px>"}`. `from` means what `derived_from` means and is walked the same way (Files' lineage: a path that resolves links and keeps walking, anything else is shown as text). Written by Matte's `--run` and Shotgun's export through `zyme_io::record_derived`, a read-modify-rename of the whole file that keeps every other field; read by `zyme_files::tags::FolderTags`, which also keeps fields it doesn't know. Like `fetched`, an entry goes when its file does, and a picture renamed or moved by Files (or anything else) leaves its entry behind. Older readers ignore it. *A part stays a plain PNG with alpha that any tool opens; the lineage travels with the folder.*
 - **Code:** a `zyme-format` crate, no GPU, linked by every app that touches `.zyme`: the types, load, save, flatten to an RGBA buffer, and opening PNG/JPEG as one-layer documents.
 
 ## 4. Open questions
 
 - **Lineage target.** Does `derived_from` point at a chunk hash, a composition, a path or a server image ID? How does it meet the recursion server's genealogy? Settled together with `.zb` lineage (`CONTEXT.md` §8, "Next"). *14 October 2026: for images pulled from the Pool's server cache, it's the server's URL or ID (`core/pool.md`).*
-- **Flatten and lineage.** Does exporting a flat file keep a lineage summary (in PNG text chunks, say), or is it a deliberate severing?
+- **Flatten and lineage.** Does exporting a flat file keep a lineage summary (in PNG text chunks, say), or is it a deliberate severing? *3 November 2026: Z's merges and flatten sever it (`decisions-log.md`); Matte's parts and Shotgun's crops record theirs in the folder's sidecar (§2). Z's Export as PNG records nothing yet.*
 - **Garbage collection.** Who deletes unreferenced chunks, and when? *The Composter may want orphans to stay.*
 - **Concurrent access.** The assumption: other apps see nothing until a commit, and the last manifest write wins.
 - **The no-undo flag.** Tool behaviour only for the MVP (`CONTEXT.md` §8, item 5). A later manifest flag could make "made without undo" a property of the work.

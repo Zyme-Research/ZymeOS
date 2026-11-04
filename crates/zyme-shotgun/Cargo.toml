@@ -1,6 +1,6 @@
 [package]
 name = "zyme-shotgun"
-version = "0.1.2"
+version = "0.2.0"
 description = "Zyme OS Shotgun: scatters square crops of an image into its output folder"
 edition.workspace = true
 license.workspace = true
@@ -11,7 +11,8 @@ slint.workspace = true
 zyme-app.workspace = true
 # A `.zyme` piece is flattened before it's shot.
 zyme-format = { path = "../zyme-format" }
-# Its folders (the central io.json) and pictures drawn at random from its input.
+# Its folders (the central io.json) and pictures drawn at random from its input;
+# each crop's source recorded in .zyme-library.json (`derived`).
 zyme-io = { path = "../zyme-io" }
 # A picture read, or a blast exported, on a worker thread reports back to the UI thread.
 futures-channel = "0.3"
@@ -19,6 +20,10 @@ futures-channel = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 # The blast's seed: small, no system dependencies, as zyme-io draws with.
 fastrand = "2"
+
+[dev-dependencies]
+# The tests read back the `.zyme-library.json` an export records into.
+serde_json = "1"
 
 [build-dependencies]
 slint-build.workspace = true

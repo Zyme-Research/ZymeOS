@@ -1,6 +1,6 @@
 [package]
 name = "zyme-files"
-version = "0.18.0"
+version = "0.19.0"
 description = "Zyme OS file browser: browse, open and choose files, in the desktop language"
 edition.workspace = true
 license.workspace = true
@@ -32,7 +32,8 @@ zyme-format = { path = "../zyme-format" }
 # A1111's recipes among them), read with the png crate the thumbnails already
 # link. A JPEG's EXIF, XMP and comment are read by hand (`metadata`).
 png = "0.18"
-# A folder renamed or moved is followed in the central input/output config.
+# A folder renamed or moved is followed in the central input/output config;
+# the `derived` records in `.zyme-library.json` share its type and writer.
 zyme-io = { path = "../zyme-io" }
 # The shared clipboard: a small JSON file every Zyme process reads.
 serde = { version = "1", features = ["derive"] }

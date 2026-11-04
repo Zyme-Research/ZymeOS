@@ -147,6 +147,19 @@ pub fn export(
         .collect()
 }
 
+/// Records each of `written` (the crops of `holes`, in order) as made from
+/// `source` in `folder`'s `.zyme-library.json`, under `derived`, so Files'
+/// lineage leads back to the picture shot. `how` names the hole:
+/// `zyme-shotgun crop 120,40 300px`.
+pub fn record(folder: &Path, source: &Path, written: &[PathBuf], holes: &[Hole]) -> std::io::Result<()> {
+    let entries = written.iter().zip(holes).filter_map(|(file, hole)| {
+        let name = file.file_name()?.to_string_lossy().into_owned();
+        let how = format!("zyme-shotgun crop {},{} {}px", hole.x, hole.y, hole.side);
+        Some((name, zyme_io::Derived::new(folder, source, &how)))
+    });
+    zyme_io::record_derived(folder, entries)
+}
+
 /// One crop's file name: the hole's number from 01.
 fn name(source: &str, stamp: &str, number: usize) -> String {
     format!("{source}-{stamp}-{number:02}.png")

@@ -4,8 +4,11 @@
 //! `derived_from` is a free string (`core/file-format.md` §4). Lineage
 //! tries it as a path, relative to the picture's folder or absolute: if it
 //! names a file, the chain links to it and keeps walking; otherwise it's shown
-//! as text and the chain ends there. Only `.zyme` manifests are walked. A flat
-//! image records nothing, so it's where a chain starts.
+//! as text and the chain ends there. A flat picture has no manifest; its
+//! folder's `.zyme-library.json` may record what it was made from under
+//! `derived` (`tags::FolderTags`, written by Matte and Shotgun), and that
+//! `from` is walked just the same. A flat picture with no record is where a
+//! chain starts.
 //!
 //! A server's URL is one more way back: it links to the copy fetched from it
 //! in one of the folders given (`roots`), found by the provenance those folders
@@ -16,6 +19,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::provenance;
+use crate::tags::FolderTags;
 
 /// Chains longer than this are cut short rather than walked forever.
 const MAX_DEPTH: usize = 32;
@@ -39,18 +43,25 @@ pub struct Strip {
 }
 
 /// The piece's own chain first, then one per layer that records a source.
-/// For a picture from a server, where it was fetched from. Empty when nothing
-/// is recorded. A server's URL is looked for in each of `roots` in turn: in
+/// For a flat picture, what its folder records it was made from, then where
+/// it was fetched from, if it was. Empty when nothing is recorded. A server's URL is looked for in each of `roots` in turn: in
 /// Files, the open folder and `~/Zyme`'s.
 pub fn lineage(item: &Path, roots: &[&Path]) -> Vec<Strip> {
-    let Some(manifest) = read_manifest(item) else {
-        let origin = provenance::origin(item);
-        return origin.map_or_else(Vec::new, |origin| {
-            let name = origin.source.unwrap_or_else(|| last_part(&origin.url));
-            vec![Strip { title: "fetched from".to_owned(), steps: vec![Step { name, path: None, note: origin.url }] }]
-        });
-    };
     let base = item.parent().unwrap_or(Path::new("."));
+    let Some(manifest) = read_manifest(item) else {
+        let mut strips = Vec::new();
+        if let Some(origin) = recorded_origin(item) {
+            strips.push(Strip { title: "made from".to_owned(), steps: walk(item, &origin, base, roots) });
+        }
+        if let Some(origin) = provenance::origin(item) {
+            let name = origin.source.unwrap_or_else(|| last_part(&origin.url));
+            strips.push(Strip {
+                title: "fetched from".to_owned(),
+                steps: vec![Step { name, path: None, note: origin.url }],
+            });
+        }
+        return strips;
+    };
     let mut strips = Vec::new();
     if let Some(origin) = &manifest.derived_from {
         strips.push(Strip { title: "made from".to_owned(), steps: walk(item, origin, base, roots) });
@@ -86,6 +97,7 @@ fn walk(item: &Path, origin: &str, base: &Path, roots: &[&Path]) -> Vec<Step> {
         }
         next = read_manifest(&path)
             .and_then(|manifest| manifest.derived_from)
+            .or_else(|| recorded_origin(&path))
             .map(|origin| (origin, path.parent().unwrap_or(Path::new(".")).to_owned()));
         steps.push(Step { name, path: Some(path), note: String::new() });
     }
@@ -113,6 +125,16 @@ fn is_url(reference: &str) -> bool {
 /// A URL's file name, for showing.
 fn last_part(url: &str) -> String {
     url.trim_end_matches('/').rsplit('/').next().unwrap_or(url).to_owned()
+}
+
+/// What the flat picture at `path` was made from, as its folder's sidecar
+/// records it (`derived`); `None` for a piece, which carries its own.
+fn recorded_origin(path: &Path) -> Option<String> {
+    if zyme_format::is_bundle(path) {
+        return None;
+    }
+    let (dir, name) = (path.parent()?, path.file_name()?.to_str()?);
+    FolderTags::load(dir).ok()?.derived.remove(name).map(|derived| derived.from)
 }
 
 /// A `.zyme`'s manifest; `None` for anything else, or one that can't be read.
@@ -254,6 +276,46 @@ mod tests {
         piece(&piece_path, None, &[("a", Some("https://box/a.jpg"))]);
         assert_eq!(names(&lineage(&piece_path, &[&pool])[0]), [("a.jpg", true, "")]);
         assert_eq!(names(&lineage(&cache.join("a.jpg"), &[])[0]), [("may/a.jpg", false, "https://box/a.jpg")]);
+    }
+
+    #[test]
+    fn a_flat_pictures_record_is_walked_like_derived_from() {
+        let scratch = Scratch::new("derived");
+        let (input, parts, more) = (scratch.0.join("in"), scratch.0.join("cutouts/test"), scratch.0.join("more"));
+        for dir in [&input, &parts, &more] {
+            fs::create_dir_all(dir).expect("dir");
+        }
+        // A piece made from a scan; a cut-out of the piece, recorded with an
+        // absolute path; a crop of the cut-out, recorded relative.
+        fs::write(input.join("scan.png"), "x").expect("scan");
+        piece(&input.join("collage.zyme"), Some("scan.png"), &[]);
+        fs::write(parts.join("collage-cut.png"), "x").expect("part");
+        let absolute = input.join("collage.zyme");
+        zyme_io::record_derived(
+            &parts,
+            [("collage-cut.png".to_owned(), zyme_io::Derived::new(&parts, &absolute, "zyme-matte u2netp"))],
+        )
+        .expect("recorded");
+        fs::write(more.join("crop.png"), "x").expect("crop");
+        let made =
+            zyme_io::Derived { from: "../cutouts/test/collage-cut.png".to_owned(), how: "zyme-shotgun".to_owned() };
+        zyme_io::record_derived(&more, [("crop.png".to_owned(), made)]).expect("recorded");
+
+        let strips = lineage_of(&more.join("crop.png"));
+        assert_eq!(strips.len(), 1);
+        assert_eq!(strips[0].title, "made from");
+        assert_eq!(
+            names(&strips[0]),
+            [("collage-cut.png", true, ""), ("collage.zyme", true, ""), ("scan.png", true, "")]
+        );
+        assert_eq!(strips[0].steps[1].path.as_deref(), Some(absolute.as_path()));
+
+        // A source that's gone is shown as text, and the chain ends there.
+        fs::remove_dir_all(input.join("collage.zyme")).expect("deleted");
+        assert_eq!(
+            names(&lineage_of(&parts.join("collage-cut.png"))[0]),
+            [(absolute.display().to_string().as_str(), false, "not found")]
+        );
     }
 
     #[test]

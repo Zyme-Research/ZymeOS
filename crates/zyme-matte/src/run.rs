@@ -15,6 +15,9 @@ pub struct Options {
     pub from: PathBuf,
     /// Where cut-outs go: `--out`, or its `io.json` output.
     pub out: Option<PathBuf>,
+    /// A cutout library to write into instead, `~/Zyme/cutouts/<name>`
+    /// (`--out` wins).
+    pub library: Option<String>,
     /// Write the greyscale mask beside each cut-out.
     pub mask: bool,
     /// Trim each cut-out to its subject.
@@ -57,13 +60,31 @@ pub enum Done {
     Empty,
 }
 
-/// Cuts out the picture at `path` and writes it into `out` at `stamp`.
+/// Cuts out the picture at `path` and writes it into `out` at `stamp`,
+/// recording where each file came from in `out`'s sidecar. A record that
+/// can't be written is reported, not a failure: the parts are there.
 pub fn one(matte: &Matte, path: &Path, out: &Path, options: &Options, stamp: &str) -> Result<Done, String> {
     let image = read(path)?;
     let mask = matte.mask(&image).map_err(|e| e.to_string())?;
     let Some(cutout) = cut(&image, &mask, options.trim) else { return Ok(Done::Empty) };
     let source = path.file_stem().map_or_else(|| "matte".to_owned(), |stem| stem.to_string_lossy().into_owned());
-    write(out, &source, stamp, &cutout, options.mask.then_some(&mask)).map(Done::Written)
+    let written = write(out, &source, stamp, &cutout, options.mask.then_some(&mask))?;
+    if let Err(e) = record(out, path, &written, matte.model().name()) {
+        eprintln!("zyme-matte: {}: where it came from wasn't recorded: {e}", path.display());
+    }
+    Ok(Done::Written(written))
+}
+
+/// Records `written` (the cut-out, then the mask if any) as made from
+/// `source` in `out`'s `.zyme-library.json`, under `derived`: `how` is
+/// `zyme-matte <model>`, and `zyme-matte <model> mask` for the mask.
+pub fn record(out: &Path, source: &Path, written: &[PathBuf], model: &str) -> std::io::Result<()> {
+    let entries = written.iter().enumerate().filter_map(|(index, file)| {
+        let name = file.file_name()?.to_string_lossy().into_owned();
+        let how = if index == 0 { format!("zyme-matte {model}") } else { format!("zyme-matte {model} mask") };
+        Some((name, zyme_io::Derived::new(out, source, &how)))
+    });
+    zyme_io::record_derived(out, entries)
 }
 
 /// Writes `cutout` as `<source>-<stamp>.png` in `out` (made if missing),
@@ -141,16 +162,68 @@ mod tests {
         let parse = |args: &[&str]| crate::parse(args.iter().map(|arg| (*arg).to_owned()));
         assert_eq!(
             parse(&["--run", "in", "--out", "o", "--mask", "--no-trim"]),
-            Ok(Some(Options { from: "in".into(), out: Some("o".into()), mask: true, trim: false }))
+            Ok(Some(Options { from: "in".into(), out: Some("o".into()), library: None, mask: true, trim: false }))
         );
         assert_eq!(
             parse(&["--run", "in"]),
-            Ok(Some(Options { from: "in".into(), out: None, mask: false, trim: true }))
+            Ok(Some(Options { from: "in".into(), out: None, library: None, mask: false, trim: true }))
         );
         assert_eq!(parse(&["--help"]), Ok(None));
         assert!(parse(&[]).is_err());
         assert!(parse(&["--run"]).is_err());
         assert!(parse(&["--run", "in", "--bogus"]).is_err());
+    }
+
+    #[test]
+    fn library_writes_into_the_cutouts_folder_unless_out_is_given() {
+        let parse = |args: &[&str]| crate::parse(args.iter().map(|arg| (*arg).to_owned()));
+        let zyme = Path::new("/home/me/Zyme");
+        let options = parse(&["--run", "in", "--library", "test"]).expect("parsed").expect("options");
+        assert_eq!(options.library.as_deref(), Some("test"));
+        assert_eq!(crate::chosen(&options, Some(zyme)), Ok(Some(zyme.join("cutouts/test"))));
+        assert!(crate::chosen(&options, None).is_err(), "no home folder: it says so");
+
+        let both = parse(&["--run", "in", "--library", "test", "--out", "o"]).expect("parsed").expect("options");
+        assert_eq!(crate::chosen(&both, Some(zyme)), Ok(Some("o".into())), "--out wins");
+        let neither = parse(&["--run", "in"]).expect("parsed").expect("options");
+        assert_eq!(crate::chosen(&neither, Some(zyme)), Ok(None), "io.json's output");
+
+        assert!(parse(&["--run", "in", "--library"]).is_err());
+        for name in ["", "..", ".", "a/b", "/abs", "a\\b", "  "] {
+            assert!(parse(&["--run", "in", "--library", name]).is_err(), "{name:?} is a path, not a name");
+        }
+    }
+
+    #[test]
+    fn every_part_records_where_it_came_from() {
+        let root = scratch("record").canonicalize().expect("canonical");
+        let library = root.join("Zyme/cutouts/test");
+        let source = root.join("in/cat.png");
+        fs::create_dir_all(source.parent().expect("in")).expect("in");
+        disc(40, 30).save(&source).expect("a picture");
+        let cutout = RgbaImage::from_pixel(3, 2, Rgba([9, 9, 9, 255]));
+        let mask = GrayImage::from_pixel(3, 2, Luma([255]));
+        let written = write(&library, "cat", "20261103-120000", &cutout, Some(&mask)).expect("written");
+        record(&library, &source, &written, "u2netp").expect("recorded");
+
+        let sidecar: serde_json::Value =
+            serde_json::from_slice(&fs::read(library.join(zyme_io::LIBRARY_FILE)).expect("the sidecar")).expect("json");
+        let from = source.display().to_string();
+        assert_eq!(sidecar["derived"]["cat-20261103-120000.png"]["from"], from.as_str());
+        assert_eq!(sidecar["derived"]["cat-20261103-120000.png"]["how"], "zyme-matte u2netp");
+        assert_eq!(sidecar["derived"]["cat-20261103-120000-mask.png"]["how"], "zyme-matte u2netp mask");
+        assert_eq!(
+            listing(&library),
+            [".zyme-library.json", "cat-20261103-120000-mask.png", "cat-20261103-120000.png"],
+            "no part-files left"
+        );
+        // A second run adds to the record rather than replacing it.
+        let again = write(&library, "cat", "20261103-120000", &cutout, None).expect("written");
+        record(&library, &source, &again, "u2netp").expect("recorded");
+        let sidecar: serde_json::Value =
+            serde_json::from_slice(&fs::read(library.join(zyme_io::LIBRARY_FILE)).expect("the sidecar")).expect("json");
+        assert_eq!(sidecar["derived"].as_object().map(serde_json::Map::len), Some(3));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -229,7 +302,7 @@ mod tests {
         disc(400, 300).save(root.join("wide.png")).expect("a picture");
         disc(300, 400).save(root.join("tall.png")).expect("a picture");
         let matte = Matte::open(Model::default(), |line| eprintln!("{line}")).expect("the model");
-        let options = Options { from: root.clone(), out: Some(out.clone()), mask: true, trim: true };
+        let options = Options { from: root.clone(), out: Some(out.clone()), library: None, mask: true, trim: true };
         for path in inputs(&root, &out).expect("listed") {
             let Done::Written(files) = one(&matte, &path, &out, &options, "20261027-120000").expect("cut out") else {
                 panic!("no subject in {}", path.display())
@@ -248,6 +321,7 @@ mod tests {
         assert_eq!(
             listing(&out),
             [
+                ".zyme-library.json",
                 "tall-20261027-120000-mask.png",
                 "tall-20261027-120000.png",
                 "wide-20261027-120000-mask.png",

@@ -10,6 +10,23 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [114] #175 — Cutouts: zyme-matte builds a parts library, with lineage for flat PNGs (2026-11-03)
+What: `.zyme-library.json` gains `derived` (file name → `{"from", "how"}`), the lineage of flat pictures. `zyme-io` 0.4.0 writes it (`record_derived`, `Derived`, `reference`); `zyme-files` 0.19.0 reads it in `tags::FolderTags` (which now also keeps unknown fields) and `lineage` walks it like a manifest's `derived_from`, so the inspector's MADE FROM strip leads from a part back to its source. `zyme-matte` 0.2.0 records an entry for every part and mask it writes and takes `--library <name>` (`~/Zyme/cutouts/<name>`, made if missing; `--out` wins). `zyme-shotgun` 0.2.0 records one per crop.
+Where: PR (feature/114-cutouts-library)
+Choices:
+- The sidecar's `derived` type and writer live in `zyme-io`, not `zyme-files`: Files' lib links Slint's Qt backend, which a headless CLI (Matte) shouldn't carry, and both writers already depend on `zyme-io`. `zyme_files::tags::{FILE, VERSION}` now come from there, and `tags::Derived` re-exports it.
+- The writer is a read-modify-rename of the whole file as a JSON object (every other field kept, a newer `zyme_library` version refused), written through `zyme_io::write_whole` (temp name per process). `FolderTags::save` now writes through `write_whole` too, instead of a fixed `.zyme-library.json.tmp`, so Files and a batch never share a temp file.
+- `how` strings: `zyme-matte u2netp` for a part, `zyme-matte u2netp mask` for its mask (the model's name from `Model::name`); `zyme-shotgun crop <x>,<y> <side>px` for a crop (the hole in the picture's pixels).
+- `from`: relative when the source is inside the output folder, else the canonical absolute path (`zyme_io::reference`).
+- Renames and moves: as `fetched` today, nothing follows the file; Files drops a `derived` entry whose file has gone at the folder's next save, and a moved picture leaves its entry behind.
+- The inspector shows `how` nowhere (the spec: "no other change"); a flat picture that's both made and fetched shows MADE FROM then FETCHED FROM. A walked step that's a flat picture with a record keeps walking.
+- A record that can't be written isn't a failure: Matte says so on stderr and exits as before; Shotgun says so in the status line. The parts are on disk either way.
+- `--library` takes a single folder name (not empty, `.`, `..` or anything with a separator), checked at parse time. The io.json join still happens with `--library`, as with `--out`.
+- Z's Export as PNG records nothing yet: Z's piece may be unsaved (no path to point at), and [103] made Z's flatten a deliberate severing; left for its own issue.
+- Versions: `zyme-io`, `zyme-files`, `zyme-matte`, `zyme-shotgun` minor. Matte has no piece file, so its components row carries the change.
+- Verified: fmt, Clippy (`--workspace --all-targets --locked -D warnings`) and `cargo test --workspace --locked` clean; Matte's ignored model tests pass with the cached weights. New tests: the sidecar round trip with unknown fields and an older reader (`tags`, `zyme_io::derived`), the lineage walk through a part, a piece and a scan (`lineage`), the inspector's strip (Files' window test), `--library` parsing and precedence and the records a run writes (Matte), and the crops' records (Shotgun). End to end: `zyme-matte --run <folder> --library test --mask` under a throwaway HOME filled `~/Zyme/cutouts/test` with two parts, two masks and their `derived` records. Files wasn't opened by hand (the author's desktop was live).
+Files: crates/zyme-io/src/{derived,lib}.rs, crates/zyme-files/src/{tags,lineage,main}.rs, crates/zyme-matte/src/{main,run}.rs, crates/zyme-shotgun/src/{blast,main,tests}.rs, the four Cargo.toml, Cargo.lock, core/file-format.md, apps/{library,shotgun}.md, components.md, decisions-log.md
+
 ## [111] #172 — Look (zyme-look): a fullscreen image viewer opened from Files (2026-11-03)
 What: a new app, `zyme-look` 0.1.0 (`zbuild new look`): one picture fullscreen, Left/Right stepping through an order, wheel zoom to the cursor, + and −, 0 fit, 1 100%, drag pan, F fullscreen, Esc out of fullscreen then closed; pictures decoded by `zyme_thumbs::picture` on threads of their own. Files 0.18.0 opens a picture there on a double-click or Enter (Space keeps the large view), handing it the listing's pictures in order through the new `zyme_files::look` (and `Entry::viewable`, the shared PNG/JPEG/WebP/`.zyme` test). `zyme-session` 0.1.11 makes Look the session's default for PNG, JPEG and WebP; `zyme-desktop` 0.3.4 installs it.
 Where: PR (feature/111-look)
