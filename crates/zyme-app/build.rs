@@ -4,7 +4,7 @@
 // With the `qt` feature it also finds out whether Slint's Qt backend really has
 // Qt. Slint quietly builds the backend without it when qmake isn't found, and
 // only fails once a window opens. Here that becomes `cfg(zyme_qt)`, so
-// `init_qt` falls back to winit instead, and a packaged build (zbuild sets
+// `init` falls back to winit instead, and a packaged build (zbuild sets
 // ZYME_REQUIRE_QT) fails rather than ship a Qt app with no Qt in it.
 use std::env;
 use std::process::Command;
@@ -33,11 +33,11 @@ fn qt() {
         if env::var_os("ZYME_REQUIRE_QT").is_some() {
             panic!("the qt feature is on but Slint's Qt backend would build without Qt: {why}");
         }
-        println!("cargo::warning=Qt not found, so init_qt will run on winit: {why}");
+        println!("cargo::warning=Qt not found, so init will run on winit: {why}");
         return;
     }
     println!("cargo::rustc-cfg=zyme_qt");
-    // Where Qt's platform plugins live, for init_qt's check that one can start.
+    // Where Qt's platform plugins live, for init's check that one can start.
     if let Some(plugins) = qmake_query("QT_INSTALL_PLUGINS") {
         println!("cargo::rustc-env=ZYME_QT_PLUGINS={plugins}");
     }

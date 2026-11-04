@@ -2746,7 +2746,7 @@ fn main() -> ExitCode {
 }
 
 fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
-    zyme_app::init_qt(env!("CARGO_PKG_NAME"))?;
+    zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
 
     let choosing = options.picking || options.saving;
@@ -4374,7 +4374,7 @@ mod tests {
             }
         });
 
-        zyme_app::init_qt("zyme-files").expect("qt");
+        zyme_app::init("zyme-files").expect("qt");
         let app = App::new().expect("window");
         app.window().set_size(LogicalSize::new(980.0, 640.0));
         let (send, mut thumbnails) = futures_channel::mpsc::unbounded();

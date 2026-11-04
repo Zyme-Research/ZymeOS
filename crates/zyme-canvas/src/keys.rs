@@ -1,5 +1,5 @@
-//! The key dispatcher's machinery (`core/app-feel.md` §3.4) and Shift from
-//! winit. Every key-down in an app's window goes through one dispatcher: a
+//! The key dispatcher's machinery (`core/app-feel.md` §3.4) and the held
+//! Shift and Alt. Every key-down in an app's window goes through one dispatcher: a
 //! list of scopes, most specific first (an open panel, then the tool in hand
 //! and its gesture, then the window). The first scope that acts on a key
 //! takes it; one that declines lets it fall through. The app writes its
@@ -354,15 +354,20 @@ pub fn sheet() -> Vec<(String, String)> {
     ]
 }
 
-/// Whether a modifier (Shift, or Alt) is held, from winit's own modifier
-/// state, never from Slint's. Slint 1.18 tracks a modifier from key events
-/// alone and forgets it only when the window loses focus. Under xkb's
-/// `shift:both_capslock_cancel` a Shift key's release doesn't translate into
-/// any Slint key at all (a key logger on the author's machine saw Shift go
-/// down and never come up), so Slint's `modifiers.shift` sticks after the
-/// first Shift. winit's `ModifiersChanged`, which comes from the
-/// compositor's modifier state, reports every release
-/// (`follow_winit_modifiers`). Losing focus lets go too. It starts up.
+/// Whether a modifier (Shift, or Alt) is held, kept by the canvas, never
+/// taken from Slint's `modifiers`. Slint 1.18 tracks a modifier from key
+/// events alone and forgets it only when the window loses focus. Under xkb's
+/// `shift:both_capslock_cancel` a Shift key's release doesn't come back as
+/// Shift's (a key logger on the author's machine saw Shift go down and never
+/// come up under winit), so Slint's `modifiers.shift` sticks after the first
+/// Shift. Two sources feed it, and each app wires both (`canvas_glue!`):
+/// - the window's own key events, Shift's and Alt's going down and up, with a
+///   Caps Lock going up taken as Shift's release (`modifier_key`), which is
+///   what the Qt backend has;
+/// - on winit, winit's `ModifiersChanged`, which comes from the compositor's
+///   modifier state and reports every release (`follow_winit_modifiers`).
+///
+/// Losing focus lets go too. It starts up.
 #[derive(Debug, Default)]
 pub struct HeldKey {
     held: bool,
@@ -387,8 +392,10 @@ impl HeldKey {
 /// Calls `held` with whether Shift and Alt are held every time winit
 /// reports the modifiers on `window`: the one place the canvas reaches past
 /// Slint, to winit through Slint's unstable `unstable-winit-030` API, so a
-/// Slint upgrade may need it adjusted. An app on the winit backend calls it
-/// once, and feeds the canvas's `shift` and `alt` (`HeldKey::set`) from it.
+/// Slint upgrade may need it adjusted. An app calls it once, and feeds the
+/// canvas's `shift` and `alt` (`HeldKey::set`) from it. On the Qt backend
+/// (every app's, `zyme_app::init`) winit never reports, so nothing is
+/// called and `modifier_key` alone keeps them; on the winit fallback both do.
 pub fn follow_winit_modifiers(window: &slint::Window, mut held: impl FnMut(bool, bool) + 'static) {
     window.on_winit_window_event(move |_, event| {
         if let WindowEvent::ModifiersChanged(modifiers) = event {
@@ -396,6 +403,35 @@ pub fn follow_winit_modifiers(window: &slint::Window, mut held: impl FnMut(bool,
         }
         EventResult::Propagate
     });
+}
+
+/// A held key the canvas keeps (`HeldKey`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Modifier {
+    Shift,
+    Alt,
+}
+
+/// What a key going down (`down`) or up does to the held keys, from the
+/// window's key event's text, or `None` for a key that moves neither.
+/// Either Shift's going down holds Shift, and either's going up lets it go.
+/// So does a Caps Lock going up: under `shift:both_capslock_cancel` a
+/// Shift's release can come as Caps Lock's. A Caps Lock going down moves
+/// nothing (it's the second Shift, with both down). Alt holds Alt; Alt or
+/// AltGr going up lets it go.
+pub fn modifier_key(text: &str, down: bool) -> Option<(Modifier, bool)> {
+    let named = |key: Key| text.chars().eq(std::iter::once(char::from(key)));
+    if named(Key::Shift) || named(Key::ShiftR) {
+        Some((Modifier::Shift, down))
+    } else if named(Key::CapsLock) {
+        (!down).then_some((Modifier::Shift, false))
+    } else if named(Key::Alt) {
+        Some((Modifier::Alt, down))
+    } else if named(Key::AltGr) {
+        (!down).then_some((Modifier::Alt, false))
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -528,5 +564,23 @@ mod tests {
         shift.set(true);
         shift.lost();
         assert!(!shift.held(), "focus loss lets go");
+    }
+
+    /// Shift and Alt from the window's own key events, as on Qt: a Caps
+    /// Lock going up lets Shift go (`shift:both_capslock_cancel`).
+    #[test]
+    fn the_held_keys_follow_the_key_events() {
+        let key = |key: Key| char::from(key).to_string();
+        assert_eq!(modifier_key(&key(Key::Shift), true), Some((Modifier::Shift, true)));
+        assert_eq!(modifier_key(&key(Key::ShiftR), true), Some((Modifier::Shift, true)));
+        assert_eq!(modifier_key(&key(Key::Shift), false), Some((Modifier::Shift, false)));
+        assert_eq!(modifier_key(&key(Key::CapsLock), false), Some((Modifier::Shift, false)));
+        assert_eq!(modifier_key(&key(Key::CapsLock), true), None, "the second Shift, both down");
+        assert_eq!(modifier_key(&key(Key::Alt), true), Some((Modifier::Alt, true)));
+        assert_eq!(modifier_key(&key(Key::Alt), false), Some((Modifier::Alt, false)));
+        assert_eq!(modifier_key(&key(Key::AltGr), false), Some((Modifier::Alt, false)));
+        assert_eq!(modifier_key(&key(Key::AltGr), true), None);
+        assert_eq!(modifier_key("a", true), None);
+        assert_eq!(modifier_key(&key(Key::Control), true), None);
     }
 }

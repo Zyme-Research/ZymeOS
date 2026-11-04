@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-11-03 — Every app on Slint's Qt backend
+
+*[115] (#176), spawned from [97] Drag and drop in every app (#158). Slint's winit backend can't take drops from, or start drags to, other programs on any platform until winit's drag-and-drop API lands (winit PR #4571, Slint PR #11966); its Qt backend can.*
+
+- **[decided]** **Every Zyme app runs on Slint's Qt backend.** The author, in #158: "**go with option 1.** Move Z and Promise to Slint's Qt backend now (`zyme_app::init_qt`, as Files), so drops work today. Where GPU work is wanted, use wgpu off-screen and hand Slint the result as an image (the brush designer's pattern). Re-test the winit backend at every Slint bump (winit PR #4571 / Slint PR #11966 bring cross-app drag and drop to winit) and move canvas apps back only if a GPU-drawn canvas inside Slint becomes necessary." Settled the same day: "every app on Slint's Qt backend (`zyme_app::init` picks Qt, winit as fallback)". *Rejected for now: Wayland data-device code of our own in `zyme-app` (bends the portability rule) and waiting on upstream (its timeline isn't ours).* Built in zyme-app 0.4.0: `init` selects Qt, falling back to winit with `femtovg-wgpu` where Qt can't start, `SLINT_BACKEND` overriding; the `qt` feature is on by default; `init_qt` is removed (Files calls `init`). Every app's package depends on `qt6-wayland`, and so does `build/template/`. → `CONTEXT.md` §4.5, `core/drag-and-drop.md` §2, §6.10, `crates/zyme-app/`
+- **Revised [decided]: the portability rule's "an app that draws a GPU canvas inside Slint stays on winit"** (`CONTEXT.md` §4.5, 16 October). *Z's and Promise's canvases are drawn on the CPU and handed to Slint as images (`zyme-canvas/src/piece.rs`), so nothing is lost today; GPU work runs on its own wgpu device off-screen.* → `CONTEXT.md` §4.5
+- **Revised [decided]: "Every other app stays on `init` and winit"** (`core/drag-and-drop.md` §2, #41) and **`init` names `femtovg-wgpu`** (13 October): it does now only on the winit fallback. → `core/drag-and-drop.md` §2
+- **[decided]** **On Qt the canvas keeps Shift and Alt from the window's key events** (zyme-canvas 0.16.0): `follow_winit_modifiers` never fires there. A Caps Lock going up lets Shift go (`shift:both_capslock_cancel`). Whether Qt reports that release at all is unchecked by hand. → `core/drag-and-drop.md` §6.10
+
+---
+
 ## 2026-11-03 — Flat pictures keep their lineage in the folder's sidecar
 
 *[114] (#175), spawned from [80] Cutouts (#127). Matte's parts, like Shotgun's crops, forgot where they came from: lineage was read only from `.zyme` manifests.*

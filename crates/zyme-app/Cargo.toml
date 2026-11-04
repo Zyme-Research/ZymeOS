@@ -1,6 +1,6 @@
 [package]
 name = "zyme-app"
-version = "0.3.7"
+version = "0.4.0"
 description = "What every Zyme app shares: the desktop language as a Slint library, the fonts, and window setup"
 edition.workspace = true
 license.workspace = true
@@ -20,14 +20,16 @@ futures-channel = "0.3"
 rfd = "0.17"
 # Only for its build-script metadata: Slint's Qt backend finds Qt through
 # qttypes (`links = "qt"`), and qttypes tells the crates that depend on it
-# whether it found Qt (DEP_QT_FOUND). build.rs reads that, so `init_qt` knows
+# whether it found Qt (DEP_QT_FOUND). build.rs reads that, so `init` knows
 # whether Qt was compiled in and a packaged build can refuse to go without it.
 # No default features: "required" would fail every build on a host without Qt.
 qttypes = { version = "0.2", default-features = false, optional = true }
 
 [features]
-# Slint's Qt backend, for apps that need native drag and drop (zyme-files).
-# It adds `init_qt`; `init` is unchanged. See core/drag-and-drop.md §6.9.
+# Slint's Qt backend, which `init` selects (falling back to winit where Qt
+# can't start), so every app has native drag and drop. On by default: every
+# app runs on Qt. See core/drag-and-drop.md §2, §6.9.
+default = ["qt"]
 qt = ["slint/backend-qt", "dep:qttypes"]
 
 # A library, not a package: zbuild only packages crates with [package.metadata.deb].

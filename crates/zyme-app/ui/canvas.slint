@@ -11,8 +11,8 @@ import { Theme } from "theme.slint";
 
 // A key-down as an app's dispatcher sees it. `command` is Mod: Slint reports
 // Cmd as Control on macOS. `typing`: a text field inside has the keys.
-// `shift` is filled in by Rust from winit's Shift (zyme-canvas): Slint's
-// can stick.
+// `shift` is filled in by Rust from the canvas's own Shift (zyme-canvas):
+// Slint's can stick.
 export struct KeyPress {
     text: string,
     command: bool,
@@ -125,7 +125,7 @@ export global CanvasState {
 
     // Pointer events in the view, in screen pixels from its top left; the
     // press says whether Ctrl/Cmd was down. Shift isn't read here: Slint's
-    // can stick on some layouts, so the canvas keeps its own from winit.
+    // can stick on some layouts, so the canvas keeps its own (modifier-key).
     callback pressed(float, float, bool);
     callback moved(float, float);
     callback released();
@@ -137,6 +137,11 @@ export global CanvasState {
     callback nav-key(bool, bool);
     // The keys went elsewhere (the window lost focus): the hand drops.
     callback keys-lost();
+    // Every key going down (true) or up, by its text, before anything in the
+    // window takes it: the app's FocusScope reports it from its
+    // capture-key-pressed and capture-key-released, so the canvas keeps
+    // Shift and Alt held from them (zyme_canvas::keys::modifier_key).
+    callback modifier-key(string, bool);
 }
 
 // The pasteboard: the canvas in a dark void, under the camera.

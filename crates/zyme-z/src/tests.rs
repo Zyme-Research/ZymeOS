@@ -1701,3 +1701,184 @@ fn the_tool_bar_is_arranged_in_the_settings_and_kept() {
     assert!(Toolbar::open(Some(file)).shown().eq(tools::ALL), "and so it starts");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Shift and Alt held as the window's key events say, as on the Qt
+/// backend, where winit never reports the modifiers: a Caps Lock going up
+/// lets Shift go (`shift:both_capslock_cancel`).
+#[test]
+fn shift_and_alt_follow_the_windows_keys() {
+    use slint::platform::{Key, WindowEvent};
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    let studio = Rc::new(RefCell::new(Studio::new(None, Remembered::open(None))));
+    wire_canvas(&app, &studio);
+    let key = |key: Key, down: bool| {
+        let text = SharedString::from(char::from(key).to_string());
+        let event = if down { WindowEvent::KeyPressed { text } } else { WindowEvent::KeyReleased { text } };
+        app.window().dispatch_event(event);
+    };
+    let held = || {
+        let s = studio.borrow();
+        (s.canvas.shift.held(), s.canvas.alt.held())
+    };
+    assert_eq!(held(), (false, false), "nothing held at first");
+    key(Key::Shift, true);
+    assert_eq!(held(), (true, false), "Shift down");
+    key(Key::Shift, false);
+    assert_eq!(held(), (false, false), "Shift up");
+    key(Key::ShiftR, true);
+    key(Key::CapsLock, true);
+    assert_eq!(held(), (true, false), "both Shifts down: Caps Lock's press holds on");
+    key(Key::CapsLock, false);
+    assert_eq!(held(), (false, false), "a release that comes as Caps Lock's lets go");
+    key(Key::Alt, true);
+    assert_eq!(held(), (false, true), "Alt down");
+    key(Key::Shift, true);
+    assert_eq!(held(), (true, true), "both");
+    key(Key::Alt, false);
+    key(Key::Shift, false);
+    assert_eq!(held(), (false, false), "both up");
+}
+
+/// Frame times at a 4096² canvas through the backend `zyme_app::init`
+/// picks (Qt, unless `SLINT_BACKEND` says otherwise), through its event
+/// loop: a Move drag of a 4096² noisy layer, then an Erase and a Blur
+/// stroke across it, the camera fitting the canvas in a 1600 × 1000
+/// window. The pointer moves as fast as frames come (a 1 ms timer: each
+/// tick moves it once, its frame is drawn on the next turn and painted by
+/// the backend before the tick after), so a tick's spacing is a frame's
+/// whole cost: composing the view on the CPU, handing Slint the image and
+/// the backend painting it. Compare with `SLINT_DEBUG_PERFORMANCE=
+/// refresh_lazy,console` for the frames the backend really painted
+/// (`core/drag-and-drop.md` §6.10).
+#[test]
+#[ignore = "a measurement: QT_QPA_PLATFORM=offscreen cargo test --release -p zyme-z -- --ignored --nocapture frame_times"]
+fn frame_times_at_4096() {
+    use slint::{LogicalSize, Timer, TimerMode};
+    use std::time::Instant;
+    let backend = std::env::var("SLINT_BACKEND").unwrap_or_else(|_| "qt".to_owned());
+    if backend == "qt" {
+        assert_eq!(std::env::var("QT_QPA_PLATFORM").as_deref(), Ok("offscreen"), "never on the real screen");
+    }
+    zyme_app::init("zyme-z").expect("platform");
+    let app = App::new().expect("window");
+    app.window().set_size(LogicalSize::new(1600.0, 1000.0));
+    let studio = Rc::new(RefCell::new(Studio::new(None, Remembered::open(None))));
+    {
+        let mut s = studio.borrow_mut();
+        s.make_new((4096, 4096));
+        let mut rng = fastrand_rng();
+        let pixels = RgbaImage::from_fn(4096, 4096, |_, _| image::Rgba([rng(), rng(), rng(), 255]));
+        s.canvas.piece.place("noisy".to_owned(), pixels, "noisy.png".to_owned());
+        redraw(&app, &mut s.canvas);
+        show(&app, &s);
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.global::<CanvasState>().on_pressed(move |x, y, control| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.pointer_down(x, y, control);
+            redraw(&app, &mut s.canvas);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.global::<CanvasState>().on_released(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.canvas.pointer_up();
+            s.settle();
+            redraw(&app, &mut s.canvas);
+        });
+    }
+    wire_canvas(&app, &studio);
+    app.show().expect("shown");
+
+    let passes = [Kind::Move, Kind::Erase, Kind::Blur];
+    const MOVES: usize = 240;
+    // Per pass, how far apart its ticks came.
+    let gaps: Rc<RefCell<Vec<Vec<Duration>>>> = Rc::new(RefCell::new(vec![Vec::new(); passes.len()]));
+    let log = Rc::clone(&gaps);
+    let (weak, s) = (app.as_weak(), Rc::clone(&studio));
+    let (mut pass, mut step, mut waited) = (0, 0, 0);
+    let mut last = Instant::now();
+    let timer = Timer::default();
+    timer.start(TimerMode::Repeated, Duration::from_millis(1), move || {
+        let Some(app) = weak.upgrade() else { return };
+        let gap = last.elapsed();
+        last = Instant::now();
+        // The window settles first (its size, the camera's fit).
+        if waited < 200 {
+            waited += 1;
+            return;
+        }
+        let Some(&tool) = passes.get(pass) else {
+            let _ = slint::quit_event_loop();
+            return;
+        };
+        let state = app.global::<CanvasState>();
+        // Across the canvas's middle half, left to right, twice.
+        let along = (step % 120) as f32 / 120.0;
+        let (x, y) = s.borrow().canvas.camera.to_screen(1024.0 + along * 2048.0, 1800.0 + (step / 120) as f32 * 400.0);
+        if step == 0 {
+            assert!(s.borrow_mut().choose_tool(tool), "{tool:?} in hand");
+            state.invoke_pressed(x, y, false);
+        } else {
+            log.borrow_mut()[pass].push(gap);
+            state.invoke_moved(x, y);
+        }
+        step += 1;
+        if step > MOVES {
+            state.invoke_released();
+            pass += 1;
+            step = 0;
+        }
+    });
+    slint::run_event_loop().expect("ran");
+
+    // The same gestures with no window, under the camera the window left:
+    // the composing alone, which is the same whatever the backend.
+    let composing: Vec<Vec<Duration>> = passes
+        .iter()
+        .map(|&tool| {
+            let mut s = studio.borrow_mut();
+            assert!(s.choose_tool(tool));
+            let mut times = Vec::new();
+            for step in 0..=MOVES {
+                let along = (step % 120) as f32 / 120.0;
+                let (x, y) = s.canvas.camera.to_screen(1024.0 + along * 2048.0, 1800.0 + (step / 120) as f32 * 400.0);
+                if step == 0 {
+                    s.pointer_down(x, y, false);
+                    continue;
+                }
+                let start = Instant::now();
+                s.canvas.pointer_moved(x, y);
+                s.canvas.frame();
+                times.push(start.elapsed());
+            }
+            s.canvas.pointer_up();
+            s.settle();
+            times
+        })
+        .collect();
+
+    let zoom = studio.borrow().canvas.camera.zoom();
+    println!("backend {backend}: a 4096² canvas at {:.0}% in a 1600 × 1000 window", zoom * 100.0);
+    let report = |what: String, mut gaps: Vec<Duration>| {
+        gaps.sort();
+        let at = |q: f64| gaps.get(((gaps.len() as f64 - 1.0) * q) as usize).copied().unwrap_or_default();
+        let mean = gaps.iter().sum::<Duration>() / gaps.len().max(1) as u32;
+        println!(
+            "{what}: {} moves, mean {mean:.1?}, median {:.1?}, p95 {:.1?}, max {:.1?}",
+            gaps.len(),
+            at(0.5),
+            at(0.95),
+            at(1.0)
+        );
+    };
+    for (pass, tool) in passes.iter().enumerate() {
+        report(format!("{tool:?} through {backend}"), gaps.borrow()[pass].clone());
+        report(format!("{tool:?} composed alone"), composing[pass].clone());
+    }
+}

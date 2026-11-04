@@ -1,6 +1,6 @@
 [package]
 name = "zyme-shotgun"
-version = "0.2.0"
+version = "0.2.1"
 description = "Zyme OS Shotgun: scatters square crops of an image into its output folder"
 edition.workspace = true
 license.workspace = true
@@ -28,10 +28,11 @@ serde_json = "1"
 [build-dependencies]
 slint-build.workspace = true
 
-# wgpu and winit load EGL, Vulkan, Wayland and xkbcommon at runtime (dlopen), so
-# $auto can't see them. The .desktop file is how the shell's start menu finds it.
+# Qt loads its Wayland plugin (qt6-wayland), and the winit fallback EGL,
+# Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
+# The .desktop file is how the shell's start menu finds it.
 [package.metadata.deb]
-depends = "$auto, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
 section = "graphics"
 assets = [
     ["target/release/zyme-shotgun", "usr/bin/", "755"],

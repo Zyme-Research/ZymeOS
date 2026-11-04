@@ -462,6 +462,15 @@ export component App inherits AppWindow {
     keys := FocusScope {
         init => { self.focus(); }
         focus-lost(reason) => { CanvasState.keys-lost(); }
+        // Shift and Alt as the canvas keeps them, whatever then takes the key.
+        capture-key-pressed(event) => {
+            CanvasState.modifier-key(event.text, true);
+            reject
+        }
+        capture-key-released(event) => {
+            CanvasState.modifier-key(event.text, false);
+            reject
+        }
         key-released(event) => {
             if event.text == " " { CanvasState.nav-key(true, false); return accept; }
             if event.text == Key.Control { CanvasState.nav-key(false, false); return accept; }

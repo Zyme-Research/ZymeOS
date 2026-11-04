@@ -66,7 +66,7 @@ updated: 2026-11-03
 - **The window:** the picture on the ground, then a hairline and the caption strip. Read on a thread of its own; `…` until it arrives, `can't show <name>` if it can't be read.
 - **Keys:** Left/Right step (at either end it stays), F toggles fullscreen, Esc leaves fullscreen then closes, + / = and − zoom about the middle, 0 fits, 1 is 100%. The wheel zooms toward the cursor; a drag pans.
 - **Tested** (`src/tests.rs`, `src/camera.rs`, `zyme_files::look`): the folder's order when opened alone; the command line; stepping through a handed order with a picture that can't be read and neighbours read ahead and let go; fit, wheel to the cursor, 1, +, −, 0, a drag and a resize; F and Esc. In Files, a double-click and Enter hand Look the listing's order, sorted both ways.
-- **Gaps:** on winit (no drag and drop); not driven by hand yet; very large pictures (§4).
+- **Gaps:** on Slint's Qt backend since #176, but nothing takes drops or starts drags yet; not driven by hand yet; very large pictures (§4).
 
 ## 8. Connects to
 

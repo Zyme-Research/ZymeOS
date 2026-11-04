@@ -7007,7 +7007,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.3.7"
+version = "0.4.0"
 dependencies = [
  "futures-channel",
  "qttypes",
@@ -7026,7 +7026,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-brush-designer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "pollster 1.0.1",
@@ -7041,7 +7041,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-canvas"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "fastrand",
  "image",
@@ -7053,7 +7053,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-connections"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dirs",
  "serde",
@@ -7066,7 +7066,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "chrono",
  "dirs",
@@ -7100,7 +7100,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-hello"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "pollster 1.0.1",
  "slint",
@@ -7121,7 +7121,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-look"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -7150,7 +7150,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.9.4"
+version = "0.10.0"
 dependencies = [
  "futures-channel",
  "image",
@@ -7197,7 +7197,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-shotgun"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "fastrand",
  "futures-channel",
@@ -7225,9 +7225,10 @@ dependencies = [
 
 [[package]]
 name = "zyme-z"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "futures-channel",
+ "i-slint-backend-testing",
  "image",
  "serde_json",
  "slint",

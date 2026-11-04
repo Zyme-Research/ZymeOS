@@ -1594,7 +1594,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return false };
             let then = {
                 let mut s = studio.borrow_mut();
-                // Shift is winit's, never Slint's (`zyme_canvas::keys::HeldKey`).
+                // Shift is the canvas's own, never Slint's (`zyme_canvas::keys::HeldKey`).
                 press.shift = s.canvas.shift.held();
                 let press = key_press(press);
                 let context = Context {
@@ -1707,7 +1707,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     // The view's own callbacks (a drag's move, zoom, its size, the
-    // navigation keys going up, focus loss) and Shift from winit.
+    // navigation keys going up, focus loss) and Shift and Alt held.
     wire_canvas(&app, &studio);
     {
         // The Shape tool's picker.

@@ -255,8 +255,8 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     pub camera: Camera,
     /// The navigation keys held.
     pub hand: Hand,
-    /// Shift and Alt, as the app feeds them from winit
-    /// (`keys::follow_winit_modifiers`).
+    /// Shift and Alt, as the app feeds them from the window's key events
+    /// and winit (`keys::HeldKey`).
     pub shift: HeldKey,
     pub alt: HeldKey,
     /// The app's limit on its tools.

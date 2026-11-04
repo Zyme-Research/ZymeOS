@@ -1,43 +1,38 @@
-//! Slint's Qt backend, for the apps that need native drag and drop.
+//! Slint's Qt backend, which every app runs on (`core/drag-and-drop.md` §2).
 //!
 //! Slint's winit backend can't drag between windows or programs yet; its Qt
-//! backend can, with the same markup (`core/drag-and-drop.md` §6.8, §6.9). An
-//! app chooses it by turning on `zyme-app`'s `qt` feature and calling
-//! [`init_qt`] where the others call [`init`](crate::init). Qt draws with
-//! QPainter, so such an app has no wgpu surface: an app that wants a GPU canvas
-//! inside Slint stays on winit.
+//! backend can, with the same markup (`core/drag-and-drop.md` §6.8, §6.9).
+//! Qt draws with QPainter, so an app has no wgpu surface inside Slint: GPU
+//! work runs on its own wgpu device off-screen and hands Slint an image, as
+//! the canvases already do on the CPU. Re-check winit's drag and drop at
+//! each Slint bump (winit PR #4571, Slint PR #11966).
 
 use std::env;
 
 use slint::PlatformError;
 
-/// Prepares the windowing platform as [`init`](crate::init) does, but on
-/// Slint's Qt backend, so the app's `DragArea`s and `DropArea`s reach other
-/// windows and programs.
+/// Prepares the windowing platform on Slint's Qt backend, so the app's
+/// `DragArea`s and `DropArea`s reach other windows and programs: what
+/// [`init`](crate::init) does with the `qt` feature (the default).
 ///
-/// Falls back to [`init`](crate::init) (winit with the FemtoVG wgpu renderer)
-/// when Qt can't start: the build found no Qt (a host without Qt's dev files),
-/// or there's no Qt platform plugin for the session (no `qt6-wayland` under
-/// Wayland). Qt would end the process in that case rather than return an
-/// error, so this checks first, and says on stderr why it fell back.
-/// `SLINT_BACKEND` overrides the choice, for testing (`SLINT_BACKEND=winit`).
-///
-/// It's a separate function rather than what `init` does with the feature on
-/// because Cargo unifies features: in a `cargo build` of the workspace every
-/// app's `zyme-app` has `qt` once one app asks for it, and the others must stay
-/// on winit.
-pub fn init_qt(app_id: &str) -> Result<(), PlatformError> {
+/// Falls back to winit with the FemtoVG wgpu renderer when Qt can't start:
+/// the build found no Qt (a host without Qt's dev files), or there's no Qt
+/// platform plugin for the session (no `qt6-wayland` under Wayland). Qt would
+/// end the process in that case rather than return an error, so this checks
+/// first, and says on stderr why it fell back. `SLINT_BACKEND` overrides the
+/// choice, for testing (`SLINT_BACKEND=winit`).
+pub(crate) fn init(app_id: &str) -> Result<(), PlatformError> {
     if env::var_os("SLINT_BACKEND").is_some_and(|backend| !backend.is_empty()) {
         slint::BackendSelector::new().select()?;
         return slint::set_xdg_app_id(app_id);
     }
     if let Some(why) = qt_blocker() {
         eprintln!("{app_id}: Qt can't start ({why}), so running on winit");
-        return crate::init(app_id);
+        return crate::init_winit(app_id);
     }
     if let Err(err) = slint::BackendSelector::new().backend_name("qt".to_owned()).select() {
         eprintln!("{app_id}: Qt can't start ({err}), so running on winit");
-        return crate::init(app_id);
+        return crate::init_winit(app_id);
     }
     slint::set_xdg_app_id(app_id)
 }

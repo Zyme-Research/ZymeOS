@@ -1,7 +1,7 @@
 //! The window glue every app on the canvas shares: putting a `Canvas` on
 //! screen through `@zyme/canvas.slint`'s `CanvasState`, drawing the frames a
 //! drag asks for, and answering the view's own callbacks (move, zoom,
-//! resize, the navigation keys going up, focus loss, Shift from winit).
+//! resize, the navigation keys going up, focus loss, Shift and Alt held).
 //!
 //! It's a macro because the Slint types it fills are generated in each app
 //! (`slint::include_modules!()`): `canvas_glue!(App, Studio)` writes these
@@ -25,7 +25,7 @@
 //! - `ask_frame(weak, studio)`: the frame a drag asked for, on the next turn.
 //! - `key_press(press)`: the window's key-down, for the dispatcher.
 //! - `wire_canvas(app, studio)`: hooks up `moved`, `zoomed`, `view-resized`,
-//!   `nav-key`, `keys-lost` and Shift. After a `moved` that changes only
+//!   `nav-key`, `keys-lost`, `modifier-key` and winit's modifiers. After a `moved` that changes only
 //!   the camera or the size, the app has nothing to do; one that asks for a
 //!   frame gets it.
 
@@ -230,7 +230,8 @@ macro_rules! canvas_glue {
 
         /// Hooks up the view's callbacks that are the canvas's alone: a
         /// drag's move, Ctrl/Cmd + scroll, the view's size, Space or Ctrl/Cmd
-        /// going up, the window losing the keys, and Shift and Alt from
+        /// going up, the window losing the keys, and Shift and Alt held,
+        /// from the window's key events (`modifier-key`, what Qt has) and
         /// winit's modifier state, which sees every release that Slint's key
         /// events miss (`zyme_canvas::keys::HeldKey`).
         #[allow(dead_code)]
@@ -302,6 +303,17 @@ macro_rules! canvas_glue {
                     s.canvas.shift.lost();
                     s.canvas.alt.lost();
                     show_camera(&app, &s.canvas);
+                });
+            }
+            {
+                let studio = Rc::clone(studio);
+                state.on_modifier_key(move |text, down| {
+                    let Some((key, held)) = $crate::keys::modifier_key(&text, down) else { return };
+                    let mut s = studio.borrow_mut();
+                    match key {
+                        $crate::keys::Modifier::Shift => s.canvas.shift.set(held),
+                        $crate::keys::Modifier::Alt => s.canvas.alt.set(held),
+                    }
                 });
             }
             {
