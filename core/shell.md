@@ -1,0 +1,93 @@
+---
+type: core
+status: building
+priority: unranked
+platforms: linux, mac, windows
+connects: [distro, files, app-template, drag-and-drop, thumbnails, design-system]
+updated: 2026-11-04
+---
+
+# Shell
+
+*`zyme-shell`, the desktop: wallpaper and desktop icons, top bar, taskbar and start menu, for both the Linux session and the contained world. Its decisions date from 13 October 2026 (`decisions-log.md`); its history lived in the `components.md` Desktop row until [135], and this file holds it now.*
+
+## 1. Purpose
+
+**One shell, built in-house, for the Linux session and the contained world on macOS and Windows** (`CONTEXT.md` §4.2). The compositor manages windows; the shell draws everything on top. *Restyling a big desktop environment is a constant fight with its defaults and still looks like that desktop in disguise. A bar, a taskbar and a launcher on layer-shell are small programs, and the contained world needs a shell anyway.*
+
+## 2. Decided
+
+- **Built in Slint** (13 October 2026), drawing through wgpu (`renderer-femtovg-wgpu`). *Its retained mode suits UI that sits mostly idle; live preview and declarative markup suit a shell.* Every app moved to Slint's Qt backend on 3 November; the shell keeps its own platform and its winit window (`core/drag-and-drop.md` §2).
+- **Two shapes.** One ordinary window (`cargo run -p zyme-shell`, the contained world's shape and the quick dev loop), or `--panels`: one `wlr-layer-shell` surface per piece, which is how the Linux session runs it (`src/panels.rs`). The wallpaper on the background layer; the bars on the top layer with their height reserved; the start menu on the overlay layer, only while open, holding the keyboard.
+- **A small custom Slint platform for `--panels`**, smithay-client-toolkit talking to the compositor and Slint's FemtoVG wgpu texture renderer drawing each surface. *winit can't make layer surfaces. The Linux-only part stays in the thin platform layer, so the rest obeys the portability rule.*
+- **One `ShellState` global, owned by Rust,** copied to every surface and kept in step. The Slint side only asks.
+- **The start-menu shortcut belongs to the compositor.** The session binds Ctrl+Space to `pkill -USR1 -x zyme-shell`; SIGUSR1 toggles the menu in either shape.
+- **Apps are found by `.desktop` files** in the XDG data directories; only entries with `X-Zyme-Glyph` are listed. *An app appears in the start menu by being installed.* The shell starts apps as child processes, reaped once a second.
+- **An app's `.desktop` name is its `app_id`** (or its `StartupWMClass`, since 0.9.1), so windows match their glyphs.
+- **A full-width taskbar in the shape of Windows 10's,** 44px, the Zyme logo as the start button at bottom left. **Nothing is pinned:** a cell exists only while its app has a window.
+- **The taskbar follows the compositor's window list** (`wlr-foreign-toplevel-management`): one cell per app, the rule marking focus, a click focusing the app's newest window. Where the protocol is missing (macOS, Windows, X11) it tracks the processes the shell started. *The contained world has no compositor, so it needs that path anyway.*
+- **Desktop language v0** (the Paper file *ZymeOS Desktop Design*): ground `#1A1A1A`, ink `#E9E9E3`, one 1px line, zero radius, interaction on the border, one alarm hue `#A9FF00`.
+- **The desktop never overwrites,** through `zyme_files::ops`, as Files doesn't. **The launcher and the Trash are never renamed, copied or trashed.**
+- **Hold Ctrl before dragging to copy** (#44). *wlroots tells no client about keys during a Wayland drag, so Ctrl pressed mid-drag can't be seen* (`core/drag-and-drop.md` §2).
+
+## 3. Leaning
+
+- **Inter** for UI text and **JetBrains Mono** for glyphs, numbers and the clock, both embedded in the binary. *Inter hasn't been confirmed.*
+- **Icons' positions in a hidden `~/Desktop/.zyme-desktop.json`**, written only once something has been arranged.
+- **Polling, not watching:** the Desktop folder and the Trash's state are read on a one-second tick (`zyme_files::listing::Stamp`, shared with Files).
+- **Errors go to stderr,** as every shell error does.
+
+## 4. Open questions
+
+- All panels go on one output; one set per monitor comes later.
+- Whether a user can ever pin an app, and where the bin (the Composter's door) lives.
+- Clicking the focused app's cell does nothing yet (Windows minimises); no close from the taskbar.
+- The top bar's workspaces are static cells; the compositor runs one workspace.
+- **Ctrl doesn't make a copy under Wayfire** for drops from a file manager (`core/drag-and-drop.md` §4).
+- The window shape takes no drops (winit has none on Wayland).
+- The shutdown ritual: the machine's own way of ending a session, distinct from quitting.
+- Slint's licence for the contained world if that ships closed (GPLv3 fits the ISO).
+
+## 5. Ideas
+
+- A drag image for icons carried out of the desktop.
+- Pinned apps, if the author wants them.
+
+## 6. Research
+
+- Windows 10's taskbar and start menu: the shape.
+- `wlr-layer-shell` and `wlr-foreign-toplevel-management`; smithay-client-toolkit.
+- `core/drag-and-drop.md` §6.5: the wallpaper as a drop target.
+
+## 7. MVP
+
+**As shipped: `zyme-shell` 0.9.1, in `zyme-desktop`.**
+
+- **Start menu.** A 380px panel standing on the taskbar at bottom left, opened by the logo or Ctrl+Space, Up/Down/Enter to pick, typing filters; an overlay surface holding the keyboard while open.
+- **Top bar.** 44px: workspace micro cells (static) and the mono clock.
+- **Taskbar.** One cell per app with an open window, two-letter mono glyphs, the focused app marked by a 3px rule, a hover tag above.
+- **Desktop icons.** The launcher first (Files' glyph `Fi`, labelled Files; Open runs `zyme-files ~/Zyme`; saved under `"library"` in the layout, an old `"pool"` cell read in its place), the Trash after it (a hairline bin, empty or full; Open runs `zyme-files --trash`; Empty trash asked first), then the platform's Desktop folder (`~/Desktop` or the XDG user dir, dot-files hidden) on a snapping grid of 104px cells (96px tiles, 24px margin). Thumbnails from `zyme-thumbs`, a folder glyph, or the kind as type.
+- **Arranging.** Icons drag where you want them (a selection moves together, keeping its shape) and snap to the nearest free cell; they never overlap. A saved cell off a smaller screen is drawn at the nearest free one that fits. A band on bare wallpaper selects (Ctrl adds).
+- **Moving files.** Dragging onto a folder lights it and moves into it (Ctrl held before dragging copies); onto the Trash, to the trash. A folder into itself is refused; across disks it copies then deletes.
+- **Opening.** Double-click opens folders in Files and files in their default app (`zyme_files::opener`: pictures in Look, text in mousepad).
+- **Menus and keys.** The shared `ZMenu`. On wallpaper: New folder (made at the cell nearest the right-click, renamed inline) and Paste. On icons: Open, Rename, Copy, Cut, Move to trash. Enter, Ctrl+C/X/V, F2 and Delete do the same while the desktop has the keyboard. The file clipboard is Files' (`zyme_files::clipboard`).
+- **Drops from other programs** (`--panels`, #34): the wallpaper takes `text/uri-list` drags through the Wayland data device; the folder or Trash under the pointer lights, else the landing cell is boxed. It moves when the source allows, else copies.
+- **Drags out** (`--panels`, #44, 0.7.0): an icon drag past its threshold becomes a real Wayland drag of the files (never the launcher or Trash); back over the wallpaper it carries on as a desktop drag; refused or called off, the icons snap back.
+
+**Built** (one line each; the detail is in the WORKLOG entry):
+
+- The window shape, desktop language v0, the taskbar and start menu (13 October 2026); `--panels` on layer-shell; the compositor's window list.
+- Desktop icons, arranging, menus, rename and the shared clipboard (October 2026).
+- Drops from other programs (#34); drags out (#44, 0.7.0).
+- The Pool's folder on the desktop, then the library's launcher, then Files' (#50; #74, 0.9.0).
+- Files opens pictures in Look and text in mousepad through `zyme_files::opener` (#184); `StartupWMClass` read as the app's id (0.9.1).
+- Measured: ~340 MB resident in panels mode against ~200 MB windowed (debug build, 13 October 2026); a release build on a Pi is the real number.
+
+## 8. Connects to
+
+- **distro:** `zyme-session` starts Wayfire, which starts `zyme-shell --panels` (`core/distro.md`).
+- **files:** the desktop uses `zyme_files::{listing, ops, clipboard, opener}` without the `pull` feature (`apps/files.md`).
+- **thumbnails:** `zyme-thumbs`, the cache Files shares.
+- **drag-and-drop:** the wallpaper as a drop target and a drag source (`core/drag-and-drop.md`).
+- **app-template:** `zyme-app`'s tokens and `ZMenu`.
+- **design-system:** desktop language v0.

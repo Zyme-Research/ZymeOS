@@ -1,5 +1,5 @@
 //! Pulling pictures from the server into the open folder, by hand
-//! (`decisions-log.md`, 22 October 2026; `apps/library.md`).
+//! (`decisions-log.md`, 22 October 2026; `apps/files.md`).
 //!
 //! The server is one big flat folder of images, served with a directory
 //! listing and nothing else, at one built-in address ([`SERVER`]). A pull

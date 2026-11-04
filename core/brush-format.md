@@ -4,20 +4,20 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [brush-designer, file-format, design-system]
-updated: 2026-10-28
+updated: 2026-11-04
 ---
 
 # Brush format
 
 ## 1. Purpose
 
-A Zyme brush is a **mask**: a greyscale image saying where, and how strongly, a mark takes effect. It's an image format of its own, much as Photoshop imports brushes as images. The **brush designer** makes these masks: a simple shader tool that builds brush shapes from noise or image inputs and manipulates the black-and-white result. **What a brush does when it's used is up to each app.** One app erases through it, another smudges or displaces, another stamps it; the format doesn't say. This file covers the format only. It lives in `core/` because every app that takes a brush reads it.
+A Zyme brush is a **mask**: a greyscale image saying where, and how strongly, a mark takes effect. It's an image format of its own, much as Photoshop imports brushes as images. The **brush designer** makes these masks: a simple shader tool that builds brush shapes from noise or image inputs and manipulates the black-and-white result. **What a brush does when it's used is up to each app.** One app erases through it, another smudges or displaces, another stamps it; the format doesn't say. This file covers the format only. It lives in `core/` because every app that takes a brush reads it. *In a reductive workflow a brush isn't a mark-maker; it's a **lens** that decides how material gets revealed or destroyed, which makes the format the signature component.*
 
 ## 2. Decided
 
 *13 October 2026.*
 
-- **A brush is a mask, not an operator.** The format holds a shape, not a behaviour. *Behaviour belongs to the tool using it, and tools in this stack differ in opinion; a format that encoded erase or smudge would impose one opinion on all of them.* This supersedes the brush-designer note in `CONTEXT.md` §5 ("a small operator: what it samples, how it displaces") and the first draft of this file (an operator chain run in dabs), both of which described how an app uses a brush.
+- **A brush is a mask, not an operator.** The format holds a shape, not a behaviour. *Behaviour belongs to the tool using it, and tools in this stack differ in opinion; a format that encoded erase or smudge would impose one opinion on all of them.* This supersedes the first brush-designer note ("a small operator: what it samples, how it displaces") and the first draft of this file (an operator chain run in dabs), both of which described how an app uses a brush.
 - **How brushes are used differs across apps**, and that's intended. Spacing, rotation, pressure, jitter, what the mask erases or reveals: each app decides. Nothing in the format describes them.
 - **A brush file holds the rendered mask plus an optional recipe.** Any app reads the mask as a plain image, with no shader engine. The recipe (the steps that made the mask) is for the brush designer, so a brush can be reopened and edited. *Mask-only files couldn't be edited again; recipe-only files would make every app run the designer's shaders just to load a brush.*
 - **One mask per brush.** *Simplest for every app to read. Variants are separate brushes.*
@@ -97,4 +97,4 @@ The brush designer, with a canvas showing the mask: a stack of `noise`, `image` 
 - **file-format:** the same bundle shape, JSON manifests and free-string lineage as `.zyme`.
 - **design-system:** how a brush is previewed in the apps (its mask, in the desktop language).
 - **texture-engine:** a likely source for masks.
-- `CONTEXT.md` §8, item 3, where the question was first raised.
+- `CONTEXT.md` §8 as it stood on 13 October 2026, where the question was first raised.

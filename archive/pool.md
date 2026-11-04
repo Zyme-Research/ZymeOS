@@ -1,15 +1,15 @@
 ---
 type: core
-status: parked
+status: retired
 priority: P1
 platforms: linux, mac, windows
 connects: [promise, library, recursion-server, file-format, file-browser]
-updated: 2026-10-22
+updated: 2026-11-04
 ---
 
 # The Pool
 
-> **Retired 22 October 2026** (`decisions-log.md`, 2026-10-22; removed in #50). The Pool is gone as a concept and a word: no `~/Pool`, no server cache, no cap or eviction, no keep and reject, no "Use as Pool", no `zyme-pool` crate or command, no sync at login. Apps draw from per-app input folders (every app draws from `~/Zyme` by default, ~~`~/Zyme/Default`~~ until 3 November 2026, through the `zyme-io` crate, which keeps the Pool's random draw), and the server becomes something the library pulls from by hand ([33]). An existing `~/Pool` and its `.sources/` are left on disk as they are; the library still reads their `.zyme-pool.json` files, so old pulls keep their lineage. Everything below is history, kept as it was.
+> **Retired 22 October 2026** (`decisions-log.md`, 2026-10-22; removed in #50). The Pool is gone as a concept and a word: no `~/Pool`, no server cache, no cap or eviction, no keep and reject, no "Use as Pool", no `zyme-pool` crate or command, no sync at login. Apps draw from per-app input folders (every app draws from `~/Zyme` by default, through the `zyme-io` crate, which keeps the Pool's random draw), and the server becomes something the library pulls from by hand ([33]). An existing `~/Pool` and its `.sources/` are left on disk as they are; the library still reads their `.zyme-pool.json` files, so old pulls keep their lineage. Everything below is history, kept as it was. *Moved to `archive/` on 4 November 2026 ([135]).*
 
 ## 1. Purpose
 
@@ -87,7 +87,7 @@ Each **[suggested]** below is a default to accept, reject or argue with.
 ## 6. Research
 
 - **Zyme Draw's image source** (`backend/image-source.js`): local folder or HTTP folder, `index.json` or directory listing, a 30-second listing cache, stale listing reused when the server is down.
-- **The recursion server's own pool and ingestion portal** (`CONTEXT.md` §3): the server side of the same idea.
+- **The recursion server's own pool and ingestion portal** (`CONTEXT.md` §1): the server side of the same idea.
 - **Steam's download cache, Syncthing:** background batch fetching to a local folder.
 
 ## 7. MVP

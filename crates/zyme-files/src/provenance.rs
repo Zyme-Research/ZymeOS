@@ -4,7 +4,7 @@
 //! - the folder's `.zyme-library.json`, whose `fetched` maps a file name to
 //!   the URL it was pulled from and the server's name for it
 //!   (`tags::Fetched`), written by a pull (the library's `pull`);
-//! - `.zyme-pool.json`, from the retired Pool (`core/pool.md`): at a
+//! - `.zyme-pool.json`, from the retired Pool (`archive/pool.md`): at a
 //!   folder's top for the pictures kept from it, and in its `.sources/<server>/`
 //!   for the Pool's old cache. Read, never written, so old pulls keep their
 //!   lineage.

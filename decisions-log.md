@@ -1,8 +1,8 @@
 # Decisions log
 
-*Dated raw conclusions, newest at top. The log is history; piece files are current truth (`CONTEXT.md` §4.13). Each entry gives its tag, its reason, and where it was routed.*
+*Dated conclusions, newest at top. The log is history; piece files are current truth (`CONTEXT.md` §4.13). Each entry gives its tag, its reason, and where it was routed.*
 
-> ⚠️ **Merge pending.** The pre-build `decisions-log.md` (entries up to 25 September 2026) hasn't been brought into the repo yet. This file was started on 13 October with that day's entries only. When the original arrives, append its entries below these, keeping newest first.
+**Policy (4 November 2026, [134]/[135]).** This log takes direction changes and author rulings only. What a single issue settled lives in its `WORKLOG.md` entry and in the piece file it touched, not here.
 
 ---
 

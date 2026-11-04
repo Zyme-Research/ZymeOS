@@ -9,7 +9,7 @@ authors.workspace = true
 [dependencies]
 wgpu = "30"
 pollster = "1"
-# Slint, as every app (CONTEXT.md §8, item 2: [leaning]). zyme-app brings the
+# Slint, as every app (CONTEXT.md §4.5). zyme-app brings the
 # desktop language and the window setup.
 slint.workspace = true
 zyme-app.workspace = true

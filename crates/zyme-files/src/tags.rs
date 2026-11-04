@@ -1,4 +1,4 @@
-//! Tags: plain words that organise the pictures (`apps/library.md`).
+//! Tags: plain words that organise the pictures (`apps/files.md`).
 //!
 //! The files are the truth, so tags live on disk beside the pictures: one
 //! hidden `.zyme-library.json` per folder, mapping file names to tags. It

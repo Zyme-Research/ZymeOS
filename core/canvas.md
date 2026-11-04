@@ -1,0 +1,99 @@
+---
+type: core
+status: building
+priority: P1
+platforms: linux, mac, windows
+connects: [file-format, brush-format, app-feel, app-template, z, promise]
+updated: 2026-11-04
+---
+
+# Canvas
+
+*`zyme-canvas`, the canvas every image-making app is built on (24 October 2026, extracted from Promise in #108). Its history lived in its `components.md` row until [135]; this file holds it now. How a canvas app should feel is `core/app-feel.md`; Z's interface on top of it is `apps/z.md`.*
+
+## 1. Purpose
+
+**One canvas, many opinions.** Z is the master canvas app, every feature with no limits; Promise and a Rust Zyme Draw are derivations that add a limit each. What they share lives here, once: the camera, layers and flattening through `zyme-format`, the brush engine, selections, masks, transforms, undo and the keys. *Most of what was settled while building Promise had nothing to do with its opinion.*
+
+## 2. Decided
+
+- **A shared crate, separate apps** (24 October 2026). Z and every derivation are separate binaries on `zyme-canvas`. *Keeps `CONTEXT.md` §4.3's "separate applications sharing a file layer"; the rejected alternative was one app with opinion presets.*
+- **No opinions of its own.** Budgets, tool sets and limits belong to the apps on top. Features that would change a derivation come behind a switch, off by default: `transforms`, `picks`, `adjustments`, mirror. Z turns them on; Promise doesn't.
+- **Undo is a switch,** implemented once and turned on or off by each app (`Canvas::with_undo`; Z on, Promise off). One step per gesture, storing only what changed, 100 steps in 256 MiB. *Recoverability stays a convenience an app may turn on, never a default the format promises (`CONTEXT.md` §4.1).*
+- **The piece is any size,** the app's choice (`Piece::new(width, height)`); `Canvas::resize_canvas(size, Anchor)` changes it around one of nine anchors as one step. *The 4:5 came from Zyme Draw and was never a principle (25 October 2026). Promise keeps 1600 × 2000 as one of its limits.*
+- **The canvas on screen is shared:** `@zyme/canvas.slint`'s `CanvasView` and its Rust glue `canvas_glue!` in `zyme-app` (#109), used by Z and Promise.
+- **Pixels are drawn on the CPU and handed to Slint as an image.** *Every app runs on Slint's Qt backend, which has no wgpu surface (`CONTEXT.md` §4.5).*
+- **Adjustment layers are part of the stack** behind the `adjustments` switch (#118, [133]). Painting them never touches pixels; every brush paints the mask.
+
+## 3. Leaning
+
+*The executors' choices, consistent with the codebase; open to change.*
+
+- **Held keys come from the window's key events on Qt** (`CanvasState.modifier-key`, `keys::modifier_key`, a Caps Lock release letting Shift go) and from winit's modifiers on the fallback (#176, 0.16.0).
+- **Repeated transforms don't compound blur:** a layer's `Pose` (or its warp lattice) is kept beside it and mapped once at the release.
+- **Redraws keep each shown layer's adjusted pixels** (`zyme_format::Layer::keep_adjusted`) except the ones a gesture is changing, which are adjusted only where they're painted.
+- **A blur adjustment reaching past `EXACT_REACH` (24 px)** is mixed in from an averaged-down effect while its mask is painted, and drawn exactly at the release. A settings drag draws a blur averaged down near the display scale. HSV and Noise are drawn exactly as they move.
+- **Noise lays one ±90 grey offset per canvas pixel** (white noise; strength 0.15, Zyme Draw's own; #211, [128]). *Slint's Qt renderer and femtovg scale bilinearly, so pixel grain already shows a grain per screen pixel at about ⅔ amplitude at zoom 0.38–0.45 (½ at exactly 0.5), measured through Qt 6 offscreen. Blue noise cancels more in that 2 × 2 mix.*
+
+## 4. Open questions
+
+- **The exact blur's cost at large radii on large canvases** (a release after a radius drag, a reopen, an undo). `zyme-format`'s Gaussian is O(radius) a pixel; a faster exact-consistent blur is a format decision. **[open]**
+- **Qt's frame times at 4096²** (a Move at about 10 frames a second, `core/drag-and-drop.md` §6.10): wgpu off-screen compositing, or a view-sized image (#197, [125]).
+- **`pub(crate)` and splitting `canvas.rs`** (about 6400 lines) by gesture, folded into the next issue that touches it.
+- What a derivation is built from, beyond switches: rumination [65].
+
+## 5. Ideas
+
+- A Rust Zyme Draw as the third derivation.
+- Undo's budget set per app.
+
+## 6. Research
+
+- Zyme Draw (TypeScript), the source of the brush feel and the camera (`core/app-feel.md` §3.1, §3.3).
+- Photoshop's selection, mask, transform and merge habits, followed where Z wants them (`apps/z.md` §6).
+
+## 7. MVP
+
+**As shipped: `zyme-canvas` 0.21.0.**
+
+- **Camera.** A pasteboard round the piece; zoom to the cursor, pan, fit (`core/app-feel.md` §3.1).
+- **Layers and flattening** through `zyme-format`: order (`Piece::move_layer`, `Piece::arrange` up/down/top/bottom, `keys::arrange` on Mod + ] and Mod + [); several selected layers beside the current one (`pick`, `pick_range`, `selected`), acted on together by Move, visibility, opacity, blend, duplicate, delete and arrange; merge (`Piece::merge`: Down, Selected, Visible, Flatten, through `zyme_format`'s own compositing; `keys::merge` on Mod + E and Mod + Shift + E); drops (`Piece::drop_layers`, `piece::read_dropped`, a `.zyme` flattened); opening a `.zyme` whole (`piece::open`, `Canvas::open`, flattened with `adjustments` off).
+- **Brushes.** Reveal brushes (Erase, Blur, Noise) and Smudge, warp with its kept lattice.
+- **Selections.** A whole-canvas 8-bit mask owned by the `Canvas`, never saved: Select all, Deselect, Invert, Feather, Delete, Copy and Cut to a new layer; marching ants along the 50% contour; `Canvas::select(mask, Combine)`. Tools: Marquee and Lasso (`outline.rs`), Magnetic lasso (`magnetic.rs`, a live wire over the layer's edges), Quick and Wand (`region.rs`), mask shapes (`shapes.rs`: a `Stencil` from a `.zb`, seven primitives, placed, scaled and turned, committed with `Canvas::place`). Photoshop's modifiers: Shift adds, Mod or Alt subtracts, Shift with either intersects; a sticky mode, Reselect, `load_selection`. `Canvas::part` for Export layer as PNG.
+- **Masks.** The format's `Mask`, targeted per layer (`Piece::target_mask`), painted by every brush through an opaque grey stand-in; Erase conceals or restores; carried by Move, resize and warp; `Canvas::mask_op` adds, makes from the selection, applies, deletes, switches, inverts, adds hidden; a mask-alone view.
+- **Transforms.** Resize handles; turn just outside a corner (Shift snaps to 15°), distort a corner with Mod (a projective map; Mod + Shift skews), flip (`Piece::flip`), behind `transforms`; Move's picking (`Piece::shows_at`, `layer_at`, alpha over 25 after mask and opacity; `Canvas::double_click`; handles hidden off every layer) behind `picks`.
+- **Mirror.** Linked twins across the centre (`mirror.rs`); every gesture's result flips onto the twins, one step; off by default.
+- **Adjust.** `Piece::adjust_layer` sets the current layer's hue, saturation, lightness, brightness and contrast live; `settle_props` makes it one step, `revert_props` puts it back. Merge down bakes it in.
+- **Adjustment layers.** `Canvas::add_adjustment` puts a Blur, Noise or HSV layer above the current one, its mask black. Noise paints the effect in, Erase takes it out, Blur softens the edge, Smudge drags it. `Canvas::adjust_effect` changes settings live; `Step::Effect` on release. Move, Warp, flip, apply/delete mask and Mirror duplicate don't apply; the merges bake it in. A change under a blur spreads by its radius.
+- **Undo.** One step per gesture, `Step::Many`, `Step::Moved`, `Step::Order`, `Step::Picked`, `Step::Removed`, `Step::Whole`, `Step::Effect`.
+
+**Built** (one line each; the detail is in the WORKLOG entry):
+
+- Extracted from Promise (#108); the canvas on screen (#109); undo as a switch (#110, 0.2.0); any size (#122, 0.3.0).
+- Selections (#128, 0.4.0); Marquee and Lasso (#129, 0.5.0); `Canvas::part` (#138, 0.5.1).
+- Layer masks (#132, 0.6.0); Quick and Wand (#130, 0.7.0); mask shapes (#135, 0.8.0); Mirror (#136, 0.9.0).
+- Rotate, distort and flip (#137, 0.10.0); Magnetic lasso (#131, 0.11.0); Photoshop's selection habits (#156, 0.12.0, experiment).
+- Layer order (#162, 0.13.0); several layers (#163, 0.14.0); merge (#164, 0.15.0); held keys on Qt (#176, 0.16.0); drops (#161, 0.17.0).
+- Hue/Saturation (#182, 0.18.0); pixel grain (#211, [128], 0.18.2); Move picking (#212, [129], 0.19.0); Adjust (#214, [131], 0.20.0).
+- Adjustment layers (#118, [133], 0.21.0).
+
+**Measured** (release, 4096², one picture layer, `adjustment_timing`, 24 threads; flatten is a full exact redraw, painting a 600 px brush moving 40 px a frame, drag a settings change a frame at zoom 0.25):
+
+| Adjustment | Flatten | Press | Painting a frame | Release | Drag a frame | Settle |
+|---|---|---|---|---|---|---|
+| Blur 8 | 480 ms | 74 ms | 6.2 ms | 0 | 106 ms | 1.15 s |
+| Blur 24 | 1.55 s | 98 ms | 10.7 ms | 0 | 110 ms | 2.3 s |
+| Blur 100 | 8.8 s | 102 ms | 2.8 ms (averaged down) | 108 ms | 115 ms | 10.7 s |
+| Blur 400 | 78 s | 100 ms | 2.9 ms | 0.9 s | 105 ms | 79 s |
+| HSV | 111 ms | 77 ms | 3.5 ms | — | 98 ms | 0 |
+
+`EXACT_REACH` is 24 because the exact frame there is 10.7 ms.
+
+## 8. Connects to
+
+- **file-format:** layers, masks, adjust, transforms and adjustment layers are `zyme-format`'s; the canvas flattens through it.
+- **brush-format:** mask shapes are `.zb` bundles read through `zyme-brush`.
+- **app-feel:** the rules the canvas follows (`core/app-feel.md` §3).
+- **app-template:** `@zyme/canvas.slint` and `canvas_glue!` in `zyme-app`.
+- **z:** the master app, every switch on (`apps/z.md`).
+- **promise:** the first derivation, undo off (`apps/promise.md`).
