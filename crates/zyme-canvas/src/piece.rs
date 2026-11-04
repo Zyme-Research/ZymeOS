@@ -2005,6 +2005,57 @@ impl Piece {
         self.unsaved = true;
     }
 
+    /// Pictures dropped on the canvas at canvas point `at` ([116]): each a
+    /// new layer, placed as an import is (fitted, named after its file, its
+    /// path as its lineage), stacked in order directly above the current
+    /// layer (at the bottom of an empty piece). The first is centred on the
+    /// drop point (kept on the canvas), each next one 36 px down and right
+    /// of the one before, back to the drop point before its centre would
+    /// leave the canvas, as imports cascade. They're the selection after,
+    /// the last one current, as Duplicate leaves its copies. One undo step.
+    /// Nothing happens during a gesture or with no pictures. True if it did.
+    pub fn drop_layers(&mut self, pictures: Vec<Dropped>, at: (i32, i32)) -> bool {
+        if pictures.is_empty() || self.gesture || self.pending.is_some() {
+            return false;
+        }
+        self.settle_props();
+        let (canvas_width, canvas_height) = (self.doc.width as i32, self.doc.height as i32);
+        let at = (at.0.clamp(0, canvas_width - 1), at.1.clamp(0, canvas_height - 1));
+        let current = self.current;
+        let first = current.map_or(0, |current| current + 1);
+        let mut steps = vec![Step::Picked { picked: self.picked.clone(), forward: false }];
+        let mut centre = at;
+        let mut last = None;
+        for (k, Dropped { name, pixels, derived_from }) in pictures.into_iter().enumerate() {
+            if k > 0 {
+                centre = (centre.0 + CASCADE, centre.1 + CASCADE);
+                if centre.0 >= canvas_width || centre.1 >= canvas_height {
+                    centre = at;
+                }
+            }
+            let mut layer = Layer::new(name, pixels);
+            let (width, height) = (layer.pixels().width(), layer.pixels().height());
+            // As `place` centres: twice the centre less the size, halved.
+            layer.props.x = (2 * centre.0 - width as i32) / 2;
+            layer.props.y = (2 * centre.1 - height as i32) / 2;
+            layer.props.derived_from = Some(derived_from);
+            let landing = Rect::sized(layer.props.x, layer.props.y, width, height);
+            let index = first + k;
+            self.put(index, layer);
+            steps.push(Step::Added { index, current, layer: None });
+            last = Some(Landing { index, centre, at: landing });
+        }
+        let Some(last) = last else { return false };
+        self.picked = (first..last.index).collect();
+        self.make_current(last.index);
+        steps.push(Step::Picked { picked: self.picked.clone(), forward: true });
+        // An import after cascades from the last one, while it's on top.
+        self.landed = Some(last).filter(|last| last.index + 1 == self.doc.layers.len());
+        self.push_steps(steps);
+        self.unsaved = true;
+        true
+    }
+
     /// The view, if anything has changed since it was last drawn.
     pub fn redraw(&mut self) -> Option<Image> {
         let changed = self.dirty.clip(self.doc.width, self.doc.height);
@@ -2192,6 +2243,35 @@ pub fn read(path: &Path) -> Result<RgbaImage, String> {
     image::open(path).map(|image| image.to_rgba8()).map_err(|e| e.to_string())
 }
 
+/// A picture read for a drop (`read_dropped`), fitted and ready to land
+/// (`Piece::drop_layers`).
+pub struct Dropped {
+    pub name: String,
+    pub pixels: RgbaImage,
+    pub derived_from: String,
+}
+
+/// Reads the files dropped on the canvas as Import reads a picture (`read`,
+/// a `.zyme` flattened to one picture), each fitted to a canvas `size`, in
+/// the order dropped, and how many couldn't be read (not a picture, a
+/// folder, gone). A free function, so it can run on a thread of its own.
+pub fn read_dropped(paths: &[PathBuf], size: (u32, u32)) -> (Vec<Dropped>, usize) {
+    let mut skipped = 0;
+    let pictures = paths
+        .iter()
+        .filter_map(|path| {
+            let read = read(path).ok().map(|pixels| Dropped {
+                name: path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned()),
+                pixels: fit(pixels, size),
+                derived_from: path.to_string_lossy().into_owned(),
+            });
+            skipped += usize::from(read.is_none());
+            read
+        })
+        .collect();
+    (pictures, skipped)
+}
+
 /// Scales an imported image to land at most 65% of a canvas `size` on each
 /// side, as Zyme Draw places them, keeping its proportions. A free function,
 /// so a picture can be read and fitted on a thread of its own.
@@ -2299,6 +2379,80 @@ mod tests {
         assert_eq!(centre(&piece), (1592, 1792));
         piece.place("f".to_owned(), RgbaImage::new(100, 100), String::new());
         assert_eq!(centre(&piece), (800, 1000), "wrapped back to the centre");
+    }
+
+    /// A drop lands its pictures above the current layer, the first centred
+    /// on the drop point and the rest cascading from it (back to the point
+    /// at the canvas's edge), selects just them with the last current, and
+    /// is one undo step.
+    #[test]
+    fn a_drop_lands_above_the_current_layer_cascading_from_the_point() {
+        let mut piece = Piece::new(1600, 2000);
+        piece.set_undo(Some(Cap::DEFAULT));
+        let dropped = |name: &str| Dropped {
+            name: name.to_owned(),
+            pixels: RgbaImage::new(100, 60),
+            derived_from: format!("/p/{name}.png"),
+        };
+        let centre = |piece: &Piece, index: usize| {
+            let layer = &piece.doc.layers[index];
+            (layer.props.x + layer.pixels().width() as i32 / 2, layer.props.y + layer.pixels().height() as i32 / 2)
+        };
+        assert!(!piece.drop_layers(Vec::new(), (10, 10)), "nothing to drop");
+
+        assert!(piece.drop_layers(vec![dropped("first")], (300, 400)));
+        assert_eq!(centre(&piece, 0), (300, 400));
+        piece.place("top".to_owned(), RgbaImage::new(10, 10), String::new());
+        piece.choose(0);
+        let before: Vec<String> = piece.doc.layers.iter().map(|layer| layer.props.name.clone()).collect();
+
+        assert!(piece.drop_layers(vec![dropped("a"), dropped("b"), dropped("c")], (1540, 100)));
+        let names: Vec<&str> = piece.doc.layers.iter().map(|layer| layer.props.name.as_str()).collect();
+        assert_eq!(names, ["first", "a", "b", "c", "top"], "above the current layer, in order");
+        assert_eq!(centre(&piece, 1), (1540, 100));
+        assert_eq!(centre(&piece, 2), (1576, 136), "36 px down and right");
+        assert_eq!(centre(&piece, 3), (1540, 100), "back to the point past the edge");
+        assert_eq!(piece.selected(), [1, 2, 3]);
+        assert_eq!(piece.current(), Some(3));
+        assert_eq!(piece.doc.layers[2].props.derived_from.as_deref(), Some("/p/b.png"));
+
+        // Off the canvas, the point is kept on it.
+        assert!(piece.drop_layers(vec![dropped("off")], (-500, 9000)));
+        assert_eq!(centre(&piece, 4), (0, 1999));
+
+        assert!(piece.undo());
+        assert!(piece.undo(), "the three at once");
+        let names: Vec<String> = piece.doc.layers.iter().map(|layer| layer.props.name.clone()).collect();
+        assert_eq!(names, before);
+        assert_eq!(piece.selected(), [0]);
+        assert!(piece.redo());
+        assert_eq!(piece.doc.layers.len(), 5);
+        assert_eq!(piece.selected(), [1, 2, 3]);
+    }
+
+    /// Dropped files are read as Import reads them, fitted, in order; what
+    /// can't be read is counted, not added.
+    #[test]
+    fn dropped_files_read_in_order_and_count_the_rest() {
+        let dir = std::env::temp_dir().join(format!("zyme-canvas-drop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch");
+        RgbaImage::new(4000, 100).save(dir.join("wide.png")).expect("png");
+        RgbaImage::new(20, 30).save(dir.join("small.png")).expect("png");
+        fs::write(dir.join("notes.txt"), "not a picture").expect("text");
+        let mut doc = Document::new(50, 40);
+        doc.layers.push(Layer::new("only", RgbaImage::new(50, 40)));
+        zyme_format::save(&dir.join("piece.zyme"), &mut doc).expect("piece");
+        let paths = ["wide.png", "notes.txt", "piece.zyme", "missing.png", "small.png"].map(|name| dir.join(name));
+
+        let (pictures, skipped) = read_dropped(&paths, (1600, 2000));
+        assert_eq!(skipped, 2);
+        let names: Vec<&str> = pictures.iter().map(|picture| picture.name.as_str()).collect();
+        assert_eq!(names, ["wide", "piece", "small"]);
+        assert_eq!(pictures[0].pixels.width(), 1040, "fitted to 65% of the canvas");
+        assert_eq!(pictures[1].pixels.dimensions().0, 1040, "a piece, flattened");
+        assert_eq!(pictures[2].derived_from, dir.join("small.png").to_string_lossy());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Whichever of the two views a redraw shows, it's the whole flatten on

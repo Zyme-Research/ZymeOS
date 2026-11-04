@@ -42,7 +42,7 @@ use crate::magnetic::{Edges, Magnetic};
 use crate::mask;
 use crate::mirror::Flip;
 use crate::outline::{self, Finish, Lasso, Marquee, Outline, Trace};
-use crate::piece::{Anchor, Arrange, Merge, Piece};
+use crate::piece::{Anchor, Arrange, Dropped, Merge, Piece};
 use crate::rect::Rect;
 use crate::region::{self, Grow, Quick, Sample, Wand};
 use crate::reveal::{Effect, Reveal};
@@ -711,6 +711,20 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// undo step; not during a press.
     pub fn duplicate_layers(&mut self) -> bool {
         !self.pressing() && self.piece.duplicate_layers()
+    }
+
+    /// The canvas point (whole pixels) under the view's point (`x`, `y`),
+    /// where a drop there lands (`drop_layers`).
+    pub fn drop_point(&self, x: f32, y: f32) -> (i32, i32) {
+        let (x, y) = self.camera.to_canvas(x, y);
+        (x.floor() as i32, y.floor() as i32)
+    }
+
+    /// Pictures dropped on the view land as new layers at canvas point
+    /// `at` (`Piece::drop_layers`, [116]). One undo step; not during a
+    /// press.
+    pub fn drop_layers(&mut self, pictures: Vec<Dropped>, at: (i32, i32)) -> bool {
+        !self.pressing() && self.piece.drop_layers(pictures, at)
     }
 
     /// Moves the current layer up, down, to the top or to the bottom of the

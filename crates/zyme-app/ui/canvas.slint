@@ -142,6 +142,15 @@ export global CanvasState {
     // capture-key-pressed and capture-key-released, so the canvas keeps
     // Shift and Alt held from them (zyme_canvas::keys::modifier_key).
     callback modifier-key(string, bool);
+    // Files dragged in from another window or program (on the Qt backend,
+    // core/drag-and-drop.md §6.8), for an app that takes them (Z, [116]):
+    // whether it does, whether a drag carries file paths (Rust answers,
+    // `canvas_glue!`), and the drop, at its point in the view in screen
+    // pixels, carrying the paths. A drop is always a copy, so the source
+    // never takes it as leave to delete the original.
+    in property <bool> takes-drops;
+    pure callback carries-files(data-transfer) -> bool;
+    callback files-dropped(float, float, data-transfer);
 }
 
 // The pasteboard: the canvas in a dark void, under the camera.
@@ -492,6 +501,29 @@ export component CanvasView inherits Rectangle {
                 return accept;
             }
             reject
+        }
+    }
+
+    // Files dragged over the view: it's framed dark and light, so the frame
+    // shows on any picture, while they'd be taken.
+    if dropper.has-drag: Rectangle {
+        border-width: 2px;
+        border-color: #000000a0;
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-width: 2px;
+            border-color: #ffffffc0;
+        }
+    }
+    dropper := DropArea {
+        enabled: CanvasState.takes-drops;
+        can-drop(event) => { return CanvasState.carries-files(event.data) ? DragAction.copy : DragAction.none; }
+        dropped(event) => {
+            CanvasState.files-dropped(event.position.x / 1px, event.position.y / 1px, event.data);
+            return DragAction.copy;
         }
     }
 }

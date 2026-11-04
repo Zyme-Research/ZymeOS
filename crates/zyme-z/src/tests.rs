@@ -1882,3 +1882,57 @@ fn frame_times_at_4096() {
         report(format!("{tool:?} composed alone"), composing[pass].clone());
     }
 }
+
+/// Files dropped on the canvas ([116]): the drop's point in the view goes
+/// through the camera to the canvas, what opens lands there as new layers
+/// above the current one (a `.zyme` as its flattened picture), cascading,
+/// selected with the last current; what doesn't is counted on the status
+/// line; Mod + Z takes the whole drop back at once. A drop of nothing Z
+/// can open adds nothing.
+#[test]
+fn files_dropped_on_the_canvas_land_as_layers_at_the_point() {
+    let (_, dir) = scratch("drop");
+    RgbaImage::from_pixel(80, 40, image::Rgba([200, 0, 0, 255])).save(dir.join("red.png")).expect("png");
+    RgbaImage::from_pixel(30, 30, image::Rgba([0, 0, 200, 255])).save(dir.join("blue.webp")).expect("webp");
+    std::fs::write(dir.join("notes.txt"), "words").expect("text");
+    let mut doc = zyme_format::Document::new(60, 50);
+    doc.layers.push(zyme_format::Layer::new("inside", RgbaImage::from_pixel(60, 50, image::Rgba([0, 90, 0, 255]))));
+    zyme_format::save(&dir.join("piece.zyme"), &mut doc).expect("piece");
+    let paths = ["red.png", "notes.txt", "piece.zyme", "blue.webp"].map(|name| dir.join(name));
+
+    let mut studio = studio_with_a_layer();
+    studio.canvas.camera.zoom_at((450.0, 400.0), 0.5);
+    let before = studio.canvas.piece.doc.layers.len();
+    let (x, y) = studio.canvas.camera.to_screen(500.0, 700.0);
+    let at = studio.canvas.drop_point(x, y);
+    assert_eq!(at, (500, 700), "the view's point, on the canvas");
+    let (pictures, skipped) = piece::read_dropped(&paths, studio.canvas.piece.size());
+    assert!(studio.dropped(pictures, skipped, at));
+
+    let layers = &studio.canvas.piece.doc.layers;
+    let names: Vec<&str> = layers.iter().map(|layer| layer.props.name.as_str()).collect();
+    assert_eq!(names, ["noisy", "red", "piece", "blue"], "above the current layer, in order");
+    assert_eq!(layers[3].pixels().get_pixel(0, 0), &image::Rgba([0, 0, 200, 255]));
+    assert_eq!(layers[2].pixels().get_pixel(0, 0), &image::Rgba([0, 90, 0, 255]), "the piece, flattened");
+    // Odd sizes centre half a pixel up and left, as an import does.
+    let centre = |index: usize| {
+        let layer = &studio.canvas.piece.doc.layers[index];
+        let (width, height) = (layer.pixels().width() as i32, layer.pixels().height() as i32);
+        ((2 * layer.props.x + width + 1) / 2, (2 * layer.props.y + height + 1) / 2)
+    };
+    assert_eq!([centre(1), centre(2), centre(3)], [(500, 700), (536, 736), (572, 772)]);
+    assert_eq!(studio.canvas.piece.selected(), [1, 2, 3]);
+    assert_eq!(studio.canvas.piece.current(), Some(3));
+    assert_eq!(studio.status, "Skipped 1 file Z can't open.");
+
+    let press = zyme_canvas::keys::KeyPress { text: "z".into(), command: true, ..Default::default() };
+    let undo = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+    assert_eq!(studio.key(undo), Then::Show);
+    assert_eq!(studio.canvas.piece.doc.layers.len(), before, "one undo takes the whole drop");
+
+    let (pictures, skipped) = piece::read_dropped(&[dir.join("notes.txt"), dir.join("gone.png")], (1600, 2000));
+    assert!(!studio.dropped(pictures, skipped, at));
+    assert_eq!(studio.canvas.piece.doc.layers.len(), before);
+    assert_eq!(studio.status, "Nothing added: Z can't open the 2 files dropped.");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -25,7 +25,7 @@
 //! - `ask_frame(weak, studio)`: the frame a drag asked for, on the next turn.
 //! - `key_press(press)`: the window's key-down, for the dispatcher.
 //! - `wire_canvas(app, studio)`: hooks up `moved`, `zoomed`, `view-resized`,
-//!   `nav-key`, `keys-lost`, `modifier-key` and winit's modifiers. After a `moved` that changes only
+//!   `nav-key`, `keys-lost`, `modifier-key`, `carries-files` and winit's modifiers. After a `moved` that changes only
 //!   the camera or the size, the app has nothing to do; one that asks for a
 //!   frame gets it.
 
@@ -316,6 +316,9 @@ macro_rules! canvas_glue {
                     }
                 });
             }
+            // Whether a drag over the view carries files; what a drop of
+            // them means is the app's (`files-dropped`), where it takes them.
+            state.on_carries_files(|data| data.has_file_paths());
             {
                 let studio = Rc::clone(studio);
                 $crate::keys::follow_winit_modifiers(app.window(), move |shift, alt| {

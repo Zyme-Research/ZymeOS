@@ -68,6 +68,11 @@
 //! tool with an eye to hide it from the bar (its key still works) and a
 //! drag to reorder it, and Reset puts back the default; the arrangement is
 //! kept by name in `z.json` (`toolbar`).
+//! Drops ([116]): pictures dragged from Files, the desktop or another
+//! program onto the canvas land as new layers above the current one, the
+//! first centred on the drop point and the rest cascading from it, read as
+//! Import reads them (a `.zyme` as its flattened picture), selected with
+//! the last current, one undo step (`zyme_canvas::Piece::drop_layers`).
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -1046,6 +1051,23 @@ impl Studio {
         false
     }
 
+    /// Pictures dropped on the canvas ([116]), read and fitted
+    /// (`piece::read_dropped`), with how many files couldn't be: they land
+    /// at canvas point `at` as new layers, one undo step, and the status
+    /// line says how many were skipped. True if any landed.
+    fn dropped(&mut self, pictures: Vec<piece::Dropped>, skipped: usize, at: (i32, i32)) -> bool {
+        let read = pictures.len();
+        let landed = self.canvas.drop_layers(pictures, at);
+        let files = if skipped == 1 { "1 file".to_owned() } else { format!("{skipped} files") };
+        self.status = match (landed, read, skipped) {
+            (true, _, 0) | (false, 0, 0) => String::new(),
+            (true, _, _) => format!("Skipped {files} Z can't open."),
+            (false, 0, _) => format!("Nothing added: Z can't open the {files} dropped."),
+            (false, _, _) => "Nothing added: let go of the canvas first.".to_owned(),
+        };
+        landed
+    }
+
     /// New: on an unsaved piece the first press only warns; otherwise
     /// it's time to ask for the size. True when the size sheet should open.
     fn new_piece(&mut self) -> bool {
@@ -1397,6 +1419,32 @@ fn load(app: &App, studio: &Rc<RefCell<Studio>>, from: Drawn) {
     });
 }
 
+/// Files dropped on the canvas at the view's point (`x`, `y`) ([116]):
+/// read and fitted on a thread of their own, as Import reads a picture,
+/// then landed as new layers where they were let go (the point is turned
+/// into canvas pixels now, through the camera as it is at the drop).
+fn drop_files(app: &App, studio: &Rc<RefCell<Studio>>, x: f32, y: f32, paths: Vec<PathBuf>) {
+    let (at, size) = {
+        let s = studio.borrow();
+        (s.canvas.drop_point(x, y), s.canvas.piece.size())
+    };
+    let count = paths.len();
+    let (send, receive) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(piece::read_dropped(&paths, size));
+    });
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        let (pictures, skipped) = receive.await.unwrap_or_else(|_| (Vec::new(), count));
+        let Some(app) = app.upgrade() else { return };
+        let mut s = studio.borrow_mut();
+        s.dropped(pictures, skipped, at);
+        redraw(&app, &mut s.canvas);
+        show(&app, &s);
+        show_camera(&app, &s.canvas);
+    });
+}
+
 /// Save saves in place once the piece has somewhere to go, and asks where
 /// the first time, offering `untitled.zyme` in the output folder. Save As
 /// (`ask`) always asks, offering where it is now; the piece then belongs to
@@ -1709,6 +1757,21 @@ fn main() -> Result<(), slint::PlatformError> {
     // The view's own callbacks (a drag's move, zoom, its size, the
     // navigation keys going up, focus loss) and Shift and Alt held.
     wire_canvas(&app, &studio);
+    // Pictures dragged in from Files, the desktop or another program land
+    // on the canvas as new layers ([116]); `wire_canvas` says whether a
+    // drag carries files.
+    state.set_takes_drops(true);
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        state.on_files_dropped(move |x, y, data| {
+            let Some(app) = weak.upgrade() else { return };
+            let paths: Vec<PathBuf> =
+                data.file_paths().map(|paths| paths.map(Path::to_owned).collect()).unwrap_or_default();
+            if !paths.is_empty() {
+                drop_files(&app, &studio, x, y, paths);
+            }
+        });
+    }
     {
         // The Shape tool's picker.
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
