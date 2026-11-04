@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-03 — Four visibility tiers; new features start in menus
+
+*[119] (#179), spawned from [99] UI rule (#160). The author: "we need some kind of UI/UX rule to be put in place that doesnt just keep adding single buttons for each new requested feature, and instead thinks logically about what level of visibility relative to what kind of priority that button has. for instance, the mask buttons and the mirror x/y flip/ mirror duplicate are taking up very valuable real estate for such a conditional capability. they should be meaningfully hidden until they are required to use."*
+
+- **[decided]** **A control's visibility follows how often it's needed, in four tiers:** (1) **always**, used every session (the tool list, layers, Save), few and each with a reason; (2) **contextual**, shown only while it applies (a selection exists, the layer has a mask, a tool is chosen) and gone otherwise, in a canvas app in an **options bar** under the top bar (Photoshop's), not in panels that stack up; (3) **menus**, a menu bar (File, Edit, Image, Layer, Select… as the app needs) and right-click, for occasional actions; (4) **keys only**. → `core/app-feel.md` §3.7
+- **[decided]** **A new feature starts in tier 3** (a menu item, plus a key if it's frequent) and is promoted only with a stated reason. **A control is never in two visible tiers at once:** a menu item and its key are fine; a button and a panel for the same action aren't. *Files' bottom-right buttons, removed in [109], are the example.* The menu bar control is [120]; Z's application, sorting the Duplicate/Delete buttons and Opacity slider [102] and [103] added to its right side, is [121]. → `core/app-feel.md` §3.7
+- app-feel's §3.7–§3.15 are renumbered §3.8–§3.16 to make room; no reference outside the file pointed past §3.6.
+
+---
+
 ## 2026-11-03 — Home layout: user `user`, `~/Zyme` as the default input
 
 *[118] (#178), spawned from [98] Home folder (#159). The author: "the default input is `/home/zyme/Zyme/Default`, which feels clunky."*

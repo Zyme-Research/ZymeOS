@@ -10,6 +10,15 @@ Choices: decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [119] #179 — app-feel: four visibility tiers, new features start in menus (2026-11-03)
+What: `core/app-feel.md` gains §3.7 Visibility tiers: always / contextual (an options bar under the top bar in a canvas app) / menus (menu bar and right-click) / keys only; a new feature starts in tier 3 and is promoted only with a stated reason; never in two visible tiers at once (Files' [109] as the example; [120], [121], [102]/[103] noted). Decisions-log entry, [decided], quoting the author. Docs only.
+Where: PR (fix/119-visibility-tiers)
+Choices:
+- Placed as §3.7, right after §3.6 Panels and controls (its closest neighbour), and renumbered the old §3.7–§3.15 to §3.8–§3.16 with every in-file reference; a grep found no reference outside the file past §3.6 (code cites §3.1–§3.6 only). Historical log entries were left as written.
+- Promotion's "stated reason" is to be written where the feature is specced (its issue or piece file); the spec didn't say where.
+- Spelled out the Files example's removed actions (new folder, rename, copy, cut, paste, trash) from the [109] entry. `updated:` bumped to 2026-11-03.
+Files: core/app-feel.md, decisions-log.md, WORKLOG.md
+
 ## [118] #178 — Home layout: user `user`, ~/Zyme as the default input, outputs named after the app (2026-11-03)
 What: zyme-io 0.5.0: `~/Zyme` itself is every app's default input (and the fallback for a missing one); default outputs are `~/Zyme/<App>` (`zyme_io::app_name`, now shared by Files and Connections); an `io.json` input of exactly `~/Zyme/Default` reads as `~/Zyme` and is written so on the next change, the folder untouched; `images(root, skip)` / `Draw::draw(root, skip)` skip any subfolder in `Config::skipped()` (every app's output in `io.json`, plus `~/Zyme/shapes`), never the root. Promise, Z, Shotgun pass it on every draw; `zyme-matte --run` leaves the same folders out. The live ISO's user is `user` (hostname `zyme`). `zyme-session` makes `~/Zyme`, no `Default`.
 Where: PR (feature/118-home-layout)

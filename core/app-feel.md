@@ -4,14 +4,14 @@ status: specced
 priority: P1
 platforms: linux, mac, windows
 connects: [design-system, app-template, promise, brush-format, file-browser, io]
-updated: 2026-10-29
+updated: 2026-11-03
 ---
 
 # How apps feel
 
 *Harvested from Zyme Draw (`github.com/stewratt/zymeDraw`: its docs, its design history in `archive/`, 183 commits and the editor code) on 24 October 2026, and settled the same day. The author confirmed the camera and pixel rules one by one and struck two; for the rest, the author asked for the rules that hold for both Zyme Draw and Promise, with **Promise's ethos winning wherever they conflict**: commitment to a destructive workflow, no undo, a finite number of uses per tool.*
 
-*So: every rule in §3 is **[decided]** for every app, unless it's marked **Zyme Draw only** (an opinion of that app, not carried over) or listed as struck (§3.15). Where Promise already has the component a rule is about, the rule is Promise's to adopt, through the issues in §7.*
+*So: every rule in §3 is **[decided]** for every app, unless it's marked **Zyme Draw only** (an opinion of that app, not carried over) or listed as struck (§3.16). Where Promise already has the component a rule is about, the rule is Promise's to adopt, through the issues in §7.*
 
 ## 1. Purpose
 
@@ -19,7 +19,7 @@ Zyme Draw took months of back-and-forth to feel right: how the canvas moves, how
 
 It covers **behaviour and feel**: input, camera, brushes, keys, commitment, panels, feedback, words, files. It does not cover the look: colours, type, line weights and radii are Desktop language v0, in `zyme-app/ui/theme.slint` (§2).
 
-**What stays out.** Zyme Draw is one opinion of one tool. Cards, decks, draw order, chance, acts and the Coda stay with it (§3.14). Where a card mechanic hides a general principle, the principle is stated here on its own terms.
+**What stays out.** Zyme Draw is one opinion of one tool. Cards, decks, draw order, chance, acts and the Coda stay with it (§3.15). Where a card mechanic hides a general principle, the principle is stated here on its own terms.
 
 ## 2. Decided elsewhere
 
@@ -128,7 +128,20 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **Mark a selected swatch with an outline outside it**, not a border change: *the chip is its colour.*
 - *Zyme Draw only:* undo and redo as the last row of a tool's controls.
 
-### 3.7 Choosing images
+### 3.7 Visibility tiers
+
+*Decided by the author, 3 November 2026 ([119], from [99]): "we need some kind of UI/UX rule to be put in place that doesnt just keep adding single buttons for each new requested feature". Every feature had been getting its own always-visible button, and conditional ones (Z's mask buttons, mirror and flip) were taking the space the everyday ones need.*
+
+- **A control's visibility follows how often it's needed.** Four tiers, most visible first:
+  1. **Always:** used every session: the tool list, the layers, Save. Few, and each one needs a reason.
+  2. **Contextual:** shown only while it applies (a selection exists, the layer has a mask, a tool is chosen) and gone otherwise, as §3.6's "hide controls that don't apply" asks. In a canvas app it lives in an **options bar** under the top bar (Photoshop's), not in panels that stack up beside the canvas.
+  3. **Menus:** a menu bar (File, Edit, Image, Layer, Select… as the app needs) and right-click, for occasional actions.
+  4. **Keys only.**
+- **A new feature starts in tier 3:** a menu item, plus a key if it's frequent. It's promoted to tier 2 or 1 only with a stated reason, written where the feature is specced. *The default is the least visible place that still lets it be found; the burden of proof is on visibility, not on hiding.*
+- **A control is never in two visible tiers at once.** A menu item and its key are fine (keys aren't visible); a button and a panel, or a button and a menu item, for the same action aren't. *Two places for one action is the clutter this rule exists to stop.* Example: Files' bottom-right buttons (new folder, rename, copy, cut, paste, trash) were removed in [109]; those actions live in the right-click menu and the keys, and the bottom right holds only the size slider.
+- **Where it's going.** The menu bar is a `@zyme` control to come ([120]); Z's application of the rule is [121] (menu bar, options bar, layers-only right side), which sorts the Duplicate and Delete buttons and the Opacity slider that [102] and [103] recently added to Z's right side into their tiers.
+
+### 3.8 Choosing images
 
 *Zyme Draw only, for now: Promise's import is blind. Kept for the next app that shows images to choose from.*
 
@@ -137,7 +150,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - Click to take, click again to put back, then confirm; selected tiles carry a small uppercase badge; a footer reads the selection back.
 - A preview with nothing to compare shows the image whole.
 
-### 3.8 Feedback, notices, motion
+### 3.9 Feedback, notices, motion
 
 - **Nothing changes out of sight.** When something is used up or goes, a one-line notice says so. **Hard-won:** a quietly spent token read as a bug (*"the thumbnail was gone"*). In Promise: a tool running out.
 - **A notice is one-shot and cleared by the user's next action, not a timer**, *so it can't be missed*. One slot; the newest wins. It slides in over 320 ms from −6 px.
@@ -146,7 +159,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **Sound, if any, rides the motion, not the input**, attached to the animation so every surface gets it.
 - **Things arriving stay quiet:** *a supply line, not a feed with badges.*
 
-### 3.9 Words
+### 3.10 Words
 
 - **Plain mechanics first, then at most one short clause of flavour.** **Hard-won:** "poetic, not literal" overshot, and 44 strings were rewritten.
 - **The legibility clause: the register isn't total.** Creative surfaces can carry flavour; utility and navigation are named plainly. **Hard-won:** "Fitting the machine tools" *actively obscured an error*.
@@ -157,7 +170,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **Ids are permanent; display names are free.** A rename of an id is its own commit, ending with a grep for the old id that comes back empty.
 - **All of an app's copy in one place**, with `{token}` placeholders. *How, in Slint, is open (§4).*
 
-### 3.10 Files, folders and settings
+### 3.11 Files, folders and settings
 
 *Mostly Zyme OS's already (`zyme-io`, `io.json`, Files' pickers); where Zyme OS has its own answer, it wins.*
 
@@ -169,13 +182,13 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **A stale saved file degrades:** unknown ids dropped, never a crash.
 - **State you can `ls` is state you can trust.**
 
-### 3.11 Optional machinery, loading and errors
+### 3.12 Optional machinery, loading and errors
 
 - **Optional heavy dependencies degrade; they never block.** Offer them, install in the background, let declining be fine. Mark them installed only after every step succeeded.
 - **Nothing hangs forever on "Loading…".** Every surface has an error state that prints the error.
 - **Load heavy pieces when they're first needed**, and say the first use is slow.
 
-### 3.12 Performance and measuring
+### 3.13 Performance and measuring
 
 - **Measure before adding a degraded mode.** Rendering the same way at every moment avoids a *settle-pop on release*.
 - **Coalesce input to one render per frame** (Promise: #51).
@@ -183,7 +196,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **Keep scaling near 1:1:** downscale once per size (a mip level) and draw at about its own size.
 - **Ship compressed assets, keep originals** (`pngquant --quality=70-95`, lower only after a visual check).
 
-### 3.13 Working method
+### 3.14 Working method
 
 - **Fill in a spec sheet before code.** The lines that resist an answer are the remaining design work.
 - **Build hollow end-to-end first** so pacing is cheap to tune; put the risky technology early.
@@ -192,15 +205,15 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **Read-audit shared code for one-app assumptions.**
 - **Release checks assert what was published.** *Exit 0 proves nothing.*
 
-### 3.14 Stays with Zyme Draw
+### 3.15 Stays with Zyme Draw
 
 - The deck as the button; dealing; the flip as the turn separator; the opening pick of two; Stash Return; acts, death cards and the Coda; Delay tokens; deck sizes.
 - No undo across commits as a *mechanic of rounds*, history cleared at commit.
-- "Not a game": the ban on play, win, score and turn exists because Zyme Draw borrows game mechanics. The general part is §3.9's "pick one register".
+- "Not a game": the ban on play, win, score and turn exists because Zyme Draw borrows game mechanics. The general part is §3.10's "pick one register".
 - Set knowledge free, order never shown.
 - Place green and stash amber, the card corner, the flip and its sound.
 
-### 3.15 Struck
+### 3.16 Struck
 
 - **A tool constrains the shared camera with a zoom band** rather than owning the view (Zyme Draw's `focusRect`, `setZoomBounds`). *Struck by the author, 24 October 2026.*
 - **The artboard is not the buffer: pass the document size explicitly to all geometry.** *Struck by the author, 24 October 2026.*
@@ -215,7 +228,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **Machine-readable.** The design system is decided to be machine-readable (`CONTEXT.md` §4). Is this file its behaviour half, beside the Paper page's visual half, and in what form?
 - **Where the camera lives** once a second app has one: `zyme-app`, or a canvas crate of its own.
 
-*Settled 24 October 2026:* brush size is in screen pixels (§3.3); Promise keeps its own tool letters and takes only the size keys from the brush grammar (§3.4); undo is each app's call (§2); zoom runs 0.1–8× of the canvas's own pixels (§3.1); no translucent chrome (§3.15); pressure, smoothing and the rest stay out until an app asks (§3.3).
+*Settled 24 October 2026:* brush size is in screen pixels (§3.3); Promise keeps its own tool letters and takes only the size keys from the brush grammar (§3.4); undo is each app's call (§2); zoom runs 0.1–8× of the canvas's own pixels (§3.1); no translucent chrome (§3.16); pressure, smoothing and the rest stay out until an app asks (§3.3).
 
 ## 5. Ideas
 
@@ -248,7 +261,7 @@ Zyme Draw, where each part came from:
 | [58] Warp previews at display scale | §3.2, §3.3 lattice, §3.6 handles | ~60 ms per drag step on a 1000 px layer; nodes drawn without the surface | PR #99, 0.6.0 |
 | [59] Grain that survives the preview | §3.2 | Grain per canvas pixel, softened on screen at fit | 01e4813, 0.6.1 (4 × 4 cells) |
 | [60] Imports cascade | §3.2 | Each import lands at the same centre | 8de8578, 0.6.2 |
-| — | §3.8 notices, §3.4 New click-only | Already: "Blur is spent." on the status line, cleared by the next mark; New is a button, asked twice on an unsaved piece | already |
+| — | §3.9 notices, §3.4 New click-only | Already: "Blur is spent." on the status line, cleared by the next mark; New is a button, asked twice on an unsaved piece | already |
 
 The card app is rebuilt later, on top of what these leave behind.
 
@@ -258,4 +271,4 @@ The card app is rebuilt later, on top of what these leave behind.
 - **app-template:** `build/template/` should carry the keymap, the camera and the copy file once they're shared.
 - **promise:** the first app to take each rule (§7).
 - **brush-format:** brushes and their size keys.
-- **file-browser, io:** §3.10 is mostly theirs already.
+- **file-browser, io:** §3.11 is mostly theirs already.
