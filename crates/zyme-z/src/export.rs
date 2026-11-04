@@ -24,13 +24,20 @@ impl Job {
     /// Encodes and writes the part; the file written.
     pub fn run(self) -> Result<PathBuf, String> {
         std::fs::create_dir_all(&self.folder).map_err(|e| e.to_string())?;
-        let mut png = Cursor::new(Vec::new());
-        self.pixels.write_to(&mut png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+        let png = encode(&self.pixels)?;
         let stamp = zyme_io::unclaimed(&self.stamp, |stamp| self.folder.join(file_name(&self.name, stamp)).exists());
         let path = self.folder.join(file_name(&self.name, &stamp));
-        zyme_io::write_whole(&path, png.get_ref()).map_err(|e| e.to_string())?;
+        zyme_io::write_whole(&path, &png).map_err(|e| e.to_string())?;
         Ok(path)
     }
+}
+
+/// A part as the PNG Export as PNG writes, straight alpha: what a drag out
+/// of Z carries too ([117], `drag`), byte for byte.
+pub fn encode(pixels: &RgbaImage) -> Result<Vec<u8>, String> {
+    let mut png = Cursor::new(Vec::new());
+    pixels.write_to(&mut png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(png.into_inner())
 }
 
 /// A part's file name: `<layer name>-<stamp>.png`.

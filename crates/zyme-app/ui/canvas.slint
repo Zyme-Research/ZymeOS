@@ -151,6 +151,19 @@ export global CanvasState {
     in property <bool> takes-drops;
     pure callback carries-files(data-transfer) -> bool;
     callback files-dropped(float, float, data-transfer);
+    // Dragging out of the view, for an app that offers it (Z, [117]): what
+    // a press past Slint's drag threshold (8px) carries out, and the image
+    // under the pointer meanwhile. Empty (the default) and nothing is ever
+    // dragged. The app fills it while it answers `pressed`: something to
+    // carry (file paths: on the Qt backend the drag leaves the window as
+    // `text/uri-list`), or empty for a press that's the canvas's own, so
+    // the drag lets go of it. Before a press it has to hold something (a
+    // mark of the app's), or the press never arms the drag. The drag
+    // starting, and finishing, carried out of the window (true) or not.
+    in property <data-transfer> drag-data;
+    in property <image> drag-image;
+    callback drag-began();
+    callback drag-ended(bool);
 }
 
 // The pasteboard: the canvas in a dark void, under the camera.
@@ -467,40 +480,59 @@ export component CanvasView inherits Rectangle {
         }
     }
 
-    // The whole view takes the pointer, so a stroke or a move can start off
-    // the canvas.
-    touch := TouchArea {
-        mouse-cursor: CanvasState.panning ? MouseCursor.grabbing
-            : root.turn-cursor ? MouseCursor.none
-            : CanvasState.corner-mod && root.on-corner ? MouseCursor.crosshair
-            : CanvasState.hand ? MouseCursor.grab : CanvasState.brush || CanvasState.selector ? MouseCursor.crosshair
-            : root.grip-cursor == 0 || root.grip-cursor == 4 ? MouseCursor.nwse-resize
-            : root.grip-cursor == 2 || root.grip-cursor == 6 ? MouseCursor.nesw-resize
-            : root.grip-cursor == 1 || root.grip-cursor == 5 ? MouseCursor.ns-resize
-            : root.grip-cursor == 3 || root.grip-cursor == 7 ? MouseCursor.ew-resize
-            : MouseCursor.default;
-        pointer-event(event) => {
-            if event.button == PointerEventButton.left {
-                if event.kind == PointerEventKind.down {
-                    CanvasState.pressed(self.mouse-x / 1px, self.mouse-y / 1px, event.modifiers.control);
-                } else if event.kind == PointerEventKind.up {
-                    CanvasState.released();
+    // A press the app answers with something to carry (`drag-data`) is
+    // dragged out of the view past 8px; any other goes on to the canvas.
+    DragArea {
+        data: CanvasState.drag-data;
+        drag-image: CanvasState.drag-image;
+        drag-image-offset-x: CanvasState.drag-image.width / 2;
+        drag-image-offset-y: CanvasState.drag-image.height / 2;
+        // The receiver's choice: Files and the desktop move what comes in
+        // from another program.
+        allow-copy: true;
+        allow-move: true;
+        changed dragging => {
+            if self.dragging {
+                CanvasState.drag-began();
+            }
+        }
+        drag-finished(action) => { CanvasState.drag-ended(action != DragAction.none); }
+
+        // The whole view takes the pointer, so a stroke or a move can start
+        // off the canvas.
+        touch := TouchArea {
+            mouse-cursor: CanvasState.panning ? MouseCursor.grabbing
+                : root.turn-cursor ? MouseCursor.none
+                : CanvasState.corner-mod && root.on-corner ? MouseCursor.crosshair
+                : CanvasState.hand ? MouseCursor.grab : CanvasState.brush || CanvasState.selector ? MouseCursor.crosshair
+                : root.grip-cursor == 0 || root.grip-cursor == 4 ? MouseCursor.nwse-resize
+                : root.grip-cursor == 2 || root.grip-cursor == 6 ? MouseCursor.nesw-resize
+                : root.grip-cursor == 1 || root.grip-cursor == 5 ? MouseCursor.ns-resize
+                : root.grip-cursor == 3 || root.grip-cursor == 7 ? MouseCursor.ew-resize
+                : MouseCursor.default;
+            pointer-event(event) => {
+                if event.button == PointerEventButton.left {
+                    if event.kind == PointerEventKind.down {
+                        CanvasState.pressed(self.mouse-x / 1px, self.mouse-y / 1px, event.modifiers.control);
+                    } else if event.kind == PointerEventKind.up {
+                        CanvasState.released();
+                    }
                 }
             }
-        }
-        moved => {
-            if self.pressed || CanvasState.tracing {
-                CanvasState.moved(self.mouse-x / 1px, self.mouse-y / 1px);
+            moved => {
+                if self.pressed || CanvasState.tracing {
+                    CanvasState.moved(self.mouse-x / 1px, self.mouse-y / 1px);
+                }
             }
-        }
-        // Ctrl/Cmd + scroll zooms toward the cursor; plain scroll does
-        // nothing.
-        scroll-event(event) => {
-            if event.modifiers.control {
-                CanvasState.zoomed(self.mouse-x / 1px, self.mouse-y / 1px, event.delta-y / 1px);
-                return accept;
+            // Ctrl/Cmd + scroll zooms toward the cursor; plain scroll does
+            // nothing.
+            scroll-event(event) => {
+                if event.modifiers.control {
+                    CanvasState.zoomed(self.mouse-x / 1px, self.mouse-y / 1px, event.delta-y / 1px);
+                    return accept;
+                }
+                reject
             }
-            reject
         }
     }
 

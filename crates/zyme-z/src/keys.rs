@@ -208,6 +208,8 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row("Move: drag just outside a corner", "Turn the layer (Shift snaps to 15°)"));
     rows.push(row(&format!("Move: {MOD}+drag a corner"), "Distort: move that corner alone"));
     rows.push(row(&format!("Move: {MOD}+Shift+drag a corner"), "Skew: the corner slides along an edge"));
+    rows.push(row("Drag a layer row out of Z", "Onto Files or the desktop: the layer as a PNG"));
+    rows.push(row(&format!("Move: {MOD}+drag the selection"), "Out of Z: what's selected of the layer as a PNG"));
     rows.extend([
         row(&format!("{MOD}+S"), "Save"),
         row(&format!("{MOD}+Shift+S"), "Save As"),

@@ -73,6 +73,10 @@
 //! first centred on the drop point and the rest cascading from it, read as
 //! Import reads them (a `.zyme` as its flattened picture), selected with
 //! the last current, one undo step (`zyme_canvas::Piece::drop_layers`).
+//! Drag out ([117]): a layer row dragged out of Z, or with Move a Mod +
+//! drag inside the selection, lands on Files or the desktop as the PNG
+//! Export as PNG writes, `<layer name>.png`, a temporary file offered as a
+//! file path; a row let go on the list still reorders (`drag`).
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -83,6 +87,7 @@
 //! its window (`ui/app.slint`), its letters (`tools`) and its key table
 //! (`keys`).
 
+mod drag;
 mod export;
 mod keys;
 mod settings;
@@ -100,7 +105,7 @@ use std::time::Duration;
 
 use futures_channel::oneshot;
 use image::RgbaImage;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, DataTransfer, Model, ModelRc, SharedString, VecModel};
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
@@ -152,6 +157,8 @@ struct Studio {
     asking_where: bool,
     /// A part is being written by Export as PNG: one at a time.
     exporting: bool,
+    /// What a press offers to drag out of Z as PNGs ([117]).
+    outbox: drag::Outbox,
     /// Cut out subject: the newest request's number while it's out (an
     /// older one landing is dropped), and how many have been made.
     cutting: Option<u64>,
@@ -195,6 +202,38 @@ enum Then {
     Nothing,
 }
 
+/// What a press in the view started.
+enum Down {
+    /// The canvas's own: a pan, a resize, the tool's.
+    Canvas,
+    /// A lift ([117]): its files offered to drag out of Z, and their
+    /// drag image.
+    Lifted(Vec<PathBuf>, slint::Image),
+    /// A lift with nothing to carry.
+    Nothing,
+}
+
+/// What a drag carries before a press has offered anything: no paths, only
+/// a mark of Z's own, so a press still arms the `DragArea` and the press
+/// handler can fill it in or empty it ([117]). A drag carrying only the
+/// mark stays in Z's window (a layer row reordering).
+fn drag_mark() -> DataTransfer {
+    struct Mark;
+    let mut data = DataTransfer::default();
+    data.set_user_data(Rc::new(Mark));
+    data
+}
+
+/// A drag carrying `paths` as files out of Z, or only the mark without.
+fn carrying(paths: Vec<PathBuf>) -> DataTransfer {
+    if paths.is_empty() {
+        return drag_mark();
+    }
+    let mut data = DataTransfer::default();
+    data.set_file_paths(paths);
+    data
+}
+
 impl Studio {
     /// A studio on a new piece at the size New last made (`sizes`).
     fn new(io: Option<AppIo>, sizes: Remembered) -> Studio {
@@ -217,6 +256,7 @@ impl Studio {
             importing: false,
             asking_where: false,
             exporting: false,
+            outbox: drag::Outbox::new(),
             cutting: None,
             requests: 0,
             landed: None,
@@ -227,11 +267,83 @@ impl Studio {
         }
     }
 
-    /// A press in the view at the screen point (`x`, `y`): a pan, a brush
-    /// resize, or the tool's (`Canvas::pointer_down`).
-    fn pointer_down(&mut self, x: f32, y: f32, control: bool) {
+    /// A press in the view at the screen point (`x`, `y`): a lift out of
+    /// Z (`lifts_at`), a pan, a brush resize, or the tool's
+    /// (`Canvas::pointer_down`).
+    fn pointer_down(&mut self, x: f32, y: f32, control: bool) -> Down {
+        if self.lifts_at(x, y, control) {
+            return self.lift();
+        }
         if let Some(pressed) = self.canvas.pointer_down(x, y, control) {
             self.pressed(pressed);
+        }
+        Down::Canvas
+    }
+
+    /// A press at the screen point (`x`, `y`) lifts what's selected out of
+    /// Z ([117]): Mod held, Move in hand, and the point inside the
+    /// selection (at least half selected, inside its ants). On one of the
+    /// layer's corners Mod still distorts, and everywhere else, Space
+    /// held, or with no selection it still pans (`core/app-feel.md` §3.1).
+    fn lifts_at(&self, x: f32, y: f32, control: bool) -> bool {
+        let canvas = &self.canvas;
+        if !(control || canvas.hand.control()) || canvas.hand.space() || canvas.tool() != Kind::Move {
+            return false;
+        }
+        let Some(selection) = canvas.selection() else { return false };
+        let (x, y) = canvas.camera.to_canvas(x, y);
+        !canvas.distorts_at(x, y) && selection.at(x.floor() as i32, y.floor() as i32) >= 128
+    }
+
+    /// The lift's part: what's selected of the current layer, cut as Export
+    /// as PNG cuts it (`Canvas::part`), offered as `<layer name>.png`, with
+    /// its thumbnail to drag. Nothing showing in the selection says so and
+    /// lifts nothing; the press does nothing else either way.
+    fn lift(&mut self) -> Down {
+        self.confirm_new = false;
+        let (Some(layer), Some(pixels)) = (self.canvas.piece.layer(), self.canvas.part()) else {
+            self.status = "Nothing of this layer shows in the selection: nothing to drag.".to_owned();
+            return Down::Nothing;
+        };
+        let name = export::stem(&layer.props.name);
+        let image = thumb::pixels(&pixels);
+        let paths = self.outbox.offer(vec![drag::Part { name, pixels: drag::Pixels::Cut(pixels) }]);
+        if paths.is_empty() {
+            self.status = "Couldn't make a file to drag.".to_owned();
+            return Down::Nothing;
+        }
+        self.status = String::new();
+        Down::Lifted(paths, image)
+    }
+
+    /// Layer row `row` pressed (top first): what its drag carries out of Z
+    /// ([117]), offered as files. A selected row carries every selected
+    /// layer, top first, each its own `<layer name>.png`, as a selected
+    /// row dragged in the list takes the others along ([102]); any other
+    /// row its own layer. Each whole, cut as Export as PNG cuts a layer
+    /// with nothing selected, on the writer's thread. Empty with no such
+    /// row.
+    fn offer_row(&mut self, row: usize) -> Vec<PathBuf> {
+        let piece = &self.canvas.piece;
+        let Some(index) = piece.doc.layers.len().checked_sub(row + 1) else { return Vec::new() };
+        let indexes = if piece.is_selected(index) { piece.selected() } else { vec![index] };
+        let parts = indexes
+            .into_iter()
+            .rev()
+            .filter_map(|index| piece.doc.layers.get(index))
+            .map(|layer| drag::Part {
+                name: export::stem(&layer.props.name),
+                pixels: drag::Pixels::Whole(layer.clone()),
+            })
+            .collect();
+        self.outbox.offer(parts)
+    }
+
+    /// A drag out of the view or the layer list started: it waits for its
+    /// files, and one that can't be written says so.
+    fn drag_began(&mut self) {
+        if let Err(e) = self.outbox.began() {
+            self.status = format!("Couldn't make the PNG to drag: {e}");
         }
     }
 
@@ -1243,7 +1355,17 @@ fn show(app: &App, studio: &Studio) {
             }
         })
         .collect();
-    app.set_layers(ModelRc::new(VecModel::from(rows)));
+    // The rows changed in place when their number didn't, so a row's drag
+    // under way ([117]) keeps its row and finishes.
+    let shown = app.get_layers();
+    match shown.as_any().downcast_ref::<VecModel<LayerRow>>() {
+        Some(model) if model.row_count() == rows.len() => {
+            for (index, row) in rows.into_iter().enumerate() {
+                model.set_row_data(index, row);
+            }
+        }
+        _ => app.set_layers(ModelRc::new(VecModel::from(rows))),
+    }
     app.set_blend(
         studio
             .canvas
@@ -1479,6 +1601,60 @@ fn save(app: &App, studio: &Rc<RefCell<Studio>>, ask: bool) {
         let result = s.canvas.piece.save(Some(&path));
         finish_save(&app, &mut s, result);
     });
+}
+
+/// Dragging out of Z ([117]): a lift from the view (its press is
+/// `pressed`'s) or a layer row, offered as files while pressed and written
+/// by the time the drag starts. While one is out the view takes no drops,
+/// so Z's own PNG let go on its canvas lands as nothing.
+fn wire_drags(app: &App, studio: &Rc<RefCell<Studio>>) {
+    let state = app.global::<CanvasState>();
+    state.set_drag_data(drag_mark());
+    app.set_layer_drag_data(drag_mark());
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        let began = move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            app.global::<CanvasState>().set_takes_drops(false);
+            s.drag_began();
+            show(&app, &s);
+        };
+        state.on_drag_began(began.clone());
+        app.on_layer_drag_began(began);
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        let ended = move |left: bool| {
+            let Some(app) = weak.upgrade() else { return };
+            let state = app.global::<CanvasState>();
+            studio.borrow_mut().outbox.ended(left);
+            state.set_takes_drops(true);
+            state.set_drag_data(drag_mark());
+            app.set_layer_drag_data(drag_mark());
+        };
+        state.on_drag_ended(ended.clone());
+        app.on_layer_drag_ended(ended);
+    }
+    {
+        // A layer row pressed: what its drag would carry. Nothing is shown,
+        // so the rows aren't touched under the press.
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_layer_pressed(move |row| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(row) = usize::try_from(row) else { return };
+            let paths = studio.borrow_mut().offer_row(row);
+            app.set_layer_drag_data(carrying(paths));
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_layer_released(move || {
+            let Some(app) = weak.upgrade() else { return };
+            studio.borrow_mut().outbox.withdraw();
+            app.set_layer_drag_data(drag_mark());
+        });
+    }
 }
 
 /// Export as PNG: the part is cut on the UI thread (a few milliseconds),
@@ -1734,7 +1910,17 @@ fn main() -> Result<(), slint::PlatformError> {
         state.on_pressed(move |x, y, control| {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
-            s.pointer_down(x, y, control);
+            // What the view's drag carries out, if the press goes past 8px:
+            // a lift's files, else nothing, so the drag lets go of the
+            // canvas's own press ([117]).
+            let state = app.global::<CanvasState>();
+            match s.pointer_down(x, y, control) {
+                Down::Lifted(paths, image) => {
+                    state.set_drag_image(image);
+                    state.set_drag_data(carrying(paths));
+                }
+                Down::Canvas | Down::Nothing => state.set_drag_data(DataTransfer::default()),
+            }
             redraw(&app, &mut s.canvas);
             show(&app, &s);
             show_camera(&app, &s.canvas);
@@ -1746,6 +1932,9 @@ fn main() -> Result<(), slint::PlatformError> {
         state.on_released(move || {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
+            // A lift let go before it was dragged: its file goes.
+            s.outbox.withdraw();
+            app.global::<CanvasState>().set_drag_data(drag_mark());
             s.canvas.pointer_up();
             s.settle();
             redraw(&app, &mut s.canvas);
@@ -1761,6 +1950,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // on the canvas as new layers ([116]); `wire_canvas` says whether a
     // drag carries files.
     state.set_takes_drops(true);
+    // Dragging out of Z: a lift from the view, or a layer row ([117]).
+    wire_drags(&app, &studio);
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         state.on_files_dropped(move |x, y, data| {

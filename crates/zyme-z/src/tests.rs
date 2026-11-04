@@ -1936,3 +1936,242 @@ fn files_dropped_on_the_canvas_land_as_layers_at_the_point() {
     assert_eq!(studio.status, "Nothing added: Z can't open the 2 files dropped.");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Drag out ([117]): a layer row's drag and a Mod + drag inside the
+/// selection carry, byte for byte, the PNG Export as PNG writes of the same
+/// thing, named after the layer. A row carries its whole layer (its mask
+/// applied) whatever's selected on the canvas; a selected row carries every
+/// selected layer, top first, and another row its own alone.
+#[test]
+fn a_dragged_row_and_a_lift_carry_what_export_writes() {
+    use zyme_canvas::Combine;
+    let (config, dir) = scratch("drag-out");
+    let (io, _) = config.join(SLUG, true);
+    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    studio.canvas.camera.set_view(900.0, 800.0);
+    studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
+    studio.canvas.piece.place(
+        "under".to_owned(),
+        RgbaImage::from_pixel(20, 20, image::Rgba([9, 9, 9, 255])),
+        String::new(),
+    );
+    // As Export's test: a 60 × 50 layer, transparent but for an opaque
+    // 20 × 10 block at (30, 25) and a faint pixel at (5, 40), and a mask
+    // hiding its right quarter.
+    let mut pixels = RgbaImage::new(60, 50);
+    for x in 30..50 {
+        for y in 25..35 {
+            pixels.put_pixel(x, y, image::Rgba([200, 100, 50, 255]));
+        }
+    }
+    pixels.put_pixel(5, 40, image::Rgba([0, 0, 0, 3]));
+    studio.canvas.piece.place("part/one".to_owned(), pixels, String::new());
+    let top = studio.canvas.piece.current().expect("current");
+    let mask = image::GrayImage::from_fn(60, 50, |x, _| image::Luma([if x < 45 { 255 } else { 0 }]));
+    studio.canvas.piece.doc.layers[top].mask = Some(zyme_format::Mask::new(0, 0, mask, 0));
+    let rect = studio.canvas.piece.layer_rect();
+
+    let exported = |studio: &mut Studio| {
+        let job = studio.export(zyme_io::stamp_now()).expect("a job");
+        let path = job.run().expect("written");
+        studio.exported(Ok(path.clone()));
+        std::fs::read(path).expect("exported")
+    };
+    let carried = |studio: &mut Studio, paths: &[PathBuf]| {
+        studio.drag_began();
+        assert!(!studio.status.starts_with("Couldn't"), "written by the time the drag starts: {}", studio.status);
+        paths.iter().map(|path| std::fs::read(path).expect("offered")).collect::<Vec<_>>()
+    };
+    let names = |paths: &[PathBuf]| -> Vec<String> {
+        paths.iter().map(|path| path.file_name().expect("name").to_string_lossy().into_owned()).collect()
+    };
+
+    let whole = exported(&mut studio);
+    assert_eq!(image::load_from_memory(&whole).expect("png").to_rgba8().dimensions(), (40, 16), "masked, trimmed");
+    let paths = studio.offer_row(0);
+    assert_eq!(names(&paths), ["part-one.png"]);
+    assert_eq!(carried(&mut studio, &paths), std::slice::from_ref(&whole), "the row's PNG is Export's");
+    studio.outbox.ended(true);
+
+    // A selection over the block's left half, at half strength: the lift
+    // carries what Export writes of it.
+    let size = studio.canvas.piece.size();
+    let mask = image::GrayImage::from_fn(size.0, size.1, |x, y| {
+        let (x, y) = (x as i32 - rect.x0, y as i32 - rect.y0);
+        image::Luma([if (20..40).contains(&x) && (0..50).contains(&y) { 128 } else { 0 }])
+    });
+    assert!(studio.canvas.select(mask, Combine::Replace));
+    let part = exported(&mut studio);
+    studio.choose_tool(Kind::Move);
+    let (sx, sy) = studio.canvas.camera.to_screen((rect.x0 + 30) as f32 + 0.5, (rect.y0 + 30) as f32 + 0.5);
+    let Down::Lifted(paths, _) = studio.pointer_down(sx, sy, true) else { panic!("a lift") };
+    assert!(!studio.canvas.pressing() && !studio.canvas.panning(), "nothing else started");
+    assert_eq!(names(&paths), ["part-one.png"]);
+    assert_eq!(carried(&mut studio, &paths), [part], "the lift's PNG is Export's");
+    studio.outbox.ended(true);
+    // The row still carries the whole layer.
+    let paths = studio.offer_row(0);
+    assert_eq!(carried(&mut studio, &paths), std::slice::from_ref(&whole));
+
+    // Both selected: the top row carries both, top first; with the top
+    // alone selected, the bottom row carries its own.
+    assert!(studio.canvas.piece.pick(0));
+    let paths = studio.offer_row(0);
+    assert_eq!(names(&paths), ["part-one.png", "under.png"]);
+    let pngs = carried(&mut studio, &paths);
+    assert_eq!(pngs[0], whole);
+    assert_eq!(image::load_from_memory(&pngs[1]).expect("png").to_rgba8().dimensions(), (20, 20));
+    studio.canvas.piece.choose(top);
+    assert_eq!(names(&studio.offer_row(1)), ["under.png"]);
+    assert_eq!(names(&studio.offer_row(0)), ["part-one.png"]);
+    assert!(studio.offer_row(2).is_empty(), "no such row");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The lift's gesture ([117]) leaves the others as they were
+/// (`core/app-feel.md` §3.1): with Move, a Mod press inside the selection
+/// lifts it, a plain one moves the layer, a Mod press outside it pans and
+/// one on a corner distorts. Space always pans, another tool's Mod press
+/// pans, and with no selection Mod pans everywhere.
+#[test]
+fn mod_inside_the_selection_lifts_and_pans_or_distorts_elsewhere() {
+    let mut studio = studio_with_a_layer();
+    studio.choose_tool(Kind::Move);
+    let rect = studio.canvas.piece.layer_rect();
+    let size = studio.canvas.piece.size();
+    let inner = zyme_canvas::rect::Rect::sized(rect.x0 + 100, rect.y0 + 80, 100, 80);
+    let select = |studio: &mut Studio, area: zyme_canvas::rect::Rect| {
+        let mask = image::GrayImage::from_fn(size.0, size.1, |x, y| {
+            let (x, y) = (x as i32, y as i32);
+            image::Luma([if x >= area.x0 && x < area.x1 && y >= area.y0 && y < area.y1 { 255 } else { 0 }])
+        });
+        assert!(studio.canvas.select(mask, zyme_canvas::Combine::Replace));
+    };
+    select(&mut studio, inner);
+    let screen = |studio: &Studio, x: i32, y: i32| studio.canvas.camera.to_screen(x as f32 + 0.5, y as f32 + 0.5);
+    let (ix, iy) = screen(&studio, inner.x0 + 50, inner.y0 + 40);
+    let (ox, oy) = screen(&studio, rect.x0 + 20, rect.y0 + 20);
+    let release = |studio: &mut Studio| {
+        studio.outbox.withdraw();
+        studio.canvas.pointer_up();
+    };
+
+    assert!(matches!(studio.pointer_down(ix, iy, false), Down::Canvas));
+    assert!(studio.canvas.pressing() && !studio.canvas.panning(), "a plain press moves the layer");
+    release(&mut studio);
+    assert!(matches!(studio.pointer_down(ix, iy, true), Down::Lifted(..)), "Mod inside lifts");
+    assert!(!studio.canvas.pressing());
+    release(&mut studio);
+    assert!(matches!(studio.pointer_down(ox, oy, true), Down::Canvas));
+    assert!(studio.canvas.panning(), "Mod outside the selection pans");
+    release(&mut studio);
+    studio.canvas.hand.key(zyme_canvas::camera::NavKey::Space, true);
+    assert!(matches!(studio.pointer_down(ix, iy, false), Down::Canvas));
+    assert!(studio.canvas.panning(), "Space pans, inside too");
+    release(&mut studio);
+    studio.canvas.hand.key(zyme_canvas::camera::NavKey::Space, false);
+    studio.choose_tool(Kind::Erase);
+    assert!(matches!(studio.pointer_down(ix, iy, true), Down::Canvas));
+    assert!(studio.canvas.panning(), "another tool's Mod press pans");
+    release(&mut studio);
+
+    // Everything selected: a corner still distorts.
+    studio.choose_tool(Kind::Move);
+    select(&mut studio, zyme_canvas::rect::Rect::sized(0, 0, size.0, size.1));
+    let quad = studio.canvas.quad().expect("corners");
+    let (cx, cy) = studio.canvas.camera.to_screen(quad[0].0, quad[0].1);
+    assert!(matches!(studio.pointer_down(cx, cy, true), Down::Canvas));
+    assert!(studio.canvas.posing(), "Mod on a corner distorts");
+    release(&mut studio);
+
+    // Nothing selected: Mod pans.
+    assert!(studio.canvas.selecting(SelectKey::Deselect));
+    assert!(matches!(studio.pointer_down(ix, iy, true), Down::Canvas));
+    assert!(studio.canvas.panning());
+    release(&mut studio);
+}
+
+/// A layer row dragged in the window ([117], on the testing backend's
+/// in-window drag, as on the winit fallback): the press offers the layer's
+/// PNG, carried over the rows the line follows, and let go on a row the
+/// layer moves there ([101]) and the file goes; a click offers and takes
+/// it back.
+#[test]
+fn a_row_dragged_in_the_window_reorders_and_lets_its_file_go() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
+    let mut studio = studio_with_a_layer();
+    for name in ["two", "three"] {
+        studio.canvas.piece.place(
+            name.to_owned(),
+            RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255])),
+            String::new(),
+        );
+    }
+    let dir = studio.outbox.dir().to_owned();
+    let studio = Rc::new(RefCell::new(studio));
+    wire_drags(&app, &studio);
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_layer_moved(move |from, to| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.move_row(from as usize, to as usize);
+            show(&app, &s);
+        });
+    }
+    show(&app, &studio.borrow());
+    let rows: Vec<_> = ElementHandle::find_by_element_id(&app, "App::row-touch").collect();
+    assert_eq!(rows.len(), 3, "a row per layer");
+    let at = |row: usize| {
+        let (position, size) = (rows[row].absolute_position(), rows[row].size());
+        LogicalPosition::new(position.x + 60.0, position.y + size.height / 2.0)
+    };
+    let names = || -> Vec<String> {
+        studio.borrow().canvas.piece.doc.layers.iter().map(|layer| layer.props.name.clone()).collect()
+    };
+    let window = app.window();
+    let press = |position| {
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+        window.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+    };
+    let release =
+        |position| window.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+    // No offer's folder left, now or once its writer is done.
+    let none_offered = || {
+        (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            std::fs::read_dir(&dir).map_or(0, |entries| entries.count()) == 0
+        })
+    };
+
+    // A click: offered, then let go.
+    press(at(2));
+    assert!(app.get_layer_drag_data().has_file_paths(), "the press offers the layer");
+    release(at(2));
+    assert!(!app.get_layer_drag_data().has_file_paths());
+    assert!(none_offered(), "a click leaves no file");
+    assert_eq!(names(), ["noisy", "two", "three"]);
+
+    // The top row ("three") carried to the bottom row.
+    press(at(0));
+    let (from, to) = (at(0), at(2));
+    for step in 1..=10 {
+        let y = from.y + (to.y - from.y) * step as f32 / 10.0;
+        window.dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(from.x, y) });
+        slint::platform::update_timers_and_animations();
+    }
+    assert_eq!(app.get_drag_row(), 0, "the row is being dragged");
+    assert_eq!(app.get_drag_to(), 2, "the line is at the bottom row");
+    assert!(!app.global::<CanvasState>().get_takes_drops(), "the canvas takes no drops meanwhile");
+    release(to);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(names(), ["three", "noisy", "two"], "it moved to the bottom");
+    assert_eq!((app.get_drag_row(), app.get_drag_to()), (-1, -1));
+    assert!(app.global::<CanvasState>().get_takes_drops());
+    assert!(none_offered(), "let go inside Z, the file goes");
+}

@@ -380,11 +380,21 @@ export component App inherits AppWindow {
     // The rows' menu ([103]): 0 Merge down (or selected), 1 Merge visible,
     // 2 Flatten image.
     callback merge-chosen(int);
-    // The row being dragged up or down the list, or -1; Rust sets it back
-    // to -1 when Esc cancels the drag. `drag-to` is the row it would land
-    // on.
+    // The row being dragged, or -1; Rust sets it back to -1 when Esc
+    // cancels the drag. `drag-to` is the row it would land on, while it's
+    // over one.
     in-out property <int> drag-row: -1;
     in-out property <int> drag-to: -1;
+    // Dragging layers out of Z ([117]): a row's press asks Rust what its
+    // drag would carry (`layer-pressed`, top first), which fills
+    // `layer-drag-data` (the PNGs as files, or only Z's mark, so the drag
+    // stays in the window), and a release with no drag lets it go. The drag
+    // starting, and finishing, carried out of Z (true) or not.
+    in property <data-transfer> layer-drag-data;
+    callback layer-pressed(int);
+    callback layer-released();
+    callback layer-drag-began();
+    callback layer-drag-ended(bool);
     // The settings panel's TOOLBAR list ([105]): every tool in the bar's
     // order. The eye shows or hides a row's tool, a row dragged to another
     // moves it (both rows top first), and Reset puts back the default.
@@ -963,11 +973,13 @@ export component App inherits AppWindow {
                         wrap: word-wrap;
                     }
                     // A row dragged past Slint's drag threshold (8px, as
-                    // Files' rows) moves up or down the list a row per
-                    // pitch: the row's height and the panel's spacing. A
-                    // line in the gap shows where it lands; the release
-                    // drops it there and Esc cancels it. The panel doesn't
-                    // scroll, so there's nothing to scroll while dragging.
+                    // Files' rows) is a drag of the layer ([117]): let go
+                    // on a row of the list it moves there, a line in the
+                    // gap showing where it lands as it's carried over the
+                    // rows ([101]), and let go outside Z (Files, the
+                    // desktop) it lands there as a PNG. Esc cancels it.
+                    // The panel doesn't scroll, so there's nothing to
+                    // scroll while dragging.
                     for layer[index] in root.layers: Rectangle {
                         property <length> pitch: 36px + 10px;
                         property <bool> dragged-here: root.drag-row == index;
@@ -977,59 +989,68 @@ export component App inherits AppWindow {
                         border-color: layer.current ? Theme.ink : row-touch.has-hover && root.drag-row < 0 ? Theme.line : transparent;
                         background: layer.selected ? Theme.wash : transparent;
                         opacity: self.dragged-here || (root.drag-row >= 0 && layer.selected && root.layers[root.drag-row].selected) ? 0.5 : 1;
-                        // Under the thumbnails, which take their own clicks.
-                        row-touch := TouchArea {
-                            // This press became a drag: its release isn't a click.
-                            property <bool> dragging;
-                            // Mod was held at the press.
-                            property <bool> command;
-                            pointer-event(event) => {
-                                // A right-click opens the rows' menu, on
-                                // this layer: chosen first unless selected.
-                                if event.button == PointerEventButton.right && event.kind == PointerEventKind.down && root.drag-row < 0 {
-                                    if !layer.selected {
-                                        root.layer-chosen(index, false);
-                                    }
-                                    root.hover-name = "";
-                                    layer-menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                                    return;
-                                }
-                                if event.button != PointerEventButton.left {
-                                    return;
-                                }
-                                if event.kind == PointerEventKind.down {
-                                    self.dragging = false;
-                                    self.command = event.modifiers.control;
-                                } else if event.kind == PointerEventKind.up && root.drag-row == index {
-                                    if root.drag-to >= 0 && root.drag-to != index {
-                                        root.layer-moved(index, root.drag-to);
-                                    }
-                                    root.drag-row = -1;
-                                    root.drag-to = -1;
-                                    keys.focus();
-                                }
-                            }
-                            moved => {
-                                if !self.pressed {
-                                    return;
-                                }
-                                if !self.dragging && abs(self.mouse-y - self.pressed-y) > 8px {
-                                    self.dragging = true;
+                        // The press asks Rust what the drag would carry
+                        // (`layer-pressed`): the layer's PNG, or with a
+                        // selected row every selected layer's, as files,
+                        // so on the Qt backend it leaves the window; the
+                        // row's thumbnail under the pointer meanwhile.
+                        DragArea {
+                            data: root.layer-drag-data;
+                            drag-image: layer.thumb;
+                            drag-image-offset-x: layer.thumb.width / 2;
+                            drag-image-offset-y: layer.thumb.height / 2;
+                            // The receiver's choice: Files and the desktop
+                            // move what comes in from another program.
+                            allow-copy: true;
+                            allow-move: true;
+                            changed dragging => {
+                                if self.dragging {
                                     root.drag-row = index;
+                                    root.drag-to = -1;
                                     root.hover-name = "";
-                                }
-                                // Esc may have cancelled it since.
-                                if self.dragging && root.drag-row == index {
-                                    root.drag-to = clamp(index + round((self.mouse-y - self.pressed-y) / parent.pitch), 0, root.layers.length - 1);
+                                    root.layer-drag-began();
                                 }
                             }
-                            clicked => {
-                                if !self.dragging {
+                            drag-finished(action) => {
+                                root.drag-row = -1;
+                                root.drag-to = -1;
+                                root.layer-drag-ended(action != DragAction.none);
+                                keys.focus();
+                            }
+                            // Under the thumbnails, which take their own clicks.
+                            row-touch := TouchArea {
+                                // Mod was held at the press.
+                                property <bool> command;
+                                pointer-event(event) => {
+                                    // A right-click opens the rows' menu, on
+                                    // this layer: chosen first unless selected.
+                                    if event.button == PointerEventButton.right && event.kind == PointerEventKind.down && root.drag-row < 0 {
+                                        if !layer.selected {
+                                            root.layer-chosen(index, false);
+                                        }
+                                        root.hover-name = "";
+                                        layer-menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                        return;
+                                    }
+                                    if event.button != PointerEventButton.left {
+                                        return;
+                                    }
+                                    if event.kind == PointerEventKind.down {
+                                        self.command = event.modifiers.control;
+                                        root.layer-pressed(index);
+                                    } else if event.kind == PointerEventKind.up {
+                                        // No drag: what the press offered goes.
+                                        root.layer-released();
+                                    }
+                                }
+                                // A drag takes the pointer from it, so a
+                                // click is a press let go with no drag.
+                                clicked => {
                                     root.layer-chosen(index, self.command);
                                     keys.focus();
                                 }
+                                changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, root.mod-name + "+click or Shift+click to select several; drag to move them in the stack, or out of Z as PNGs — " + root.mod-name + "+] up, " + root.mod-name + "+[ down; right-click to merge", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                             }
-                            changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, root.mod-name + "+click or Shift+click to select several; drag to move them in the stack — " + root.mod-name + "+] up, " + root.mod-name + "+[ down; right-click to merge", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         // Where the dragged row lands: an ink rule in the gap
                         // above this row (moving up) or below it (moving down).
@@ -1103,6 +1124,36 @@ export component App inherits AppWindow {
                                 color: Theme.muted;
                                 vertical-alignment: center;
                                 horizontal-alignment: right;
+                            }
+                        }
+                        // A row being dragged, carried over this row: the
+                        // line shows it would land here, and let go it
+                        // does. Over the row and half the gap either side,
+                        // so there's no gap a release falls through. Only
+                        // Z's own row drag ([101]); what lands here comes
+                        // back out of Z as nothing (`none`), so its files
+                        // go.
+                        DropArea {
+                            y: -(parent.pitch - parent.height) / 2;
+                            height: parent.pitch;
+                            enabled: root.drag-row >= 0;
+                            can-drop(event) => {
+                                root.drag-to = index;
+                                return DragAction.move;
+                            }
+                            changed has-drag => {
+                                if !self.has-drag && root.drag-to == index {
+                                    root.drag-to = -1;
+                                }
+                            }
+                            dropped(event) => {
+                                let from = root.drag-row;
+                                root.drag-row = -1;
+                                root.drag-to = -1;
+                                if from != index {
+                                    root.layer-moved(from, index);
+                                }
+                                return DragAction.none;
                             }
                         }
                     }
