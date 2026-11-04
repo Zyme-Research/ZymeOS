@@ -466,6 +466,7 @@ Keep the catalogue in sync whenever status or priority changes.
 - Voice chats are for thinking out loud. In text, or on "distill", summarise the session as dated decision-log entries, propose where each item routes (file and section), then write the updates once they're confirmed.
 - Mark every item decided, leaning or open.
 - At the start of a session, briefly surface the open questions in the area being discussed.
+- *4 November 2026 ([134]):* `decisions-log.md` takes direction changes and author rulings only, not an entry per issue; what an issue settled lives in its WORKLOG entry and the piece file. Piece files are rewritten in place, never appended with dated addenda, and measurements go in the piece file.
 
 ### Issues
 
@@ -476,12 +477,12 @@ Keep the catalogue in sync whenever status or priority changes.
 - **Scope decides the route.** ~~`small` is committed straight to `master`. `large` gets a branch and a PR.~~ *Revised 28 October 2026* (`decisions-log.md`, #143): **every issue that changes the repo lands through a PR that passes CI** (`.github/workflows/check.yml`, `core/distro.md` §7): `small` on a `fix/NN-…` branch, `large` on `feature/NN-…`, each squash-merged once its checks pass. *A commit straight to `master` is only checked after it lands.* `small` still means little design and no rumination, not unreviewed. `rumination` is a conversation, and what it produces is new issues rather than code.
 - **Status.** Only the author promotes `proposed` to `approved` or `experiment`. *Agents may propose work, but never sign it off.*
 - **Order and dependencies.** Titles carry an order prefix, as in `[03] Short title`. Dependencies go in the body as `Depends on: [02], [05]`.
-- **The work log.** Each completed issue gets an entry at the top of `WORKLOG.md`, in the same commit or PR as the work. *It's the compact history a fresh session reads instead of `git log`.*
+- **The work log.** Each completed issue gets an entry at the top of `WORKLOG.md`, in the same commit or PR as the work. *It's the compact history a fresh session reads instead of `git log`.* *4 November 2026 ([134]):* the entry is written first and is the PR body (`gh pr create --body-file`); its shape (`What`, `Where` the branch, at most 5 `Choices`, `Files`; no Verified lists or measurement tables) is in `CLAUDE.md` "Records".
 - **Issues and `components.md`.** The registry still records what each component *is* and its status; issues hold the *work*. When an issue changes a component's status, the same commit updates `components.md`. *Otherwise the registry drifts from the queue.*
 
 ### Git-specific conventions — **[open]**, with suggestions
 
-- **Keep the decisions log.** **[suggested]** *Commits record what changed; the log records why, and at what confidence.* Commit messages that change a Decided item should reference the log entry date.
+- **Keep the decisions log.** **[suggested]** *Commits record what changed; the log records why, and at what confidence.* Commit messages that change a Decided item should reference the log entry date. *4 November 2026 ([134]):* the log is for direction changes and author rulings; each issue's PR body is its WORKLOG entry.
 - **Keep `updated:` in front matter.** **[suggested]** *Agents read a file without running `git log`.*
 - **Open questions versus GitHub issues.** **[suggested]** Open questions live in piece files, which remain the single source of truth. Issues are for build work, meaning things you can close by doing work. *Otherwise every question has two homes, and they drift.*
 - **The filename.** **[decided]** *13 October 2026:* `CLAUDE.md` is a short pointer to this file and `components.md`, and Claude Code loads it automatically at session start. Keep `README.md` as the short public-facing page.

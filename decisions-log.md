@@ -6,9 +6,21 @@
 
 ---
 
+## 2026-11-04 — The audit's verdict, and CLAUDE.md as the one-page contract
+
+*[134] (#233), from the 4 November audit of the repo and its methods. The larger re-cut of the docs is [135].*
+
+- The verdict: **the queue, CI and the code are healthy** (green PRs, the order followed, Clippy clean). **The cost is per-issue record-keeping and the whole-file read**: every session read `CONTEXT.md` and `components.md` whole (~33k tokens, 60–90k for a Z issue, against a ~450-token spec), and each issue was written into five places.
+- **[decided]** **`CLAUDE.md` is the contract an executor reads**, under ~60 lines: a **targeted read** (`CONTEXT.md` §2, §4.5 and §10 "Issues"; the issue's own `components.md` row(s), searched for; the piece files it names; the top three WORKLOG entries; nothing else unless pointed there), **the four CI check lines**, **the version-bump rule** (patch for a fix, minor for new behaviour; `build/meta/zyme-desktop` when its list changes; *`zbuild` names the `.deb` by it and the VM's apt loop needs a monotonic number*) and **the WORKLOG entry shape** (`What`, `Where` the branch, at most 5 `Choices`, `Files`; no Verified lists or measurement tables).
+- **[decided]** **The WORKLOG entry is written first and is the PR body.** **This log takes direction changes and author rulings only**, not an entry per issue. **Piece files are rewritten in place**, never appended with dated addenda; measurements go in the piece file. `[NN]` is the order prefix, `#NN` the GitHub issue.
+- The open issues were renumbered on 4 November (127→139 through 143→148; the `#N` are unchanged); references in the docs follow.
+- Routed to `CLAUDE.md` and `CONTEXT.md` §10.
+
+---
+
 ## 2026-11-04 — The adjustment-layer engine in `zyme-canvas`, and Z reopening a piece whole
 
-*[133] (#118). Builds on [132]'s format; [134] is Z's interface.*
+*[133] (#118). Builds on [132]'s format; [140] is Z's interface.*
 
 - **[decided]** `Piece` holds adjustment layers in the stack behind a switch on `Canvas` (`adjustments`), on in Z and off in Promise. Add one of the three types above the current layer (current after, mask black), change its settings live and exactly on release, reorder and delete it; Move and Warp don't apply. Every brush paints its mask; painting never touches pixels; undo covers mask strokes and settings.
 - **[decided]** Z saves a piece with adjustment layers as any piece, and **Open image… on a `.zyme` with an empty canvas opens it as the piece**, layers, masks and adjustment layers whole, Save writing back to it. Onto a canvas with layers a `.zyme` still lands as one flattened picture, and a Viz board with transformed pictures still opens flattened.
@@ -76,7 +88,7 @@
 
 ## 2026-11-04 — Z's Export as PNG writes the whole canvas
 
-*[127] (#210). Changes [91] (#138): its behaviour moves to a second item.*
+*[139] (#210). Changes [91] (#138): its behaviour moves to a second item.*
 
 - **[decided]** **File ▸ Export as PNG (Mod + Shift + W) writes the whole canvas flattened**, at canvas size, with alpha, untrimmed, named `<piece name, or untitled>-<UTC stamp>.png`. *Someone who reaches for "Export as PNG" expects the whole picture, not the current layer.*
 - **[decided]** **[91]'s layer export becomes File ▸ Export layer as PNG**, unchanged: the selection from the current layer, or the layer, trimmed. Both write straight into the output folder, no dialog.
@@ -97,10 +109,10 @@
 
 *Ruminations [77] Settings (#120) and [137] terminal tools (#217).*
 
-- **[decided]** **Settings is its own app, `zyme-settings`:** a sidebar of areas, one page each, changes applied live with no OK or Apply. *One place for what belongs to the session rather than to one app.* → [139] #219
-- **[decided]** **Session settings live in `<config>/zyme/settings.json`**, written atomically like `io.json`. `zyme-session` generates the user's `wayfire.ini` from the packaged base plus the settings, and Wayfire reloads it live. *Wayfire reads one config file, so the packaged file becomes a base that updates still reach.* → [139]
-- **[decided]** **The first areas:** Displays (with a 15-second revert on risky changes), Network (NetworkManager through `nmcli`), Background and Sound (PipeWire through `wpctl`), and Input and Windows & keys (session binds on Super or Ctrl+Space). Night light, VPN and the rest wait until there is evidence of use. → [140]–[143] #220–#223
-- **[decided]** **A `zyme-tools` metapackage** ships the image-making command-line core (ffmpeg, imagemagick, exiftool, oxipng, pngquant, libvips-tools), a nicer terminal (zoxide, btop, fzf, ripgrep, fd, bat, jq) and fetching (yt-dlp, gallery-dl, rsync, git, curl), with zoxide and fzf wired into bash. → [138] #218
+- **[decided]** **Settings is its own app, `zyme-settings`:** a sidebar of areas, one page each, changes applied live with no OK or Apply. *One place for what belongs to the session rather than to one app.* → [144] #219
+- **[decided]** **Session settings live in `<config>/zyme/settings.json`**, written atomically like `io.json`. `zyme-session` generates the user's `wayfire.ini` from the packaged base plus the settings, and Wayfire reloads it live. *Wayfire reads one config file, so the packaged file becomes a base that updates still reach.* → [144]
+- **[decided]** **The first areas:** Displays (with a 15-second revert on risky changes), Network (NetworkManager through `nmcli`), Background and Sound (PipeWire through `wpctl`), and Input and Windows & keys (session binds on Super or Ctrl+Space). Night light, VPN and the rest wait until there is evidence of use. → [145]–[148] #220–#223
+- **[decided]** **A `zyme-tools` metapackage** ships the image-making command-line core (ffmpeg, imagemagick, exiftool, oxipng, pngquant, libvips-tools), a nicer terminal (zoxide, btop, fzf, ripgrep, fd, bat, jq) and fetching (yt-dlp, gallery-dl, rsync, git, curl), with zoxide and fzf wired into bash. → [143] #218
 
 ---
 

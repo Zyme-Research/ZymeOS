@@ -2,31 +2,57 @@
 
 An opinionated Debian-derived Linux distribution for making images, which also ships as a "contained world" app on macOS and Windows.
 
-## Read first
+This page is the contract for a session working an issue. Read it, then read only what's below.
 
-- **`CONTEXT.md`**: the master map. Principles (§2), every decision and its status (§4), the decision queue (§8) and the repo conventions (§10).
-- **`components.md`**: the build registry. Every component, its status and priority, and where it lives. Check it before starting work on a piece, and update it when a status changes.
+## Read first, and nothing more
+
+- **`CONTEXT.md`:** §2 (principles), §4.5 (implementation and portability) and §10 "Issues". Not the whole file.
+- **`components.md`:** the issue's own component row(s), found by searching for the name. Never the whole file.
+- **Piece files** the issue names (`apps/<app>.md`, `core/<topic>.md`).
+- **`WORKLOG.md`:** the top three entries.
+
+Nothing else unless the issue or a piece file points there.
 
 ## Rules that matter most
 
 - Decisions carry tags: **[decided]**, **[leaning]**, **[open]**, **[idea]**. If something contradicts a [decided] item, say so before changing anything.
-- **Portability rule:** apps never touch Wayland or X directly. They write against Slint, Qt or wgpu and must run on Linux, macOS and Windows. *Revised 3 November 2026 ([97], [115]):* every app runs on Slint's Qt backend through `zyme_app::init` (winit + femtovg-wgpu only as the fallback where Qt can't start), so every app can take and give drags between programs. GPU work, where wanted, runs on its own wgpu device off-screen and hands Slint an image (the brush designer's pattern); re-check winit's drag and drop at each Slint bump (`CONTEXT.md` §4.5, `core/drag-and-drop.md`).
+- **Portability:** apps never touch Wayland or X; every app runs on Slint's Qt backend through `zyme_app::init` (`CONTEXT.md` §4.5, `core/drag-and-drop.md`).
+- **Issues:** labels, routes (`small` on `fix/NN-…`, `large` on `feature/NN-…`, each a PR that passes CI) and dependencies are in `CONTEXT.md` §10 "Issues".
 - Simplest viable MVP first. Explain the *why* of architecture, not just the code.
 - Don't pre-create empty files or folders. A component gets its folder when work on it starts.
-- **Issues:** the work queue is GitHub issues (`CONTEXT.md` §10, "Issues"). Each carries a scope (`small`, `large`, `rumination`), a priority (`p1` = others depend on it, `p5` = nice to have) and a status (`proposed`, `approved`, `experiment`); only the author promotes `proposed`. Every issue that changes the repo lands through a PR that passes CI (`.github/workflows/check.yml`), `small` on a `fix/NN-…` branch and `large` on `feature/NN-…`; `rumination` is a conversation that spawns new issues. Titles carry an order prefix (`[03] …`), dependencies are written `Depends on: [02], [05]`, and each completed issue gets a `WORKLOG.md` entry. `components.md` still records what each component is; when an issue changes a component's status, the same commit updates it.
+
+## Check
+
+Before every commit, the four lines CI runs (`.github/workflows/check.yml`):
+
+```
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo deny check
+```
+
+## Versions
+
+Every crate whose code changes bumps its `Cargo.toml` version: patch for a fix, minor for new behaviour. `build/meta/zyme-desktop` bumps when its package list changes. *`zbuild` names the `.deb` by that version, and the VM's apt loop only upgrades to a higher number.*
+
+## Records
+
+- **`WORKLOG.md`**, newest at top, written **first** and used as the PR body (`gh pr create --body-file`):
+  `## [NN] #<issue> — <title> (<date>)`, then `What` (1–2 lines), `Where` (the branch name), `Choices` (at most 5, the calls you made yourself), `Files`. No Verified lists, no measurement tables.
+- **`decisions-log.md`** takes direction changes and author rulings only, not an entry per issue.
+- **Piece files** are rewritten in place, never appended with dated addenda. Measurements go in the piece file.
+- When an issue changes a component's status, the same commit updates `components.md`.
+- **Two namespaces:** `[NN]` is the order prefix in titles and WORKLOG headings; `#NN` is the GitHub issue number.
+- `WHY-LEDGER.md` (repo root, gitignored, absent on a fresh clone) is the author's private devlog. Where it exists, add an entry after each completed issue or change of direction, newest first, in the format at its top: what changed and *why*.
 
 ## Repo layout
 
-- `crates/`: the Cargo workspace (`members = ["crates/*"]`). One crate per component, named `zyme-<slug>`. Every directory here must contain a `Cargo.toml`. Every app links `zyme-app` (the desktop language, `@zyme` in .slint). Start a new app with `build/zbuild new <slug>`, which copies `build/template/`.
-- `build/`: `zbuild` builds every packaged crate (and every no-code package in `build/meta/`: metapackages, and config packages like `zyme-terminal`) into a `.deb` in a Debian trixie container and publishes `dist/repo`. `zbuild iso` then builds the live ISO from the `live-build` recipe in `build/live/`.
-- `vm/`: `zvm` runs the QEMU Debian baseline. See `vm/README.md`.
-- `core/`, `decisions-log.md`: cross-cutting piece files and the dated decision log (`CONTEXT.md` §10). `core/distro.md` covers the baseline, the build and the preview loops.
-- `apps/`: per-app piece files. Not in the repo yet.
+- `crates/`: the Cargo workspace (`members = ["crates/*"]`), one crate per component, `zyme-<slug>`, each with a `Cargo.toml`. Every app links `zyme-app` (`@zyme` in .slint); start one with `build/zbuild new <slug>`.
+- `build/`: `zbuild` builds the packaged crates and `build/meta/` packages into `.deb`s in a trixie container and publishes `dist/repo`; `zbuild iso` builds the live ISO (`build/live/`).
+- `vm/`: `zvm` runs the QEMU baseline (`vm/README.md`).
+- `apps/`: per-app piece files. `core/`: cross-cutting piece files (`core/distro.md`: the baseline, the build, the preview loops).
 
 ## Code
 
-- Rust, edition 2024, with the toolchain pinned in `rust-toolchain.toml`.
-- Keep Clippy clean. Avoid the escape hatches: scattered `clone`, `unwrap`, bloated types.
-
-- `WORKLOG.md` contains a compact history of completed issues — read the top entries if you need recent context.
-- `WHY-LEDGER.md` (repo root, gitignored) is the author's private devlog source. Periodically (after each completed issue or batch, and after any decision that changes direction) add an entry, newest first, saying what changed and, just as much, *why*: what was wrong before, what pushed the decision, and what was given up. Follow the format at the top of the file.
+Rust, edition 2024, toolchain pinned in `rust-toolchain.toml`. Keep Clippy clean; avoid the escape hatches (scattered `clone`, `unwrap`, bloated types).

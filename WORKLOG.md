@@ -1,14 +1,27 @@
 # Work log
 
-A compact history of completed GitHub issues, newest first. Each entry:
+A compact history of completed GitHub issues, newest first. Each entry is written first and is the PR body (`CLAUDE.md` "Records"):
 
 ```
 ## [NN] #<issue> — <title> (<date>)
 What: 1–2 lines on what was done.
-Where: master / PR #N (merged) / spawned #N, #N / closed-no-action.
-Choices: decisions the executor made on its own.
+Where: the branch name (or spawned #N, #N / closed-no-action).
+Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
+
+No Verified lists, no measurement tables (measurements go in the piece file).
+
+## [134] #233 — CLAUDE.md as the one-page contract: targeted read, the check commands, the bump rule, the entry shape (2026-11-04)
+What: CLAUDE.md (58 lines) now names the targeted read, the four CI check lines, the version-bump rule and the WORKLOG entry shape, with the decisions-log, piece-file and `[NN]`/`#NN` rules; CONTEXT.md §10's work-log, session and git bullets say the same. Forward references follow the 4 November renumbering; one decisions-log entry records the audit's verdict.
+Where: fix/134-claude-md-contract
+Choices:
+- The four check commands sit in CLAUDE.md itself (one place); `core/distro.md` §7 "CI" keeps its existing description of the workflow.
+- CLAUDE.md order: read rule, rules, Check, Versions, Records, layout, code; the WHY-LEDGER instruction kept, folded into Records, as "where it exists".
+- WORKLOG.md's header template now matches the shape (`Where` the branch, at most 5 `Choices`, no Verified lists or measurement tables).
+- The renumbering was one regex pass with a dictionary over the five named files (not the gitignored WHY-LEDGER.md); the two `[132]–[134]` ranges became `[132], [133], [140]` so they don't read as a range to [140].
+- CONTEXT.md §10's additions are dated italic notes on the existing bullets (§10's own revision style); its layout tree and the rest are left for [135].
+Files: CLAUDE.md, CONTEXT.md, WORKLOG.md, decisions-log.md, components.md, apps/z.md, core/app-feel.md
 
 ## [133] #118 — zyme-canvas: the adjustment-layer engine, painted on from an empty mask (2026-11-04)
 What: `zyme-canvas` 0.21.0 holds [132]'s adjustment layers in `Piece`'s stack behind `Canvas::adjustments` (off by default; Z 0.29.0 turns it on, Promise untouched). `Canvas::add_adjustment` puts a Blur, Noise or HSV layer above the current one (current after, mask black, one step); every brush paints its mask (one step a stroke); `Canvas::adjust_effect` changes its settings live and `settle_props` makes them one step (`Step::Effect`) drawn exactly; reorder and delete as any layer; Move/Warp miss, no handles or lattice. Redraw stays exact: changes under a blur spread by its radius (`redraw`), the held flatten lays `below` in as far as blurs above read and puts `flat` back after (`flatten_held`), and a blur reaching past `EXACT_REACH` is mixed in from an averaged-down effect (`Effected`) while painted, drawn exactly at the release. Merges bake adjustment layers in. `piece::open` + `Canvas::open` reopen a `.zyme` whole; Z's Open image… does so onto an empty canvas. `zyme-format` 0.7.1: noise/HSV pass and mix threaded (same bytes), `mix_effect`. Tests: adding each type (and off adds nothing), painting in and erasing out to an all-black mask with pixels below untouched and undo/redo, Blur/Smudge on the mask and Move/Warp not applying, live edits equal to the flatten on release (blur coarse while dragging, HSV/Noise exact) with undo, exact redraws while painting at radius 6 and 80 and painting layers under/over a blur, reorder and delete, merge down/visible/flatten baking in, save/reopen round trip (and flattened with the switch off), Z save and reopen whole plus flattened import; Promise's tests unchanged.
@@ -58,7 +71,7 @@ Choices:
 - Double-click: the two presses move the value first (one step) and then the reset is another, so undo after a reset lands on the clicked value.
 - Badge renamed `hsl` → `adj`; its double-click makes that layer current (alone) and focuses the section.
 - No status line message on release (the sheet's OK had one).
-- Adjustment layers ([132]–[134]) don't exist yet, so nothing hides the section today; `has-layer` is the only gate.
+- Adjustment layers ([132], [133], [140]) don't exist yet, so nothing hides the section today; `has-layer` is the only gate.
 - Verified: fmt, Clippy (`--workspace --all-targets -D warnings`), `cargo test --workspace --locked`, Z run 6 s on Qt offscreen under a throwaway HOME. Not driven by hand or by eye: the author's desktop was live.
 Files: crates/zyme-format/{Cargo.toml,src/lib.rs}, crates/zyme-canvas/{Cargo.toml,src/piece.rs,src/canvas.rs}, crates/zyme-app/{Cargo.toml,ui/controls.slint}, crates/zyme-z/{Cargo.toml,ui/app.slint,src/main.rs,src/keys.rs,src/menus.rs,src/thumb.rs,src/export.rs,src/tests.rs}, crates/zyme-promise/{Cargo.toml,src/main.rs}, crates/zyme-thumbs/{Cargo.toml,src/lib.rs}, Cargo.lock, core/file-format.md, core/app-feel.md, apps/z.md, components.md, decisions-log.md.
 
@@ -101,7 +114,7 @@ Where: PR (fix/128-fine-grain); comment on #111.
 Choices: white noise (blue noise cancels more in the screen's 2 × 2 bilinear mix); no grain-size constant kept (`GRAIN_CELL` removed); strength 0.15, Zyme Draw's own, which shows at fit (×⅔) what 0.11 × 0.92 did with cells. No separate screen-scale preview: measured through Qt 6 offscreen, Slint's Qt renderer (and femtovg, no mipmaps) scale bilinearly, so pixel grain already shows a grain per screen pixel at about ⅔ amplitude at 0.38–0.45 (½ at exactly 0.5); the stroke paints the master, so preview and release are the same pixels. Versions: zyme-canvas 0.18.2, Z 0.25.1, Promise 0.11.2.
 Files: crates/zyme-canvas/src/reveal.rs, crates/zyme-canvas/src/tool.rs, apps/z.md, apps/promise.md, core/app-feel.md, components.md, decisions-log.md.
 
-## [127] #210 — Z: Export as PNG writes the whole canvas; layer export becomes its own item (2026-11-04)
+## [139] #210 — Z: Export as PNG writes the whole canvas; layer export becomes its own item (2026-11-04)
 What: Z 0.25.0. File ▸ Export as PNG (Mod + Shift + W) writes the whole canvas flattened (`zyme_format::flatten` of a copy of the piece, on the worker thread), canvas-sized, alpha, untrimmed, as `<piece name, or untitled>-<UTC stamp>.png`. [91]'s behaviour is File ▸ Export layer as PNG (Mod + Alt + Shift + W), unchanged. Both share the output folder, naming, collision rule, worker and confirmation; one at a time across both. A test compares the written PNG with `zyme-format`'s flatten of a masked, multiplied, HSL-shifted, part-opacity piece with a hidden layer; [91]'s test runs on the layer item.
 Where: PR (fix/127-export-whole-canvas)
 Choices:
@@ -124,13 +137,13 @@ Files: crates/zyme-files/src/look.rs, crates/zyme-look/src/{main,tests}.rs, crat
 
 ## [137] #217 — Which terminal tools ship in the image (2026-11-04)
 What: Rumination settled: a `zyme-tools` metapackage with the image-making core, terminal comforts and fetching tools, with shell init for zoxide and fzf.
-Where: spawned #218 ([138])
+Where: spawned #218 ([143])
 Choices: —
 Files: decisions-log.md
 
 ## [77] #120 — Settings: the OS's settings app, its first minimal list (2026-11-04)
 What: Rumination settled: Settings is its own app, with the store in settings.json and a wayfire.ini generated from the packaged base. v1 areas: Displays, Network (nmcli), Background + Sound (wpctl), Input + Windows & keys.
-Where: spawned #219 ([139]), #220 ([140]), #221 ([141]), #222 ([142]), #223 ([143])
+Where: spawned #219 ([144]), #220 ([145]), #221 ([146]), #222 ([147]), #223 ([148])
 Choices: —
 Files: decisions-log.md, CONTEXT.md
 
