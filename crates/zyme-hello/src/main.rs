@@ -42,5 +42,12 @@ fn main() -> Result<(), slint::PlatformError> {
     hello.set_version(version.into());
     let lines: Vec<SharedString> = lines.into_iter().map(SharedString::from).collect();
     hello.set_adapters(ModelRc::new(VecModel::from(lines)));
+    hello.on_quit(|| {
+        // Only fails with no event loop running, when there's nothing to quit.
+        let _ = slint::quit_event_loop();
+    });
     hello.run()
 }
+
+#[cfg(test)]
+mod tests;

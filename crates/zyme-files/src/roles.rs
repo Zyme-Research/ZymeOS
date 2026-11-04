@@ -95,7 +95,7 @@ impl Roles {
                     label: app_name(slug).into(),
                     shortcut: if here { "✓".into() } else { Default::default() },
                     enabled: true,
-                    separator: false,
+                    ..Default::default()
                 })
             })
             .collect()

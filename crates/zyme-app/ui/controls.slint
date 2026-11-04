@@ -175,15 +175,340 @@ export component ZField inherits Rectangle {
     }
 }
 
-// One line of a ZMenu. `id` is what `chosen` reports; `shortcut` is only a
-// hint drawn on the right ("Ctrl+C"), the app still handles the key itself.
-// A separator is a hairline between groups; its other fields are ignored.
+
+// A line of a submenu: what a ZMenuItem is, less a submenu of its own.
+// Submenus go one level deep: a Slint struct can't hold itself.
+export struct ZSubmenuItem {
+    id: string,
+    label: string,
+    shortcut: string,
+    enabled: bool,
+    separator: bool,
+}
+
+// One line of a ZMenu, or of a ZMenuBar's menu. `id` is what `chosen`
+// reports; `shortcut` is only a hint drawn on the right
+// (`Theme.mod-name + "+C"`, the Keys sheet's name for Mod), the app still
+// handles the key itself. A separator is a hairline between groups; its other
+// fields are ignored. An item with a `submenu` opens it beside the menu (▸
+// drawn where a shortcut would be) rather than being chosen, so its own `id`
+// is never reported; its lines' ids are.
 export struct ZMenuItem {
     id: string,
     label: string,
     shortcut: string,
     enabled: bool,
     separator: bool,
+    submenu: [ZSubmenuItem],
+}
+
+// Where a menu's keyboard and pointer are: the highlighted item, the item
+// whose submenu shows, and the highlighted line in that submenu; -1 for none.
+struct MenuAt {
+    highlight: int,
+    sub: int,
+    sub-highlight: int,
+}
+
+// What a key did in a menu: where it is now; an item chosen (`id`); the menu
+// to close (Escape); or a step past its edge, -1 Left and 1 Right, which a
+// menu bar takes to the neighbouring menu and a right-click menu ignores.
+struct MenuKey {
+    at: MenuAt,
+    choose: bool,
+    id: string,
+    close: bool,
+    step: int,
+}
+
+// The rules ZMenu and ZMenuBar share, as pure functions of the items, so
+// both menus move, open submenus and choose alike.
+global MenuRules {
+    public pure function usable(items: [ZMenuItem], index: int) -> bool {
+        index >= 0 && index < items.length && items[index].enabled && !items[index].separator
+    }
+
+    // The item opens a submenu rather than being chosen.
+    public pure function opens(items: [ZMenuItem], index: int) -> bool {
+        usable(items, index) && items[index].submenu.length > 0
+    }
+
+    public pure function sub-usable(items: [ZSubmenuItem], index: int) -> bool {
+        index >= 0 && index < items.length && items[index].enabled && !items[index].separator
+    }
+
+    pure function wrap(length: int, index: int) -> int {
+        mod(index + 64 * length, max(length, 1))
+    }
+
+    // The next usable item from `from` in direction `dir`, wrapping; -1 when
+    // there's none. Slint functions can't loop or recurse, so it looks a fixed
+    // eight steps ahead: more than any menu has disabled items in a row.
+    public pure function seek(items: [ZMenuItem], from: int, dir: int) -> int {
+        let n = items.length;
+        if usable(items, wrap(n, from + dir)) { return wrap(n, from + dir); }
+        if usable(items, wrap(n, from + 2 * dir)) { return wrap(n, from + 2 * dir); }
+        if usable(items, wrap(n, from + 3 * dir)) { return wrap(n, from + 3 * dir); }
+        if usable(items, wrap(n, from + 4 * dir)) { return wrap(n, from + 4 * dir); }
+        if usable(items, wrap(n, from + 5 * dir)) { return wrap(n, from + 5 * dir); }
+        if usable(items, wrap(n, from + 6 * dir)) { return wrap(n, from + 6 * dir); }
+        if usable(items, wrap(n, from + 7 * dir)) { return wrap(n, from + 7 * dir); }
+        if usable(items, wrap(n, from + 8 * dir)) { return wrap(n, from + 8 * dir); }
+        -1
+    }
+
+    // `seek` over a submenu's lines.
+    public pure function sub-seek(items: [ZSubmenuItem], from: int, dir: int) -> int {
+        let n = items.length;
+        if sub-usable(items, wrap(n, from + dir)) { return wrap(n, from + dir); }
+        if sub-usable(items, wrap(n, from + 2 * dir)) { return wrap(n, from + 2 * dir); }
+        if sub-usable(items, wrap(n, from + 3 * dir)) { return wrap(n, from + 3 * dir); }
+        if sub-usable(items, wrap(n, from + 4 * dir)) { return wrap(n, from + 4 * dir); }
+        if sub-usable(items, wrap(n, from + 5 * dir)) { return wrap(n, from + 5 * dir); }
+        if sub-usable(items, wrap(n, from + 6 * dir)) { return wrap(n, from + 6 * dir); }
+        if sub-usable(items, wrap(n, from + 7 * dir)) { return wrap(n, from + 7 * dir); }
+        if sub-usable(items, wrap(n, from + 8 * dir)) { return wrap(n, from + 8 * dir); }
+        -1
+    }
+
+    // One step of the highlight; with nothing highlighted, Down starts at the
+    // top and Up at the bottom. It stays put where nothing is usable.
+    pure function moved(items: [ZMenuItem], highlight: int, dir: int) -> int {
+        let next = seek(items, highlight >= 0 ? highlight : dir > 0 ? -1 : items.length, dir);
+        next >= 0 ? next : highlight
+    }
+
+    pure function sub-moved(items: [ZSubmenuItem], highlight: int, dir: int) -> int {
+        let next = sub-seek(items, highlight >= 0 ? highlight : dir > 0 ? -1 : items.length, dir);
+        next >= 0 ? next : highlight
+    }
+
+    // A key pressed in a menu. In a submenu, Up and Down move over its lines,
+    // Enter chooses, and Left or Escape go back to the menu; in the menu, Up
+    // and Down move (wrapping, skipping separators and disabled items), Home
+    // and End jump, Right or Enter open a submenu with its first line
+    // highlighted, Enter chooses anything else, and Escape closes. Right in a
+    // submenu, Right on an item without one, and Left in the menu step past
+    // its edge. Tab and Shift+Tab move as Down and Up.
+    public pure function key(items: [ZMenuItem], at: MenuAt, text: string, shift: bool) -> MenuKey {
+        let down = text == Key.DownArrow || (text == Key.Tab && !shift);
+        let up = text == Key.UpArrow || text == Key.Backtab || (text == Key.Tab && shift);
+        let enter = text == Key.Return || text == " ";
+        if at.sub >= 0 {
+            let sub = items[at.sub].submenu;
+            if text == Key.Escape || text == Key.LeftArrow {
+                return { at: { highlight: at.highlight, sub: -1, sub-highlight: -1 } };
+            }
+            if text == Key.RightArrow {
+                return { at: at, step: 1 };
+            }
+            if down || up {
+                return { at: { highlight: at.highlight, sub: at.sub, sub-highlight: sub-moved(sub, at.sub-highlight, down ? 1 : -1) } };
+            }
+            if text == Key.Home || text == Key.End {
+                return { at: { highlight: at.highlight, sub: at.sub, sub-highlight: text == Key.Home ? sub-seek(sub, -1, 1) : sub-seek(sub, sub.length, -1) } };
+            }
+            if enter && sub-usable(sub, at.sub-highlight) {
+                return { at: at, choose: true, id: sub[at.sub-highlight].id };
+            }
+            return { at: at };
+        }
+        if text == Key.Escape {
+            return { at: at, close: true };
+        }
+        if (text == Key.RightArrow || enter) && opens(items, at.highlight) {
+            return { at: { highlight: at.highlight, sub: at.highlight, sub-highlight: sub-seek(items[at.highlight].submenu, -1, 1) } };
+        }
+        if text == Key.RightArrow {
+            return { at: at, step: 1 };
+        }
+        if text == Key.LeftArrow {
+            return { at: at, step: -1 };
+        }
+        if down || up {
+            return { at: { highlight: moved(items, at.highlight, down ? 1 : -1), sub: -1, sub-highlight: -1 } };
+        }
+        if text == Key.Home || text == Key.End {
+            return { at: { highlight: text == Key.Home ? seek(items, -1, 1) : seek(items, items.length, -1), sub: -1, sub-highlight: -1 } };
+        }
+        if enter && usable(items, at.highlight) {
+            return { at: at, choose: true, id: items[at.highlight].id };
+        }
+        { at: at }
+    }
+}
+
+// One line of a menu panel: the label, and on the right the key or ▸.
+component MenuLine inherits Rectangle {
+    in property <string> label;
+    in property <string> shortcut;
+    in property <bool> enabled;
+    in property <bool> separator;
+    // It opens a submenu: ▸ where the key would be.
+    in property <bool> opens;
+    in property <bool> highlighted;
+    in property <length> row-height: 26px;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+
+    // The line's text sets the menu's width.
+    min-width: line.preferred-width;
+    height: root.separator ? 9px : root.row-height;
+    background: root.highlighted ? Theme.wash : transparent;
+
+    line := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 24px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.separator ? "" : root.label;
+            font-size: Theme.text-sm;
+            color: root.enabled ? Theme.ink : Theme.muted;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.separator ? "" : root.opens ? "▸" : root.shortcut;
+            font-family: Theme.mono;
+            font-size: root.opens ? Theme.text-sm : Theme.text-xs;
+            color: root.opens && root.enabled ? Theme.ink : Theme.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.separator: Rectangle {
+        x: 0;
+        width: parent.width;
+        height: Theme.hairline;
+        background: Theme.line;
+    }
+
+    // A line for assistive technology (and the tests); a separator isn't one.
+    if !root.separator: Rectangle {
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-enabled: root.enabled;
+        accessible-action-default => { root.clicked(); }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled && !root.separator;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The panel a menu draws: its items, and the submenu of the one that has it
+// open, beside it. Where the keyboard and pointer are (`highlight`, `sub`,
+// `sub-highlight`) belongs to the menu that owns the panel; the pointer moves
+// them here, the menu's keys through MenuRules.key.
+component MenuPanel inherits Rectangle {
+    in property <[ZMenuItem]> items;
+    in-out property <int> highlight: -1;
+    in-out property <int> sub: -1;
+    in-out property <int> sub-highlight: -1;
+    // How much of the window lies right of the panel, and its top and bottom
+    // edges in the panel's coordinates, so a submenu opens left where it
+    // wouldn't fit on the right and stays inside the window.
+    in property <length> room-right;
+    in property <length> top;
+    in property <length> bottom;
+    callback chosen(id: string);
+
+    width: max(176px, rows.preferred-width);
+    height: rows.preferred-height;
+    background: Theme.ground;
+    border-width: Theme.hairline;
+    border-color: Theme.line;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: Theme.scrim;
+
+    // Presses on the panel itself (padding, separators) stay here.
+    TouchArea { }
+
+    rows := VerticalLayout {
+        padding: 4px;
+
+        for item[index] in root.items: MenuLine {
+            label: item.label;
+            shortcut: item.shortcut;
+            opens: item.submenu.length > 0;
+            enabled: item.enabled;
+            separator: item.separator;
+            highlighted: index == root.highlight;
+            // The pointer on an item highlights it and opens its submenu,
+            // or closes another's; leaving it for its own submenu keeps it
+            // highlighted.
+            changed hovered => {
+                if self.hovered {
+                    root.highlight = index;
+                    if MenuRules.opens(root.items, index) {
+                        if root.sub != index {
+                            root.sub = index;
+                            root.sub-highlight = -1;
+                        }
+                    } else {
+                        root.sub = -1;
+                        root.sub-highlight = -1;
+                    }
+                } else if root.highlight == index && root.sub != index {
+                    root.highlight = -1;
+                }
+            }
+            clicked => {
+                if MenuRules.opens(root.items, index) {
+                    root.highlight = index;
+                    root.sub = index;
+                    root.sub-highlight = -1;
+                } else if MenuRules.usable(root.items, index) {
+                    root.chosen(item.id);
+                }
+            }
+
+            // The submenu, beside the item: right of the panel, or left of
+            // it where the window ends; level with the item, or raised to
+            // stay inside the window.
+            if index == root.sub: Rectangle {
+                property <[ZSubmenuItem]> lines: item.submenu;
+                x: root.room-right >= self.width ? parent.width + 4px : -4px - self.width;
+                y: max(root.top - parent.y, min(-4px, root.bottom - parent.y - self.height));
+                width: max(160px, sub-rows.preferred-width);
+                height: sub-rows.preferred-height;
+                background: Theme.ground;
+                border-width: Theme.hairline;
+                border-color: Theme.line;
+                drop-shadow-blur: 16px;
+                drop-shadow-color: Theme.scrim;
+
+                TouchArea { }
+
+                sub-rows := VerticalLayout {
+                    padding: 4px;
+
+                    for line[at] in parent.lines: MenuLine {
+                        label: line.label;
+                        shortcut: line.shortcut;
+                        enabled: line.enabled;
+                        separator: line.separator;
+                        highlighted: at == root.sub-highlight;
+                        changed hovered => {
+                            if self.hovered {
+                                root.sub-highlight = at;
+                            } else if root.sub-highlight == at {
+                                root.sub-highlight = -1;
+                            }
+                        }
+                        clicked => {
+                            if MenuRules.sub-usable(item.submenu, at) {
+                                root.chosen(line.id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // The right-click menu, drawn inside the window that opens it.
@@ -198,9 +523,10 @@ export struct ZMenuItem {
 // It opens at the pointer, flips left or up where it would cross the window's
 // edge, and closes on a choice, Escape, or a press outside it. Up and Down
 // move over the enabled items (wrapping, skipping separators), Home and End
-// jump, Enter chooses. Choosing closes it first and then reports
-// `chosen(id)`, so `closed` can hand the keyboard back before the action
-// runs. Every way of closing calls `closed`.
+// jump, Enter chooses; an item with a submenu opens it on hover, Right or
+// Enter, and Left or Escape go back (MenuRules.key). Choosing closes it first
+// and then reports `chosen(id)`, so `closed` can hand the keyboard back
+// before the action runs. Every way of closing calls `closed`.
 export component ZMenu inherits Rectangle {
     in property <[ZMenuItem]> items;
     out property <bool> is-open;
@@ -211,13 +537,15 @@ export component ZMenu inherits Rectangle {
     property <length> at-x;
     property <length> at-y;
     property <int> highlight: -1;
-    property <length> row-height: 26px;
-    property <length> gap-height: 9px;
+    property <int> sub: -1;
+    property <int> sub-highlight: -1;
 
     public function open(x: length, y: length) {
         root.at-x = x - root.absolute-position.x;
         root.at-y = y - root.absolute-position.y;
         root.highlight = -1;
+        root.sub = -1;
+        root.sub-highlight = -1;
         root.is-open = true;
         keys.focus();
     }
@@ -226,48 +554,15 @@ export component ZMenu inherits Rectangle {
         if root.is-open {
             root.is-open = false;
             root.highlight = -1;
+            root.sub = -1;
+            root.sub-highlight = -1;
             root.closed();
         }
     }
 
-    function usable(index: int) -> bool {
-        index >= 0 && index < root.items.length && root.items[index].enabled && !root.items[index].separator
-    }
-
-    function wrap(index: int) -> int {
-        mod(index + 64 * root.items.length, max(root.items.length, 1))
-    }
-
-    // The next usable item from `from` in direction `dir`, wrapping; -1 when
-    // there's none. Slint functions can't loop or recurse, so it looks a fixed
-    // eight steps ahead: more than any menu has disabled items in a row.
-    function seek(from: int, dir: int) -> int {
-        if root.usable(root.wrap(from + dir)) { return root.wrap(from + dir); }
-        if root.usable(root.wrap(from + 2 * dir)) { return root.wrap(from + 2 * dir); }
-        if root.usable(root.wrap(from + 3 * dir)) { return root.wrap(from + 3 * dir); }
-        if root.usable(root.wrap(from + 4 * dir)) { return root.wrap(from + 4 * dir); }
-        if root.usable(root.wrap(from + 5 * dir)) { return root.wrap(from + 5 * dir); }
-        if root.usable(root.wrap(from + 6 * dir)) { return root.wrap(from + 6 * dir); }
-        if root.usable(root.wrap(from + 7 * dir)) { return root.wrap(from + 7 * dir); }
-        if root.usable(root.wrap(from + 8 * dir)) { return root.wrap(from + 8 * dir); }
-        -1
-    }
-
-    function move(dir: int) {
-        // With nothing highlighted, Down starts at the top and Up at the bottom.
-        let from = root.highlight >= 0 ? root.highlight : dir > 0 ? -1 : root.items.length;
-        let next = root.seek(from, dir);
-        if next >= 0 {
-            root.highlight = next;
-        }
-    }
-
-    function choose(index: int) {
-        if root.usable(index) {
-            let id = root.items[index].id;
-            root.close();
-            root.chosen(id);
-        }
+    function choose(id: string) {
+        root.close();
+        root.chosen(id);
     }
 
     visible: root.is-open;
@@ -278,18 +573,15 @@ export component ZMenu inherits Rectangle {
 
         // While open it takes every key, so the app's shortcuts wait.
         key-pressed(event) => {
-            if event.text == Key.Escape {
+            let step = MenuRules.key(root.items, { highlight: root.highlight, sub: root.sub, sub-highlight: root.sub-highlight }, event.text, event.modifiers.shift);
+            if step.close {
                 root.close();
-            } else if event.text == Key.DownArrow || (event.text == Key.Tab && !event.modifiers.shift) {
-                root.move(1);
-            } else if event.text == Key.UpArrow || event.text == Key.Backtab {
-                root.move(-1);
-            } else if event.text == Key.Home {
-                root.highlight = root.seek(-1, 1);
-            } else if event.text == Key.End {
-                root.highlight = root.seek(root.items.length, -1);
-            } else if event.text == Key.Return || event.text == " " {
-                root.choose(root.highlight);
+            } else if step.choose {
+                root.choose(step.id);
+            } else {
+                root.highlight = step.at.highlight;
+                root.sub = step.at.sub;
+                root.sub-highlight = step.at.sub-highlight;
             }
             accept
         }
@@ -303,72 +595,202 @@ export component ZMenu inherits Rectangle {
             }
         }
 
-        panel := Rectangle {
-            width: max(176px, rows.preferred-width);
-            height: rows.preferred-height;
+        panel := MenuPanel {
             // At the pointer, or flipped to the other side of it where it would
             // leave the window; pinned inside when the window is smaller still.
             x: clamp(root.at-x + self.width > root.width ? root.at-x - self.width : root.at-x, 0, max(root.width - self.width, 0));
             y: clamp(root.at-y + self.height > root.height ? root.at-y - self.height : root.at-y, 0, max(root.height - self.height, 0));
-            background: Theme.ground;
-            border-width: Theme.hairline;
-            border-color: Theme.line;
-            drop-shadow-blur: 16px;
-            drop-shadow-color: Theme.scrim;
+            items: root.items;
+            highlight <=> root.highlight;
+            sub <=> root.sub;
+            sub-highlight <=> root.sub-highlight;
+            room-right: root.width - self.x - self.width;
+            top: -self.y;
+            bottom: root.height - self.y;
+            chosen(id) => { root.choose(id); }
+        }
+    }
+}
 
-            // Presses on the panel itself (padding, separators) stay here.
-            TouchArea { }
+// One menu of a ZMenuBar: its title on the bar, and its items.
+export struct ZMenuBarMenu {
+    title: string,
+    items: [ZMenuItem],
+}
 
-            rows := VerticalLayout {
-                padding: 4px;
+// The menu bar: a row of titles, each opening its menu below it. Drawn inside
+// the window like ZMenu (no native menu), so it is the same on Linux, macOS
+// and Windows and in the shell's surfaces.
+//
+// Like ZMenu it is an overlay: place it last in the window, filling it at x 0,
+// y 0, so its menus draw over everything. Its titles sit at `bar-x`, `bar-y`
+// in window coordinates (the window's top left unless set): make room for
+// them in the window's own top bar, `bar-width` wide and `bar-height` tall,
+// and point `bar-x` and `bar-y` at that room's `absolute-position`. Outside
+// its titles and an open menu it takes no pointer events.
+//
+// A press on a title opens its menu, and again closes it; while one is open,
+// the pointer on another title switches to it. A press outside, Escape, or a
+// choice closes it. The keys are ZMenu's (MenuRules.key), and Left and Right
+// past a menu's edge go to the menu beside it, wrapping, with its first item
+// highlighted. From the keyboard, `open-by-keys(0)` opens the first menu with
+// its first item highlighted: an app calls it on F10. As in ZMenu, choosing
+// closes first and then reports `chosen(id)`, and every way of closing calls
+// `closed`: give the keyboard back there, to where it was before (the canvas,
+// in Z), since opening took it.
+export component ZMenuBar inherits Rectangle {
+    in property <[ZMenuBarMenu]> menus;
+    in property <length> bar-x;
+    in property <length> bar-y;
+    out property <length> bar-width: titles.preferred-width;
+    out property <length> bar-height: Theme.control;
+    // The open menu, or -1.
+    out property <int> open-menu: -1;
+    callback chosen(id: string);
+    callback closed();
 
-                for item[index] in root.items: Rectangle {
-                    // The row's text sets the menu's width.
-                    min-width: line.preferred-width;
-                    height: item.separator ? root.gap-height : root.row-height;
-                    background: index == root.highlight ? Theme.wash : transparent;
+    property <int> highlight: -1;
+    property <int> sub: -1;
+    property <int> sub-highlight: -1;
+    property <[ZMenuItem]> items: root.menus[root.open-menu].items;
 
-                    line := HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        spacing: 24px;
+    // Opens a menu as the pointer does: nothing highlighted.
+    public function open(index: int) {
+        if index >= 0 && index < root.menus.length {
+            root.open-menu = index;
+            root.highlight = -1;
+            root.sub = -1;
+            root.sub-highlight = -1;
+            keys.focus();
+        }
+    }
 
-                        Text {
-                            horizontal-stretch: 1;
-                            text: item.separator ? "" : item.label;
-                            font-size: Theme.text-sm;
-                            color: item.enabled ? Theme.ink : Theme.muted;
-                            vertical-alignment: center;
+    // Opens a menu as the keyboard does: its first usable item highlighted.
+    public function open-by-keys(index: int) {
+        root.open(index);
+        root.highlight = MenuRules.seek(root.items, -1, 1);
+    }
+
+    public function close() {
+        if root.open-menu >= 0 {
+            root.open-menu = -1;
+            root.highlight = -1;
+            root.sub = -1;
+            root.sub-highlight = -1;
+            root.closed();
+        }
+    }
+
+    function choose(id: string) {
+        root.close();
+        root.chosen(id);
+    }
+
+    function wrap(index: int) -> int {
+        mod(index + root.menus.length, max(root.menus.length, 1))
+    }
+
+    // Takes the keys while a menu is open, so the app's shortcuts wait. It
+    // has no size: the pointer goes to the titles and menus.
+    keys := FocusScope {
+        width: 0;
+        height: 0;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if root.open-menu < 0 {
+                return reject;
+            }
+            let step = MenuRules.key(root.items, { highlight: root.highlight, sub: root.sub, sub-highlight: root.sub-highlight }, event.text, event.modifiers.shift);
+            if step.close {
+                root.close();
+            } else if step.choose {
+                root.choose(step.id);
+            } else if step.step != 0 {
+                root.open-by-keys(root.wrap(root.open-menu + step.step));
+            } else {
+                root.highlight = step.at.highlight;
+                root.sub = step.at.sub;
+                root.sub-highlight = step.at.sub-highlight;
+            }
+            accept
+        }
+    }
+
+    // While a menu is open, a press anywhere outside it and the titles closes
+    // it, and goes no further.
+    TouchArea {
+        enabled: root.open-menu >= 0;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.close();
+            }
+        }
+    }
+
+    titles := HorizontalLayout {
+        x: root.bar-x - root.absolute-position.x;
+        y: root.bar-y - root.absolute-position.y;
+        width: self.preferred-width;
+        height: root.bar-height;
+
+        for menu[index] in root.menus: Rectangle {
+            // Where the title is in the bar's own coordinates, for its menu.
+            property <length> at-x: self.absolute-position.x - root.absolute-position.x;
+            property <length> at-y: self.absolute-position.y - root.absolute-position.y;
+            min-width: title.preferred-width + 20px;
+            background: index == root.open-menu || touch.has-hover ? Theme.wash : transparent;
+            accessible-role: button;
+            accessible-label: menu.title;
+            accessible-expandable: true;
+            accessible-expanded: index == root.open-menu;
+            accessible-action-default => {
+                if index == root.open-menu { root.close(); } else { root.open-by-keys(index); }
+            }
+
+            title := Text {
+                text: menu.title;
+                font-family: Theme.mono;
+                font-size: Theme.text-sm;
+                color: Theme.ink;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                // Opened on the press, as menus do; a press on the open
+                // title closes it.
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                        if index == root.open-menu {
+                            root.close();
+                        } else {
+                            root.open(index);
                         }
-                        Text {
-                            text: item.separator ? "" : item.shortcut;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
-                        }
-                    }
-
-                    if item.separator: Rectangle {
-                        x: 0;
-                        width: parent.width;
-                        height: Theme.hairline;
-                        background: Theme.line;
-                    }
-
-                    if !item.separator: TouchArea {
-                        enabled: item.enabled;
-                        changed has-hover => {
-                            if self.has-hover {
-                                root.highlight = index;
-                            } else if root.highlight == index {
-                                root.highlight = -1;
-                            }
-                        }
-                        clicked => { root.choose(index); }
                     }
                 }
+                changed has-hover => {
+                    if self.has-hover && root.open-menu >= 0 && root.open-menu != index {
+                        root.open(index);
+                    }
+                }
+            }
+
+            // Its menu, under the title, kept inside the window. Below the
+            // bar, it overlaps no title, so drawing before the titles to its
+            // right hides nothing.
+            if index == root.open-menu: MenuPanel {
+                x: max(min(0, root.width - parent.at-x - self.width), -parent.at-x);
+                y: parent.height + 4px;
+                items: root.items;
+                highlight <=> root.highlight;
+                sub <=> root.sub;
+                sub-highlight <=> root.sub-highlight;
+                room-right: root.width - parent.at-x - self.x - self.width;
+                top: -parent.at-y - self.y;
+                bottom: root.height - parent.at-y - self.y;
+                chosen(id) => { root.choose(id); }
             }
         }
     }

@@ -1,6 +1,6 @@
 [package]
 name = "zyme-hello"
-version = "0.3.1"
+version = "0.4.0"
 description = "Zyme OS smoke test: lists the GPUs wgpu can see, on the console or in a window"
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,11 @@ pollster = "1"
 # desktop language and the window setup.
 slint.workspace = true
 zyme-app.workspace = true
+
+[dev-dependencies]
+# The window driven headless: the menu bar's open, switch and close.
+# Pinned to the exact Slint it tests.
+i-slint-backend-testing = "=1.18.1"
 
 [build-dependencies]
 slint-build.workspace = true

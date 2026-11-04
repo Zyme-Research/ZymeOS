@@ -31,6 +31,10 @@ export global Theme {
     out property <length> tracking-label: 0.064 * 11px;
 
     out property <duration> border-motion: 120ms;
+
+    // Mod's name in key hints, as the Keys sheet writes it (`zyme_canvas::MOD`):
+    // Cmd on macOS, Ctrl elsewhere. A menu's `shortcut: Theme.mod-name + "+S"`.
+    out property <string> mod-name: Platform.os == OperatingSystemType.macos ? "Cmd" : "Ctrl";
 }
 
 // The base of every app window: the ground and the house font. An app's own

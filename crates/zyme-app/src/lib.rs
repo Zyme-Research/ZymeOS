@@ -5,7 +5,7 @@
 //! build script maps it; `build/template/` writes that script). It provides
 //! `Theme` (the tokens), `AppWindow` (the base every app window inherits) and the
 //! embedded fonts, and in `@zyme/controls.slint` the shared controls: `ZButton`,
-//! `ZSlider`, `ZField` and `ZMenu`, the right-click menu; and in
+//! `ZSlider`, `ZField`, `ZMenu`, the right-click menu, and `ZMenuBar`; and in
 //! `@zyme/canvas.slint` the canvas on screen for the apps on `zyme-canvas`
 //! (`CanvasView`, filled through its `CanvasState` by
 //! `zyme_canvas::canvas_glue!`). The Rust side is
@@ -45,6 +45,50 @@
 //! ```
 //!
 //! `zyme-files` is the first app to use it (`crates/zyme-files/ui/app.slint`).
+//! An item with a `submenu` (a list of `ZSubmenuItem`s, one level deep) opens
+//! it beside the menu instead of being chosen.
+//!
+//! # The menu bar
+//!
+//! `ZMenuBar` is a row of titles, each opening a menu of `ZMenuItem`s under
+//! it, drawn inside the window as `ZMenu` is (no native menu, so it looks the
+//! same everywhere). It is an overlay too: put it last in the window, filling
+//! it, make room for its titles in the top bar, and point `bar-x`/`bar-y` at
+//! that room. Items are bound to the app's properties, so they enable and
+//! disable themselves as its state changes. `Theme.mod-name` names Mod in the
+//! key hints as the Keys sheet does. The app opens it from the keyboard on F10
+//! with `open-by-keys(0)`, and `closed` hands the keyboard back:
+//!
+//! ```slint
+//! import { Theme } from "@zyme/theme.slint";
+//! import { ZMenuBar } from "@zyme/controls.slint";
+//!
+//! // In the top bar:
+//! slot := Rectangle { width: menubar.bar-width; height: menubar.bar-height; }
+//!
+//! // Last in the window:
+//! menubar := ZMenuBar {
+//!     width: parent.width;
+//!     height: parent.height;
+//!     bar-x: slot.absolute-position.x;
+//!     bar-y: slot.absolute-position.y;
+//!     menus: [
+//!         { title: "File", items: [
+//!             { id: "save", label: "Save", shortcut: Theme.mod-name + "+S", enabled: root.can-save },
+//!         ] },
+//!         { title: "Image", items: [
+//!             { id: "mirror", label: "Mirror", enabled: true, submenu: [
+//!                 { id: "mirror-h", label: "Horizontally", enabled: true },
+//!                 { id: "mirror-v", label: "Vertically", enabled: true },
+//!             ] },
+//!         ] },
+//!     ];
+//!     closed => { keys.focus(); }
+//!     chosen(id) => { root.menu-chosen(id); }
+//! }
+//! ```
+//!
+//! `zyme-hello` shows one (`crates/zyme-hello/ui/hello.slint`).
 
 use std::ffi::OsStr;
 use std::io;

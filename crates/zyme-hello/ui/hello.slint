@@ -1,49 +1,167 @@
 // The window `zyme-hello --window` opens: the same GPU list, in the desktop
-// language.
+// language, under a small menu bar that shows the `@zyme` ZMenuBar at work
+// (its menus change how the list is shown).
 import { Theme, AppWindow } from "@zyme/theme.slint";
+import { ZMenuBar } from "@zyme/controls.slint";
 
 export component Hello inherits AppWindow {
     in property <string> version;
     in property <[string]> adapters;
+    // What the menu bar last chose, said under the list.
+    out property <string> said;
+    // The open menu, or -1.
+    out property <int> open-menu: menubar.open-menu;
+    // File ▸ Quit, or Mod+Q.
+    callback quit();
+
+    // What the menus change.
+    property <length> list-size: Theme.text-sm;
+    property <bool> show-version: true;
 
     title: "Zyme Hello";
     preferred-width: 520px;
-    preferred-height: 280px;
+    preferred-height: 320px;
 
-    VerticalLayout {
-        padding: 24px;
-        spacing: 12px;
-        alignment: start;
-
-        Text {
-            text: "ZYME HELLO";
-            font-size: Theme.text-xs;
-            letter-spacing: Theme.tracking-label;
-            color: Theme.muted;
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            // F10 opens the menu bar from the keyboard.
+            if event.text == Key.F10 {
+                menubar.open-by-keys(0);
+                return accept;
+            }
+            if event.modifiers.control && event.text == "q" {
+                root.quit();
+                return accept;
+            }
+            reject
         }
 
-        Text {
-            text: "Launched from the start menu. The GPUs wgpu can see:";
-            font-size: Theme.text-md;
-            color: Theme.ink;
-            wrap: word-wrap;
+        VerticalLayout {
+            // The top bar, as tall as Z's and Promise's, with room for the
+            // menu bar's titles.
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 14px;
+                padding-right: 16px;
+
+                VerticalLayout {
+                    alignment: center;
+                    slot := Rectangle {
+                        width: menubar.bar-width;
+                        height: menubar.bar-height;
+                    }
+                }
+                Rectangle { }
+            }
+
+            Rectangle { height: Theme.hairline; background: Theme.line; }
+
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                alignment: start;
+
+                Text {
+                    text: "ZYME HELLO";
+                    font-size: Theme.text-xs;
+                    letter-spacing: Theme.tracking-label;
+                    color: Theme.muted;
+                }
+
+                Text {
+                    text: "Launched from the start menu. The GPUs wgpu can see:";
+                    font-size: Theme.text-md;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+
+                for adapter in root.adapters: Text {
+                    text: adapter;
+                    font-family: Theme.mono;
+                    font-size: root.list-size;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+
+                if root.show-version: Text {
+                    text: root.version;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                }
+
+                Text {
+                    text: root.said;
+                    font-size: Theme.text-sm;
+                    color: Theme.muted;
+                }
+            }
         }
+    }
 
-        Rectangle { height: Theme.hairline; background: Theme.line; }
-
-        for adapter in root.adapters: Text {
-            text: adapter;
-            font-family: Theme.mono;
-            font-size: Theme.text-sm;
-            color: Theme.ink;
-            wrap: word-wrap;
-        }
-
-        Text {
-            text: root.version;
-            font-family: Theme.mono;
-            font-size: Theme.text-xs;
-            color: Theme.muted;
+    // Last, so its menus draw over everything; its titles sit in the top
+    // bar's room for them.
+    menubar := ZMenuBar {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        bar-x: slot.absolute-position.x;
+        bar-y: slot.absolute-position.y;
+        menus: [
+            {
+                title: "File",
+                items: [
+                    { id: "quit", label: "Quit", shortcut: Theme.mod-name + "+Q", enabled: true },
+                ],
+            },
+            {
+                title: "View",
+                items: [
+                    {
+                        id: "text-size",
+                        label: "Text size",
+                        enabled: true,
+                        submenu: [
+                            { id: "small", label: "Small", shortcut: root.list-size == Theme.text-xs ? "✓" : "", enabled: true },
+                            { id: "medium", label: "Medium", shortcut: root.list-size == Theme.text-sm ? "✓" : "", enabled: true },
+                            { id: "large", label: "Large", shortcut: root.list-size == Theme.text-md ? "✓" : "", enabled: true },
+                        ],
+                    },
+                    // Only when there's something to reset.
+                    { id: "reset", label: "Reset text size", enabled: root.list-size != Theme.text-sm },
+                    { separator: true },
+                    { id: "version", label: root.show-version ? "Hide version" : "Show version", enabled: true },
+                    // Never here: a disabled item, as it shows.
+                    { id: "full-screen", label: "Full screen", shortcut: "F11", enabled: false },
+                ],
+            },
+            {
+                title: "Help",
+                items: [
+                    { id: "about", label: "About Zyme Hello", enabled: true },
+                ],
+            },
+        ];
+        closed => { keys.focus(); }
+        chosen(id) => {
+            root.said = "Chose " + id + ".";
+            if id == "quit" {
+                root.quit();
+            } else if id == "small" {
+                root.list-size = Theme.text-xs;
+            } else if id == "medium" || id == "reset" {
+                root.list-size = Theme.text-sm;
+            } else if id == "large" {
+                root.list-size = Theme.text-md;
+            } else if id == "version" {
+                root.show-version = !root.show-version;
+            } else if id == "about" {
+                root.said = "Zyme Hello: the smoke test that names the GPUs.";
+            }
         }
     }
 }
