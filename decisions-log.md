@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-11-03 — Hue, saturation and lightness are a live property of each layer
+
+*[122] (#182), spawned from [104] HSV per layer (#165).*
+
+- **[decided]** **Hue, saturation and lightness are a live property of each layer, like opacity**: editable any time, applied to that layer alone when it's drawn and flattened, before its mask, opacity and blend. *Not the parked adjustment layers ([73]–[75], #117–#119), which act on everything beneath; those stay parked.* → `core/file-format.md`, `apps/z.md`
+- **[decided]** **The model is Photoshop's Hue/Saturation (HSL):** hue −180–180°, saturation −100–100 (−100 grey), lightness −100–100 (−100 black, 100 white), all 0 by default. The maths follows Photoshop as GIMP models it (built as such in #182: saturation scales HSL saturation, lightness mixes towards black or white after); no Colorize. → `core/file-format.md`
+- **[decided]** **In `.zyme`, the layer's entry gains optional `hue`, `saturation` and `lightness`**, left out at 0; older readers ignore them and the `zyme` version stays 1. `zyme-format`'s flatten applies them, so Z, Promise and Files' thumbnails agree, and a stack with none flattens byte for byte as before. → `core/file-format.md`, `crates/zyme-format/`
+- **[decided]** **In Z: Layer ▸ Hue/Saturation… (Mod + U, as Photoshop)** opens a sheet (three sliders and fields, live preview, Reset, OK, Cancel; one undo step per OK) that sets the same values on every selected layer; an adjusted layer shows a badge on its row, whose double-click opens the sheet (the layer's own state, fine on the row under the tiers, `core/app-feel.md` §3.7). → `apps/z.md`
+
+---
+
 ## 2026-11-03 — Four visibility tiers; new features start in menus
 
 *[119] (#179), spawned from [99] UI rule (#160). The author: "we need some kind of UI/UX rule to be put in place that doesnt just keep adding single buttons for each new requested feature, and instead thinks logically about what level of visibility relative to what kind of priority that button has. for instance, the mask buttons and the mirror x/y flip/ mirror duplicate are taking up very valuable real estate for such a conditional capability. they should be meaningfully hidden until they are required to use."*

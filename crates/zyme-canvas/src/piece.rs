@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
-use zyme_format::{Area, Blend, Document, Layer, LayerProps, Mask};
+use zyme_format::{Area, Blend, Document, Hsl, Layer, LayerProps, Mask};
 
 use crate::history::{Cap, Change, History, Snapshot, Step};
 use crate::mask;
@@ -64,8 +64,9 @@ pub struct Piece {
     below_of: Option<usize>,
     /// Each layer's pixels as an image of their own, by index, made when the
     /// layer first hangs off the canvas and again after its pixels change:
-    /// what shows of it past the edge, under the crop matte.
-    loose: Vec<Option<Image>>,
+    /// what shows of it past the edge, under the crop matte. Each with the
+    /// HSL it was made through: another makes it again.
+    loose: Vec<Option<(Hsl, Image)>>,
     /// Where the last import landed, for the next one to cascade from.
     landed: Option<Landing>,
     /// The layer a stroke grew to cover the canvas, until it's trimmed.
@@ -506,6 +507,60 @@ impl Piece {
         true
     }
 
+    /// Sets the selected layers' hue, saturation and lightness live
+    /// ([122]), as the Hue/Saturation sheet's sliders move: no step yet,
+    /// until its OK (`settle_props`) or Cancel (`revert_props`). True if
+    /// anything changed.
+    pub fn adjust_hsl(&mut self, hsl: Hsl) -> bool {
+        if self.pending.is_some() || self.gesture {
+            return false;
+        }
+        let hsl = Hsl {
+            hue: hsl.hue.clamp(-180.0, 180.0),
+            saturation: hsl.saturation.clamp(-100.0, 100.0),
+            lightness: hsl.lightness.clamp(-100.0, 100.0),
+        };
+        let selected = self.selected();
+        if self.adjusting.is_empty() {
+            self.adjusting =
+                selected.iter().filter_map(|&i| Some((i, self.doc.layers.get(i)?.props.clone()))).collect();
+        }
+        let mut area = Rect::sized(0, 0, 0, 0);
+        for &index in &selected {
+            let rect = self.rect_of(index);
+            let Some(layer) = self.doc.layers.get_mut(index).filter(|l| l.props.hsl != hsl) else { continue };
+            layer.props.hsl = hsl;
+            area = area.union(rect);
+        }
+        if area.is_empty() {
+            return false;
+        }
+        self.touch(area);
+        self.unsaved = true;
+        self.drop_below();
+        true
+    }
+
+    /// What a slider or a sheet changed live (`adjust_opacity`,
+    /// `adjust_hsl`) put back, with no step: the sheet's Cancel. True if
+    /// anything was changed.
+    pub fn revert_props(&mut self) -> bool {
+        let adjusting = std::mem::take(&mut self.adjusting);
+        let mut area = Rect::sized(0, 0, 0, 0);
+        for (index, before) in adjusting {
+            let rect = self.rect_of(index);
+            let Some(layer) = self.doc.layers.get_mut(index).filter(|layer| layer.props != before) else { continue };
+            layer.props = before;
+            area = area.union(rect.union(self.rect_of(index)));
+        }
+        if area.is_empty() {
+            return false;
+        }
+        self.touch(area);
+        self.drop_below();
+        true
+    }
+
     /// A slider let go: what it changed since its first change is one
     /// undo step (`adjust_opacity`). Anything that records a step settles
     /// first.
@@ -577,6 +632,7 @@ impl Piece {
         } else {
             self.below = RgbaImage::new(size.0, size.1);
         }
+        self.keep_adjusted();
         // Only where those layers are: there the flatten splits into bands
         // that all have work, and everywhere else stays clear.
         let under = &self.doc.layers[..current];
@@ -1577,16 +1633,18 @@ impl Piece {
     /// Merge down: the current layer composited onto the one below it,
     /// both masks applied, and the result is that layer, covering both, its
     /// name, blend mode, opacity and lineage kept (Photoshop's way: the
-    /// lower layer's own blend and opacity then apply to both).
+    /// lower layer's own blend and opacity then apply to both). Its HSL
+    /// ([122]) is baked into its pixels first, and the merged layer has
+    /// none: the upper layer goes in through its own.
     fn merge_down(&mut self) -> bool {
         let Some(upper) = self.current.filter(|&upper| upper > 0) else { return false };
         let lower = upper - 1;
         let rect = self.rect_of(lower).union(self.rect_of(upper));
         let mut pixels = RgbaImage::new((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
         let base = &self.doc.layers[lower];
-        let props = LayerProps { x: rect.x0, y: rect.y0, ..base.props.clone() };
+        let props = LayerProps { x: rect.x0, y: rect.y0, hsl: Hsl::default(), ..base.props.clone() };
         let at = (i64::from(base.props.x - rect.x0), i64::from(base.props.y - rect.y0));
-        imageops::replace(&mut pixels, &*base.masked(), at.0, at.1);
+        imageops::replace(&mut pixels, &*base.shown(), at.0, at.1);
         self.composite_into(upper, &mut pixels, (rect.x0, rect.y0));
         let mut merged = Layer::new(String::new(), pixels);
         merged.props = props;
@@ -1931,10 +1989,17 @@ impl Piece {
         if self.loose.len() < self.doc.layers.len() {
             self.loose.resize(self.doc.layers.len(), None);
         }
-        let image =
-            Image::from_rgba8(SharedPixelBuffer::clone_from_slice(shown.as_raw(), shown.width(), shown.height()));
+        let Some(hsl) = self.doc.layers.get(current).map(|layer| layer.props.hsl) else { return };
+        // Through the layer's HSL, as the canvas shows it ([122]).
+        let image = if hsl.is_none() {
+            loose_image(shown)
+        } else {
+            let mut adjusted = shown.clone();
+            adjusted.pixels_mut().for_each(|pixel| pixel.0 = hsl.adjust(pixel.0));
+            loose_image(&adjusted)
+        };
         if let Some(loose) = self.loose.get_mut(current) {
-            *loose = Some(image);
+            *loose = Some((hsl, image));
         }
     }
 
@@ -1955,16 +2020,13 @@ impl Piece {
                 if at.is_empty() || canvas.union(at) == canvas {
                     return None;
                 }
-                let image = loose.get_or_insert_with(|| {
-                    // As it shows: through its mask.
-                    let pixels = layer.masked();
-                    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
-                        pixels.as_raw(),
-                        pixels.width(),
-                        pixels.height(),
-                    ))
-                });
-                Some(Overhang { image: image.clone(), at, opacity: layer.props.opacity })
+                let hsl = layer.props.hsl;
+                if loose.as_ref().is_none_or(|(made, _)| *made != hsl) {
+                    // As it shows: through its HSL and its mask.
+                    *loose = Some((hsl, loose_image(&layer.shown())));
+                }
+                let image = loose.as_ref().map(|(_, image)| image.clone())?;
+                Some(Overhang { image, at, opacity: layer.props.opacity })
             })
             .collect()
     }
@@ -2072,6 +2134,20 @@ impl Piece {
         Some(Image::from_rgb8(self.views[next].clone()))
     }
 
+    /// Every shown layer with an HSL keeps its adjusted pixels ([122]), so
+    /// a flatten reads them and a stroke on another layer costs nothing
+    /// more; made once, again only when its pixels or HSL change. Not the
+    /// layers a gesture is changing: they're adjusted as they're painted,
+    /// only where they changed, and kept once it's over.
+    fn keep_adjusted(&mut self) {
+        let busy = if self.gesture { self.gesture_layers() } else { Vec::new() };
+        for (index, layer) in self.doc.layers.iter_mut().enumerate() {
+            if layer.props.visible && !busy.contains(&index) {
+                layer.keep_adjusted();
+            }
+        }
+    }
+
     /// Flattens `changed` (inside the canvas) into `flat`: from `below` and
     /// the current layer up while a gesture holds it, else every layer.
     fn flatten(&mut self, changed: Rect) {
@@ -2079,6 +2155,7 @@ impl Piece {
             self.flatten_mask(changed);
             return;
         }
+        self.keep_adjusted();
         let changed = area(changed, self.size());
         match self.below_of.filter(|&below_of| Some(below_of) == self.current) {
             Some(current) => {
@@ -2221,6 +2298,11 @@ fn opaque_bounds(image: &RgbaImage) -> Rect {
 
 /// A new piece's name in the save dialog.
 const UNTITLED: &str = "untitled";
+
+/// `pixels` as an image of their own, for the view past the canvas's edge.
+fn loose_image(pixels: &RgbaImage) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height()))
+}
 
 /// `path`, ending in `.zyme` (any case): as given if it does, else with it
 /// added, so `collage.png` saves as `collage.png.zyme`.

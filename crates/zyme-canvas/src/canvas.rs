@@ -763,7 +763,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// with no layer or nothing showing.
     pub fn part(&self) -> Option<RgbaImage> {
         let layer = self.piece.layer()?;
-        selection::part(&layer.masked(), (layer.props.x, layer.props.y), self.selection.as_ref())
+        selection::part(&layer.shown(), (layer.props.x, layer.props.y), self.selection.as_ref())
     }
 
     /// The marching ants at the zoom now: the dash length, in canvas
@@ -2146,6 +2146,41 @@ mod tests {
         }
         studio.piece.redraw();
         studio
+    }
+
+    /// A layer's hue, saturation and lightness ([122]) show in every frame
+    /// as the whole flatten does, while a gesture works on that layer or
+    /// on another, under it or over it; the adjusted pixels are kept for
+    /// the layers a gesture isn't changing, and made again once it's over.
+    #[test]
+    fn frames_show_each_layer_through_its_hsl() {
+        for current in [0, 2, 4] {
+            for tool in [Kind::Noise, Kind::Erase, Kind::Smudge, Kind::Move, Kind::Warp] {
+                let mut studio = studio_with_a_stack();
+                for (index, hue) in [(1, 120.0), (2, -60.0), (4, 30.0)] {
+                    studio.piece.doc.layers[index].props.hsl =
+                        zyme_format::Hsl { hue, saturation: -30.0, lightness: 15.0 };
+                }
+                studio.piece.touch(studio.piece.bounds());
+                studio.piece.redraw();
+                assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc), "shown through it");
+                studio.piece.choose(current);
+                studio.tool = tool;
+                let (x, y) =
+                    studio.piece.layer().map_or((0.0, 0.0), |layer| (layer.props.x as f32, layer.props.y as f32));
+                studio.press(x, y);
+                for i in 1..=3 {
+                    studio.moved(x + 15.0 * i as f32, y + 9.0 * i as f32);
+                    studio.frame();
+                    let whole = zyme_format::flatten(&studio.piece.doc);
+                    assert!(*studio.piece.flat() == whole, "{} on {current}: frame {i}", name(tool));
+                }
+                studio.release();
+                studio.piece.touch(studio.piece.bounds());
+                studio.piece.redraw();
+                assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc), "after {}", name(tool));
+            }
+        }
     }
 
     /// While a gesture holds the layers below flat, every frame is the same,
@@ -5411,6 +5446,45 @@ mod tests {
         studio.release();
         assert_eq!(studio.piece.doc.layers[1].pixels(), &pixels[1], "a brush paints the current layer alone");
         assert!(studio.piece.doc.layers[0].pixels() != &pixels[0]);
+    }
+
+    /// Hue/Saturation ([122]): the sheet's values go live onto every
+    /// selected layer, its OK is one undo step and its Cancel puts them
+    /// back with none; Merge down bakes the lower layer's HSL into its
+    /// pixels, the upper going in through its own, and the piece shows the
+    /// same.
+    #[test]
+    fn hue_saturation_is_live_on_the_selected_layers() {
+        use zyme_format::Hsl;
+        let mut studio = stacked();
+        assert!(studio.piece.pick(2));
+        let before = whole(&studio);
+        let hsl = |hue, saturation, lightness| Hsl { hue, saturation, lightness };
+        let of = |studio: &Studio| studio.piece.doc.layers.iter().map(|l| l.props.hsl).collect::<Vec<_>>();
+
+        assert!(studio.piece.adjust_hsl(hsl(40.0, 10.0, -20.0)));
+        assert!(studio.piece.adjust_hsl(hsl(400.0, 10.0, -30.0)));
+        assert!(!studio.piece.adjust_hsl(hsl(180.0, 10.0, -30.0)), "clamped: the same");
+        studio.piece.settle_props();
+        let set = hsl(180.0, 10.0, -30.0);
+        assert_eq!(of(&studio), [Hsl::default(), set, set]);
+        one_step(&mut studio, &before, "hue/saturation");
+
+        assert!(studio.piece.adjust_hsl(hsl(0.0, 0.0, 50.0)));
+        assert!(studio.piece.revert_props());
+        assert_eq!(whole(&studio), before, "Cancel puts it back");
+        assert!(!studio.undo(), "and records nothing");
+
+        // Merge down: the lower layer's HSL baked in.
+        studio.piece.choose(2);
+        let layers = &mut studio.piece.doc.layers;
+        layers[1].props.hsl = hsl(0.0, 0.0, -50.0);
+        layers[2].props.hsl = hsl(0.0, 0.0, 40.0);
+        layers[2].props.x += 30;
+        let look = looks(&studio);
+        assert!(studio.merge(Merge::Down));
+        assert_eq!(studio.piece.doc.layers[1].props.hsl, Hsl::default(), "baked in");
+        assert!(looks(&studio) == look, "the piece shows the same");
     }
 
     /// Hide, show, opacity, blend, duplicate and delete act on every

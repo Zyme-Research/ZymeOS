@@ -718,6 +718,8 @@ mod tests {
         let mut doc = zyme_format::Document::new(40, 50);
         doc.layers.push(zyme_format::Layer::new("red", RgbaImage::from_pixel(40, 50, image::Rgba([255, 0, 0, 255]))));
         doc.layers.push(zyme_format::Layer::new("blue", RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 255, 255]))));
+        // Its hue turned in Z ([122]): it lands as Z shows it.
+        doc.layers[1].props.hsl.hue = 180.0;
         let path = dir.join("Zyme/old.zyme");
         zyme_format::save_as(&path, &mut doc).expect("save");
 
@@ -726,7 +728,7 @@ mod tests {
         assert_eq!(drawn.path, path);
         let pixels = piece::read(&drawn.path).expect("flattened");
         assert_eq!(pixels.dimensions(), (40, 50));
-        assert_eq!(pixels.get_pixel(0, 0), &image::Rgba([0, 0, 255, 255]));
+        assert_eq!(pixels.get_pixel(0, 0), &image::Rgba([255, 255, 0, 255]), "blue turned to yellow");
         assert_eq!(pixels.get_pixel(20, 20), &image::Rgba([255, 0, 0, 255]));
         studio.canvas.piece.place("old".to_owned(), piece::fit(pixels, SIZE), drawn.derived_from);
         assert_eq!(studio.canvas.piece.doc.layers.len(), 1);

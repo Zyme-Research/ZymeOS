@@ -16,7 +16,8 @@
 //! cancelling a layer row's drag ([101]), and Photoshop's Merge keys (Mod +
 //! E merging down, or the selected layers, and Mod + Shift + E the visible
 //! ones, `zyme_canvas::keys::merge`, [103]), and F10 opening the menu bar
-//! ([121]), whose items show these keys (`menus`). Every
+//! ([121]), whose items show these keys (`menus`), and Mod + U for
+//! Hue/Saturation (Photoshop's, [122]). Every
 //! key-down in the window comes here and goes through three scopes, most specific first: an
 //! open panel (the Keys sheet, then Settings), then the tool in hand and its
 //! gesture, then the window. The first scope that acts on a key takes it;
@@ -37,6 +38,8 @@ pub struct Context {
     pub size_sheet: bool,
     /// The feather sheet (Select ▸ Feather…, Shift + F6) is open.
     pub feather_sheet: bool,
+    /// The Hue/Saturation sheet (Layer ▸ Hue/Saturation…, Mod + U) is open.
+    pub hsl_sheet: bool,
     /// The Settings panel is open.
     pub settings: bool,
     /// The tool in hand is a brush, so it has a size.
@@ -71,6 +74,8 @@ pub enum Action {
     CloseSheet,
     CloseSizeSheet,
     CloseFeatherSheet,
+    /// Esc on the Hue/Saturation sheet: its Cancel.
+    CloseHslSheet,
     CloseSettings,
     /// F10: the menu bar, opened from the keyboard ([120], [121]).
     MenuBar,
@@ -105,6 +110,9 @@ pub enum Action {
     Flip {
         across: bool,
     },
+    /// Hue/Saturation: the sheet for the selected layers' hue, saturation
+    /// and lightness ([122]).
+    HueSaturation,
 }
 
 /// What a key-down does here, or `None` for a key nothing takes.
@@ -113,8 +121,8 @@ pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
     keys::dispatch(press, &context, &scopes)
 }
 
-/// An open panel. The Keys sheet, the size sheet and the feather sheet
-/// are modal: Esc closes them, and they swallow every other key (the size
+/// An open panel. The Keys sheet, the size sheet, the feather sheet and
+/// the Hue/Saturation sheet are modal: Esc closes them, and they swallow every other key (the size
 /// sheet's fields and the feather sheet take their own keys before the
 /// dispatcher, and Esc there closes it in the sheet itself). A layer row being dragged takes Esc, to cancel it.
 /// Settings closes on Esc and lets the rest through.
@@ -128,6 +136,9 @@ fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     }
     if context.feather_sheet {
         return Some(if escape { Action::CloseFeatherSheet } else { Action::Swallow });
+    }
+    if context.hsl_sheet {
+        return Some(if escape { Action::CloseHslSheet } else { Action::Swallow });
     }
     if context.sheet {
         return Some(if escape { Action::CloseSheet } else { Action::Swallow });
@@ -147,7 +158,7 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 }
 
 /// The window: the canvas's navigation keys and fit, undo and redo, the
-/// selection's keys, the Arrange and Merge keys, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + Shift + W, the tool letters,
+/// selection's keys, the Arrange and Merge keys, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + Shift + W, Mod + U, the tool letters,
 /// Import, F10 for the menu bar, and `?` for the sheet. New has no key: it
 /// ends the piece, so it's click only (§3.4).
 fn window(press: &KeyPress, context: &Context) -> Option<Action> {
@@ -174,6 +185,9 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
         }
         if press.text.eq_ignore_ascii_case("i") {
             return (!press.shift && context.on_mask).then_some(Action::InvertMask);
+        }
+        if press.text.eq_ignore_ascii_case("u") {
+            return (!press.shift).then_some(Action::HueSaturation);
         }
         let save = press.text.eq_ignore_ascii_case("s");
         return save.then_some(if press.shift { Action::SaveAs } else { Action::Save });
@@ -207,6 +221,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
     rows.push(row(&format!("{MOD}+Shift+O"), "Cut out subject: select the current layer's subject"));
     rows.push(row(&format!("{MOD}+Shift+W"), "Export as PNG: the selection, or the layer, trimmed"));
+    rows.push(row(&format!("{MOD}+U"), "Hue/Saturation of the selected layers"));
     rows.push(row("Shift+click a mask", "Disable or enable the layer's mask"));
     rows.push(row("Alt+click a mask  \\", "View the mask alone, or the piece again"));
     rows.push(row(&format!("{MOD}+click a thumbnail"), "Load the layer's pixels, or its mask, as the selection"));
@@ -436,6 +451,20 @@ mod tests {
         assert_eq!(dispatch(&escape(), feather), Some(Action::CloseFeatherSheet));
         assert_eq!(dispatch(&press("b"), feather), Some(Action::Swallow), "no tool behind it");
         assert!(sheet().iter().any(|(keys, _)| keys == "F10"));
+    }
+
+    /// Mod + U opens Hue/Saturation ([122]), U alone is still Shape, and
+    /// the sheet is modal, Esc its Cancel.
+    #[test]
+    fn mod_u_opens_hue_saturation_and_its_sheet_is_modal() {
+        let mod_u = KeyPress { command: true, ..press("u") };
+        assert_eq!(dispatch(&mod_u, Context::default()), Some(Action::HueSaturation));
+        assert_eq!(dispatch(&KeyPress { shift: true, ..mod_u.clone() }, Context::default()), None);
+        assert_eq!(dispatch(&press("u"), Context::default()), Some(Action::Tool(Kind::Shape)));
+        let open = Context { hsl_sheet: true, ..Context::default() };
+        assert_eq!(dispatch(&escape(), open), Some(Action::CloseHslSheet));
+        assert_eq!(dispatch(&mod_u, open), Some(Action::Swallow));
+        assert!(sheet().iter().any(|(keys, _)| *keys == format!("{MOD}+U")));
     }
 
     #[test]

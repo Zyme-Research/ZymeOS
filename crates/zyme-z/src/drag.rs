@@ -49,7 +49,7 @@ impl Pixels {
     fn cut(self) -> Option<RgbaImage> {
         match self {
             Pixels::Cut(pixels) => Some(pixels),
-            Pixels::Whole(layer) => selection::part(&layer.masked(), (layer.props.x, layer.props.y), None),
+            Pixels::Whole(layer) => selection::part(&layer.shown(), (layer.props.x, layer.props.y), None),
         }
     }
 }

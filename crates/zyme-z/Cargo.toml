@@ -1,6 +1,6 @@
 [package]
 name = "zyme-z"
-version = "0.23.0"
+version = "0.24.0"
 description = "Zyme OS Z: the master canvas app, every canvas tool with no limits"
 edition.workspace = true
 license.workspace = true

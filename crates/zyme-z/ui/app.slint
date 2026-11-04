@@ -23,6 +23,10 @@
 // Mirror ▸ on or off, its axis and Mirror duplicate), Layer (Duplicate,
 // Delete, Add mask, Mask ▸, Flip, Arrange ▸, Merge, Flatten) and Select
 // (All, All layers, Deselect, Reselect, Inverse, Feather…, Cut out subject).
+// Layer ▸ Hue/Saturation… (Mod+U) opens its sheet ([122]): hue, saturation
+// and lightness, each a slider and a field, live on the selected layers;
+// Reset, Cancel and OK. A layer with an HSL has a badge on its row, whose
+// double-click opens the sheet.
 // Right-clicks: a layer row has the Layer items, a mask thumbnail Layer ▸
 // Mask's, the canvas the Select and Edit items that apply.
 // On the right, LAYERS alone: each row shows the layer's eye, its pixels
@@ -101,6 +105,8 @@ export struct LayerRow {
     on-mask: bool,
     // Linked as a mirror twin ([89]).
     twin: bool,
+    // Has a hue, saturation or lightness ([122]).
+    adjusted: bool,
 }
 
 // A layer row's thumbnail: the picture fitted in a square, a hairline
@@ -160,6 +166,56 @@ component Label inherits Text {
 component HRule inherits Rectangle {
     height: Theme.hairline;
     background: Theme.line;
+}
+
+// A line of the Hue/Saturation sheet ([122]): a slider and a field for
+// the same whole number, each moving the other. The field takes a number
+// as it's typed, clamped to the range; Enter in it is the sheet's OK.
+component HslRow inherits Rectangle {
+    in property <string> label;
+    in-out property <float> value;
+    in property <float> minimum;
+    in property <float> maximum;
+    callback changed();
+    callback released();
+    callback accepted();
+
+    height: Theme.control;
+    // Slider or Reset moved it: the field follows, unless it already says it.
+    changed value => {
+        if !field.text.is-float() || field.text.to-float() != root.value {
+            field.text = round(root.value);
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+        ZSlider {
+            label: root.label;
+            value <=> root.value;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            integer: true;
+            show-value: false;
+            changed => { root.changed(); }
+            released => { root.released(); }
+        }
+        field := ZField {
+            width: 56px;
+            mono: true;
+            text: round(root.value);
+            edited(text) => {
+                if text.is-float() {
+                    let next = clamp(round(text.to-float()), root.minimum, root.maximum);
+                    if next != root.value {
+                        root.value = next;
+                        root.changed();
+                    }
+                }
+            }
+            accepted => { root.accepted(); }
+        }
+    }
 }
 
 component VRule inherits Rectangle {
@@ -428,6 +484,12 @@ export component App inherits AppWindow {
     in property <[SizePreset]> presets;
     // Select ▸ Feather…'s sheet (and Shift+F6): the radius is `feather`.
     in-out property <bool> feather-open;
+    // Layer ▸ Hue/Saturation…'s sheet (and Mod+U, [122]): its hue (−180–180°),
+    // saturation and lightness (−100–100), live on the selected layers.
+    in-out property <bool> hsl-open;
+    in-out property <float> hsl-hue;
+    in-out property <float> hsl-saturation;
+    in-out property <float> hsl-lightness;
     // The menu bar's open menu, or -1 (for the tests).
     out property <int> open-menu: menubar.open-menu;
 
@@ -513,6 +575,18 @@ export component App inherits AppWindow {
         root.feather-open = false;
         keys.focus();
     }
+    // The Hue/Saturation sheet's values moved (live, no undo step yet), its
+    // OK (one step) and its Cancel (none); Rust closes it after either.
+    // A row's HSL badge double-clicked, by its row from the top.
+    callback hsl-changed();
+    callback hsl-accepted();
+    callback hsl-cancelled();
+    callback hsl-badge(int);
+    callback close-hsl-sheet();
+    close-hsl-sheet => {
+        root.hsl-open = false;
+        keys.focus();
+    }
 
     // F10 (`src/keys.rs`): the menu bar opened from the keyboard, File
     // first.
@@ -548,6 +622,8 @@ export component App inherits AppWindow {
                 { id: "layer.mask.delete", label: "Delete", enabled: true },
             ],
         },
+        { separator: true },
+        { id: "layer.hsl", label: "Hue/Saturation…", shortcut: root.mod-name + "+U", enabled: root.has-layer },
         { separator: true },
         { id: "layer.flip-h", label: "Flip horizontal", shortcut: "H", enabled: root.has-layer },
         { id: "layer.flip-v", label: "Flip vertical", shortcut: "Shift+H", enabled: root.has-layer },
@@ -1117,6 +1193,27 @@ export component App inherits AppWindow {
                                 font-size: Theme.text-xs;
                                 color: root.mirror-on ? Theme.ink : Theme.muted;
                                 vertical-alignment: center;
+                            }
+                            // Its hue, saturation or lightness ([122]): a
+                            // double-click opens the sheet. A single click
+                            // does nothing, so the selection stays.
+                            if layer.adjusted: Rectangle {
+                                width: badge-text.preferred-width + 8px;
+                                border-width: Theme.hairline;
+                                border-color: badge-touch.has-hover ? Theme.ink : Theme.line;
+                                badge-text := Text {
+                                    text: "hsl";
+                                    font-family: Theme.mono;
+                                    font-size: Theme.text-xs;
+                                    color: layer.visible ? Theme.ink : Theme.muted;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                }
+                                badge-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    double-clicked => { root.hsl-badge(index); }
+                                    changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, "Hue/Saturation: double-click to change it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                                }
                             }
                             Text {
                                 text: layer.blend;
@@ -1689,6 +1786,101 @@ export component App inherits AppWindow {
                                     root.feather-accepted();
                                     root.close-feather-sheet();
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The Hue/Saturation sheet (Layer ▸ Hue/Saturation…, Mod+U, [122]):
+        // hue, saturation and lightness, live on the selected layers while
+        // it's open. Modal as the feather sheet is: Enter is OK, Esc Cancel.
+        if root.hsl-open: TouchArea {
+            scroll-event(event) => { accept }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 96px;
+                width: 420px;
+                height: hsl-sheet.preferred-height;
+                background: Theme.ground;
+                border-width: Theme.hairline;
+                border-color: Theme.line;
+
+                TouchArea { }
+
+                hsl-keys := FocusScope {
+                    init => { self.focus(); }
+                    key-pressed(event) => {
+                        if event.text == Key.Escape {
+                            root.hsl-cancelled();
+                            return accept;
+                        }
+                        if event.text == Key.Return {
+                            root.hsl-accepted();
+                            return accept;
+                        }
+                        accept
+                    }
+
+                    hsl-sheet := VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+
+                        Label {
+                            text: root.several ? "HUE / SATURATION · SELECTED LAYERS" : "HUE / SATURATION";
+                        }
+                        HRule { }
+                        HslRow {
+                            label: "Hue (°)";
+                            value <=> root.hsl-hue;
+                            minimum: -180;
+                            maximum: 180;
+                            changed => { root.hsl-changed(); }
+                            released => { hsl-keys.focus(); }
+                            accepted => { root.hsl-accepted(); }
+                        }
+                        HslRow {
+                            label: "Saturation";
+                            value <=> root.hsl-saturation;
+                            minimum: -100;
+                            maximum: 100;
+                            changed => { root.hsl-changed(); }
+                            released => { hsl-keys.focus(); }
+                            accepted => { root.hsl-accepted(); }
+                        }
+                        HslRow {
+                            label: "Lightness";
+                            value <=> root.hsl-lightness;
+                            minimum: -100;
+                            maximum: 100;
+                            changed => { root.hsl-changed(); }
+                            released => { hsl-keys.focus(); }
+                            accepted => { root.hsl-accepted(); }
+                        }
+                        HRule { }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ZButton {
+                                text: "Reset";
+                                clicked => {
+                                    root.hsl-hue = 0;
+                                    root.hsl-saturation = 0;
+                                    root.hsl-lightness = 0;
+                                    root.hsl-changed();
+                                    hsl-keys.focus();
+                                }
+                            }
+                            Rectangle { }
+                            ZButton {
+                                text: "Cancel";
+                                clicked => { root.hsl-cancelled(); }
+                            }
+                            ZButton {
+                                text: "OK";
+                                active: true;
+                                clicked => { root.hsl-accepted(); }
                             }
                         }
                     }

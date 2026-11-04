@@ -2279,3 +2279,120 @@ fn the_menus_reach_the_studio_through_the_window() {
     assert_eq!(studio.borrow().canvas.feather, 8.0);
     assert!(studio.borrow().canvas.selection().map(|selection| selection.mask().clone()) != mask, "feathered");
 }
+
+/// Hue/Saturation through Z ([122]): Mod + U and Layer ▸ Hue/Saturation…
+/// open the sheet (with no layer they say so); its values go live onto
+/// every selected layer, OK is one undo step and Cancel puts them back; a
+/// row's badge opens it, keeping the selection if the row is in it; saved
+/// and opened again, each layer has its HSL and the piece flattens the
+/// same.
+#[test]
+fn hue_saturation_through_z() {
+    let mut empty = Studio::new(None, Remembered::open(None));
+    assert_eq!(empty.menu("layer.hsl"), Then::Nothing);
+    assert_eq!(empty.status, "Import or open a picture first.");
+
+    let mut studio = studio_with_a_layer();
+    let red = RgbaImage::from_pixel(80, 60, image::Rgba([200, 30, 30, 255]));
+    studio.canvas.piece.place("red".to_owned(), red, String::new());
+    let mod_u = zyme_canvas::keys::KeyPress { text: "u".into(), command: true, ..Default::default() };
+    let action = keys::dispatch(&mod_u, studio.context(false, false, false)).expect("taken");
+    assert_eq!(studio.key(action), Then::HslSheet(true));
+    assert_eq!(studio.menu("layer.hsl"), Then::HslSheet(true));
+
+    // Rows are top first: red, noisy. Both selected.
+    assert!(studio.choose_row(1, true));
+    let before = flat(&mut studio);
+    let hsl = Hsl { hue: 120.0, saturation: -20.0, lightness: 10.0 };
+    assert!(studio.preview_hsl(Hsl { hue: 30.0, ..Hsl::default() }));
+    assert!(studio.preview_hsl(hsl));
+    assert!(flat(&mut studio) != before, "live");
+    studio.accept_hsl();
+    let of = |studio: &Studio| studio.canvas.piece.doc.layers.iter().map(|l| l.props.hsl).collect::<Vec<_>>();
+    assert_eq!(of(&studio), [hsl, hsl]);
+    assert!(studio.status.contains("2 layers"), "{}", studio.status);
+    let shown = flat(&mut studio);
+    assert!(shown == zyme_format::flatten(&studio.canvas.piece.doc), "the view is the flatten");
+    assert_eq!(studio.key(Action::Canvas(CanvasKey::Undo)), Then::Show);
+    assert_eq!(of(&studio), [Hsl::default(), Hsl::default()], "one step");
+    assert!(flat(&mut studio) == before);
+    assert_eq!(studio.key(Action::Canvas(CanvasKey::Redo)), Then::Show);
+    assert_eq!(of(&studio), [hsl, hsl]);
+
+    assert!(studio.preview_hsl(Hsl::default()));
+    assert!(studio.cancel_hsl());
+    assert_eq!(of(&studio), [hsl, hsl], "Cancel puts it back");
+    assert!(flat(&mut studio) == shown);
+
+    // The badge: on a selected row the selection stays; on another, that
+    // layer alone.
+    assert_eq!(studio.hsl_badge(1), Then::HslSheet(true));
+    assert_eq!(studio.canvas.piece.selected(), [0, 1]);
+    assert!(studio.choose_row(0, false));
+    assert_eq!(studio.hsl_badge(1), Then::HslSheet(true));
+    assert_eq!(studio.canvas.piece.selected(), [0]);
+
+    let (_, dir) = scratch("hsl");
+    let path = dir.join("hsl.zyme");
+    studio.canvas.piece.save(Some(&path)).expect("save");
+    let back = zyme_format::load(&path).expect("open again");
+    assert_eq!(back.layers.iter().map(|l| l.props.hsl).collect::<Vec<_>>(), [hsl, hsl]);
+    assert!(zyme_format::flatten(&back) == shown, "shown the same");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The Hue/Saturation sheet in the window ([122]): Layer ▸
+/// Hue/Saturation… opens it on the layer's values, a value moved shows
+/// live, OK closes it with the HSL set and the row's badge up, the badge
+/// opens it again, and Cancel puts back what it moved.
+#[test]
+fn the_hue_saturation_sheet_in_the_window() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
+    let studio = Rc::new(RefCell::new(studio_with_a_layer()));
+    wire_menus(&app, &studio);
+    show(&app, &studio.borrow());
+    let click = |label: &str| {
+        let found = ElementHandle::find_by_accessible_label(&app, label)
+            .find(|element| element.size().width > 0.0)
+            .unwrap_or_else(|| panic!("{label} shows"));
+        let (at, size) = (found.absolute_position(), found.size());
+        let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+        let button = PointerEventButton::Left;
+        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        slint::platform::update_timers_and_animations();
+        app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+        app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        slint::platform::update_timers_and_animations();
+    };
+    let hsl = || studio.borrow().canvas.piece.layer().map(|layer| layer.props.hsl).expect("a layer");
+    let badge = |app: &App| app.get_layers().row_data(0).is_some_and(|row| row.adjusted);
+
+    click("Layer");
+    click("Hue/Saturation…");
+    assert!(app.get_hsl_open(), "the sheet opens");
+    assert_eq!(app.get_hsl_hue(), 0.0);
+    assert!(!badge(&app));
+    app.set_hsl_hue(90.0);
+    app.set_hsl_lightness(-25.0);
+    app.invoke_hsl_changed();
+    assert_eq!(hsl(), Hsl { hue: 90.0, saturation: 0.0, lightness: -25.0 }, "live");
+    click("OK");
+    assert!(!app.get_hsl_open(), "OK closes it");
+    assert!(badge(&app), "the row says so");
+
+    // The badge's double-click: the sheet on the layer's values.
+    app.invoke_hsl_badge(0);
+    assert!(app.get_hsl_open());
+    assert_eq!((app.get_hsl_hue(), app.get_hsl_lightness()), (90.0, -25.0));
+    app.set_hsl_saturation(-100.0);
+    app.invoke_hsl_changed();
+    assert_eq!(hsl().saturation, -100.0);
+    click("Cancel");
+    assert!(!app.get_hsl_open());
+    assert_eq!(hsl(), Hsl { hue: 90.0, saturation: 0.0, lightness: -25.0 }, "put back");
+}

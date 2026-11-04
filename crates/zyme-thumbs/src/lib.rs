@@ -315,6 +315,10 @@ mod tests {
             image::RgbaImage::from_pixel(300, 200, image::Rgba([255, 0, 0, 255])),
         ));
         zyme_format::save(&collage, &mut doc).expect("save zyme");
+        // A layer's hue turned ([122]) shows as Z draws it: the same flatten.
+        let turned = dir.join("turned.zyme");
+        doc.layers[0].props.hsl.hue = 120.0;
+        zyme_format::save(&turned, &mut doc).expect("save turned");
 
         let brush = dir.join("round.zb");
         let manifest = zyme_brush::Manifest {
@@ -329,7 +333,9 @@ mod tests {
 
         let flat = decode(&collage).expect("zyme").to_rgba8();
         let mask = decode(&brush).expect("zb").to_rgba8();
+        let green = decode(&turned).expect("turned").to_rgba8();
         let _ = fs::remove_dir_all(&dir);
+        assert_eq!(*green.get_pixel(10, 10), image::Rgba([0, 255, 0, 255]), "red turned to green");
         assert_eq!((flat.width(), flat.height()), (300, 200));
         assert_eq!(*flat.get_pixel(10, 10), image::Rgba([255, 0, 0, 255]));
         assert_eq!(*mask.get_pixel(0, 0), image::Rgba([0, 0, 0, 255]));

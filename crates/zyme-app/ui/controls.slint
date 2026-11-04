@@ -44,6 +44,9 @@ export component ZSlider inherits Rectangle {
     // (Z's options bar) than in a panel.
     in property <length> label-width: 76px;
     in property <length> value-width: 52px;
+    // Off, the value isn't written beside the track: a field there shows
+    // it instead (Z's Hue/Saturation sheet).
+    in property <bool> show-value: true;
     callback changed(float);
     // The track let go after a press: a drag (or a click) is over.
     callback released();
@@ -110,7 +113,7 @@ export component ZSlider inherits Rectangle {
             }
         }
 
-        Text {
+        if root.show-value: Text {
             width: root.value-width;
             text: root.integer ? round(root.value) : root.value.to-fixed(2);
             font-family: Theme.mono;

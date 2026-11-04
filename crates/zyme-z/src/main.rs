@@ -85,6 +85,12 @@
 //! actions; LAYERS alone on the right; and right-click menus on the
 //! canvas, the layer rows and the mask thumbnails. Every item goes by its
 //! id through `Studio::menu`, a key's `Action` where it has one.
+//! Hue/Saturation ([122]): Layer ▸ Hue/Saturation… (Mod + U) opens a sheet
+//! with hue, saturation and lightness, live on every selected layer while
+//! it's open, OK one undo step and Cancel none. It's a property of the
+//! layer, as opacity is, saved in `.zyme` and applied when it's drawn
+//! (`zyme_format::Hsl`); a layer with one has an HSL badge on its row,
+//! whose double-click opens the sheet.
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -121,7 +127,7 @@ use zyme_canvas::piece::{self, Anchor};
 use zyme_canvas::{
     Arrange, Axis, Canvas, Cap, Combine, Finish, Flip, Kind, MaskOp, Merge, Pressed, SelectKey, Shape, Trace,
 };
-use zyme_format::Blend;
+use zyme_format::{Blend, Hsl};
 use zyme_io::{AppIo, Config, Draw, Drawn};
 
 use keys::{Action, Context};
@@ -209,6 +215,9 @@ enum Then {
     New,
     /// Open (`true`) or close the feather sheet.
     FeatherSheet(bool),
+    /// Open the Hue/Saturation sheet (`true`) on the current layer's
+    /// values, or cancel it.
+    HslSheet(bool),
     /// The settings panel opened, or closed.
     Settings,
     CloseSettings,
@@ -323,7 +332,7 @@ impl Studio {
             return Down::Nothing;
         };
         let name = export::stem(&layer.props.name);
-        let image = thumb::pixels(&pixels);
+        let image = thumb::pixels(&pixels, Hsl::default());
         let paths = self.outbox.offer(vec![drag::Part { name, pixels: drag::Pixels::Cut(pixels) }]);
         if paths.is_empty() {
             self.status = "Couldn't make a file to drag.".to_owned();
@@ -480,6 +489,7 @@ impl Studio {
             size_sheet,
             // The window's to say, as `dragging` is.
             feather_sheet: false,
+            hsl_sheet: false,
             settings,
             brush: self.canvas.tool().sized(),
             pressing: self.canvas.abandonable(),
@@ -566,6 +576,8 @@ impl Studio {
             Action::CloseSheet => Then::Sheet(false),
             Action::CloseSizeSheet => Then::SizeSheet(false),
             Action::CloseFeatherSheet => Then::FeatherSheet(false),
+            Action::CloseHslSheet => Then::HslSheet(false),
+            Action::HueSaturation => self.hue_saturation(),
             Action::CloseSettings => Then::CloseSettings,
             Action::MenuBar => Then::MenuBar,
             Action::CancelDrag => Then::CancelDrag,
@@ -682,6 +694,70 @@ impl Studio {
         self.canvas.piece.choose(count - 1);
         self.canvas.piece.pick_range(0);
         self.canvas.piece.selected() != before
+    }
+
+    /// Layer ▸ Hue/Saturation… (Mod + U, [122]): the sheet, for the
+    /// selected layers. Not during a press; with no layer, says so.
+    fn hue_saturation(&mut self) -> Then {
+        if self.canvas.pressing() {
+            return Then::Nothing;
+        }
+        self.confirm_new = false;
+        if self.canvas.piece.layer().is_none() {
+            self.status = "Import or open a picture first.".to_owned();
+            return Then::Nothing;
+        }
+        Then::HslSheet(true)
+    }
+
+    /// The current layer's hue, saturation and lightness, for the sheet to
+    /// open on.
+    fn hsl(&self) -> Hsl {
+        self.canvas.piece.layer().map(|layer| layer.props.hsl).unwrap_or_default()
+    }
+
+    /// The sheet's values moved: every selected layer through them, live,
+    /// no undo step yet. True if anything changed.
+    fn preview_hsl(&mut self, hsl: Hsl) -> bool {
+        !self.canvas.pressing() && self.canvas.piece.adjust_hsl(hsl)
+    }
+
+    /// The sheet's OK: what it set is one undo step, and the status says
+    /// what it is now.
+    fn accept_hsl(&mut self) {
+        self.canvas.piece.settle_props();
+        let count = self.canvas.piece.selected().len();
+        let what = if count > 1 { format!("{count} layers") } else { "the layer".to_owned() };
+        let hsl = self.hsl();
+        self.status = if hsl.is_none() {
+            format!("Hue/Saturation of {what}: none.")
+        } else {
+            format!(
+                "Hue/Saturation of {what}: hue {:+}°, saturation {:+}, lightness {:+}.",
+                hsl.hue.round() + 0.0,
+                hsl.saturation.round() + 0.0,
+                hsl.lightness.round() + 0.0
+            )
+        };
+    }
+
+    /// The sheet's Cancel (or Esc): the layers as they were, no step.
+    fn cancel_hsl(&mut self) -> bool {
+        self.canvas.piece.revert_props()
+    }
+
+    /// A double-click on the HSL badge of the row `row` from the top: that
+    /// layer chosen, unless it's one of the selected ones, and the sheet.
+    fn hsl_badge(&mut self, row: usize) -> Then {
+        let count = self.canvas.piece.doc.layers.len();
+        let Some(index) = count.checked_sub(row + 1) else { return Then::Nothing };
+        if self.canvas.stroking() {
+            return Then::Nothing;
+        }
+        if !self.canvas.piece.is_selected(index) {
+            self.canvas.piece.choose(index);
+        }
+        self.hue_saturation()
     }
 
     /// The feather sheet's Feather: the selection feathered by `radius`
@@ -1428,7 +1504,7 @@ fn show(app: &App, studio: &Studio) {
                 current,
                 selected: studio.canvas.piece.is_selected(index),
                 visible: layer.props.visible,
-                thumb: thumb::pixels(layer.pixels()),
+                thumb: thumb::pixels(layer.pixels(), layer.props.hsl),
                 has_mask: layer.mask.is_some(),
                 mask_thumb: layer
                     .mask
@@ -1438,6 +1514,7 @@ fn show(app: &App, studio: &Studio) {
                 mask_on: layer.mask.as_ref().is_some_and(|mask| mask.enabled),
                 on_mask: current && on_mask,
                 twin: studio.canvas.piece.twin(index).is_some(),
+                adjusted: !layer.props.hsl.is_none(),
             }
         })
         .collect();
@@ -1865,6 +1942,14 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
                 app.invoke_close_feather_sheet();
             }
         }
+        Then::HslSheet(true) => {
+            let hsl = studio.borrow().hsl();
+            app.set_hsl_hue(hsl.hue.round());
+            app.set_hsl_saturation(hsl.saturation.round());
+            app.set_hsl_lightness(hsl.lightness.round());
+            app.set_hsl_open(true);
+        }
+        Then::HslSheet(false) => app.invoke_hsl_cancelled(),
         Then::Settings => app.set_settings_open(!app.get_settings_open()),
         Then::CloseSettings => app.set_settings_open(false),
         Then::MenuBar => app.invoke_open_menus(),
@@ -1878,8 +1963,59 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
 
 /// The menus ([121]): every item of the menu bar and the right-click
 /// menus, and the options bar's selection buttons, by id through
-/// `Studio::menu`; and the feather sheet's Feather.
+/// `Studio::menu`; the feather sheet's Feather; and the Hue/Saturation
+/// sheet's values, OK and Cancel, and a row's HSL badge.
 fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_hsl_changed(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            let hsl = Hsl {
+                hue: app.get_hsl_hue(),
+                saturation: app.get_hsl_saturation(),
+                lightness: app.get_hsl_lightness(),
+            };
+            if s.preview_hsl(hsl) {
+                redraw(&app, &mut s.canvas);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_hsl_accepted(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.accept_hsl();
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+            app.invoke_close_hsl_sheet();
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_hsl_cancelled(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.cancel_hsl();
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+            app.invoke_close_hsl_sheet();
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_hsl_badge(move |row| {
+            let (Some(app), Ok(row)) = (weak.upgrade(), usize::try_from(row)) else { return };
+            let then = {
+                let mut s = studio.borrow_mut();
+                let then = s.hsl_badge(row);
+                show(&app, &s);
+                then
+            };
+            follow(&app, &studio, then);
+        });
+    }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(studio));
         app.on_menu_chosen(move |id| {
@@ -1978,6 +2114,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let context = Context {
                     dragging: app.get_drag_row() >= 0 || app.get_tool_drag_row() >= 0,
                     feather_sheet: app.get_feather_open(),
+                    hsl_sheet: app.get_hsl_open(),
                     ..s.context(app.get_keys_open(), app.get_size_open(), app.get_settings_open())
                 };
                 let Some(action) = keys::dispatch(&press, context) else {
