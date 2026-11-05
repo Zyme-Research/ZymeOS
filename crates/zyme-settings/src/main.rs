@@ -2,18 +2,24 @@
 //! one app (`CONTEXT.md` §4.2). A sidebar of areas, one page each; a change
 //! applies as it's made, written to `settings.json` (`zyme_settings::Store`)
 //! and followed from there, with no OK or Apply. The pages arrive one area
-//! at a time ([145]–[148]); the frame ships with About.
+//! at a time ([145]–[148]): Displays (Linux only: on macOS and Windows the
+//! host owns the displays) and About.
 
 use std::process::ExitCode;
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 mod about;
+#[cfg(target_os = "linux")]
+mod display_page;
 
 slint::include_modules!();
 
 /// The areas in the sidebar, in order: (id, name).
-const AREAS: [(&str, &str); 1] = [("about", "About")];
+#[cfg(target_os = "linux")]
+const AREAS: &[(&str, &str)] = &[("displays", "Displays"), ("about", "About")];
+#[cfg(not(target_os = "linux"))]
+const AREAS: &[(&str, &str)] = &[("about", "About")];
 
 fn main() -> ExitCode {
     match run() {
@@ -52,7 +58,20 @@ fn run() -> Result<(), slint::PlatformError> {
         let facts = about::facts();
         let _ = weak.upgrade_in_event_loop(move |app| app.set_about(rows(facts)));
     });
-    app.run()
+    #[cfg(target_os = "linux")]
+    let page = {
+        let page = std::rc::Rc::new(std::cell::RefCell::new(display_page::Page::new(zyme_settings::Store::open())));
+        display_page::attach(&app, std::rc::Rc::clone(&page));
+        display_page::read_in_background(&app, std::rc::Rc::clone(&page));
+        page
+    };
+    let ran = app.run();
+    // Closed while a display change waited for Keep: it isn't kept.
+    #[cfg(target_os = "linux")]
+    if let Err(err) = page.borrow_mut().cancel() {
+        eprintln!("zyme-settings: displays: {err}");
+    }
+    ran
 }
 
 #[cfg(test)]

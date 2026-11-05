@@ -9,6 +9,7 @@
 //! file, as Files and Connections are onto `io.json`: each page writes its own
 //! change and follows the rest.
 
+pub mod displays;
 pub mod store;
 pub mod wayfire;
 

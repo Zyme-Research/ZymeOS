@@ -1,6 +1,6 @@
 [package]
 name = "zyme-settings"
-version = "0.1.0"
+version = "0.2.0"
 description = "Zyme OS settings: the session's settings.json, the Wayfire config made from it, and the Settings app"
 edition.workspace = true
 license.workspace = true
@@ -42,9 +42,11 @@ slint-build = { workspace = true, optional = true }
 
 # Qt loads its Wayland plugin (qt6-wayland), and the winit fallback EGL,
 # Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
+# The Displays page reads the outputs by running wlr-randr (trixie 0.4.1,
+# amd64 and arm64).
 # The .desktop file is how the shell's start menu finds it.
 [package.metadata.deb]
-depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0, wlr-randr"
 section = "utils"
 assets = [
     ["target/release/zyme-settings", "usr/bin/", "755"],

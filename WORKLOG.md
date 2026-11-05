@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [145] #220 — Settings: Displays (resolution, refresh, scale, arrangement, 15 s revert) (2026-11-04)
+What: Settings 0.2.0 gets a Displays page (Linux only): each output's resolution, refresh, scale (Auto, 100–200%) and on/off, a drag-to-arrange layout snapping edge to edge, and the primary output.
+Outputs are read with `wlr-randr --json`, changes written to `settings.json` and made into Wayfire `[output:NAME]` sections by the generator (`zyme-session` 0.4.0), with a "Keep these display settings?" bar reverting after 15 s.
+Where: feature/145-settings-displays
+Choices:
+- Read through `wlr-randr --json`, run off the UI thread, added to Settings' own package depends (trixie 0.4.1, amd64 and arm64) rather than `zyme-desktop`'s. Apply only through `settings.json` and Wayfire's reload, so what's shown is what persists. The first change pins every connected output as `wlr-randr` reports it, so a revert restores exactly.
+- Area shape: `displays.outputs.<connector>` = `{enabled, mode {width, height, refresh mHz}, scale, scale_auto, position {x, y}}`, plus `displays.primary` (the shell doesn't read it yet; noted in `core/shell.md`). Output sections go before the passthrough, so hand-set keys (`transform`) still join them.
+- Auto scale = density over 120 dpi, to the nearest 25%, clamped to 100–200% (100% where the physical size is unknown). Modes grouped by size (largest first, preferred marked), rates fastest first; a new size keeps the rate within 0.5 Hz, else its fastest.
+- On/off also counts as risky; a second risky change restarts the 15 s but keeps the first "before"; closing Settings while a change waits reverts it. The last output on has no Off.
+- Arrangement: hairline rectangles at logical size, primary with a rule on top; snap on release to the nearest free edge, lining up within 8 screen px, then normalised to 0,0; a row of output names chooses whose controls show (off outputs aren't in the layout).
+Files: crates/zyme-settings/{Cargo.toml,src/{displays,display_page,wayfire,lib,main,tests}.rs,ui/app.slint}, crates/zyme-session/Cargo.toml, Cargo.lock, apps/settings.md, core/shell.md, components.md
+
 ## [144] #219 — Settings: zyme-settings app frame, settings.json store, generated wayfire.ini (2026-11-04)
 What: A new `zyme-settings` 0.1.0, library and app: the `settings.json` store (whole-file writes, unknown fields kept), a Wayfire ini generator, and the app's sidebar frame with About (`Se` in the start menu).
 `zyme-session` 0.3.0 starts Wayfire on `~/.config/zyme/wayfire.ini`, made from the packaged base plus the settings, and `zyme-session --follow` (autostarted) remakes it on change; `zyme-desktop` 0.6.0 depends on Settings.

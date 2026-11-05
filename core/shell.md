@@ -39,7 +39,7 @@ updated: 2026-11-04
 
 ## 4. Open questions
 
-- All panels go on one output; one set per monitor comes later.
+- All panels go on one output; one set per monitor comes later. Settings ▸ Displays already records which output is primary (`settings.json`'s `displays.primary`, [145]) for the bars to follow, but the shell doesn't read it yet.
 - Whether a user can ever pin an app, and where the bin (the Composter's door) lives.
 - Clicking the focused app's cell does nothing yet (Windows minimises); no close from the taskbar.
 - The top bar's workspaces are static cells; the compositor runs one workspace.

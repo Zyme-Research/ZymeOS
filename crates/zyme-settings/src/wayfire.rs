@@ -11,9 +11,10 @@
 //!
 //! Each area contributes to an [`Overlay`]: **single keys** merged into a
 //! section (`[core] close_top_view`), or **whole sections** that replace the
-//! base's or are added (`[output:HDMI-A-1]`). For now one area does:
+//! base's or are added (`[output:HDMI-A-1]`). Two areas do: `"displays"`,
+//! one whole `[output:NAME]` section per output (`crate::displays`), and
 //! `"wayfire"`, the raw passthrough, `{"<section>": {"<key>": value}}`, key
-//! by key. The areas still to come ([145]–[148]) add theirs in
+//! by key. The areas still to come ([146]–[148]) add theirs in
 //! [`Overlay::from_settings`].
 //!
 //! The ini is handled by hand: Wayfire's format is `[section]` headers,
@@ -27,6 +28,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::displays::Displays;
 use crate::store::{Follow, Settings, Stamp, Store};
 
 /// The area whose section is laid over the ini as it stands.
@@ -65,8 +67,11 @@ pub struct Overlay {
 
 impl Overlay {
     /// Every area's contribution.
+    /// The passthrough goes last, so a key set by hand joins (or wins in)
+    /// an area's section.
     pub fn from_settings(settings: &Settings) -> Overlay {
         let mut overlay = Overlay::default();
+        Displays::read(settings).contribute(&mut overlay);
         overlay.passthrough(settings);
         overlay
     }

@@ -1,8 +1,9 @@
 // Settings: a sidebar of areas on the left, the open area's page on the
 // right. Every change applies as it's made; there is no OK or Apply. The
-// pages arrive area by area ([145]–[148]); this frame has About.
+// pages arrive area by area ([145]–[148]): Displays (Linux only) and About.
 
 import { Theme, AppWindow } from "@zyme/theme.slint";
+import { ZButton, ZMenu, ZMenuItem } from "@zyme/controls.slint";
 
 export struct Area {
     id: string,
@@ -12,6 +13,26 @@ export struct Area {
 export struct AboutRow {
     label: string,
     value: string,
+}
+
+// One connected output, as the Displays page shows it. x, y, w and h are its
+// place in the layout, in logical pixels (its mode over its scale), for the
+// arrangement.
+export struct OutputRow {
+    name: string,
+    description: string,
+    enabled: bool,
+    resolution: string,
+    refresh: string,
+    scale-auto: bool,
+    scale: float,
+    primary: bool,
+    // The only output on: it can't be switched off.
+    last-on: bool,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
 }
 
 component Label inherits Text {
@@ -76,6 +97,100 @@ component FactRow inherits HorizontalLayout {
     }
 }
 
+// A control row: the label on the left, the control after it.
+component ControlRow inherits HorizontalLayout {
+    in property <string> label;
+    height: Theme.control;
+    spacing: 12px;
+    alignment: start;
+
+    Label { width: 120px; text: root.label; }
+    @children
+}
+
+// A value that opens a list: the value in mono with a ▾, as a ZButton.
+component Picker inherits ZButton {
+    min-width: 160px;
+}
+
+// An output in the arrangement: dragged to move it (snapped edge to edge
+// on release), clicked to choose it. The primary one carries a rule along
+// its top, where the shell's bars go; the chosen one an ink hairline.
+component OutputBox inherits Rectangle {
+    in property <OutputRow> output;
+    in property <float> factor;
+    in property <length> origin-x;
+    in property <length> origin-y;
+    in property <bool> chosen;
+    callback select();
+    // Dropped at (x, y) in logical pixels; `pull` is how near, in logical
+    // pixels, an edge lines up.
+    callback dropped(x: float, y: float, pull: float);
+
+    property <length> dx;
+    property <length> dy;
+    property <bool> dragging;
+
+    x: root.origin-x + root.output.x * root.factor * 1px + root.dx;
+    y: root.origin-y + root.output.y * root.factor * 1px + root.dy;
+    width: root.output.w * root.factor * 1px;
+    height: root.output.h * root.factor * 1px;
+    background: root.dragging ? Theme.wash : Theme.ground;
+    border-width: Theme.hairline;
+    border-color: root.chosen ? Theme.ink : Theme.line;
+    accessible-role: list-item;
+    accessible-label: root.output.name;
+    accessible-item-selected: root.chosen;
+    accessible-action-default => { root.select(); }
+
+    if root.output.primary: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: Theme.rule;
+        background: Theme.ink;
+    }
+    Text {
+        text: root.output.name;
+        font-family: Theme.mono;
+        font-size: Theme.text-xs;
+        color: Theme.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+        width: parent.width - 8px;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.grab;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.dx = 0;
+                root.dy = 0;
+                root.dragging = false;
+            } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                if root.dragging {
+                    root.dropped(root.output.x + root.dx / 1px / root.factor, root.output.y + root.dy / 1px / root.factor, 8 / root.factor);
+                } else {
+                    root.select();
+                }
+                root.dx = 0;
+                root.dy = 0;
+                root.dragging = false;
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.dx += self.mouse-x - self.pressed-x;
+                root.dy += self.mouse-y - self.pressed-y;
+                if abs(root.dx) + abs(root.dy) > 3px {
+                    root.dragging = true;
+                }
+            }
+        }
+    }
+}
+
 export component App inherits AppWindow {
     title: "Settings";
     preferred-width: 760px;
@@ -85,6 +200,37 @@ export component App inherits AppWindow {
 
     in property <[Area]> areas;
     in property <[AboutRow]> about;
+
+    // Displays: every connected output; the one the controls are for; the
+    // layout's size in logical pixels; a line while they're read or when
+    // they can't be ("" once they're in); the revert bar's state; and the
+    // chosen output's Resolution and Refresh lists.
+    in property <[OutputRow]> outputs;
+    in property <int> display: 0;
+    in property <float> layout-width: 1;
+    in property <float> layout-height: 1;
+    in property <string> displays-status: "Reading the displays…";
+    in property <string> displays-notice;
+    in property <bool> display-pending;
+    in property <int> display-countdown;
+    in property <[ZMenuItem]> resolution-items;
+    in property <[ZMenuItem]> refresh-items;
+    property <string> display-menu-kind;
+
+    // A choice on the page, by id: "res:1920x1080", "hz:60000",
+    // "scale:auto", "scale:1.25", "on", "off", "primary".
+    callback display-choose(id: string);
+    callback display-select(index: int);
+    callback display-moved(index: int, x: float, y: float, pull: float);
+    callback display-keep();
+    // The outputs have been read, off the UI thread.
+    callback displays-read();
+    callback display-revert();
+
+    function open-display-menu(kind: string, x: length, y: length) {
+        root.display-menu-kind = kind;
+        display-menu.open(x, y);
+    }
     // The open area, by its place in `areas`.
     in-out property <int> current: 0;
 
@@ -115,6 +261,141 @@ export component App inherits AppWindow {
             spacing: 12px;
             alignment: start;
 
+            if root.areas[root.current].id == "displays": VerticalLayout {
+                spacing: 12px;
+                Label { text: "DISPLAYS"; }
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+
+                // A risky change waits here for Keep; it reverts by itself
+                // when the count runs out.
+                if root.display-pending: Rectangle {
+                    height: Theme.control + 16px;
+                    border-width: Theme.hairline;
+                    border-color: Theme.ink;
+                    HorizontalLayout {
+                        padding: 8px;
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Keep these display settings? Reverting in " + root.display-countdown + " s.";
+                            font-size: Theme.text-base;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                        }
+                        ZButton { text: "Revert"; clicked => { root.display-revert(); } }
+                        ZButton { text: "Keep"; active: true; clicked => { root.display-keep(); } }
+                    }
+                }
+
+                if root.displays-notice != "": Text {
+                    text: root.displays-notice;
+                    font-size: Theme.text-base;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+
+                if root.displays-status != "": Text {
+                    text: root.displays-status;
+                    font-size: Theme.text-base;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+
+                // With several outputs: where each sits, dragged to arrange.
+                if root.displays-status == "" && root.outputs.length > 1: arrangement := Rectangle {
+                    height: 160px;
+                    border-width: Theme.hairline;
+                    border-color: Theme.line;
+                    property <float> factor: min((self.width / 1px - 32) / root.layout-width, (self.height / 1px - 32) / root.layout-height);
+                    for output[index] in root.outputs: OutputBox {
+                        visible: output.enabled;
+                        output: output;
+                        factor: arrangement.factor;
+                        origin-x: (arrangement.width - root.layout-width * arrangement.factor * 1px) / 2;
+                        origin-y: (arrangement.height - root.layout-height * arrangement.factor * 1px) / 2;
+                        chosen: index == root.display;
+                        select => { root.display-select(index); }
+                        dropped(x, y, pull) => { root.display-moved(index, x, y, pull); }
+                    }
+                }
+
+                // Every output by name, the off ones too (the arrangement
+                // shows only those on), to choose whose controls show.
+                if root.displays-status == "" && root.outputs.length > 1: HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for output[index] in root.outputs: ZButton {
+                        text: output.name;
+                        active: index == root.display;
+                        clicked => { root.display-select(index); }
+                    }
+                }
+
+                if root.displays-status == "" && root.display < root.outputs.length: VerticalLayout {
+                    spacing: 4px;
+                    property <OutputRow> out: root.outputs[root.display];
+
+                    Text {
+                        height: 22px;
+                        text: self.out-description;
+                        property <string> out-description: parent.out.description == "" ? parent.out.name : parent.out.name + " · " + parent.out.description;
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    ControlRow {
+                        label: "DISPLAY";
+                        HorizontalLayout {
+                            spacing: 4px;
+                            ZButton { text: "On"; active: out.enabled; clicked => { root.display-choose("on"); } }
+                            if !out.last-on: ZButton { text: "Off"; active: !out.enabled; clicked => { root.display-choose("off"); } }
+                        }
+                    }
+
+                    if out.enabled: ControlRow {
+                        label: "RESOLUTION";
+                        Picker {
+                            text: out.resolution + "  ▾";
+                            clicked => { root.open-display-menu("resolution", self.absolute-position.x, self.absolute-position.y + self.height); }
+                        }
+                    }
+
+                    if out.enabled: ControlRow {
+                        label: "REFRESH";
+                        Picker {
+                            text: out.refresh + "  ▾";
+                            clicked => { root.open-display-menu("refresh", self.absolute-position.x, self.absolute-position.y + self.height); }
+                        }
+                    }
+
+                    if out.enabled: ControlRow {
+                        label: "SCALE";
+                        HorizontalLayout {
+                            spacing: 4px;
+                        ZButton { text: "Auto"; active: out.scale-auto; clicked => { root.display-choose("scale:auto"); } }
+                        ZButton { text: "100%"; active: !out.scale-auto && abs(out.scale - 1.0) < 0.01; clicked => { root.display-choose("scale:1"); } }
+                        ZButton { text: "125%"; active: !out.scale-auto && abs(out.scale - 1.25) < 0.01; clicked => { root.display-choose("scale:1.25"); } }
+                        ZButton { text: "150%"; active: !out.scale-auto && abs(out.scale - 1.5) < 0.01; clicked => { root.display-choose("scale:1.5"); } }
+                        ZButton { text: "175%"; active: !out.scale-auto && abs(out.scale - 1.75) < 0.01; clicked => { root.display-choose("scale:1.75"); } }
+                        ZButton { text: "200%"; active: !out.scale-auto && abs(out.scale - 2.0) < 0.01; clicked => { root.display-choose("scale:2"); } }
+                        }
+                    }
+
+                    if out.enabled && root.outputs.length > 1: ControlRow {
+                        label: "PRIMARY";
+                        if out.primary: Text {
+                            text: "The shell's bars go on this display.";
+                            font-size: Theme.text-base;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                        }
+                        if !out.primary: ZButton { text: "Make primary"; clicked => { root.display-choose("primary"); } }
+                    }
+                }
+            }
+
             if root.areas[root.current].id == "about": VerticalLayout {
                 spacing: 12px;
                 Label { text: "ABOUT"; }
@@ -127,5 +408,15 @@ export component App inherits AppWindow {
                 }
             }
         }
+    }
+
+    // Last, so it draws over everything: the Resolution and Refresh lists.
+    display-menu := ZMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: root.display-menu-kind == "refresh" ? root.refresh-items : root.resolution-items;
+        chosen(id) => { root.display-choose(id); }
     }
 }
