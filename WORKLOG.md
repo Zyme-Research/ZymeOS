@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [146] #221 — Settings: Network over NetworkManager (nmcli) (2026-11-04)
+What: Settings 0.3.0 gets a Network page (Linux only): wired and Wi-Fi status with the address, a Wi-Fi switch, the networks in range (bars, lock, joined first; rescanned every 10 s while open and on demand), joining with an inline masked password, Forget, and nmcli's errors in plain words.
+The live image ships `network-manager` (also in Settings' depends); live-boot then leaves `/etc/network/interfaces` to `lo`, so ifupdown and NetworkManager don't fight.
+Where: feature/146-settings-network
+Choices:
+- The password goes to `nmcli --ask device wifi connect` on stdin, never in argv or a file; a saved network rejoins with `connection up uuid`; joins wait 45 s. Saved networks are matched by `802-11-wireless.ssid`, not connection name.
+- One worker thread runs every nmcli call in order and reads everything again after each action; one read at a time (a rescan asked for during a read is dropped). `nmcli` runs under `LC_ALL=C.UTF-8` so its errors match the plain-words table.
+- No NetworkManager `conf.d`, hook or disabled service: live-boot's `9990-netbase.sh` already writes only `lo` when `/usr/sbin/NetworkManager` exists, and Debian's `[ifupdown] managed=false` skips only `lo`. Recorded in `core/distro.md`.
+- The list: one row per SSID at its best signal, hidden ones left out; bars at 75/50/25/1; 802.1X networks not joined (the page says why); WPA passwords checked for 8–64 characters under the field; a wrong one shows there and the field stays open.
+- The password field is a local masked `TextInput` with Show/Hide, not `ZField` (which has no password mode), so `zyme-app` is untouched; the Wi-Fi switch is On/Off buttons, as Displays' on/off.
+Files: crates/zyme-settings/{Cargo.toml,src/{network,network_page,main,tests}.rs,ui/app.slint}, Cargo.lock, build/live/config/package-lists/zyme.list.chroot, apps/settings.md, core/distro.md, components.md
+
 ## [145] #220 — Settings: Displays (resolution, refresh, scale, arrangement, 15 s revert) (2026-11-04)
 What: Settings 0.2.0 gets a Displays page (Linux only): each output's resolution, refresh, scale (Auto, 100–200%) and on/off, a drag-to-arrange layout snapping edge to edge, and the primary output.
 Outputs are read with `wlr-randr --json`, changes written to `settings.json` and made into Wayfire `[output:NAME]` sections by the generator (`zyme-session` 0.4.0), with a "Keep these display settings?" bar reverting after 15 s.

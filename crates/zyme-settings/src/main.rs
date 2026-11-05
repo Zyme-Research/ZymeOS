@@ -2,8 +2,8 @@
 //! one app (`CONTEXT.md` §4.2). A sidebar of areas, one page each; a change
 //! applies as it's made, written to `settings.json` (`zyme_settings::Store`)
 //! and followed from there, with no OK or Apply. The pages arrive one area
-//! at a time ([145]–[148]): Displays (Linux only: on macOS and Windows the
-//! host owns the displays) and About.
+//! at a time ([145]–[148]): Displays and Network (Linux only: on macOS and
+//! Windows the host owns the displays and the network) and About.
 
 use std::process::ExitCode;
 
@@ -12,12 +12,16 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 mod about;
 #[cfg(target_os = "linux")]
 mod display_page;
+#[cfg(target_os = "linux")]
+mod network;
+#[cfg(target_os = "linux")]
+mod network_page;
 
 slint::include_modules!();
 
 /// The areas in the sidebar, in order: (id, name).
 #[cfg(target_os = "linux")]
-const AREAS: &[(&str, &str)] = &[("displays", "Displays"), ("about", "About")];
+const AREAS: &[(&str, &str)] = &[("displays", "Displays"), ("network", "Network"), ("about", "About")];
 #[cfg(not(target_os = "linux"))]
 const AREAS: &[(&str, &str)] = &[("about", "About")];
 
@@ -63,6 +67,9 @@ fn run() -> Result<(), slint::PlatformError> {
         let page = std::rc::Rc::new(std::cell::RefCell::new(display_page::Page::new(zyme_settings::Store::open())));
         display_page::attach(&app, std::rc::Rc::clone(&page));
         display_page::read_in_background(&app, std::rc::Rc::clone(&page));
+        let network = std::rc::Rc::new(std::cell::RefCell::new(network_page::Page::default()));
+        let sink = network_page::worker(&app, std::rc::Rc::clone(&network), network::Nmcli::default());
+        network_page::attach(&app, network, sink);
         page
     };
     let ran = app.run();

@@ -19,7 +19,7 @@ fn the_window_opens_on_its_first_area() {
     assert!(app.window().is_visible());
     let names: Vec<SharedString> = app.get_areas().iter().map(|area| area.name).collect();
     #[cfg(target_os = "linux")]
-    assert_eq!(names, ["Displays", "About"].map(SharedString::from));
+    assert_eq!(names, ["Displays", "Network", "About"].map(SharedString::from));
     #[cfg(not(target_os = "linux"))]
     assert_eq!(names, ["About"].map(SharedString::from), "the host owns the displays");
     assert_eq!(app.get_current(), 0, "the first area is the page open");
@@ -300,5 +300,353 @@ mod displays {
         app.invoke_display_keep();
         assert!(!app.get_display_pending());
         assert_eq!(stored(&scratch).outputs["HDMI-A-1"].scale, 2.0);
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod network {
+    use std::cell::RefCell;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use slint::Model;
+
+    use super::*;
+    use crate::network::{
+        Action, Nmcli, Saved, fields, parse_devices, parse_saved, parse_wifi_list, parse_wifi_uuids, plain,
+    };
+    use crate::network_page::{Job, Page, Sink, apply, attach, run, show};
+
+    /// `nmcli -t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,
+    /// GENERAL.CONNECTION,IP4.ADDRESS device show`, as a desktop with
+    /// Docker and Tailscale gives it, plus a Wi-Fi card.
+    const DEVICES: &str = "GENERAL.DEVICE:enp34s0
+GENERAL.TYPE:ethernet
+GENERAL.STATE:100 (connected)
+GENERAL.CONNECTION:office-ethernet
+IP4.ADDRESS[1]:192.168.1.179/24
+
+GENERAL.DEVICE:tailscale0
+GENERAL.TYPE:tun
+GENERAL.STATE:100 (connected (externally))
+GENERAL.CONNECTION:tailscale0
+IP4.ADDRESS[1]:100.122.43.62/32
+
+GENERAL.DEVICE:wlp3s0
+GENERAL.TYPE:wifi
+GENERAL.STATE:30 (disconnected)
+GENERAL.CONNECTION:
+
+GENERAL.DEVICE:lo
+GENERAL.TYPE:loopback
+GENERAL.STATE:100 (connected (externally))
+GENERAL.CONNECTION:lo
+IP4.ADDRESS[1]:127.0.0.1/8
+
+GENERAL.DEVICE:docker0
+GENERAL.TYPE:bridge
+GENERAL.STATE:100 (connected (externally))
+GENERAL.CONNECTION:docker0
+IP4.ADDRESS[1]:172.17.0.1/16
+";
+
+    /// `nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list`: two
+    /// access points for one name with a colon in it, an open one, an
+    /// enterprise one, a hidden one.
+    const WIFI: &str = r"*:Home\:Net:78:WPA2
+ :Home\:Net:40:WPA2
+ :Cafe:55:
+ :Office:90:WPA2 802.1X
+ :Neighbour:20:WPA1 WPA2
+ ::60:WPA2
+ :Back\\slash:5:--
+";
+
+    #[test]
+    fn terse_fields_undo_nmclis_escapes() {
+        assert_eq!(fields(r"*:Home\:Net:78:WPA2"), ["*", "Home:Net", "78", "WPA2"]);
+        assert_eq!(fields(r"a\\:b"), [r"a\", "b"]);
+        assert_eq!(fields(":"), ["", ""]);
+    }
+
+    #[test]
+    fn devices_are_the_wired_and_wifi_ones_with_their_addresses() {
+        let devices = parse_devices(DEVICES);
+        let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["enp34s0", "wlp3s0"], "no tunnels, bridges or loopback");
+        assert!(devices[0].connected() && !devices[0].wifi);
+        assert_eq!(devices[0].address, "192.168.1.179", "without its prefix length");
+        assert_eq!(devices[0].connection, "office-ethernet");
+        assert_eq!(devices[0].state_words(), "Connected");
+        assert!(devices[1].wifi && !devices[1].connected());
+        assert_eq!(devices[1].state_words(), "Not connected");
+        assert_eq!(devices[1].address, "");
+    }
+
+    #[test]
+    fn the_wifi_list_is_one_row_a_name_the_joined_one_first() {
+        let networks = parse_wifi_list(WIFI);
+        let names: Vec<&str> = networks.iter().map(|n| n.ssid.as_str()).collect();
+        assert_eq!(names, ["Home:Net", "Office", "Cafe", "Neighbour", r"Back\slash"], "hidden ones left out");
+        let home = &networks[0];
+        assert!(home.connected && home.secured());
+        assert_eq!((home.signal, home.bars()), (78, 4), "the best of its access points");
+        assert!(networks[1].enterprise());
+        assert!(!networks[2].secured(), "Cafe is open");
+        assert_eq!(networks[2].bars(), 3);
+        assert_eq!(networks[3].security, "WPA1 WPA2");
+        assert_eq!(networks[3].bars(), 1);
+        assert!(!networks[4].secured(), "-- is no security");
+    }
+
+    #[test]
+    fn saved_networks_are_read_by_uuid_and_name() {
+        let list = "c1:802-3-ethernet\nw1:802-11-wireless\nw2:802-11-wireless\nlo:loopback\n";
+        assert_eq!(parse_wifi_uuids(list), ["w1", "w2"]);
+        let shown =
+            "connection.uuid:w1\n802-11-wireless.ssid:Home\\:Net\n\nconnection.uuid:w2\n802-11-wireless.ssid:Cafe\n";
+        assert_eq!(
+            parse_saved(shown),
+            [Saved { uuid: "w1".into(), ssid: "Home:Net".into() }, Saved { uuid: "w2".into(), ssid: "Cafe".into() }]
+        );
+    }
+
+    #[test]
+    fn nmcli_errors_read_in_plain_words() {
+        let cases = [
+            (
+                "Error: Connection activation failed: Secrets were required, but not provided.",
+                "The password was wrong, or the network didn't take it.",
+            ),
+            ("Error: No network with SSID 'Gone' found.", "The network isn't in range any more."),
+            ("Error: NetworkManager is not running.", "NetworkManager isn't running."),
+            (
+                "Error: Failed to add/activate new connection: Not authorized to control networking.",
+                "You aren't allowed to change the network.",
+            ),
+            ("Error: Timeout expired (45 seconds)", "The network didn't answer in time."),
+            ("Error: Device 'wlan9' not found.", "There's no Wi-Fi device to use."),
+            (
+                "Error: Connection activation failed: IP configuration could not be reserved (no available address, timeout, etc.).",
+                "Joined, but the network gave out no address.",
+            ),
+            ("Error: something new went wrong.", "Something new went wrong."),
+            ("", "nmcli failed."),
+        ];
+        for (error, words) in cases {
+            assert_eq!(plain(error), words, "{error}");
+        }
+    }
+
+    /// A scratch folder with a fake `nmcli`: canned answers, and a log of
+    /// every call's arguments and of what it read on stdin.
+    struct Fake(PathBuf);
+
+    impl Fake {
+        fn new(name: &str, fail_connect: bool) -> Fake {
+            let dir = std::env::temp_dir().join(format!("zyme-settings-network-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("scratch");
+            std::fs::write(dir.join("devices"), DEVICES).expect("devices");
+            std::fs::write(dir.join("wifi"), WIFI).expect("wifi");
+            let connect = if fail_connect {
+                "echo 'Error: Connection activation failed: Secrets were required, but not provided.' >&2; exit 4"
+            } else {
+                "exit 0"
+            };
+            let script = format!(
+                r#"#!/bin/sh
+d="{dir}"
+echo "$*" >> "$d/calls"
+case "$*" in
+  *--ask*) cat >> "$d/stdin" ;;
+esac
+case "$*" in
+  *"device show") cat "$d/devices" ;;
+  "-t radio wifi") cat "$d/radio" 2>/dev/null || echo enabled ;;
+  "radio wifi off") echo disabled > "$d/radio" ;;
+  *"device wifi rescan") ;;
+  *"device wifi list"*) cat "$d/wifi" ;;
+  "-t -f UUID,TYPE connection show") printf 'c1:802-3-ethernet\nw1:802-11-wireless\n' ;;
+  *"connection show w1") printf 'connection.uuid:w1\n802-11-wireless.ssid:Neighbour\n' ;;
+  *"device wifi connect"*) {connect} ;;
+  *) ;;
+esac
+"#,
+                dir = dir.display()
+            );
+            let program = dir.join("nmcli");
+            std::fs::write(&program, script).expect("script");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+            Fake(dir)
+        }
+
+        fn nmcli(&self) -> Nmcli {
+            Nmcli::at(self.0.join("nmcli"))
+        }
+
+        fn calls(&self) -> Vec<String> {
+            std::fs::read_to_string(self.0.join("calls")).unwrap_or_default().lines().map(str::to_owned).collect()
+        }
+
+        fn stdin(&self) -> String {
+            std::fs::read_to_string(self.0.join("stdin")).unwrap_or_default()
+        }
+
+        /// Runs a job as the worker would and gives the page its outcomes.
+        fn run(&self, page: &mut Page, job: Option<Job>) {
+            for outcome in run(&self.nmcli(), job.expect("a job")) {
+                apply(page, outcome);
+            }
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn the_page_reads_status_networks_and_saved_ones() {
+        let fake = Fake::new("read", false);
+        let mut page = Page::default();
+        let job = page.read(true);
+        assert_eq!(page.read(true), None, "one read at a time");
+        fake.run(&mut page, job);
+        assert_eq!(page.status, "");
+        let devices = page.devices();
+        assert_eq!((devices[0].kind.as_str(), devices[0].address.as_str()), ("WIRED", "192.168.1.179"));
+        assert!(page.snapshot.radio);
+        let rows = page.networks();
+        assert_eq!(rows[0].ssid, "Home:Net");
+        assert!(rows[0].connected);
+        assert!(rows.iter().any(|r| r.ssid == "Neighbour" && r.saved));
+        assert!(fake.calls().iter().any(|c| c == "device wifi rescan"), "a fresh scan was asked for");
+    }
+
+    #[test]
+    fn joining_an_open_network_and_a_secured_one() {
+        let fake = Fake::new("join", false);
+        let mut page = Page::default();
+        let job = page.read(false);
+        fake.run(&mut page, job);
+        assert_eq!(page.choose("Home:Net"), None, "already joined");
+        let open = page.choose("Cafe");
+        assert_eq!(page.busy, "Joining Cafe…");
+        fake.run(&mut page, open);
+        assert!(fake.calls().iter().any(|c| c == "-w 45 device wifi connect Cafe ifname wlp3s0"), "{:?}", fake.calls());
+        assert_eq!(page.busy, "");
+        assert_eq!(page.choose("Office"), None);
+        assert!(page.notice.contains("certificate"), "enterprise networks aren't joined");
+        // A secured one asks first; the password goes on stdin, never in the arguments.
+        page.snapshot.networks.iter_mut().for_each(|n| {
+            if n.ssid == r"Back\slash" {
+                n.security = "WPA2".into();
+            }
+        });
+        assert_eq!(page.choose(r"Back\slash"), None);
+        assert_eq!(page.asking.as_deref(), Some(r"Back\slash"));
+        assert_eq!(page.join("short"), None);
+        assert_eq!(page.password_error, "A Wi-Fi password is 8 to 63 characters.");
+        let join = page.join("correct horse");
+        fake.run(&mut page, join);
+        let connect = fake.calls().into_iter().find(|c| c.contains("--ask")).expect("joined with --ask");
+        assert_eq!(connect, r"-w 45 --ask device wifi connect Back\slash ifname wlp3s0");
+        assert!(!connect.contains("correct horse"));
+        assert_eq!(fake.stdin(), "correct horse\n");
+        assert_eq!(page.asking, None, "the field closes once joined");
+    }
+
+    #[test]
+    fn a_wrong_password_shows_under_its_field() {
+        let fake = Fake::new("wrong", true);
+        let mut page = Page::default();
+        let job = page.read(false);
+        fake.run(&mut page, job);
+        // Home:Net is WPA2 and not saved: mark it not joined to ask for it.
+        page.snapshot.networks[0].connected = false;
+        assert_eq!(page.choose("Home:Net"), None);
+        let join = page.join("not the password");
+        fake.run(&mut page, join);
+        assert_eq!(page.password_error, "The password was wrong, or the network didn't take it.");
+        assert_eq!(page.asking.as_deref(), Some("Home:Net"), "the field stays open to try again");
+        assert_eq!(page.notice, "");
+    }
+
+    #[test]
+    fn saved_networks_rejoin_by_uuid_and_can_be_forgotten() {
+        let fake = Fake::new("saved", false);
+        let mut page = Page::default();
+        let job = page.read(false);
+        fake.run(&mut page, job);
+        let up = page.choose("Neighbour");
+        assert_eq!(up, Some(Job::Act(Action::Up { ssid: "Neighbour".into(), uuid: "w1".into() })));
+        fake.run(&mut page, up);
+        let forget = page.forget("Neighbour");
+        fake.run(&mut page, forget);
+        assert!(fake.calls().iter().any(|c| c == "-w 45 connection up uuid w1"));
+        assert!(fake.calls().iter().any(|c| c == "connection delete uuid w1"));
+        assert_eq!(page.forget("Cafe"), None, "nothing saved to forget");
+    }
+
+    #[test]
+    fn the_wifi_switch_turns_the_radio_off() {
+        let fake = Fake::new("radio", false);
+        let mut page = Page::default();
+        let job = page.read(false);
+        fake.run(&mut page, job);
+        assert_eq!(page.radio(true), None, "already on");
+        let off = page.radio(false);
+        fake.run(&mut page, off);
+        assert!(fake.calls().iter().any(|c| c == "radio wifi off"));
+        assert!(!page.snapshot.radio);
+        assert!(page.snapshot.networks.is_empty(), "no list while the radio is off");
+    }
+
+    #[test]
+    fn no_nmcli_says_so() {
+        let mut page = Page::default();
+        for outcome in run(&Nmcli::at("/nonexistent/nmcli"), page.read(false).expect("job")) {
+            apply(&mut page, outcome);
+        }
+        assert_eq!(page.status, "NetworkManager isn't installed (no nmcli).");
+        assert!(page.devices().is_empty());
+    }
+
+    #[test]
+    fn the_window_shows_the_network_and_asks_for_a_password() {
+        let fake = Fake::new("window", false);
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::default()));
+        let jobs: Rc<RefCell<Vec<Job>>> = Rc::default();
+        let sink: Sink = {
+            let jobs = Rc::clone(&jobs);
+            Rc::new(move |job| jobs.borrow_mut().push(job))
+        };
+        attach(&app, Rc::clone(&page), sink);
+        assert_eq!(app.get_network_status(), "Reading the network…");
+        app.invoke_choose(1);
+        assert_eq!(jobs.borrow().as_slice(), [Job::Read { rescan: false }], "opening the page reads it");
+        let job = jobs.borrow_mut().pop();
+        fake.run(&mut page.borrow_mut(), job);
+        show(&app, &page.borrow());
+        assert_eq!(app.get_network_status(), "");
+        assert_eq!(app.get_network_devices().row_data(0).map(|d| d.address), Some("192.168.1.179".into()));
+        assert!(app.get_wifi_present() && app.get_wifi_on());
+        assert_eq!(app.get_networks().row_count(), 5);
+        page.borrow_mut().snapshot.networks[0].connected = false;
+        app.invoke_network_choose("Home:Net".into());
+        assert_eq!(app.get_network_asking(), "Home:Net");
+        assert!(jobs.borrow().is_empty(), "a secured network asks first");
+        app.set_network_password("correct horse".into());
+        app.invoke_network_join(app.get_network_password());
+        assert_eq!(app.get_network_busy(), "Joining Home:Net…");
+        assert_eq!(app.get_network_password(), "", "the field is emptied once the join is sent");
+        assert!(matches!(jobs.borrow().as_slice(), [Job::Act(Action::Join { password: Some(_), .. })]));
+        app.invoke_choose(0);
+        app.invoke_network_rescan();
+        assert_eq!(jobs.borrow().len(), 1, "a read is already on its way with the join");
     }
 }

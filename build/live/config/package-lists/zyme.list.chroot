@@ -14,3 +14,8 @@ ca-certificates
 less
 nano
 mesa-utils
+# NetworkManager, which Settings' Network page drives through nmcli (also in
+# zyme-settings' depends). With /usr/sbin/NetworkManager in the image,
+# live-boot writes only lo into /etc/network/interfaces, so ifupdown leaves
+# the wired and Wi-Fi devices to NetworkManager (core/distro.md).
+network-manager

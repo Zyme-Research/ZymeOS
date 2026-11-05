@@ -1,6 +1,7 @@
 // Settings: a sidebar of areas on the left, the open area's page on the
 // right. Every change applies as it's made; there is no OK or Apply. The
-// pages arrive area by area ([145]–[148]): Displays (Linux only) and About.
+// pages arrive area by area ([145]–[148]): Displays and Network (Linux only)
+// and About.
 
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZMenu, ZMenuItem } from "@zyme/controls.slint";
@@ -33,6 +34,29 @@ export struct OutputRow {
     y: float,
     w: float,
     h: float,
+}
+
+// A wired or Wi-Fi device, as the Network page's status shows it.
+export struct NetDevice {
+    // "WIRED" or "WI-FI".
+    kind: string,
+    name: string,
+    // In a word or two: "Connected", "Not connected"…
+    state: string,
+    connection: string,
+    // Its IPv4 address, "" for none.
+    address: string,
+    connected: bool,
+}
+
+// A Wi-Fi network in range: its name, its signal as 0–4 bars, whether it
+// asks for a password, is the one joined, and has been saved.
+export struct WifiRow {
+    ssid: string,
+    bars: int,
+    secured: bool,
+    connected: bool,
+    saved: bool,
 }
 
 component Label inherits Text {
@@ -111,6 +135,102 @@ component ControlRow inherits HorizontalLayout {
 // A value that opens a list: the value in mono with a ▾, as a ZButton.
 component Picker inherits ZButton {
     min-width: 160px;
+}
+
+// The signal as four bars, rising left to right, the lit ones in ink.
+component Bars inherits Rectangle {
+    in property <int> bars;
+    width: 18px;
+    height: 12px;
+    for i in 4: Rectangle {
+        x: i * 5px;
+        y: parent.height - self.height;
+        width: 3px;
+        height: (i + 1) * 3px;
+        background: i < root.bars ? Theme.ink : Theme.line;
+    }
+}
+
+// A padlock, for a network that asks for a password.
+component Lock inherits Rectangle {
+    width: 10px;
+    height: 12px;
+    Path {
+        x: 2px;
+        y: 0;
+        width: 6px;
+        height: 6px;
+        viewbox-width: 6;
+        viewbox-height: 6;
+        commands: "M 0.5 6 L 0.5 3 A 2.5 2.5 0 0 1 5.5 3 L 5.5 6";
+        stroke: Theme.muted;
+        stroke-width: 1px;
+    }
+    Rectangle {
+        x: 0;
+        y: 5px;
+        width: 10px;
+        height: 7px;
+        background: Theme.muted;
+    }
+}
+
+// A network in the Wi-Fi list: clicked to join it. The joined one says so;
+// a saved one can be forgotten.
+component NetworkLine inherits Rectangle {
+    in property <WifiRow> network;
+    in property <bool> enabled;
+    callback clicked();
+    callback forget();
+
+    height: Theme.control;
+    accessible-role: list-item;
+    accessible-label: root.network.ssid;
+    accessible-item-selected: root.network.connected;
+    accessible-action-default => { root.clicked(); }
+    background: touch.has-hover && root.enabled && !root.network.connected ? Theme.wash : transparent;
+
+    touch := TouchArea {
+        enabled: root.enabled && !root.network.connected;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Bars { bars: root.network.bars; }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.network.ssid;
+            font-size: Theme.text-base;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.network.secured: VerticalLayout {
+            alignment: center;
+            Lock { }
+        }
+        if root.network.connected: Text {
+            text: "Connected";
+            font-size: Theme.text-sm;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        if root.network.saved: VerticalLayout {
+            alignment: center;
+            ZButton {
+                text: "Forget";
+                enabled: root.enabled;
+                clicked => { root.forget(); }
+            }
+        }
+    }
 }
 
 // An output in the arrangement: dragged to move it (snapped edge to edge
@@ -227,6 +347,35 @@ export component App inherits AppWindow {
     callback displays-read();
     callback display-revert();
 
+    // Network: the wired and Wi-Fi devices; whether there's Wi-Fi and its
+    // radio is on; the networks in range, the joined one first; a line
+    // while it's read or when it can't be ("" once in); the last action's
+    // failure; what's being done now; and the secured network whose
+    // password field is open ("" for none), with what's wrong with what was
+    // typed under it.
+    in property <[NetDevice]> network-devices;
+    in property <bool> wifi-present;
+    in property <bool> wifi-on;
+    in property <[WifiRow]> networks;
+    in property <string> network-status: "Reading the network…";
+    in property <string> network-notice;
+    in property <string> network-busy;
+    in property <string> network-asking;
+    in property <string> network-password-error;
+    in-out property <string> network-password;
+    property <bool> network-show-password;
+
+    // An area was opened, by its id: the Network page rescans while open.
+    callback area-opened(id: string);
+    // nmcli's answers are in, off the UI thread.
+    callback network-ready();
+    callback network-rescan();
+    callback network-radio(on: bool);
+    callback network-choose(ssid: string);
+    callback network-join(password: string);
+    callback network-cancel();
+    callback network-forget(ssid: string);
+
     function open-display-menu(kind: string, x: length, y: length) {
         root.display-menu-kind = kind;
         display-menu.open(x, y);
@@ -236,6 +385,7 @@ export component App inherits AppWindow {
 
     public function choose(index: int) {
         root.current = index;
+        root.area-opened(root.areas[index].id);
     }
 
     HorizontalLayout {
@@ -392,6 +542,134 @@ export component App inherits AppWindow {
                             vertical-alignment: center;
                         }
                         if !out.primary: ZButton { text: "Make primary"; clicked => { root.display-choose("primary"); } }
+                    }
+                }
+            }
+
+            if root.areas[root.current].id == "network": VerticalLayout {
+                spacing: 12px;
+                Label { text: "NETWORK"; }
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+
+                if root.network-notice != "": Text {
+                    text: root.network-notice;
+                    font-size: Theme.text-base;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+
+                if root.network-status != "": Text {
+                    text: root.network-status;
+                    font-size: Theme.text-base;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+
+                // Each device: wired or Wi-Fi, connected or not, its address.
+                if root.network-status == "": VerticalLayout {
+                    for device in root.network-devices: FactRow {
+                        label: device.kind;
+                        value: device.state
+                            + (device.connected && device.address != "" ? " · " + device.address : "")
+                            + (device.connected && device.connection != "" ? " · " + device.connection : "")
+                            + " (" + device.name + ")";
+                    }
+                }
+
+                if root.network-status == "" && root.wifi-present: ControlRow {
+                    label: "WI-FI";
+                    HorizontalLayout {
+                        spacing: 4px;
+                        ZButton { text: "On"; active: root.wifi-on; enabled: root.network-busy == ""; clicked => { root.network-radio(true); } }
+                        ZButton { text: "Off"; active: !root.wifi-on; enabled: root.network-busy == ""; clicked => { root.network-radio(false); } }
+                    }
+                    if root.wifi-on: ZButton { text: "Rescan"; clicked => { root.network-rescan(); } }
+                }
+
+                if root.network-busy != "": Text {
+                    text: root.network-busy;
+                    font-size: Theme.text-base;
+                    color: Theme.muted;
+                }
+
+                if root.network-status == "" && root.wifi-present && root.wifi-on && root.networks.length == 0: Text {
+                    text: "No networks in range.";
+                    font-size: Theme.text-base;
+                    color: Theme.muted;
+                }
+
+                // The networks in range; a secured one clicked opens its
+                // password field under it.
+                if root.network-status == "" && root.wifi-present && root.wifi-on && root.networks.length > 0: Flickable {
+                    height: min(root.networks.length * Theme.control + (root.network-asking != "" ? 2 * Theme.control + 30px : 0px), 240px);
+                    content-height: list.preferred-height;
+                    list := VerticalLayout {
+                        width: parent.width;
+                        alignment: start;
+                        for network in root.networks: VerticalLayout {
+                            NetworkLine {
+                                network: network;
+                                enabled: root.network-busy == "";
+                                clicked => { root.network-choose(network.ssid); }
+                                forget => { root.network-forget(network.ssid); }
+                            }
+                            if root.network-asking == network.ssid: VerticalLayout {
+                                padding-left: 36px;
+                                padding-bottom: 6px;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    height: Theme.control;
+                                    spacing: 8px;
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            x: 0;
+                                            visible: password.text == "";
+                                            text: "Password";
+                                            font-size: Theme.text-base;
+                                            color: Theme.muted;
+                                            height: parent.height;
+                                            vertical-alignment: center;
+                                        }
+                                        password := TextInput {
+                                            x: 0;
+                                            width: parent.width;
+                                            height: parent.height;
+                                            text <=> root.network-password;
+                                            input-type: root.network-show-password ? InputType.text : InputType.password;
+                                            font-family: Theme.mono;
+                                            font-size: Theme.text-base;
+                                            color: Theme.ink;
+                                            selection-background-color: Theme.ink;
+                                            selection-foreground-color: Theme.ground;
+                                            vertical-alignment: center;
+                                            single-line: true;
+                                            accessible-label: "Password for " + network.ssid;
+                                            init => { self.focus(); }
+                                            accepted => { root.network-join(self.text); }
+                                        }
+                                        Rectangle {
+                                            y: parent.height - self.height;
+                                            height: Theme.hairline;
+                                            background: password.has-focus ? Theme.ink : Theme.line;
+                                        }
+                                    }
+                                    ZButton {
+                                        text: root.network-show-password ? "Hide" : "Show";
+                                        clicked => { root.network-show-password = !root.network-show-password; }
+                                    }
+                                    ZButton { text: "Cancel"; clicked => { root.network-cancel(); } }
+                                    ZButton { text: "Join"; active: true; enabled: root.network-busy == ""; clicked => { root.network-join(root.network-password); } }
+                                }
+                                Text {
+                                    height: 22px;
+                                    text: root.network-password-error;
+                                    font-size: Theme.text-sm;
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
                     }
                 }
             }
