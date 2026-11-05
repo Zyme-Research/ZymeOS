@@ -1,0 +1,509 @@
+//! The `"keys"` area ([148]): the session's key binds and where new windows
+//! go, as Settings ▸ Windows & keys writes them.
+//!
+//! ```json
+//! "keys": {
+//!   "binds": { "start": "<super> KEY_SPACE", "files": "<super> <shift> KEY_F" },
+//!   "placement": "cascade"
+//! }
+//! ```
+//!
+//! The binds are Wayfire's own, kept in its text form (`<super> KEY_E`).
+//! Each lives where Wayfire reads it ([`BINDS`]): the start menu's and the
+//! launch keys as `[command] binding_<name>` (the base keeps the
+//! `command_<name>` they run), closing a window as `[core] close_top_view`,
+//! Alt+Tab as `[fast-switcher] activate`. A bind not in `binds` is the
+//! base's, so Restore defaults is an empty `binds`. The start menu is the
+//! compositor's to bind (a layer-shell surface can't grab keys), so its bind
+//! lives in the base's `[command]` and signals the shell; the page changes
+//! the key, never what it runs.
+//!
+//! Keys are named by Linux input event codes (`KEY_E`): the key's place on
+//! the keyboard, not the letter the layout gives it.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::store::Settings;
+use crate::wayfire::Overlay;
+
+/// The area's name in `settings.json`.
+pub const AREA: &str = "keys";
+
+/// One of the session's binds: its id in `binds`, its name on the page,
+/// and the section and key Wayfire reads it from, with the base's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bind {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub section: &'static str,
+    pub key: &'static str,
+    /// What the packaged base (`zyme-session`'s `wayfire.ini`) binds.
+    pub default: &'static str,
+}
+
+/// The session's binds, in the page's order. The defaults are the base's
+/// (a test holds them to it).
+pub const BINDS: [Bind; 6] = [
+    Bind { id: "start", name: "Start menu", section: "command", key: "binding_start", default: "<ctrl> KEY_SPACE" },
+    Bind { id: "close", name: "Close window", section: "core", key: "close_top_view", default: "<alt> KEY_F4" },
+    Bind { id: "switch", name: "Switch windows", section: "fast-switcher", key: "activate", default: "<alt> KEY_TAB" },
+    Bind { id: "files", name: "Open Files", section: "command", key: "binding_files", default: "<super> KEY_E" },
+    Bind {
+        id: "terminal",
+        name: "Open Terminal",
+        section: "command",
+        key: "binding_terminal",
+        default: "<super> KEY_T",
+    },
+    Bind { id: "z", name: "Open Z", section: "command", key: "binding_z", default: "<super> KEY_Z" },
+];
+
+/// The bind with this id.
+pub fn bind(id: &str) -> Option<&'static Bind> {
+    BINDS.iter().find(|bind| bind.id == id)
+}
+
+/// Where a new window opens: in the middle (the base's) or cascaded.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Placement {
+    #[default]
+    Center,
+    Cascade,
+}
+
+impl Placement {
+    /// `[place] mode`'s value, as the page's buttons name it too.
+    pub fn name(self) -> &'static str {
+        match self {
+            Placement::Center => "center",
+            Placement::Cascade => "cascade",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Placement> {
+        [Placement::Center, Placement::Cascade].into_iter().find(|placement| placement.name() == name)
+    }
+}
+
+/// The `"keys"` area.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Keys {
+    /// The binds changed, by id, in Wayfire's form; the rest are the base's.
+    pub binds: BTreeMap<String, String>,
+    /// `None`: the base's (`center`).
+    pub placement: Option<Placement>,
+}
+
+impl Keys {
+    /// The area as stored.
+    pub fn read(settings: &Settings) -> Keys {
+        settings.area(AREA)
+    }
+
+    /// The combo bound to `bind` now: the one chosen, else the base's.
+    pub fn combo(&self, bind: &Bind) -> Combo {
+        self.binds.get(bind.id).and_then(|text| Combo::parse(text)).unwrap_or_else(|| Combo::default_of(bind))
+    }
+
+    /// Whether `combo` may be bound to `id`: refused (with why) when another
+    /// session bind has it or it would take a key from typing; allowed,
+    /// perhaps with a warning, otherwise.
+    pub fn check(&self, id: &str, combo: &Combo) -> Result<Option<String>, String> {
+        let label = combo.label();
+        if let Some(other) = BINDS.iter().find(|other| other.id != id && self.combo(other) == *combo) {
+            return Err(format!("{label} is already {}.", other.name));
+        }
+        if !combo.mods.super_ && !combo.mods.ctrl && !combo.mods.alt && !combo.is_function_key() {
+            return Err(format!("{label} would be taken from typing: hold Super, Ctrl or Alt with it."));
+        }
+        Ok(combo.apps_use_it().then(|| {
+            format!(
+                "{label} is a key apps commonly use: the session will take it from them. Super keeps clear of them."
+            )
+        }))
+    }
+
+    /// Binds `combo` to `id`; a combo that's the base's is stored as nothing.
+    pub fn set(&mut self, id: &str, combo: &Combo) {
+        let Some(bind) = bind(id) else { return };
+        if *combo == Combo::default_of(bind) {
+            self.binds.remove(id);
+        } else {
+            self.binds.insert(id.to_owned(), combo.wayfire());
+        }
+    }
+
+    /// Every bind back to the base's.
+    pub fn restore(&mut self) {
+        self.binds.clear();
+    }
+
+    /// The binds chosen, each as the single key Wayfire reads it from (Alt+Tab's
+    /// backward key following it, with Shift), and the placement.
+    pub fn contribute(&self, overlay: &mut Overlay) {
+        for bind in &BINDS {
+            let Some(combo) = self.binds.get(bind.id).and_then(|text| Combo::parse(text)) else { continue };
+            overlay.set(bind.section, bind.key, combo.wayfire());
+            if bind.id == "switch" && !combo.mods.shift {
+                let mut backward = combo.clone();
+                backward.mods.shift = true;
+                overlay.set(bind.section, "activate_backward", backward.wayfire());
+            }
+        }
+        if let Some(placement) = self.placement {
+            overlay.set("place", "mode", placement.name());
+        }
+    }
+}
+
+/// The modifiers of a combo.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub super_: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+/// A key and the modifiers held with it. `key` is an input event code's
+/// name: `KEY_E`, `KEY_SPACE`, `KEY_F4`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Combo {
+    pub mods: Mods,
+    pub key: String,
+}
+
+impl Combo {
+    /// Wayfire's text: modifiers in angle brackets, then the key. Only the
+    /// first of several alternatives (`a | b`) is read; a bind with no key
+    /// (a modifier alone) or a modifier Wayfire doesn't name is `None`.
+    pub fn parse(text: &str) -> Option<Combo> {
+        let first = text.split('|').next()?;
+        let mut mods = Mods::default();
+        let mut key = None;
+        for token in first.split_whitespace() {
+            match token {
+                "<super>" => mods.super_ = true,
+                "<ctrl>" => mods.ctrl = true,
+                "<alt>" => mods.alt = true,
+                "<shift>" => mods.shift = true,
+                key_name if key_name.starts_with("KEY_") && key.is_none() => key = Some(key_name.to_owned()),
+                _ => return None,
+            }
+        }
+        Some(Combo { mods, key: key? })
+    }
+
+    fn default_of(bind: &Bind) -> Combo {
+        Combo::parse(bind.default).unwrap_or(Combo { mods: Mods::default(), key: String::from("KEY_RESERVED") })
+    }
+
+    /// Wayfire's text, modifiers in one order: `<super> <ctrl> <alt> <shift> KEY_E`.
+    pub fn wayfire(&self) -> String {
+        let mut text = String::new();
+        for (held, name) in self.held() {
+            if held {
+                text.push_str(&format!("<{}> ", name.to_lowercase()));
+            }
+        }
+        text.push_str(&self.key);
+        text
+    }
+
+    /// For people: `Super+Shift+E`, `Ctrl+Space`.
+    pub fn label(&self) -> String {
+        let mut parts: Vec<String> =
+            self.held().into_iter().filter(|(held, _)| *held).map(|(_, name)| name.to_owned()).collect();
+        parts.push(key_label(&self.key));
+        parts.join("+")
+    }
+
+    fn held(&self) -> [(bool, &'static str); 4] {
+        [(self.mods.super_, "Super"), (self.mods.ctrl, "Ctrl"), (self.mods.alt, "Alt"), (self.mods.shift, "Shift")]
+    }
+
+    fn is_function_key(&self) -> bool {
+        self.key.strip_prefix("KEY_F").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    }
+
+    /// Ctrl (Cmd on a Mac keyboard) with no Super or Alt: the keys apps take
+    /// for their own commands (Ctrl+C, Ctrl+Shift+Z). Ctrl+Space, the
+    /// session's own start menu, is the exception the session already makes.
+    pub fn apps_use_it(&self) -> bool {
+        self.mods.ctrl && !self.mods.super_ && !self.mods.alt && self.key != "KEY_SPACE"
+    }
+}
+
+/// A key's name for people: `KEY_E` → `E`, `KEY_SPACE` → `Space`.
+fn key_label(key: &str) -> String {
+    let name = key.strip_prefix("KEY_").unwrap_or(key);
+    let known = KEYS.iter().find(|(_, code, _)| *code == key).map(|(_, _, label)| *label);
+    match known {
+        Some(label) => label.to_owned(),
+        None => {
+            let mut chars = name.chars();
+            chars.next().map_or_else(String::new, |first| first.to_string() + &chars.as_str().to_lowercase())
+        }
+    }
+}
+
+/// The keys a combo can be made of: the text Slint gives for the key, its
+/// input event code and its name for people. Letters are matched in either
+/// case and digits through their US-shifted symbols too ([`key_code`]).
+const KEYS: &[(&str, &str, &str)] = &[
+    (" ", "KEY_SPACE", "Space"),
+    ("\t", "KEY_TAB", "Tab"),
+    // Shift+Tab, as Qt reports it.
+    ("\u{19}", "KEY_TAB", "Tab"),
+    ("\n", "KEY_ENTER", "Enter"),
+    ("\u{1b}", "KEY_ESC", "Esc"),
+    ("\u{8}", "KEY_BACKSPACE", "Backspace"),
+    ("\u{7f}", "KEY_DELETE", "Delete"),
+    ("\u{F700}", "KEY_UP", "Up"),
+    ("\u{F701}", "KEY_DOWN", "Down"),
+    ("\u{F702}", "KEY_LEFT", "Left"),
+    ("\u{F703}", "KEY_RIGHT", "Right"),
+    ("\u{F704}", "KEY_F1", "F1"),
+    ("\u{F705}", "KEY_F2", "F2"),
+    ("\u{F706}", "KEY_F3", "F3"),
+    ("\u{F707}", "KEY_F4", "F4"),
+    ("\u{F708}", "KEY_F5", "F5"),
+    ("\u{F709}", "KEY_F6", "F6"),
+    ("\u{F70A}", "KEY_F7", "F7"),
+    ("\u{F70B}", "KEY_F8", "F8"),
+    ("\u{F70C}", "KEY_F9", "F9"),
+    ("\u{F70D}", "KEY_F10", "F10"),
+    ("\u{F70E}", "KEY_F11", "F11"),
+    ("\u{F70F}", "KEY_F12", "F12"),
+    ("\u{F727}", "KEY_INSERT", "Insert"),
+    ("\u{F729}", "KEY_HOME", "Home"),
+    ("\u{F72B}", "KEY_END", "End"),
+    ("\u{F72C}", "KEY_PAGEUP", "Page Up"),
+    ("\u{F72D}", "KEY_PAGEDOWN", "Page Down"),
+    ("-", "KEY_MINUS", "-"),
+    ("_", "KEY_MINUS", "-"),
+    ("=", "KEY_EQUAL", "="),
+    ("+", "KEY_EQUAL", "="),
+    ("[", "KEY_LEFTBRACE", "["),
+    ("{", "KEY_LEFTBRACE", "["),
+    ("]", "KEY_RIGHTBRACE", "]"),
+    ("}", "KEY_RIGHTBRACE", "]"),
+    (";", "KEY_SEMICOLON", ";"),
+    (":", "KEY_SEMICOLON", ";"),
+    ("'", "KEY_APOSTROPHE", "'"),
+    ("\"", "KEY_APOSTROPHE", "'"),
+    (",", "KEY_COMMA", ","),
+    ("<", "KEY_COMMA", ","),
+    (".", "KEY_DOT", "."),
+    (">", "KEY_DOT", "."),
+    ("/", "KEY_SLASH", "/"),
+    ("?", "KEY_SLASH", "/"),
+    ("\\", "KEY_BACKSLASH", "\\"),
+    ("|", "KEY_BACKSLASH", "\\"),
+    ("`", "KEY_GRAVE", "`"),
+    ("~", "KEY_GRAVE", "`"),
+];
+
+/// The digits as the US layout shifts them: `!` is Shift+1.
+const SHIFTED_DIGITS: [char; 10] = [')', '!', '@', '#', '$', '%', '^', '&', '*', '('];
+
+/// The input event code for the key Slint reports as `text`.
+pub fn key_code(text: &str) -> Option<String> {
+    let mut chars = text.chars();
+    let (Some(only), None) = (chars.next(), chars.next()) else { return None };
+    if only.is_ascii_alphabetic() {
+        return Some(format!("KEY_{}", only.to_ascii_uppercase()));
+    }
+    if only.is_ascii_digit() {
+        return Some(format!("KEY_{only}"));
+    }
+    if let Some(digit) = SHIFTED_DIGITS.iter().position(|&c| c == only) {
+        return Some(format!("KEY_{digit}"));
+    }
+    KEYS.iter().find(|(slint, _, _)| *slint == text).map(|(_, code, _)| (*code).to_owned())
+}
+
+/// What a key pressed while the page waits for a combo means.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pressed {
+    /// A key with its modifiers: the new combo.
+    Combo(Combo),
+    /// Esc alone: stop waiting, nothing changed.
+    Cancel,
+    /// A key Settings has no event code for.
+    Unbindable,
+    /// A modifier on its own: wait for the key.
+    Modifier,
+}
+
+/// Slint's key-pressed event (its text, and Ctrl, Alt, Shift and Meta,
+/// which is Super) read as a combo.
+pub fn pressed(text: &str, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Pressed {
+    // Shift, Control, Alt, AltGr, Caps Lock, the right-hand ones and Meta.
+    if text.chars().count() == 1 && text.chars().all(|c| ('\u{10}'..='\u{18}').contains(&c)) {
+        return Pressed::Modifier;
+    }
+    let none_held = !ctrl && !alt && !shift && !meta;
+    if text == "\u{1b}" && none_held {
+        return Pressed::Cancel;
+    }
+    match key_code(text) {
+        Some(key) => Pressed::Combo(Combo { mods: Mods { super_: meta, ctrl, alt, shift }, key }),
+        None => Pressed::Unbindable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wayfire::{PASSTHROUGH, apply};
+
+    const BASE: &str = include_str!("../../zyme-session/wayfire.ini");
+
+    fn combo(text: &str) -> Combo {
+        Combo::parse(text).expect("a combo")
+    }
+
+    /// The text of `[name]` up to the next header.
+    fn section<'a>(ini: &'a str, name: &str) -> &'a str {
+        let header = format!("[{name}]\n");
+        let start = ini.find(&header).unwrap_or_else(|| panic!("no [{name}]"));
+        let rest = &ini[start + header.len()..];
+        let end = rest.find("\n[").map_or(rest.len(), |at| at + 1);
+        &ini[start..start + header.len() + end]
+    }
+
+    #[test]
+    fn the_defaults_are_the_bases() {
+        for bind in &BINDS {
+            let line = format!("\n{} = {}\n", bind.key, bind.default);
+            assert!(section(BASE, bind.section).contains(&line), "the base's [{}] has `{}`", bind.section, line.trim());
+        }
+        assert!(section(BASE, "place").contains("mode = center\n"));
+    }
+
+    #[test]
+    fn combos_read_and_write_as_wayfire_does() {
+        let start = combo("<ctrl> KEY_SPACE");
+        assert_eq!(start.label(), "Ctrl+Space");
+        assert_eq!(combo("<shift> <super> KEY_E").wayfire(), "<super> <shift> KEY_E", "one order");
+        assert_eq!(combo("<shift> <super> KEY_E"), combo("<super> <shift> KEY_E"));
+        assert_eq!(combo("<super> KEY_Q | <alt> KEY_F4").label(), "Super+Q", "the first alternative");
+        assert_eq!(combo("<alt> KEY_PAGEDOWN").label(), "Alt+Page Down");
+        assert_eq!(combo("<super> KEY_KPENTER").label(), "Super+Kpenter", "an unknown key keeps its code");
+        assert_eq!(Combo::parse("<super>"), None, "a modifier alone");
+        assert_eq!(Combo::parse("<hyper> KEY_A"), None);
+    }
+
+    #[test]
+    fn slints_key_text_maps_to_event_codes() {
+        let e = Pressed::Combo(combo("<super> KEY_E"));
+        assert_eq!(pressed("e", false, false, false, true), e);
+        assert_eq!(pressed("E", false, false, false, true), e, "Ctrl or Shift give the letter in capitals");
+        assert_eq!(pressed("!", true, false, true, false), Pressed::Combo(combo("<ctrl> <shift> KEY_1")));
+        assert_eq!(pressed(" ", true, false, false, false), Pressed::Combo(combo("<ctrl> KEY_SPACE")));
+        assert_eq!(pressed("\t", false, true, false, false), Pressed::Combo(combo("<alt> KEY_TAB")));
+        assert_eq!(pressed("\u{19}", false, true, true, false), Pressed::Combo(combo("<alt> <shift> KEY_TAB")));
+        assert_eq!(pressed("\u{F707}", false, true, false, false), Pressed::Combo(combo("<alt> KEY_F4")));
+        assert_eq!(pressed("\u{F702}", false, false, false, true), Pressed::Combo(combo("<super> KEY_LEFT")));
+        assert_eq!(pressed("\n", false, false, false, true), Pressed::Combo(combo("<super> KEY_ENTER")));
+        assert_eq!(pressed("\u{1b}", false, true, false, false), Pressed::Combo(combo("<alt> KEY_ESC")));
+        assert_eq!(pressed("\u{1b}", false, false, false, false), Pressed::Cancel, "Esc alone stops waiting");
+        assert_eq!(pressed("\u{17}", false, false, false, true), Pressed::Modifier, "Super on its own");
+        assert_eq!(pressed("\u{10}", false, false, true, false), Pressed::Modifier);
+        assert_eq!(pressed("é", false, false, false, true), Pressed::Unbindable);
+    }
+
+    #[test]
+    fn a_clash_is_refused_and_named() {
+        let keys = Keys::default();
+        assert_eq!(keys.check("files", &combo("<super> KEY_T")), Err("Super+T is already Open Terminal.".to_owned()));
+        assert_eq!(keys.check("start", &combo("<alt> KEY_TAB")), Err("Alt+Tab is already Switch windows.".to_owned()));
+        assert_eq!(keys.check("files", &combo("<super> KEY_E")), Ok(None), "its own combo isn't a clash");
+        let mut moved = Keys::default();
+        moved.set("terminal", &combo("<super> KEY_ENTER"));
+        assert_eq!(moved.check("files", &combo("<super> KEY_T")), Ok(None), "free once Terminal moved");
+        assert!(keys.check("z", &combo("KEY_Z")).is_err_and(|why| why.contains("typing")), "a bare letter");
+        assert!(keys.check("z", &combo("<shift> KEY_Z")).is_err(), "Shift alone types");
+        assert_eq!(keys.check("z", &combo("KEY_F9")), Ok(None), "a function key alone is fine");
+    }
+
+    #[test]
+    fn bare_ctrl_keys_warn() {
+        let keys = Keys::default();
+        let warned = keys.check("files", &combo("<ctrl> KEY_E")).expect("allowed");
+        assert_eq!(
+            warned.as_deref(),
+            Some("Ctrl+E is a key apps commonly use: the session will take it from them. Super keeps clear of them.")
+        );
+        assert!(keys.check("files", &combo("<ctrl> <shift> KEY_S")).expect("allowed").is_some());
+        assert_eq!(keys.check("files", &combo("<super> <ctrl> KEY_E")), Ok(None), "with Super it's the session's");
+        assert_eq!(keys.check("files", &combo("<ctrl> <alt> KEY_E")), Ok(None));
+        let mut moved = Keys::default();
+        moved.set("start", &combo("<super> KEY_SPACE"));
+        assert_eq!(moved.check("files", &combo("<ctrl> KEY_SPACE")), Ok(None), "Ctrl+Space is the session's own");
+    }
+
+    #[test]
+    fn the_binds_are_written_where_wayfire_reads_them_and_the_rest_left() {
+        let mut keys = Keys::default();
+        keys.set("start", &combo("<super> KEY_SPACE"));
+        keys.set("close", &combo("<super> KEY_Q"));
+        keys.set("switch", &combo("<super> KEY_TAB"));
+        keys.set("files", &combo("<super> <shift> KEY_F"));
+        keys.placement = Some(Placement::Cascade);
+        let mut settings = Settings::default();
+        settings.set_area(AREA, &keys).expect("an object");
+        let ini = apply(BASE, &crate::wayfire::Overlay::from_settings(&settings));
+
+        let command = section(&ini, "command");
+        assert!(command.contains("\nbinding_start = <super> KEY_SPACE\ncommand_start = pkill -USR1 -x zyme-shell\n"));
+        assert!(command.contains("\nbinding_files = <super> <shift> KEY_F\ncommand_files = zyme-files\n"));
+        assert!(command.contains("\nbinding_terminal = <super> KEY_T\n"), "an unchanged bind is the base's");
+        assert!(section(&ini, "core").contains("\nclose_top_view = <super> KEY_Q\n"));
+        assert!(
+            section(&ini, "fast-switcher")
+                .contains("activate = <super> KEY_TAB\nactivate_backward = <super> <shift> KEY_TAB\n")
+        );
+        assert!(section(&ini, "place").contains("mode = cascade\n"));
+        for untouched in ["workarounds", "decoration", "autostart"] {
+            assert_eq!(section(&ini, untouched), section(BASE, untouched), "[{untouched}] is the base's");
+        }
+        let core_rest =
+            section(&ini, "core").replace("close_top_view = <super> KEY_Q", "close_top_view = <alt> KEY_F4");
+        assert_eq!(core_rest, section(BASE, "core"), "[core]'s other keys untouched");
+    }
+
+    #[test]
+    fn restore_defaults_writes_the_bases_binds_back() {
+        let mut keys = Keys::default();
+        keys.set("start", &combo("<super> KEY_SPACE"));
+        keys.set("z", &combo("<super> <alt> KEY_Z"));
+        let mut settings = Settings::default();
+        settings.set_area(AREA, &keys).expect("an object");
+        keys.restore();
+        settings.set_area(AREA, &keys).expect("an object");
+        assert_eq!(Keys::read(&settings), Keys::default(), "binds emptied in the store");
+        assert_eq!(apply(BASE, &crate::wayfire::Overlay::from_settings(&settings)), BASE);
+
+        // Choosing the base's own combo again stores nothing.
+        keys.set("start", &combo("<super> KEY_SPACE"));
+        keys.set("start", &combo("<ctrl> KEY_SPACE"));
+        assert!(keys.binds.is_empty());
+    }
+
+    #[test]
+    fn a_hand_set_key_still_wins() {
+        let mut settings = Settings::default();
+        let mut keys = Keys::default();
+        keys.set("close", &combo("<super> KEY_Q"));
+        settings.set_area(AREA, &keys).expect("an object");
+        settings.set(PASSTHROUGH, "core", serde_json::json!({"close_top_view": "<super> KEY_W"}));
+        let ini = apply(BASE, &crate::wayfire::Overlay::from_settings(&settings));
+        assert!(section(&ini, "core").contains("close_top_view = <super> KEY_W\n"));
+    }
+}

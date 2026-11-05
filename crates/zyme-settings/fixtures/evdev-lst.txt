@@ -1,0 +1,52 @@
+! model
+  pc86            Generic 86-key PC
+  pc101           Generic 101-key PC
+  pc102           Generic 102-key PC
+
+! layout
+  cn              Chinese
+  gb              English (UK)
+  us              English (US)
+  fr              French
+  de              German
+  jp              Japanese
+  ru              Russian
+  se              Swedish
+
+! variant
+  extd            gb: English (UK, extended, Windows)
+  intl            gb: English (UK, intl., with dead keys)
+  dvorak          gb: English (UK, Dvorak)
+  dvorakukp       gb: English (UK, Dvorak, with UK punctuation)
+  mac             gb: English (UK, Macintosh)
+  mac_intl        gb: English (UK, Macintosh, intl.)
+  colemak         gb: English (UK, Colemak)
+  colemak_dh      gb: English (UK, Colemak-DH)
+  gla             gb: Scottish Gaelic
+  pl              gb: Polish (British keyboard)
+  euro            us: English (US, euro on 5)
+  intl            us: English (US, intl., with dead keys)
+  alt-intl        us: English (US, alt. intl.)
+  altgr-intl      us: English (intl., with AltGr dead keys)
+  mac             us: English (Macintosh, ABC, ANSI)
+  mac-iso         us: English (Macintosh, ABC, ISO)
+  colemak         us: English (Colemak)
+  colemak_dh      us: English (Colemak-DH)
+  colemak_dh_wide us: English (Colemak-DH Wide)
+  colemak_dh_ortho us: English (Colemak-DH Ortholinear)
+  colemak_dh_iso  us: English (Colemak-DH ISO)
+  colemak_dh_wide_iso us: English (Colemak-DH Wide ISO)
+  dvorak          us: English (Dvorak)
+  dvorak-intl     us: English (Dvorak, intl., with dead keys)
+  dvorak-alt-intl us: English (Dvorak, alt. intl.)
+  dvorak-l        us: English (Dvorak, one-handed, left)
+  dvorak-r        us: English (Dvorak, one-handed, right)
+  dvorak-classic  us: English (classic Dvorak)
+  dvp             us: English (programmer Dvorak)
+  dvorak-mac      us: English (Dvorak, Macintosh, ANSI)
+
+! option
+  grp                  Switching to another layout
+  grp:switch           Right Alt (while pressed)
+  grp:lswitch          Left Alt (while pressed)
+  grp:lwin_switch      Left Win (while pressed)

@@ -2,8 +2,8 @@
 //! app (`CONTEXT.md` §4.2, 4 November 2026), in one file,
 //! `<config>/zyme/settings.json` ([`store`]), and the user's Wayfire config
 //! made from it over the packaged base ([`wayfire`]). The areas others
-//! follow have their own typed sections: [`displays`], [`background`] (which
-//! `zyme-shell` draws).
+//! follow have their own typed sections: [`displays`], [`input`], [`keys`],
+//! [`background`] (which `zyme-shell` draws).
 //!
 //! The library is portable: on macOS and Windows it just stores the file.
 //! Only `zyme-session` turns settings into a compositor's config. The
@@ -13,6 +13,8 @@
 
 pub mod background;
 pub mod displays;
+pub mod input;
+pub mod keys;
 pub mod store;
 pub mod wayfire;
 

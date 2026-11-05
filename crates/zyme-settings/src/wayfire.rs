@@ -11,11 +11,13 @@
 //!
 //! Each area contributes to an [`Overlay`]: **single keys** merged into a
 //! section (`[core] close_top_view`), or **whole sections** that replace the
-//! base's or are added (`[output:HDMI-A-1]`). Two areas do: `"displays"`,
-//! one whole `[output:NAME]` section per output (`crate::displays`), and
+//! base's or are added (`[output:HDMI-A-1]`). Four areas do: `"displays"`,
+//! one whole `[output:NAME]` section per output (`crate::displays`);
+//! `"input"`, single `[input]` keys (`crate::input`); `"keys"`, the binds as
+//! single keys where Wayfire reads each (`[command] binding_start`,
+//! `[core] close_top_view`…) and `[place] mode` (`crate::keys`); and
 //! `"wayfire"`, the raw passthrough, `{"<section>": {"<key>": value}}`, key
-//! by key. The areas still to come ([146]–[148]) add theirs in
-//! [`Overlay::from_settings`].
+//! by key. A new area adds its own in [`Overlay::from_settings`].
 //!
 //! The ini is handled by hand: Wayfire's format is `[section]` headers,
 //! `key = value` lines, `#` comments, and a trailing `\` continuing a value
@@ -29,6 +31,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::displays::Displays;
+use crate::input::Input;
+use crate::keys::Keys;
 use crate::store::{Follow, Settings, Stamp, Store};
 
 /// The area whose section is laid over the ini as it stands.
@@ -72,6 +76,8 @@ impl Overlay {
     pub fn from_settings(settings: &Settings) -> Overlay {
         let mut overlay = Overlay::default();
         Displays::read(settings).contribute(&mut overlay);
+        Input::read(settings).contribute(&mut overlay);
+        Keys::read(settings).contribute(&mut overlay);
         overlay.passthrough(settings);
         overlay
     }
@@ -404,7 +410,7 @@ mod tests {
         let expected =
             format!("{HEADER}{}", BASE.replace("close_top_view = <alt> KEY_F4\n", "close_top_view = <super> KEY_Q\n"));
         assert_eq!(ini, expected);
-        for untouched in ["workarounds", "decoration", "autostart", "command", "place"] {
+        for untouched in ["workarounds", "decoration", "autostart", "command", "fast-switcher", "place"] {
             assert_eq!(section(&ini, untouched), section(BASE, untouched), "[{untouched}] is the base's");
         }
     }

@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [148] #223 — Settings: Input, and Windows & keys (2026-11-05)
+What: Settings 0.5.0 gets Input (an XKB layout from a searchable `evdev.lst` list and its variant, key repeat, pointer speed and natural scrolling, a touchpad's tap and scrolling where one exists; Wayfire `[input]` keys) and Windows & keys (the six session binds captured by click-and-press, clashes refused and named, bare Ctrl warned, Restore defaults; centre or cascade).
+`zyme-session` 0.5.0's base adds the launch binds and names Alt+Tab, which Wayfire 0.9's fast-switcher defaulted to Alt+Esc.
+Where: feature/148-settings-input-keys
+Choices:
+- Launch binds ship as Super+E Files, Super+T foot, Super+Z Z in the base's `[command]`; the base gains `[fast-switcher] activate = <alt> KEY_TAB` (and Shift back), so the page's "Alt+Tab" is real. The start-menu bind stays where it lives, `[command] binding_start`: the page changes the key, never `command_start`.
+- Capture: the combo's button gives the keyboard to a `FocusScope`; Slint's text and Ctrl/Alt/Shift/Meta map to `KEY_*` from a table; a modifier alone waits, bare Esc cancels. No Super/Ctrl/Alt (bar F-keys) is refused; Ctrl or Ctrl+Shift alone warns, Ctrl+Space excepted. Restore defaults resets the binds only, not placement.
+- The `"keys"` area stores only binds moved off the base (choosing the base's again removes it), so Restore defaults gives the base's file back line for line; the defaults are constants a test holds to the base.
+- Input fields are optional: one not set writes no key. One pointer speed goes to `mouse_cursor_speed` and `touchpad_cursor_speed`; the touchpad's scroll is Wayfire's `natural_scroll` (not `touchpad_natural_scroll`, checked in trixie's `input.xml`); delay 150–1000 ms, rate 5–60; sliders write on release.
+- Touchpad found by name ("touchpad"/"trackpad") in `/proc/bus/input/devices`, read once with `evdev.lst` off the UI thread; `xkb-data` already comes with `libxkbcommon0` (2.42, amd64 and arm64). Settings' debug builds now carry Slint debug info (as Files') for the window tests.
+Files: crates/zyme-settings/{Cargo.toml,build.rs,fixtures/{evdev-lst,proc-input-desktop,proc-input-laptop}.txt,src/{input,input_page,keys,keys_page,wayfire,lib,main,tests}.rs,ui/app.slint}, crates/zyme-session/{Cargo.toml,wayfire.ini}, Cargo.lock, apps/settings.md, core/distro.md, core/shell.md, components.md
+
 ## [147] #222 — Settings: Background and Sound (2026-11-04)
 What: Settings 0.4.0 gets Background (everywhere: Zyme's own, a picture from `~/Zyme` fitted Fill/Fit/Centre/Tile, or a colour from a hex field and swatches; recent pictures as thumbnails) and Sound (Linux: outputs and inputs, default marked, volume and mute through `wpctl`).
 `zyme-shell` 0.10.0's wallpaper follows `settings.json`'s `background` live, decoding and fitting pictures off the UI thread at screen size; the image ships `pipewire-audio`.

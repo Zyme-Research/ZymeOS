@@ -2,8 +2,9 @@
 //! one app (`CONTEXT.md` §4.2). A sidebar of areas, one page each; a change
 //! applies as it's made, written to `settings.json` (`zyme_settings::Store`)
 //! and followed from there, with no OK or Apply. The pages arrive one area
-//! at a time ([145]–[148]): Displays, Network and Sound (Linux only: on
-//! macOS and Windows the host owns the displays, the network and the sound),
+//! at a time ([145]–[148]): Displays, Network, Sound, Input and Windows &
+//! keys (Linux only: on macOS and Windows the host owns the displays, the
+//! network, the sound, the keyboard and the window manager),
 //! Background (everywhere: the shell's wallpaper in the contained world too)
 //! and About.
 
@@ -17,6 +18,10 @@ mod about;
 mod background_page;
 #[cfg(target_os = "linux")]
 mod display_page;
+#[cfg(target_os = "linux")]
+mod input_page;
+#[cfg(target_os = "linux")]
+mod keys_page;
 #[cfg(target_os = "linux")]
 mod network;
 #[cfg(target_os = "linux")]
@@ -35,6 +40,8 @@ const AREAS: &[(&str, &str)] = &[
     ("network", "Network"),
     ("background", "Background"),
     ("sound", "Sound"),
+    ("input", "Input"),
+    ("keys", "Windows & keys"),
     ("about", "About"),
 ];
 #[cfg(not(target_os = "linux"))]
@@ -121,6 +128,11 @@ fn run() -> Result<(), slint::PlatformError> {
         let sound = Rc::new(RefCell::new(sound_page::Page::default()));
         let sink = sound_page::worker(&app, Rc::clone(&sound), sound::Wpctl::default());
         sound_page::attach(&app, sound, sink, &opened);
+        let input = Rc::new(RefCell::new(input_page::Page::new(zyme_settings::Store::open())));
+        input_page::attach(&app, Rc::clone(&input));
+        input_page::read_in_background(&app, input);
+        let keys = Rc::new(RefCell::new(keys_page::Page::new(zyme_settings::Store::open())));
+        keys_page::attach(&app, keys);
         page
     };
     let ran = app.run();

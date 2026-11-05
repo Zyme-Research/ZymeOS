@@ -2,7 +2,8 @@
 //! Slint's testing backend; the About page's readers; and the Displays
 //! page's model and revert countdown, over a scratch `settings.json`; the
 //! Network and Sound pages over fake `nmcli` and `wpctl` scripts; and the
-//! Background page over a scratch `settings.json`.
+//! Background, Input and Windows & keys pages over a scratch
+//! `settings.json`, with the ini the session would make from it.
 
 use slint::{ComponentHandle, Model};
 
@@ -21,7 +22,10 @@ fn the_window_opens_on_its_first_area() {
     assert!(app.window().is_visible());
     let names: Vec<SharedString> = app.get_areas().iter().map(|area| area.name).collect();
     #[cfg(target_os = "linux")]
-    assert_eq!(names, ["Displays", "Network", "Background", "Sound", "About"].map(SharedString::from));
+    assert_eq!(
+        names,
+        ["Displays", "Network", "Background", "Sound", "Input", "Windows & keys", "About"].map(SharedString::from)
+    );
     #[cfg(not(target_os = "linux"))]
     assert_eq!(names, ["Background", "About"].map(SharedString::from), "the host owns the displays and sound");
     assert_eq!(app.get_current(), 0, "the first area is the page open");
@@ -988,5 +992,326 @@ esac
         assert_eq!(jobs.borrow_mut().pop(), Some(Job::Act(Action::Mute(52, false))));
         app.invoke_sound_choose(true, 53);
         assert!(jobs.borrow().is_empty(), "the input is already the default");
+    }
+}
+
+/// A scratch folder for a `settings.json`, gone after.
+#[cfg(target_os = "linux")]
+struct Scratch(std::path::PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("zyme-settings-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        Scratch(dir)
+    }
+
+    fn store(&self) -> zyme_settings::Store {
+        zyme_settings::Store::at(self.0.join("zyme").join("settings.json"))
+    }
+
+    /// The Wayfire config the session would make from the base and this
+    /// `settings.json`.
+    fn ini(&self) -> String {
+        let settings = self.store().read().expect("read");
+        zyme_settings::wayfire::generate(include_str!("../../zyme-session/wayfire.ini"), &settings)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Where `id` is in the sidebar.
+#[cfg(target_os = "linux")]
+fn area(id: &str) -> i32 {
+    let index = AREAS.iter().position(|(area, _)| *area == id).expect("on Linux");
+    i32::try_from(index).expect("few areas")
+}
+
+#[cfg(target_os = "linux")]
+mod input {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use slint::Model;
+    use zyme_settings::input::{AREA, Input, has_touchpad, parse_layouts};
+
+    use super::*;
+    use crate::input_page::{Page, attach};
+
+    fn loaded(scratch: &Scratch, touchpad: bool) -> Page {
+        let mut page = Page::new(Some(scratch.store()));
+        page.load(parse_layouts(include_str!("../fixtures/evdev-lst.txt")), touchpad);
+        page
+    }
+
+    fn stored(scratch: &Scratch) -> Input {
+        scratch.store().read().expect("read").area(AREA)
+    }
+
+    #[test]
+    fn each_change_is_written_at_once_as_input_keys() {
+        let scratch = Scratch::new("input-page");
+        let mut page = loaded(&scratch, true);
+        assert_eq!(page.layout_label(), "English (US) · us", "nothing saved: Wayfire's us");
+        assert!(!scratch.store().file().exists(), "opening the page writes nothing");
+
+        page.layout("gb").expect("layout");
+        page.variant("dvorak").expect("variant");
+        assert_eq!(page.layout_label(), "English (UK) · gb, English (UK, Dvorak)");
+        page.variant("colemak_dh_wide_iso").expect("not gb's");
+        assert_eq!(stored(&scratch).variant(), "dvorak", "a variant of another layout changes nothing");
+        page.layout("xx").expect("unknown");
+        assert_eq!(stored(&scratch).layout(), "gb", "a layout XKB doesn't list changes nothing");
+        page.repeat_delay(250).expect("delay");
+        page.repeat_rate(30).expect("rate");
+        page.pointer_speed(0.4).expect("speed");
+        page.toggle("mouse", true).expect("natural");
+        page.toggle("tap", false).expect("tap");
+        page.toggle("touchpad", true).expect("touchpad natural");
+
+        let ini = scratch.ini();
+        let input = &ini[ini.find("[input]\n").expect("an [input]")..];
+        assert_eq!(
+            input,
+            "[input]\nxkb_layout = gb\nxkb_variant = dvorak\nkb_repeat_delay = 250\nkb_repeat_rate = 30\n\
+             mouse_cursor_speed = 0.4\ntouchpad_cursor_speed = 0.4\nmouse_natural_scroll = true\n\
+             tap_to_click = false\nnatural_scroll = true\n"
+        );
+        assert_eq!(Page::new(Some(scratch.store())).input, page.input, "it reads back as written");
+
+        page.layout("fr").expect("layout");
+        assert!(scratch.ini().contains("xkb_layout = fr\nxkb_variant = \n"), "a new layout starts plain");
+    }
+
+    #[test]
+    fn a_hand_edit_made_meanwhile_is_kept() {
+        let scratch = Scratch::new("input-hand");
+        let mut page = loaded(&scratch, false);
+        scratch.store().change(|s| s.set(AREA, "repeat_rate", serde_json::json!(25))).expect("hand edit");
+        page.pointer_speed(-1.5).expect("speed");
+        assert_eq!(stored(&scratch).repeat_rate, Some(25), "read afresh before writing");
+        assert_eq!(stored(&scratch).pointer_speed, Some(-1.0), "clamped");
+    }
+
+    #[test]
+    fn the_page_scrolls_in_what_the_window_leaves() {
+        use i_slint_backend_testing::ElementHandle;
+
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(None)));
+        page.borrow_mut().load(parse_layouts(include_str!("../fixtures/evdev-lst.txt")), true);
+        attach(&app, Rc::clone(&page));
+        app.window().set_size(slint::LogicalSize::new(760.0, 460.0));
+        app.show().expect("show");
+        app.invoke_choose(area("input"));
+        let scroll = ElementHandle::find_by_element_id(&app, "App::input-scroll").next().expect("the page");
+        let (at, size) = (scroll.absolute_position(), scroll.size());
+        assert!((at.y - 24.0).abs() < 1.0, "under the padding: {at:?}");
+        assert!((size.height - 412.0).abs() < 1.0, "the column's height less its padding: {size:?}");
+        app.hide().expect("hide");
+    }
+
+    #[test]
+    fn the_search_and_the_variants() {
+        let scratch = Scratch::new("input-search");
+        let mut page = loaded(&scratch, false);
+        page.query = "english".into();
+        let found: Vec<(String, bool)> = page.found().iter().map(|row| (row.name.to_string(), row.chosen)).collect();
+        assert_eq!(found, [("gb".to_owned(), false), ("us".to_owned(), true)]);
+        let variants = page.variants();
+        assert_eq!(variants.len(), 21, "us's plain form and its 20 variants");
+        assert!(variants[0].name.is_empty() && variants[0].chosen);
+        page.layout("se").expect("layout");
+        assert_eq!(page.variants().len(), 1, "Swedish has none in the fixture");
+    }
+
+    #[test]
+    fn the_window_shows_the_input_page_and_writes_its_changes() {
+        let scratch = Scratch::new("input-window");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        app.invoke_choose(area("input"));
+        assert!(!app.get_input_layouts_read(), "until the list is read");
+        assert!(!app.get_touchpad());
+
+        page.borrow_mut().load(
+            parse_layouts(include_str!("../fixtures/evdev-lst.txt")),
+            has_touchpad(include_str!("../fixtures/proc-input-laptop.txt")),
+        );
+        crate::input_page::show(&app, &page.borrow());
+        assert!(app.get_input_layouts_read());
+        assert!(app.get_touchpad(), "the laptop's touchpad shows its switches");
+        assert_eq!(app.get_input_layouts().row_count(), 8);
+        assert_eq!(app.get_input_layout(), "English (US) · us");
+
+        app.invoke_input_search("germ".into());
+        assert_eq!(app.get_input_layouts().row_count(), 1);
+        app.invoke_input_layout_chosen("de".into());
+        assert_eq!(app.get_input_layout(), "German · de");
+        assert_eq!(app.get_input_variants().row_count(), 1, "the fixture lists no German variants");
+        app.invoke_input_repeat_delay(600.0);
+        app.invoke_input_repeat_rate(20.0);
+        app.invoke_input_pointer_speed(-50.0);
+        app.invoke_input_toggle("tap".into(), false);
+        assert!((app.get_pointer_speed() + 50.0).abs() < 1e-3);
+        assert!(!app.get_tap_to_click());
+        let ini = scratch.ini();
+        for line in [
+            "xkb_layout = de\n",
+            "kb_repeat_delay = 600\n",
+            "kb_repeat_rate = 20\n",
+            "mouse_cursor_speed = -0.5\n",
+            "tap_to_click = false\n",
+        ] {
+            assert!(ini.contains(line), "the ini has `{}`", line.trim());
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod keys {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use slint::Model;
+    use zyme_settings::keys::{AREA, Keys};
+
+    use super::*;
+    use crate::keys_page::{Page, attach};
+
+    fn stored(scratch: &Scratch) -> Keys {
+        scratch.store().read().expect("read").area(AREA)
+    }
+
+    #[test]
+    fn a_pressed_combo_is_written_and_a_clash_refused() {
+        let scratch = Scratch::new("keys-page");
+        let mut page = Page::new(Some(scratch.store()));
+        let combos: Vec<String> = page.rows().iter().map(|row| row.combo.to_string()).collect();
+        assert_eq!(combos, ["Ctrl+Space", "Alt+F4", "Alt+Tab", "Super+E", "Super+T", "Super+Z"], "the base's");
+        assert!(!scratch.store().file().exists(), "opening the page writes nothing");
+
+        // The start menu to Super+Space: Super goes down first, then Space.
+        page.capture("start");
+        page.pressed("\u{17}", false, false, false, true).expect("Super alone");
+        assert_eq!(page.capturing, Some("start"), "still waiting for the key");
+        page.pressed(" ", false, false, false, true).expect("Super+Space");
+        assert_eq!(page.capturing, None);
+        assert_eq!(page.notice, "");
+        assert!(
+            scratch.ini().contains("\nbinding_start = <super> KEY_SPACE\ncommand_start = pkill -USR1 -x zyme-shell\n")
+        );
+
+        // Files to Super+T, which is the terminal's: refused and named.
+        page.capture("files");
+        page.pressed("t", false, false, false, true).expect("Super+T");
+        assert_eq!(page.notice, "Super+T is already Open Terminal.");
+        assert_eq!(page.capturing, None);
+        assert!(!stored(&scratch).binds.contains_key("files"), "nothing written");
+        assert!(scratch.ini().contains("\nbinding_files = <super> KEY_E\n"));
+
+        // Ctrl+Space is free now, but Ctrl+E is apps': taken with a warning.
+        page.capture("files");
+        page.pressed("E", true, false, false, false).expect("Ctrl+E");
+        assert!(page.notice.starts_with("Ctrl+E is a key apps commonly use"), "{}", page.notice);
+        assert!(scratch.ini().contains("\nbinding_files = <ctrl> KEY_E\n"));
+
+        // Esc alone stops waiting and changes nothing.
+        page.capture("z");
+        page.pressed("\u{1b}", false, false, false, false).expect("Esc");
+        assert_eq!(page.capturing, None);
+        assert!(!stored(&scratch).binds.contains_key("z"));
+
+        page.placement("cascade").expect("placement");
+        assert!(scratch.ini().contains("[place]\nmode = cascade\n"));
+    }
+
+    #[test]
+    fn restore_defaults_writes_the_bases_binds_back() {
+        let scratch = Scratch::new("keys-restore");
+        let mut page = Page::new(Some(scratch.store()));
+        for (id, key) in [("start", " "), ("close", "q"), ("switch", "\t")] {
+            page.capture(id);
+            page.pressed(key, false, false, false, true).expect("a combo");
+        }
+        assert!(scratch.ini().contains("activate = <super> KEY_TAB\nactivate_backward = <super> <shift> KEY_TAB\n"));
+        page.restore().expect("restore");
+        assert!(stored(&scratch).binds.is_empty());
+        let base = include_str!("../../zyme-session/wayfire.ini");
+        assert_eq!(scratch.ini(), zyme_settings::wayfire::generate(base, &zyme_settings::Settings::default()));
+    }
+
+    #[test]
+    fn the_window_captures_a_combo_and_shows_a_refusal() {
+        let scratch = Scratch::new("keys-window");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        app.invoke_choose(area("keys"));
+        assert_eq!(app.get_binds().row_count(), 6);
+        assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Ctrl+Space".into()));
+        assert!(!app.get_keys_changed(), "Restore defaults has nothing to do");
+
+        app.invoke_keys_capture("start".into());
+        assert_eq!(app.get_capturing(), "start");
+        app.invoke_keys_pressed(" ".into(), false, false, false, true);
+        assert_eq!(app.get_capturing(), "");
+        assert_eq!(app.get_binds().row_data(0).map(|row| (row.combo, row.changed)), Some(("Super+Space".into(), true)));
+        assert!(app.get_keys_changed());
+
+        app.invoke_keys_capture("z".into());
+        app.invoke_keys_pressed("e".into(), false, false, false, true);
+        assert_eq!(app.get_keys_notice(), "Super+E is already Open Files.");
+        assert_eq!(app.get_binds().row_data(5).map(|row| row.combo), Some("Super+Z".into()));
+
+        app.invoke_keys_placement("cascade".into());
+        assert_eq!(app.get_placement(), "cascade");
+        app.invoke_keys_restore();
+        assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Ctrl+Space".into()));
+        assert!(!app.get_keys_changed());
+        assert_eq!(app.get_placement(), "cascade", "Restore defaults is the binds'");
+    }
+
+    #[test]
+    fn a_combo_clicked_and_typed_in_the_window_is_bound() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::platform::{Key, PointerEventButton, WindowEvent};
+
+        let scratch = Scratch::new("keys-event");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        app.window().set_size(slint::LogicalSize::new(760.0, 460.0));
+        app.show().expect("show");
+        app.invoke_choose(area("keys"));
+
+        // A click on Terminal's combo waits for keys and takes the keyboard.
+        let combo = ElementHandle::find_by_accessible_label(&app, "Super+T").next().expect("Terminal's combo");
+        let (at, size) = (combo.absolute_position(), combo.size());
+        let position = slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+        let button = PointerEventButton::Left;
+        app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+        app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        assert_eq!(app.get_capturing(), "terminal");
+
+        // Super, then Return with it held, as the keyboard sends them.
+        let send = |event| app.window().dispatch_event(event);
+        send(WindowEvent::KeyPressed { text: Key::Meta.into() });
+        assert_eq!(app.get_capturing(), "terminal", "Super alone waits for the key");
+        send(WindowEvent::KeyPressed { text: Key::Return.into() });
+        send(WindowEvent::KeyReleased { text: Key::Return.into() });
+        send(WindowEvent::KeyReleased { text: Key::Meta.into() });
+        assert_eq!(app.get_capturing(), "");
+        assert_eq!(stored(&scratch).binds.get("terminal").map(String::as_str), Some("<super> KEY_ENTER"));
+        assert!(scratch.ini().contains("\nbinding_terminal = <super> KEY_ENTER\ncommand_terminal = foot\n"));
+        app.hide().expect("hide");
     }
 }

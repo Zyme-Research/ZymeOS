@@ -1,7 +1,7 @@
 // Settings: a sidebar of areas on the left, the open area's page on the
 // right. Every change applies as it's made; there is no OK or Apply. The
-// pages arrive area by area ([145]–[148]): Displays and Network (Linux only)
-// and About.
+// pages arrive area by area ([145]–[148]): Displays, Network, Sound, Input
+// and Windows & keys (Linux only), Background and About.
 
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
@@ -82,6 +82,23 @@ export struct RecentPicture {
     thumb: image,
     missing: bool,
     current: bool,
+}
+
+// An XKB layout or variant in the Input page's lists; `name` "" is a
+// layout's plain form.
+export struct LayoutRow {
+    name: string,
+    description: string,
+    chosen: bool,
+}
+
+// A session bind in the Windows & keys table: its combo as people write it
+// ("Ctrl+Space"), and whether it's been moved off the base's.
+export struct BindRow {
+    id: string,
+    name: string,
+    combo: string,
+    changed: bool,
 }
 
 component Label inherits Text {
@@ -341,6 +358,61 @@ component SoundSide inherits VerticalLayout {
     }
 }
 
+// A line of a list to choose one from (the Input page's layouts and
+// variants): the chosen one carries a rule on its left.
+component ChoiceLine inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> chosen;
+    callback clicked();
+
+    height: Theme.control;
+    accessible-role: list-item;
+    accessible-label: root.text;
+    accessible-item-selected: root.chosen;
+    accessible-action-default => { root.clicked(); }
+    background: touch.has-hover && !root.chosen ? Theme.wash : transparent;
+
+    if root.chosen: Rectangle {
+        x: 0;
+        width: Theme.rule;
+        background: Theme.ink;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 10px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: Theme.text-base;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.hint;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// On and Off, one lit, as Displays' and Network's switches.
+component OnOff inherits HorizontalLayout {
+    in property <bool> on;
+    callback toggled(on: bool);
+    spacing: 4px;
+    ZButton { text: "On"; active: root.on; clicked => { root.toggled(true); } }
+    ZButton { text: "Off"; active: !root.on; clicked => { root.toggled(false); } }
+}
+
 // The hex field: it follows the colour Rust has (a swatch, a change made
 // elsewhere) and hands what's typed back on Enter.
 component HexField inherits ZField {
@@ -574,6 +646,54 @@ export component App inherits AppWindow {
     callback sound-volume(input: bool, percent: float);
     callback sound-mute(input: bool, muted: bool);
 
+    // Input: the layout as "English (UK) · gb"; the layouts the search
+    // finds and the chosen one's variants (its plain form first); whether
+    // XKB's list was read; the repeat (ms, keys a second); the pointer's
+    // speed (−100…100, Wayfire's −1…1); whether there's a touchpad, and the
+    // switches; a change that couldn't be saved.
+    in property <string> input-layout;
+    in property <[LayoutRow]> input-layouts;
+    in property <[LayoutRow]> input-variants;
+    in property <bool> input-layouts-read;
+    in-out property <float> repeat-delay: 400;
+    in-out property <float> repeat-rate: 40;
+    in-out property <float> pointer-speed: 0;
+    in property <bool> mouse-natural;
+    in property <bool> touchpad;
+    in property <bool> tap-to-click: true;
+    in property <bool> touchpad-natural;
+    in property <string> input-notice;
+
+    // The layouts and the touchpad have been read, off the UI thread.
+    callback input-read();
+    callback input-search(query: string);
+    callback input-layout-chosen(name: string);
+    callback input-variant-chosen(name: string);
+    // Sent when a slider is let go, so one drag is one write.
+    callback input-repeat-delay(ms: float);
+    callback input-repeat-rate(rate: float);
+    callback input-pointer-speed(percent: float);
+    // "mouse" (natural scrolling), "tap" or "touchpad" (its natural
+    // scrolling).
+    callback input-toggle(what: string, on: bool);
+
+    // Windows & keys: the binds; the one waiting for a combo ("" for none);
+    // why a combo was refused or what to know about one taken; whether any
+    // bind is off the base's; where new windows open ("center", "cascade").
+    in property <[BindRow]> binds;
+    in property <string> capturing;
+    in property <string> keys-notice;
+    in property <bool> keys-changed;
+    in property <string> placement: "center";
+
+    callback keys-capture(id: string);
+    callback keys-cancel();
+    // A key pressed while waiting: its text and Ctrl, Alt, Shift and Meta
+    // (Super).
+    callback keys-pressed(text: string, ctrl: bool, alt: bool, shift: bool, meta: bool);
+    callback keys-restore();
+    callback keys-placement(name: string);
+
     function open-display-menu(kind: string, x: length, y: length) {
         root.display-menu-kind = kind;
         display-menu.open(x, y);
@@ -607,7 +727,8 @@ export component App inherits AppWindow {
             horizontal-stretch: 1;
             padding: 24px;
             spacing: 12px;
-            alignment: start;
+            // A page sits at the top; Input's, which scrolls, fills the column.
+            alignment: root.areas[root.current].id == "input" ? LayoutAlignment.stretch : LayoutAlignment.start;
 
             if root.areas[root.current].id == "displays": VerticalLayout {
                 spacing: 12px;
@@ -996,6 +1117,221 @@ export component App inherits AppWindow {
                     choose(id) => { root.sound-choose(true, id); }
                     volume-changed(percent) => { root.sound-volume(true, percent); }
                     mute(muted) => { root.sound-mute(true, muted); }
+                }
+            }
+
+            if root.areas[root.current].id == "input": input-scroll := Flickable {
+                // The page is taller than the window: it takes what's left
+                // of the column and scrolls.
+                vertical-stretch: 1;
+                min-height: 120px;
+                preferred-height: 120px;
+                content-height: input-page.preferred-height;
+                input-page := VerticalLayout {
+                    width: parent.width;
+                    spacing: 12px;
+                    alignment: start;
+                    Label { text: "INPUT"; }
+                    Rectangle { height: Theme.hairline; background: Theme.line; }
+
+                    if root.input-notice != "": Text {
+                        text: root.input-notice;
+                        font-size: Theme.text-base;
+                        color: Theme.ink;
+                        wrap: word-wrap;
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Label { text: "KEYBOARD"; height: 22px; }
+                        ControlRow {
+                            label: "LAYOUT";
+                            Text {
+                                width: 340px;
+                                text: root.input-layout;
+                                font-size: Theme.text-base;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        if root.input-layouts-read: ControlRow {
+                            label: "";
+                            ZField {
+                                width: 240px;
+                                placeholder: "Search layouts";
+                                edited(text) => { root.input-search(text); }
+                            }
+                        }
+                        if root.input-layouts-read: HorizontalLayout {
+                            padding-left: 132px;
+                            Flickable {
+                                height: min(max(root.input-layouts.length, 1) * Theme.control, 5 * Theme.control);
+                                content-height: max(root.input-layouts.length, 1) * Theme.control;
+                                VerticalLayout {
+                                    alignment: start;
+                                    if root.input-layouts.length == 0: Text {
+                                        height: Theme.control;
+                                        text: "No layout matches.";
+                                        font-size: Theme.text-base;
+                                        color: Theme.muted;
+                                        vertical-alignment: center;
+                                    }
+                                    for layout in root.input-layouts: ChoiceLine {
+                                        text: layout.description;
+                                        hint: layout.name;
+                                        chosen: layout.chosen;
+                                        clicked => { root.input-layout-chosen(layout.name); }
+                                    }
+                                }
+                            }
+                        }
+                        if root.input-variants.length > 1: ControlRow {
+                            label: "VARIANT";
+                        }
+                        if root.input-variants.length > 1: HorizontalLayout {
+                            padding-left: 132px;
+                            Flickable {
+                                height: min(root.input-variants.length * Theme.control, 4 * Theme.control);
+                                content-height: root.input-variants.length * Theme.control;
+                                VerticalLayout {
+                                    alignment: start;
+                                    for variant in root.input-variants: ChoiceLine {
+                                        text: variant.description;
+                                        hint: variant.name;
+                                        chosen: variant.chosen;
+                                        clicked => { root.input-variant-chosen(variant.name); }
+                                    }
+                                }
+                            }
+                        }
+                        ZSlider {
+                            label: "REPEAT DELAY";
+                            label-width: 120px;
+                            minimum: 150;
+                            maximum: 1000;
+                            integer: true;
+                            value <=> root.repeat-delay;
+                            released => { root.input-repeat-delay(self.value); }
+                        }
+                        ZSlider {
+                            label: "REPEAT RATE";
+                            label-width: 120px;
+                            minimum: 5;
+                            maximum: 60;
+                            integer: true;
+                            value <=> root.repeat-rate;
+                            released => { root.input-repeat-rate(self.value); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Label { text: "POINTER"; height: 22px; }
+                        ZSlider {
+                            label: "SPEED";
+                            label-width: 120px;
+                            minimum: -100;
+                            maximum: 100;
+                            origin: 0;
+                            integer: true;
+                            value <=> root.pointer-speed;
+                            released => { root.input-pointer-speed(self.value); }
+                        }
+                        ControlRow {
+                            label: "NATURAL SCROLL";
+                            OnOff { on: root.mouse-natural; toggled(on) => { root.input-toggle("mouse", on); } }
+                        }
+                    }
+
+                    // Only where there's a touchpad.
+                    if root.touchpad: VerticalLayout {
+                        spacing: 4px;
+                        Label { text: "TOUCHPAD"; height: 22px; }
+                        ControlRow {
+                            label: "TAP TO CLICK";
+                            OnOff { on: root.tap-to-click; toggled(on) => { root.input-toggle("tap", on); } }
+                        }
+                        ControlRow {
+                            label: "NATURAL SCROLL";
+                            OnOff { on: root.touchpad-natural; toggled(on) => { root.input-toggle("touchpad", on); } }
+                        }
+                    }
+                }
+            }
+
+            if root.areas[root.current].id == "keys": VerticalLayout {
+                spacing: 12px;
+                Label { text: "WINDOWS & KEYS"; }
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Label { text: "KEY BINDS"; height: 22px; }
+                    // Holds the keyboard while a bind waits for its combo.
+                    capture-scope := FocusScope {
+                        key-pressed(event) => {
+                            if root.capturing == "" {
+                                return reject;
+                            }
+                            root.keys-pressed(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+                            accept
+                        }
+                        changed has-focus => {
+                            if !self.has-focus && root.capturing != "" {
+                                root.keys-cancel();
+                            }
+                        }
+                        VerticalLayout {
+                            for bind in root.binds: ControlRow {
+                                label: bind.name;
+                                ZButton {
+                                    min-width: 180px;
+                                    text: root.capturing == bind.id ? "Press the new keys…" : bind.combo;
+                                    active: root.capturing == bind.id;
+                                    clicked => {
+                                        root.keys-capture(bind.id);
+                                        capture-scope.focus();
+                                    }
+                                }
+                                if bind.changed && root.capturing != bind.id: Text {
+                                    text: "Changed";
+                                    font-size: Theme.text-sm;
+                                    color: Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        min-height: 22px;
+                        text: root.capturing != "" ? "Hold Super, Ctrl or Alt and press a key. Esc to stop." : root.keys-notice;
+                        font-size: Theme.text-sm;
+                        color: root.capturing != "" ? Theme.muted : Theme.ink;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        ZButton {
+                            text: "Restore defaults";
+                            enabled: root.keys-changed;
+                            clicked => { root.keys-restore(); }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Label { text: "WINDOWS"; height: 22px; }
+                    ControlRow {
+                        label: "NEW WINDOWS";
+                        HorizontalLayout {
+                            spacing: 4px;
+                            ZButton { text: "Centre"; active: root.placement == "center"; clicked => { root.keys-placement("center"); } }
+                            ZButton { text: "Cascade"; active: root.placement == "cascade"; clicked => { root.keys-placement("cascade"); } }
+                        }
+                    }
                 }
             }
 
