@@ -1,0 +1,14 @@
+Package: zyme-tools
+Version: 0.1.0
+Architecture: all
+Section: metapackages
+Priority: optional
+Maintainer: stewrat
+Depends: ffmpeg, imagemagick, libimage-exiftool-perl, pngquant, libvips-tools, zoxide, btop, fzf, ripgrep, fd-find, bat, jq, yt-dlp, gallery-dl, rsync, git, curl, bash-completion
+Description: Zyme OS command-line tools (metapackage)
+ The command line the image ships with, in three groups. Making images:
+ ffmpeg, ImageMagick, exiftool, pngquant and libvips' tools. A nicer
+ terminal: zoxide (z), btop, fzf, ripgrep (rg), fd, bat and jq. Fetching:
+ yt-dlp, gallery-dl, rsync, git and curl. Interactive bash gets zoxide's z,
+ fzf's key bindings and completion, and fd and bat under their short names.
+ Not part of zyme-desktop, so the desktop installs without it.

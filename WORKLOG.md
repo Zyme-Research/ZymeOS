@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [143] #218 — zyme-tools: image, terminal and fetching CLI tools in the image (2026-11-04)
+What: A new no-code metapackage `zyme-tools` 0.1.0 (image tools, a nicer terminal, fetching), named in the live ISO's package list but not a `zyme-desktop` dependency.
+It ships `/etc/profile.d/zyme-tools.sh` (zoxide's `z`, fzf's bindings and completion, `fd`/`bat` aliases), also sourced from `/etc/bash_completion.d/` for foot's non-login shell.
+Where: fix/143-zyme-tools
+Choices:
+- `oxipng` left out: it isn't in Debian on any suite (madison has no entry). Every other package exists in trixie for amd64 and arm64 (or as `all`).
+- foot starts a non-login bash (no `login-shell` in its foot.ini), which skips profile.d, so `/etc/bash_completion.d/zyme-tools` sources the profile.d file: skel's `~/.bashrc` loads bash-completion, which reads that directory. `bash-completion` added to Depends so the path holds; a guard variable stops a login shell loading it twice. `/etc/bash.bashrc` untouched.
+- fzf's bindings and completion come from `eval "$(fzf --bash)"` (fzf 0.60), not the example scripts under `/usr/share/doc/fzf`, which a trimmed image may drop.
+- Both `/etc` files are listed in `DEBIAN/conffiles`, as `zyme-desktop` does for its `/etc` file. Section `metapackages`, like `zyme-desktop`.
+- `zyme-desktop` not bumped: its package list is unchanged. ISO size before recorded (1,088 MiB, amd64); after is left to the next ISO build.
+Files: build/meta/zyme-tools/{DEBIAN/control,DEBIAN/conffiles,etc/profile.d/zyme-tools.sh,etc/bash_completion.d/zyme-tools}, build/live/config/package-lists/zyme.list.chroot, core/distro.md, components.md
+
 ## [142] #216 — One dark Zyme title bar for every window; foot and mousepad match (2026-11-04)
 What: Every window now asks for Wayfire's bar (`preferred_decoration_mode = server`, forced), restyled in `wayfire.ini` to the ground and Inter; Qt draws no frame (`QT_WAYLAND_DISABLE_WINDOWDECORATION`), foot asks for server-side.
 mousepad goes dark through a small `Zyme` GTK 3 theme on Adwaita-dark, `/etc/xdg/gtk-3.0/settings.ini` and a gsettings override (Inter, JetBrains Mono in the editor).
