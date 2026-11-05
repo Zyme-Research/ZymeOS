@@ -46,7 +46,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 ## 4. Open questions
 
-- **Adjustment layers: the interface.** *Revised 4 November 2026.* Rumination [70] (#114) designed them as "finishing layers"; the author parked that framing, since finishing is iOS Zyme's constraint and Z wants plain adjustment layers usable any time. The format half (#117, [132]: Blur, Noise and HSV, brushed on through a mask that starts black; `core/file-format.md`) and the engine (#118, [133]; `core/canvas.md`) are built, and Z opens and saves them. What's open is how they're added and tuned from Z's interface ([140]).
+- **Adjustment layers: the feel.** *Revised 4 November 2026.* Rumination [70] (#114) designed them as "finishing layers"; the author parked that framing, since finishing is iOS Zyme's constraint and Z wants plain adjustment layers usable any time. The format (#117, [132]), the engine (#118, [133]) and a first interface (#119, [140], §7 "Adjust") are built; the interface is the first version to explore, and its feel (defaults, slider ranges, glyphs, Noise's two Amounts) is found by using it.
 - **Which adjustments:** hue/saturation/value, a colour wash and curves/levels first (direction); LUTs, colour balance, gradient maps later if production asks for them.
 - **What iOS Zyme brings:** its radial menu, pull-to-commit flow and manipulations; the Swift repo isn't in reach of this machine yet.
 - **What's base and what's opinion**, case by case: random import, the blend modes (the canvas size is settled: any, in Z) (rumination [65]).
@@ -67,7 +67,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 ## 7. MVP
 
-*The MVP as shipped (Z 0.29.0, in `zyme-desktop`). What happens inside the canvas (undo's steps, poses, masks, the brush engine, redraws) is `zyme-canvas`'s and is written up in `core/canvas.md`; this is what Z does with it.*
+*The MVP as shipped (Z 0.30.0, in `zyme-desktop`). What happens inside the canvas (undo's steps, poses, masks, the brush engine, redraws) is `zyme-canvas`'s and is written up in `core/canvas.md`; this is what Z does with it.*
 
 ### Canvas and files
 
@@ -82,7 +82,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 ### Layers
 
-- **Rows:** an eye, the pixels' thumbnail, the mask's if it has one, the name, and badges (`twin`, `adj`). A click selects one; Mod + click adds or takes away; Shift + click selects a range from the current layer. Selected rows are washed, the current one outlined in ink.
+- **Rows:** an eye, the pixels' thumbnail, the mask's if it has one, the name, and badges (`twin`, `adj`). An adjustment layer's row has its kind's glyph where the pixels would be (Blur a ring, Noise a scatter of grains, Hue/Saturation a half-filled disc), then its mask in grey. A double-click on a row, or Layer ▸ Rename layer…, types over its name: Enter or a click elsewhere renames it (one undo step), Esc leaves it. A click selects one; Mod + click adds or takes away; Shift + click selects a range from the current layer. Selected rows are washed, the current one outlined in ink.
 - **Order:** a row dragged up or down (8 px, an ink rule where it lands, Esc cancels), or Mod + ] / Mod + [ (Shift: top, bottom). Several selected move as a block.
 - **Several layers:** Move and its handles, turns, distorts and flips act on their joint bounds; the eye, Duplicate (Mod + J with nothing selected), Delete, the blend modes and Opacity act on all of them. Painting, masks and selections stay on the current layer.
 - **Merge:** Merge down (Mod + E; Merge selected with several), Merge visible (Mod + Shift + E), Flatten image, through `zyme-format`'s own compositing. *A merge severs lineage:* Merge selected, Merge visible and Flatten leave none; Merge down keeps the lower layer's. Flatten keeps transparency.
@@ -111,7 +111,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 ### Adjust
 
 - **ADJUST**, at the top of the right side and always there: the current layer's Hue (±180°), Saturation, Lightness, Brightness and Contrast (±100), live while dragged, one undo step let go; a double-click resets one, Reset all clears the five. Mod + U and Layer ▸ Hue/Saturation give it the keys (Up/Down pick, Left/Right nudge, Shift by 10, Esc back). Saved in `.zyme` and applied by every reader's flatten. *Everyday utilities, so not behind a dialog: an exception to the visibility tiers the author asked for (`core/app-feel.md` §3.7).*
-- **Adjustment layers** (Blur, Noise, HSV) live in the canvas: every brush paints their mask, Merge and Flatten bake them in, and an opened piece keeps them. Adding and tuning them from the interface is [140].
+- **Adjustment layers** (Blur, Noise, Hue/Saturation/Lightness, [140]): **Layer ▸ New adjustment layer ▸** (the menu bar, and a layer row's right-click) adds one above the current layer, current, **empty** (its mask black), with Noise in hand, so the next stroke paints it in; Erase takes it out, Blur softens its edge, Smudge drags it. No key: new items start in menus. While one is current the options bar starts with what the brush does to it ("Painting Blur in · Erase takes it out"), and ADJUST shows its settings in place of the five: Blur its Radius (0–200 px; a new one 12), Noise its Amount (0–100 % of the brush's ±90; 15) and Size (1–32 px a cell; 1, its grain seeded afresh for each layer), Hue/Saturation its Hue, Saturation and Lightness (0 to start). Live while dragged (a large blur averaged down), exact and one undo step let go; the keys, double-click and Reset all work as for the five. Blend and opacity are below as for any layer, the opacity named **Amount**. It's hidden, renamed, reordered, deleted and saved as any layer; Merge down bakes it into a layer of pixels below (onto another adjustment layer it says why not), Merge visible and Flatten bake it in, Export as PNG writes it, Flip and Mask ▸ Apply and Delete are greyed. Alt + click on its mask views the mask alone, as on any layer. A dragged-out row of one carries no file.
 
 ### Menus and keys
 
@@ -159,6 +159,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - Selection tools in one slot with a flyout (#213, [130], 0.27.0).
 - Right panel restacked: Adjust always there, brightness and contrast (#214, [131], 0.28.0).
 - Adjustment layers' engine on; Open image… opens a `.zyme` whole onto an empty canvas (#118, [133], 0.29.0).
+- Blur, Noise and Hue/Saturation adjustment layers in the interface; layers renamed (#119, [140], 0.30.0).
 
 ### Gaps
 
@@ -174,7 +175,8 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **Drag out:** the cursor inside the selection with Mod still shows the hand; several layers go as several files; a crash leaves the temporary folder behind.
 - **Menus:** no clipboard, so no Paste; no New layer or Flip canvas; no check marks beside keys; narrow option sliders; the feather sheet has no live preview.
 - **Adjust:** Master only (no ranges, Colorize or presets); no number fields, no Auto, no legacy Brightness/Contrast.
-- **Not driven by hand:** most of the above was checked by tests and short runs on Qt offscreen, not by hand under Wayfire (the author's desktop was live): the magnetic lasso, Quick, Shape, transforms, masks' thumbnails, layer order, several layers, merge, the tool bar list, drops, drag out, the menus and Adjust.
+- **Adjustment layers:** three kinds only; no key to add one; Noise's Amount and the layer's Amount (its opacity) share a name; the cursor doesn't change on one, only the options bar says so; a mask's Disable on one isn't greyed (the effect then covers the canvas); Export layer as PNG on one writes nothing; none are made from the selection.
+- **Not driven by hand:** most of the above was checked by tests and short runs on Qt offscreen, not by hand under Wayfire (the author's desktop was live): the magnetic lasso, Quick, Shape, transforms, masks' thumbnails, layer order, several layers, merge, the tool bar list, drops, drag out, the menus, Adjust, and adjustment layers and renaming ([140]: the row's name field, its focus and Esc, not driven at all).
 
 ## 8. Connects to
 

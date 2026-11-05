@@ -97,6 +97,14 @@
 //! of the layer, as opacity is, saved in `.zyme` and applied when it's
 //! drawn (`zyme_format::Adjust`); an adjusted layer has an `adj` badge on
 //! its row, whose double-click makes it current and focuses the section.
+//! Adjustment layers ([140], `effects`, on [133]'s engine): Layer ▸ New
+//! adjustment layer ▸ Blur, Noise or Hue/Saturation/Lightness adds one
+//! above the current layer, current and empty, with Noise in hand to
+//! paint it in (Erase takes it out); while it's current the section shows
+//! its settings instead of the five, live and one undo step let go, the
+//! options bar says what the brush does to it, and the opacity reads
+//! Amount. Its row has its kind's glyph and its mask. Any row is renamed
+//! by a double-click or Layer ▸ Rename layer…, one undo step.
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -108,6 +116,7 @@
 //! (`keys`).
 
 mod drag;
+mod effects;
 mod export;
 mod keys;
 mod menus;
@@ -231,6 +240,8 @@ enum Then {
     FeatherSheet(bool),
     /// Focus the Adjust section ([131]).
     FocusAdjust,
+    /// The name of the row `usize` from the top, to type over ([140]).
+    Rename(usize),
     /// The settings panel opened, or closed.
     Settings,
     CloseSettings,
@@ -366,8 +377,8 @@ impl Studio {
     /// layer, top first, each its own `<layer name>.png`, as a selected
     /// row dragged in the list takes the others along ([102]); any other
     /// row its own layer. Each whole, cut as Export as PNG cuts a layer
-    /// with nothing selected, on the writer's thread. Empty with no such
-    /// row.
+    /// with nothing selected, on the writer's thread; adjustment layers
+    /// carry nothing. Empty with no such row.
     fn offer_row(&mut self, row: usize) -> Vec<PathBuf> {
         let piece = &self.canvas.piece;
         let Some(index) = piece.doc.layers.len().checked_sub(row + 1) else { return Vec::new() };
@@ -376,6 +387,8 @@ impl Studio {
             .into_iter()
             .rev()
             .filter_map(|index| piece.doc.layers.get(index))
+            // An adjustment layer has no pixels to carry ([140]).
+            .filter(|layer| !layer.is_adjustment())
             .map(|layer| drag::Part {
                 name: export::stem(&layer.props.name),
                 pixels: drag::Pixels::Whole(Box::new(layer.clone())),
@@ -742,6 +755,8 @@ impl Studio {
             Item::Duplicate => self.duplicate_layers(),
             Item::Delete => self.delete_layers(),
             Item::AllLayers => self.select_all_layers(),
+            Item::NewAdjustment(fresh) => self.new_adjustment(fresh),
+            Item::Rename => return self.rename_current(),
         };
         if done { Then::Show } else { Then::Nothing }
     }
@@ -772,6 +787,62 @@ impl Studio {
             return Then::Nothing;
         }
         Then::FocusAdjust
+    }
+
+    /// Layer ▸ New adjustment layer ▸ `fresh` ([140]): an adjustment layer
+    /// above the current one, current, empty (its mask black), and Noise
+    /// in hand, so the next stroke paints it in. One undo step. Not during
+    /// a press.
+    fn new_adjustment(&mut self, fresh: effects::Fresh) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        self.confirm_new = false;
+        // Each Noise layer its own grain, so two stacked don't double one.
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.subsec_nanos() ^ since.as_secs() as u32);
+        let effect = fresh.effect(seed);
+        if !self.canvas.add_adjustment(effect) {
+            return false;
+        }
+        self.choose_tool(Kind::Noise);
+        let name = effects::title(effect);
+        self.status = format!("{name} layer added, empty: Noise paints it in, Erase takes it out.");
+        true
+    }
+
+    /// The current adjustment layer's settings, as the section shows them
+    /// (`effects::values`), or `None` on a layer of pixels.
+    fn effect_values(&self) -> Option<[f32; 3]> {
+        self.canvas.effect().map(effects::values)
+    }
+
+    /// The section's settings moved on an adjustment layer ([140]): its
+    /// effect through them, live, no undo step until it's let go
+    /// (`settle_adjust`). True if anything changed.
+    fn preview_effect(&mut self, values: [f32; 3]) -> bool {
+        let Some(effect) = self.canvas.effect() else { return false };
+        self.canvas.adjust_effect(effects::with_values(effect, values))
+    }
+
+    /// Layer ▸ Rename layer…: the current layer's row, to type its name
+    /// over. With no layer, says so.
+    fn rename_current(&mut self) -> Then {
+        let piece = &self.canvas.piece;
+        let Some(index) = piece.current() else {
+            self.status = "Import or open a picture first.".to_owned();
+            return Then::Nothing;
+        };
+        Then::Rename(piece.doc.layers.len() - 1 - index)
+    }
+
+    /// The row `row` from the top renamed `name` ([140]): one undo step.
+    /// An empty name keeps the old one. Not during a stroke.
+    fn rename_row(&mut self, row: usize, name: &str) -> bool {
+        let count = self.canvas.piece.doc.layers.len();
+        let Some(index) = count.checked_sub(row + 1) else { return false };
+        !self.canvas.stroking() && self.canvas.piece.rename_layer(index, name)
     }
 
     /// The current layer's adjustment, for the Adjust section to show.
@@ -864,6 +935,9 @@ impl Studio {
             .and_then(|index| index.checked_sub(1))
             .map(|index| piece.doc.layers[index].props.name.clone());
         let name = piece.layer().map(|layer| layer.props.name.clone());
+        // An adjustment layer under it takes nothing in ([133]).
+        let onto_adjustment =
+            piece.current().and_then(|index| index.checked_sub(1)).is_some_and(|i| piece.is_adjustment(i));
         let done = self.canvas.merge(merge);
         self.confirm_new = false;
         let merge = if merge == Merge::Down && several > 1 { Merge::Selected } else { merge };
@@ -873,6 +947,9 @@ impl Studio {
             (true, _, Merge::Selected) => format!("Merged {several} layers."),
             (true, _, Merge::Visible) => format!("Merged {visible} visible layers."),
             (true, _, Merge::Flatten) => "Flattened the image.".to_owned(),
+            (false, _, Merge::Down) if onto_adjustment => {
+                "An adjustment layer is below: Merge down needs a layer of pixels.".to_owned()
+            }
             (false, _, Merge::Down) => "Nothing below this layer to merge into.".to_owned(),
             (false, _, Merge::Selected) => "Select two layers or more to merge them.".to_owned(),
             (false, _, Merge::Visible) => "Merge visible needs two visible layers or more.".to_owned(),
@@ -1637,29 +1714,35 @@ fn show(app: &App, studio: &Studio) {
     app.set_erase(studio.canvas.tool() == Kind::Erase);
 
     let layers = &studio.canvas.piece.doc.layers;
+    let canvas_size = studio.canvas.piece.size();
     let rows: Vec<LayerRow> = layers
         .iter()
         .enumerate()
         .rev()
         .map(|(index, layer)| {
             let current = studio.canvas.piece.current() == Some(index);
+            // An adjustment layer's mask covers the canvas, and it has no
+            // pixels: its row shows a glyph and the mask ([140]).
+            let bounds = if layer.is_adjustment() { canvas_size } else { layer.pixels().dimensions() };
+            let mask_thumb = layer.mask.as_ref().map(|mask| thumb::mask(mask, bounds)).unwrap_or_default();
             LayerRow {
                 name: layer.props.name.as_str().into(),
                 blend: blend_name(layer.props.blend).into(),
                 current,
                 selected: studio.canvas.piece.is_selected(index),
                 visible: layer.props.visible,
-                thumb: thumb::pixels(layer.pixels(), layer.props.adjust),
+                thumb: if layer.is_adjustment() {
+                    mask_thumb.clone()
+                } else {
+                    thumb::pixels(layer.pixels(), layer.props.adjust)
+                },
                 has_mask: layer.mask.is_some(),
-                mask_thumb: layer
-                    .mask
-                    .as_ref()
-                    .map(|mask| thumb::mask(mask, layer.pixels().dimensions()))
-                    .unwrap_or_default(),
+                mask_thumb,
                 mask_on: layer.mask.as_ref().is_some_and(|mask| mask.enabled),
                 on_mask: current && on_mask,
                 twin: studio.canvas.piece.twin(index).is_some(),
                 adjusted: !layer.props.adjust.is_none(),
+                adjustment: effects::kind(layer.effect),
             }
         })
         .collect();
@@ -1689,11 +1772,25 @@ fn show(app: &App, studio: &Studio) {
     app.set_adjust_lightness(adjust.lightness.round());
     app.set_adjust_brightness(adjust.brightness.round());
     app.set_adjust_contrast(adjust.contrast.round());
+    // On an adjustment layer, its own settings instead ([140]).
+    let effect = studio.canvas.effect();
+    app.set_effect_kind(effects::kind(effect));
+    app.set_effect_title(effect.map_or("", effects::title).into());
+    let [a, b, c] = studio.effect_values().unwrap_or_default();
+    app.set_effect_a(a);
+    app.set_effect_b(b);
+    app.set_effect_c(c);
+    let hint = effect.and_then(|effect| effects::painting(effect, studio.canvas.tool()));
+    app.set_painting_hint(hint.unwrap_or_default().into());
     // The slider shows the current layer's opacity, whatever the others'.
     app.set_layer_opacity(studio.canvas.piece.layer().map_or(100.0, |layer| (layer.props.opacity * 100.0).round()));
     app.set_several(studio.canvas.piece.selected().len() > 1);
     // What the layer rows' menu can do ([103]).
-    app.set_can_merge_down(studio.canvas.piece.current().is_some_and(|index| index > 0));
+    // Into a layer of pixels: an adjustment layer below takes nothing in.
+    let piece = &studio.canvas.piece;
+    app.set_can_merge_down(
+        piece.current().and_then(|index| index.checked_sub(1)).is_some_and(|i| !piece.is_adjustment(i)),
+    );
     app.set_can_merge_visible(layers.iter().filter(|layer| layer.props.visible).count() > 1);
     let mirror = studio.canvas.piece.mirror;
     app.set_mirror_on(mirror.on);
@@ -2127,6 +2224,7 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
             show(app, &studio.borrow());
             app.invoke_focus_adjust();
         }
+        Then::Rename(row) => app.set_renaming(i32::try_from(row).unwrap_or(-1)),
         Then::Settings => app.set_settings_open(!app.get_settings_open()),
         Then::CloseSettings => app.set_settings_open(false),
         Then::MenuBar => app.invoke_open_menus(),
@@ -2174,14 +2272,19 @@ fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
         app.on_adjust_changed(move || {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
-            let adjust = Adjust {
-                hue: app.get_adjust_hue(),
-                saturation: app.get_adjust_saturation(),
-                lightness: app.get_adjust_lightness(),
-                brightness: app.get_adjust_brightness(),
-                contrast: app.get_adjust_contrast(),
+            // An adjustment layer's settings ([140]), or a layer's own five.
+            let changed = if s.canvas.effect().is_some() {
+                s.preview_effect([app.get_effect_a(), app.get_effect_b(), app.get_effect_c()])
+            } else {
+                s.preview_adjust(Adjust {
+                    hue: app.get_adjust_hue(),
+                    saturation: app.get_adjust_saturation(),
+                    lightness: app.get_adjust_lightness(),
+                    brightness: app.get_adjust_brightness(),
+                    contrast: app.get_adjust_contrast(),
+                })
             };
-            if s.preview_adjust(adjust) {
+            if changed {
                 redraw(&app, &mut s.canvas);
             }
         });
@@ -2193,6 +2296,20 @@ fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.settle_adjust();
+            // An adjustment layer's effect, drawn cheaply while it moved,
+            // is drawn exactly now ([133]).
+            if s.canvas.effect().is_some() {
+                redraw(&app, &mut s.canvas);
+            }
+            show(&app, &s);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_layer_renamed(move |row, name| {
+            let (Some(app), Ok(row)) = (weak.upgrade(), usize::try_from(row)) else { return };
+            let mut s = studio.borrow_mut();
+            s.rename_row(row, &name);
             show(&app, &s);
         });
     }

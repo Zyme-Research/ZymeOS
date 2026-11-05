@@ -8,6 +8,7 @@
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::{Arrange, MaskOp, Merge, SelectKey};
 
+use crate::effects::Fresh;
 use crate::keys::Action;
 
 /// What a menu item asks for.
@@ -40,6 +41,11 @@ pub enum Item {
     Delete,
     /// Select ▸ All layers ([102]).
     AllLayers,
+    /// Layer ▸ New adjustment layer ▸ Blur, Noise or Hue/Saturation
+    /// ([140]): above the current layer, empty, the brush in hand.
+    NewAdjustment(Fresh),
+    /// Layer ▸ Rename layer…: the current row's name, to type over.
+    Rename,
 }
 
 /// The item with the id `id`, or `None` for one Z doesn't have (a
@@ -69,6 +75,10 @@ pub fn item(id: &str) -> Option<Item> {
         "image.axis-1" => Some(Item::Axis(1)),
         "image.axis-2" => Some(Item::Axis(2)),
         "image.mirror-duplicate" => key(Action::MirrorDuplicate),
+        "layer.new-adjustment.blur" => Some(Item::NewAdjustment(Fresh::Blur)),
+        "layer.new-adjustment.noise" => Some(Item::NewAdjustment(Fresh::Noise)),
+        "layer.new-adjustment.hsv" => Some(Item::NewAdjustment(Fresh::Hsv)),
+        "layer.rename" => Some(Item::Rename),
         "layer.duplicate" => Some(Item::Duplicate),
         "layer.delete" => Some(Item::Delete),
         "layer.add-mask" => Some(Item::AddMask { hides: false }),
@@ -111,7 +121,7 @@ mod tests {
     #[test]
     fn every_id_in_the_window_is_an_item() {
         let window = include_str!("../ui/app.slint");
-        let submenus = ["layer.mask", "layer.arrange", "image.mirror-menu"];
+        let submenus = ["layer.mask", "layer.arrange", "image.mirror-menu", "layer.new-adjustment"];
         let ids: Vec<&str> = window
             .split("id: \"")
             .skip(1)
@@ -128,7 +138,18 @@ mod tests {
         // Every item is reachable from the window.
         let mut reached: Vec<Item> = ids.iter().filter_map(|id| item(id)).collect();
         reached.dedup();
-        for expected in [Item::New, Item::Settings, Item::AllLayers, Item::Duplicate, Item::Delete, Item::LoadMask] {
+        for expected in [
+            Item::New,
+            Item::Settings,
+            Item::AllLayers,
+            Item::Duplicate,
+            Item::Delete,
+            Item::LoadMask,
+            Item::Rename,
+            Item::NewAdjustment(Fresh::Blur),
+            Item::NewAdjustment(Fresh::Noise),
+            Item::NewAdjustment(Fresh::Hsv),
+        ] {
             assert!(reached.contains(&expected), "{expected:?}");
         }
     }

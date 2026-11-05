@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [140] #119 — Z: Blur, Noise and HSV adjustment layers in the interface (2026-11-04)
+What: Z 0.30.0 adds Blur, Noise and Hue/Saturation/Lightness layers from Layer ▸ New adjustment layer (and a row's right-click), empty, Noise in hand; ADJUST shows their settings live, the opacity reads Amount, the options bar says what the brush does.
+Rows show the kind's glyph and the mask; any layer renames by double-click or Layer ▸ Rename layer… (zyme-canvas 0.22.0 `Piece::rename_layer`).
+Where: feature/140-adjustment-layers-ui
+Choices:
+- No keys: new items start in menus (§3.4). Noise is the brush picked, since on an adjustment layer it paints the effect in ([133]); a new Blur is 12 px, Noise 15 % at 1 px with a clock seed (two stacked don't double one grain), HSV at 0. Sliders: Radius 0–200 (exact redraws past that are slow), Size 1–32.
+- The settings take ADJUST's place and its keys (Up/Down, Left/Right, double-click to the neutral value, Reset all) through the same `adjust-changed`/`released` callbacks; Noise's Amount and the layer's opacity both read Amount, as the spec says.
+- Glyphs are Paths: Blur a ring with a dot, Noise a scatter of grains, Hue/Saturation a half-filled disc. The row's drag image is the mask; a dragged-out adjustment row carries no file.
+- Alt + click on an adjustment layer's mask views it alone, as on any layer. Flip and Mask ▸ Apply/Delete are greyed on one; Merge down onto an adjustment layer is greyed and says why.
+- Renaming needed an engine call (Z had none): one undo step through `change_props`, trimmed, an empty name ignored; Enter or focus leaving commits, Esc cancels.
+Files: crates/zyme-z/src/{effects,main,menus,tests}.rs, crates/zyme-z/ui/app.slint, crates/zyme-canvas/src/piece.rs, apps/z.md, core/canvas.md, components.md
+
 ## [138] #236 — CI and release: one run per merge, advisories off the PR path, apt cache, guard rails, stamped dev builds (2026-11-04)
 What: `check` runs on PRs only (master protected: both checks, up to date), advisories daily with a filed issue, Qt headers from `cache-apt-pkgs-action`, a `guard` workflow for `Closes #N`/WORKLOG/components versions.
 `zbuild` stamps dev `.deb`s `<version>~git<commits>.<sha>` (`ZBUILD_RELEASE=1` for plain); the ISO filter and `prune` read it; CLAUDE.md's bump rule follows.

@@ -64,6 +64,7 @@ updated: 2026-11-04
 - **Transforms.** Resize handles; turn just outside a corner (Shift snaps to 15°), distort a corner with Mod (a projective map; Mod + Shift skews), flip (`Piece::flip`), behind `transforms`; Move's picking (`Piece::shows_at`, `layer_at`, alpha over 25 after mask and opacity; `Canvas::double_click`; handles hidden off every layer) behind `picks`.
 - **Mirror.** Linked twins across the centre (`mirror.rs`); every gesture's result flips onto the twins, one step; off by default.
 - **Adjust.** `Piece::adjust_layer` sets the current layer's hue, saturation, lightness, brightness and contrast live; `settle_props` makes it one step, `revert_props` puts it back. Merge down bakes it in.
+- **Renaming.** `Piece::rename_layer` renames a layer, trimmed, one undo step; an empty name changes nothing ([140]).
 - **Adjustment layers.** `Canvas::add_adjustment` puts a Blur, Noise or HSV layer above the current one, its mask black. Noise paints the effect in, Erase takes it out, Blur softens the edge, Smudge drags it. `Canvas::adjust_effect` changes settings live; `Step::Effect` on release. Move, Warp, flip, apply/delete mask and Mirror duplicate don't apply; the merges bake it in. A change under a blur spreads by its radius.
 - **Undo.** One step per gesture, `Step::Many`, `Step::Moved`, `Step::Order`, `Step::Picked`, `Step::Removed`, `Step::Whole`, `Step::Effect`.
 
@@ -76,6 +77,7 @@ updated: 2026-11-04
 - Layer order (#162, 0.13.0); several layers (#163, 0.14.0); merge (#164, 0.15.0); held keys on Qt (#176, 0.16.0); drops (#161, 0.17.0).
 - Hue/Saturation (#182, 0.18.0); pixel grain (#211, [128], 0.18.2); Move picking (#212, [129], 0.19.0); Adjust (#214, [131], 0.20.0).
 - Adjustment layers (#118, [133], 0.21.0).
+- Renaming a layer (#119, [140], 0.22.0).
 
 **Measured** (release, 4096², one picture layer, `adjustment_timing`, 24 threads; flatten is a full exact redraw, painting a 600 px brush moving 40 px a frame, drag a settings change a frame at zoom 0.25):
 

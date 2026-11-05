@@ -22,7 +22,8 @@
 // Settings…), Edit (Undo,
 // Redo, Cut and Copy to a new layer, Clear, Keys…), Image (Canvas size…,
 // Mirror ▸ on or off, its axis and Mirror duplicate), Layer (Duplicate,
-// Delete, Add mask, Mask ▸, Flip, Arrange ▸, Merge, Flatten) and Select
+// New adjustment layer ▸, Rename layer…, Delete, Add mask, Mask ▸, Flip,
+// Arrange ▸, Merge, Flatten) and Select
 // (All, All layers, Deselect, Reselect, Inverse, Feather…, Cut out subject).
 // The right panel reads top to bottom ([131]): ADJUST, always there (an
 // exception to the tiers the author asked for): the current layer's hue,
@@ -33,6 +34,12 @@
 // by 10), Esc gives the keys back. Then the blend and opacity, then LAYERS
 // down to the bottom. An adjusted layer has an `adj` badge on its row,
 // whose double-click makes it current and focuses ADJUST.
+// While an adjustment layer is current ([140]), ADJUST shows its settings
+// instead (Blur: Radius; Noise: Amount, Size; Hue/Saturation: Hue,
+// Saturation, Lightness), the opacity reads Amount, and the options bar
+// starts with what the brush does to it. Layer ▸ New adjustment layer ▸
+// adds one; its row shows its kind's glyph and its mask. A double-click on
+// a row, or Layer ▸ Rename layer…, types over its name.
 // Right-clicks: a layer row has the Layer items, a mask thumbnail Layer ▸
 // Mask's, the canvas the Select and Edit items that apply.
 // LAYERS: each row shows the layer's eye, its pixels
@@ -119,6 +126,87 @@ export struct LayerRow {
     twin: bool,
     // Has a hue, saturation or lightness ([122]).
     adjusted: bool,
+    // An adjustment layer's kind ([140]): 0 Blur, 1 Noise, 2
+    // Hue/Saturation; -1 for a layer of pixels. Its row shows the kind's
+    // glyph where the pixels would be, then its mask (`mask-thumb`, as
+    // `thumb` too, the picture a drag carries).
+    adjustment: int,
+}
+
+// An adjustment layer's glyph ([140]), where a layer's pixels would show:
+// Blur a ring fading inward, Noise a scatter of grains, Hue/Saturation a
+// disc half filled. A click chooses the layer, as the pixels' thumbnail
+// does.
+component AdjustmentGlyph inherits Rectangle {
+    in property <int> kind;
+    callback clicked(bool);
+    callback menu(length, length);
+
+    width: 28px;
+    height: 28px;
+    border-width: Theme.hairline;
+    border-color: Theme.line;
+    if root.kind == 0: Path {
+        x: 4px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 10 2 A 8 8 0 1 0 10 18 A 8 8 0 1 0 10 2 Z M 10 6 A 4 4 0 1 0 10 14 A 4 4 0 1 0 10 6 Z";
+        stroke: Theme.ink;
+        stroke-width: 1px;
+    }
+    if root.kind == 0: Path {
+        x: 4px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 10 9 A 1 1 0 1 0 10 11 A 1 1 0 1 0 10 9 Z";
+        fill: Theme.ink;
+    }
+    if root.kind == 1: Path {
+        x: 4px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 3 3 h 2 v 2 h -2 Z M 11 2 h 2 v 2 h -2 Z M 15 7 h 2 v 2 h -2 Z M 7 8 h 2 v 2 h -2 Z M 2 12 h 2 v 2 h -2 Z M 12 12 h 2 v 2 h -2 Z M 6 15 h 2 v 2 h -2 Z M 16 15 h 2 v 2 h -2 Z";
+        fill: Theme.ink;
+    }
+    if root.kind == 2: Path {
+        x: 4px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 10 2 A 8 8 0 1 0 10 18 A 8 8 0 1 0 10 2 Z";
+        stroke: Theme.ink;
+        stroke-width: 1px;
+    }
+    if root.kind == 2: Path {
+        x: 4px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 10 2 A 8 8 0 0 0 10 18 Z";
+        fill: Theme.ink;
+    }
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.clicked(event.modifiers.control);
+            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
 }
 
 // A layer row's thumbnail: the picture fitted in a square, a hairline
@@ -187,6 +275,10 @@ component AdjustSlider inherits Rectangle {
     in property <string> label;
     in-out property <float> value;
     in property <float> limit: 100;
+    // The low end and the centre ([140]): an adjustment layer's Radius,
+    // Amount and Size run from 0 or 1, not from −limit.
+    in property <float> low: -root.limit;
+    in property <float> origin: 0;
     in property <bool> marked;
     callback changed();
     callback released();
@@ -206,9 +298,9 @@ component AdjustSlider inherits Rectangle {
         height: parent.height;
         label: root.label;
         value <=> root.value;
-        minimum: -root.limit;
+        minimum: root.low;
         maximum: root.limit;
-        origin: 0;
+        origin: root.origin;
         integer: true;
         label-width: 72px;
         value-width: 36px;
@@ -540,6 +632,24 @@ export component App inherits AppWindow {
     in-out property <float> adjust-lightness;
     in-out property <float> adjust-brightness;
     in-out property <float> adjust-contrast;
+    // While an adjustment layer is current ([140]), the section shows its
+    // settings instead: its kind (`LayerRow.adjustment`; -1 a layer of
+    // pixels), its title, and up to three values in Rust's
+    // `effects::values` order (Blur: Radius; Noise: Amount, Size;
+    // Hue/Saturation: Hue, Saturation, Lightness).
+    in property <int> effect-kind: -1;
+    in property <string> effect-title;
+    in-out property <float> effect-a;
+    in-out property <float> effect-b;
+    in-out property <float> effect-c;
+    // How many sliders the section has, for the keys.
+    property <int> adjust-rows: root.effect-kind < 0 ? 5 : root.effect-kind + 1;
+    changed effect-kind => { root.adjust-row = 0; }
+    // While a brush is in hand on an adjustment layer, what it does there,
+    // at the front of the options bar.
+    in property <string> painting-hint;
+    // The row whose name is being typed over ([140]), or -1.
+    in-out property <int> renaming: -1;
     // The section has the keys (Mod+U), and which slider they move, 0–4.
     out property <bool> adjust-focused: adjust-keys.has-focus;
     in-out property <int> adjust-row;
@@ -642,12 +752,30 @@ export component App inherits AppWindow {
     callback adjust-changed();
     callback adjust-released();
     callback adjust-badge(int);
+    // A row's name typed over and let go (Enter, or a click elsewhere).
+    callback layer-renamed(int, string);
+    function rename-done(row: int, name: string) {
+        if root.renaming == row {
+            root.renaming = -1;
+            root.layer-renamed(row, name);
+            keys.focus();
+        }
+    }
     // Mod+U and Layer ▸ Hue/Saturation: the section takes the keys.
     public function focus-adjust() {
         adjust-keys.focus();
     }
     // One of the five back to 0 (`which` 0–4), or all five (-1): one step.
     function adjust-reset(which: int) {
+        if root.effect-kind >= 0 {
+            // An adjustment layer's: each back to where it changes nothing.
+            if which < 0 || which == 0 { root.effect-a = 0; }
+            if which < 0 || which == 1 { root.effect-b = root.effect-kind == 1 ? 1 : 0; }
+            if which < 0 || which == 2 { root.effect-c = 0; }
+            root.adjust-changed();
+            root.adjust-released();
+            return;
+        }
         if which < 0 || which == 0 { root.adjust-hue = 0; }
         if which < 0 || which == 1 { root.adjust-saturation = 0; }
         if which < 0 || which == 2 { root.adjust-lightness = 0; }
@@ -658,6 +786,21 @@ export component App inherits AppWindow {
     }
     // The focused slider moved by `by`, clamped to its range: one step.
     function adjust-nudge(by: float) {
+        if root.effect-kind == 0 {
+            if root.adjust-row == 0 { root.effect-a = clamp(root.effect-a + by, 0, 200); }
+        } else if root.effect-kind == 1 {
+            if root.adjust-row == 0 { root.effect-a = clamp(root.effect-a + by, 0, 100); }
+            if root.adjust-row == 1 { root.effect-b = clamp(root.effect-b + by, 1, 32); }
+        } else if root.effect-kind == 2 {
+            if root.adjust-row == 0 { root.effect-a = clamp(root.effect-a + by, -180, 180); }
+            if root.adjust-row == 1 { root.effect-b = clamp(root.effect-b + by, -100, 100); }
+            if root.adjust-row == 2 { root.effect-c = clamp(root.effect-c + by, -100, 100); }
+        }
+        if root.effect-kind >= 0 {
+            root.adjust-changed();
+            root.adjust-released();
+            return;
+        }
         if root.adjust-row == 0 { root.adjust-hue = clamp(root.adjust-hue + by, -180, 180); }
         if root.adjust-row == 1 { root.adjust-saturation = clamp(root.adjust-saturation + by, -100, 100); }
         if root.adjust-row == 2 { root.adjust-lightness = clamp(root.adjust-lightness + by, -100, 100); }
@@ -681,6 +824,20 @@ export component App inherits AppWindow {
 
     // The Layer menu, and a layer row's right-click menu: the same items.
     property <[ZMenuItem]> layer-items: [
+        // Adjustment layers ([140]): above the current layer, empty, the
+        // brush in hand to paint them in.
+        {
+            id: "layer.new-adjustment",
+            label: "New adjustment layer",
+            enabled: true,
+            submenu: [
+                { id: "layer.new-adjustment.blur", label: "Blur", enabled: true },
+                { id: "layer.new-adjustment.noise", label: "Noise", enabled: true },
+                { id: "layer.new-adjustment.hsv", label: "Hue/Saturation/Lightness", enabled: true },
+            ],
+        },
+        { separator: true },
+        { id: "layer.rename", label: "Rename layer…", shortcut: "double-click", enabled: root.has-layer },
         { id: "layer.duplicate", label: root.several ? "Duplicate layers" : "Duplicate layer", shortcut: root.has-selection ? "" : root.mod-name + "+J", enabled: root.has-layer },
         { id: "layer.delete", label: root.several ? "Delete layers" : "Delete layer", enabled: root.has-layer },
         { separator: true },
@@ -696,16 +853,16 @@ export component App inherits AppWindow {
                 { id: "layer.mask.load", label: "Load as selection", shortcut: root.mod-name + "+click", enabled: true },
                 { id: "layer.mask.view", label: root.viewing-mask ? "View the piece" : "View alone", shortcut: "\\", enabled: true },
                 { separator: true },
-                { id: "layer.mask.apply", label: "Apply", enabled: true },
+                { id: "layer.mask.apply", label: "Apply", enabled: root.effect-kind < 0 },
                 { id: "layer.mask.toggle", label: root.mask-on ? "Disable" : "Enable", shortcut: "Shift+click", enabled: true },
-                { id: "layer.mask.delete", label: "Delete", enabled: true },
+                { id: "layer.mask.delete", label: "Delete", enabled: root.effect-kind < 0 },
             ],
         },
         { separator: true },
         { id: "layer.hsl", label: "Hue/Saturation", shortcut: root.mod-name + "+U", enabled: root.has-layer },
         { separator: true },
-        { id: "layer.flip-h", label: "Flip horizontal", shortcut: "H", enabled: root.has-layer },
-        { id: "layer.flip-v", label: "Flip vertical", shortcut: "Shift+H", enabled: root.has-layer },
+        { id: "layer.flip-h", label: "Flip horizontal", shortcut: "H", enabled: root.has-layer && root.effect-kind < 0 },
+        { id: "layer.flip-v", label: "Flip vertical", shortcut: "Shift+H", enabled: root.has-layer && root.effect-kind < 0 },
         {
             id: "layer.arrange",
             label: "Arrange",
@@ -873,6 +1030,16 @@ export component App inherits AppWindow {
                         padding-bottom: 5px;
                         spacing: 8px;
 
+                        // On an adjustment layer every brush paints its
+                        // mask ([140]): the bar says what this one does.
+                        if root.painting-hint != "": Text {
+                            text: root.painting-hint;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            min-width: self.preferred-width;
+                        }
+                        if root.painting-hint != "": VRule { }
                         if CanvasState.brush: BarSlider {
                             label: "Size";
                             value <=> CanvasState.size;
@@ -1132,7 +1299,7 @@ export component App inherits AppWindow {
                                 return accept;
                             }
                             if event.text == Key.DownArrow {
-                                root.adjust-row = min(4, root.adjust-row + 1);
+                                root.adjust-row = min(root.adjust-rows - 1, root.adjust-row + 1);
                                 return accept;
                             }
                             if event.text == Key.LeftArrow {
@@ -1151,7 +1318,7 @@ export component App inherits AppWindow {
                             HorizontalLayout {
                                 height: 22px;
                                 Label {
-                                    text: root.several ? "ADJUST · CURRENT LAYER" : "ADJUST";
+                                    text: root.effect-kind >= 0 ? root.effect-title.to-uppercase() : root.several ? "ADJUST · CURRENT LAYER" : "ADJUST";
                                     color: adjust-keys.has-focus ? Theme.ink : Theme.muted;
                                 }
                                 Rectangle { }
@@ -1176,7 +1343,7 @@ export component App inherits AppWindow {
                                 height: adjust-sliders.preferred-height;
                                 opacity: root.has-layer ? 1 : 0.4;
                                 adjust-sliders := VerticalLayout {
-                                    AdjustSlider {
+                                    if root.effect-kind < 0: AdjustSlider {
                                         label: "Hue";
                                         limit: 180;
                                         value <=> root.adjust-hue;
@@ -1185,7 +1352,7 @@ export component App inherits AppWindow {
                                         released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
                                         reset => { root.adjust-reset(0); }
                                     }
-                                    AdjustSlider {
+                                    if root.effect-kind < 0: AdjustSlider {
                                         label: "Saturation";
                                         value <=> root.adjust-saturation;
                                         marked: adjust-keys.has-focus && root.adjust-row == 1;
@@ -1193,7 +1360,7 @@ export component App inherits AppWindow {
                                         released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
                                         reset => { root.adjust-reset(1); }
                                     }
-                                    AdjustSlider {
+                                    if root.effect-kind < 0: AdjustSlider {
                                         label: "Lightness";
                                         value <=> root.adjust-lightness;
                                         marked: adjust-keys.has-focus && root.adjust-row == 2;
@@ -1201,7 +1368,7 @@ export component App inherits AppWindow {
                                         released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
                                         reset => { root.adjust-reset(2); }
                                     }
-                                    AdjustSlider {
+                                    if root.effect-kind < 0: AdjustSlider {
                                         label: "Brightness";
                                         value <=> root.adjust-brightness;
                                         marked: adjust-keys.has-focus && root.adjust-row == 3;
@@ -1209,13 +1376,69 @@ export component App inherits AppWindow {
                                         released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
                                         reset => { root.adjust-reset(3); }
                                     }
-                                    AdjustSlider {
+                                    if root.effect-kind < 0: AdjustSlider {
                                         label: "Contrast";
                                         value <=> root.adjust-contrast;
                                         marked: adjust-keys.has-focus && root.adjust-row == 4;
                                         changed => { root.adjust-row = 4; root.adjust-changed(); }
                                         released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
                                         reset => { root.adjust-reset(4); }
+                                    }
+                                    // An adjustment layer's settings ([140]).
+                                    if root.effect-kind == 0: AdjustSlider {
+                                        label: "Radius";
+                                        low: 0;
+                                        limit: 200;
+                                        value <=> root.effect-a;
+                                        marked: adjust-keys.has-focus && root.adjust-row == 0;
+                                        changed => { root.adjust-row = 0; root.adjust-changed(); }
+                                        released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
+                                        reset => { root.adjust-reset(0); }
+                                    }
+                                    if root.effect-kind == 1: AdjustSlider {
+                                        label: "Amount";
+                                        low: 0;
+                                        value <=> root.effect-a;
+                                        marked: adjust-keys.has-focus && root.adjust-row == 0;
+                                        changed => { root.adjust-row = 0; root.adjust-changed(); }
+                                        released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
+                                        reset => { root.adjust-reset(0); }
+                                    }
+                                    if root.effect-kind == 1: AdjustSlider {
+                                        label: "Size";
+                                        low: 1;
+                                        limit: 32;
+                                        origin: 1;
+                                        value <=> root.effect-b;
+                                        marked: adjust-keys.has-focus && root.adjust-row == 1;
+                                        changed => { root.adjust-row = 1; root.adjust-changed(); }
+                                        released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
+                                        reset => { root.adjust-reset(1); }
+                                    }
+                                    if root.effect-kind == 2: AdjustSlider {
+                                        label: "Hue";
+                                        limit: 180;
+                                        value <=> root.effect-a;
+                                        marked: adjust-keys.has-focus && root.adjust-row == 0;
+                                        changed => { root.adjust-row = 0; root.adjust-changed(); }
+                                        released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
+                                        reset => { root.adjust-reset(0); }
+                                    }
+                                    if root.effect-kind == 2: AdjustSlider {
+                                        label: "Saturation";
+                                        value <=> root.effect-b;
+                                        marked: adjust-keys.has-focus && root.adjust-row == 1;
+                                        changed => { root.adjust-row = 1; root.adjust-changed(); }
+                                        released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
+                                        reset => { root.adjust-reset(1); }
+                                    }
+                                    if root.effect-kind == 2: AdjustSlider {
+                                        label: "Lightness";
+                                        value <=> root.effect-c;
+                                        marked: adjust-keys.has-focus && root.adjust-row == 2;
+                                        changed => { root.adjust-row = 2; root.adjust-changed(); }
+                                        released => { root.adjust-released(); if !adjust-keys.has-focus { keys.focus(); } }
+                                        reset => { root.adjust-reset(2); }
                                     }
                                 }
                                 // Without a layer there's nothing to adjust.
@@ -1240,7 +1463,9 @@ export component App inherits AppWindow {
                     // The current layer's opacity; a drag sets every
                     // selected layer's, one undo step when it's let go.
                     if root.has-layer: ZSlider {
-                        label: "Opacity";
+                        // An adjustment layer's opacity is how much of it
+                        // shows ([140]).
+                        label: root.effect-kind >= 0 ? "Amount" : "Opacity";
                         value <=> root.layer-opacity;
                         minimum: 0;
                         maximum: 100;
@@ -1337,7 +1562,12 @@ export component App inherits AppWindow {
                                     root.layer-chosen(index, self.command);
                                     keys.focus();
                                 }
-                                changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, root.mod-name + "+click or Shift+click to select several; drag to move them in the stack, or out of Z as PNGs; right-click for the Layer menu", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                                // A double-click types over its name ([140]).
+                                double-clicked => {
+                                    root.hover-name = "";
+                                    root.renaming = index;
+                                }
+                                changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, root.mod-name + "+click or Shift+click to select several; double-click to rename; drag to move them in the stack, or out of Z as PNGs; right-click for the Layer menu", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                             }
                         }
                         // Where the dragged row lands: an ink rule in the gap
@@ -1374,7 +1604,23 @@ export component App inherits AppWindow {
                                     stroke-width: 1px;
                                 }
                             }
-                            VerticalLayout {
+                            // An adjustment layer's glyph, where the pixels
+                            // would be ([140]).
+                            if layer.adjustment >= 0: VerticalLayout {
+                                alignment: center;
+                                AdjustmentGlyph {
+                                    kind: layer.adjustment;
+                                    clicked(command) => { root.thumb-chosen(index, false, command); keys.focus(); }
+                                    menu(x, y) => {
+                                        if !layer.selected {
+                                            root.layer-chosen(index, false);
+                                        }
+                                        root.hover-name = "";
+                                        layer-menu.open(x, y);
+                                    }
+                                }
+                            }
+                            if layer.adjustment < 0: VerticalLayout {
                                 alignment: center;
                                 Thumb {
                                     source: layer.thumb;
@@ -1408,11 +1654,48 @@ export component App inherits AppWindow {
                                 }
                             }
                             Rectangle { width: 4px; }
-                            Text {
+                            if root.renaming != index: Text {
                                 text: layer.name;
                                 color: layer.visible ? Theme.ink : Theme.muted;
                                 vertical-alignment: center;
                                 overflow: elide;
+                            }
+                            // Its name typed over ([140]): Enter or a click
+                            // elsewhere renames it, Esc leaves it.
+                            if root.renaming == index: FocusScope {
+                                key-pressed(event) => {
+                                    if event.text == Key.Escape {
+                                        root.renaming = -1;
+                                        keys.focus();
+                                        return accept;
+                                    }
+                                    reject
+                                }
+                                Rectangle {
+                                    border-width: Theme.hairline;
+                                    border-color: Theme.ink;
+                                    background: Theme.ground;
+                                    rename-input := TextInput {
+                                        x: 4px;
+                                        width: parent.width - 8px;
+                                        text: layer.name;
+                                        single-line: true;
+                                        vertical-alignment: center;
+                                        color: Theme.ink;
+                                        selection-background-color: Theme.ink;
+                                        selection-foreground-color: Theme.ground;
+                                        init => {
+                                            self.focus();
+                                            self.select-all();
+                                        }
+                                        accepted => { root.rename-done(index, self.text); }
+                                        changed has-focus => {
+                                            if !self.has-focus {
+                                                root.rename-done(index, self.text);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             if layer.twin: Text {
                                 text: "twin";
@@ -2072,9 +2355,9 @@ export component App inherits AppWindow {
                 { id: "layer.mask.load", label: "Load as selection", shortcut: root.mod-name + "+click", enabled: root.has-mask },
                 { id: "layer.mask.view", label: root.viewing-mask ? "View the piece" : "View alone", shortcut: "\\", enabled: root.has-mask },
                 { separator: true },
-                { id: "layer.mask.apply", label: "Apply", enabled: root.has-mask },
+                { id: "layer.mask.apply", label: "Apply", enabled: root.has-mask && root.effect-kind < 0 },
                 { id: "layer.mask.toggle", label: root.mask-on ? "Disable" : "Enable", shortcut: "Shift+click", enabled: root.has-mask },
-                { id: "layer.mask.delete", label: "Delete", enabled: root.has-mask },
+                { id: "layer.mask.delete", label: "Delete", enabled: root.has-mask && root.effect-kind < 0 },
             ];
             closed => { keys.focus(); }
             chosen(id) => { root.menu-chosen(id); }

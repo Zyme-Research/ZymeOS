@@ -580,6 +580,17 @@ impl Piece {
         self.change_props(&layers, |props| props.visible = visible)
     }
 
+    /// Renames layer `index` ([140]): its row's name, typed. Trimmed; an
+    /// empty name, or the one it has, changes nothing. One undo step. True
+    /// if it changed.
+    pub fn rename_layer(&mut self, index: usize, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() || self.pending.is_some() {
+            return false;
+        }
+        self.change_props(&[index], |props| name.clone_into(&mut props.name))
+    }
+
     /// Sets the selected layers' opacity (0–1) live, as a slider drags:
     /// no step yet, until it's let go (`settle_props`). True if anything
     /// changed.

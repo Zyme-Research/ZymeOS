@@ -2745,3 +2745,213 @@ fn a_piece_with_adjustment_layers_saves_and_reopens_whole() {
     assert!(fresh.canvas.undo());
     assert_eq!(fresh.canvas.effect(), Some(blur));
 }
+
+/// One horizontal stroke of the tool in hand across the middle of the
+/// canvas, from a third of the way in to two thirds.
+fn stroke_across(studio: &mut Studio) {
+    let (width, height) = studio.canvas.piece.size();
+    let (y, from, to) = (height as f32 / 2.0, width as f32 / 3.0, width as f32 * 2.0 / 3.0);
+    let (sx, sy) = studio.canvas.camera.to_screen(from, y);
+    let (ex, _) = studio.canvas.camera.to_screen(to, y);
+    assert_eq!(studio.press(sx, sy), Pressed::Started);
+    for step in 1..=8 {
+        studio.canvas.drag(sx + (ex - sx) * step as f32 / 8.0, sy);
+    }
+    assert!(studio.canvas.release(), "the stroke marked");
+}
+
+/// How much of the current adjustment layer's mask is painted in.
+fn painted(studio: &Studio) -> u64 {
+    let mask = studio.canvas.piece.layer().and_then(|layer| layer.mask.as_ref()).expect("a mask");
+    mask.pixels().pixels().map(|pixel| u64::from(pixel[0])).sum()
+}
+
+/// Adjustment layers through Z ([140]): Layer ▸ New adjustment layer adds
+/// each of the three above the current layer, current, empty (the piece
+/// shows the same) and Noise in hand; a stroke paints it in, Erase takes
+/// it out, its settings tune it live, one undo step each let go. It's
+/// hidden, renamed, reordered and deleted as any layer, saved and opened
+/// again the same, Export as PNG writes it in, and Merge down bakes it.
+#[test]
+fn adjustment_layers_through_z() {
+    use effects::Fresh;
+    let (config, dir) = scratch("adjustment-layers");
+    let (io, _) = config.join(SLUG, true);
+    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    studio.canvas.camera.set_view(900.0, 800.0);
+    studio.canvas.camera.zoom_at((450.0, 400.0), 0.25);
+    // A picture under them all: stripes of colour, so blur, noise and hue
+    // each change it.
+    let (width, height) = studio.canvas.piece.size();
+    let stripes = RgbaImage::from_fn(width, height, |x, _| {
+        if (x / 8) % 2 == 0 { image::Rgba([220, 60, 40, 255]) } else { image::Rgba([30, 90, 200, 255]) }
+    });
+    studio.canvas.piece.place("stripes".to_owned(), stripes, String::new());
+    let mut values = Vec::new();
+    for (fresh, id, tuned) in [
+        (Fresh::Blur, "layer.new-adjustment.blur", [30.0, 0.0, 0.0]),
+        (Fresh::Noise, "layer.new-adjustment.noise", [60.0, 2.0, 0.0]),
+        (Fresh::Hsv, "layer.new-adjustment.hsv", [120.0, -40.0, 10.0]),
+    ] {
+        assert!(studio.choose_tool(Kind::Move));
+        let below = studio.canvas.piece.current().expect("a layer");
+        let before = flat(&mut studio);
+        assert_eq!(studio.menu(id), Then::Show, "{fresh:?}");
+        let current = studio.canvas.piece.current().expect("current");
+        assert_eq!(current, below + 1, "above the current layer");
+        assert_eq!(effects::kind(studio.canvas.effect()), effects::kind(Some(fresh.effect(0))));
+        assert_eq!(studio.canvas.tool(), Kind::Noise, "the brush is in hand");
+        assert!(studio.status.contains("Noise paints it in"), "{}", studio.status);
+        assert_eq!(painted(&studio), 0, "empty");
+        assert!(flat(&mut studio) == before, "{fresh:?} changes nothing until painted");
+
+        // Hue/Saturation starts at 0: tune it first, still nothing shows.
+        if fresh == Fresh::Hsv {
+            assert!(studio.preview_effect(tuned));
+            studio.settle_adjust();
+            assert!(flat(&mut studio) == before);
+        }
+        stroke_across(&mut studio);
+        let in_ = painted(&studio);
+        assert!(in_ > 0, "{fresh:?} painted in");
+        let shown = flat(&mut studio);
+        assert!(shown != before, "{fresh:?} shows where it's painted");
+        assert!(shown == zyme_format::flatten(&studio.canvas.piece.doc), "{fresh:?}: the view is the flatten");
+
+        // Tuned live, one step let go.
+        if fresh != Fresh::Hsv {
+            let was = studio.effect_values();
+            assert!(studio.preview_effect(tuned));
+            assert!(flat(&mut studio) != shown, "{fresh:?} live");
+            studio.settle_adjust();
+            assert_eq!(studio.effect_values(), Some(tuned));
+            assert!(studio.canvas.undo());
+            assert_eq!(studio.effect_values(), was, "one step");
+            assert!(studio.canvas.redo());
+        }
+        assert_eq!(studio.effect_values(), Some(tuned));
+
+        // Erase takes it out.
+        assert!(studio.choose_tool(Kind::Erase));
+        stroke_across(&mut studio);
+        assert!(painted(&studio) < in_, "{fresh:?} erased");
+        assert!(studio.canvas.undo(), "the erase undone");
+        assert_eq!(painted(&studio), in_);
+        values.push(studio.effect_values());
+    }
+    // Rows are top first: Hue/Saturation, Noise, Blur, stripes.
+    let names = |studio: &Studio| -> Vec<String> {
+        studio.canvas.piece.doc.layers.iter().map(|layer| layer.props.name.clone()).collect()
+    };
+    assert_eq!(names(&studio), ["stripes", "Blur", "Noise", "Hue/Saturation"]);
+    let all = flat(&mut studio);
+
+    // Hidden and shown.
+    assert!(studio.toggle_row(1));
+    assert!(flat(&mut studio) != all, "hiding the noise shows");
+    assert!(studio.toggle_row(1));
+    assert!(flat(&mut studio) == all);
+    // Renamed, one step; an empty name keeps it.
+    assert!(studio.rename_row(1, "  Grain "));
+    assert!(!studio.rename_row(1, "   "));
+    assert_eq!(names(&studio)[2], "Grain");
+    assert!(studio.canvas.undo());
+    assert_eq!(names(&studio)[2], "Noise");
+    assert!(studio.canvas.redo());
+    studio.canvas.piece.choose(1);
+    assert_eq!(studio.menu("layer.rename"), Then::Rename(2), "the current row");
+    // Reordered: the blur up over the noise, and the piece changes with it.
+    assert_eq!(studio.menu("layer.arrange.forward"), Then::Show);
+    assert_eq!(names(&studio), ["stripes", "Grain", "Blur", "Hue/Saturation"]);
+    let reordered = flat(&mut studio);
+    assert!(reordered != all);
+    assert!(reordered == zyme_format::flatten(&studio.canvas.piece.doc));
+
+    // Saved and opened again the same.
+    let path = studio.canvas.piece.save(Some(&dir.join("adjusted"))).expect("saved");
+    let mut fresh = Studio::new(None, Remembered::open(None));
+    assert!(fresh.open_piece(&chosen(path.clone()), piece::open(&path)));
+    let effects_of = |studio: &Studio| -> Vec<Option<zyme_format::Effect>> {
+        studio.canvas.piece.doc.layers.iter().map(|layer| layer.effect).collect()
+    };
+    let masks_of = |studio: &Studio| -> Vec<Option<image::GrayImage>> {
+        studio.canvas.piece.doc.layers.iter().map(|layer| layer.mask.as_ref().map(|m| m.pixels().clone())).collect()
+    };
+    assert_eq!(names(&fresh), names(&studio));
+    assert_eq!(effects_of(&fresh), effects_of(&studio));
+    assert!(masks_of(&fresh) == masks_of(&studio), "the masks as painted");
+    assert!(flat(&mut fresh) == reordered, "and it shows the same");
+
+    // Export as PNG writes them in.
+    let job = studio.export("20261104-120000".to_owned()).expect("a job");
+    let result = job.run();
+    studio.exported(result);
+    let name = studio.status.strip_prefix("Exported ").expect("exported").to_owned();
+    let written = image::open(dir.join("Zyme/Z").join(&name)).expect("a png").to_rgba8();
+    assert!(written == reordered, "the export is the flatten, adjustments in");
+
+    // Merge down bakes one into the layer of pixels under it; onto an
+    // adjustment layer it says why it can't.
+    studio.canvas.piece.choose(3);
+    studio.menu("layer.merge");
+    assert!(studio.status.contains("needs a layer of pixels"), "{}", studio.status);
+    assert_eq!(names(&studio).len(), 4, "nothing merged");
+    studio.canvas.piece.choose(1);
+    assert_eq!(studio.menu("layer.merge"), Then::Show);
+    assert_eq!(names(&studio), ["stripes", "Blur", "Hue/Saturation"]);
+    assert!(!studio.canvas.piece.is_adjustment(0), "baked into its pixels");
+    assert!(flat(&mut studio) == reordered, "and it shows the same");
+    // Deleted: the top adjustment layer goes, and undo brings it back.
+    assert!(studio.canvas.undo());
+    studio.canvas.piece.choose(3);
+    assert_eq!(studio.menu("layer.delete"), Then::Show);
+    assert_eq!(names(&studio).len(), 3);
+    assert!(studio.canvas.undo());
+    assert!(flat(&mut studio) == reordered);
+    // A dragged row of an adjustment layer carries no file.
+    assert!(studio.offer_row(0).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Adjustment layers in the window ([140]): the row shows the kind and its
+/// mask; while one is current the section shows its settings, which go
+/// live onto it and settle on release, the opacity reads Amount, and the
+/// options bar says what the brush does; the Layer menu's Rename puts the
+/// row's name up to type over, and a typed name lands.
+#[test]
+fn adjustment_layers_in_the_window() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
+    let studio = Rc::new(RefCell::new(studio_with_a_layer()));
+    wire_menus(&app, &studio);
+    show(&app, &studio.borrow());
+    assert_eq!(app.get_effect_kind(), -1);
+    assert_eq!(app.get_painting_hint(), "");
+
+    app.invoke_menu_chosen("layer.new-adjustment.noise".into());
+    let row = app.get_layers().row_data(0).expect("a row");
+    assert_eq!(row.adjustment, 1, "the top row is Noise");
+    assert!(row.has_mask);
+    assert_eq!(row.name, "Noise");
+    assert_eq!(app.get_layers().row_data(1).map(|row| row.adjustment), Some(-1));
+    assert_eq!(app.get_effect_kind(), 1);
+    assert_eq!(app.get_effect_title(), "Noise");
+    assert_eq!((app.get_effect_a(), app.get_effect_b()), (15.0, 1.0));
+    assert_eq!(app.get_painting_hint(), "Painting Noise in · Erase takes it out");
+
+    app.set_effect_a(50.0);
+    app.set_effect_b(4.0);
+    app.invoke_adjust_changed();
+    let effect = || studio.borrow().canvas.effect();
+    assert!(matches!(effect(), Some(zyme_format::Effect::Noise { amount, size: 4, .. }) if amount == 0.5), "live");
+    app.invoke_adjust_released();
+    assert!(studio.borrow().canvas.piece.can_undo());
+    assert!(studio.borrow_mut().canvas.undo());
+    assert!(matches!(effect(), Some(zyme_format::Effect::Noise { size: 1, .. })), "one step");
+
+    app.invoke_menu_chosen("layer.rename".into());
+    assert_eq!(app.get_renaming(), 0, "the current row's name is up");
+    app.invoke_layer_renamed(0, "Grit".into());
+    assert_eq!(app.get_layers().row_data(0).map(|row| row.name), Some("Grit".into()));
+}
