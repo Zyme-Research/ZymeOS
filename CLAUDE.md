@@ -29,12 +29,12 @@ Before every commit, run **`build/zbuild check`**: the four lines CI runs (`.git
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo deny check
+cargo deny check bans licenses sources
 ```
 
 ## Versions
 
-Every crate whose code changes bumps its `Cargo.toml` version: patch for a fix, minor for new behaviour. `build/meta/zyme-desktop` bumps when its package list changes. *`zbuild` names the `.deb` by that version, and the VM's apt loop only upgrades to a higher number.*
+Bump a crate's `Cargo.toml` version only when its behaviour or API changes in a way worth naming. Dev builds are stamped by `zbuild` (`<version>~git<commits>.<sha>`), so apt in the VM sees every build without a bump. `build/meta/zyme-desktop` bumps when its package list changes. `components.md`'s version column stays `Cargo.toml`'s; CI's guard job checks it.
 
 ## Records
 

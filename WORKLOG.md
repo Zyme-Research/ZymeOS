@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [138] #236 — CI and release: one run per merge, advisories off the PR path, apt cache, guard rails, stamped dev builds (2026-11-04)
+What: `check` runs on PRs only (master protected: both checks, up to date), advisories daily with a filed issue, Qt headers from `cache-apt-pkgs-action`, a `guard` workflow for `Closes #N`/WORKLOG/components versions.
+`zbuild` stamps dev `.deb`s `<version>~git<commits>.<sha>` (`ZBUILD_RELEASE=1` for plain); the ISO filter and `prune` read it; CLAUDE.md's bump rule follows.
+Where: fix/138-ci-and-release
+Choices:
+- `check.yml` gains a daily `schedule` on master: with no push runs, nothing else would save the Rust and apt caches in master's scope, the only scope other PRs restore from. The guard is its own workflow (`guard.yml`, Python, `.github/guard.py`) on `edited` too, so fixing the body re-runs it alone; it's not a required check. Size warning is an annotation.
+- Advisories run cargo-deny 0.20.2 from `taiki-e/install-action` (pinned), so the log can be quoted; the issue is found by the title text "cargo-deny advisories" and commented on while open; schedule 06:17 UTC (cache warm 05:23).
+- Commit count and SHA are taken on the host (the container has no git) and passed in as `ZBUILD_STAMP`; a dirty tree adds `.dirty<epoch>` so two builds of it still differ; release builds keep cargo-deb's `VERSION-1`.
+- `zbuild check`'s and CLAUDE.md's fourth line became `cargo deny check bans licenses sources`, to stay CI's line; `vm/README.md` gives the one-time move off the old `-1` `.deb`s, which sort above dev builds of the same version.
+- Branch protection set through the API (`strict`, `enforce_admins` off, no reviews); a decisions-log entry records the CI and bump-rule rulings.
+Files: .github/workflows/{check,guard,advisories}.yml, .github/guard.py, build/zbuild, CLAUDE.md, vm/README.md, core/distro.md, deny.toml, decisions-log.md
+
 ## [136] #235 — Build inner loop: debug info, one Slint, workspace deps, zbuild check/sweep/prune, template (2026-11-04)
 What: Line-table debug info, one Slint build for every app and the workspace, shared deps hoisted, `zbuild check`/`sweep`/`prune`, a template with a passing window test; debug `zyme-z` 362 MB.
 `sweep` took `target/` from 811 GB to 559 GB; `prune` took `dist/` from 12 GB to 2.4 GB (`dist/repo` 588 MB to 190 MB).

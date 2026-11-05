@@ -1,6 +1,12 @@
 # The PR check (#142): formatting, Clippy, the tests and cargo-deny, on every
-# PR and every push to master. Each step is a command you can run locally, so
-# a failure here reproduces with the same line on your machine.
+# PR. Each step is a command you can run locally, so a failure here reproduces
+# with the same line on your machine.
+#
+# One run per merge (#236): branch protection makes a PR be up to date with
+# master and green before it merges, so a run on the push to master would test
+# the tree the PR run just passed. The daily schedule is not a check: it runs on
+# master so the Rust and apt caches live in master's scope, the one every PR
+# can restore from (a PR's own caches are visible to that PR only).
 #
 # The runner is a per-job choice (decisions-log, 2026-10-28): moving a job to
 # another runner (Blacksmith, say) changes only its `runs-on`.
@@ -9,9 +15,9 @@ name: check
 
 on:
   pull_request:
-  push:
-    branches: [master]
   workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * *"
 
 # A newer push to the same branch or PR cancels the run it supersedes.
 concurrency:
@@ -42,12 +48,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The headers the build container installs (build/Containerfile).
+      # The headers the build container installs (build/Containerfile),
+      # restored from a cache: a cold install took 0.3 to 5.8 minutes, by
+      # Ubuntu mirror luck. Bump `version` to force a fresh install.
       - name: System libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libfontconfig-dev libxkbcommon-dev qt6-base-dev
+        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        with:
+          packages: pkg-config libfontconfig-dev libxkbcommon-dev qt6-base-dev
+          version: "1"
 
       # The version comes from rust-toolchain.toml, the one place that names it.
       - name: Toolchain
@@ -73,6 +81,9 @@ jobs:
         if: always()
         run: df -h / && du -sh target
 
+  # Licences, bans and sources only: an advisory published against a
+  # dependency is news about the world, not about the PR, so it is checked
+  # daily by advisories.yml and filed as an issue instead of failing PRs.
   deny:
     name: cargo deny
     runs-on: ubuntu-24.04
@@ -82,3 +93,4 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
+          command-arguments: bans licenses sources

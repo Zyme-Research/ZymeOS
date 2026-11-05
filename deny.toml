@@ -1,6 +1,7 @@
-# cargo deny check: licences, advisories, bans and sources, run by CI on every
-# PR (.github/workflows/check.yml, #142). Zyme ships as GPL-3.0-or-later, so a
-# dependency's licence must be one a GPL-3.0 work can include.
+# cargo deny check: licences, bans and sources on every PR
+# (.github/workflows/check.yml, #142), advisories daily on master
+# (.github/workflows/advisories.yml, #236). Zyme ships as GPL-3.0-or-later, so
+# a dependency's licence must be one a GPL-3.0 work can include.
 
 [graph]
 all-features = true

@@ -1,0 +1,41 @@
+# Guard rails (#236): the records CI can check without a Rust toolchain, in
+# seconds. The PR body names the issue it closes (`Closes #N`), the top
+# WORKLOG.md entry mentions that #N, and components.md's versions are the
+# crates' Cargo.toml versions. A PR over 1500 added lines on a `small` issue
+# gets a warning, not a failure. The checks are .github/guard.py's; run it
+# locally with `python3 .github/guard.py --body-file BODY.md`.
+#
+# Its own workflow, not a job in check.yml, so editing the PR body re-runs the
+# guard alone and never the Rust check.
+
+name: guard
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+concurrency:
+  group: guard-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  guard:
+    name: guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The PR's text arrives through the environment, never pasted into the
+      # script, so nothing in it runs.
+      - name: Records
+        run: python3 .github/guard.py
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_ADDITIONS: ${{ github.event.pull_request.additions }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

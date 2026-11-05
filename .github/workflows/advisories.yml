@@ -1,0 +1,75 @@
+# RustSec advisories, daily on master (#236). An advisory published against a
+# dependency is news about the world, not about a PR, so it no longer fails
+# PRs (check.yml's deny job checks bans, licences and sources only). When this
+# run finds one, it files a `proposed` issue quoting cargo-deny, titled with the
+# next free [NN], or comments on the one it filed before if that is still open.
+# Locally: `cargo deny check advisories`.
+
+name: advisories
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  advisories:
+    name: cargo deny advisories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # cargo-deny reads the dependency graph through `cargo metadata`, which
+      # wants the toolchain rust-toolchain.toml names.
+      - name: Toolchain
+        run: rustup toolchain install --profile minimal
+
+      - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: cargo-deny@0.20.2
+
+      - name: cargo deny check advisories
+        id: deny
+        run: |
+          set -o pipefail
+          cargo deny --color never check advisories 2>&1 | tee deny.log
+
+      # One open issue at a time: it is found by the fixed title text below.
+      - name: File the advisory
+        if: failure() && steps.deny.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          marker="cargo-deny advisories"
+          {
+            echo "The daily \`cargo deny check advisories\` failed on \`master\` at ${GITHUB_SHA::7} ([run]($RUN_URL))."
+            echo
+            echo "~~~~text"
+            head -c 50000 deny.log
+            echo "~~~~"
+            echo
+            echo "Update or replace the crate it names, or record an \`ignore\` with its reason in \`deny.toml\`. Reproduce with \`cargo deny check advisories\`."
+          } > body.md
+          existing="$(gh issue list --state open --limit 500 --json number,title \
+            --jq "[.[] | select(.title | contains(\"$marker\"))][0].number // empty")"
+          if [[ -n "$existing" ]]; then
+            gh issue comment "$existing" --body-file body.md
+          else
+            # The next free order prefix: one past the highest [NN] on any issue.
+            last="$(gh issue list --state all --limit 500 --json title --jq '.[].title' \
+              | sed -n 's/^\[\([0-9][0-9]*\)\].*/\1/p' | sort -n | tail -n1)"
+            next="$(( ${last:-0} + 1 ))"
+            gh issue create --title "[$next] $marker: a dependency has a RustSec advisory" \
+              --label proposed --label small --label p2 --body-file body.md
+          fi

@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-04 — CI runs once per merge, advisories go daily, dev builds are stamped
+
+*[138] (#236), from the 4 November audit: 42 of 99 CI runs re-tested on `master` the tree the PR had just passed, both real failures were advisories aging onto unrelated PRs, and hand version bumps touched `Cargo.toml` in 80 of 93 PRs only so apt in the VM would see a build.*
+
+- **[decided]** **CI runs on PRs only**; branch protection requires `fmt, clippy, test` and `cargo deny` on an up-to-date branch. **Advisories are checked daily** on `master` and filed as a `proposed` issue, not on the PR path. **A guard job** checks the PR's `Closes #N`, the top WORKLOG entry and `components.md`'s versions.
+- **[decided]** **The bump rule:** a crate's version moves only when its behaviour or API changes in a way worth naming. `zbuild` stamps dev builds `<version>~git<commits>.<sha>` (`ZBUILD_RELEASE=1` for a plain one); `components.md`'s version stays `Cargo.toml`'s.
+- Routed to `CLAUDE.md`, `core/distro.md` §7 "CI", `vm/README.md`.
+
+---
+
 ## 2026-11-04 — The audit's verdict, and CLAUDE.md as the one-page contract
 
 *[134] (#233), from the 4 November audit of the repo and its methods. The larger re-cut of the docs is [135].*

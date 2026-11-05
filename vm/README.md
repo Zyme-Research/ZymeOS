@@ -60,7 +60,17 @@ sudo mount -a
 ./zvm ssh 'sudo apt update && sudo apt upgrade'   # or: sudo apt install <package>
 ```
 
-The guest has `/etc/apt/sources.list.d/zyme.sources` pointing at `http://10.0.2.2:8000/` (QEMU's address for the host). It's unsigned and marked `Trusted: yes`, which is fine for development. A public repo gets a signing key. To publish a new build, bump the crate's version; otherwise `apt` sees nothing new to install.
+The guest has `/etc/apt/sources.list.d/zyme.sources` pointing at `http://10.0.2.2:8000/` (QEMU's address for the host). It's unsigned and marked `Trusted: yes`, which is fine for development. A public repo gets a signing key.
+
+Every `zbuild` is a dev build, versioned `<crate version>~git<commits>.<sha>` (plus `.dirty<time>` with uncommitted changes), so `apt upgrade` sees each one without a `Cargo.toml` bump. `ZBUILD_RELEASE=1` builds `<crate version>-1`, which sorts *above* every dev build of that version: after one, apt keeps it until the crate's version moves. The `.deb`s built before #236 are such builds, so a guest that has them moves to dev builds once: on the host `rm dist/repo/*-1_*.deb` and `zbuild`, then in the guest
+
+```sh
+sudo apt update
+for p in $(dpkg-query -W -f '${Package}\n' 'zyme-*'); do
+  v="$(apt-cache madison "$p" | awk 'NR == 1 { print $3 }')"   # the repo's newest
+  [ -n "$v" ] && echo "$p=$v"
+done | xargs sudo apt install -y --allow-downgrades
+```
 
 ## Booting a Zyme ISO
 

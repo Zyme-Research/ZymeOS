@@ -15,6 +15,8 @@
 #
 # ZARCH=arm64 builds for arm64 instead of amd64 (the default), in an arm64 container:
 # native on Apple Silicon, emulated by qemu-user on an x86 host (slow, see core/distro.md).
+# ZBUILD_RELEASE=1 versions the crates' .debs VERSION-1, from Cargo.toml alone;
+# without it they are dev builds, VERSION~gitCOMMITS.SHA, so apt sees each one.
 
 set -euo pipefail
 
@@ -33,6 +35,30 @@ fi
 RUST_VERSION="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO/rust-toolchain.toml")"
 OUT="$REPO/dist/repo"
 
+# A dev build's version: the crate's own, then ~git, the commit count and the
+# short commit, so apt in the VM sees every build as an upgrade without a
+# Cargo.toml bump. The ~ sorts it below a release of the same version and
+# above the one before (1.2.2 < 1.2.3~git120.abcdef0 < 1.2.3), and the commit
+# count is the repo's, which only grows on master. Uncommitted changes add
+# .dirtyTIME, so two builds of one dirty tree differ too. The count is taken
+# here on the host, since the build container has no git; it's exported so
+# `zbuild iso`'s inner build and its filter agree on one stamp.
+stamp() {
+  if [[ "${ZBUILD_RELEASE:-}" == 1 ]]; then
+    ZBUILD_STAMP=""
+  elif [[ -z "${ZBUILD_STAMP:-}" ]]; then
+    ZBUILD_STAMP="~git$(git -C "$REPO" rev-list --count HEAD).$(git -C "$REPO" rev-parse --short=7 HEAD)"
+    git -C "$REPO" diff-index --quiet HEAD -- || ZBUILD_STAMP+=".dirty$(date +%s)"
+  fi
+  export ZBUILD_STAMP
+}
+
+# The Debian version a crate at Cargo.toml version $1 is built with: stamped,
+# or cargo-deb's own VERSION-1 for a release.
+deb_version() {
+  if [[ -n "$ZBUILD_STAMP" ]]; then echo "$1$ZBUILD_STAMP"; else echo "$1-1"; fi
+}
+
 image() {
   podman build --platform "linux/$ARCH" -t "$IMAGE" --build-arg RUST_VERSION="$RUST_VERSION" -f "$HERE/Containerfile" "$HERE"
 }
@@ -41,6 +67,8 @@ case "${1:-}" in
   image) image ;;
   serve) cd "$OUT" && exec python3 -m http.server 8000 ;;
   "")
+    stamp
+    echo "crate .debs are versioned $(deb_version VERSION)"
     podman image exists "$IMAGE" || image
     mkdir -p "$OUT"
     # Rootless podman maps container root to you, so outputs are owned by your user.
@@ -54,11 +82,17 @@ case "${1:-}" in
       -v zyme-cargo-registry:/opt/cargo/registry \
       -e CARGO_TARGET_DIR="/src/$TARGET" \
       -e ZYME_REQUIRE_QT=1 \
+      -e ZBUILD_STAMP \
       "$IMAGE" bash -euc '
         for manifest in crates/*/Cargo.toml; do
           # Libraries (zyme-app) have no [package.metadata.deb] and ship inside the apps.
           grep -q "^\[package.metadata.deb\]" "$manifest" || continue
-          cargo deb --locked --manifest-path "$manifest" --output dist/repo/
+          stamped=()
+          if [[ -n "$ZBUILD_STAMP" ]]; then
+            version="$(sed -n "s/^version *= *\"\(.*\)\"/\1/p" "$manifest" | head -n1)"
+            stamped=(--deb-version "$version$ZBUILD_STAMP")
+          fi
+          cargo deb --locked --manifest-path "$manifest" --output dist/repo/ "${stamped[@]}"
         done
         # Packages with no code: a control file naming what to install, plus any
         # files they ship (zyme-terminal: a launcher and a foot config).
@@ -70,6 +104,7 @@ case "${1:-}" in
     ls -1 "$OUT"/*.deb
     ;;
   iso)
+    stamp
     "$0"
     # live-build works in target/live, a scratch copy of the recipe. Its apt cache
     # survives between builds (lb clean without --purge), so rebuilds are much faster.
@@ -80,12 +115,13 @@ case "${1:-}" in
     # live-build installs every .deb in packages.chroot, so only the current
     # version of each package the tree still builds goes in: dist/repo keeps
     # old versions, and packages since retired (zyme-pool, zyme-library). Only
-    # this architecture's build of each: dist/repo holds both.
+    # this architecture's build of each: dist/repo holds both. The version is
+    # the one the build above stamped (deb_version).
     for manifest in "$REPO"/crates/*/Cargo.toml; do
       grep -q "^\[package.metadata.deb\]" "$manifest" || continue
       name="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$manifest" | head -n1)"
       version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$manifest" | head -n1)"
-      cp "$OUT/${name}_${version}"-*_"$ARCH".deb "$WORK/config/packages.chroot/"
+      cp "$OUT/${name}_$(deb_version "$version")_$ARCH.deb" "$WORK/config/packages.chroot/"
     done
     for control in "$HERE"/meta/*/DEBIAN/control; do
       name="$(sed -n 's/^Package: *//p' "$control")"
@@ -141,7 +177,8 @@ case "${1:-}" in
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked
-    cargo deny check
+    # Advisories are checked daily on master (advisories.yml), not per change.
+    cargo deny check bans licenses sources
     ;;
   sweep)
     cd "$REPO"
@@ -174,6 +211,8 @@ case "${1:-}" in
     done
     # The .debs, named NAME_VERSION_ARCH.deb: each name and architecture keeps
     # its highest version (a retired package keeps its last), the older go.
+    # VERSION is the stamped one; sort -V orders ~ as Debian does
+    # (0.4.0~git99.x < 0.4.0~git120.y < 0.4.0-1), so this keeps what apt picks.
     for deb in "$OUT"/*.deb; do
       base="$(basename "$deb" .deb)"
       version="${base#*_}"
@@ -187,5 +226,5 @@ case "${1:-}" in
       bash -euc 'dpkg-scanpackages --multiversion . /dev/null > Packages && gzip -kf Packages'
     du -sh "$REPO/dist"
     ;;
-  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
