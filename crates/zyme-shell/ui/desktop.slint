@@ -39,12 +39,25 @@ export component Desktop inherits Window {
             reject
         }
 
-        // Embedded at compile time; `cover` crops the edges and keeps the centred logo centred.
-        Image {
+        // The background: its colour, then Zyme's own picture (embedded
+        // at compile time; `cover` keeps its centred logo centred) or the
+        // person's, fitted by Rust at the window's size.
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: ShellState.wallpaper-colour;
+        }
+        if ShellState.wallpaper-zyme: Image {
             width: parent.width;
             height: parent.height;
             source: @image-url("assets/wallpaper.png");
             image-fit: cover;
+        }
+        if !ShellState.wallpaper-zyme: Image {
+            width: parent.width;
+            height: parent.height;
+            source: ShellState.wallpaper;
+            image-fit: fill;
         }
 
         DesktopIcons {

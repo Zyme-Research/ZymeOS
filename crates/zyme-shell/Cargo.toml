@@ -1,6 +1,6 @@
 [package]
 name = "zyme-shell"
-version = "0.9.1"
+version = "0.10.0"
 description = "Zyme OS desktop shell: desktop, top bar, taskbar and start menu"
 edition.workspace = true
 license.workspace = true
@@ -25,6 +25,12 @@ zyme-io.workspace = true
 # Where the icons sit, saved beside them as `.zyme-desktop.json`.
 serde.workspace = true
 serde_json.workspace = true
+# The wallpaper follows Settings ▸ Background: settings.json's "background"
+# area, read through the library alone (the workspace links it without the
+# app feature, as zyme-session does, so no second UI). A picture is decoded
+# by the thumbnailer's decoder and fitted to the screen with image's resize.
+zyme-settings.workspace = true
+image.workspace = true
 # Finished thumbnails report back to the UI thread.
 futures-channel.workspace = true
 futures-core.workspace = true

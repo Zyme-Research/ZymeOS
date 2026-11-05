@@ -1,7 +1,9 @@
 //! Zyme's session settings: what belongs to the session rather than to one
 //! app (`CONTEXT.md` §4.2, 4 November 2026), in one file,
 //! `<config>/zyme/settings.json` ([`store`]), and the user's Wayfire config
-//! made from it over the packaged base ([`wayfire`]).
+//! made from it over the packaged base ([`wayfire`]). The areas others
+//! follow have their own typed sections: [`displays`], [`background`] (which
+//! `zyme-shell` draws).
 //!
 //! The library is portable: on macOS and Windows it just stores the file.
 //! Only `zyme-session` turns settings into a compositor's config. The
@@ -9,6 +11,7 @@
 //! file, as Files and Connections are onto `io.json`: each page writes its own
 //! change and follows the rest.
 
+pub mod background;
 pub mod displays;
 pub mod store;
 pub mod wayfire;

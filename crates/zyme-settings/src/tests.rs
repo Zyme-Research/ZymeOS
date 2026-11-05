@@ -1,6 +1,8 @@
 //! Settings driven headless: the window made without a display, through
 //! Slint's testing backend; the About page's readers; and the Displays
-//! page's model and revert countdown, over a scratch `settings.json`.
+//! page's model and revert countdown, over a scratch `settings.json`; the
+//! Network and Sound pages over fake `nmcli` and `wpctl` scripts; and the
+//! Background page over a scratch `settings.json`.
 
 use slint::{ComponentHandle, Model};
 
@@ -19,9 +21,9 @@ fn the_window_opens_on_its_first_area() {
     assert!(app.window().is_visible());
     let names: Vec<SharedString> = app.get_areas().iter().map(|area| area.name).collect();
     #[cfg(target_os = "linux")]
-    assert_eq!(names, ["Displays", "Network", "About"].map(SharedString::from));
+    assert_eq!(names, ["Displays", "Network", "Background", "Sound", "About"].map(SharedString::from));
     #[cfg(not(target_os = "linux"))]
-    assert_eq!(names, ["About"].map(SharedString::from), "the host owns the displays");
+    assert_eq!(names, ["Background", "About"].map(SharedString::from), "the host owns the displays and sound");
     assert_eq!(app.get_current(), 0, "the first area is the page open");
     let labels: Vec<SharedString> = app.get_about().iter().map(|row| row.label).collect();
     assert_eq!(labels, ["Zyme", "zyme-desktop", "Hostname", "CPU", "Memory", "GPU"].map(SharedString::from));
@@ -625,7 +627,7 @@ esac
             let jobs = Rc::clone(&jobs);
             Rc::new(move |job| jobs.borrow_mut().push(job))
         };
-        attach(&app, Rc::clone(&page), sink);
+        attach(&app, Rc::clone(&page), sink, &Opened::install(&app));
         assert_eq!(app.get_network_status(), "Reading the network…");
         app.invoke_choose(1);
         assert_eq!(jobs.borrow().as_slice(), [Job::Read { rescan: false }], "opening the page reads it");
@@ -648,5 +650,343 @@ esac
         app.invoke_choose(0);
         app.invoke_network_rescan();
         assert_eq!(jobs.borrow().len(), 1, "a read is already on its way with the join");
+    }
+}
+
+mod background {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+    use std::rc::Rc;
+
+    use slint::Model;
+    use zyme_settings::Store;
+    use zyme_settings::background::{AREA, Background, Drawn, Fit};
+
+    use super::*;
+    use crate::background_page::{Page, attach};
+
+    /// A scratch folder for a `settings.json`, gone after.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir = std::env::temp_dir().join(format!("zyme-settings-background-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("scratch");
+            Scratch(dir)
+        }
+
+        fn store(&self) -> Store {
+            Store::at(self.0.join("zyme").join("settings.json"))
+        }
+
+        fn stored(&self) -> Background {
+            self.store().read().expect("read").area(AREA)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn each_choice_is_written_at_once() {
+        let scratch = Scratch::new("page");
+        let mut page = Page::new(Some(scratch.store()));
+        assert_eq!(page.mode(), "zyme", "nothing saved: Zyme's own");
+        assert!(!scratch.store().file().exists(), "opening the page writes nothing");
+
+        page.pick(Path::new("/pictures/sea.png")).expect("pick");
+        page.pick(Path::new("/pictures/dunes.jpg")).expect("pick");
+        assert_eq!(page.mode(), "picture");
+        page.fit("tile").expect("fit");
+        assert_eq!(
+            scratch.stored().drawn(),
+            Drawn::Picture { path: "/pictures/dunes.jpg".into(), fit: Fit::Tile, colour: [0x1a, 0x1a, 0x1a] }
+        );
+
+        assert!(page.colour("#2A2A28").expect("colour"));
+        assert_eq!(page.mode(), "colour");
+        assert_eq!(scratch.stored().drawn(), Drawn::Colour([0x2a, 0x2a, 0x28]));
+        assert!(!page.colour("teal").expect("not a colour"), "not a colour: nothing changes");
+        assert_eq!(scratch.stored().hex(), "#2a2a28");
+
+        // A recent picture again: the colour stays as its ground.
+        page.recent(1).expect("recent");
+        assert_eq!(
+            scratch.stored().drawn(),
+            Drawn::Picture { path: "/pictures/sea.png".into(), fit: Fit::Tile, colour: [0x2a, 0x2a, 0x28] }
+        );
+        assert_eq!(scratch.stored().recent, [PathBuf::from("/pictures/sea.png"), PathBuf::from("/pictures/dunes.jpg")]);
+
+        page.zyme().expect("zyme");
+        assert_eq!(scratch.stored().drawn(), Drawn::Zyme);
+        assert_eq!(Page::new(Some(scratch.store())).background, page.background, "it reads back as written");
+    }
+
+    #[test]
+    fn a_hand_edit_made_meanwhile_is_kept() {
+        let scratch = Scratch::new("hand");
+        let mut page = Page::new(Some(scratch.store()));
+        scratch.store().change(|s| s.set(AREA, "recent", serde_json::json!(["/elsewhere/a.png"]))).expect("hand edit");
+        page.fit("centre").expect("fit");
+        assert_eq!(scratch.stored().recent, [PathBuf::from("/elsewhere/a.png")], "read afresh before writing");
+        assert_eq!(scratch.stored().fit, Fit::Centre);
+    }
+
+    #[test]
+    fn the_window_shows_the_background_and_writes_its_choices() {
+        let scratch = Scratch::new("window");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        page.borrow_mut().pick(Path::new("/nonexistent/one.png")).expect("pick");
+        attach(&app, Rc::clone(&page));
+        let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+        assert_eq!(app.get_background_mode(), "picture");
+        assert_eq!(app.get_background_picture(), "/nonexistent/one.png");
+        assert_eq!(app.get_swatches().row_count(), 6);
+        assert_eq!(app.get_swatches().row_data(0).map(|s| s.hex), Some("#1a1a1a".into()), "the theme's ground first");
+        let recent = app.get_recent_pictures();
+        assert_eq!(recent.row_count(), 1);
+        assert!(recent.row_data(0).is_some_and(|r| r.current && r.name == "one.png"));
+
+        app.invoke_background_fit_chosen("fit".into());
+        assert_eq!(app.get_background_fit(), "fit");
+        app.invoke_background_colour_chosen("#3d3f3b".into());
+        assert_eq!(app.get_background_mode(), "colour");
+        assert_eq!(app.get_background_hex(), "#3d3f3b");
+        assert_eq!(scratch.stored().drawn(), Drawn::Colour([0x3d, 0x3f, 0x3b]));
+        app.invoke_background_recent(0);
+        assert_eq!(app.get_background_mode(), "picture");
+        app.invoke_background_zyme();
+        assert_eq!(app.get_background_mode(), "zyme");
+        assert_eq!(scratch.stored().drawn(), Drawn::Zyme);
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod sound {
+    use std::cell::RefCell;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use slint::Model;
+
+    use super::*;
+    use crate::sound::{Action, Device, Side, Wpctl, parse_status, plain};
+    use crate::sound_page::{Job, Page, Sink, apply, attach, run, show};
+
+    /// `wpctl status` from a desktop (WirePlumber 1.6.9): one output, two
+    /// inputs, a filter and video devices that aren't audio.
+    const DESKTOP: &str = include_str!("../fixtures/wpctl-status-desktop.txt");
+    /// As a VM would show it (trixie's 0.5 layout): two outputs, the default
+    /// muted, a muted input and a stream.
+    const VM: &str = include_str!("../fixtures/wpctl-status-vm.txt");
+    /// A dummy output with nothing marked default, no inputs, a camera.
+    const SILENT: &str = include_str!("../fixtures/wpctl-status-silent.txt");
+
+    fn device(id: u32, name: &str, default: bool, volume: f32, muted: bool) -> Device {
+        Device { id, name: name.to_owned(), default, volume, muted }
+    }
+
+    #[test]
+    fn status_reads_as_outputs_and_inputs_with_the_default_marked() {
+        let desktop = parse_status(DESKTOP);
+        assert_eq!(desktop.outputs, [device(66, "M Series Headphone + Monitor Out", true, 1.0, false)]);
+        assert_eq!(
+            desktop.inputs,
+            [
+                device(62, "HD Webcam eMeet C960 Analog Stereo", true, 0.67, false),
+                device(67, "M Series 0", false, 1.0, false)
+            ],
+            "the filters and the camera's video source aren't inputs"
+        );
+
+        let vm = parse_status(VM);
+        assert_eq!(
+            vm.outputs,
+            [
+                device(51, "Built-in Audio Digital Stereo (HDMI)", false, 0.74, false),
+                device(52, "Built-in Audio Analog Stereo", true, 0.40, true)
+            ]
+        );
+        assert_eq!(vm.inputs, [device(53, "Built-in Audio Analog Stereo", true, 1.0, true)]);
+        assert_eq!(vm.default_device(Side::Output).map(|d| d.id), Some(52));
+
+        let silent = parse_status(SILENT);
+        assert_eq!(silent.outputs, [device(30, "Dummy Output", false, 1.0, false)]);
+        assert!(silent.inputs.is_empty());
+        assert_eq!(silent.default_device(Side::Output).map(|d| d.id), Some(30), "none marked: the first");
+        assert_eq!(silent.default_device(Side::Input), None);
+
+        assert_eq!(parse_status("").outputs, []);
+        assert_eq!(parse_status("Audio\n ├─ Sinks:\n │  *   x. no id [vol: 1.00]\n").outputs, []);
+    }
+
+    #[test]
+    fn wpctl_errors_read_in_plain_words() {
+        assert_eq!(plain("Could not connect to PipeWire\n"), "PipeWire isn't running.");
+        assert_eq!(plain("Error: Object '99' not found\n"), "Object '99' not found");
+        assert_eq!(plain(""), "wpctl failed.");
+    }
+
+    /// A scratch folder with a fake `wpctl`: `status` prints a sample, and
+    /// every call's arguments are logged.
+    struct Fake(PathBuf);
+
+    impl Fake {
+        fn new(name: &str) -> Fake {
+            let dir = std::env::temp_dir().join(format!("zyme-settings-sound-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("scratch");
+            std::fs::write(dir.join("status"), VM).expect("status");
+            let script = format!(
+                r#"#!/bin/sh
+d="{dir}"
+echo "$*" >> "$d/calls"
+case "$1" in
+  status) cat "$d/status" ;;
+  set-default|set-volume|set-mute) ;;
+  *) echo "Error: unknown command $1" >&2; exit 1 ;;
+esac
+"#,
+                dir = dir.display()
+            );
+            let program = dir.join("wpctl");
+            std::fs::write(&program, script).expect("script");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+            Fake(dir)
+        }
+
+        fn wpctl(&self) -> Wpctl {
+            Wpctl::at(self.0.join("wpctl"))
+        }
+
+        fn calls(&self) -> Vec<String> {
+            std::fs::read_to_string(self.0.join("calls")).unwrap_or_default().lines().map(str::to_owned).collect()
+        }
+
+        fn run(&self, page: &mut Page, job: Option<Job>) {
+            for outcome in run(&self.wpctl(), vec![job.expect("a job")]) {
+                apply(page, outcome);
+            }
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn the_page_sets_the_default_the_volume_and_mute() {
+        let fake = Fake::new("set");
+        let mut page = Page::default();
+        let job = page.read();
+        assert_eq!(page.read(), None, "one read at a time");
+        fake.run(&mut page, job);
+        assert_eq!(page.status, "");
+        assert_eq!(page.rows(Side::Output).iter().filter(|row| row.default).count(), 1);
+        assert!((page.shown_volume(Side::Output) - 0.40).abs() < 1e-6);
+        assert!(page.muted(Side::Output));
+
+        assert_eq!(page.choose(Side::Output, 52), None, "already the default");
+        let default = page.choose(Side::Output, 51);
+        fake.run(&mut page, default);
+        let volume = page.volume(Side::Output, 0.5);
+        assert_eq!(volume, Some(Job::Act(Action::Volume(52, 0.5))), "the default's volume");
+        fake.run(&mut page, volume);
+        assert_eq!(page.mute(Side::Output, true), None, "already muted");
+        let unmute = page.mute(Side::Output, false);
+        fake.run(&mut page, unmute);
+        let input = page.volume(Side::Input, 1.7);
+        fake.run(&mut page, input);
+        assert_eq!(
+            fake.calls(),
+            [
+                "status",
+                "set-default 51",
+                "status",
+                "set-volume 52 0.50",
+                "status",
+                "set-mute 52 0",
+                "status",
+                "set-volume 53 1.00",
+                "status"
+            ],
+            "every action reads again after"
+        );
+        assert_eq!(page.in_flight, 0);
+        assert_eq!(page.notice, "");
+    }
+
+    #[test]
+    fn a_dragged_slider_runs_only_its_last_volume_and_does_not_jump_back() {
+        let fake = Fake::new("drag");
+        let mut page = Page::default();
+        let job = page.read();
+        fake.run(&mut page, job);
+        let jobs: Vec<Job> = [0.1, 0.2, 0.3].iter().filter_map(|v| page.volume(Side::Output, *v)).collect();
+        assert_eq!(jobs.len(), 3);
+        // A refresh read landing mid-drag keeps the slider where it was dragged.
+        apply(&mut page, crate::sound_page::Outcome::Read(Ok(parse_status(VM))));
+        assert!((page.shown_volume(Side::Output) - 0.3).abs() < 1e-6);
+        for outcome in run(&fake.wpctl(), jobs) {
+            apply(&mut page, outcome);
+        }
+        assert_eq!(fake.calls(), ["status", "set-volume 52 0.30", "status"]);
+        assert_eq!(page.in_flight, 0);
+        assert!((page.shown_volume(Side::Output) - 0.40).abs() < 1e-6, "then what PipeWire has");
+    }
+
+    #[test]
+    fn no_wpctl_says_so() {
+        let mut page = Page::default();
+        let job = page.read().expect("job");
+        for outcome in run(&Wpctl::at("/nonexistent/wpctl"), vec![job]) {
+            apply(&mut page, outcome);
+        }
+        assert_eq!(page.status, "PipeWire isn't installed (no wpctl).");
+        assert!(page.rows(Side::Output).is_empty());
+        assert_eq!(page.volume(Side::Output, 0.5), None, "no device, no volume");
+    }
+
+    #[test]
+    fn the_window_lists_the_devices_and_sends_the_slider() {
+        let fake = Fake::new("window");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::default()));
+        let jobs: Rc<RefCell<Vec<Job>>> = Rc::default();
+        let sink: Sink = {
+            let jobs = Rc::clone(&jobs);
+            Rc::new(move |job| jobs.borrow_mut().push(job))
+        };
+        attach(&app, Rc::clone(&page), sink, &Opened::install(&app));
+        assert_eq!(app.get_sound_status(), "Reading the sound devices…");
+        let index = AREAS.iter().position(|(id, _)| *id == "sound").expect("on Linux");
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+        assert_eq!(jobs.borrow().as_slice(), [Job::Read], "opening the page reads it");
+        let job = jobs.borrow_mut().pop();
+        fake.run(&mut page.borrow_mut(), job);
+        show(&app, &page.borrow());
+        assert_eq!(app.get_sound_status(), "");
+        assert_eq!(app.get_sound_outputs().row_count(), 2);
+        assert_eq!(app.get_sound_outputs().row_data(1).map(|d| (d.id, d.default)), Some((52, true)));
+        assert_eq!(app.get_sound_inputs().row_count(), 1);
+        assert!((app.get_output_volume() - 40.0).abs() < 1e-3);
+        assert!(app.get_output_muted());
+
+        app.invoke_sound_volume(false, 55.0);
+        assert_eq!(jobs.borrow_mut().pop(), Some(Job::Act(Action::Volume(52, 0.55))));
+        assert!((app.get_output_volume() - 55.0).abs() < 1e-3, "the slider stays where it was put");
+        app.invoke_sound_mute(false, false);
+        assert_eq!(jobs.borrow_mut().pop(), Some(Job::Act(Action::Mute(52, false))));
+        app.invoke_sound_choose(true, 53);
+        assert!(jobs.borrow().is_empty(), "the input is already the default");
     }
 }

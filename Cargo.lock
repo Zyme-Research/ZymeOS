@@ -7184,7 +7184,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-settings"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dirs",
  "i-slint-backend-testing",
@@ -7196,17 +7196,19 @@ dependencies = [
  "wgpu",
  "zyme-app",
  "zyme-io",
+ "zyme-thumbs",
 ]
 
 [[package]]
 name = "zyme-shell"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "chrono",
  "dirs",
  "futures-channel",
  "futures-core",
  "i-slint-backend-testing",
+ "image",
  "pollster 1.0.1",
  "raw-window-handle",
  "serde",
@@ -7220,6 +7222,7 @@ dependencies = [
  "zyme-app",
  "zyme-files",
  "zyme-io",
+ "zyme-settings",
  "zyme-thumbs",
 ]
 

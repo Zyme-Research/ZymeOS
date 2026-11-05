@@ -18,7 +18,7 @@ use std::time::Duration;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use crate::network::{Action, Nmcli, Snapshot};
-use crate::{App, NetDevice, WifiRow};
+use crate::{App, NetDevice, Opened, WifiRow};
 
 /// How often the Wi-Fi list is scanned again while the page is open.
 pub const RESCAN_EVERY: Duration = Duration::from_secs(10);
@@ -303,7 +303,7 @@ pub fn worker(app: &App, page: Rc<RefCell<Page>>, nmcli: Nmcli) -> Sink {
 
 /// Wires the page's callbacks, and the rescan timer, to `page`; jobs go to
 /// `sink`. The timer runs only while the page is open (`area-opened`).
-pub fn attach(app: &App, page: Rc<RefCell<Page>>, sink: Sink) {
+pub fn attach(app: &App, page: Rc<RefCell<Page>>, sink: Sink, opened: &Opened) {
     show(app, &page.borrow());
     let timer = Rc::new(Timer::default());
 
@@ -324,7 +324,7 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>, sink: Sink) {
     };
     let ask = Rc::new(ask);
 
-    app.on_area_opened({
+    opened.add({
         let ask = Rc::clone(&ask);
         let timer = Rc::clone(&timer);
         move |id| {

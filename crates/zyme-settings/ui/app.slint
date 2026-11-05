@@ -4,7 +4,7 @@
 // and About.
 
 import { Theme, AppWindow } from "@zyme/theme.slint";
-import { ZButton, ZMenu, ZMenuItem } from "@zyme/controls.slint";
+import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 
 export struct Area {
     id: string,
@@ -57,6 +57,31 @@ export struct WifiRow {
     secured: bool,
     connected: bool,
     saved: bool,
+}
+
+// An output or input on the Sound page: clicked to make it the default,
+// which carries a rule on its left and says so.
+export struct SoundDevice {
+    id: int,
+    name: string,
+    default: bool,
+}
+
+// A colour beside the Background page's hex field.
+export struct Swatch {
+    colour: color,
+    // "#1a1a1a", as the hex field writes it.
+    hex: string,
+}
+
+// A picture chosen before, to pick again: its name, its thumbnail (empty
+// while it's made), whether it couldn't be read, and whether it's the
+// background now.
+export struct RecentPicture {
+    name: string,
+    thumb: image,
+    missing: bool,
+    current: bool,
 }
 
 component Label inherits Text {
@@ -233,6 +258,136 @@ component NetworkLine inherits Rectangle {
     }
 }
 
+// A sound device in its list.
+component DeviceLine inherits Rectangle {
+    in property <SoundDevice> device;
+    callback clicked();
+
+    height: Theme.control;
+    accessible-role: list-item;
+    accessible-label: root.device.name;
+    accessible-item-selected: root.device.default;
+    accessible-action-default => { root.clicked(); }
+    background: touch.has-hover && !root.device.default ? Theme.wash : transparent;
+
+    if root.device.default: Rectangle {
+        x: 0;
+        width: Theme.rule;
+        background: Theme.ink;
+    }
+    touch := TouchArea {
+        enabled: !root.device.default;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 10px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.device.name;
+            font-size: Theme.text-base;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.device.default: Text {
+            text: "Default";
+            font-size: Theme.text-sm;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A side of the Sound page: its devices, then the default's volume and mute.
+component SoundSide inherits VerticalLayout {
+    in property <string> label;
+    in property <[SoundDevice]> devices;
+    in-out property <float> volume;
+    in property <bool> muted;
+    callback choose(id: int);
+    callback volume-changed(percent: float);
+    callback mute(muted: bool);
+
+    spacing: 4px;
+    Label { text: root.label; height: 22px; }
+    if root.devices.length == 0: Text {
+        text: "None found.";
+        font-size: Theme.text-base;
+        color: Theme.muted;
+    }
+    for device in root.devices: DeviceLine {
+        device: device;
+        clicked => { root.choose(device.id); }
+    }
+    if root.devices.length > 0: HorizontalLayout {
+        spacing: 12px;
+        ZSlider {
+            horizontal-stretch: 1;
+            label: "VOLUME";
+            minimum: 0;
+            maximum: 100;
+            integer: true;
+            value <=> root.volume;
+            changed(value) => { root.volume-changed(value); }
+        }
+        ZButton {
+            text: root.muted ? "Muted" : "Mute";
+            active: root.muted;
+            clicked => { root.mute(!root.muted); }
+        }
+    }
+}
+
+// The hex field: it follows the colour Rust has (a swatch, a change made
+// elsewhere) and hands what's typed back on Enter.
+component HexField inherits ZField {
+    in property <string> hex;
+    init => { self.text = root.hex; }
+    changed hex => { self.text = root.hex; }
+    width: 96px;
+    mono: true;
+    placeholder: "#1a1a1a";
+}
+
+// A recent picture: its thumbnail in a hairline square, the current one in ink.
+component RecentTile inherits Rectangle {
+    in property <RecentPicture> picture;
+    callback clicked();
+
+    width: 72px;
+    height: 72px;
+    border-width: root.picture.current ? 2px : Theme.hairline;
+    border-color: root.picture.current || touch.has-hover ? Theme.ink : Theme.line;
+    accessible-role: button;
+    accessible-label: root.picture.name;
+    accessible-action-default => { root.clicked(); }
+
+    Image {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        source: root.picture.thumb;
+        image-fit: contain;
+    }
+    if root.picture.missing: Text {
+        text: "Gone";
+        font-family: Theme.mono;
+        font-size: Theme.text-xs;
+        color: Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: !root.picture.missing;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
 // An output in the arrangement: dragged to move it (snapped edge to edge
 // on release), clicked to choose it. The primary one carries a rule along
 // its top, where the shell's bars go; the chosen one an ink hairline.
@@ -375,6 +530,49 @@ export component App inherits AppWindow {
     callback network-join(password: string);
     callback network-cancel();
     callback network-forget(ssid: string);
+
+    // Background: Zyme's own ("zyme"), a picture ("picture") or the colour
+    // alone ("colour"); the fit; the colour, as hex and as a colour; the
+    // picture's path; a change that couldn't be saved; the swatches; and
+    // the recent pictures.
+    in property <string> background-mode: "zyme";
+    in property <string> background-fit: "fill";
+    in property <string> background-hex: "#1a1a1a";
+    in property <color> background-colour: #1a1a1a;
+    in property <string> background-picture;
+    in property <string> background-notice;
+    in property <[Swatch]> swatches;
+    in property <[RecentPicture]> recent-pictures;
+
+    // Opens Zyme's file browser on ~/Zyme to choose a picture.
+    callback background-choose();
+    callback background-zyme();
+    callback background-recent(index: int);
+    // "fill", "fit", "centre" or "tile".
+    callback background-fit-chosen(name: string);
+    // A colour typed or picked (Rust takes it if it's one).
+    callback background-colour-chosen(text: string);
+    // Recent pictures' thumbnails are in, off the UI thread.
+    callback background-thumbs-ready();
+
+    // Sound: the outputs and inputs, the default marked; the default's
+    // volume (0–100) and mute on each side; a line while it's read or when
+    // it can't be ("" once in); the last action's failure.
+    in property <[SoundDevice]> sound-outputs;
+    in property <[SoundDevice]> sound-inputs;
+    in-out property <float> output-volume;
+    in-out property <float> input-volume;
+    in property <bool> output-muted;
+    in property <bool> input-muted;
+    in property <string> sound-status: "Reading the sound devices…";
+    in property <string> sound-notice;
+
+    // wpctl's answers are in, off the UI thread.
+    callback sound-ready();
+    // `input`: the input side; else the output.
+    callback sound-choose(input: bool, id: int);
+    callback sound-volume(input: bool, percent: float);
+    callback sound-mute(input: bool, muted: bool);
 
     function open-display-menu(kind: string, x: length, y: length) {
         root.display-menu-kind = kind;
@@ -671,6 +869,133 @@ export component App inherits AppWindow {
                             }
                         }
                     }
+                }
+            }
+
+            if root.areas[root.current].id == "background": VerticalLayout {
+                spacing: 12px;
+                Label { text: "BACKGROUND"; }
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+
+                if root.background-notice != "": Text {
+                    text: root.background-notice;
+                    font-size: Theme.text-base;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    ControlRow {
+                        label: "SHOW";
+                        HorizontalLayout {
+                            spacing: 4px;
+                            ZButton { text: "Zyme"; active: root.background-mode == "zyme"; clicked => { root.background-zyme(); } }
+                            ZButton { text: "Picture…"; active: root.background-mode == "picture"; clicked => { root.background-choose(); } }
+                            ZButton { text: "Colour"; active: root.background-mode == "colour"; clicked => { root.background-colour-chosen(root.background-hex); } }
+                        }
+                    }
+                    if root.background-mode == "picture": ControlRow {
+                        label: "PICTURE";
+                        Text {
+                            width: 360px;
+                            text: root.background-picture;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    if root.background-mode != "colour": ControlRow {
+                        label: "FIT";
+                        HorizontalLayout {
+                            spacing: 4px;
+                            ZButton { text: "Fill"; active: root.background-fit == "fill"; clicked => { root.background-fit-chosen("fill"); } }
+                            ZButton { text: "Fit"; active: root.background-fit == "fit"; clicked => { root.background-fit-chosen("fit"); } }
+                            ZButton { text: "Centre"; active: root.background-fit == "centre"; clicked => { root.background-fit-chosen("centre"); } }
+                            ZButton { text: "Tile"; active: root.background-fit == "tile"; clicked => { root.background-fit-chosen("tile"); } }
+                        }
+                    }
+                    // Alone, or round a picture that doesn't reach the edges.
+                    ControlRow {
+                        label: "COLOUR";
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for swatch in root.swatches: Rectangle {
+                                width: 26px;
+                                height: 26px;
+                                y: 2px;
+                                background: swatch.colour;
+                                border-width: swatch.hex == root.background-hex ? 2px : Theme.hairline;
+                                border-color: swatch.hex == root.background-hex || swatch-touch.has-hover ? Theme.ink : Theme.line;
+                                accessible-role: button;
+                                accessible-label: swatch.hex;
+                                accessible-action-default => { root.background-colour-chosen(swatch.hex); }
+                                swatch-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.background-colour-chosen(swatch.hex); }
+                                }
+                            }
+                            HexField {
+                                hex: root.background-hex;
+                                accepted(text) => { root.background-colour-chosen(text); }
+                            }
+                        }
+                    }
+                }
+
+                if root.recent-pictures.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    Label { text: "RECENT"; height: 22px; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for picture[index] in root.recent-pictures: RecentTile {
+                            picture: picture;
+                            clicked => { root.background-recent(index); }
+                        }
+                    }
+                }
+            }
+
+            if root.areas[root.current].id == "sound": VerticalLayout {
+                spacing: 12px;
+                Label { text: "SOUND"; }
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+
+                if root.sound-notice != "": Text {
+                    text: root.sound-notice;
+                    font-size: Theme.text-base;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+
+                if root.sound-status != "": Text {
+                    text: root.sound-status;
+                    font-size: Theme.text-base;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+
+                if root.sound-status == "": SoundSide {
+                    label: "OUTPUT";
+                    devices: root.sound-outputs;
+                    volume <=> root.output-volume;
+                    muted: root.output-muted;
+                    choose(id) => { root.sound-choose(false, id); }
+                    volume-changed(percent) => { root.sound-volume(false, percent); }
+                    mute(muted) => { root.sound-mute(false, muted); }
+                }
+
+                if root.sound-status == "": SoundSide {
+                    label: "INPUT";
+                    devices: root.sound-inputs;
+                    volume <=> root.input-volume;
+                    muted: root.input-muted;
+                    choose(id) => { root.sound-choose(true, id); }
+                    volume-changed(percent) => { root.sound-volume(true, percent); }
+                    mute(muted) => { root.sound-mute(true, muted); }
                 }
             }
 

@@ -1,0 +1,39 @@
+PipeWire 'pipewire-0' [1.4.2, zyme@zyme, cookie:1]
+ └─ Clients:
+        33. WirePlumber                         [1.4.2, zyme@zyme, pid:812]
+        34. pipewire                            [1.4.2, zyme@zyme, pid:810]
+        47. wpctl                               [1.4.2, zyme@zyme, pid:1201]
+
+Audio
+ ├─ Devices:
+ │      42. Built-in Audio                      [alsa]
+ │  
+ ├─ Sinks:
+ │      51. Built-in Audio Digital Stereo (HDMI) [vol: 0.74]
+ │  *   52. Built-in Audio Analog Stereo        [vol: 0.40 MUTED]
+ │  
+ ├─ Sources:
+ │  *   53. Built-in Audio Analog Stereo        [vol: 1.00 MUTED]
+ │  
+ ├─ Filters:
+ │  
+ └─ Streams:
+        60. Firefox
+             61. output_FL       > Built-in Audio:playback_FL	[active]
+             62. output_FR       > Built-in Audio:playback_FR	[active]
+
+Video
+ ├─ Devices:
+ │  
+ ├─ Sinks:
+ │  
+ ├─ Sources:
+ │  
+ ├─ Filters:
+ │  
+ └─ Streams:
+
+Settings
+ └─ Default Configured Devices:
+         0. Audio/Sink    alsa_output.pci-0000_00_1b.0.analog-stereo
+         1. Audio/Source  alsa_input.pci-0000_00_1b.0.analog-stereo

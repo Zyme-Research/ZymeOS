@@ -1,0 +1,49 @@
+PipeWire 'pipewire-0' [1.6.9, user@host, cookie:1]
+ └─ Clients:
+        32. WirePlumber                         [1.6.9, user@host, pid:1480]
+        33. pipewire                            [1.6.9, user@host, pid:1481]
+        47. WirePlumber [client]                [1.6.9, user@host, pid:1480]
+        63. WirePlumber [client]                [1.6.9, user@host, pid:1480]
+        77. xdg-desktop-portal                  [1.6.9, user@host, pid:2026]
+        78. xdg-desktop-portal-hyprland         [1.6.9, user@host, pid:2240]
+        79. quickshell                          [1.6.9, user@host, pid:1965]
+       101. wpctl                               [1.6.9, user@host, pid:110979]
+
+Audio
+ ├─ Devices:
+ │      48. HD Webcam eMeet C960                [alsa]
+ │      49. GA102 High Definition Audio Controller [alsa]
+ │      50. M Series                            [alsa]
+ │      51. Starship/Matisse HD Audio Controller [alsa]
+ │  
+ ├─ Sinks:
+ │  *   66. M Series Headphone + Monitor Out    [vol: 1.00]
+ │  
+ ├─ Sources:
+ │  *   62. HD Webcam eMeet C960 Analog Stereo  [vol: 0.67]
+ │      67. M Series 0                          [vol: 1.00]
+ │  
+ ├─ Filters:
+ │    - loopback-1480-18                                            
+ │      64. alsa_input.usb-MOTU_M2_M2MA000000-00.HiFi__Mic1__source      [Audio/Source]
+ │      65. alsa_input.usb-MOTU_M2_M2MA000000-00.HiFi__Mic1__source.split [Stream/Input/Audio/Internal]
+ │  
+ └─ Streams:
+
+Video
+ ├─ Devices:
+ │      57. HD Webcam eMeet C960                [v4l2]
+ │      61. HD Webcam eMeet C960                [v4l2]
+ │  
+ ├─ Sinks:
+ │  
+ ├─ Sources:
+ │  *   75. HD Webcam eMeet C960 (V4L2)        
+ │  
+ ├─ Filters:
+ │  
+ └─ Streams:
+
+Settings
+ └─ Default Configured Devices:
+         0. Audio/Sink    alsa_output.usb-MOTU_M2_M2MA000000-00.HiFi__Line__sink

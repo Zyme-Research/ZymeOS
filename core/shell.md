@@ -36,6 +36,7 @@ updated: 2026-11-04
 - **Icons' positions in a hidden `~/Desktop/.zyme-desktop.json`**, written only once something has been arranged.
 - **Polling, not watching:** the Desktop folder and the Trash's state are read on a one-second tick (`zyme_files::listing::Stamp`, shared with Files).
 - **Errors go to stderr,** as every shell error does.
+- **The wallpaper follows Settings ▸ Background** ([147], #222): `settings.json`'s `background` area, read through `zyme-settings`' library (the workspace links it without the app feature, as `zyme-session` does). Every 500 ms (as `zyme-session --follow`) it `stat`s the file and looks at the wallpaper surface's size; when what's drawn changes (Zyme's own, a colour, or a picture with its fit and colour; for a picture, also the screen's size) it redraws. A colour or Zyme's own applies at once; a picture goes to a thread of its own, which decodes it with the thumbnailer's decoder (rasters and `.zyme`, flattened), fits it at the screen's size in physical pixels (Catmull-Rom resize; Fill covers and crops, Fit letterboxes, Centre at its own size, Tile from the top left) onto a clear image, and hands it back; the UI draws it 1:1 over the colour, which shows where the picture doesn't reach. Only the newest request waiting is decoded, and a result older than the newest asked for is dropped. A picture that can't be read shows the colour (and says why on stderr). The same in both shapes, so the contained world follows it too.
 
 ## 4. Open questions
 
@@ -61,7 +62,9 @@ updated: 2026-11-04
 
 ## 7. MVP
 
-**As shipped: `zyme-shell` 0.9.1, in `zyme-desktop`.**
+**As shipped: `zyme-shell` 0.10.0, in `zyme-desktop`.**
+
+- **Wallpaper.** Zyme's own picture (`ui/assets/wallpaper.png`, `cover`) until Settings ▸ Background sets a picture (fitted Fill, Fit, Centre or Tile) or a plain colour; it follows `settings.json` live (0.10.0).
 
 - **Start menu.** A 380px panel standing on the taskbar at bottom left, opened by the logo or Ctrl+Space, Up/Down/Enter to pick, typing filters; an overlay surface holding the keyboard while open.
 - **Top bar.** 44px: workspace micro cells (static) and the mono clock.
@@ -81,11 +84,13 @@ updated: 2026-11-04
 - Drops from other programs (#34); drags out (#44, 0.7.0).
 - The Pool's folder on the desktop, then the library's launcher, then Files' (#50; #74, 0.9.0).
 - Files opens pictures in Look and text in mousepad through `zyme_files::opener` (#184); `StartupWMClass` read as the app's id (0.9.1).
+- The wallpaper follows Settings ▸ Background (#222, 0.10.0).
 - Measured: ~340 MB resident in panels mode against ~200 MB windowed (debug build, 13 October 2026); a release build on a Pi is the real number.
 
 ## 8. Connects to
 
 - **distro:** `zyme-session` starts Wayfire, which starts `zyme-shell --panels` (`core/distro.md`).
+- **settings:** the wallpaper follows `settings.json`'s `background` area (`apps/settings.md`).
 - **files:** the desktop uses `zyme_files::{listing, ops, clipboard, opener}` without the `pull` feature (`apps/files.md`).
 - **thumbnails:** `zyme-thumbs`, the cache Files shares.
 - **drag-and-drop:** the wallpaper as a drop target and a drag source (`core/drag-and-drop.md`).

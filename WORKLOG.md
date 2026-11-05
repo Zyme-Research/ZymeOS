@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [147] #222 — Settings: Background and Sound (2026-11-04)
+What: Settings 0.4.0 gets Background (everywhere: Zyme's own, a picture from `~/Zyme` fitted Fill/Fit/Centre/Tile, or a colour from a hex field and swatches; recent pictures as thumbnails) and Sound (Linux: outputs and inputs, default marked, volume and mute through `wpctl`).
+`zyme-shell` 0.10.0's wallpaper follows `settings.json`'s `background` live, decoding and fitting pictures off the UI thread at screen size; the image ships `pipewire-audio`.
+Where: feature/147-settings-background-sound
+Choices:
+- Recent pictures: 6, newest first, no repeats. Swatches: six neutrals from the ground to the ink (`#1a1a1a`, `#0e0e0f`, `#2a2a28`, `#3d3f3b`, `#6b6b66`, `#e9e9e3`). Sound refreshes every 2 s while open.
+- The area lives in the library (`zyme_settings::background`), which the shell links without the app feature; nothing saved is Zyme's own picture (a `null` path), and the colour doubles as the ground round a Fit/Centre/Tile picture. The shell polls every 500 ms, as `zyme-session --follow`, and draws a picture composed clear at screen size over the colour.
+- The volume and mute act on the default device (the first listed when none is marked), clamped to 100%; a dragged slider's volumes are coalesced by the worker, and the slider keeps the asked value until it's done so reads don't make it jump.
+- `area-opened` is now shared through a small `Opened` hook list in `main.rs` (Network's attach takes it), since Slint has one handler per callback.
+- `wireplumber` (wpctl) added to Settings' deb depends as `network-manager` was; the picker also offers `.zyme`, which the thumbnailer's decoder flattens. `zyme-desktop` unchanged.
+Files: crates/zyme-settings/{Cargo.toml,fixtures/*,src/{background,background_page,sound,sound_page,main,network_page,lib,tests}.rs,ui/app.slint}, crates/zyme-shell/{Cargo.toml,src/{wallpaper,main}.rs,ui/{state,panels,desktop}.slint}, Cargo.lock, build/live/config/package-lists/zyme.list.chroot, apps/settings.md, core/shell.md, core/distro.md, components.md
+
 ## [146] #221 — Settings: Network over NetworkManager (nmcli) (2026-11-04)
 What: Settings 0.3.0 gets a Network page (Linux only): wired and Wi-Fi status with the address, a Wi-Fi switch, the networks in range (bars, lock, joined first; rescanned every 10 s while open and on demand), joining with an inline masked password, Forget, and nmcli's errors in plain words.
 The live image ships `network-manager` (also in Settings' depends); live-boot then leaves `/etc/network/interfaces` to `lo`, so ifupdown and NetworkManager don't fight.

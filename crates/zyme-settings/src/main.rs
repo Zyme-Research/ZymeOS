@@ -2,28 +2,73 @@
 //! one app (`CONTEXT.md` §4.2). A sidebar of areas, one page each; a change
 //! applies as it's made, written to `settings.json` (`zyme_settings::Store`)
 //! and followed from there, with no OK or Apply. The pages arrive one area
-//! at a time ([145]–[148]): Displays and Network (Linux only: on macOS and
-//! Windows the host owns the displays and the network) and About.
+//! at a time ([145]–[148]): Displays, Network and Sound (Linux only: on
+//! macOS and Windows the host owns the displays, the network and the sound),
+//! Background (everywhere: the shell's wallpaper in the contained world too)
+//! and About.
 
+use std::cell::RefCell;
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 mod about;
+mod background_page;
 #[cfg(target_os = "linux")]
 mod display_page;
 #[cfg(target_os = "linux")]
 mod network;
 #[cfg(target_os = "linux")]
 mod network_page;
+#[cfg(target_os = "linux")]
+mod sound;
+#[cfg(target_os = "linux")]
+mod sound_page;
 
 slint::include_modules!();
 
 /// The areas in the sidebar, in order: (id, name).
 #[cfg(target_os = "linux")]
-const AREAS: &[(&str, &str)] = &[("displays", "Displays"), ("network", "Network"), ("about", "About")];
+const AREAS: &[(&str, &str)] = &[
+    ("displays", "Displays"),
+    ("network", "Network"),
+    ("background", "Background"),
+    ("sound", "Sound"),
+    ("about", "About"),
+];
 #[cfg(not(target_os = "linux"))]
-const AREAS: &[(&str, &str)] = &[("about", "About")];
+const AREAS: &[(&str, &str)] = &[("background", "Background"), ("about", "About")];
+
+/// Who hears that an area was opened (`area-opened`): each page that reads
+/// or polls only while it's open adds itself.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Default)]
+pub struct Opened(Rc<RefCell<Vec<Hook>>>);
+
+/// A page's part in `area-opened`: it's given the area's id.
+#[cfg(target_os = "linux")]
+type Hook = Rc<dyn Fn(&str)>;
+
+#[cfg(target_os = "linux")]
+impl Opened {
+    /// Takes the window's `area-opened` and hands it to every page added.
+    pub fn install(app: &App) -> Opened {
+        let opened = Opened::default();
+        let hooks = Rc::clone(&opened.0);
+        app.on_area_opened(move |id| {
+            let hooks: Vec<Hook> = hooks.borrow().clone();
+            for hook in hooks {
+                hook(&id);
+            }
+        });
+        opened
+    }
+
+    pub fn add(&self, hook: impl Fn(&str) + 'static) {
+        self.0.borrow_mut().push(Rc::new(hook));
+    }
+}
 
 fn main() -> ExitCode {
     match run() {
@@ -62,14 +107,20 @@ fn run() -> Result<(), slint::PlatformError> {
         let facts = about::facts();
         let _ = weak.upgrade_in_event_loop(move |app| app.set_about(rows(facts)));
     });
+    let background = Rc::new(RefCell::new(background_page::Page::new(zyme_settings::Store::open())));
+    background_page::attach(&app, background);
     #[cfg(target_os = "linux")]
     let page = {
-        let page = std::rc::Rc::new(std::cell::RefCell::new(display_page::Page::new(zyme_settings::Store::open())));
-        display_page::attach(&app, std::rc::Rc::clone(&page));
-        display_page::read_in_background(&app, std::rc::Rc::clone(&page));
-        let network = std::rc::Rc::new(std::cell::RefCell::new(network_page::Page::default()));
-        let sink = network_page::worker(&app, std::rc::Rc::clone(&network), network::Nmcli::default());
-        network_page::attach(&app, network, sink);
+        let opened = Opened::install(&app);
+        let page = Rc::new(RefCell::new(display_page::Page::new(zyme_settings::Store::open())));
+        display_page::attach(&app, Rc::clone(&page));
+        display_page::read_in_background(&app, Rc::clone(&page));
+        let network = Rc::new(RefCell::new(network_page::Page::default()));
+        let sink = network_page::worker(&app, Rc::clone(&network), network::Nmcli::default());
+        network_page::attach(&app, network, sink, &opened);
+        let sound = Rc::new(RefCell::new(sound_page::Page::default()));
+        let sink = sound_page::worker(&app, Rc::clone(&sound), sound::Wpctl::default());
+        sound_page::attach(&app, sound, sink, &opened);
         page
     };
     let ran = app.run();

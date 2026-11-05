@@ -17,17 +17,21 @@ mod panels;
 mod toplevels;
 #[cfg(test)]
 mod ui_tests;
+mod wallpaper;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::pin::Pin;
 use std::process::Child;
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use slint::{ComponentHandle, Model, ModelRc, PlatformError, SharedString, Timer, TimerMode, VecModel};
+use slint::{
+    ComponentHandle, Image, Model, ModelRc, PlatformError, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer,
+    TimerMode, VecModel,
+};
 
 use futures_core::Stream;
 
@@ -39,6 +43,10 @@ use zyme_files::ops::Paste;
 use zyme_thumbs::Thumbnailer;
 
 slint::include_modules!();
+
+/// How often the wallpaper looks at `settings.json` (one `stat`) and the
+/// screen's size: as often as `zyme-session --follow` does.
+const WALLPAPER_EVERY: Duration = Duration::from_millis(500);
 
 /// The shell's own app_id, so the taskbar can leave its window out.
 const SHELL_ID: &str = "zyme-shell";
@@ -199,6 +207,17 @@ impl Surfaces {
         }
     }
 
+    /// The wallpaper's size in physical pixels: the screen's in the panels,
+    /// the window's otherwise.
+    fn screen_size(&self) -> (u32, u32) {
+        let size = match self {
+            Self::Window(desktop) => desktop.window().size(),
+            #[cfg(target_os = "linux")]
+            Self::Panels { wallpaper, .. } => wallpaper.window().size(),
+        };
+        (size.width, size.height)
+    }
+
     /// A handle other threads can use to reach the shell's state.
     fn hop(&self) -> Hop {
         match self {
@@ -270,6 +289,11 @@ struct Shell {
     focused: RefCell<SharedString>,
     /// The icons on the wallpaper.
     desktop: RefCell<Icons>,
+    /// Settings ▸ Background, followed; the newest request's generation;
+    /// and where pictures go to be decoded and fitted.
+    wallpaper: RefCell<wallpaper::Follower>,
+    wallpaper_wanted: Cell<u64>,
+    wallpaper_worker: mpsc::Sender<wallpaper::Request>,
 }
 
 impl Shell {
@@ -573,6 +597,45 @@ impl Shell {
         }
     }
 
+    /// On a short tick: a changed background (or, for a picture, screen
+    /// size) is drawn at once when it's a colour or Zyme's own, and sent to
+    /// the worker when it's a picture to decode.
+    fn follow_wallpaper(&self) {
+        let size = self.surfaces.screen_size();
+        let Some(request) = self.wallpaper.borrow_mut().poll(size) else { return };
+        self.wallpaper_wanted.set(request.generation);
+        match &request.drawn {
+            zyme_settings::background::Drawn::Picture { .. } => {
+                if self.wallpaper_worker.send(request).is_err() {
+                    eprintln!("zyme-shell: the wallpaper's worker has gone");
+                }
+            }
+            _ => self.show_wallpaper(request.generation, wallpaper::render(&request)),
+        }
+    }
+
+    /// Draws what was rendered, unless something newer was asked for since.
+    fn show_wallpaper(&self, generation: u64, shown: wallpaper::Shown) {
+        if generation != self.wallpaper_wanted.get() {
+            return;
+        }
+        let colour = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
+        let (zyme, picture, ground) = match shown {
+            wallpaper::Shown::Zyme => (true, Image::default(), colour(zyme_settings::background::GROUND)),
+            wallpaper::Shown::Colour(rgb) => (false, Image::default(), colour(rgb)),
+            wallpaper::Shown::Picture { pixels, colour: rgb } => {
+                let (width, height) = pixels.dimensions();
+                let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(pixels.as_raw(), width, height);
+                (false, Image::from_rgba8(buffer), colour(rgb))
+            }
+        };
+        self.surfaces.each(|state| {
+            state.set_wallpaper_zyme(zyme);
+            state.set_wallpaper(picture.clone());
+            state.set_wallpaper_colour(ground);
+        });
+    }
+
     /// The fallback taskbar: one cell per app with a live process the shell
     /// started, in launch order.
     fn follow_children(&self) {
@@ -750,6 +813,22 @@ fn main() -> Result<(), PlatformError> {
     let icons =
         Icons::new(desktop::location(), zyme_files::ops::trash_is_empty, Clipboard::user(), Thumbnailer::new(send));
 
+    // Pictures are decoded and fitted on a thread of their own, newest
+    // request first, and come back here.
+    let (wallpaper_worker, wallpaper_jobs) = mpsc::channel::<wallpaper::Request>();
+    let (wallpaper_done, mut wallpapers) = futures_channel::mpsc::unbounded();
+    std::thread::spawn(move || {
+        while let Ok(mut request) = wallpaper_jobs.recv() {
+            // Only the newest of what's waiting is worth decoding.
+            while let Ok(newer) = wallpaper_jobs.try_recv() {
+                request = newer;
+            }
+            if wallpaper_done.unbounded_send((request.generation, wallpaper::render(&request))).is_err() {
+                break;
+            }
+        }
+    });
+
     let shell = Rc::new(Shell {
         surfaces,
         results: Rc::new(VecModel::from(matching(&registry, ""))),
@@ -759,6 +838,9 @@ fn main() -> Result<(), PlatformError> {
         windows,
         focused: RefCell::default(),
         desktop: RefCell::new(icons),
+        wallpaper: RefCell::new(wallpaper::Follower::new(zyme_settings::Store::open())),
+        wallpaper_wanted: Cell::new(0),
+        wallpaper_worker,
     });
     shell.connect();
     #[cfg(target_os = "linux")]
@@ -776,6 +858,20 @@ fn main() -> Result<(), PlatformError> {
     if let Err(err) = thumbs {
         eprintln!("zyme-shell: no desktop thumbnails: {err}");
     }
+
+    let receiving = Rc::downgrade(&shell);
+    let fitted = slint::spawn_local(async move {
+        while let Some((generation, shown)) = std::future::poll_fn(|cx| Pin::new(&mut wallpapers).poll_next(cx)).await {
+            with(&receiving, |shell| shell.show_wallpaper(generation, shown));
+        }
+    });
+    if let Err(err) = fitted {
+        eprintln!("zyme-shell: the wallpaper won't follow Settings: {err}");
+    }
+    let following = Timer::default();
+    let wallpaper = Rc::downgrade(&shell);
+    with(&wallpaper, Shell::follow_wallpaper);
+    following.start(TimerMode::Repeated, WALLPAPER_EVERY, move || with(&wallpaper, Shell::follow_wallpaper));
 
     let clock = Timer::default();
     let ticking = Rc::downgrade(&shell);

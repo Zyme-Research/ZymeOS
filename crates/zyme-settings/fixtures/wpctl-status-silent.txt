@@ -1,0 +1,27 @@
+PipeWire 'pipewire-0' [1.4.2, zyme@zyme, cookie:1]
+ └─ Clients:
+        33. WirePlumber                         [1.4.2, zyme@zyme, pid:812]
+
+Audio
+ ├─ Devices:
+ │  
+ ├─ Sinks:
+ │      30. Dummy Output                        [vol: 1.00]
+ │  
+ ├─ Sources:
+ │  
+ ├─ Filters:
+ │  
+ └─ Streams:
+
+Video
+ ├─ Devices:
+ │  
+ ├─ Sinks:
+ │  
+ ├─ Sources:
+ │  *   75. A camera (V4L2)
+ │  
+ ├─ Filters:
+ │  
+ └─ Streams:

@@ -4,6 +4,12 @@
 import { AppEntry, DesktopItem } from "theme.slint";
 
 export global ShellState {
+    // The wallpaper (Settings ▸ Background): Zyme's own picture while
+    // `wallpaper-zyme`, else `wallpaper` (a picture Rust fitted to the
+    // screen, clear where it doesn't reach, or none) over `wallpaper-colour`.
+    in property <bool> wallpaper-zyme: true;
+    in property <image> wallpaper;
+    in property <color> wallpaper-colour: #1a1a1a;
     in property <string> clock;
     // Apps with open windows, in order of appearance. Nothing is pinned.
     in property <[AppEntry]> running;

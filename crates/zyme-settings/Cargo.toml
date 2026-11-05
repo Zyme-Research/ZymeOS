@@ -1,6 +1,6 @@
 [package]
 name = "zyme-settings"
-version = "0.3.0"
+version = "0.4.0"
 description = "Zyme OS settings: the session's settings.json, the Wayfire config made from it, and the Settings app"
 edition.workspace = true
 license.workspace = true
@@ -23,11 +23,14 @@ slint = { workspace = true, optional = true }
 zyme-app = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
+# The Background page's recent pictures as thumbnails, from the cache Files
+# and the desktop share.
+zyme-thumbs = { workspace = true, optional = true }
 
 [features]
 # The Settings app; off for zyme-session, which needs only the library.
 default = ["app"]
-app = ["dep:slint", "dep:zyme-app", "dep:wgpu", "dep:pollster", "dep:slint-build"]
+app = ["dep:slint", "dep:zyme-app", "dep:wgpu", "dep:pollster", "dep:zyme-thumbs", "dep:slint-build"]
 
 [[bin]]
 name = "zyme-settings"
@@ -44,10 +47,11 @@ slint-build = { workspace = true, optional = true }
 # Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
 # The Displays page reads the outputs by running wlr-randr (trixie 0.4.1,
 # amd64 and arm64). The Network page runs nmcli, from network-manager
-# (trixie 1.52.1, amd64 and arm64).
+# (trixie 1.52.1, amd64 and arm64). The Sound page runs wpctl, from
+# wireplumber (trixie 0.5.8, amd64 and arm64).
 # The .desktop file is how the shell's start menu finds it.
 [package.metadata.deb]
-depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0, wlr-randr, network-manager"
+depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0, wlr-randr, network-manager, wireplumber"
 section = "utils"
 assets = [
     ["target/release/zyme-settings", "usr/bin/", "755"],

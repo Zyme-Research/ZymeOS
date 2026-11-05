@@ -19,3 +19,8 @@ mesa-utils
 # live-boot writes only lo into /etc/network/interfaces, so ifupdown leaves
 # the wired and Wi-Fi devices to NetworkManager (core/distro.md).
 network-manager
+# PipeWire for sound, which Settings' Sound page drives through wpctl
+# (wireplumber, also in zyme-settings' depends). pipewire-audio pulls in
+# wireplumber, pipewire-pulse and pipewire-alsa; their user units are enabled
+# globally, so the live user's systemd --user starts them at login.
+pipewire-audio
