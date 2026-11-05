@@ -1,8 +1,9 @@
 //! Viz's keys (`core/app-feel.md` §3.4): its table over the canvas's
 //! dispatcher (`zyme_canvas::keys`), and the Keys sheet that lists what it
-//! binds. Every key-down in the window comes here and goes through three
+//! binds. Every key-down in the window comes here and goes through four
 //! scopes, most specific first: the Keys sheet (modal), then the gesture
-//! under way (Esc puts it back), then the window.
+//! under way (Esc puts it back), then the Board settings panel (Esc closes
+//! it; it isn't modal, so the rest fall through), then the window.
 
 use slint::platform::Key;
 use zyme_canvas::Arrange;
@@ -15,6 +16,8 @@ pub struct Context {
     pub sheet: bool,
     /// A press is under way: Esc puts its gesture back.
     pub pressing: bool,
+    /// The Board settings panel is open.
+    pub settings: bool,
 }
 
 /// What a key asks for.
@@ -25,6 +28,9 @@ pub enum Action {
     Swallow,
     OpenSheet,
     CloseSheet,
+    /// File ▸ Board settings…, and Esc or its Close.
+    OpenSettings,
+    CloseSettings,
     /// Esc during a press: the gesture is put back.
     Cancel,
     /// Esc otherwise: nothing selected.
@@ -48,7 +54,7 @@ pub enum Action {
 
 /// What a key-down does here, or `None` for a key nothing takes.
 pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
-    let scopes: [Scope<Context, Action>; 3] = [sheet, gesture, window];
+    let scopes: [Scope<Context, Action>; 4] = [sheet, gesture, settings, window];
     keys::dispatch(press, &context, &scopes)
 }
 
@@ -60,6 +66,12 @@ fn sheet(press: &KeyPress, context: &Context) -> Option<Action> {
 /// A gesture under way: Esc puts it back.
 fn gesture(press: &KeyPress, context: &Context) -> Option<Action> {
     (context.pressing && press.is(Key::Escape)).then_some(Action::Cancel)
+}
+
+/// The Board settings panel: Esc closes it. The board's keys go on working
+/// while it's open, so a change can be undone.
+fn settings(press: &KeyPress, context: &Context) -> Option<Action> {
+    (context.settings && press.is(Key::Escape)).then_some(Action::CloseSettings)
 }
 
 /// The window's keys. New has no key: it ends the board, so it's a menu
@@ -183,5 +195,14 @@ mod tests {
         let pressing = Context { pressing: true, ..Context::default() };
         assert_eq!(dispatch(&escape(), pressing), Some(Action::Cancel));
         assert_eq!(dispatch(&press("?"), Context::default()), Some(Action::OpenSheet));
+    }
+
+    #[test]
+    fn esc_closes_the_settings_and_the_rest_fall_through() {
+        let settings = Context { settings: true, ..Context::default() };
+        assert_eq!(dispatch(&escape(), settings), Some(Action::CloseSettings));
+        assert_eq!(dispatch(&command("z", false), settings), Some(Action::Undo));
+        let pressing = Context { pressing: true, ..settings };
+        assert_eq!(dispatch(&escape(), pressing), Some(Action::Cancel), "a drag first");
     }
 }

@@ -221,6 +221,64 @@ fn a_saved_board_opens_again_exactly_as_it_was_left() {
 }
 
 #[test]
+fn board_settings_are_saved_with_the_board_and_other_boards_keep_theirs() {
+    let scratch = Scratch::new("look");
+    let red = scratch.picture("red.png", 40, 40, [200, 0, 0, 255]);
+    let manifest = |path: &Path| fs::read_to_string(path.join("manifest.json")).expect("manifest");
+    let ground = slint::Color::from_rgb_u8(0x0e, 0x0e, 0x0f);
+
+    // A board as every board was: today's look, no field for it.
+    let (app, viz) = window(&scratch);
+    app.invoke_files_dropped(500.0, 400.0, carrying(vec![red.clone()]));
+    assert_eq!((app.get_board_colour(), app.get_grid()), (ground, 0));
+    assert!(viz.borrow_mut().save(Some(scratch.0.join("plain"))));
+    let plain = scratch.0.join("plain.zyme");
+    let plain_manifest = manifest(&plain);
+    assert!(!plain_manifest.contains("\"board\""));
+
+    // Another board, its look set from the File menu, live.
+    app.invoke_menu_chosen("file.new".into());
+    app.invoke_files_dropped(500.0, 400.0, carrying(vec![red]));
+    app.invoke_menu_chosen("file.board-settings".into());
+    assert!(app.get_settings_open());
+    app.invoke_background_chosen("#f4f".into());
+    assert_eq!(app.get_background_hex(), "#ff44ff");
+    app.invoke_background_chosen("#F4F4EF".into());
+    app.invoke_background_chosen("#f4f4e".into());
+    assert_eq!(app.get_background_hex(), "#f4f4ef", "not a colour yet: no change");
+    assert_eq!(app.get_board_colour(), slint::Color::from_rgb_u8(0xf4, 0xf4, 0xef));
+    app.invoke_grid_chosen(2);
+    assert_eq!(app.get_grid(), 2);
+    assert!(app.get_grid_commands().starts_with('M'), "lines over the view");
+    assert_eq!(app.get_grid_colour().red(), 0, "dark lines on a light ground");
+    // Each change is an undo step, and the panel isn't modal.
+    command(&app, "z");
+    assert_eq!((app.get_grid(), app.get_grid_commands().as_str()), (0, ""));
+    app.invoke_menu_chosen("edit.redo".into());
+    assert_eq!(app.get_grid(), 2);
+    key(&app, char::from(Key::Escape));
+    assert!(!app.get_settings_open(), "Esc closes it");
+    assert!(app.get_has_selection(), "and selects nothing only the next time");
+    assert!(viz.borrow_mut().save(Some(scratch.0.join("styled"))));
+    let styled = scratch.0.join("styled.zyme");
+    let saved = manifest(&styled);
+    assert!(saved.contains("\"background\": \"#f4f4ef\"") && saved.contains("\"grid\": \"lines\""), "{saved}");
+
+    // Opened again, each board is as it was left.
+    let (other, reopened) = window(&scratch);
+    open_path(&other, &reopened, styled);
+    assert_eq!(other.get_board_colour(), slint::Color::from_rgb_u8(0xf4, 0xf4, 0xef));
+    assert_eq!((other.get_grid(), other.get_background_hex().as_str()), (2, "#f4f4ef"));
+    assert!(!other.get_grid_commands().is_empty());
+    open_path(&other, &reopened, plain.clone());
+    assert_eq!((other.get_board_colour(), other.get_grid()), (ground, 0));
+    assert_eq!(other.get_grid_commands(), "");
+    // Saved unchanged, it writes no new fields.
+    assert!(reopened.borrow_mut().save(None));
+    assert_eq!(manifest(&plain), plain_manifest);
+}
+
+#[test]
 fn new_asks_twice_on_an_unsaved_board() {
     let scratch = Scratch::new("new");
     let red = scratch.picture("red.png", 10, 10, [200, 0, 0, 255]);

@@ -511,6 +511,26 @@ fn entries<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<ManifestEnt
     Ok(entries)
 }
 
+/// How a Viz board shows behind its pictures ([141]): the manifest's
+/// `board`, each field left out while it's the app's default. Kept as the
+/// strings written, so a value this crate doesn't know (a later grid) costs
+/// a reader nothing: Viz reads `background` as `#rrggbb` and `grid` as
+/// `none`, `dots` or `lines`. No flatten, thumbnail or other app reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardLook {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<String>,
+}
+
+impl BoardLook {
+    /// Nothing set: the board shows as it always has.
+    pub fn is_empty(&self) -> bool {
+        self.background.is_none() && self.grid.is_none()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
     /// Format version; always [`VERSION`] when written.
@@ -520,6 +540,9 @@ pub struct Manifest {
     /// Lineage of the whole composition, as a free string for now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived_from: Option<String>,
+    /// A Viz board's look ([141]); absent on every other piece.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<BoardLook>,
     /// Bottom to top: the order they're composited in.
     #[serde(deserialize_with = "entries")]
     pub layers: Vec<ManifestEntry>,
@@ -805,6 +828,9 @@ pub struct Document {
     pub width: u32,
     pub height: u32,
     pub derived_from: Option<String>,
+    /// A Viz board's look ([141]): `None` on every other piece, and on a
+    /// board left as it always showed.
+    pub board: Option<BoardLook>,
     /// Bottom to top.
     pub layers: Vec<Layer>,
 }
@@ -812,7 +838,7 @@ pub struct Document {
 impl Document {
     /// An empty, transparent canvas.
     pub fn new(width: u32, height: u32) -> Self {
-        Document { width, height, derived_from: None, layers: Vec::new() }
+        Document { width, height, derived_from: None, board: None, layers: Vec::new() }
     }
 }
 
@@ -909,7 +935,13 @@ pub fn load(dir: &Path) -> Result<Document, Error> {
             }
         })
         .collect::<Result<_, Error>>()?;
-    Ok(Document { width: manifest.width, height: manifest.height, derived_from: manifest.derived_from, layers })
+    Ok(Document {
+        width: manifest.width,
+        height: manifest.height,
+        derived_from: manifest.derived_from,
+        board: manifest.board,
+        layers,
+    })
 }
 
 /// A mask's chunk, read and checked, as its manifest entry places it.
@@ -1000,6 +1032,7 @@ pub fn save(dir: &Path, doc: &mut Document) -> Result<(), Error> {
         width: doc.width,
         height: doc.height,
         derived_from: doc.derived_from.clone(),
+        board: doc.board.clone().filter(|board| !board.is_empty()),
         layers,
     };
     let json = serde_json::to_string_pretty(&manifest).map_err(Error::Manifest)?;
@@ -1664,6 +1697,24 @@ mod tests {
         let mut doc = two_layers();
         save(&scratch.bundle(), &mut doc).expect("save");
         assert!(is_bundle(&scratch.bundle()));
+        assert_eq!(load(&scratch.bundle()).expect("load"), doc);
+    }
+
+    #[test]
+    fn a_board_s_look_round_trips_and_is_absent_when_unset() {
+        let scratch = Scratch::new("board-look");
+        let mut doc = two_layers();
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let manifest = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");
+        assert!(!manifest.contains("\"board\""), "no look, no field");
+        // Nothing set is the same as none: no field either.
+        doc.board = Some(BoardLook::default());
+        save(&scratch.bundle(), &mut doc).expect("save");
+        assert_eq!(fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest"), manifest);
+        doc.board = Some(BoardLook { background: Some("#e9e9e3".to_owned()), grid: Some("dots".to_owned()) });
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let manifest = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");
+        assert!(manifest.contains("\"background\": \"#e9e9e3\"") && manifest.contains("\"grid\": \"dots\""));
         assert_eq!(load(&scratch.bundle()).expect("load"), doc);
     }
 

@@ -3,11 +3,13 @@
 // flipped (Rust says where: nothing is composited). Along the top the Viz
 // mark, the menu bar's titles (File, Edit, Arrange; F10 opens it), the
 // board's name and Save; along the bottom the status line and the zoom.
+// The board's background and its grid (under the pictures, following the
+// camera) are set in the Board settings panel, from the File menu.
 // Every key-down goes to Rust's one dispatcher (src/keys.rs); the pointer
 // over the board goes to Rust, which says what it takes (the cursor).
 // Pictures dropped on the board land where they're let go.
 import { Theme, AppWindow } from "@zyme/theme.slint";
-import { ZButton, ZMenu, ZMenuBar, ZMenuItem } from "@zyme/controls.slint";
+import { ZButton, ZField, ZMenu, ZMenuBar, ZMenuItem } from "@zyme/controls.slint";
 import { KeyPress, KeyRow, Node, TurnCursor, Grip } from "@zyme/canvas.slint";
 
 export { KeyPress, KeyRow, Node }
@@ -52,6 +54,122 @@ component HRule inherits Rectangle {
     background: Theme.line;
 }
 
+// A colour offered for the board's background.
+export struct Swatch {
+    colour: color,
+    // "#0e0e0f", as the hex field writes it.
+    hex: string,
+}
+
+// File ▸ Board settings…: the board's background (a hex field and the
+// swatches) and its grid. Every change applies at once (Rust makes it an
+// undo step); it isn't modal, and Esc or Close closes it.
+component BoardSettings inherits Rectangle {
+    in property <string> hex;
+    in property <int> grid;
+    in property <[Swatch]> swatches;
+    // A colour typed or picked (Rust takes it if it's one).
+    callback background-chosen(string);
+    callback grid-chosen(int);
+    callback close();
+    // Done with the panel's controls: the keys go back to the board.
+    callback finished();
+
+    // The field follows the board's colour (a swatch, an undo), but not
+    // while it's being typed in: "#abc" is a colour on the way to "#abcdef".
+    property <bool> typing;
+    init => { field.text = root.hex; }
+    changed hex => {
+        if !root.typing {
+            field.text = root.hex;
+        }
+    }
+
+    width: 264px;
+    height: column.preferred-height;
+    background: Theme.ground;
+    border-width: Theme.hairline;
+    border-color: Theme.line;
+
+    // Clicks and the wheel over the panel stop here, not on the board.
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+
+    column := VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+
+        Label { text: "BOARD"; }
+        HRule { }
+        Label { text: "BACKGROUND"; }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for swatch in root.swatches: Rectangle {
+                width: 26px;
+                height: 26px;
+                background: swatch.colour;
+                border-width: swatch.hex == root.hex ? 2px : Theme.hairline;
+                border-color: swatch.hex == root.hex || touch.has-hover ? Theme.ink : Theme.line;
+                accessible-role: button;
+                accessible-label: swatch.hex;
+                touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.typing = false;
+                        root.background-chosen(swatch.hex);
+                        field.text = swatch.hex;
+                        root.finished();
+                    }
+                }
+            }
+        }
+        field := ZField {
+            mono: true;
+            placeholder: "#rrggbb";
+            edited(text) => {
+                root.typing = true;
+                root.background-chosen(text);
+            }
+            accepted(text) => {
+                // Taken or not, the field shows the board's colour after.
+                root.typing = false;
+                root.background-chosen(text);
+                self.text = root.hex;
+                root.finished();
+            }
+        }
+        Label { text: "GRID"; }
+        HorizontalLayout {
+            spacing: 6px;
+            ZButton {
+                text: "None";
+                active: root.grid == 0;
+                clicked => { root.grid-chosen(0); root.finished(); }
+            }
+            ZButton {
+                text: "Dots";
+                active: root.grid == 1;
+                clicked => { root.grid-chosen(1); root.finished(); }
+            }
+            ZButton {
+                text: "Lines";
+                active: root.grid == 2;
+                clicked => { root.grid-chosen(2); root.finished(); }
+            }
+        }
+        HRule { }
+        HorizontalLayout {
+            alignment: end;
+            ZButton {
+                text: "Close";
+                clicked => { root.close(); }
+            }
+        }
+    }
+}
+
 export component App inherits AppWindow {
     title: (root.name == "" ? "Untitled" : root.name) + (root.unsaved ? " •" : "") + " · Viz";
     preferred-width: 1280px;
@@ -83,6 +201,17 @@ export component App inherits AppWindow {
     // The Keys sheet is open, and what it lists.
     in-out property <bool> keys-open;
     in property <[KeyRow]> key-rows;
+    // The board's look: its background, as a colour and as "#rrggbb", and
+    // its grid (0 none, 1 dots, 2 lines), drawn as path commands in the
+    // board view's pixels in its colour. The Board settings panel is open,
+    // and the swatches it offers.
+    in property <color> board-colour: #0e0e0f;
+    in property <string> background-hex: "#0e0e0f";
+    in property <int> grid;
+    in property <color> grid-colour;
+    in property <string> grid-commands;
+    in property <bool> settings-open;
+    in property <[Swatch]> swatches;
     // Where the pointer is over the board, for a paste at the cursor.
     out property <bool> pointer-in: touch.has-hover;
     out property <length> pointer-x: touch.mouse-x;
@@ -111,6 +240,11 @@ export component App inherits AppWindow {
     callback files-dropped(float, float, data-transfer);
     // A menu item (the menu bar's or the right-click menu's), by its id.
     callback menu-chosen(string);
+    // The Board settings panel: a background typed or picked (taken if
+    // it's a colour), a grid chosen, Close.
+    callback background-chosen(string);
+    callback grid-chosen(int);
+    callback settings-closed();
 
     keys := FocusScope {
         init => { self.focus(); }
@@ -186,17 +320,31 @@ export component App inherits AppWindow {
             }
             HRule { }
 
-            // The board: a dark void, as the canvas apps' pasteboard is, so
-            // the pictures carry the colour.
+            // The board: a dark void by default, as the canvas apps'
+            // pasteboard is, so the pictures carry the colour; or the
+            // board's own background.
             board := Rectangle {
                 vertical-stretch: 1;
-                background: #0e0e0f;
+                background: root.board-colour;
                 clip: true;
                 accessible-role: image;
                 accessible-label: "board";
                 changed width => { root.view-resized(self.width / 1px, self.height / 1px); }
                 changed height => { root.view-resized(self.width / 1px, self.height / 1px); }
                 init => { root.view-resized(self.width / 1px, self.height / 1px); }
+
+                // The grid, under the pictures: one fill of small squares
+                // (dots) or thin bars (lines), in the view's pixels.
+                if root.grid != 0 && root.grid-commands != "": Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: self.width / 1px;
+                    viewbox-height: self.height / 1px;
+                    commands: root.grid-commands;
+                    fill: root.grid-colour;
+                }
 
                 for picture in root.pictures: Image {
                     x: picture.x * 1px;
@@ -345,6 +493,19 @@ export component App inherits AppWindow {
             }
         }
 
+        // The Board settings panel, at the board's top right.
+        if root.settings-open: BoardSettings {
+            x: parent.width - self.width - 16px;
+            y: 44px + Theme.hairline + 16px;
+            hex: root.background-hex;
+            grid: root.grid;
+            swatches: root.swatches;
+            background-chosen(text) => { root.background-chosen(text); }
+            grid-chosen(index) => { root.grid-chosen(index); }
+            close => { root.settings-closed(); keys.focus(); }
+            finished => { keys.focus(); }
+        }
+
         // The Keys sheet: every binding, on a solid sheet over the middle.
         // It's modal: the dispatcher swallows every key but Esc while it's
         // open, and a click anywhere closes it.
@@ -438,6 +599,8 @@ export component App inherits AppWindow {
                     { separator: true },
                     { id: "file.save", label: "Save", shortcut: Theme.mod-name + "+S", enabled: true },
                     { id: "file.save-as", label: "Save As…", shortcut: Theme.mod-name + "+Shift+S", enabled: true },
+                    { separator: true },
+                    { id: "file.board-settings", label: "Board settings…", enabled: true },
                 ],
             },
             {

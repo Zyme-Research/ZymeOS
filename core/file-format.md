@@ -33,7 +33,7 @@ updated: 2026-11-04
 
 ## 2a. Spec (as shipped)
 
-*What `zyme-format` 0.7.1 reads and writes. Every addition since the MVP keeps the `zyme` version at 1: a reader skips fields it doesn't know and shows the layer without them, and such a reader saving the file drops them. A piece without an addition writes back byte for byte.*
+*What `zyme-format` 0.8.0 reads and writes. Every addition since the MVP keeps the `zyme` version at 1: a reader skips fields it doesn't know and shows the layer without them, and such a reader saving the file drops them. A piece without an addition writes back byte for byte.*
 
 ### Bundle and manifest
 
@@ -165,6 +165,18 @@ A layer may be an **adjustment layer**, `"kind": "adjust"`, holding an effect in
 - A reader **skips a `kind` it doesn't know**, and an effect `type` it doesn't know; a known one that's broken (a blur without a `radius`) refuses the file.
 - In the crate: `Effect`, `Layer::effect`, `Layer::adjustment` (a new one, mask black), `ManifestEntry` (`Pixels` or `Adjust`), `Manifest::adjusted`, `PREVIEW`, and `mix_effect`, which mixes one pixel as a flatten does, for an engine that keeps the effect of what's below at hand. An adjustment layer's `x`/`y` in memory only move its mask, folded into the mask's corner on save. Z opens them whole ([133]); Promise reads a `.zyme` flattened; Viz leaves them off a board.
 
+### A board's look
+
+A Viz board ([141]) may carry `board` beside `derived_from`: how the board shows **behind** its pictures, set from Viz's File ▸ Board settings….
+
+```json
+"board": { "background": "#f4f4ef", "grid": "dots" }
+```
+
+- `background` is `#rrggbb`, lowercase; `grid` is `none`, `dots` or `lines`. Each is **left out while it's Viz's default** (the dark pasteboard `#0e0e0f`, no grid), and `board` is left out when both are, so a board that never had one, saved unchanged, writes back byte for byte.
+- Kept as the strings written (`BoardLook`), so a value Viz doesn't read (a later grid) never refuses the file; Viz shows its default for it.
+- Nothing else reads it: the flatten, `preview.png`, thumbnails and Z show the pictures only, and Z, which bakes a board's transforms in on open, doesn't keep its look.
+
 ### Flattening
 
 Start from a transparent canvas of the document's size. For each visible layer from the bottom: adjust its pixels (HSL, then brightness and contrast), multiply its alpha by its enabled mask, map them through its transform, apply its blend mode, scale by its opacity, and composite source-over. An adjustment layer applies its effect to the composite so far instead. All in sRGB space with straight alpha in and out; the separable blend formulas are the W3C Compositing and Blending ones. *Working in sRGB rather than linear light matches what Photoshop, Krita and GIMP do by default, so a flattened `.zyme` looks like the same stack in those tools.*
@@ -178,7 +190,7 @@ The folder's hidden `.zyme-library.json` (where tags and pulled pictures' `fetch
 
 ### Code
 
-`crates/zyme-format/`: no GPU, linked by every app that touches `.zyme`: the types, load, save, flatten, export, and opening PNG/JPEG as one-layer documents.
+`crates/zyme-format/`: no GPU, linked by every app that touches `.zyme`: the types, load, save, flatten, export, and opening PNG/JPEG as one-layer documents. `Document::board` and `Manifest::board` hold a board's look.
 
 ## 3. Leaning
 

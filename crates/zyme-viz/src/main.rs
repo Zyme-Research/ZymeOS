@@ -10,6 +10,9 @@
 //! picture a layer of its original pixels with its place and transform, so
 //! it opens again exactly as it was left, at full resolution.
 //!
+//! File ▸ Board settings… sets the board's background colour and its grid
+//! ([`look`]), live, each change an undo step, saved with the board.
+//!
 //! Each picture is drawn by Slint as an image of its own, placed, scaled,
 //! turned and flipped on screen (the nearest smaller level of its pixels,
 //! `board::Source::image`): nothing is composited, however wide the board.
@@ -18,6 +21,7 @@ mod board;
 mod camera;
 mod incoming;
 mod keys;
+mod look;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -27,6 +31,7 @@ use std::rc::Rc;
 use board::{Board, Held, Incoming};
 use futures_channel::oneshot;
 use keys::{Action, Context};
+use look::{Grid, Look};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use zyme_canvas::Arrange;
 use zyme_canvas::keys::{self as canvas_keys, HeldKey, Modifier};
@@ -51,6 +56,8 @@ struct Viz {
     path: Option<PathBuf>,
     status: String,
     sheet: bool,
+    /// The Board settings panel is open.
+    settings: bool,
     /// New, or Open, was asked for on an unsaved board: once more goes on.
     confirm: Option<&'static str>,
     shift: HeldKey,
@@ -69,6 +76,9 @@ struct Viz {
     pictures: Rc<VecModel<Shown>>,
     edges: Rc<VecModel<Edge>>,
     handles: Rc<VecModel<Node>>,
+    /// The camera and the grid the window's grid was last drawn for: it's
+    /// made again only when one changes.
+    grid_drawn: RefCell<Option<(camera::Camera, Grid)>>,
 }
 
 impl Viz {
@@ -78,6 +88,7 @@ impl Viz {
             path: None,
             status: String::new(),
             sheet: false,
+            settings: false,
             confirm: None,
             shift: HeldKey::default(),
             alt: HeldKey::default(),
@@ -89,6 +100,7 @@ impl Viz {
             pictures: Rc::new(VecModel::default()),
             edges: Rc::new(VecModel::default()),
             handles: Rc::new(VecModel::default()),
+            grid_drawn: RefCell::new(None),
         }
     }
 
@@ -178,6 +190,25 @@ impl Viz {
         }
     }
 
+    /// The background typed or picked in the Board settings panel, as
+    /// `#rrggbb` (or `#rgb`): live, one undo step. False for text that
+    /// isn't a colour yet, or the colour it is already.
+    fn set_background(&mut self, text: &str) -> bool {
+        let Some(rgb) = look::parse_hex(text) else { return false };
+        self.confirm = None;
+        let look = Look { background: Some(rgb), ..self.board.look() };
+        self.board.set_look(look)
+    }
+
+    /// The grid chosen in the Board settings panel: 0 none, 1 dots, 2
+    /// lines.
+    fn set_grid(&mut self, index: i32) -> bool {
+        let Some(grid) = Grid::from_index(index) else { return false };
+        self.confirm = None;
+        let look = Look { grid: Some(grid), ..self.board.look() };
+        self.board.set_look(look)
+    }
+
     /// Where the save dialog opens: where it is, or a new name in Viz's
     /// output folder.
     fn suggested(&mut self) -> PathBuf {
@@ -206,6 +237,14 @@ impl Viz {
             }
             Action::CloseSheet => {
                 self.sheet = false;
+                Then::Show
+            }
+            Action::OpenSettings => {
+                self.settings = true;
+                Then::Show
+            }
+            Action::CloseSettings => {
+                self.settings = false;
                 Then::Show
             }
             Action::Cancel => shown(self.board.cancel()),
@@ -246,6 +285,7 @@ fn menu_action(id: &str) -> Option<Action> {
         "file.import" => Action::Import,
         "file.save" => Action::Save,
         "file.save-as" => Action::SaveAs,
+        "file.board-settings" => Action::OpenSettings,
         "edit.undo" => Action::Undo,
         "edit.redo" => Action::Redo,
         "edit.paste" => Action::Paste,
@@ -352,6 +392,19 @@ fn present(app: &App, viz: &Viz) {
     app.set_can_redo(board.can_redo());
     app.set_has_selection(board.has_selection());
     app.set_keys_open(viz.sheet);
+    let look = board.look();
+    let [r, g, b] = look.background();
+    app.set_board_colour(slint::Color::from_rgb_u8(r, g, b));
+    app.set_background_hex(look::hex(look.background()).into());
+    app.set_grid(look.grid().index());
+    let [r, g, b, a] = look::grid_colour(look.background(), look.grid());
+    app.set_grid_colour(slint::Color::from_argb_u8(a, r, g, b));
+    let drawn = (camera.clone(), look.grid());
+    if viz.grid_drawn.borrow().as_ref() != Some(&drawn) {
+        app.set_grid_commands(look::path(camera, look.grid()).into());
+        viz.grid_drawn.replace(Some(drawn));
+    }
+    app.set_settings_open(viz.settings);
     let at = (app.get_pointer_x(), app.get_pointer_y());
     app.set_cursor(board.cursor(at, viz.space).index());
 }
@@ -529,7 +582,31 @@ fn wire(app: &App, viz: &Rc<RefCell<Viz>>) {
             .map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() })
             .collect();
         app.set_key_rows(ModelRc::new(VecModel::from(rows)));
+        let swatches: Vec<Swatch> = look::SWATCHES
+            .into_iter()
+            .map(|rgb @ [r, g, b]| Swatch { colour: slint::Color::from_rgb_u8(r, g, b), hex: look::hex(rgb).into() })
+            .collect();
+        app.set_swatches(ModelRc::new(VecModel::from(swatches)));
     }
+    let (weak, shared) = (app.as_weak(), Rc::clone(viz));
+    app.on_background_chosen(move |text| {
+        let Some(app) = weak.upgrade() else { return };
+        if shared.borrow_mut().set_background(&text) {
+            present(&app, &shared.borrow());
+        }
+    });
+    let (weak, shared) = (app.as_weak(), Rc::clone(viz));
+    app.on_settings_closed(move || {
+        let Some(app) = weak.upgrade() else { return };
+        perform(&app, &shared, Action::CloseSettings);
+    });
+    let (weak, shared) = (app.as_weak(), Rc::clone(viz));
+    app.on_grid_chosen(move |index| {
+        let Some(app) = weak.upgrade() else { return };
+        if shared.borrow_mut().set_grid(index) {
+            present(&app, &shared.borrow());
+        }
+    });
     let (weak, shared) = (app.as_weak(), Rc::clone(viz));
     app.on_view_resized(move |width, height| {
         let Some(app) = weak.upgrade() else { return };
@@ -620,7 +697,7 @@ fn wire(app: &App, viz: &Rc<RefCell<Viz>>) {
                 repeat: press.repeat,
                 typing: press.typing,
             };
-            keys::dispatch(&press, Context { sheet: v.sheet, pressing: v.board.pressing() })
+            keys::dispatch(&press, Context { sheet: v.sheet, pressing: v.board.pressing(), settings: v.settings })
         };
         let Some(action) = action else { return false };
         perform(&app, &shared, action);

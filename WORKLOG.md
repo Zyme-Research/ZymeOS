@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [141] #215 — Viz: Board settings in the File menu (background colour, grid) (2026-11-04)
+What: Viz 0.2.0's File ▸ Board settings… opens a small panel: a hex field and six swatches for the background, None/Dots/Lines for a grid that follows the camera under the pictures.
+Changes are live undo steps, saved per board as the manifest's `board` (zyme-format 0.8.0 `BoardLook`), left out while unset, so old boards open and save as before.
+Where: fix/141-viz-board-settings
+Choices:
+- Fields: `"board": {"background": "#rrggbb", "grid": "none"|"dots"|"lines"}`, each only once set, kept as strings so an unknown value never refuses a file (Viz shows its default). Recorded in `core/file-format.md` "A board's look".
+- Swatches are neutral greys so the ground never tints the pictures: `#0e0e0f` (today's), `#1f1f21`, `#3a3a3d`, `#808080`, `#d6d6d0`, `#f4f4ef`. The field takes `#rrggbb` or `#rgb` live (the `#` optional, any case).
+- Grid: every 32 board px at 100%, doubled as the view zooms out so lines stay 28–56 screen px apart, halved down to 4 board px zoomed in; 1 px lines at 11%, 2 px dots at 22%, white on dark grounds and black on light. One Slint `Path`, rebuilt only when the camera or the grid changes.
+- The panel sits at the board's top right and isn't modal: the board's keys keep working (Mod + Z undoes a change), Esc closes it after a drag's own Esc. An undo step now holds the whole board (pictures and look).
+- No key for Board settings (a menu item first, §3.4).
+Files: crates/zyme-viz/src/{look,board,keys,main,tests}.rs, crates/zyme-viz/ui/app.slint, crates/zyme-format/src/lib.rs, core/file-format.md, apps/viz.md, components.md
+
 ## [140] #119 — Z: Blur, Noise and HSV adjustment layers in the interface (2026-11-04)
 What: Z 0.30.0 adds Blur, Noise and Hue/Saturation/Lightness layers from Layer ▸ New adjustment layer (and a row's right-click), empty, Noise in hand; ADJUST shows their settings live, the opacity reads Amount, the options bar says what the brush does.
 Rows show the kind's glyph and the mask; any layer renames by double-click or Layer ▸ Rename layer… (zyme-canvas 0.22.0 `Piece::rename_layer`).

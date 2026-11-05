@@ -9,8 +9,9 @@
 //!
 //! Every change to the pictures (an add, a move, a scale, a turn, a flip, a
 //! reorder, a delete) is one undo step: the whole list before it, which
-//! costs little since the pixels are shared (`Rc<Source>`). The selection
-//! isn't a step. Gestures (a drag of the pictures, a handle, the turn zone,
+//! costs little since the pixels are shared (`Rc<Source>`), with the
+//! board's look ([`Look`]: its background and grid), whose changes are
+//! steps too. The selection isn't a step. Gestures (a drag of the pictures, a handle, the turn zone,
 //! a band) start at a press, follow the pointer and end at the release, as
 //! the canvas apps' do (`core/app-feel.md` §3.2).
 //!
@@ -27,6 +28,7 @@ use zyme_canvas::transform::{self as quad, Quad, SNAP_DEGREES, TURN_REACH};
 use zyme_format::{Document, Layer, RgbaImage, Transform};
 
 use crate::camera::Camera;
+use crate::look::Look;
 
 /// Board points: board pixels, from the board's origin.
 pub type Point = (f64, f64);
@@ -263,15 +265,24 @@ pub struct Held {
     pub command: bool,
 }
 
+/// The board as it was before a step (or after one undone): its pictures
+/// and its look.
+struct Step {
+    pictures: Vec<Picture>,
+    look: Look,
+}
+
 pub struct Board {
     /// Bottom to top.
     pub pictures: Vec<Picture>,
+    /// Its background and grid, saved with it.
+    look: Look,
     pub selected: HashSet<u64>,
     pub camera: Camera,
     gesture: Option<Gesture>,
-    /// The pictures before each step, the latest last, and the steps undone.
-    history: Vec<Vec<Picture>>,
-    future: Vec<Vec<Picture>>,
+    /// The board before each step, the latest last, and the steps undone.
+    history: Vec<Step>,
+    future: Vec<Step>,
     /// Something changed since it was saved or opened.
     pub unsaved: bool,
     next_id: u64,
@@ -281,6 +292,7 @@ impl Default for Board {
     fn default() -> Self {
         Board {
             pictures: Vec::new(),
+            look: Look::default(),
             selected: HashSet::new(),
             camera: Camera::default(),
             gesture: None,
@@ -302,10 +314,12 @@ impl Board {
     }
 
     /// Opens a `.zyme` piece as the board: each layer a picture, where it
-    /// was and as it showed, the view framing them. An adjustment layer
-    /// (zyme-format's [132]) has no picture to show and is left out.
+    /// was and as it showed, the view framing them, the board's look as it
+    /// was left. An adjustment layer (zyme-format's [132]) has no picture
+    /// to show and is left out.
     pub fn open(&mut self, doc: Document) {
         self.clear();
+        self.look = Look::read(doc.board.as_ref());
         for layer in doc.layers.into_iter().filter(|layer| !layer.is_adjustment()) {
             let (x, y, transform) = (layer.props.x, layer.props.y, layer.props.transform);
             let id = self.fresh_id();
@@ -344,6 +358,7 @@ impl Board {
         let [x0, y0, x1, y1] = self.bounds().unwrap_or([0, 0, 1, 1]);
         let size = |from: i64, to: i64| u32::try_from(to - from).unwrap_or(u32::MAX).max(1);
         let mut doc = Document::new(size(x0, x1), size(y0, y1));
+        doc.board = self.look.written();
         for picture in &self.pictures {
             let mut layer = picture.source.layer.replace(Layer::new(String::new(), RgbaImage::new(0, 0)));
             layer.props.x = i32::try_from(i64::from(picture.x) - x0).unwrap_or(i32::MAX);
@@ -392,9 +407,35 @@ impl Board {
 
     /// `before` was the pictures before a change: it's an undo step.
     fn step(&mut self, before: Vec<Picture>) {
+        self.history.push(Step { pictures: before, look: self.look });
+        self.future.clear();
+        self.unsaved = true;
+    }
+
+    pub fn look(&self) -> Look {
+        self.look
+    }
+
+    /// The board's look changed (File ▸ Board settings…): one undo step,
+    /// if it's a change.
+    pub fn set_look(&mut self, look: Look) -> bool {
+        if look == self.look {
+            return false;
+        }
+        self.end_gesture();
+        let before = Step { pictures: self.pictures.clone(), look: std::mem::replace(&mut self.look, look) };
         self.history.push(before);
         self.future.clear();
         self.unsaved = true;
+        true
+    }
+
+    /// The board now, for the other list, as `to` takes its place.
+    fn swap(&mut self, to: Step) -> Step {
+        Step {
+            pictures: std::mem::replace(&mut self.pictures, to.pictures),
+            look: std::mem::replace(&mut self.look, to.look),
+        }
     }
 
     /// Runs `change` on the pictures; if it changed them, that's one step.
@@ -420,7 +461,8 @@ impl Board {
     pub fn undo(&mut self) -> bool {
         self.end_gesture();
         let Some(before) = self.history.pop() else { return false };
-        self.future.push(std::mem::replace(&mut self.pictures, before));
+        let now = self.swap(before);
+        self.future.push(now);
         self.keep_selection();
         self.unsaved = true;
         true
@@ -429,7 +471,8 @@ impl Board {
     pub fn redo(&mut self) -> bool {
         self.end_gesture();
         let Some(after) = self.future.pop() else { return false };
-        self.history.push(std::mem::replace(&mut self.pictures, after));
+        let now = self.swap(after);
+        self.history.push(now);
         self.keep_selection();
         self.unsaved = true;
         true
@@ -832,6 +875,7 @@ fn overlaps(corners: &Corners, rect: [f64; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::look::Grid;
 
     fn incoming(name: &str, width: u32, height: u32) -> Incoming {
         let pixels = RgbaImage::from_pixel(width, height, image::Rgba([90, 140, 200, 255]));
@@ -1061,6 +1105,31 @@ mod tests {
         assert_eq!(source.image(0.01).size().width, 2, "never past one pixel");
         let half = source.image(500.0).to_rgba8().expect("pixels");
         assert_eq!(half.as_slice()[0], Rgba8Pixel { r: 90, g: 140, b: 200, a: 255 });
+    }
+
+    #[test]
+    fn a_change_of_look_is_one_step_and_saved_only_when_set() {
+        let mut board = board();
+        board.add(vec![incoming("a", 10, 10)], (0.0, 0.0));
+        assert_eq!(board.with_document(|doc| doc.board.clone()), None, "today's look writes nothing");
+        let steps = board.history.len();
+        let dots = Look { grid: Some(Grid::Dots), ..Look::default() };
+        assert!(board.set_look(dots));
+        assert!(!board.set_look(dots), "the same look isn't a step");
+        let light = Look { background: Some([0xf4, 0xf4, 0xef]), ..dots };
+        assert!(board.set_look(light));
+        assert_eq!(board.history.len(), steps + 2);
+        let written = board.with_document(|doc| doc.board.clone()).expect("written");
+        assert_eq!((written.background.as_deref(), written.grid.as_deref()), (Some("#f4f4ef"), Some("dots")));
+        assert!(board.undo());
+        assert_eq!(board.look(), dots);
+        assert!(board.undo());
+        assert_eq!(board.look(), Look::default());
+        assert_eq!(board.pictures.len(), 1, "the pictures stay as they were");
+        assert!(board.redo() && board.redo());
+        assert_eq!(board.look(), light);
+        board.clear();
+        assert_eq!(board.look(), Look::default(), "a new board has today's look");
     }
 
     #[test]
