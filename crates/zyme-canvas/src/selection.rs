@@ -58,7 +58,7 @@ struct Edge {
 
 impl Selection {
     /// `mask` as a selection; `None` if it selects nothing.
-    pub fn new(mask: GrayImage) -> Option<Selection> {
+    pub(crate) fn new(mask: GrayImage) -> Option<Selection> {
         let bounds = selected_bounds(&mask);
         if bounds.is_empty() {
             return None;
@@ -68,7 +68,7 @@ impl Selection {
     }
 
     /// Everything on a canvas `size` big.
-    pub fn all(size: (u32, u32)) -> Option<Selection> {
+    pub(crate) fn all(size: (u32, u32)) -> Option<Selection> {
         Selection::new(GrayImage::from_pixel(size.0, size.1, Luma([255])))
     }
 
@@ -78,7 +78,7 @@ impl Selection {
     }
 
     /// The canvas size it was made for.
-    pub fn size(&self) -> (u32, u32) {
+    pub(crate) fn size(&self) -> (u32, u32) {
         self.mask.dimensions()
     }
 
@@ -97,7 +97,7 @@ impl Selection {
 
     /// The other way round: what was selected isn't, and what wasn't is.
     /// `None` when that's nothing (it was everything).
-    pub fn inverted(&self) -> Option<Selection> {
+    pub(crate) fn inverted(&self) -> Option<Selection> {
         let mut mask = self.mask.clone();
         mask.iter_mut().for_each(|value| *value = 255 - *value);
         Selection::new(mask)
@@ -106,7 +106,7 @@ impl Selection {
     /// Softened by a Gaussian blur of `radius` canvas pixels (the Blur
     /// tool's radius, its sigma). The canvas's edge holds what's at it, so
     /// a selection that reaches the edge stays selected there.
-    pub fn feathered(&self, radius: f32) -> Option<Selection> {
+    pub(crate) fn feathered(&self, radius: f32) -> Option<Selection> {
         if radius <= 0.0 {
             return Selection::new(self.mask.clone());
         }
@@ -115,7 +115,7 @@ impl Selection {
 
     /// This selection with `mask` (the same size) met as `how` says; `None`
     /// when nothing is left, or when `mask` is another size.
-    pub fn combined(self, mask: GrayImage, how: Combine) -> Option<Selection> {
+    pub(crate) fn combined(self, mask: GrayImage, how: Combine) -> Option<Selection> {
         if mask.dimensions() != self.mask.dimensions() {
             return None;
         }
@@ -129,7 +129,7 @@ impl Selection {
     /// in each set. A dash's set comes from where it is (`x + y`), not
     /// from following the contour round, so the two sets alternate along
     /// every straight run and the view swaps their colours to march.
-    pub fn ants(&self, dash: u32) -> [String; 2] {
+    pub(crate) fn ants(&self, dash: u32) -> [String; 2] {
         let dash = dash.max(1);
         let mut sets = [String::new(), String::new()];
         for edge in &self.edges {
@@ -151,7 +151,7 @@ impl Selection {
 /// The dash length, in whole canvas pixels, that's about four screen pixels
 /// at `zoom`: a power of two, so it changes only when the zoom crosses an
 /// octave and the ants aren't remade at every turn of the wheel.
-pub fn dash(zoom: f32) -> u32 {
+pub(crate) fn dash(zoom: f32) -> u32 {
     let canvas = (4.0 / zoom.max(f32::EPSILON)).ceil().clamp(1.0, 4096.0) as u32;
     canvas.next_power_of_two()
 }
@@ -177,7 +177,7 @@ fn scale(a: u8, b: u8) -> u8 {
 /// with their corner at `at` on the canvas: each pixel's alpha falls by
 /// how selected it is. What hangs off the canvas is never selected. The
 /// rectangle that changed, in the layer's own pixels.
-pub fn clear(pixels: &mut RgbaImage, at: (i32, i32), selection: &Selection) -> Rect {
+pub(crate) fn clear(pixels: &mut RgbaImage, at: (i32, i32), selection: &Selection) -> Rect {
     let area = selection.bounds().intersect(Rect::sized(at.0, at.1, pixels.width(), pixels.height()));
     let mut changed = Rect::sized(0, 0, 0, 0);
     if area.is_empty() {
@@ -203,7 +203,7 @@ pub fn clear(pixels: &mut RgbaImage, at: (i32, i32), selection: &Selection) -> R
 /// times how selected it is, trimmed to the selection's bounds (within the
 /// layer), and where that lies on the canvas. `None` if nothing of the
 /// layer is selected, or all of what is is transparent.
-pub fn lift(pixels: &RgbaImage, at: (i32, i32), selection: &Selection) -> Option<(RgbaImage, Rect)> {
+pub(crate) fn lift(pixels: &RgbaImage, at: (i32, i32), selection: &Selection) -> Option<(RgbaImage, Rect)> {
     let area = selection.bounds().intersect(Rect::sized(at.0, at.1, pixels.width(), pixels.height()));
     if area.is_empty() {
         return None;
@@ -234,7 +234,7 @@ pub fn part(pixels: &RgbaImage, at: (i32, i32), selection: Option<&Selection>) -
 
 /// `pixels` cut down to the pixels that aren't wholly transparent; `None`
 /// if none are.
-pub fn trim(pixels: &RgbaImage) -> Option<RgbaImage> {
+pub(crate) fn trim(pixels: &RgbaImage) -> Option<RgbaImage> {
     let width = pixels.width() as usize;
     let mut bounds = Rect::sized(0, 0, 0, 0);
     if width == 0 {

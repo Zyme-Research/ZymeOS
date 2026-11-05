@@ -18,6 +18,7 @@ use std::time::UNIX_EPOCH;
 pub use image::RgbaImage;
 use image::{DynamicImage, ImageBuffer};
 use md5::{Digest, Md5};
+use zyme_io::file_uri;
 
 /// The spec's sizes, each with its own cache directory, and past them a
 /// picture fitted to a box. A thumbnail fits inside the square (or the box)
@@ -243,25 +244,6 @@ fn store(cache: &Path, thumb: &RgbaImage, uri: &str, mtime: u64) -> io::Result<(
             Err(err)
         }
     }
-}
-
-/// `file:///…` with every byte outside the URI's unreserved set
-/// percent-encoded, as the spec's MD5 naming requires.
-fn file_uri(path: &Path) -> String {
-    let mut uri = String::from("file://");
-    #[cfg(unix)]
-    let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).to_vec();
-    // Windows: `C:\a` becomes `/C:/a`.
-    #[cfg(not(unix))]
-    let bytes = format!("/{}", path.to_string_lossy().replace('\\', "/")).into_bytes();
-    for byte in bytes {
-        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-            uri.push(char::from(byte));
-        } else {
-            uri.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    uri
 }
 
 #[cfg(test)]

@@ -43,26 +43,13 @@ pub enum MaskOp {
     AddHidden,
 }
 
-impl MaskOp {
-    /// In the order of a panel's buttons.
-    pub const ALL: [MaskOp; 7] = [
-        MaskOp::Add,
-        MaskOp::FromSelection,
-        MaskOp::Apply,
-        MaskOp::Delete,
-        MaskOp::Toggle,
-        MaskOp::Invert,
-        MaskOp::AddHidden,
-    ];
-}
-
 /// Black on a mask: hidden.
-pub const CONCEAL: Rgba<u8> = Rgba([0, 0, 0, 255]);
+pub(crate) const CONCEAL: Rgba<u8> = Rgba([0, 0, 0, 255]);
 /// White on a mask: shown.
-pub const REVEAL: Rgba<u8> = Rgba([255, 255, 255, 255]);
+pub(crate) const REVEAL: Rgba<u8> = Rgba([255, 255, 255, 255]);
 
 /// The mask as opaque grey pixels, for a brush, a resample or a warp.
-pub fn proxy(mask: &GrayImage) -> RgbaImage {
+pub(crate) fn proxy(mask: &GrayImage) -> RgbaImage {
     RgbaImage::from_fn(mask.width(), mask.height(), |x, y| {
         let value = mask.get_pixel(x, y)[0];
         Rgba([value, value, value, 255])
@@ -72,13 +59,13 @@ pub fn proxy(mask: &GrayImage) -> RgbaImage {
 /// A stand-in back as a mask: its grey. Where it went transparent (past
 /// a warped layer's edge) its colour is gone, and the mask is black there,
 /// where the layer has nothing to show anyway.
-pub fn read_back(proxy: &RgbaImage) -> GrayImage {
+pub(crate) fn read_back(proxy: &RgbaImage) -> GrayImage {
     GrayImage::from_fn(proxy.width(), proxy.height(), |x, y| Luma([proxy.get_pixel(x, y)[0]]))
 }
 
 /// Copies `area` (in both images' pixels, the same size) of a stand-in
 /// into the mask.
-pub fn copy_back(proxy: &RgbaImage, mask: &mut GrayImage, area: Rect) {
+pub(crate) fn copy_back(proxy: &RgbaImage, mask: &mut GrayImage, area: Rect) {
     let area = area.clip(mask.width(), mask.height());
     for y in area.y0..area.y1 {
         for x in area.x0..area.x1 {
@@ -91,7 +78,7 @@ pub fn copy_back(proxy: &RgbaImage, mask: &mut GrayImage, area: Rect) {
 /// `at` on the canvas: what `selection` selects there, or with none, all
 /// white. Off the canvas nothing is selected, so a mask from a selection
 /// hides everything outside its bounds.
-pub fn made(size: (u32, u32), at: (i32, i32), selection: Option<&Selection>) -> Mask {
+pub(crate) fn made(size: (u32, u32), at: (i32, i32), selection: Option<&Selection>) -> Mask {
     match selection {
         Some(selection) => {
             let pixels =

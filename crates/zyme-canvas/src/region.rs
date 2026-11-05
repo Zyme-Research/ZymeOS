@@ -35,7 +35,7 @@ use crate::outline::Finish;
 use crate::selection;
 
 /// The tolerance both tools open at: Photoshop's 32, out of 255.
-pub const TOLERANCE: u8 = 32;
+pub(crate) const TOLERANCE: u8 = 32;
 
 /// The Wand tool's settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,7 +75,7 @@ type Px = [u8; 4];
 /// The current layer as the region tools read it: the canvas's size, each
 /// pixel premultiplied by its alpha (times the layer's enabled mask), and
 /// transparent where the layer doesn't reach.
-pub struct Sample {
+pub(crate) struct Sample {
     width: usize,
     height: usize,
     pixels: Vec<Px>,
@@ -84,7 +84,7 @@ pub struct Sample {
 impl Sample {
     /// A layer whose pixels are `pixels`, with their corner at `at` on a
     /// canvas `size` big, seen through `mask` if it's on.
-    pub fn of(pixels: &RgbaImage, at: (i32, i32), mask: Option<&Mask>, size: (u32, u32)) -> Sample {
+    pub(crate) fn of(pixels: &RgbaImage, at: (i32, i32), mask: Option<&Mask>, size: (u32, u32)) -> Sample {
         let (width, height) = (size.0 as usize, size.1 as usize);
         let mut out = vec![[0; 4]; width * height];
         let (lw, lh) = pixels.dimensions();
@@ -171,7 +171,7 @@ fn neighbours(i: usize, width: usize, height: usize) -> impl Iterator<Item = usi
 /// The Wand's click at (`x`, `y`) on the canvas: a hard mask the canvas's
 /// size of the pixels within `tolerance` of the clicked one, joined to it
 /// (`contiguous`) or anywhere. `None` for a click off the canvas.
-pub fn wand(sample: &Sample, at: (i32, i32), tolerance: u8, contiguous: bool) -> Option<GrayImage> {
+pub(crate) fn wand(sample: &Sample, at: (i32, i32), tolerance: u8, contiguous: bool) -> Option<GrayImage> {
     let start = sample.index(at.0, at.1)?;
     let target = sample.pixels[start];
     let near = |pixel: Px| distance(pixel, target) <= tolerance;
@@ -200,7 +200,7 @@ pub fn wand(sample: &Sample, at: (i32, i32), tolerance: u8, contiguous: bool) ->
 
 /// A region tool's hard mask finished as `finish` says: anti-aliased by a
 /// 3 × 3 box, then feathered.
-pub fn finish(mask: GrayImage, finish: Finish) -> GrayImage {
+pub(crate) fn finish(mask: GrayImage, finish: Finish) -> GrayImage {
     let mask = if finish.anti_alias { soften(&mask) } else { mask };
     if finish.feather > 0.0 { selection::feather(&mask, finish.feather) } else { mask }
 }
@@ -248,7 +248,7 @@ fn spread(mask: &[u8], width: usize, height: usize, grow: bool) -> Vec<u8> {
 }
 
 /// A Quick stroke's region, grown dab by dab.
-pub struct Grow {
+pub(crate) struct Grow {
     /// The layer, smoothed.
     sample: Sample,
     tolerance: u8,
@@ -266,7 +266,7 @@ pub struct Grow {
 impl Grow {
     /// A stroke over `sample` (the layer, as `Sample::of` reads it), with a
     /// brush `radius` canvas pixels.
-    pub fn new(sample: &Sample, tolerance: u8, radius: f32) -> Grow {
+    pub(crate) fn new(sample: &Sample, tolerance: u8, radius: f32) -> Grow {
         let grown = GrayImage::new(sample.width as u32, sample.height as u32);
         Grow { sample: sample.smoothed(), tolerance, radius: radius.max(0.5), grown, queue: Vec::new(), last: None }
     }
@@ -274,7 +274,7 @@ impl Grow {
     /// The stroke goes on to (`x`, `y`) on the canvas, dabbing every half
     /// radius along the way (the first press dabs where it is). True if
     /// anything new grew.
-    pub fn to(&mut self, x: f32, y: f32) -> bool {
+    pub(crate) fn to(&mut self, x: f32, y: f32) -> bool {
         let Some((lx, ly)) = self.last else { return self.dab(x, y) };
         let spacing = (self.radius / 2.0).max(1.0);
         let length = (x - lx).hypot(y - ly);
@@ -339,13 +339,13 @@ impl Grow {
     }
 
     /// What's grown so far, hard: the live preview.
-    pub fn grown(&self) -> &GrayImage {
+    pub(crate) fn grown(&self) -> &GrayImage {
         &self.grown
     }
 
     /// The stroke's mask: what grew, its pinholes closed, finished as
     /// `finish` says.
-    pub fn mask(&self, finish: Finish) -> GrayImage {
+    pub(crate) fn mask(&self, finish: Finish) -> GrayImage {
         let (width, height) = (self.sample.width, self.sample.height);
         let closed = if width == 0 || height == 0 {
             self.grown.clone()

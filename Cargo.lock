@@ -7010,7 +7010,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.13.1"
+version = "0.14.0"
 dependencies = [
  "arboard",
  "crossbeam-utils",
@@ -7052,7 +7052,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-canvas"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "fastrand",
  "image",
@@ -7077,23 +7077,37 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.20.2"
+version = "0.21.0"
 dependencies = [
- "chrono",
  "dirs",
  "fastrand",
  "futures-channel",
  "futures-core",
  "i-slint-backend-testing",
- "open",
  "png",
  "serde",
  "serde_json",
  "slint",
  "slint-build",
- "trash",
  "ureq",
  "zyme-app",
+ "zyme-filing",
+ "zyme-format",
+ "zyme-io",
+ "zyme-thumbs",
+]
+
+[[package]]
+name = "zyme-filing"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "open",
+ "png",
+ "serde",
+ "serde_json",
+ "trash",
  "zyme-format",
  "zyme-io",
  "zyme-thumbs",
@@ -7123,7 +7137,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-io"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "dirs",
  "fastrand",
@@ -7142,7 +7156,8 @@ dependencies = [
  "slint",
  "slint-build",
  "zyme-app",
- "zyme-files",
+ "zyme-canvas",
+ "zyme-filing",
  "zyme-thumbs",
 ]
 
@@ -7220,7 +7235,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols-wlr",
  "zyme-app",
- "zyme-files",
+ "zyme-filing",
  "zyme-io",
  "zyme-settings",
  "zyme-thumbs",
@@ -7252,6 +7267,7 @@ dependencies = [
  "png",
  "zyme-brush",
  "zyme-format",
+ "zyme-io",
 ]
 
 [[package]]
@@ -7266,7 +7282,7 @@ dependencies = [
  "slint-build",
  "zyme-app",
  "zyme-canvas",
- "zyme-files",
+ "zyme-filing",
  "zyme-format",
  "zyme-io",
  "zyme-thumbs",
@@ -7285,7 +7301,7 @@ dependencies = [
  "zyme-app",
  "zyme-brush",
  "zyme-canvas",
- "zyme-files",
+ "zyme-filing",
  "zyme-format",
  "zyme-io",
  "zyme-matte",

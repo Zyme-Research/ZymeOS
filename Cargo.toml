@@ -44,13 +44,11 @@ pollster = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 ureq = "3"
 
-# The workspace's own crates. zyme-files without its default Pull: only the
-# Files app turns it on (its own default), so no other member links an HTTP
-# client.
+# The workspace's own crates.
 zyme-app = { path = "crates/zyme-app" }
 zyme-brush = { path = "crates/zyme-brush" }
 zyme-canvas = { path = "crates/zyme-canvas" }
-zyme-files = { path = "crates/zyme-files", default-features = false }
+zyme-filing = { path = "crates/zyme-filing" }
 zyme-format = { path = "crates/zyme-format" }
 zyme-io = { path = "crates/zyme-io" }
 zyme-matte = { path = "crates/zyme-matte" }

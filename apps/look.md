@@ -30,7 +30,7 @@ updated: 2026-11-03
 
 *The executor's choices for #172, consistent with the codebase; open to change.*
 
-- **The order travels over standard input.** Files starts `zyme-look --order PICTURE` and writes the pictures its listing shows (sort, filter, a tag view's pictures from every folder), in order, each path ended by a NUL (`zyme_files::look`). *Not arguments: a folder of thousands would pass Windows' 32K command line. Not a sort key: Files' order also depends on its filter, hidden files and tag views, which Look would have to re-implement.* Opened on its own (`zyme-look PICTURE`), Look lists the picture's folder as Files does by default: by name, the way people count, dot files left out.
+- **The order travels over standard input.** Files starts `zyme-look --order PICTURE` and writes the pictures its listing shows (sort, filter, a tag view's pictures from every folder), in order, each path ended by a NUL (`zyme_filing::look`). *Not arguments: a folder of thousands would pass Windows' 32K command line. Not a sort key: Files' order also depends on its filter, hidden files and tag views, which Look would have to re-implement.* Opened on its own (`zyme-look PICTURE`), Look lists the picture's folder as Files does by default: by name, the way people count, dot files left out.
 - **The ground, as Files' large view:** `Theme.ground`, the work carrying the colour.
 - **Captions outside the art** (`core/app-feel.md` §3.6): a solid strip under the picture with its name, its place in the order (`3 / 41`), the zoom and the keys. Always shown, fullscreen too; no key toggles it, since none was asked for.
 - **The canvas's camera feel, a viewer's fit:** the wheel rate, step cap, zoom toward the cursor's screen point and the 96px soft clamp are `zyme-canvas`'s; the fit fills the whole window rather than 0.9 of it and stops at 100%, so a small picture shows at its own size. 100% is one picture pixel to one device pixel. Range 0.1× (lower when that's the fit) to 8×; + and − step by 1.25 about the middle. A resize refits a fitted picture and keeps a zoomed one's zoom, its middle staying the window's middle. *Its own small camera, not `zyme_canvas::Camera`: the fit and the 100% differ, and the canvas camera refits at 0.9 on every resize.*
@@ -66,12 +66,12 @@ updated: 2026-11-03
 - **Files:** a double-click or Enter on a picture starts Look (in a window since [126]) with the listing's pictures in order, the picture selected in Files; where Look can't be started, the large view shows it. Space is still the large view.
 - **The window:** the picture on the ground, then a hairline and the caption strip. Read on a thread of its own; `…` until it arrives, `can't show <name>` if it can't be read.
 - **Keys:** Left/Right step (at either end it stays), F toggles fullscreen, Esc leaves fullscreen or else closes, + / = and − zoom about the middle, 0 fits, 1 is 100%. The wheel zooms toward the cursor; a drag pans.
-- **Tested** (`src/tests.rs`, `src/camera.rs`, `zyme_files::look`): the folder's order when opened alone; the command line; stepping through a handed order with a picture that can't be read and neighbours read ahead and let go; fit, wheel to the cursor, 1, +, −, 0, a drag and a resize; F and Esc. In Files, a double-click and Enter hand Look the listing's order, sorted both ways.
+- **Tested** (`src/tests.rs`, `src/camera.rs`, `zyme_filing::look`): the folder's order when opened alone; the command line; stepping through a handed order with a picture that can't be read and neighbours read ahead and let go; fit, wheel to the cursor, 1, +, −, 0, a drag and a resize; F and Esc. In Files, a double-click and Enter hand Look the listing's order, sorted both ways.
 - **Gaps:** on Slint's Qt backend since #176, but nothing takes drops or starts drags yet; not driven by hand yet; very large pictures (§4).
 
 ## 8. Connects to
 
-- **files:** opens pictures in Look and hands it the order; Look reads folders through `zyme_files::listing`.
+- **files:** opens pictures in Look and hands it the order; Look reads folders through `zyme_filing::listing`.
 - **thumbnails:** `zyme_thumbs::picture` decodes every picture, the one decoder stack.
 - **file-format:** `.zyme` pieces are flattened (through `zyme-thumbs`).
 - **session:** `zyme-session` makes it the default for pictures.

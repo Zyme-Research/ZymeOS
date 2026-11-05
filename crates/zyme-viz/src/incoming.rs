@@ -9,14 +9,14 @@
 //! A paste (Mod + V) takes, in order: an image on the system clipboard
 //! (copied from a browser, a screenshot), files copied in another program
 //! (`text/uri-list`), files copied in Files or on the desktop (the Zyme
-//! clipboard, `zyme_files::clipboard`), and copied text naming files (paths
+//! clipboard, `zyme_filing::clipboard`), and copied text naming files (paths
 //! or `file://` addresses, one a line). Slint's own clipboard is text only,
 //! so the system clipboard is `arboard`'s: X11, Wayland's data-control
 //! protocol, macOS and Windows.
 
 use std::path::{Path, PathBuf};
 
-use zyme_files::clipboard::Clipboard;
+use zyme_filing::clipboard::Clipboard;
 use zyme_format::RgbaImage;
 
 use crate::board::Incoming;
@@ -73,45 +73,22 @@ pub fn named_files(text: &str) -> Vec<PathBuf> {
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .filter_map(|line| match line.strip_prefix("file://") {
-            // The host part, empty or `localhost`, before the path.
-            Some(rest) => {
-                let path = rest.strip_prefix("localhost").unwrap_or(rest);
-                path.starts_with('/').then(|| PathBuf::from(unescape(path)))
-            }
-            None => Some(PathBuf::from(line)),
+        .filter_map(|line| {
+            // A `file://` address on this machine (the host empty or
+            // `localhost`), or else a path.
+            if line.starts_with("file://") { zyme_io::local_path(line) } else { Some(PathBuf::from(line)) }
         })
         .filter(|path| path.is_absolute() && Path::exists(path))
         .collect()
-}
-
-/// A URI's `%xx` escapes undone (an invalid one left as it is).
-fn unescape(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = |at: usize| bytes.get(at).and_then(|b| char::from(*b).to_digit(16));
-        match (bytes[i], hex(i + 1), hex(i + 2)) {
-            (b'%', Some(high), Some(low)) => {
-                out.push((high * 16 + low) as u8);
-                i += 3;
-            }
-            (byte, _, _) => {
-                out.push(byte);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
 
-    use zyme_files::clipboard::Clip;
-    use zyme_files::ops::Paste;
+    use zyme_filing::clipboard::Clip;
+    use zyme_filing::ops::Paste;
+    use zyme_io::uri::unescape;
 
     use super::*;
 

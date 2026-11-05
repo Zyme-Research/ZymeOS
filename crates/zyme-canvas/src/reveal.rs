@@ -16,7 +16,7 @@ use crate::brush::{Spacing, dab_alpha};
 use crate::rect::Rect;
 
 /// What a stroke reveals.
-pub enum Effect {
+pub(crate) enum Effect {
     /// Blur with this radius (its Gaussian sigma), in pixels.
     Blur(f32),
     /// Monochrome grain, from this seed.
@@ -35,7 +35,7 @@ enum Target {
 }
 
 /// A stroke in progress on one layer.
-pub struct Reveal {
+pub(crate) struct Reveal {
     before: RgbaImage,
     target: Target,
     /// How far each pixel has been revealed so far, 0–1.
@@ -45,7 +45,7 @@ pub struct Reveal {
 }
 
 impl Reveal {
-    pub fn begin(layer: &RgbaImage, effect: Effect, settings: Settings) -> Reveal {
+    pub(crate) fn begin(layer: &RgbaImage, effect: Effect, settings: Settings) -> Reveal {
         let target = match effect {
             Effect::Blur(radius) => Target::Pixels(blur(layer, radius)),
             Effect::Noise(seed) => Target::Pixels(noise(layer, seed)),
@@ -65,7 +65,7 @@ impl Reveal {
 
     /// Moves the stroke to (`x`, `y`) in the layer's own pixels, and returns
     /// what changed there.
-    pub fn to(&mut self, layer: &mut RgbaImage, x: f32, y: f32) -> Rect {
+    pub(crate) fn to(&mut self, layer: &mut RgbaImage, x: f32, y: f32) -> Rect {
         let mut changed = Rect::sized(0, 0, 0, 0);
         let mut dabs = Vec::new();
         self.spacing.to(x, y, |x, y| dabs.push((x, y)));
@@ -115,12 +115,12 @@ fn mix(a: Rgba<u8>, b: Rgba<u8>, k: f32) -> Rgba<u8> {
     unpremultiply(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k))
 }
 
-pub fn premultiply(pixel: Rgba<u8>) -> [f32; 4] {
+pub(crate) fn premultiply(pixel: Rgba<u8>) -> [f32; 4] {
     let alpha = f32::from(pixel[3]) / 255.0;
     [f32::from(pixel[0]) * alpha, f32::from(pixel[1]) * alpha, f32::from(pixel[2]) * alpha, f32::from(pixel[3])]
 }
 
-pub fn unpremultiply(pixel: [f32; 4]) -> Rgba<u8> {
+pub(crate) fn unpremultiply(pixel: [f32; 4]) -> Rgba<u8> {
     let alpha = pixel[3].clamp(0.0, 255.0);
     if alpha < 0.5 {
         return Rgba([0; 4]);
@@ -145,7 +145,7 @@ pub fn unpremultiply(pixel: [f32; 4]) -> Rgba<u8> {
 /// in the cache, and then each strip of columns is gathered into a buffer of
 /// its own and has its three, the rows in bands and the strips on threads.
 /// The image goes through memory about twice.
-pub fn blur(image: &RgbaImage, sigma: f32) -> RgbaImage {
+pub(crate) fn blur(image: &RgbaImage, sigma: f32) -> RgbaImage {
     let (width, height) = (image.width() as usize, image.height() as usize);
     let mut blurred = RgbaImage::new(image.width(), image.height());
     if width == 0 || height == 0 {
@@ -308,7 +308,7 @@ fn add(sum: &mut [f32; 4], value: &[f32; 4], sign: f32) {
 /// its 1:1 amplitude at fit (`grain_survives_the_screen_at_fit`). [59]'s
 /// 4 × 4 cells assumed a box average, Zyme Draw's browser canvas, which
 /// keeps only about 0.38 of pixel grain at 0.38.
-pub fn noise(image: &RgbaImage, seed: u64) -> RgbaImage {
+pub(crate) fn noise(image: &RgbaImage, seed: u64) -> RgbaImage {
     const STRENGTH: i32 = 90;
     let mut rng = fastrand::Rng::with_seed(seed);
     let mut grained = image.clone();

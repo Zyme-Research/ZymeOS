@@ -1,0 +1,575 @@
+//! [`Panes`]: the window's one or two panes and which is active.
+
+use crate::*;
+
+/// The window's panes: one, or two side by side, and which is active.
+pub(crate) struct Panes {
+    /// The first is on the left. Never empty, never more than two.
+    pub(crate) panes: Vec<Browser>,
+    pub(crate) active: usize,
+    /// Where a new pane's thumbnails go: the same channel as the first's.
+    pub(crate) thumbnails: futures_channel::mpsc::UnboundedSender<thumbs::Done>,
+    /// Where the split is remembered; none while picking or saving.
+    pub(crate) settings: Option<PathBuf>,
+    /// What was last written there.
+    pub(crate) saved: Option<Settings>,
+    /// The panel on the right, of the active pane.
+    pub(crate) inspector: Inspector,
+    /// The tags of `~/Zyme`'s tree, for TAGS and the tag views, shared with
+    /// the panes and the inspector; and whether the tick follows them
+    /// (browsing only).
+    pub(crate) tagged: Rc<RefCell<Tagged>>,
+    pub(crate) follow_tags: bool,
+    /// The sidebar's TAGS, the same model every time.
+    pub(crate) tag_rows: Rc<VecModel<TagRow>>,
+    /// Pull, in the inspector: one at a time, for the window.
+    pub(crate) pull: Pull,
+    /// The apps' input and output folders, shared with the panes; and the
+    /// sidebar's folders outside `~/Zyme` among them, as last shown, the
+    /// same model every time.
+    pub(crate) roles: Rc<RefCell<Roles>>,
+    pub(crate) elsewhere: Vec<PathBuf>,
+    pub(crate) elsewhere_rows: Rc<VecModel<Place>>,
+    /// The sidebar's places, as the person arranged them, for every pane.
+    pub(crate) places: Places,
+    /// The sidebar's sections folded away.
+    pub(crate) folded: Folded,
+}
+
+impl Panes {
+    /// The window's panes, starting with `first`. Browsing, it shares the
+    /// tags of its `~/Zyme`; they're read when the tick follows them.
+    pub(crate) fn new(mut first: Browser, thumbnails: futures_channel::mpsc::UnboundedSender<thumbs::Done>) -> Self {
+        let tagged = Rc::new(RefCell::new(Tagged::new(first.zyme.clone())));
+        let roles = Rc::new(RefCell::new(Roles::new(first.zyme.clone())));
+        if first.picking.is_none() {
+            first.tagged = Some(Rc::clone(&tagged));
+            first.roles = Some(Rc::clone(&roles));
+        }
+        let inspector = Inspector::new(Thumbnailer::new(thumbnails.clone()), Rc::clone(&tagged));
+        let places = Places::new(first.places.clone());
+        Panes {
+            panes: vec![first],
+            active: 0,
+            thumbnails,
+            settings: None,
+            saved: None,
+            inspector,
+            tagged,
+            follow_tags: false,
+            tag_rows: Rc::new(VecModel::default()),
+            pull: Pull::new(),
+            roles,
+            elsewhere: Vec::new(),
+            elsewhere_rows: Rc::new(VecModel::default()),
+            places,
+            folded: Folded::default(),
+        }
+    }
+
+    pub(crate) fn active(&self) -> &Browser {
+        &self.panes[self.active]
+    }
+
+    pub(crate) fn active_mut(&mut self) -> &mut Browser {
+        &mut self.panes[self.active]
+    }
+
+    pub(crate) fn split(&self) -> bool {
+        self.panes.len() > 1
+    }
+
+    /// A pane beside the first, opened at `to`, or at home if that can't be
+    /// read (the reason stays, as an error).
+    pub(crate) fn add_pane(&mut self, to: &Location) {
+        let mut pane = self.panes[0].sibling(Thumbnailer::new(self.thumbnails.clone()));
+        if !pane.go_to(to, false) {
+            let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+            pane.open_dir(&home, false);
+        }
+        self.panes.push(pane);
+    }
+
+    /// F3: split, the new pane on the active one's folder, the active one
+    /// staying active; or back to one pane, the active one. Never while
+    /// picking or saving.
+    pub(crate) fn toggle_split(&mut self) {
+        if self.active().picking.is_some() {
+            return;
+        }
+        if self.split() {
+            let kept = self.panes.swap_remove(self.active);
+            self.panes = vec![kept];
+            self.active = 0;
+        } else {
+            let here = self.active().here();
+            self.add_pane(&here);
+        }
+    }
+
+    /// Where the window opens: the remembered split if there is one (never
+    /// while picking or saving), then the trash or `start` when asked for,
+    /// in the active pane. Without a remembered split, the one pane opens on
+    /// `start` or as it always has.
+    pub(crate) fn open(&mut self, remembered: Option<&Settings>, trash: bool, start: Option<PathBuf>, choosing: bool) {
+        let restored = remembered.and_then(Settings::split_panes).filter(|_| !choosing);
+        if let Some((places, active)) = restored {
+            let first = places[0].location();
+            if !self.panes[0].go_to(&first, false) {
+                let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+                self.panes[0].open_dir(&home, false);
+            }
+            self.add_pane(&places[1].location());
+            self.active = active;
+        }
+        // The trash, when asked for. Where it can't be listed, the error
+        // shows over the remembered folder, or the home folder.
+        let pane = self.active_mut();
+        let in_trash = trash && !choosing && pane.open_trash(false);
+        if !in_trash && (restored.is_none() || start.is_some()) {
+            pane.start_at(start, choosing);
+        }
+    }
+
+    /// What's remembered of the window as it is now.
+    pub(crate) fn snapshot(&self) -> Settings {
+        let first = &self.panes[0];
+        let views = first.layouts.as_ref().map(|layouts| layouts.borrow().clone()).unwrap_or_default();
+        let kept = Settings {
+            views,
+            size: first.size,
+            metadata_folded: self.inspector.meta_folded,
+            places: self.places.kept().map(<[Remembered]>::to_vec),
+            places_folded: self.folded.places,
+            elsewhere_folded: self.folded.elsewhere,
+            tags_folded: self.folded.tags,
+            other: self.saved.as_ref().map(|saved| saved.other.clone()).unwrap_or_default(),
+            ..Settings::default()
+        };
+        if !self.split() {
+            return kept;
+        }
+        let panes = self
+            .panes
+            .iter()
+            .map(|pane| if pane.in_trash { Remembered::Trash } else { Remembered::Folder(pane.dir.clone()) })
+            .collect();
+        Settings { split: true, panes, active: self.active, ..kept }
+    }
+
+    /// Browsing: the remembered folders' views and the picture size, before
+    /// anything opens.
+    pub(crate) fn recall(&mut self, remembered: Option<&Settings>) {
+        let pane = &mut self.panes[0];
+        pane.layouts =
+            Some(Rc::new(RefCell::new(remembered.map(|settings| settings.views.clone()).unwrap_or_default())));
+        if let Some(settings) = remembered {
+            pane.size = settings.size.clamp(*SIZES.start(), *SIZES.end());
+            self.inspector.meta_folded = settings.metadata_folded;
+            self.folded = Folded {
+                places: settings.places_folded,
+                elsewhere: settings.elsewhere_folded,
+                tags: settings.tags_folded,
+            };
+        }
+        self.keep_places(remembered.and_then(|settings| settings.places.clone()));
+    }
+
+    /// The places `files.json` kept, in every pane. The pickers show them
+    /// too, though they don't change them.
+    pub(crate) fn keep_places(&mut self, kept: Option<Vec<Remembered>>) {
+        self.places.keep(kept);
+        self.spread_places();
+    }
+
+    /// The places as they are now, in every pane's sidebar.
+    pub(crate) fn spread_places(&mut self) {
+        let shown = self.places.shown();
+        for pane in &mut self.panes {
+            pane.places.clone_from(&shown);
+            pane.stale = true;
+        }
+    }
+
+    /// The places are changed only while browsing.
+    pub(crate) fn arranging(&self) -> bool {
+        self.active().picking.is_none()
+    }
+
+    /// The folder "Add to Places" adds from a folder's menu, in the active
+    /// pane: the one selected folder, or with nothing selected the open
+    /// folder; not one that's a place already.
+    pub(crate) fn place_target(&self) -> Option<PathBuf> {
+        let pane = self.active();
+        if !self.arranging() || !pane.in_folder() {
+            return None;
+        }
+        let target = match pane.selection.len() {
+            0 => pane.dir.clone(),
+            1 => pane.single_selection().filter(|path| pane.entry(path).is_some_and(|entry| entry.dir))?,
+            _ => return None,
+        };
+        (!self.places.has(&target)).then_some(target)
+    }
+
+    /// `dir` added to the places, said in the bottom bar (the section may
+    /// be folded away).
+    pub(crate) fn add_place(&mut self, dir: &Path) {
+        if !self.arranging() {
+            return;
+        }
+        let name = self.places.name(&Location::Folder(dir.to_owned()));
+        let note = if self.places.add(dir) {
+            self.spread_places();
+            format!("added {name} to Places")
+        } else {
+            format!("{name} is in Places already")
+        };
+        self.active_mut().note = note;
+    }
+
+    /// "Add to Places" in a folder's menu.
+    pub(crate) fn add_chosen_place(&mut self) {
+        if let Some(dir) = self.place_target() {
+            self.add_place(&dir);
+        }
+    }
+
+    /// "Add to Places" on step `index` of pane `pane`'s path.
+    pub(crate) fn add_crumb_place(&mut self, pane: usize, index: usize) {
+        let Some(browser) = self.panes.get(pane).filter(|browser| browser.in_folder()) else { return };
+        if let Some((_, dir)) = browser.crumbs().into_iter().nth(index) {
+            self.add_place(&dir);
+        }
+    }
+
+    /// "Remove from Places" on the place at `index`.
+    pub(crate) fn remove_place(&mut self, index: usize) {
+        if self.arranging() && self.places.remove(index) {
+            self.spread_places();
+        }
+    }
+
+    /// The place at `from` dragged to `to` in the list.
+    pub(crate) fn move_place(&mut self, from: usize, to: usize) {
+        if self.arranging() && self.places.reorder(from, to) {
+            self.spread_places();
+        }
+    }
+
+    /// "Restore default places" on the PLACES heading.
+    pub(crate) fn restore_places(&mut self) {
+        if self.arranging() {
+            self.places.restore();
+            self.spread_places();
+        }
+    }
+
+    /// A sidebar heading clicked: its section folded or unfolded.
+    pub(crate) fn toggle_section(&mut self, section: &str) {
+        let folded = match section {
+            "places" => &mut self.folded.places,
+            "elsewhere" => &mut self.folded.elsewhere,
+            "tags" => &mut self.folded.tags,
+            _ => return,
+        };
+        *folded = !*folded;
+    }
+
+    /// The slider: every pane's grid, at once.
+    pub(crate) fn set_size(&mut self, size: u32) {
+        for pane in &mut self.panes {
+            pane.size = size.clamp(*SIZES.start(), *SIZES.end());
+            pane.request_thumbnails();
+        }
+    }
+
+    /// A large view was read: to the pane showing it.
+    pub(crate) fn view_done(&mut self, view: View) {
+        if let Some(pane) = self.panes.iter_mut().find(|pane| pane.viewing.as_ref() == Some(&view.0)) {
+            pane.view_done(view);
+        }
+    }
+
+    /// Writes down the split and where the panes are, when that changed.
+    /// Failing to is no reason to stop browsing, so it's quiet.
+    pub(crate) fn remember(&mut self) {
+        let Some(path) = &self.settings else { return };
+        let now = self.snapshot();
+        if self.saved.as_ref() != Some(&now) && now.save(path).is_ok() {
+            self.saved = Some(now);
+        }
+    }
+
+    /// The poll: the tags first, when followed, so a tag view gathers what
+    /// they say now; then every pane. True when the tag list changed or any
+    /// pane read its folder (or tag) again.
+    pub(crate) fn follow_disk(&mut self) -> bool {
+        let listed = self.follow_tags && self.tagged.borrow_mut().refresh();
+        let assigned = self.roles.borrow_mut().refresh();
+        if assigned {
+            self.restyle();
+        }
+        let changed = self.panes.iter_mut().fold(false, |any, pane| pane.follow_disk() | any);
+        if changed {
+            self.inspector.forget();
+        }
+        changed || listed || assigned
+    }
+
+    /// `io.json` changed: every pane's rows and places are made again, with
+    /// the badges as they are now.
+    pub(crate) fn restyle(&mut self) {
+        for pane in &mut self.panes {
+            pane.stale = true;
+        }
+    }
+
+    /// The folder "Use as … for ▸" is for, in the active pane: the one
+    /// selected folder, or with nothing selected the open folder; a folder
+    /// of your own, browsing, in a folder (not the trash or a tag view).
+    pub(crate) fn io_target(&self) -> Option<PathBuf> {
+        let pane = self.active();
+        if pane.picking.is_some() || !pane.in_folder() {
+            return None;
+        }
+        let target = match pane.selection.len() {
+            0 => pane.dir.clone(),
+            1 => pane.single_selection().filter(|path| pane.entry(path).is_some_and(|entry| entry.dir))?,
+            _ => return None,
+        };
+        self.roles.borrow().own(&target).then_some(target)
+    }
+
+    /// The apps "Use as input (or output) for ▸" lists, as it opens.
+    pub(crate) fn app_items(&self, role: Role) -> Vec<ZMenuItem> {
+        self.io_target().map(|dir| self.roles.borrow().apps(&dir, role)).unwrap_or_default()
+    }
+
+    /// An app chosen there: its input (or output) is now the target folder,
+    /// and the badges move at once.
+    pub(crate) fn use_as(&mut self, role: Role, slug: &str) {
+        let Some(dir) = self.io_target() else { return };
+        let set = self.roles.borrow_mut().set(slug, role, dir);
+        match set {
+            Ok(()) => self.restyle(),
+            Err(err) => self.active_mut().error = err,
+        }
+    }
+
+    /// A folder in the sidebar's section of app folders outside `~/Zyme`,
+    /// opened in the active pane.
+    pub(crate) fn go_elsewhere(&mut self, index: usize) {
+        if let Some(dir) = self.elsewhere.get(index).cloned() {
+            self.active_mut().open_dir(&dir, true);
+        }
+    }
+
+    /// The tags edited: tag views gather again, keeping their selection
+    /// where it's still there.
+    pub(crate) fn regather(&mut self) {
+        for pane in &mut self.panes {
+            if pane.tag.is_some() {
+                pane.reload(None);
+            }
+        }
+    }
+
+    /// The inspector's "show in folder": from a tag view, the one selected
+    /// picture's own folder, with it selected.
+    pub(crate) fn show_in_folder(&mut self) {
+        let pane = self.active_mut();
+        if pane.tag.is_none() {
+            return;
+        }
+        let Some(path) = pane.single_selection() else { return };
+        if let Some(dir) = path.parent()
+            && pane.open_dir(dir, true)
+        {
+            pane.select_only(path);
+        }
+    }
+
+    /// The info button and I: the inspector shown or hidden from now on.
+    pub(crate) fn toggle_inspector(&mut self) {
+        self.inspector.toggle(&self.panes[self.active]);
+    }
+
+    /// The inspector's METADATA heading: folded or unfolded, from now on.
+    pub(crate) fn toggle_metadata(&mut self) {
+        self.inspector.toggle_metadata();
+    }
+
+    /// A tag typed in the inspector, for the active pane's selected pictures.
+    pub(crate) fn add_tag(&mut self, typed: &str) {
+        self.inspector.add_tag(&mut self.panes[self.active], typed);
+        self.regather();
+    }
+
+    pub(crate) fn remove_tag(&mut self, tag: &str) {
+        self.inspector.remove_tag(&mut self.panes[self.active], tag);
+        self.regather();
+    }
+
+    /// The inspector's pull button, into the active pane's folder.
+    pub(crate) fn start_pull(&mut self, typed: &str) {
+        self.pull.start(&mut self.panes[self.active], typed, false);
+    }
+
+    /// Yes to the bottom bar's question: a pull into a hidden folder starts
+    /// here, anything else is the active pane's.
+    pub(crate) fn confirmed(&mut self) {
+        let pane = &mut self.panes[self.active];
+        match pane.asking.take() {
+            Some(Ask::Pull(count)) => self.pull.start(pane, &count.to_string(), true),
+            asked => {
+                pane.asking = asked;
+                pane.confirmed();
+            }
+        }
+    }
+
+    /// What the pull's thread reported: a picture that landed shows at once
+    /// in every pane on its folder, a failure in the active pane's bottom
+    /// bar.
+    pub(crate) fn pull_event(&mut self, event: crate::pull::Event) {
+        match self.pull.event(event, &self.tagged) {
+            Ok(Some(dir)) => {
+                for pane in &mut self.panes {
+                    if pane.in_folder() && pane.dir == dir {
+                        pane.follow_disk();
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(err) => self.active_mut().error = err,
+        }
+    }
+
+    /// What a drop in pane `pane` on target `kind` number `index` means, for
+    /// what the active pane is dragging (a drag starts with a press, which
+    /// makes its pane the active one). Places belong to no pane.
+    pub(crate) fn drop_onto(
+        &mut self,
+        pane: usize,
+        kind: &str,
+        index: usize,
+        paths: Vec<PathBuf>,
+        how: Paste,
+    ) -> Option<Transfer> {
+        // The PLACES heading adds the folders among them; nothing moves.
+        if kind == "places" {
+            for dir in paths.iter().filter_map(|path| places::placeable(path)) {
+                self.add_place(&dir);
+            }
+            return None;
+        }
+        let target = if kind == "place" { self.active } else { pane };
+        let landing = self.panes.get(target)?.landing(kind, index)?;
+        self.active_mut().drop_onto(paths, landing, how)
+    }
+
+    /// A copy or move started in pane `source` finished: `done` tells that
+    /// pane, and the other one reads its folder again, with what landed
+    /// selected if it landed there.
+    pub(crate) fn finished(
+        &mut self,
+        source: usize,
+        result: Result<Pasted, String>,
+        done: impl FnOnce(&mut Browser, Result<Pasted, String>),
+    ) {
+        let landed = result.as_ref().map(|pasted| pasted.landed.as_slice()).unwrap_or_default();
+        for (index, pane) in self.panes.iter_mut().enumerate() {
+            if index == source {
+                continue;
+            }
+            let here = pane.in_folder() && landed.first().and_then(|path| path.parent()) == Some(pane.dir.as_path());
+            pane.reload(here.then(|| landed.to_vec()));
+        }
+        if let Some(pane) = self.panes.get_mut(source) {
+            done(pane, result);
+        }
+    }
+
+    /// Pushes every pane to the window, then the rest of it from the active
+    /// one.
+    pub(crate) fn present(&mut self, app: &App) {
+        app.set_split(self.split());
+        app.set_active_pane(self.active as i32);
+        for (slot, pane) in self.panes.iter_mut().enumerate() {
+            pane.present_pane(app, slot);
+        }
+        if !self.split() {
+            app.set_second_rows(ModelRc::default());
+            app.set_second_crumbs(ModelRc::default());
+        }
+        self.inspector.present(app, &mut self.panes[self.active]);
+        self.pull.present(app, &self.panes[self.active]);
+        self.active_mut().present_window(app);
+        // TAGS: every tag in ~/Zyme's tree, the active pane's marked.
+        let current = self.active().tag.as_deref();
+        let rows: Vec<TagRow> = if self.follow_tags {
+            self.tagged
+                .borrow()
+                .listed()
+                .iter()
+                .map(|listed| TagRow {
+                    name: listed.name.as_str().into(),
+                    count: listed.count.to_string().into(),
+                    current: current.is_some_and(|tag| zyme_filing::tags::same(tag, &listed.name)),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !self.tag_rows.iter().eq(rows.iter().cloned()) {
+            self.tag_rows.set_vec(rows);
+        }
+        app.set_tags(ModelRc::from(Rc::clone(&self.tag_rows)));
+        self.present_roles(app);
+        app.set_places_open(!self.folded.places);
+        app.set_elsewhere_open(!self.folded.elsewhere);
+        app.set_tags_open(!self.folded.tags);
+        app.set_can_add_place(self.place_target().is_some());
+        app.set_places_default(self.places.is_default());
+    }
+
+    /// The badges' menus, the inspector's input and output with nothing
+    /// selected, and the sidebar's app folders outside `~/Zyme`.
+    pub(crate) fn present_roles(&mut self, app: &App) {
+        let target = self.io_target();
+        let roles = self.roles.borrow();
+        app.set_io_menu(target.is_some());
+        app.set_has_apps(roles.has_apps(Role::Output));
+        app.set_has_input_apps(roles.has_apps(Role::Input));
+        let here = target.filter(|_| self.active().selection.is_empty());
+        app.set_info_io(here.is_some());
+        let (inputs, outputs) =
+            here.map(|dir| (roles.said(&dir, Role::Input), roles.said(&dir, Role::Output))).unwrap_or_default();
+        app.set_info_inputs(inputs.into());
+        app.set_info_outputs(outputs.into());
+        let elsewhere = roles.elsewhere();
+        let pane = self.active();
+        let rows: Vec<Place> = elsewhere
+            .iter()
+            .map(|dir| Place {
+                name: dir
+                    .file_name()
+                    .map_or_else(|| dir.display().to_string(), |name| name.to_string_lossy().into_owned())
+                    .into(),
+                current: pane.in_folder() && pane.dir == *dir,
+                accepts: false,
+                trash: false,
+                gone: false,
+                inputs: roles.said(dir, Role::Input).into(),
+                outputs: roles.said(dir, Role::Output).into(),
+            })
+            .collect();
+        drop(roles);
+        self.elsewhere = elsewhere;
+        if !self.elsewhere_rows.iter().eq(rows.iter().cloned()) {
+            self.elsewhere_rows.set_vec(rows);
+        }
+        app.set_elsewhere(ModelRc::from(Rc::clone(&self.elsewhere_rows)));
+    }
+}

@@ -1,0 +1,37 @@
+[package]
+name = "zyme-filing"
+version = "0.1.0"
+description = "The shared half of Zyme's file browser: listing, file operations, the shared clipboard, tags, metadata and lineage"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# No UI toolkit and no network: the desktop, Look, Viz and Z link this, never
+# the Files app.
+[dependencies]
+# Places (home, the trash's folder) and the shared clipboard's file, on every
+# platform.
+dirs.workspace = true
+# Delete moves to the trash: the freedesktop spec on Linux, the Recycle Bin and
+# the Bin on Windows and macOS.
+trash = "5"
+# Opening a file hands it to the platform's default app where the freedesktop
+# MIME apps lists (on Linux) find none.
+open = "5"
+# A listing's times, as people read them.
+chrono.workspace = true
+# Which directories are bundles, as the thumbnails see them.
+zyme-thumbs.workspace = true
+# Lineage: derived_from, read from .zyme manifests.
+zyme-format.workspace = true
+# Metadata: the text chunks a PNG carries (ComfyUI's and A1111's recipes
+# among them); a JPEG's EXIF, XMP and comment are read by hand (`metadata`).
+png.workspace = true
+# A folder renamed or moved is followed in the central input/output config;
+# the `derived` records in `.zyme-library.json` share its type and writer.
+zyme-io.workspace = true
+# The shared clipboard and the tags: small JSON files every Zyme process reads.
+serde.workspace = true
+serde_json.workspace = true
+
+# A library, not a package: zbuild only packages crates with [package.metadata.deb].

@@ -119,7 +119,8 @@ pub enum SelectKey {
 
 impl SelectKey {
     /// Every one, in the order an app's panel offers them.
-    pub const ALL: [SelectKey; 8] = [
+    #[cfg(test)]
+    pub(crate) const ALL: [SelectKey; 8] = [
         SelectKey::All,
         SelectKey::Deselect,
         SelectKey::Invert,

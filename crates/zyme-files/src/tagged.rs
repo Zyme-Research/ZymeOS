@@ -4,7 +4,7 @@
 //! 2026-10-23: the library merges into Files).
 //!
 //! The files are the truth: each folder's hidden `.zyme-library.json`
-//! (`zyme_files::tags`). Once a second `~/Zyme` and the folders under it are
+//! (`zyme_filing::tags`). Once a second `~/Zyme` and the folders under it are
 //! walked (breadth first, outside hidden folders and bundles, links not
 //! followed, up to [`MAX_FOLDERS`], the library's cap), and a folder's tag
 //! file is read again only when its time or size changed, so the tick reads
@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use zyme_files::tags::{self, FolderTags, Listed};
+use zyme_filing::tags::{self, FolderTags, Listed};
 
 /// The most folders the walk gathers, so a deep `~/Zyme` can't stall the
 /// window: the library's cap.

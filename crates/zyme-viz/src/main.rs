@@ -35,7 +35,7 @@ use look::{Grid, Look};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use zyme_canvas::Arrange;
 use zyme_canvas::keys::{self as canvas_keys, HeldKey, Modifier};
-use zyme_files::clipboard::Clipboard;
+use zyme_filing::clipboard::Clipboard;
 use zyme_io::{AppIo, Config};
 
 slint::include_modules!();

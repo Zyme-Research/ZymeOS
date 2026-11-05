@@ -27,14 +27,14 @@ updated: 2026-11-04
 - **A full-width taskbar in the shape of Windows 10's,** 44px, the Zyme logo as the start button at bottom left. **Nothing is pinned:** a cell exists only while its app has a window.
 - **The taskbar follows the compositor's window list** (`wlr-foreign-toplevel-management`): one cell per app, the rule marking focus, a click focusing the app's newest window. Where the protocol is missing (macOS, Windows, X11) it tracks the processes the shell started. *The contained world has no compositor, so it needs that path anyway.*
 - **Desktop language v0** (the Paper file *ZymeOS Desktop Design*): ground `#1A1A1A`, ink `#E9E9E3`, one 1px line, zero radius, interaction on the border, one alarm hue `#A9FF00`.
-- **The desktop never overwrites,** through `zyme_files::ops`, as Files doesn't. **The launcher and the Trash are never renamed, copied or trashed.**
+- **The desktop never overwrites,** through `zyme_filing::ops`, as Files doesn't. **The launcher and the Trash are never renamed, copied or trashed.**
 - **Hold Ctrl before dragging to copy** (#44). *wlroots tells no client about keys during a Wayland drag, so Ctrl pressed mid-drag can't be seen* (`core/drag-and-drop.md` §2).
 
 ## 3. Leaning
 
 - **Inter** for UI text and **JetBrains Mono** for glyphs, numbers and the clock, both embedded in the binary. *Inter hasn't been confirmed.*
 - **Icons' positions in a hidden `~/Desktop/.zyme-desktop.json`**, written only once something has been arranged.
-- **Polling, not watching:** the Desktop folder and the Trash's state are read on a one-second tick (`zyme_files::listing::Stamp`, shared with Files).
+- **Polling, not watching:** the Desktop folder and the Trash's state are read on a one-second tick (`zyme_filing::listing::Stamp`, shared with Files).
 - **Errors go to stderr,** as every shell error does.
 - **The wallpaper follows Settings ▸ Background** ([147], #222): `settings.json`'s `background` area, read through `zyme-settings`' library (the workspace links it without the app feature, as `zyme-session` does). Every 500 ms (as `zyme-session --follow`) it `stat`s the file and looks at the wallpaper surface's size; when what's drawn changes (Zyme's own, a colour, or a picture with its fit and colour; for a picture, also the screen's size) it redraws. A colour or Zyme's own applies at once; a picture goes to a thread of its own, which decodes it with the thumbnailer's decoder (rasters and `.zyme`, flattened), fits it at the screen's size in physical pixels (Catmull-Rom resize; Fill covers and crops, Fit letterboxes, Centre at its own size, Tile from the top left) onto a clear image, and hands it back; the UI draws it 1:1 over the colour, which shows where the picture doesn't reach. Only the newest request waiting is decoded, and a result older than the newest asked for is dropped. A picture that can't be read shows the colour (and says why on stderr). The same in both shapes, so the contained world follows it too.
 
@@ -72,8 +72,8 @@ updated: 2026-11-04
 - **Desktop icons.** The launcher first (Files' glyph `Fi`, labelled Files; Open runs `zyme-files ~/Zyme`; saved under `"library"` in the layout, an old `"pool"` cell read in its place), the Trash after it (a hairline bin, empty or full; Open runs `zyme-files --trash`; Empty trash asked first), then the platform's Desktop folder (`~/Desktop` or the XDG user dir, dot-files hidden) on a snapping grid of 104px cells (96px tiles, 24px margin). Thumbnails from `zyme-thumbs`, a folder glyph, or the kind as type.
 - **Arranging.** Icons drag where you want them (a selection moves together, keeping its shape) and snap to the nearest free cell; they never overlap. A saved cell off a smaller screen is drawn at the nearest free one that fits. A band on bare wallpaper selects (Ctrl adds).
 - **Moving files.** Dragging onto a folder lights it and moves into it (Ctrl held before dragging copies); onto the Trash, to the trash. A folder into itself is refused; across disks it copies then deletes.
-- **Opening.** Double-click opens folders in Files and files in their default app (`zyme_files::opener`: pictures in Look, text in mousepad).
-- **Menus and keys.** The shared `ZMenu`. On wallpaper: New folder (made at the cell nearest the right-click, renamed inline) and Paste. On icons: Open, Rename, Copy, Cut, Move to trash. Enter, Ctrl+C/X/V, F2 and Delete do the same while the desktop has the keyboard. The file clipboard is Files' (`zyme_files::clipboard`).
+- **Opening.** Double-click opens folders in Files and files in their default app (`zyme_filing::opener`: pictures in Look, text in mousepad).
+- **Menus and keys.** The shared `ZMenu`. On wallpaper: New folder (made at the cell nearest the right-click, renamed inline) and Paste. On icons: Open, Rename, Copy, Cut, Move to trash. Enter, Ctrl+C/X/V, F2 and Delete do the same while the desktop has the keyboard. The file clipboard is Files' (`zyme_filing::clipboard`).
 - **Drops from other programs** (`--panels`, #34): the wallpaper takes `text/uri-list` drags through the Wayland data device; the folder or Trash under the pointer lights, else the landing cell is boxed. It moves when the source allows, else copies.
 - **Drags out** (`--panels`, #44, 0.7.0): an icon drag past its threshold becomes a real Wayland drag of the files (never the launcher or Trash); back over the wallpaper it carries on as a desktop drag; refused or called off, the icons snap back.
 
@@ -83,7 +83,7 @@ updated: 2026-11-04
 - Desktop icons, arranging, menus, rename and the shared clipboard (October 2026).
 - Drops from other programs (#34); drags out (#44, 0.7.0).
 - The Pool's folder on the desktop, then the library's launcher, then Files' (#50; #74, 0.9.0).
-- Files opens pictures in Look and text in mousepad through `zyme_files::opener` (#184); `StartupWMClass` read as the app's id (0.9.1).
+- Files opens pictures in Look and text in mousepad through `zyme_filing::opener` (#184); `StartupWMClass` read as the app's id (0.9.1).
 - The wallpaper follows Settings ▸ Background (#222, 0.10.0).
 - Measured: ~340 MB resident in panels mode against ~200 MB windowed (debug build, 13 October 2026); a release build on a Pi is the real number.
 
@@ -91,7 +91,7 @@ updated: 2026-11-04
 
 - **distro:** `zyme-session` starts Wayfire, which starts `zyme-shell --panels` (`core/distro.md`).
 - **settings:** the wallpaper follows `settings.json`'s `background` area (`apps/settings.md`).
-- **files:** the desktop uses `zyme_files::{listing, ops, clipboard, opener}` without the `pull` feature (`apps/files.md`).
+- **files:** the desktop uses `zyme_filing::{listing, ops, clipboard, opener}`, Files' shared half, not the app (`apps/files.md`).
 - **thumbnails:** `zyme-thumbs`, the cache Files shares.
 - **drag-and-drop:** the wallpaper as a drop target and a drag source (`core/drag-and-drop.md`).
 - **app-template:** `zyme-app`'s tokens and `ZMenu`.

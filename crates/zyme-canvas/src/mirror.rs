@@ -52,7 +52,7 @@ impl Axis {
 
     /// The flips Mirror duplicate makes copies with, the original being
     /// `Flip::NONE`.
-    pub fn flips(self) -> &'static [Flip] {
+    pub(crate) fn flips(self) -> &'static [Flip] {
         const ACROSS: Flip = Flip { across: true, down: false };
         const DOWN: Flip = Flip { across: false, down: true };
         const BOTH: Flip = Flip { across: true, down: true };
@@ -64,7 +64,7 @@ impl Axis {
     }
 
     /// Whether the guide runs up and down the middle, and across it.
-    pub fn lines(self) -> (bool, bool) {
+    pub(crate) fn lines(self) -> (bool, bool) {
         (self != Axis::Horizontal, self != Axis::Vertical)
     }
 }
@@ -78,20 +78,20 @@ pub struct Flip {
 }
 
 impl Flip {
-    pub const NONE: Flip = Flip { across: false, down: false };
+    pub(crate) const NONE: Flip = Flip { across: false, down: false };
 
     /// What takes a layer flipped as `self` to one flipped as `other`:
     /// each flip undoes itself, so it's the ones that differ.
-    pub fn to(self, other: Flip) -> Flip {
+    pub(crate) fn to(self, other: Flip) -> Flip {
         Flip { across: self.across != other.across, down: self.down != other.down }
     }
 
-    pub fn is_none(self) -> bool {
+    pub(crate) fn is_none(self) -> bool {
         self == Flip::NONE
     }
 
     /// `pixels` flipped.
-    pub fn pixels(self, pixels: &RgbaImage) -> RgbaImage {
+    pub(crate) fn pixels(self, pixels: &RgbaImage) -> RgbaImage {
         match (self.across, self.down) {
             (false, false) => pixels.clone(),
             (true, false) => imageops::flip_horizontal(pixels),
@@ -111,7 +111,7 @@ impl Flip {
 
     /// A mask on a layer `size` big, flipped with it: its pixels and its
     /// bounds within the layer, its default and its switch as they were.
-    pub fn mask(self, mask: &Mask, size: (u32, u32)) -> Mask {
+    pub(crate) fn mask(self, mask: &Mask, size: (u32, u32)) -> Mask {
         let (width, height) = mask.pixels().dimensions();
         let x = if self.across { size.0 as i32 - mask.x - width as i32 } else { mask.x };
         let y = if self.down { size.1 as i32 - mask.y - height as i32 } else { mask.y };
@@ -122,7 +122,7 @@ impl Flip {
 
     /// Where a layer covering `rect` lands flipped across the centre of a
     /// canvas `canvas` big: its corner.
-    pub fn place(self, rect: Rect, canvas: (u32, u32)) -> (i32, i32) {
+    pub(crate) fn place(self, rect: Rect, canvas: (u32, u32)) -> (i32, i32) {
         let x = if self.across { canvas.0 as i32 - rect.x1 } else { rect.x0 };
         let y = if self.down { canvas.1 as i32 - rect.y1 } else { rect.y0 };
         (x, y)
@@ -131,7 +131,7 @@ impl Flip {
     /// `twin` made `layer` flipped across the centre of a canvas `canvas`
     /// big: its pixels, its mask and its place. Its name, blend, opacity,
     /// visibility and lineage stay its own. True if anything changed.
-    pub fn onto(self, layer: &Layer, canvas: (u32, u32), twin: &mut Layer) -> bool {
+    pub(crate) fn onto(self, layer: &Layer, canvas: (u32, u32), twin: &mut Layer) -> bool {
         let size = layer.pixels().dimensions();
         let rect = Rect::sized(layer.props.x, layer.props.y, size.0, size.1);
         let pixels = self.pixels(layer.pixels());
@@ -183,13 +183,13 @@ pub(crate) struct Links {
 }
 
 impl Links {
-    pub fn get(&self, index: usize) -> Option<Twin> {
+    pub(crate) fn get(&self, index: usize) -> Option<Twin> {
         self.twins.get(index).copied().flatten()
     }
 
     /// The other layers in `index`'s group, with the flip that takes
     /// `index` to each, of the `count` layers there are.
-    pub fn of(&self, index: usize, count: usize) -> Vec<(usize, Flip)> {
+    pub(crate) fn of(&self, index: usize, count: usize) -> Vec<(usize, Flip)> {
         let Some(me) = self.get(index) else { return Vec::new() };
         self.twins
             .iter()
@@ -202,7 +202,7 @@ impl Links {
     }
 
     /// A new group of `members` (index and flip).
-    pub fn link(&mut self, members: &[(usize, Flip)]) {
+    pub(crate) fn link(&mut self, members: &[(usize, Flip)]) {
         let group = self.next;
         self.next = self.next.wrapping_add(1);
         for &(index, flip) in members {
@@ -214,19 +214,19 @@ impl Links {
     }
 
     /// A layer went in at `index`, unlinked.
-    pub fn inserted(&mut self, index: usize) {
+    pub(crate) fn inserted(&mut self, index: usize) {
         if index <= self.twins.len() {
             self.twins.insert(index, None);
         }
     }
 
     /// The layer at `from` moved to `to` in the stack, its link with it.
-    pub fn moved(&mut self, from: usize, to: usize) {
+    pub(crate) fn moved(&mut self, from: usize, to: usize) {
         crate::piece::move_slot(&mut self.twins, from, to);
     }
 
     /// The layer at `index` is gone, and its link with it.
-    pub fn removed(&mut self, index: usize) {
+    pub(crate) fn removed(&mut self, index: usize) {
         if index < self.twins.len() {
             self.twins.remove(index);
         }
@@ -235,7 +235,7 @@ impl Links {
 
     /// The layer at `index` keeps its place but leaves its group: its
     /// pixels are no longer its twins' (a merge, [103]).
-    pub fn unlink(&mut self, index: usize) {
+    pub(crate) fn unlink(&mut self, index: usize) {
         if let Some(twin) = self.twins.get_mut(index) {
             *twin = None;
         }
@@ -243,7 +243,7 @@ impl Links {
     }
 
     /// Every link is gone: the document was replaced.
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.twins.clear();
     }
 

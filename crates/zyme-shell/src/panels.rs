@@ -24,10 +24,8 @@
 //! motion, so the in-surface drag carries on as if nothing happened.
 
 use std::cell::{Cell, RefCell};
-use std::ffi::OsString;
 use std::io::Read as _;
-use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
@@ -66,7 +64,8 @@ use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_client::protocol::wl_data_source::WlDataSource;
 use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface::WlSurface};
 use wayland_client::{Connection, Proxy, QueueHandle};
-use zyme_files::ops::Paste;
+use zyme_filing::ops::Paste;
+use zyme_io::{file_uri, uri_list};
 
 /// Where a panel sits. Sizes are logical pixels.
 #[derive(Clone, Copy)]
@@ -264,66 +263,6 @@ fn paste_for(action: DndAction) -> Option<Paste> {
 /// move, or copy for receivers that only copy.
 fn drag_actions(copy: bool) -> DndAction {
     if copy { DndAction::Copy } else { DndAction::Move | DndAction::Copy }
-}
-
-/// A local path as a `file://` URI, the inverse of [`local_path`]: every
-/// byte but unreserved ones and `/` is `%XX`-escaped, so spaces, `%`, `#`
-/// and non-UTF-8 names survive the trip.
-fn file_uri(path: &Path) -> String {
-    let mut uri = String::from("file://");
-    for &byte in path.as_os_str().as_bytes() {
-        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
-            uri.push(char::from(byte));
-        } else {
-            uri.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    uri
-}
-
-/// `text/uri-list` (RFC 2483) to local paths: `#` lines are comments, and
-/// only `file:` URIs on this machine count (no host, or `localhost`), with
-/// `%XX` unescaped. A browser's `https://` links are left out.
-fn uri_list(text: &str) -> Vec<PathBuf> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .filter_map(local_path)
-        .collect()
-}
-
-fn local_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file:")?;
-    let path = match rest.strip_prefix("//") {
-        Some(after) => {
-            let at = after.find('/')?;
-            let (host, path) = after.split_at(at);
-            if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) {
-                return None;
-            }
-            path
-        }
-        None => rest,
-    };
-    if !path.starts_with('/') {
-        return None;
-    }
-    let bytes = path.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while let Some(&byte) = bytes.get(i) {
-        if byte == b'%'
-            && let Some(hex) = path.get(i + 1..i + 3)
-            && let Ok(decoded) = u8::from_str_radix(hex, 16)
-        {
-            out.push(decoded);
-            i += 3;
-        } else {
-            out.push(byte);
-            i += 1;
-        }
-    }
-    Some(PathBuf::from(OsString::from_vec(out)))
 }
 
 /// Connects to the compositor and makes this the Slint platform. Fails when
@@ -1433,6 +1372,9 @@ delegate_data_device!(Wl);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt as _;
+    use std::path::Path;
 
     fn typed(keysym: Keysym, utf8: Option<&str>) -> Option<SharedString> {
         key_text(&KeyEvent { time: 0, raw_code: 0, keysym, utf8: utf8.map(str::to_owned) })

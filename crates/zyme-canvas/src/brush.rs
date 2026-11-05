@@ -5,7 +5,7 @@
 /// keep a solid core of `0.25 × (1 − softness)` of the radius and fall off
 /// as `(1 − t)^(1 + 2 × softness)` beyond it; a softness of 0 is a hard,
 /// antialiased disc.
-pub fn dab_alpha(d: f32, r: f32, softness: f32) -> f32 {
+pub(crate) fn dab_alpha(d: f32, r: f32, softness: f32) -> f32 {
     if softness <= 0.0 {
         return (r - d + 0.5).clamp(0.0, 1.0);
     }
@@ -23,7 +23,7 @@ pub fn dab_alpha(d: f32, r: f32, softness: f32) -> f32 {
 /// Places dabs every `interval` pixels along the pointer's path, carrying the
 /// distance over between pointer events so spacing doesn't depend on how
 /// fast they arrive.
-pub struct Spacing {
+pub(crate) struct Spacing {
     interval: f32,
     last: Option<(f32, f32)>,
     /// Distance travelled since the last dab.
@@ -31,13 +31,13 @@ pub struct Spacing {
 }
 
 impl Spacing {
-    pub fn new(interval: f32) -> Spacing {
+    pub(crate) fn new(interval: f32) -> Spacing {
         Spacing { interval: interval.max(1.0), last: None, since: 0.0 }
     }
 
     /// Moves to (`x`, `y`), calling `dab` at each place a dab falls. The
     /// first point is always a dab.
-    pub fn to(&mut self, x: f32, y: f32, mut dab: impl FnMut(f32, f32)) {
+    pub(crate) fn to(&mut self, x: f32, y: f32, mut dab: impl FnMut(f32, f32)) {
         let Some((lx, ly)) = self.last else {
             self.last = Some((x, y));
             dab(x, y);
@@ -61,8 +61,8 @@ impl Spacing {
 /// The brush sizes, in screen pixels: one range for the slider, the keys and
 /// Shift + drag (`core/app-feel.md` §3.3). An app's size slider carries the
 /// same two numbers.
-pub const MIN_SIZE: f32 = 6.0;
-pub const MAX_SIZE: f32 = 300.0;
+pub(crate) const MIN_SIZE: f32 = 6.0;
+pub(crate) const MAX_SIZE: f32 = 300.0;
 
 /// A brush's settings, fixed for the length of a stroke.
 #[derive(Debug, Clone, Copy, PartialEq)]

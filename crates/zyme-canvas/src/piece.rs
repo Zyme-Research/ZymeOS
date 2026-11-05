@@ -29,7 +29,7 @@ const CASCADE: i32 = 36;
 /// A pixel at this alpha or below (25 of 255, just under 10%) doesn't count
 /// as the layer showing there, for Move's picking ([129]): a soft edge's
 /// faint fringe, or a near-clear wash, lets the click through.
-pub const PICK_ALPHA: u8 = 25;
+pub(crate) const PICK_ALPHA: u8 = 25;
 
 /// How far a blur adjustment layer ([133]) may reach, in canvas pixels,
 /// and still be drawn exactly while its mask is painted: past it, the
@@ -40,7 +40,7 @@ pub const PICK_ALPHA: u8 = 25;
 /// on the mask costs about 6 ms drawn exactly at a reach of 8 and 11 ms at
 /// 24, and about 3 ms from the averaged-down effect at any reach, so up to
 /// 24 the strokes stay exact and within a frame.
-pub const EXACT_REACH: u32 = 24;
+pub(crate) const EXACT_REACH: u32 = 24;
 
 /// Where the top layer landed: the centre of its landing slot and the
 /// rectangle it covered then. While it still covers that, it hasn't been
@@ -408,7 +408,7 @@ impl Piece {
     /// edge hangs off it, as a layer moved there does. With undo on it's one
     /// step, which keeps only the two sizes and the shift. Nothing happens
     /// during a gesture, or for the size it already is. True if it changed.
-    pub fn resize(&mut self, size: (u32, u32), anchor: Anchor) -> bool {
+    pub(crate) fn resize(&mut self, size: (u32, u32), anchor: Anchor) -> bool {
         let before = self.size();
         if self.pending.is_some() || size == before || size.0 == 0 || size.1 == 0 {
             return false;
@@ -537,7 +537,7 @@ impl Piece {
     /// the current one first: with Mirror on, a twin of one already in
     /// isn't, since it follows that one by mirroring (`mirror`). Nor is an
     /// adjustment layer ([133]): Move and Warp don't apply to one.
-    pub fn sources(&self) -> Vec<usize> {
+    pub(crate) fn sources(&self) -> Vec<usize> {
         let count = self.doc.layers.len();
         let Some(current) = self.current.filter(|&current| current < count) else { return Vec::new() };
         let mut sources: Vec<usize> = Vec::new();
@@ -553,14 +553,14 @@ impl Piece {
     }
 
     /// More than one layer moves and transforms together (`sources`).
-    pub fn grouped(&self) -> bool {
+    pub(crate) fn grouped(&self) -> bool {
         self.sources().len() > 1
     }
 
     /// Where the group's layers cover the canvas together (`sources`):
     /// the bounds a group's handles, turn and distort work on. The current
     /// layer's alone when it's alone.
-    pub fn group_rect(&self) -> Rect {
+    pub(crate) fn group_rect(&self) -> Rect {
         self.sources().into_iter().fold(Rect::sized(0, 0, 0, 0), |rect, index| rect.union(self.rect_of(index)))
     }
 
@@ -705,7 +705,8 @@ impl Piece {
 
     /// What a slider changed live (`adjust_opacity`, `adjust_layer`) put
     /// back, with no step. True if anything was changed.
-    pub fn revert_props(&mut self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn revert_props(&mut self) -> bool {
         let adjusting = std::mem::take(&mut self.adjusting);
         let mut area = Rect::sized(0, 0, 0, 0);
         if let Some((index, before)) = self.adjusting_effect.take()
@@ -799,7 +800,7 @@ impl Piece {
     /// Flattens the layers under the current one into `below`, for a gesture
     /// that's about to change only the current layer. It costs one flatten of
     /// those layers, once, at the press.
-    pub fn hold_below(&mut self) {
+    pub(crate) fn hold_below(&mut self) {
         self.hold_under();
         // A blur adjustment layer reaching far has its effect made once,
         // averaged down, for its mask's strokes to mix in ([133]).
@@ -842,7 +843,7 @@ impl Piece {
 
     /// Stops using `below`: at the end of a gesture, or when the stack changes
     /// under it. Its buffer stays for the next gesture.
-    pub fn drop_below(&mut self) {
+    pub(crate) fn drop_below(&mut self) {
         self.below_of = None;
         // What was drawn from an averaged-down effect is drawn exactly.
         self.effected = None;
@@ -855,7 +856,8 @@ impl Piece {
     }
 
     /// The layers under the current one are held flat for a gesture.
-    pub fn holds_below(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn holds_below(&self) -> bool {
         self.below_of.is_some()
     }
 
@@ -899,7 +901,7 @@ impl Piece {
     }
 
     /// Marks `area`, in the current layer's own pixels, to be drawn again.
-    pub fn touch_layer(&mut self, area: Rect) {
+    pub(crate) fn touch_layer(&mut self, area: Rect) {
         let origin = self.layer().map_or((0, 0), |layer| (layer.props.x, layer.props.y));
         // An adjustment layer's mask ([133]) changes the flatten where it
         // changed and no further, but through the blurs above it.
@@ -918,7 +920,7 @@ impl Piece {
     /// again the next time it's shown, and its kept warp ends: the warp is
     /// now simply its pixels, and the next one starts a fresh lattice. (A
     /// warp drag takes the bend out for itself and keeps it again after.)
-    pub fn repixeled(&mut self) {
+    pub(crate) fn repixeled(&mut self) {
         if let Some(current) = self.current {
             self.forget_caches(current);
         }
@@ -931,7 +933,7 @@ impl Piece {
     }
 
     /// The current layer's kept warp, if it has one.
-    pub fn bend(&self) -> Option<&Bend> {
+    pub(crate) fn bend(&self) -> Option<&Bend> {
         match self.current.and_then(|index| self.kept.get(index)) {
             Some(Some(Kept::Bend(bend))) => Some(bend),
             _ => None,
@@ -939,7 +941,7 @@ impl Piece {
     }
 
     /// Takes the current layer's kept warp out, for a drag to go on with.
-    pub fn take_bend(&mut self) -> Option<Bend> {
+    pub(crate) fn take_bend(&mut self) -> Option<Bend> {
         self.take_bend_at(self.current?)
     }
 
@@ -957,7 +959,7 @@ impl Piece {
 
     /// Keeps `bend` as the current layer's warp; a flat one isn't worth its
     /// copy of the pixels.
-    pub fn keep_bend(&mut self, bend: Bend) {
+    pub(crate) fn keep_bend(&mut self, bend: Bend) {
         if let Some(current) = self.current {
             self.keep_bend_at(current, bend);
         }
@@ -971,7 +973,7 @@ impl Piece {
     }
 
     /// The current layer's kept pose ([90], `transform`), if it has one.
-    pub fn pose(&self) -> Option<&Pose> {
+    pub(crate) fn pose(&self) -> Option<&Pose> {
         match self.current.and_then(|index| self.kept.get(index)) {
             Some(Some(Kept::Pose(pose))) => Some(pose),
             _ => None,
@@ -980,7 +982,7 @@ impl Piece {
 
     /// Takes the current layer's kept pose out, for a turn or a distort to
     /// go on from.
-    pub fn take_pose(&mut self) -> Option<Pose> {
+    pub(crate) fn take_pose(&mut self) -> Option<Pose> {
         self.take_pose_at(self.current?)
     }
 
@@ -999,7 +1001,7 @@ impl Piece {
 
     /// Keeps `pose` as the current layer's; one that's just its pixels
     /// isn't worth its copy.
-    pub fn keep_pose(&mut self, pose: Pose) {
+    pub(crate) fn keep_pose(&mut self, pose: Pose) {
         if let Some(current) = self.current {
             self.keep_pose_at(current, pose);
         }
@@ -1021,7 +1023,7 @@ impl Piece {
 
     /// Ends the current layer's kept warp, or its kept pose: its pixels
     /// are now simply its pixels.
-    pub fn unbend(&mut self) {
+    pub(crate) fn unbend(&mut self) {
         if let Some(slot) = self.current.and_then(|index| self.kept.get_mut(index)) {
             *slot = None;
         }
@@ -1029,7 +1031,7 @@ impl Piece {
 
     /// Turns undo on, keeping as much as `cap`, or off (`None`); either way
     /// the history so far is forgotten.
-    pub fn set_undo(&mut self, cap: Option<Cap>) {
+    pub(crate) fn set_undo(&mut self, cap: Option<Cap>) {
         self.history = cap.map(History::new);
         self.pending = None;
     }
@@ -1050,7 +1052,8 @@ impl Piece {
     }
 
     /// The bytes of pixels the history holds; none with undo off.
-    pub fn history_bytes(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn history_bytes(&self) -> usize {
         self.history.as_ref().map_or(0, History::bytes)
     }
 
@@ -1148,7 +1151,7 @@ impl Piece {
     /// alpha as far as they're selected (`selection::clear`). One undo
     /// step. Nothing happens during a gesture, with no layer, or where the
     /// selection doesn't reach anything of it. True if it changed.
-    pub fn delete_selected(&mut self, selection: &Selection) -> bool {
+    pub(crate) fn delete_selected(&mut self, selection: &Selection) -> bool {
         if self.pending.is_some() {
             return false;
         }
@@ -1173,7 +1176,7 @@ impl Piece {
     /// blend, opacity and lineage, and is worked on. A cut also clears it
     /// from the layer. One undo step. Nothing happens during a gesture,
     /// with no layer, or where nothing of it is selected. True if it did.
-    pub fn lift_selected(&mut self, selection: &Selection, cut: bool) -> bool {
+    pub(crate) fn lift_selected(&mut self, selection: &Selection, cut: bool) -> bool {
         let (Some(index), None) = (self.current, &self.pending) else { return false };
         let Some(layer) = self.doc.layers.get(index) else { return false };
         let at = (layer.props.x, layer.props.y);
@@ -1207,7 +1210,7 @@ impl Piece {
     /// layer, as a cut does. One undo step. Nothing happens during a
     /// gesture, with no layer, or where nothing of it is selected. True if
     /// it did.
-    pub fn cut_masked(&mut self, selection: &Selection) -> bool {
+    pub(crate) fn cut_masked(&mut self, selection: &Selection) -> bool {
         let (Some(index), None) = (self.current, &self.pending) else { return false };
         let Some(layer) = self.doc.layers.get(index) else { return false };
         let at = (layer.props.x, layer.props.y);
@@ -1304,7 +1307,7 @@ impl Piece {
     /// Add mask: the current layer gets a mask of what `selection` selects,
     /// or with none, all white, unless it has one; inverted if it `hides`
     /// (Photoshop's Hide Selection and Hide All). One undo step.
-    pub fn add_mask(&mut self, selection: Option<&Selection>, hides: bool) -> bool {
+    pub(crate) fn add_mask(&mut self, selection: Option<&Selection>, hides: bool) -> bool {
         let canvas = self.size();
         self.change_layer(|layer| {
             layer.mask.is_none() && {
@@ -1322,7 +1325,7 @@ impl Piece {
     /// Mask from selection: the current layer's mask becomes what
     /// `selection` selects of it, replacing the one it has (enabled). One
     /// undo step.
-    pub fn mask_from_selection(&mut self, selection: &Selection) -> bool {
+    pub(crate) fn mask_from_selection(&mut self, selection: &Selection) -> bool {
         let canvas = self.size();
         self.change_layer(|layer| {
             let (size, at) = mask_frame(layer, canvas);
@@ -1336,19 +1339,19 @@ impl Piece {
     /// Apply mask: the current layer's enabled mask is baked into its
     /// alpha, and it's gone (a disabled one just goes). One undo step. Not
     /// on an adjustment layer ([133]): its mask is where its effect is.
-    pub fn apply_mask(&mut self) -> bool {
+    pub(crate) fn apply_mask(&mut self) -> bool {
         !self.on_adjustment() && self.change_layer(Layer::apply_mask)
     }
 
     /// Delete mask: the current layer's mask goes, its pixels untouched.
     /// One undo step. Not on an adjustment layer, as `apply_mask`.
-    pub fn delete_mask(&mut self) -> bool {
+    pub(crate) fn delete_mask(&mut self) -> bool {
         !self.on_adjustment() && self.change_layer(|layer| layer.mask.take().is_some())
     }
 
     /// Disable or enable the current layer's mask (Shift + click on its
     /// thumbnail). One undo step.
-    pub fn toggle_mask(&mut self) -> bool {
+    pub(crate) fn toggle_mask(&mut self) -> bool {
         self.change_layer(|layer| {
             layer.mask.as_mut().is_some_and(|mask| {
                 mask.enabled = !mask.enabled;
@@ -1359,7 +1362,7 @@ impl Piece {
 
     /// Invert mask: what the current layer's mask hid shows, and what
     /// showed is hidden. One undo step.
-    pub fn invert_mask(&mut self) -> bool {
+    pub(crate) fn invert_mask(&mut self) -> bool {
         self.change_layer(|layer| {
             layer.mask.as_mut().is_some_and(|mask: &mut Mask| {
                 mask.invert();
@@ -1374,7 +1377,7 @@ impl Piece {
     /// them, so the next turn or distort still starts from the pixels
     /// before the first. One undo step, mirrored onto twins as any layer
     /// step is. True if it flipped.
-    pub fn flip(&mut self, flip: Flip) -> bool {
+    pub(crate) fn flip(&mut self, flip: Flip) -> bool {
         // An adjustment layer has nothing to flip but where its effect is
         // ([133]), and its Move and Warp don't apply either.
         if flip.is_none() || self.gesture || self.on_adjustment() {
@@ -1439,19 +1442,13 @@ impl Piece {
         self.links.get(index)
     }
 
-    /// The current layer's twins, with the flip that takes it to each,
-    /// while Mirror is on; none while it's off.
-    pub fn active_twins(&self) -> Vec<(usize, Flip)> {
-        self.current.map(|current| self.twins_of(current)).unwrap_or_default()
-    }
-
     /// Layer `index`'s twins, as `active_twins` for the current one.
     fn twins_of(&self, index: usize) -> Vec<(usize, Flip)> {
         if self.mirror.on { self.links.of(index, self.doc.layers.len()) } else { Vec::new() }
     }
 
     /// Switches Mirror on or off: not during a gesture. True if it changed.
-    pub fn set_mirror_on(&mut self, on: bool) -> bool {
+    pub(crate) fn set_mirror_on(&mut self, on: bool) -> bool {
         if self.gesture || self.pending.is_some() || self.mirror.on == on {
             return false;
         }
@@ -1465,7 +1462,7 @@ impl Piece {
     /// Mirror is switched on. One undo step; undone, the copies go and the
     /// link breaks. Nothing happens during a gesture, with no layer, or on
     /// a layer that's linked already. True if it did.
-    pub fn mirror_duplicate(&mut self) -> bool {
+    pub(crate) fn mirror_duplicate(&mut self) -> bool {
         let (Some(index), None, false) = (self.current, &self.pending, self.gesture) else { return false };
         if index >= self.doc.layers.len() || self.links.get(index).is_some() || self.is_adjustment(index) {
             return false;
@@ -1637,7 +1634,7 @@ impl Piece {
     /// the lowest of them (or the bottom one) is worked on. One undo step;
     /// undone, they come back as they were, links aside. Nothing happens
     /// during a gesture or with no layer. True if any went.
-    pub fn delete_layers(&mut self) -> bool {
+    pub(crate) fn delete_layers(&mut self) -> bool {
         let selected = self.selected();
         if self.gesture || self.pending.is_some() || selected.is_empty() {
             return false;
@@ -1661,7 +1658,7 @@ impl Piece {
     /// selected). The copies are the selection after, the current layer's
     /// current. One undo step. Nothing happens during a gesture or with no
     /// layer. True if it did.
-    pub fn duplicate_layers(&mut self) -> bool {
+    pub(crate) fn duplicate_layers(&mut self) -> bool {
         let selected = self.selected();
         let (Some(current), false, None) = (self.current, self.gesture, &self.pending) else { return false };
         self.settle_props();
@@ -1691,7 +1688,7 @@ impl Piece {
     /// two indexes and the layer current before. Nothing happens during a
     /// gesture, for an index past the stack, or for no move. True if it
     /// moved.
-    pub fn move_layer(&mut self, from: usize, to: usize) -> bool {
+    pub(crate) fn move_layer(&mut self, from: usize, to: usize) -> bool {
         let count = self.doc.layers.len();
         if self.gesture || self.pending.is_some() || from >= count || to >= count || from == to {
             return false;
@@ -1712,7 +1709,7 @@ impl Piece {
     /// the order they were in, so the dragged one lands at `to` as far as
     /// the stack allows. A layer that isn't selected, or alone, moves as
     /// `move_layer` does. One undo step. True if anything moved.
-    pub fn move_layers(&mut self, from: usize, to: usize) -> bool {
+    pub(crate) fn move_layers(&mut self, from: usize, to: usize) -> bool {
         let selected = self.selected();
         if selected.len() < 2 || !selected.contains(&from) {
             return self.move_layer(from, to);
@@ -1729,7 +1726,7 @@ impl Piece {
     /// bottom (`move_layer`); with several selected, all of them, each as
     /// far as the others and the stack's ends allow, in their order
     /// (Photoshop's way). False with no layer, or when nothing can move.
-    pub fn arrange(&mut self, arrange: Arrange) -> bool {
+    pub(crate) fn arrange(&mut self, arrange: Arrange) -> bool {
         let (Some(index), count) = (self.current, self.doc.layers.len()) else { return false };
         let selected = self.selected();
         if selected.len() > 1 {
@@ -2017,7 +2014,8 @@ impl Piece {
     /// `current` its current layer then: one step, for a change no layer's
     /// step can hold. It's the one step that keeps a whole document (Canvas
     /// size needs less: `resize`).
-    pub fn record_whole(&mut self, before: Document, current: Option<usize>) {
+    #[cfg(test)]
+    pub(crate) fn record_whole(&mut self, before: Document, current: Option<usize>) {
         if let (Some(history), None) = (&mut self.history, &self.pending) {
             history.push(Step::Whole { doc: Box::new(before), current });
         }
@@ -2025,12 +2023,12 @@ impl Piece {
 
     /// Undoes the last step, if there is one and no gesture is under way.
     /// True when the piece changed.
-    pub fn undo(&mut self) -> bool {
+    pub(crate) fn undo(&mut self) -> bool {
         self.step(false)
     }
 
     /// Redoes the last step undone, as `undo`.
-    pub fn redo(&mut self) -> bool {
+    pub(crate) fn redo(&mut self) -> bool {
         self.step(true)
     }
 
@@ -2192,7 +2190,7 @@ impl Piece {
 
     /// The current layer is an adjustment layer: Move and Warp don't
     /// apply to it, and every brush paints its mask.
-    pub fn on_adjustment(&self) -> bool {
+    pub(crate) fn on_adjustment(&self) -> bool {
         self.layer().is_some_and(Layer::is_adjustment)
     }
 
@@ -2201,7 +2199,7 @@ impl Piece {
     /// `PICK_ALPHA` opaque after its mask and its opacity. Read straight
     /// from the layer, so it's always as the layer is now. Where it hangs
     /// off the canvas counts too, as Move shows it there.
-    pub fn shows_at(&self, index: usize, x: f32, y: f32) -> bool {
+    pub(crate) fn shows_at(&self, index: usize, x: f32, y: f32) -> bool {
         let Some(layer) = self.doc.layers.get(index).filter(|layer| layer.props.visible) else { return false };
         let pixels = layer.pixels();
         let corner = (layer.props.x, layer.props.y);
@@ -2219,7 +2217,7 @@ impl Piece {
     /// The topmost layer that shows at (`x`, `y`) on the canvas
     /// (`shows_at`), by index; none where only the paper or the pasteboard
     /// is. A double-click with Move picks it ([129]).
-    pub fn layer_at(&self, x: f32, y: f32) -> Option<usize> {
+    pub(crate) fn layer_at(&self, x: f32, y: f32) -> Option<usize> {
         (0..self.doc.layers.len()).rev().find(|&index| self.shows_at(index, x, y))
     }
 
@@ -2239,7 +2237,7 @@ impl Piece {
     /// into what was empty (Smudge and Blur). Its `x` and `y` shift with its
     /// corner; the flatten doesn't change. The one place a layer grows, and
     /// `trim` the one place it shrinks back. True if it grew.
-    pub fn grow_to_canvas(&mut self) -> bool {
+    pub(crate) fn grow_to_canvas(&mut self) -> bool {
         self.trim();
         let (Some(index), at) = (self.current, self.layer_rect()) else { return false };
         let to = at.union(self.bounds());
@@ -2262,7 +2260,7 @@ impl Piece {
     /// whatever the stroke left past that, so it doesn't stay the canvas's
     /// size. A part that hung off the canvas before stays. Only transparent
     /// pixels go, so the flatten doesn't change.
-    pub fn trim(&mut self) {
+    pub(crate) fn trim(&mut self) {
         let Some(Grown { index, at }) = self.grown.take() else { return };
         let Some(layer) = self.doc.layers.get_mut(index) else { return };
         let (x, y) = (layer.props.x, layer.props.y);
@@ -2283,7 +2281,7 @@ impl Piece {
     /// what shows of it past the canvas's edge, stretched to its size: a warp
     /// being dragged shows its preview there as it is, without making an
     /// image of the whole layer.
-    pub fn repixeled_as(&mut self, shown: &RgbaImage) {
+    pub(crate) fn repixeled_as(&mut self, shown: &RgbaImage) {
         if let Some(current) = self.current {
             self.repixeled_as_at(current, shown);
         }
@@ -2382,7 +2380,7 @@ impl Piece {
     /// leave the canvas, as imports cascade. They're the selection after,
     /// the last one current, as Duplicate leaves its copies. One undo step.
     /// Nothing happens during a gesture or with no pictures. True if it did.
-    pub fn drop_layers(&mut self, pictures: Vec<Dropped>, at: (i32, i32)) -> bool {
+    pub(crate) fn drop_layers(&mut self, pictures: Vec<Dropped>, at: (i32, i32)) -> bool {
         if pictures.is_empty() || self.gesture || self.pending.is_some() {
             return false;
         }

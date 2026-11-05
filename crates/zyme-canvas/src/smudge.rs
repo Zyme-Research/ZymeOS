@@ -18,7 +18,7 @@ const JITTER: f32 = 0.06;
 /// How much of the canvas the pickup covers per radius travelled.
 const COVER: f32 = 0.97;
 
-pub struct Smudge {
+pub(crate) struct Smudge {
     radius: f32,
     softness: f32,
     /// Per dab: how much of the pickup survives taking on the canvas.
@@ -34,7 +34,7 @@ pub struct Smudge {
 }
 
 impl Smudge {
-    pub fn begin(settings: Settings, seed: u64) -> Smudge {
+    pub(crate) fn begin(settings: Settings, seed: u64) -> Smudge {
         let radius = (settings.size / 2.0).max(1.0);
         let interval = (radius * SPACING).max(1.0);
         // Both rates are set per radius travelled, then shared out per dab,
@@ -56,7 +56,7 @@ impl Smudge {
 
     /// Moves the stroke to (`x`, `y`) in the layer's own pixels, and returns
     /// what changed there.
-    pub fn to(&mut self, layer: &mut RgbaImage, x: f32, y: f32) -> Rect {
+    pub(crate) fn to(&mut self, layer: &mut RgbaImage, x: f32, y: f32) -> Rect {
         let mut dabs = Vec::new();
         self.spacing.to(x, y, |x, y| dabs.push((x, y)));
         let mut changed = Rect::sized(0, 0, 0, 0);

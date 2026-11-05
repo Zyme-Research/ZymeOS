@@ -5,8 +5,8 @@ use std::fs;
 
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{DataTransfer, LogicalPosition};
-use zyme_files::clipboard::Clip;
-use zyme_files::ops::Paste;
+use zyme_filing::clipboard::Clip;
+use zyme_filing::ops::Paste;
 use zyme_format::{RgbaImage, Transform};
 
 use super::*;

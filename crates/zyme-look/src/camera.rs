@@ -1,7 +1,7 @@
 //! Where the picture sits in the window and how large. The canvas apps'
 //! camera (`zyme_canvas::camera`, `core/app-feel.md` §3.1) in a viewer's
-//! terms: the same wheel rate and step cap, zoom toward the cursor, a drag
-//! that follows the hand from the press, and the soft clamp that keeps the
+//! terms: its wheel-and-drag core itself (the wheel rate and step cap, zoom
+//! toward the cursor, a drag that follows the hand from the press), and the soft clamp that keeps the
 //! picture findable. What differs is the fit: a viewer fits the whole
 //! window, not 0.9 of it, and never past 100%, so a small picture shows at
 //! its own size; and 100% is one picture pixel to one device pixel.
@@ -9,17 +9,12 @@
 //! Plain Rust, no Slint. Screen points are logical pixels from the
 //! picture area's top left; picture points are the picture's own pixels.
 
+use zyme_canvas::camera;
+
 /// The zoom range, in logical pixels per picture pixel. A picture too big
 /// to fit at the least zoom fits anyway.
 const MIN_ZOOM: f32 = 0.1;
 const MAX_ZOOM: f32 = 8.0;
-
-/// How fast the wheel zooms: `zoom *= 1 − Δy × RATE`, the canvas's rate.
-const RATE: f32 = 0.0018;
-
-/// The largest wheel step one event takes, in pixels: a mouse wheel's line
-/// arrives as 60, so a notch is one step of 11%, as on the canvas.
-const MAX_STEP: f32 = 120.0;
 
 /// What + and − zoom by, about the middle of the window.
 const KEY_STEP: f32 = 1.25;
@@ -113,15 +108,14 @@ impl Camera {
     /// A wheel step, `delta` as Slint gives it (positive away from you,
     /// which zooms in): toward `at`, the cursor's point, which stays still.
     pub fn wheel(&mut self, at: (f32, f32), delta: f32) {
-        let dy = (-delta).clamp(-MAX_STEP, MAX_STEP);
-        self.zoom_at(at, self.zoom * (1.0 - dy * RATE));
+        self.zoom_at(at, camera::wheel_zoom(self.zoom, delta));
     }
 
     /// Moves the picture by a drag of (`dx`, `dy`) from where its corner was
     /// at the press, `from`: it follows the hand, and a drag back from the
     /// clamp returns it to where the hand is.
     pub fn pan(&mut self, from: (f32, f32), dx: f32, dy: f32) {
-        self.origin = (from.0 + dx, from.1 + dy);
+        self.origin = camera::panned(from, dx, dy);
         self.fitted = false;
         self.clamp();
     }
@@ -131,8 +125,7 @@ impl Camera {
     fn zoom_at(&mut self, at: (f32, f32), zoom: f32) {
         let least = MIN_ZOOM.min((self.view.0 / self.picture.0).min(self.view.1 / self.picture.1));
         let zoom = zoom.clamp(least, MAX_ZOOM.max(self.actual()));
-        let k = zoom / self.zoom;
-        self.origin = (at.0 - (at.0 - self.origin.0) * k, at.1 - (at.1 - self.origin.1) * k);
+        self.origin = camera::zoomed_origin(self.origin, at, zoom / self.zoom);
         self.zoom = zoom;
         self.fitted = false;
         self.clamp();
@@ -163,6 +156,7 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zyme_canvas::camera::{MAX_STEP, RATE};
 
     /// A camera on a `width` × `height` picture in a 1000 × 500 window.
     fn on(width: u32, height: u32) -> Camera {

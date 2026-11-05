@@ -55,27 +55,27 @@
 //! its own panels around it. Plain Rust over Slint's Rust API (images, keys)
 //! and winit, so it keeps to the portability rule.
 
-pub mod brush;
+pub(crate) mod brush;
 pub mod camera;
 pub mod canvas;
 mod glue;
-pub mod history;
+pub(crate) mod history;
 pub mod keys;
-pub mod magnetic;
-pub mod mask;
-pub mod mirror;
-pub mod outline;
+pub(crate) mod magnetic;
+pub(crate) mod mask;
+pub(crate) mod mirror;
+pub(crate) mod outline;
 pub mod piece;
 pub mod rect;
-pub mod region;
-pub mod reveal;
+pub(crate) mod region;
+pub(crate) mod reveal;
 pub mod scale;
 pub mod selection;
 pub mod shapes;
-pub mod smudge;
-pub mod tool;
+pub(crate) mod smudge;
+pub(crate) mod tool;
 pub mod transform;
-pub mod warp;
+pub(crate) mod warp;
 
 pub use brush::Settings;
 pub use canvas::{Canvas, Moved, Pressed};

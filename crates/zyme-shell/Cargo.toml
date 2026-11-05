@@ -15,10 +15,10 @@ zyme-app.workspace = true
 chrono.workspace = true
 # The desktop: the platform's Desktop folder, read and ordered the way the
 # file browser reads it, with the thumbnails (and cache) it shares with
-# Files. Files open in their default app through zyme-files' opener.
-# Without Files' Pull: the desktop links no HTTP client.
+# Files. Files open in their default app through its opener. Files' shared half,
+# zyme-filing, not the app.
 dirs.workspace = true
-zyme-files.workspace = true
+zyme-filing.workspace = true
 zyme-thumbs.workspace = true
 # Where ~/Zyme is, which the launcher opens Files on.
 zyme-io.workspace = true

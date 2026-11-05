@@ -8,16 +8,16 @@
 //!
 //! Media features appear only in your own folders: under the home folder and
 //! outside hidden folders ([`own_folder`]). There, a selection of pictures
-//! shows its tags (`zyme_files::tags`, written to the folder's
+//! shows its tags (`zyme_filing::tags`, written to the folder's
 //! `.zyme-library.json` for every selected picture at once) and one picture
-//! its lineage (`zyme_files::lineage`): a strip for the piece and one per
+//! its lineage (`zyme_filing::lineage`): a strip for the piece and one per
 //! sourced layer, or, for a pulled picture, where it was fetched from.
 //! Elsewhere, and for a selection with no pictures in it, the panel gives
 //! only the plain details: name, kind, size and modified. With nothing
 //! selected, the open folder's name and how many pictures it holds.
 //!
 //! One picture anywhere (not only your own: it's read, never written) also
-//! shows the metadata embedded in it, if it has any (`zyme_files::metadata`):
+//! shows the metadata embedded in it, if it has any (`zyme_filing::metadata`):
 //! a ComfyUI or A1111 recipe in labelled fields, then every text field raw,
 //! each with Copy. It's read on a thread of its own, only for the one
 //! picture selected, and folded away or not as last chosen
@@ -36,9 +36,9 @@ use std::rc::Rc;
 
 use futures_channel::mpsc::UnboundedSender;
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
-use zyme_files::listing::{self, Entry};
-use zyme_files::metadata::{self, Group};
-use zyme_files::{lineage, tags};
+use zyme_filing::listing::{self, Entry};
+use zyme_filing::metadata::{self, Group};
+use zyme_filing::{lineage, tags};
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 use crate::tagged::{MAX_FOLDERS, Tagged};

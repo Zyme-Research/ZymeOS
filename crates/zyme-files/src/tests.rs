@@ -1,0 +1,2433 @@
+use super::*;
+use std::fs;
+
+use i_slint_backend_testing::ElementHandle;
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{LogicalPosition, LogicalSize};
+
+#[test]
+fn the_save_dialog_names_replaces_and_keeps_what_is_typed() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = std::env::temp_dir().join(format!("zyme-files-save-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("collage.zyme/chunks")).expect("bundle");
+    fs::write(dir.join("collage.zyme/manifest.json"), "{}").expect("manifest");
+    fs::create_dir_all(dir.join("sub")).expect("folder");
+    fs::write(dir.join("scan.png"), "x").expect("file");
+    let app = App::new().expect("window");
+    app.set_picking(true);
+    app.set_saving(true);
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(Some(Pick::Save(Some("zyme".to_owned()))), Thumbnailer::new(send));
+    browser.suggested = "untitled.zyme".to_owned();
+    browser.fill = Some(browser.suggested.clone());
+    assert!(browser.open_dir(&dir, false));
+    browser.present(&app);
+    assert_eq!(app.get_save_name(), "untitled.zyme");
+    assert_eq!(app.get_name_select_end(), 8, "the name selected, not its extension");
+
+    // Only folders and files that are what's being saved; a bundle is one.
+    let names: Vec<&str> = browser.shown.iter().map(|&i| browser.entries[i].name.as_str()).collect();
+    assert_eq!(names, ["sub", "collage.zyme"]);
+
+    // The poll doesn't touch a name being typed.
+    app.set_save_name("my pie".into());
+    fs::write(dir.join("other.zyme"), "x").expect("saved elsewhere");
+    assert!(browser.follow_disk());
+    browser.present(&app);
+    assert_eq!(app.get_save_name(), "my pie");
+
+    // Clicking a bundle takes its name; saving there asks first.
+    let bundle = browser.shown.iter().position(|&i| browser.entries[i].name == "collage.zyme").expect("shown");
+    browser.press(bundle, false, false);
+    browser.present(&app);
+    assert_eq!(app.get_save_name(), "collage.zyme");
+    browser.save_named("collage");
+    browser.present(&app);
+    assert_eq!(app.get_replacing(), "collage.zyme");
+    assert!(browser.picked.is_none());
+    browser.replace_confirmed();
+    assert_eq!(browser.picked.take(), Some(dir.join("collage.zyme")));
+
+    // A new name gets the extension; a folder's name goes into it.
+    browser.save_named("fresh");
+    assert_eq!(browser.picked.take(), Some(dir.join("fresh.zyme")));
+    browser.save_named("sub");
+    assert_eq!(browser.dir, dir.join("sub"));
+    assert!(browser.picked.is_none());
+    browser.save_named("  ");
+    assert!(!browser.error.is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_open_folder_follows_the_disk_keeping_selection_and_prompt() {
+    let dir = std::env::temp_dir().join(format!("zyme-files-follow-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("folder");
+    fs::write(dir.join("a.png"), "x").expect("file");
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(None, Thumbnailer::new(send));
+    assert!(browser.open_dir(&dir, false));
+    assert!(!browser.follow_disk(), "nothing changed");
+    browser.select_only(dir.join("a.png"));
+    browser.start_prompt(Prompt::Rename);
+    browser.thumbs.insert(dir.join("a.png"), (thumbs::Size::Normal, Image::default()));
+
+    fs::write(dir.join("b.png"), "x").expect("saved from Promise");
+    assert!(browser.follow_disk());
+    let names: Vec<&str> = browser.shown.iter().map(|&i| browser.entries[i].name.as_str()).collect();
+    assert_eq!(names, ["a.png", "b.png"]);
+    assert!(browser.selection.contains(&dir.join("a.png")), "the selection stays");
+    assert!(browser.prompt == Prompt::Rename, "the rename stays open");
+    assert!(browser.thumbs.contains_key(&dir.join("a.png")), "an unchanged file keeps its thumbnail");
+
+    let file = fs::File::options().write(true).open(dir.join("a.png")).expect("open");
+    file.set_modified(std::time::SystemTime::UNIX_EPOCH).expect("touch");
+    assert!(browser.follow_disk());
+    assert!(!browser.thumbs.contains_key(&dir.join("a.png")), "a changed file's thumbnail is made again");
+
+    fs::remove_file(dir.join("b.png")).expect("delete");
+    assert!(browser.follow_disk());
+    assert_eq!(browser.shown.len(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A scratch `XDG_DATA_HOME`, set once for this test process before
+/// anything is trashed, so the real trash is never touched.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn scratch_trash() -> &'static Path {
+    static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = std::env::temp_dir().join(format!("zyme-files-data-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).expect("scratch data home");
+        // SAFETY: set once, before any test trashes anything, and only
+        // ever to this one value.
+        unsafe { std::env::set_var("XDG_DATA_HOME", &home) };
+        home
+    })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn the_trash_lists_puts_back_and_deletes_forever_after_asking() {
+    i_slint_backend_testing::init_no_event_loop();
+    let data = scratch_trash();
+    let dir = std::env::temp_dir().join(format!("zyme-files-trash-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("folder");
+    fs::write(dir.join("a.png"), "a").expect("file");
+    fs::write(dir.join("b.txt"), "b").expect("file");
+    ops::trash(&[dir.join("a.png"), dir.join("b.txt")]).expect("trash");
+
+    let app = App::new().expect("window");
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(None, Thumbnailer::new(send));
+    assert!(browser.places.iter().any(|(name, place)| name == "Trash" && *place == Location::Trash));
+    assert!(browser.open_dir(&dir, false));
+    assert!(browser.open_trash(true));
+    browser.present(&app);
+    assert!(app.get_in_trash() && !app.get_can_up() && !app.get_can_paste());
+    assert_eq!(browser.back, [Location::Folder(dir.clone())], "Back leads out of the trash");
+
+    // Listed by original name, with where each came from (other trash
+    // folders on this machine may hold more: only ours are looked at).
+    let row = |browser: &Browser, name: &str| {
+        let index = browser.shown.iter().position(|&i| {
+            browser.entries[i].name == name && browser.trashed[&browser.entries[i].path].original_parent == dir
+        });
+        index.and_then(|index| browser.rows.row_data(index).map(|row| (index, row)))
+    };
+    let (a, a_row) = row(&browser, "a.png").expect("a listed");
+    assert_eq!(a_row.from, dir.display().to_string());
+    assert!(!a_row.modified.is_empty(), "when it was deleted");
+    assert!(row(&browser, "b.txt").is_some());
+
+    // Rename, new folder, copy and cut aren't there.
+    browser.select_only(browser.entries[browser.shown[a]].path.clone());
+    browser.start_prompt(Prompt::Rename);
+    assert!(browser.prompt == Prompt::Closed);
+
+    // Put back, beside a newer a.png: it takes ` 2`.
+    fs::write(dir.join("a.png"), "newer").expect("file");
+    browser.put_back();
+    assert_eq!(fs::read_to_string(dir.join("a 2.png")).expect("back"), "a");
+    browser.present(&app);
+    assert!(row(&browser, "a.png").is_none());
+
+    // Delete forever is asked first; cancelled, nothing happens.
+    let (b, _) = row(&browser, "b.txt").expect("b listed");
+    let b_path = browser.entries[browser.shown[b]].path.clone();
+    browser.select_only(b_path.clone());
+    browser.trash();
+    browser.present(&app);
+    assert_eq!(app.get_asking(), "Delete b.txt forever?");
+    browser.asking = None;
+    assert!(b_path.exists());
+    browser.trash();
+    browser.confirmed();
+    assert!(!b_path.exists() && row(&browser, "b.txt").is_none());
+    assert!(!data.join("Trash/files/b.txt").exists());
+
+    // Something trashed elsewhere shows at the next poll.
+    fs::write(dir.join("c.txt"), "c").expect("file");
+    ops::trash(&[dir.join("c.txt")]).expect("trash");
+    assert!(browser.follow_disk());
+    assert!(row(&browser, "c.txt").is_some());
+    browser.ask_empty();
+    assert_eq!(browser.asking, Some(Ask::Empty));
+    browser.present(&app);
+    assert_eq!(app.get_ask_label(), "empty trash");
+
+    // Back to the folder: its files, and the trash's actions gone.
+    browser.asking = None;
+    browser.back();
+    assert!(!browser.in_trash && browser.dir == dir);
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(data);
+}
+
+/// A folder of scratch files under the temp dir, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(test: &str, files: &[&str], folders: &[&str]) -> Self {
+        let dir = std::env::temp_dir().join(format!("zyme-files-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch");
+        for folder in folders {
+            fs::create_dir_all(dir.join(folder)).expect("folder");
+        }
+        for file in files {
+            fs::write(dir.join(file), *file).expect("file");
+        }
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn zyme_heads_the_places_and_browsing_starts_there() {
+    let scratch = Scratch::new("zyme-place", &["a.png"], &["Zyme"]);
+    let zyme = scratch.0.join("Zyme");
+    let listed = places(Some(&zyme), true);
+    assert_eq!(listed[0], ("Zyme".to_owned(), Location::Folder(zyme.clone())));
+    if let Some(home) = dirs::home_dir() {
+        assert_eq!(listed[1], ("Home".to_owned(), Location::Folder(home)), "home under it");
+    }
+    // Not offered when it isn't there.
+    let gone = scratch.0.join("gone");
+    assert!(!places(Some(&gone), true).iter().any(|(name, _)| name == "Zyme"));
+
+    // Browsing with no path opens on it; a path still wins; a picker
+    // keeps to Pictures (or home).
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(None, Thumbnailer::new(send.clone()));
+    browser.zyme = Some(zyme.clone());
+    browser.start_at(None, false);
+    assert_eq!(browser.dir, zyme);
+    browser.start_at(Some(scratch.0.join("a.png")), false);
+    assert_eq!(browser.dir, scratch.0);
+    let mut picker = Browser::new(Some(Pick::Folder), Thumbnailer::new(send));
+    picker.zyme = Some(zyme.clone());
+    picker.start_at(None, true);
+    assert_ne!(picker.dir, zyme);
+
+    // Gone, browsing falls back to home.
+    browser.zyme = Some(gone);
+    browser.start_at(None, false);
+    assert_eq!(Some(browser.dir.clone()), dirs::home_dir());
+}
+
+fn index_named(browser: &Browser, name: &str) -> usize {
+    browser.shown.iter().position(|&i| browser.entries[i].name == name).expect("shown")
+}
+
+/// A drop is done the way the window does it, without the thread.
+fn drop_now(browser: &mut Browser, paths: Vec<PathBuf>, landing: Landing, how: Paste) -> bool {
+    let Some(transfer) = browser.drop_onto(paths, landing, how) else { return false };
+    assert!(browser.busy, "busy while it runs");
+    let result = transfer.run();
+    browser.transferred(result, how, &transfer.dest);
+    true
+}
+
+#[test]
+fn drops_move_into_folders_places_and_the_path_and_ctrl_copies() {
+    let scratch = Scratch::new(
+        "drops",
+        &["pics/a.png", "pics/b.png", "pics/c.png", "pics/d.png", "pics/sub/a.png"],
+        &["pics/sub", "desk"],
+    );
+    let (root, pics, desk) = (scratch.0.clone(), scratch.0.join("pics"), scratch.0.join("desk"));
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(None, Thumbnailer::new(send));
+    browser.places =
+        vec![("Desktop".to_owned(), Location::Folder(desk.clone())), ("Trash".to_owned(), Location::Trash)];
+    assert!(browser.open_dir(&pics, false));
+
+    // What each target stands for: a folder row (not a file), a place, a
+    // step of the path above this one.
+    let sub = index_named(&browser, "sub");
+    assert_eq!(browser.landing("row", sub), Some(Landing::Folder(pics.join("sub"))));
+    assert_eq!(browser.landing("row", index_named(&browser, "a.png")), None);
+    assert_eq!(browser.landing("place", 0), Some(Landing::Folder(desk.clone())));
+    assert_eq!(browser.landing("place", 1), Some(Landing::Trash));
+    let crumbs = browser.crumbs();
+    let parent = crumbs.len() - 2;
+    assert_eq!(browser.landing("crumb", parent), Some(Landing::Folder(root.clone())));
+    assert!(crumbs[parent].0.accepts && !crumbs[parent + 1].0.accepts, "only folders above this one take drops");
+
+    // Onto a subfolder: moved, under a free name, never over what's there.
+    assert!(drop_now(&mut browser, vec![pics.join("a.png")], Landing::Folder(pics.join("sub")), Paste::Move));
+    assert!(!pics.join("a.png").exists());
+    assert_eq!(fs::read_to_string(pics.join("sub/a 2.png")).expect("moved"), "pics/a.png");
+    assert_eq!(fs::read_to_string(pics.join("sub/a.png")).expect("kept"), "pics/sub/a.png");
+    assert_eq!(browser.note, "moved 1 item to sub");
+    assert!(!browser.busy);
+    assert_eq!(browser.shown.len(), 4, "the listing follows");
+
+    // Onto the parent in the path, with Ctrl: copied.
+    assert!(drop_now(&mut browser, vec![pics.join("b.png")], Landing::Folder(root.clone()), Paste::Copy));
+    assert!(pics.join("b.png").exists() && root.join("b.png").exists());
+    assert!(browser.note.starts_with("copied 1 item"));
+
+    // Onto the Desktop place.
+    assert!(drop_now(&mut browser, vec![pics.join("c.png")], Landing::Folder(desk.clone()), Paste::Move));
+    assert!(desk.join("c.png").is_file() && !pics.join("c.png").exists());
+
+    // A folder into itself is refused, and said.
+    assert!(drop_now(&mut browser, vec![pics.join("sub")], Landing::Folder(pics.join("sub")), Paste::Move));
+    assert!(browser.error.contains("inside itself"));
+    browser.error.clear();
+
+    // A move to where it already is does nothing; nor does anything while
+    // a copy runs, or in the trash, or while picking.
+    assert!(browser.drop_onto(vec![pics.join("b.png")], Landing::Folder(pics.clone()), Paste::Move).is_none());
+    browser.busy = true;
+    assert!(browser.drop_onto(vec![pics.join("b.png")], Landing::Folder(desk.clone()), Paste::Move).is_none());
+    browser.busy = false;
+    browser.in_trash = true;
+    assert!(browser.drop_onto(vec![pics.join("b.png")], Landing::Folder(desk.clone()), Paste::Move).is_none());
+    assert!(browser.crumbs().iter().all(|(crumb, _)| !crumb.accepts));
+    browser.in_trash = false;
+    browser.picking = Some(Pick::File(Vec::new()));
+    assert!(browser.drop_onto(vec![pics.join("b.png")], Landing::Folder(desk.clone()), Paste::Move).is_none());
+    assert!(pics.join("b.png").exists());
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn a_drop_on_the_trash_throws_away_even_with_ctrl() {
+    scratch_trash();
+    let scratch = Scratch::new("drop-trash", &["e.png"], &[]);
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(None, Thumbnailer::new(send));
+    assert!(browser.open_dir(&scratch.0, false));
+    assert!(browser.drop_onto(vec![scratch.0.join("e.png")], Landing::Trash, Paste::Copy).is_none(), "done at once");
+    assert!(!scratch.0.join("e.png").exists());
+    assert_eq!(browser.note, "moved 1 item to the trash");
+    assert!(browser.shown.is_empty());
+}
+
+/// A drop the window asked for: in pane `pane` onto target `kind` number
+/// `index`, these paths, with Ctrl or not.
+type Asked = (i32, String, i32, Vec<PathBuf>, bool);
+
+/// The window, driven by the pointer: what each drag asks Rust for.
+struct Window {
+    app: App,
+    ctx: Ctx,
+    drops: Rc<RefCell<Vec<Asked>>>,
+}
+
+impl Window {
+    fn new(browser: Browser) -> Self {
+        let app = App::new().expect("window");
+        app.window().set_size(LogicalSize::new(980.0, 640.0));
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let ctx = Ctx::new(&app, Panes::new(browser, send));
+        ctx.panes.borrow_mut().present(&app);
+        wire(&app, &ctx);
+        // Drops are logged, not done: doing them needs an event loop.
+        let drops = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&drops);
+        app.global::<Drops>().on_dropped(move |pane, kind, index, data, copy| {
+            let paths = data.file_paths().map(|paths| paths.map(Path::to_owned).collect()).unwrap_or_default();
+            log.borrow_mut().push((pane, kind.to_string(), index, paths, copy));
+        });
+        Window { app, ctx, drops }
+    }
+
+    fn centre(&self, label: &str) -> (f32, f32) {
+        let element = ElementHandle::find_by_accessible_label(&self.app, label).next().expect(label);
+        let (at, size) = (element.absolute_position(), element.size());
+        (at.x + size.width / 2.0, at.y + size.height / 2.0)
+    }
+
+    /// Where the element labelled `label` takes a press: a list row on
+    /// its name (past it is where a box starts), anything else in its
+    /// middle.
+    fn grip(&self, label: &str) -> (f32, f32) {
+        let element = ElementHandle::find_by_accessible_label(&self.app, label).next().expect(label);
+        let (at, size) = (element.absolute_position(), element.size());
+        (at.x + (size.width / 2.0).min(48.0), at.y + size.height / 2.0)
+    }
+
+    /// The blank part of list row `label`, past its name.
+    fn blank_of(&self, label: &str) -> (f32, f32) {
+        let element = ElementHandle::find_by_accessible_label(&self.app, label).next().expect(label);
+        let (at, size) = (element.absolute_position(), element.size());
+        (at.x + size.width - 24.0, at.y + size.height / 2.0)
+    }
+
+    fn send(&self, event: WindowEvent) {
+        self.app.window().dispatch_event(event);
+    }
+
+    fn press(&self, label: &str) {
+        self.press_at(self.grip(label));
+    }
+
+    fn press_at(&self, (x, y): (f32, f32)) {
+        let position = LogicalPosition::new(x, y);
+        self.send(WindowEvent::PointerMoved { position });
+        self.send(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+    }
+
+    fn release_at(&self, (x, y): (f32, f32)) {
+        self.send(WindowEvent::PointerReleased {
+            position: LogicalPosition::new(x, y),
+            button: PointerEventButton::Left,
+        });
+    }
+
+    fn click_with_ctrl(&self, label: &str) {
+        self.send(WindowEvent::KeyPressed { text: Key::Control.into() });
+        self.press(label);
+        self.release_at(self.grip(label));
+        self.send(WindowEvent::KeyReleased { text: Key::Control.into() });
+    }
+
+    /// Pressed at `from`, moved in steps to `to`, Ctrl held throughout
+    /// if `ctrl`; let go there unless `hold`.
+    fn sweep(&self, from: (f32, f32), to: (f32, f32), ctrl: bool, hold: bool) {
+        // Long enough after the last press that this one isn't a double-click.
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+        if ctrl {
+            self.send(WindowEvent::KeyPressed { text: Key::Control.into() });
+        }
+        self.press_at(from);
+        for step in 1..=6u8 {
+            let t = f32::from(step) / 6.0;
+            let position = LogicalPosition::new(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            self.send(WindowEvent::PointerMoved { position });
+        }
+        if !hold {
+            self.release_at(to);
+        }
+        if ctrl {
+            self.send(WindowEvent::KeyReleased { text: Key::Control.into() });
+        }
+    }
+
+    /// A point near the bottom of the element labelled `label`, where a
+    /// pane's listing is empty.
+    fn low_in(&self, label: &str) -> (f32, f32) {
+        let element = ElementHandle::find_by_accessible_label(&self.app, label).next().expect(label);
+        let (at, size) = (element.absolute_position(), element.size());
+        (at.x + size.width / 2.0, at.y + size.height - 24.0)
+    }
+
+    fn key(&self, key: Key) {
+        self.send(WindowEvent::KeyPressed { text: key.into() });
+        self.send(WindowEvent::KeyReleased { text: key.into() });
+    }
+
+    fn key_with_ctrl(&self, text: &str) {
+        self.send(WindowEvent::KeyPressed { text: Key::Control.into() });
+        self.send(WindowEvent::KeyPressed { text: text.into() });
+        self.send(WindowEvent::KeyReleased { text: text.into() });
+        self.send(WindowEvent::KeyReleased { text: Key::Control.into() });
+    }
+
+    /// From the press to over `label`, then let go there, Ctrl held if `ctrl`.
+    fn drag_onto(&self, from: &str, label: &str, ctrl: bool) {
+        self.drag_to(from, self.centre(label), ctrl);
+    }
+
+    /// From the press to `to`, then let go there, Ctrl held if `ctrl`.
+    fn drag_to(&self, from: &str, to: (f32, f32), ctrl: bool) {
+        let from = self.grip(from);
+        for step in 1..=6u8 {
+            let t = f32::from(step) / 6.0;
+            if ctrl && step == 3 {
+                self.send(WindowEvent::KeyPressed { text: Key::Control.into() });
+            }
+            let position = LogicalPosition::new(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            self.send(WindowEvent::PointerMoved { position });
+        }
+        self.send(WindowEvent::PointerReleased {
+            position: LogicalPosition::new(to.0, to.1),
+            button: PointerEventButton::Left,
+        });
+        if ctrl {
+            self.send(WindowEvent::KeyReleased { text: Key::Control.into() });
+        }
+    }
+
+    fn take(&self) -> Vec<Asked> {
+        std::mem::take(&mut *self.drops.borrow_mut())
+    }
+
+    fn selected(&self) -> Vec<PathBuf> {
+        self.ctx.panes.borrow().active().selected()
+    }
+
+    /// A key that types `text`, as I does.
+    fn type_key(&self, text: &str) {
+        self.send(WindowEvent::KeyPressed { text: text.into() });
+        self.send(WindowEvent::KeyReleased { text: text.into() });
+    }
+
+    /// A click on `label`, long enough after the last not to be a double-click.
+    fn click(&self, label: &str) {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+        self.press(label);
+        self.release_at(self.grip(label));
+    }
+}
+
+#[test]
+fn drags_in_the_window_land_on_folders_places_and_the_path() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("drag-ui", &["work/a.png", "work/b.png"], &["work/sub", "desk"]);
+    let work = scratch.0.join("work");
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(None, Thumbnailer::new(send));
+    browser.places =
+        vec![("Desktop".to_owned(), Location::Folder(scratch.0.join("desk"))), ("Trash".to_owned(), Location::Trash)];
+    assert!(browser.open_dir(&work, false));
+    let sub = index_named(&browser, "sub") as i32;
+    let parent = browser.crumbs().len() as i32 - 2;
+    let parent_name = scratch.0.file_name().expect("name").to_string_lossy().into_owned();
+    let ui = Window::new(browser);
+    assert!(ui.app.get_can_drag());
+
+    // A press on an unselected file selects it, and dragging it onto a
+    // folder in the listing moves it there.
+    ui.press("a.png");
+    assert_eq!(ui.selected(), [work.join("a.png")]);
+    ui.drag_onto("a.png", "sub", false);
+    assert_eq!(ui.take(), [(0, "row".to_owned(), sub, vec![work.join("a.png")], false)]);
+    assert!(!ui.app.global::<Drops>().get_active(), "the drag is over");
+
+    // Onto the parent in the path, with Ctrl at the drop: a copy.
+    ui.press("a.png");
+    ui.drag_onto("a.png", &parent_name, true);
+    assert_eq!(ui.take(), [(0, "crumb".to_owned(), parent, vec![work.join("a.png")], true)]);
+
+    // Onto the Desktop place; onto the Trash, where Ctrl makes no difference.
+    ui.press("a.png");
+    ui.drag_onto("a.png", "Desktop", false);
+    assert_eq!(ui.take(), [(0, "place".to_owned(), 0, vec![work.join("a.png")], false)]);
+    ui.press("a.png");
+    ui.drag_onto("a.png", "Trash", true);
+    assert_eq!(ui.take(), [(0, "place".to_owned(), 1, vec![work.join("a.png")], false)]);
+
+    // A multi-selection drags whole, by any of its items: a plain press on
+    // one that's selected keeps the rest until the release.
+    ui.click_with_ctrl("b.png");
+    assert_eq!(ui.selected().len(), 2);
+    ui.press("b.png");
+    assert_eq!(ui.selected().len(), 2, "kept for the drag");
+    ui.drag_onto("b.png", "sub", false);
+    assert_eq!(ui.take(), [(0, "row".to_owned(), sub, vec![work.join("a.png"), work.join("b.png")], false)]);
+
+    // A click without a drag still selects only what was clicked.
+    ui.press("b.png");
+    ui.release_at(ui.grip("b.png"));
+    assert_eq!(ui.selected(), [work.join("b.png")]);
+
+    // A selected folder isn't a target, nor is a file, nor where you are.
+    ui.click_with_ctrl("sub");
+    ui.press("b.png");
+    ui.drag_onto("b.png", "sub", false);
+    ui.press("b.png");
+    ui.drag_onto("b.png", "a.png", false);
+    let here = work.file_name().expect("name").to_string_lossy().into_owned();
+    ui.press("b.png");
+    ui.drag_onto("b.png", &here, false);
+    assert!(ui.take().is_empty());
+
+    // The grid drags the same way.
+    ui.app.invoke_view_changed(true);
+    ui.press("a.png");
+    ui.drag_onto("a.png", "sub", false);
+    assert_eq!(ui.take(), [(0, "row".to_owned(), sub, vec![work.join("a.png")], false)]);
+
+    // Picking: nothing drags.
+    ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
+    assert!(!ui.app.get_can_drag());
+    ui.press("a.png");
+    ui.drag_onto("a.png", "Desktop", false);
+    assert!(ui.take().is_empty());
+}
+
+/// The sidebar's place names, as the window has them.
+fn place_names(ui: &Window) -> Vec<String> {
+    ui.app.get_places().iter().map(|place| place.name.to_string()).collect()
+}
+
+#[test]
+fn places_fold_and_are_added_moved_removed_and_restored_surviving_a_restart() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("places", &["work/a.png"], &["Zyme", "desk", "work/sub", "work/more"]);
+    let (zyme, desk, work) = (scratch.0.join("Zyme"), scratch.0.join("desk"), scratch.0.join("work"));
+    let (sub, more) = (work.join("sub"), work.join("more"));
+    let defaults = vec![
+        ("Zyme".to_owned(), Location::Folder(zyme.clone())),
+        ("Desktop".to_owned(), Location::Folder(desk.clone())),
+        ("Trash".to_owned(), Location::Trash),
+    ];
+    // What a newer Files might have written is kept.
+    let path = scratch.0.join("config/files.json");
+    fs::create_dir_all(scratch.0.join("config")).expect("config");
+    fs::write(&path, r#"{"future": {"kept": true}}"#).expect("files.json");
+    let ui = Window::new(browser_at(&work, defaults.clone()));
+    {
+        let mut panes = ui.ctx.panes.borrow_mut();
+        panes.settings = Some(path.clone());
+        panes.saved = Settings::load(&path);
+    }
+    assert_eq!(place_names(&ui), ["Zyme", "Desktop", "Trash"]);
+    assert!(ui.app.get_places_default());
+
+    // The heading folds the places away, remembered, and unfolds them.
+    ui.click("fold places");
+    assert!(!ui.app.get_places_open());
+    assert!(ElementHandle::find_by_accessible_label(&ui.app, "Desktop").next().is_none());
+    assert!(Settings::load(&path).expect("saved").places_folded);
+    ui.click("unfold places");
+    assert!(ui.app.get_places_open());
+    assert!(!Settings::load(&path).expect("saved").places_folded);
+
+    // A folder dragged onto the heading asks for it to be added; the
+    // folders among what's let go there are added, before the trash.
+    ui.press("sub");
+    ui.drag_onto("sub", "fold places", false);
+    assert_eq!(ui.take(), [(0, "places".to_owned(), 0, vec![sub.clone()], false)]);
+    ui.ctx.with(|panes| {
+        assert!(panes.drop_onto(0, "places", 0, vec![sub.clone(), work.join("a.png")], Paste::Move).is_none());
+    });
+    assert_eq!(place_names(&ui), ["Zyme", "Desktop", "sub", "Trash"]);
+    assert_eq!(ui.ctx.panes.borrow().active().note, "added sub to Places");
+    assert!(sub.is_dir() && work.join("a.png").is_file(), "nothing moved");
+
+    // "Add to Places" in a folder's menu, then not again for it.
+    ui.click("more");
+    assert!(ui.app.get_can_add_place());
+    ui.app.invoke_add_place();
+    assert_eq!(place_names(&ui), ["Zyme", "Desktop", "sub", "more", "Trash"]);
+    assert!(!ui.app.get_can_add_place(), "a place already");
+    // And on a step of the path: the open folder.
+    let here = ui.ctx.panes.borrow().active().crumbs().len() as i32 - 1;
+    ui.app.invoke_add_crumb_place(0, here);
+    assert_eq!(place_names(&ui), ["Zyme", "Desktop", "sub", "more", "work", "Trash"]);
+
+    // Dragged up the list, the trash moves to the top; the press that
+    // began it went nowhere.
+    ui.sweep(ui.grip("Trash"), ui.grip("Zyme"), false, false);
+    assert_eq!(place_names(&ui), ["Trash", "Zyme", "Desktop", "sub", "more", "work"]);
+    assert_eq!(ui.ctx.panes.borrow().active().dir, work);
+    assert_eq!(ui.app.get_place_drag_row(), -1);
+    // Esc calls a drag off.
+    ui.sweep(ui.grip("Desktop"), ui.grip("Zyme"), false, true);
+    assert!(ui.app.get_place_drag_row() >= 0);
+    ui.key(Key::Escape);
+    ui.release_at(ui.grip("Zyme"));
+    assert_eq!(place_names(&ui), ["Trash", "Zyme", "Desktop", "sub", "more", "work"]);
+    // A click on a place still goes there.
+    ui.click("Desktop");
+    assert_eq!(ui.ctx.panes.borrow().active().dir, desk);
+
+    // "Remove from Places": any place, a default too.
+    ui.app.invoke_remove_place(2);
+    assert_eq!(place_names(&ui), ["Trash", "Zyme", "sub", "more", "work"]);
+    assert!(!ui.app.get_places_default());
+
+    // Kept in files.json as paths, beside what it didn't know.
+    let saved = Settings::load(&path).expect("saved");
+    let kept = vec![
+        Remembered::Trash,
+        Remembered::Folder(zyme.clone()),
+        Remembered::Folder(sub.clone()),
+        Remembered::Folder(more.clone()),
+        Remembered::Folder(work.clone()),
+    ];
+    assert_eq!(saved.places.as_ref(), Some(&kept));
+    assert_eq!(saved.other.get("future"), Some(&serde_json::json!({"kept": true})));
+
+    // A place whose folder is gone still shows, marked, and takes no drops.
+    fs::remove_dir(&more).expect("gone");
+    ui.ctx.act(|b| _ = b.open_dir(&work, false));
+    let gone: Vec<bool> = ui.app.get_places().iter().map(|place| place.gone).collect();
+    assert_eq!(gone, [false, false, false, true, false]);
+    assert!(!ui.app.get_places().row_data(3).is_some_and(|place| place.accepts));
+
+    // The next launch has them as they were, split panes too.
+    let launch = |remembered: &Settings, picking: Option<Pick>| {
+        let choosing = picking.is_some();
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut browser = Browser::new(picking, Thumbnailer::new(send.clone()));
+        browser.places = defaults.iter().filter(|(_, at)| !choosing || *at != Location::Trash).cloned().collect();
+        let mut panes = Panes::new(browser, send);
+        if choosing {
+            panes.keep_places(remembered.places.clone());
+        } else {
+            panes.recall(Some(remembered));
+        }
+        panes.open(Some(remembered), false, Some(work.clone()), choosing);
+        panes
+    };
+    let shown = |pane: &Browser| -> Vec<String> { pane.places.iter().map(|(name, _)| name.clone()).collect() };
+    let mut next = launch(&saved, None);
+    assert_eq!(shown(next.active()), ["Trash", "Zyme", "sub", "more", "work"]);
+    next.toggle_split();
+    assert_eq!(shown(&next.panes[1]), shown(&next.panes[0]));
+    // The pickers show them, and change nothing.
+    let mut picker = launch(&saved, Some(Pick::Folder));
+    picker.remove_place(0);
+    picker.restore_places();
+    assert_eq!(shown(picker.active()), ["Zyme", "sub", "more", "work"], "no trash in a picker");
+
+    // "Restore default places": the defaults, and nothing kept.
+    ui.app.invoke_restore_places();
+    assert_eq!(place_names(&ui), ["Zyme", "Desktop", "Trash"]);
+    assert!(ui.app.get_places_default());
+    let restored = Settings::load(&path).expect("saved");
+    assert_eq!(restored.places, None);
+    assert!(!fs::read_to_string(&path).expect("files.json").contains("\"places\""));
+}
+
+#[test]
+fn every_sidebar_heading_folds_its_section_and_it_is_remembered() {
+    let scratch = Scratch::new("folds", &[], &["here"]);
+    let path = scratch.0.join("files.json");
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut panes = Panes::new(browser_at(&scratch.0.join("here"), Vec::new()), send);
+    panes.settings = Some(path.clone());
+    for section in ["places", "elsewhere", "tags", "nothing"] {
+        panes.toggle_section(section);
+    }
+    panes.remember();
+    let saved = Settings::load(&path).expect("saved");
+    assert!(saved.places_folded && saved.elsewhere_folded && saved.tags_folded);
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut next = Panes::new(browser_at(&scratch.0.join("here"), Vec::new()), send);
+    next.recall(Some(&saved));
+    assert_eq!(next.folded, Folded { places: true, elsewhere: true, tags: true });
+    next.toggle_section("tags");
+    assert!(!next.snapshot().tags_folded);
+}
+
+#[test]
+fn a_box_on_empty_space_selects_what_it_touches_in_list_and_grid() {
+    i_slint_backend_testing::init_no_event_loop();
+    let files = ["work/a.png", "work/b.png", "work/c.png", "work/d.png", "work/e.png", "work/f.png", "work/g.png"];
+    // Folders first: sub, then a.png to g.png.
+    let scratch = Scratch::new("band-ui", &files, &["work/sub"]);
+    let work = scratch.0.join("work");
+    let names = |ui: &Window| -> Vec<String> {
+        ui.selected().iter().map(|path| path.file_name().expect("name").to_string_lossy().into_owned()).collect()
+    };
+    let ui = Window::new(browser_at(&work, Vec::new()));
+    let below = ui.low_in("pane 1");
+
+    // The list: from below the rows up into b.png, every row it touches.
+    ui.sweep(below, ui.blank_of("b.png"), false, false);
+    assert_eq!(names(&ui), ["b.png", "c.png", "d.png", "e.png", "f.png", "g.png"]);
+
+    // From a row's blank part: a box there replaces the selection...
+    ui.sweep(ui.blank_of("a.png"), ui.blank_of("c.png"), false, false);
+    assert_eq!(names(&ui), ["a.png", "b.png", "c.png"]);
+    // ...and with Ctrl adds to it.
+    ui.sweep(ui.blank_of("f.png"), ui.blank_of("g.png"), true, false);
+    assert_eq!(names(&ui), ["a.png", "b.png", "c.png", "f.png", "g.png"]);
+
+    // A click there is a click on the row; a click below the rows clears.
+    ui.press_at(ui.blank_of("d.png"));
+    ui.release_at(ui.blank_of("d.png"));
+    assert_eq!(names(&ui), ["d.png"]);
+    ui.press_at(below);
+    ui.release_at(below);
+    assert!(ui.selected().is_empty());
+
+    // Pressing an item still drags it, and a boxed selection drags whole.
+    ui.sweep(ui.blank_of("a.png"), ui.blank_of("b.png"), false, false);
+    ui.press("a.png");
+    ui.drag_onto("a.png", "sub", false);
+    let sub = index_named(&ui.ctx.panes.borrow().panes[0], "sub") as i32;
+    assert_eq!(ui.take(), [(0, "row".to_owned(), sub, vec![work.join("a.png"), work.join("b.png")], false)]);
+
+    // The grid, five cells to a line (sub, a.png to d.png, then e.png to
+    // g.png): from the empty space right of the first line leftwards into
+    // c.png's column and down into the second line, the cells in columns
+    // 3 and 4 of both lines.
+    ui.app.invoke_view_changed(true);
+    let (right, top) = {
+        let pane = ElementHandle::find_by_accessible_label(&ui.app, "pane 1").next().expect("pane");
+        let (at, size) = (pane.absolute_position(), pane.size());
+        (at.x + size.width - 30.0, at.y + 4.0)
+    };
+    let c = ui.centre("c.png");
+    ui.sweep((right, top), (c.0, c.1 + 152.0), false, false);
+    assert_eq!(names(&ui), ["c.png", "d.png"], "the second line's three are in columns 0 to 2");
+    ui.sweep((right, top), (ui.centre("a.png").0, c.1 + 152.0), false, false);
+    assert_eq!(names(&ui), ["a.png", "b.png", "c.png", "d.png", "f.png", "g.png"]);
+    // Ctrl adds; a plain click on empty space clears.
+    ui.press_at(below);
+    ui.release_at(below);
+    assert!(ui.selected().is_empty());
+    ui.click_with_ctrl("sub");
+    ui.sweep((right, top), c, true, false);
+    assert_eq!(names(&ui), ["sub", "c.png", "d.png"]);
+    // A cell pressed still drags (e.png, onto sub once it's let go of).
+    ui.click_with_ctrl("sub");
+    ui.press("e.png");
+    ui.drag_onto("e.png", "sub", false);
+    assert_eq!(ui.take(), [(0, "row".to_owned(), sub, vec![work.join("e.png")], false)]);
+
+    // Not while a name is asked for, nor while picking: one thing is chosen.
+    ui.app.invoke_view_changed(false);
+    ui.press_at(below);
+    ui.release_at(below);
+    ui.app.invoke_start_prompt("new folder".into());
+    ui.sweep(ui.low_in("pane 1"), ui.blank_of("a.png"), false, false);
+    assert!(ui.selected().is_empty());
+    ui.app.invoke_prompt_cancelled();
+    ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
+    ui.sweep(below, ui.blank_of("a.png"), false, false);
+    assert!(ui.selected().is_empty());
+    ui.press_at(ui.blank_of("c.png"));
+    ui.release_at(ui.blank_of("c.png"));
+    assert_eq!(names(&ui), ["c.png"], "a click still picks");
+}
+
+#[test]
+fn in_split_view_a_box_selects_in_the_pane_it_started_in() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch =
+        Scratch::new("band-split", &["left/a.png", "left/b.png", "right/x.png", "right/y.png"], &["left", "right"]);
+    let ui = Window::new(browser_at(&scratch.0.join("left"), Vec::new()));
+    ui.ctx.with(|panes| panes.add_pane(&Location::Folder(scratch.0.join("right"))));
+    ui.press("a.png");
+    ui.release_at(ui.grip("a.png"));
+    ui.sweep(ui.low_in("pane 2"), ui.blank_of("x.png"), false, false);
+    let panes = ui.ctx.panes.borrow();
+    assert_eq!(panes.active, 1);
+    assert_eq!(panes.panes[1].selected(), [scratch.0.join("right/x.png"), scratch.0.join("right/y.png")]);
+    assert_eq!(panes.panes[0].selected(), [scratch.0.join("left/a.png")], "the other pane keeps its own");
+}
+
+#[test]
+fn a_box_held_past_the_bottom_scrolls_the_listing() {
+    i_slint_backend_testing::init_no_event_loop();
+    let files: Vec<String> = (0..60).map(|n| format!("work/{n:02}.png")).collect();
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let scratch = Scratch::new("band-scroll", &files, &["work"]);
+    let ui = Window::new(browser_at(&scratch.0.join("work"), Vec::new()));
+    let pane = ElementHandle::find_by_accessible_label(&ui.app, "pane 1").next().expect("pane");
+    let bottom = pane.absolute_position().y + pane.size().height;
+    let start = ui.blank_of("00.png");
+    ui.sweep(start, (start.0, bottom + 40.0), false, true);
+    let before = ui.selected().len();
+    assert!(before < 60, "the box starts with what's on screen ({before})");
+    for _ in 0..200 {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    }
+    assert_eq!(ui.selected().len(), 60, "scrolled to the end, the box reaches the last row");
+    ui.release_at((start.0, bottom + 40.0));
+}
+
+/// A scratch `XDG_CACHE_HOME`, set once for this test process, so
+/// thumbnails of real pictures are never written into the real cache.
+fn scratch_cache() {
+    static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = std::env::temp_dir().join(format!("zyme-files-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).expect("scratch cache home");
+        // SAFETY: set once, and only ever to this one value.
+        unsafe { std::env::set_var("XDG_CACHE_HOME", &home) };
+        home
+    });
+}
+
+/// A real picture, `width` by `height`, grey.
+fn picture(path: &Path, width: u32, height: u32) {
+    RgbaImage::from_pixel(width, height, [128, 128, 128, 255].into()).save(path).expect("picture");
+}
+
+#[test]
+fn the_grid_has_rows_for_whats_on_screen_only() {
+    i_slint_backend_testing::init_no_event_loop();
+    scratch_cache();
+    let files: Vec<String> = (0..600).map(|n| format!("{n:04}.png")).collect();
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let scratch = Scratch::new("on-screen", &files, &[]);
+    let app = App::new().expect("window");
+    let mut browser = browser_at(&scratch.0, Vec::new());
+    browser.set_layout(true);
+    browser.present(&app);
+    assert_eq!(browser.rows.row_count(), FIRST_SCREEN * 2, "the first screen and one after it");
+    assert_eq!((app.get_first().first, app.get_first().total), (0, 600));
+    assert!(!browser.set_visible(0, 40), "the first screen has rows already");
+    assert!(browser.set_visible(300, 340), "scrolled away");
+    assert_eq!(browser.cells, 260..380);
+    browser.present(&app);
+    assert_eq!(app.get_first().first, 260);
+    assert_eq!(browser.rows.row_data(41).map(|row| row.name), Some("0301.png".into()));
+    assert!(!browser.set_visible(310, 350), "still within");
+    // A press reports its place among all the items.
+    browser.press(301, false, false);
+    browser.present(&app);
+    assert_eq!(browser.selected(), [scratch.0.join("0301.png")]);
+    assert!(browser.rows.row_data(41).is_some_and(|row| row.selected));
+    // Near the end, the rows stop at the last item.
+    assert!(browser.set_visible(580, 620));
+    assert_eq!(browser.cells, 540..600);
+    // A new folder starts at the top again.
+    assert!(browser.open_dir(&scratch.0, false));
+    assert_eq!(browser.visible.start, 0);
+}
+
+#[test]
+fn scrolling_the_grid_makes_rows_where_it_goes() {
+    i_slint_backend_testing::init_no_event_loop();
+    scratch_cache();
+    let files: Vec<String> = (0..2000).map(|n| format!("{n:04}.png")).collect();
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let scratch = Scratch::new("scroll-grid", &files, &[]);
+    let mut browser = browser_at(&scratch.0, Vec::new());
+    browser.set_layout(true);
+    let ui = Window::new(browser);
+    assert!(ElementHandle::find_by_accessible_label(&ui.app, "0000.png").next().is_some());
+    assert!(ElementHandle::find_by_accessible_label(&ui.app, "1500.png").next().is_none(), "no cell far down");
+    // The wheel, well down the folder.
+    let (x, y) = ui.centre("0000.png");
+    for _ in 0..60 {
+        ui.send(WindowEvent::PointerScrolled { position: LogicalPosition::new(x, y), delta_x: 0.0, delta_y: -2000.0 });
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    }
+    let first = ui.app.get_first().first;
+    assert!(first > 1000, "the rows moved down with it ({first})");
+    assert!(ElementHandle::find_by_accessible_label(&ui.app, "0000.png").next().is_none(), "nor any left at the top");
+    let pane = ui.ctx.panes.borrow();
+    assert!(pane.active().rows.row_count() < 600, "only a few screens' worth ({})", pane.active().rows.row_count());
+}
+
+#[test]
+fn the_slider_at_its_end_is_one_column_as_wide_as_the_pane() {
+    i_slint_backend_testing::init_no_event_loop();
+    scratch_cache();
+    let files: Vec<String> = (0..300).map(|n| format!("{n:04}.png")).collect();
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let scratch = Scratch::new("one-column", &files, &[]);
+    let mut browser = browser_at(&scratch.0, Vec::new());
+    browser.set_layout(true);
+    let ui = Window::new(browser);
+    let cell = |label: &str| {
+        let element = ElementHandle::find_by_accessible_label(&ui.app, label).next().expect(label);
+        (element.absolute_position(), element.size())
+    };
+    let settle = || {
+        ui.ctx.with(|_| ());
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    };
+    let (_, small) = cell("0000.png");
+    ui.app.set_size(640.0);
+    ui.app.invoke_size_changed(640.0);
+
+    for (width, height) in [(560.0, 700.0), (1800.0, 1000.0)] {
+        ui.app.window().set_size(LogicalSize::new(width, height));
+        settle();
+        let pane = ElementHandle::find_by_accessible_label(&ui.app, "pane 1").next().expect("pane").size();
+        let (at0, first) = cell("0000.png");
+        let (at1, _) = cell("0001.png");
+        let (x0, y0, x1, y1) = (at0.x, at0.y, at1.x, at1.y);
+        assert_eq!(x0, x1, "one column at {width} wide");
+        assert!(y1 >= y0 + first.height, "the next picture is under it");
+        assert!(first.width > small.width, "larger than the slider's old size");
+        assert!(
+            pane.width - first.width < 40.0,
+            "as wide as the pane, less its margins ({} of {})",
+            first.width,
+            pane.width
+        );
+        assert!(first.height < pane.height, "a row fits on screen");
+        // Only what's on screen still gets rows: a few pictures, not the folder.
+        let panes = ui.ctx.panes.borrow();
+        let browser = panes.active();
+        assert!(browser.rows.row_count() < 20, "rows for a few screens ({})", browser.rows.row_count());
+        // Decoded to fit its box, not the cache's largest.
+        assert!(matches!(browser.wanted(), thumbs::Size::Fit(w, _) if w as f32 >= first.width - 16.0));
+    }
+}
+
+#[test]
+fn space_shows_a_picture_large_and_the_arrows_step_through_the_folder() {
+    i_slint_backend_testing::init_no_event_loop();
+    scratch_cache();
+    // Folders first: sub, then a.png, b.txt, c.png, d.png, in that order.
+    let scratch = Scratch::new("large", &["b.txt", "d.png"], &["sub"]);
+    picture(&scratch.0.join("a.png"), 4, 3);
+    picture(&scratch.0.join("c.png"), 3000, 2000);
+    let ui = Window::new(browser_at(&scratch.0, Vec::new()));
+    let state = || ui.app.get_first();
+
+    // Space on a picture: large, at its own size (a small one isn't
+    // scaled up past it).
+    ui.press("a.png");
+    ui.release_at(ui.grip("a.png"));
+    ui.key(Key::Space);
+    assert!(state().viewing && state().view_ready);
+    assert_eq!(state().view_name, "a.png");
+    assert_eq!((state().view_width, state().view_height), (4.0, 3.0));
+    let large = ElementHandle::find_by_accessible_label(&ui.app, "large view").next().expect("shown");
+    assert!(large.size().width > 100.0, "over the listing");
+
+    // Right: the next picture, past what isn't one, selected as it goes.
+    ui.key(Key::RightArrow);
+    assert_eq!(state().view_name, "c.png");
+    assert_eq!(ui.selected(), [scratch.0.join("c.png")]);
+    // Left at the first stays there; Up and Down don't move the listing.
+    ui.key(Key::LeftArrow);
+    ui.key(Key::LeftArrow);
+    ui.key(Key::DownArrow);
+    assert_eq!(state().view_name, "a.png");
+    assert_eq!(ui.selected(), [scratch.0.join("a.png")]);
+
+    // Esc closes, the picture still selected; so do Space and a click.
+    ui.key(Key::Escape);
+    assert!(!state().viewing);
+    assert_eq!(ui.selected(), [scratch.0.join("a.png")]);
+    ui.key(Key::Space);
+    ui.key(Key::Space);
+    assert!(!state().viewing);
+    ui.key(Key::Space);
+    let middle = ui.centre("large view");
+    ui.press_at(middle);
+    ui.release_at(middle);
+    assert!(!state().viewing);
+
+    // One that can't be read is said, and closes.
+    ui.key(Key::Space);
+    ui.key(Key::RightArrow);
+    ui.key(Key::RightArrow);
+    assert!(!state().viewing);
+    assert_eq!(ui.app.get_error(), "can't show d.png");
+    assert_eq!(ui.selected(), [scratch.0.join("d.png")]);
+
+    // Space on what isn't a picture does nothing.
+    ui.press("b.txt");
+    ui.release_at(ui.grip("b.txt"));
+    ui.key(Key::Space);
+    assert!(!state().viewing);
+
+    // A double-click on a picture opens it in Look, handed the folder's
+    // pictures in the listing's order; on a folder it goes in.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+    for _ in 0..2 {
+        ui.press("c.png");
+        ui.release_at(ui.grip("c.png"));
+    }
+    assert!(!state().viewing, "not the large view");
+    let in_order: Vec<PathBuf> = ["a.png", "c.png", "d.png"].iter().map(|name| scratch.0.join(name)).collect();
+    assert_eq!(ui.ctx.panes.borrow().active().handed, [(scratch.0.join("c.png"), in_order.clone())]);
+    assert_eq!(ui.selected(), [scratch.0.join("c.png")]);
+    // So does Enter, in the listing's order as sorted now: by name,
+    // descending.
+    ui.ctx.act(|b| {
+        b.handed.clear();
+        b.sort_by(Column::Name);
+    });
+    ui.key(Key::Return);
+    let reversed: Vec<PathBuf> = in_order.iter().rev().cloned().collect();
+    assert_eq!(ui.ctx.panes.borrow().active().handed, [(scratch.0.join("c.png"), reversed)]);
+    ui.ctx.act(|b| b.sort_by(Column::Name));
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+    for _ in 0..2 {
+        ui.press("sub");
+        ui.release_at(ui.grip("sub"));
+    }
+    assert_eq!(ui.ctx.panes.borrow().active().dir, scratch.0.join("sub"));
+}
+
+#[test]
+fn the_pickers_have_no_large_view() {
+    i_slint_backend_testing::init_no_event_loop();
+    scratch_cache();
+    let scratch = Scratch::new("pick-large", &[], &[]);
+    picture(&scratch.0.join("a.png"), 4, 3);
+    let ui = Window::new(browser_at(&scratch.0, Vec::new()));
+    ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
+    ui.app.set_picking(true);
+    ui.press("a.png");
+    ui.release_at(ui.grip("a.png"));
+    ui.key(Key::Space);
+    assert!(!ui.app.get_first().viewing);
+}
+
+#[test]
+fn each_folder_keeps_its_view_and_one_size_goes_for_all() {
+    let scratch = Scratch::new("layouts", &["Zyme/pics/a.png"], &["Zyme/pics", "elsewhere"]);
+    let (zyme, pics, elsewhere) = (scratch.0.join("Zyme"), scratch.0.join("Zyme/pics"), scratch.0.join("elsewhere"));
+    let path = scratch.0.join("config/files.json");
+    let launch = |remembered: Option<&Settings>, at: &Path| {
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut browser = Browser::new(None, Thumbnailer::new(send.clone()));
+        browser.zyme = Some(zyme.clone());
+        let mut panes = Panes::new(browser, send);
+        panes.settings = Some(path.clone());
+        panes.recall(remembered);
+        panes.open(remembered, false, Some(at.to_owned()), false);
+        panes
+    };
+
+    // Never visited: a grid inside ~/Zyme (and ~/Zyme itself), a list elsewhere.
+    let mut panes = launch(None, &pics);
+    assert!(panes.active().grid);
+    panes.active_mut().go(elsewhere.clone());
+    assert!(!panes.active().grid);
+    panes.active_mut().go(zyme.clone());
+    assert!(panes.active().grid);
+
+    // Set to list, it's a list when it's next opened, and next launch.
+    panes.active_mut().go(pics.clone());
+    panes.active_mut().set_layout(false);
+    panes.active_mut().go(zyme.clone());
+    panes.active_mut().go(pics.clone());
+    assert!(!panes.active().grid);
+    panes.active_mut().go(elsewhere.clone());
+    panes.active_mut().set_layout(true);
+    panes.set_size(300);
+    panes.remember();
+    let saved = Settings::load(&path).expect("saved");
+    assert_eq!(saved.views, BTreeMap::from([(pics.clone(), Layout::List), (elsewhere.clone(), Layout::Grid)]));
+    assert_eq!(saved.size, 300);
+    let next = launch(Some(&saved), &pics);
+    assert!(!next.active().grid);
+    assert_eq!(next.active().size, 300);
+
+    // In split view the panes share them.
+    let mut split = launch(Some(&saved), &zyme);
+    split.toggle_split();
+    split.active = 1;
+    split.active_mut().go(elsewhere.clone());
+    assert!(split.panes[1].grid && split.panes[0].grid);
+    split.active_mut().go(pics.clone());
+    assert!(!split.panes[1].grid);
+    split.set_size(5000);
+    assert!(split.panes.iter().all(|pane| pane.size == 640), "held to the slider's range");
+
+    // The pickers keep the view they have, folder to folder.
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut picker = Browser::new(Some(Pick::File(Vec::new())), Thumbnailer::new(send));
+    picker.zyme = Some(zyme.clone());
+    assert!(picker.open_dir(&pics, false));
+    assert!(!picker.grid);
+    picker.set_layout(true);
+    picker.go(elsewhere.clone());
+    assert!(picker.grid);
+}
+
+#[test]
+fn thumbnails_are_made_at_the_size_that_is_sharp_at_the_slider() {
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(None, Thumbnailer::new(send));
+    assert_eq!(browser.wanted(), thumbs::Size::Normal);
+    browser.size = 200;
+    assert_eq!(browser.wanted(), thumbs::Size::Large);
+    browser.scale = 2.0;
+    assert_eq!(browser.wanted(), thumbs::Size::XLarge);
+    browser.size = 64;
+    assert_eq!(browser.wanted(), thumbs::Size::Normal);
+
+    // Past the largest size the pane's width rules: the picture fitted
+    // to its box in device pixels, in steps so a resize isn't a decode
+    // at every pixel.
+    browser.fitted(400.0, 300.0);
+    assert_eq!(browser.wanted(), thumbs::Size::Normal, "the box only counts at the slider's top stretch");
+    browser.size = 640;
+    assert_eq!(browser.wanted(), thumbs::Size::Fit(1024, 768));
+    browser.fitted(1500.0, 700.0);
+    assert_eq!(browser.wanted(), thumbs::Size::Fit(3072, 1536));
+    browser.scale = 1.0;
+    assert_eq!(browser.wanted(), thumbs::Size::Fit(1536, 768));
+}
+
+/// The 5000-picture folder on the Qt backend, through its event loop,
+/// offscreen (nothing is shown or captured): the grid scrolled from top
+/// to bottom a wheel step every 16 ms, at the default size and then at
+/// the smallest with a step big enough to make the rows again every
+/// tick. Prints how long each tick's work took and how far apart the
+/// ticks came, which is what a stall would stretch.
+#[test]
+#[ignore = "a measurement: QT_QPA_PLATFORM=offscreen cargo test --release -p zyme-files -- --ignored --nocapture five_thousand"]
+fn five_thousand_pictures_scroll_on_qt() {
+    use std::time::{Duration, Instant};
+    assert_eq!(std::env::var("QT_QPA_PLATFORM").as_deref(), Ok("offscreen"), "never on the real screen");
+    scratch_cache();
+    let dir = std::env::temp_dir().join(format!("zyme-files-5000-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("folder");
+    std::thread::scope(|scope| {
+        for chunk in 0..8u32 {
+            let dir = &dir;
+            scope.spawn(move || {
+                for n in (chunk..5000).step_by(8) {
+                    let image = RgbaImage::from_fn(1024, 768, |x, y| {
+                        [(x / 4 + n) as u8, (y / 3) as u8, (n % 256) as u8, 255].into()
+                    });
+                    image.save(dir.join(format!("scan {n:04}.png"))).expect("picture");
+                }
+            });
+        }
+    });
+
+    zyme_app::init("zyme-files").expect("qt");
+    let app = App::new().expect("window");
+    app.window().set_size(LogicalSize::new(980.0, 640.0));
+    let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
+    let opened = Instant::now();
+    let mut browser = Browser::new(None, Thumbnailer::new(send.clone()));
+    browser.places = Vec::new();
+    assert!(browser.open_dir(&dir, false));
+    browser.set_layout(true);
+    let ctx = Ctx::new(&app, Panes::new(browser, send));
+    ctx.panes.borrow_mut().present(&app);
+    let opening = opened.elapsed();
+    wire(&app, &ctx);
+    let panes = Rc::clone(&ctx.panes);
+    let arrived = Rc::new(Cell::new(0usize));
+    let count = Rc::clone(&arrived);
+    slint::spawn_local(async move {
+        while let Some(done) = std::future::poll_fn(|cx| Pin::new(&mut thumbnails).poll_next(cx)).await {
+            count.set(count.get() + 1);
+            for pane in &mut panes.borrow_mut().panes {
+                pane.thumbnail_done(&done);
+            }
+        }
+    })
+    .expect("thumbnails");
+    app.show().expect("shown");
+
+    // (wheel step, picture size); the first pass waits a second first.
+    let passes = [(240.0_f32, 120.0_f32), (1200.0, 64.0)];
+    /// A tick: its pass, its work, how long since the last one, the first row.
+    type Tick = (usize, Duration, Duration, i32);
+    let ticks: Rc<RefCell<Vec<Tick>>> = Rc::default();
+    let log = Rc::clone(&ticks);
+    let (weak, c) = (app.as_weak(), ctx.clone());
+    let mut last = Instant::now();
+    let mut pass = 0;
+    let mut waited = 0;
+    let timer = Timer::default();
+    timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+        let Some(app) = weak.upgrade() else { return };
+        let gap = last.elapsed();
+        if waited < 60 {
+            waited += 1;
+            last = Instant::now();
+            return;
+        }
+        let Some(&(step, size)) = passes.get(pass) else {
+            let _ = slint::quit_event_loop();
+            return;
+        };
+        if app.get_size() != size {
+            app.set_size(size);
+            app.invoke_size_changed(size);
+        }
+        let work = Instant::now();
+        app.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(600.0, 300.0),
+            delta_x: 0.0,
+            delta_y: -step,
+        });
+        let first = app.get_first().first;
+        log.borrow_mut().push((pass, work.elapsed(), gap, first));
+        let at_end = c.panes.borrow().active().cells.end >= 5000
+            && log.borrow().iter().filter(|tick| tick.0 == pass && tick.3 == first).count() > 3;
+        if at_end {
+            pass += 1;
+            // Back to the top for the next pass.
+            app.window().dispatch_event(WindowEvent::PointerScrolled {
+                position: LogicalPosition::new(600.0, 300.0),
+                delta_x: 0.0,
+                delta_y: 1.0e7,
+            });
+        }
+        last = Instant::now();
+    });
+    slint::run_event_loop().expect("ran");
+
+    println!(
+        "5000 pictures: read, sorted and the first rows made in {opening:?}; {} thumbnails arrived",
+        arrived.get()
+    );
+    for (pass, (step, size)) in passes.iter().enumerate() {
+        let ticks: Vec<_> = ticks.borrow().iter().filter(|tick| tick.0 == pass).cloned().collect();
+        let mut work: Vec<Duration> = ticks.iter().map(|tick| tick.1).collect();
+        let mut gaps: Vec<Duration> = ticks.iter().skip(1).map(|tick| tick.2).collect();
+        work.sort();
+        gaps.sort();
+        let at =
+            |list: &[Duration], q: f64| list.get(((list.len() as f64 - 1.0) * q) as usize).copied().unwrap_or_default();
+        let moves = ticks.windows(2).filter(|pair| pair[0].3 != pair[1].3).count();
+        println!(
+            "pass {pass} (step {step}px, size {size}): {} ticks, rows made again {moves} times; tick work median {:?}, p95 {:?}, max {:?}; tick spacing median {:?}, p95 {:?}, max {:?}; over 33 ms: {}",
+            ticks.len(),
+            at(&work, 0.5),
+            at(&work, 0.95),
+            work.last().copied().unwrap_or_default(),
+            at(&gaps, 0.5),
+            at(&gaps, 0.95),
+            gaps.last().copied().unwrap_or_default(),
+            gaps.iter().filter(|gap| **gap > Duration::from_millis(33)).count(),
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A browser at `dir` with the one place given.
+fn browser_at(dir: &Path, places: Vec<(String, Location)>) -> Browser {
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(None, Thumbnailer::new(send));
+    browser.places = places;
+    assert!(browser.open_dir(dir, false));
+    browser
+}
+
+fn names(browser: &Browser) -> Vec<&str> {
+    browser.shown.iter().map(|&i| browser.entries[i].name.as_str()).collect()
+}
+
+#[test]
+fn f3_splits_the_window_tab_switches_and_drags_cross_between_panes() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("split-ui", &["left/a.png", "left/b.png", "right/c.png"], &["left/inner", "right/deep"]);
+    let (left, right) = (scratch.0.join("left"), scratch.0.join("right"));
+    let ui = Window::new(browser_at(&left, Vec::new()));
+    let pane = |index: usize| ui.ctx.panes.borrow().panes.get(index).map(|pane| (pane.dir.clone(), pane.back.clone()));
+    let active = || ui.ctx.panes.borrow().active;
+
+    // F3: a second pane, on the same folder, the first still active.
+    ui.key(Key::F3);
+    assert!(ui.app.get_split());
+    assert_eq!(pane(1), Some((left.clone(), Vec::new())));
+    assert_eq!(active(), 0);
+
+    // Tab: the second is active, and browses on its own, with its own
+    // history, sort and view.
+    ui.key(Key::Tab);
+    assert_eq!((active(), ui.app.get_active_pane()), (1, 1));
+    ui.ctx.act(|b| b.go(right.clone()));
+    ui.app.invoke_sort_by(2);
+    ui.app.invoke_view_changed(true);
+    assert_eq!(pane(0), Some((left.clone(), Vec::new())));
+    assert_eq!(pane(1), Some((right.clone(), vec![Location::Folder(left.clone())])));
+    {
+        let panes = ui.ctx.panes.borrow();
+        assert!(panes.panes[1].sort == Column::Modified && panes.panes[1].grid);
+        assert!(panes.panes[0].sort == Column::Name && !panes.panes[0].grid);
+    }
+    assert!(ui.app.get_second().grid && !ui.app.get_first().grid);
+    assert!(ui.app.get_grid_view(), "the toolbar shows the active pane's view");
+
+    // A press in the first pane makes it the active one, and selects there.
+    ui.press("a.png");
+    assert_eq!(active(), 0);
+    assert_eq!(ui.selected(), [left.join("a.png")]);
+    assert_eq!(ui.ctx.panes.borrow().panes[1].selection.len(), 0, "each pane has its own selection");
+
+    // Tab is the filter's while it has the keys.
+    ui.key_with_ctrl("f");
+    ui.key(Key::Tab);
+    assert_eq!(active(), 0);
+    ui.key(Key::Escape);
+    ui.press("a.png");
+
+    // Dragged onto the other pane's empty space: into its folder, moved;
+    // onto a folder in it with Ctrl, copied; onto its path's last step,
+    // its folder too.
+    ui.drag_to("a.png", ui.low_in("pane 2"), false);
+    assert_eq!(ui.take(), [(1, "pane".to_owned(), 0, vec![left.join("a.png")], false)]);
+    let deep = index_named(&ui.ctx.panes.borrow().panes[1], "deep") as i32;
+    ui.press("a.png");
+    ui.drag_onto("a.png", "deep", true);
+    assert_eq!(ui.take(), [(1, "row".to_owned(), deep, vec![left.join("a.png")], true)]);
+    let last = ui.ctx.panes.borrow().panes[1].crumbs().len() as i32 - 1;
+    ui.press("a.png");
+    ui.drag_onto("a.png", "right", false);
+    assert_eq!(ui.take(), [(1, "crumb".to_owned(), last, vec![left.join("a.png")], false)]);
+    // Its own pane's empty space isn't a target.
+    ui.press("a.png");
+    ui.drag_to("a.png", ui.low_in("pane 1"), false);
+    assert!(ui.take().is_empty());
+
+    // F3 again: back to one pane, the active one.
+    ui.key(Key::Tab);
+    ui.key(Key::F3);
+    assert!(!ui.app.get_split());
+    assert_eq!(pane(0), Some((right.clone(), vec![Location::Folder(left.clone())])));
+    assert_eq!(pane(1), None);
+    assert_eq!(active(), 0);
+
+    // Not while picking.
+    ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
+    ui.app.set_picking(true);
+    ui.key(Key::F3);
+    assert!(!ui.app.get_split());
+}
+
+#[test]
+fn a_drop_in_the_other_pane_moves_there_and_ctrl_copies() {
+    let scratch = Scratch::new("split-drop", &["left/a.png", "left/b.png", "right/c.png"], &["left", "right/deep"]);
+    let (left, right) = (scratch.0.join("left"), scratch.0.join("right"));
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut panes = Panes::new(browser_at(&left, Vec::new()), send);
+    panes.toggle_split();
+    panes.panes[1].go(right.clone());
+    assert_eq!(panes.active, 0);
+
+    // Done the way the window does it, without the thread.
+    let drop_now = |panes: &mut Panes, pane: usize, kind: &str, index: usize, path: PathBuf, how: Paste| {
+        let source = panes.active;
+        let transfer = panes.drop_onto(pane, kind, index, vec![path], how).expect("a transfer");
+        let result = transfer.run();
+        panes.finished(source, result, |b, result| b.transferred(result, how, &transfer.dest));
+    };
+
+    // Onto the other pane: moved, and selected there.
+    drop_now(&mut panes, 1, "pane", 0, left.join("a.png"), Paste::Move);
+    assert!(right.join("a.png").is_file() && !left.join("a.png").exists());
+    assert_eq!(names(&panes.panes[0]), ["b.png"]);
+    assert_eq!(names(&panes.panes[1]), ["deep", "a.png", "c.png"]);
+    assert!(panes.panes[1].selection.contains(&right.join("a.png")));
+    assert_eq!(panes.panes[0].note, "moved 1 item to right");
+
+    // With Ctrl: copied.
+    drop_now(&mut panes, 1, "pane", 0, left.join("b.png"), Paste::Copy);
+    assert!(right.join("b.png").is_file() && left.join("b.png").is_file());
+
+    // Onto a folder in the other pane.
+    let deep = index_named(&panes.panes[1], "deep");
+    drop_now(&mut panes, 1, "row", deep, left.join("b.png"), Paste::Move);
+    assert!(right.join("deep/b.png").is_file() && !left.join("b.png").exists());
+
+    // From the second pane back into the first.
+    panes.active = 1;
+    drop_now(&mut panes, 0, "pane", 0, right.join("c.png"), Paste::Move);
+    assert!(left.join("c.png").is_file());
+    assert_eq!(names(&panes.panes[0]), ["c.png"]);
+
+    // Never into a pane in the trash.
+    panes.panes[0].in_trash = true;
+    assert!(panes.drop_onto(0, "pane", 0, vec![right.join("a.png")], Paste::Move).is_none());
+    panes.panes[0].in_trash = false;
+
+    // Back to one pane, the active one; picking never splits.
+    panes.toggle_split();
+    assert_eq!(panes.panes.len(), 1);
+    assert_eq!(panes.active().dir, right);
+    panes.active_mut().picking = Some(Pick::Folder);
+    panes.toggle_split();
+    assert!(!panes.split());
+}
+
+/// A scratch `XDG_CONFIG_HOME`, set once for this test process, so the
+/// real settings are never touched.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn scratch_config() -> &'static Path {
+    static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = std::env::temp_dir().join(format!("zyme-files-config-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).expect("scratch config home");
+        // SAFETY: set once, and only ever to this one value; nothing else
+        // in these tests reads the config folder.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", &home) };
+        home
+    })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn the_split_and_both_folders_come_back_at_the_next_launch() {
+    let config = scratch_config();
+    let path = Settings::path().expect("a config folder");
+    assert_eq!(path, config.join("zyme/files.json"));
+    let scratch = Scratch::new("remember", &["three/x.png"], &["one", "two", "three"]);
+    let (one, two, three) = (scratch.0.join("one"), scratch.0.join("two"), scratch.0.join("three"));
+    let launch = |dir: &Path| {
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut panes = Panes::new(browser_at(dir, Vec::new()), send);
+        panes.settings = Some(path.clone());
+        panes
+    };
+
+    // One pane remembers nothing but that.
+    let mut panes = launch(&one);
+    panes.remember();
+    assert_eq!(Settings::load(&path), Some(Settings::default()));
+
+    // Split, the second pane gone to another folder and active.
+    panes.toggle_split();
+    panes.active = 1;
+    panes.active_mut().go(two.clone());
+    panes.remember();
+    let saved = Settings::load(&path).expect("saved");
+    let both = vec![Remembered::Folder(one.clone()), Remembered::Folder(two.clone())];
+    assert_eq!(saved, Settings { split: true, panes: both, active: 1, ..Settings::default() });
+
+    // The next launch, without a path: both panes where they were.
+    let home = dirs::home_dir().expect("home");
+    let mut next = launch(&home);
+    next.open(Some(&saved), false, None, false);
+    assert!(next.split());
+    assert_eq!(
+        (next.panes[0].dir.as_path(), next.panes[1].dir.as_path(), next.active),
+        (one.as_path(), two.as_path(), 1)
+    );
+
+    // With a path: it opens in the active pane, the other keeps its own.
+    let mut asked = launch(&home);
+    asked.open(Some(&saved), false, Some(three.join("x.png")), false);
+    assert_eq!((asked.panes[0].dir.as_path(), asked.active().dir.as_path()), (one.as_path(), three.as_path()));
+    assert!(asked.active().selection.contains(&three.join("x.png")));
+
+    // A folder that's gone opens at home instead.
+    let mut gone = saved.clone();
+    gone.panes[0] = Remembered::Folder(scratch.0.join("gone"));
+    let mut moved = launch(&home);
+    moved.open(Some(&gone), false, None, false);
+    assert_eq!(moved.panes[0].dir, home);
+
+    // Picking and saving don't split.
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut picker = Panes::new(Browser::new(Some(Pick::Folder), Thumbnailer::new(send.clone())), send);
+    picker.open(Some(&saved), false, Some(one.clone()), true);
+    assert!(!picker.split());
+    assert_eq!(picker.active().dir, one);
+
+    // Back to one pane: remembered as one.
+    panes.toggle_split();
+    panes.remember();
+    assert_eq!(Settings::load(&path).map(|settings| settings.split), Some(false));
+    let _ = fs::remove_dir_all(config.join("zyme"));
+}
+
+/// A window on `dir`, with `home` as the home folder and `home/Zyme` as
+/// `~/Zyme`.
+fn window_with_home(dir: &Path, home: &Path) -> Window {
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(None, Thumbnailer::new(send));
+    browser.zyme = Some(home.join("Zyme"));
+    assert!(browser.open_dir(dir, false));
+    let ui = Window::new(browser);
+    ui.ctx.with(|panes| panes.inspector.home = Some(home.to_owned()));
+    ui
+}
+
+fn inspector_shown(ui: &Window) -> bool {
+    let shown = ui.app.get_info_shown();
+    let laid_out = ElementHandle::find_by_accessible_label(&ui.app, "inspector")
+        .next()
+        .is_some_and(|panel| panel.size().width > 200.0);
+    assert_eq!(shown, laid_out, "the panel is there when it says it is");
+    shown
+}
+
+#[test]
+fn the_inspector_shows_inside_zyme_and_i_hides_it_for_the_session() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new(
+        "inspector",
+        &["Zyme/pics/a.png", "Zyme/pics/b.jpg", "Zyme/pics/notes.txt", "Zyme/other/c.png", "elsewhere/d.png"],
+        &["Zyme/pics", "Zyme/other", "elsewhere"],
+    );
+    let (pics, other, elsewhere) =
+        (scratch.0.join("Zyme/pics"), scratch.0.join("Zyme/other"), scratch.0.join("elsewhere"));
+
+    // Inside ~/Zyme: shown, with the folder's name and its pictures.
+    let ui = window_with_home(&pics, &scratch.0);
+    assert!(inspector_shown(&ui));
+    assert_eq!(ui.app.get_info_selected(), 0);
+    assert_eq!(
+        (ui.app.get_info_heading(), ui.app.get_info_name(), ui.app.get_info_count()),
+        ("FOLDER".into(), "pics".into(), "2 pictures".into())
+    );
+
+    // Split: it follows the active pane.
+    ui.key(Key::F3);
+    ui.key(Key::Tab);
+    ui.ctx.act(|b| b.go(other.clone()));
+    assert_eq!(ui.app.get_info_name(), "other");
+    ui.click("c.png");
+    assert_eq!((ui.app.get_info_selected(), ui.app.get_info_name()), (1, "c.png".into()));
+    ui.key(Key::Tab);
+    assert_eq!((ui.app.get_info_selected(), ui.app.get_info_name()), (0, "pics".into()));
+    ui.key(Key::F3);
+
+    // I hides it, and it stays hidden wherever the window goes.
+    ui.type_key("i");
+    assert!(!inspector_shown(&ui));
+    ui.ctx.act(|b| b.go(elsewhere.clone()));
+    ui.ctx.act(|b| b.go(pics.clone()));
+    assert!(!inspector_shown(&ui));
+    // The info button, or I again, shows it, elsewhere too.
+    ui.app.invoke_toggle_inspector();
+    assert!(inspector_shown(&ui));
+    ui.ctx.act(|b| b.go(elsewhere.clone()));
+    assert!(inspector_shown(&ui));
+    // Typed into a field, I is a letter.
+    ui.key_with_ctrl("f");
+    ui.type_key("i");
+    assert!(inspector_shown(&ui));
+    assert_eq!(ui.app.get_filter_text(), "i");
+    drop(ui);
+
+    // Outside ~/Zyme it starts hidden; not in the trash either.
+    let ui = window_with_home(&elsewhere, &scratch.0);
+    assert!(!inspector_shown(&ui));
+    drop(ui);
+
+    // Not while picking or saving, even inside ~/Zyme, and I does nothing.
+    let ui = window_with_home(&pics, &scratch.0);
+    ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
+    ui.app.set_picking(true);
+    assert!(!ui.app.get_info_shown());
+    ui.type_key("i");
+    ui.app.invoke_toggle_inspector();
+    assert!(!ui.app.get_info_shown());
+}
+
+/// A 2×2 PNG carrying the text chunks `text`, as ComfyUI and A1111
+/// write them.
+fn picture_with_text(path: &Path, text: &[(&str, &str)]) {
+    let file = fs::File::create(path).expect("png");
+    let mut encoder = png::Encoder::new(io::BufWriter::new(file), 2, 2);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    for (keyword, value) in text {
+        encoder.add_text_chunk((*keyword).to_owned(), (*value).to_owned()).expect("text chunk");
+    }
+    encoder.write_header().expect("header").write_image_data(&[90; 16]).expect("pixels");
+}
+
+/// Clicks `name`, then waits for its metadata to be read and hands it to
+/// the inspector, as the window's loop does.
+fn click_and_read(
+    ui: &Window,
+    name: &str,
+    read: &mut futures_channel::mpsc::UnboundedReceiver<inspector::ReadMetadata>,
+) {
+    ui.click(name);
+    let started = std::time::Instant::now();
+    let done = loop {
+        if let Ok(done) = read.try_recv() {
+            break done;
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{name}'s metadata wasn't read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    assert!(done.0.ends_with(name));
+    ui.ctx.panes.borrow_mut().inspector.metadata_done(done, &ui.app);
+}
+
+fn meta_fields(ui: &Window) -> Vec<(String, String, String)> {
+    ui.app
+        .get_info_meta_fields()
+        .iter()
+        .map(|field| (field.heading.to_string(), field.label.to_string(), field.value.to_string()))
+        .collect()
+}
+
+#[test]
+fn the_inspector_shows_a_pictures_embedded_metadata_anywhere() {
+    i_slint_backend_testing::init_no_event_loop();
+    scratch_cache();
+    let scratch = Scratch::new("inspector-metadata", &[], &["home/Zyme/made", "elsewhere"]);
+    let (home, elsewhere) = (scratch.0.join("home"), scratch.0.join("elsewhere"));
+    let made = home.join("Zyme/made");
+    let comfy = r#"{
+        "3": {"class_type": "KSampler", "inputs": {"seed": 42, "steps": 20, "cfg": 7.5, "sampler_name": "euler",
+              "scheduler": "karras", "positive": ["6", 0], "negative": ["7", 0], "model": ["4", 0]}},
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "sdxl.safetensors"}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": "a fox in snow", "clip": ["4", 1]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": "blurry", "clip": ["4", 1]}}
+    }"#;
+    let workflow = format!(r#"{{"nodes": [{}]}}"#, "{},".repeat(400));
+    picture_with_text(&made.join("comfy.png"), &[("prompt", comfy), ("workflow", &workflow)]);
+    picture_with_text(
+        &elsewhere.join("a1111.png"),
+        &[("parameters", "a lighthouse\nNegative prompt: fog\nSteps: 30, Sampler: Euler a, Seed: 7")],
+    );
+    picture(&made.join("plain.png"), 4, 3);
+
+    let ui = window_with_home(&made, &home);
+    let (send, mut read) = futures_channel::mpsc::unbounded();
+    ui.ctx.with(|panes| panes.inspector.metadata = Some(send));
+    assert!(!ui.app.get_info_metadata(), "nothing selected");
+
+    // ComfyUI's graph, in labelled fields, then the chunks themselves.
+    click_and_read(&ui, "comfy.png", &mut read);
+    assert!(ui.app.get_info_metadata() && ui.app.get_info_meta_open());
+    let fields = meta_fields(&ui);
+    let labelled: Vec<(&str, &str)> =
+        fields.iter().take(7).map(|(_, label, value)| (label.as_str(), value.as_str())).collect();
+    assert_eq!(
+        labelled,
+        [
+            ("Prompt", "a fox in snow"),
+            ("Negative prompt", "blurry"),
+            ("Seed", "42"),
+            ("Steps", "20"),
+            ("CFG", "7.5"),
+            ("Sampler", "euler"),
+            ("Scheduler", "karras"),
+        ]
+    );
+    assert_eq!(fields[0].0, "COMFYUI");
+    let raw: Vec<&(String, String, String)> = fields.iter().skip_while(|(heading, ..)| heading != "RAW").collect();
+    assert_eq!(raw.iter().map(|(_, label, _)| label.as_str()).collect::<Vec<_>>(), ["prompt", "workflow"]);
+    assert!(raw[1].2.ends_with('…') && raw[1].2.chars().count() == 401, "a long value is cut short");
+    let full = ui.app.get_info_meta_fields().iter().find(|field| field.label == "workflow").expect("workflow").full;
+    assert_eq!(full, workflow.as_str(), "copy takes it whole");
+
+    // Copy puts a value on the clipboard: pasted into the filter here.
+    // Tall enough that every field is on screen, so the window has it.
+    ui.app.window().set_size(LogicalSize::new(980.0, 3000.0));
+    ElementHandle::find_by_accessible_label(&ui.app, "copy Seed")
+        .next()
+        .expect("a copy button")
+        .invoke_accessible_default_action();
+    ui.key_with_ctrl("f");
+    ui.key_with_ctrl("v");
+    assert_eq!(ui.app.get_filter_text(), "42");
+    ui.key(Key::Escape);
+
+    // A plain picture shows none.
+    click_and_read(&ui, "plain.png", &mut read);
+    assert!(!ui.app.get_info_metadata());
+    assert_eq!(meta_fields(&ui), Vec::new());
+
+    // Folded away, and remembered so.
+    click_and_read(&ui, "comfy.png", &mut read);
+    ui.app.invoke_toggle_meta();
+    assert!(ui.app.get_info_metadata() && !ui.app.get_info_meta_open());
+    assert!(ui.ctx.panes.borrow().snapshot().metadata_folded);
+    assert!(ElementHandle::find_by_accessible_label(&ui.app, "copy Seed").next().is_none());
+    ui.app.invoke_toggle_meta();
+    assert!(ui.app.get_info_meta_open());
+
+    // Outside your own folders too, the panel shown there: A1111's
+    // parameters.
+    ui.app.invoke_toggle_meta();
+    ui.ctx.act(|b| b.go(elsewhere.clone()));
+    ui.app.invoke_toggle_inspector();
+    click_and_read(&ui, "a1111.png", &mut read);
+    assert!(!ui.app.get_info_media(), "no tags or lineage here");
+    let fields = meta_fields(&ui);
+    assert_eq!(fields[0].0, "A1111");
+    assert_eq!(
+        fields.iter().take(5).map(|(_, label, value)| (label.as_str(), value.as_str())).collect::<Vec<_>>(),
+        [
+            ("Prompt", "a lighthouse"),
+            ("Negative prompt", "fog"),
+            ("Steps", "30"),
+            ("Sampler", "Euler a"),
+            ("Seed", "7")
+        ]
+    );
+    assert!(!ui.app.get_info_meta_open(), "still folded");
+    let mut next = Panes::new(browser_at(&made, Vec::new()), futures_channel::mpsc::unbounded().0);
+    next.recall(Some(&ui.ctx.panes.borrow().snapshot()));
+    assert!(next.inspector.meta_folded, "and so at the next launch");
+}
+
+#[test]
+fn the_inspector_tags_the_selected_pictures_and_shows_their_lineage() {
+    i_slint_backend_testing::init_no_event_loop();
+    scratch_cache();
+    let scratch = Scratch::new("inspector-tags", &["Zyme/pics/notes.txt"], &["Zyme/pics"]);
+    let pics = scratch.0.join("Zyme/pics");
+    picture(&pics.join("a.png"), 4, 3);
+    picture(&pics.join("b.png"), 4, 3);
+    let mut doc = zyme_format::Document::new(1, 1);
+    doc.derived_from = Some("a.png".to_owned());
+    zyme_format::save(&pics.join("piece.zyme"), &mut doc).expect("piece");
+    let tags_of = |name: &str| zyme_filing::tags::FolderTags::load(&pics).expect("tags").of(name).to_vec();
+    let shown_tags = |ui: &Window| -> Vec<(String, String)> {
+        ui.app.get_info_tags().iter().map(|tag| (tag.name.to_string(), tag.partial.to_string())).collect()
+    };
+    let steps = |ui: &Window| -> Vec<(String, String, bool, String)> {
+        ui.app
+            .get_info_steps()
+            .iter()
+            .map(|step| (step.heading.to_string(), step.name.to_string(), step.found, step.note.to_string()))
+            .collect()
+    };
+    let ui = window_with_home(&pics, &scratch.0);
+
+    // One picture: its details, tags and lineage (nothing recorded).
+    ui.click("a.png");
+    assert!(ui.app.get_info_media() && ui.app.get_info_lineage() && ui.app.get_info_picture());
+    assert_eq!((ui.app.get_info_name(), ui.app.get_info_kind()), ("a.png".into(), "PNG".into()));
+    assert!(steps(&ui).is_empty());
+    ui.app.invoke_add_tag(" torn  paper ".into());
+    assert_eq!(tags_of("a.png"), ["torn paper"]);
+    assert_eq!(shown_tags(&ui), [("torn paper".to_owned(), String::new())]);
+
+    // Everything: the pictures among it are tagged, spelled as the
+    // folder already spells it, and the tag off them all at once.
+    ui.key_with_ctrl("a");
+    assert_eq!((ui.app.get_info_heading(), ui.app.get_info_name()), ("4 SELECTED".into(), "4 items".into()));
+    assert!(ui.app.get_info_media() && !ui.app.get_info_lineage() && !ui.app.get_info_picture());
+    assert_eq!(shown_tags(&ui), [("torn paper".to_owned(), "1 of 3".to_owned())]);
+    ui.app.invoke_add_tag("Torn Paper".into());
+    ui.app.invoke_add_tag("blue".into());
+    assert_eq!(tags_of("b.png"), ["torn paper", "blue"]);
+    assert_eq!(tags_of("piece.zyme"), ["torn paper", "blue"]);
+    assert!(tags_of("notes.txt").is_empty(), "only pictures are tagged");
+    assert_eq!(shown_tags(&ui), [("blue".to_owned(), String::new()), ("torn paper".to_owned(), String::new())]);
+    ui.app.invoke_remove_tag("TORN PAPER".into());
+    ui.app.invoke_remove_tag("blue".into());
+    assert!(!pics.join(zyme_filing::tags::FILE).exists(), "an untagged folder is left as it was");
+    ui.app.invoke_add_tag("   ".into());
+    assert!(!ui.app.get_error().is_empty());
+
+    // A Promise piece: made from a.png, found beside it.
+    ui.click("piece.zyme");
+    assert_eq!(steps(&ui), [("MADE FROM".to_owned(), "a.png".to_owned(), true, String::new())]);
+
+    // A pulled picture: where it was fetched from.
+    let mut record = zyme_filing::tags::FolderTags::default();
+    let fetched = zyme_filing::tags::Fetched { url: "https://box/may/b.png".to_owned(), name: "may-b.png".to_owned() };
+    record.fetched.insert("b.png".to_owned(), fetched);
+    record.save(&pics).expect("record");
+    ui.click("b.png");
+    assert_eq!(
+        steps(&ui),
+        [("FETCHED FROM".to_owned(), "may-b.png".to_owned(), false, "https://box/may/b.png".to_owned())]
+    );
+    // Tagging it keeps where it came from.
+    ui.app.invoke_add_tag("pulled".into());
+    let record = zyme_filing::tags::FolderTags::load(&pics).expect("record");
+    assert_eq!((record.of("b.png"), record.fetched.contains_key("b.png")), (&["pulled".to_owned()][..], true));
+
+    // A part Matte cut from the piece: its folder's record leads back
+    // through the piece to a.png, and where it was fetched from stays.
+    let made = zyme_filing::tags::Derived { from: "piece.zyme".to_owned(), how: "zyme-matte u2netp".to_owned() };
+    zyme_io::record_derived(&pics, [("b.png".to_owned(), made)]).expect("recorded");
+    ui.click("a.png");
+    ui.click("b.png");
+    assert_eq!(
+        steps(&ui),
+        [
+            ("MADE FROM".to_owned(), "piece.zyme".to_owned(), true, String::new()),
+            (String::new(), "a.png".to_owned(), true, String::new()),
+            ("FETCHED FROM".to_owned(), "may-b.png".to_owned(), false, "https://box/may/b.png".to_owned())
+        ]
+    );
+    let record = zyme_filing::tags::FolderTags::load(&pics).expect("record");
+    assert_eq!(record.of("b.png"), ["pulled"], "recording kept the tags");
+
+    // A tag file changed by another program (the library) shows at the next look.
+    let mut record = zyme_filing::tags::FolderTags::load(&pics).expect("record");
+    record.add("b.png", "kept");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    record.save(&pics).expect("saved elsewhere");
+    ui.click("b.png");
+    assert_eq!(shown_tags(&ui), [("kept".to_owned(), String::new()), ("pulled".to_owned(), String::new())]);
+}
+
+#[test]
+fn outside_your_own_folders_the_inspector_shows_plain_details() {
+    i_slint_backend_testing::init_no_event_loop();
+    scratch_cache();
+    let scratch = Scratch::new(
+        "inspector-plain",
+        &["usr/share/a.png", "home/.cache/b.png", "home/c.png"],
+        &["usr/share", "home/.cache"],
+    );
+    let (share, home) = (scratch.0.join("usr/share"), scratch.0.join("home"));
+    let ui = window_with_home(&share, &home);
+    ui.type_key("i");
+    assert!(inspector_shown(&ui));
+    assert_eq!((ui.app.get_info_name(), ui.app.get_info_count()), ("share".into(), "1 picture".into()));
+
+    ui.click("a.png");
+    assert!(!ui.app.get_info_media() && !ui.app.get_info_lineage() && !ui.app.get_info_picture());
+    assert_eq!((ui.app.get_info_name(), ui.app.get_info_kind()), ("a.png".into(), "PNG".into()));
+    assert_eq!(
+        ui.app.get_info_size(),
+        listing::size_label("usr/share/a.png".len() as u64),
+        "its contents are its name"
+    );
+    assert!(!ui.app.get_info_modified().is_empty());
+    ui.app.invoke_add_tag("paper".into());
+    assert!(!share.join(zyme_filing::tags::FILE).exists(), "nothing written outside your own folders");
+
+    // A hidden folder under home isn't one of your own either; home is.
+    ui.ctx.act(|b| b.go(home.join(".cache")));
+    ui.click("b.png");
+    assert!(!ui.app.get_info_media());
+    ui.ctx.act(|b| b.go(home.clone()));
+    ui.click("c.png");
+    assert!(ui.app.get_info_media());
+}
+
+#[test]
+fn tags_in_two_folders_show_in_the_sidebar_and_a_tag_view_gathers_them() {
+    i_slint_backend_testing::init_no_event_loop();
+    scratch_cache();
+    let scratch = Scratch::new("tag-views", &["Zyme/one/notes.txt"], &["Zyme/one", "Zyme/two", "Zyme/.hidden"]);
+    let (one, two) = (scratch.0.join("Zyme/one"), scratch.0.join("Zyme/two"));
+    picture(&one.join("a.png"), 4, 3);
+    picture(&one.join("b.png"), 4, 3);
+    picture(&two.join("c.png"), 4, 3);
+    picture(&scratch.0.join("Zyme/.hidden/d.png"), 4, 3);
+    let sidebar = |ui: &Window| -> Vec<(String, String, bool)> {
+        ui.app.get_tags().iter().map(|tag| (tag.name.to_string(), tag.count.to_string(), tag.current)).collect()
+    };
+    let crumbs =
+        |ui: &Window| -> Vec<String> { ui.app.get_first_crumbs().iter().map(|crumb| crumb.name.to_string()).collect() };
+    let ui = window_with_home(&one, &scratch.0);
+    // Browsing follows the tags; the first tick walks ~/Zyme.
+    ui.ctx.with(|panes| {
+        panes.follow_tags = true;
+        panes.follow_disk();
+    });
+    assert!(sidebar(&ui).is_empty(), "nothing tagged yet: no TAGS");
+
+    // Tagged in two folders in the inspector: one tag, spelled as first
+    // typed, with the count of both.
+    ui.click("a.png");
+    ui.app.invoke_add_tag("Paper".into());
+    ui.ctx.act(|b| b.go(two.clone()));
+    ui.click("c.png");
+    ui.app.invoke_add_tag("paper".into());
+    assert_eq!(zyme_filing::tags::FolderTags::load(&two).expect("tags").of("c.png"), ["Paper"]);
+    assert_eq!(sidebar(&ui), [("Paper".to_owned(), "2".to_owned(), false)]);
+    // A hidden folder's tags aren't gathered.
+    let mut hidden = zyme_filing::tags::FolderTags::default();
+    hidden.add("d.png", "paper");
+    hidden.save(&scratch.0.join("Zyme/.hidden")).expect("hidden tags");
+    ui.ctx.with(|panes| _ = panes.follow_disk());
+    assert_eq!(sidebar(&ui), [("Paper".to_owned(), "2".to_owned(), false)]);
+
+    // Clicking it: both folders' pictures, in the grid, the path reading
+    // the tag's name, its row marked.
+    ui.click("Paper");
+    assert_eq!(names(ui.ctx.panes.borrow().active()), ["a.png", "c.png"]);
+    assert!(ui.ctx.panes.borrow().active().grid && ui.app.get_in_tag() && !ui.app.get_can_up());
+    assert_eq!(crumbs(&ui), ["Paper"]);
+    assert_eq!(sidebar(&ui), [("Paper".to_owned(), "2".to_owned(), true)]);
+    assert_eq!(
+        (ui.app.get_info_heading(), ui.app.get_info_name(), ui.app.get_info_count()),
+        ("TAG".into(), "Paper".into(), "2 pictures".into())
+    );
+
+    // Not a folder: no new folder, paste or drops into it.
+    ui.app.invoke_start_prompt("new folder".into());
+    assert_eq!(ui.app.get_prompt(), "");
+    ui.ctx.act(|b| {
+        b.clipboard = Clipboard::at(&scratch.0);
+        b.clipboard.write(&Clip { paths: vec![one.join("b.png")], how: Paste::Copy }).expect("clip");
+    });
+    assert!(!ui.app.get_can_paste() && !ui.app.get_takes_drops());
+    assert_eq!(ui.ctx.panes.borrow().active().landing("pane", 0), None);
+
+    // The large view and the arrows step across folders.
+    ui.click("a.png");
+    ui.type_key(" ");
+    ui.key(Key::RightArrow);
+    assert_eq!(ui.ctx.panes.borrow().active().viewing.as_deref(), Some(two.join("c.png").as_path()));
+    ui.key(Key::Escape);
+
+    // The inspector works on its pictures: c.png's folder, its tags,
+    // and the tag taken off it there leaves the view.
+    ui.click("c.png");
+    assert!(ui.app.get_info_media());
+    assert!(ui.app.get_info_folder().ends_with("Zyme/two"), "{}", ui.app.get_info_folder());
+    ui.app.invoke_remove_tag("paper".into());
+    assert_eq!(names(ui.ctx.panes.borrow().active()), ["a.png"]);
+    assert_eq!(sidebar(&ui), [("Paper".to_owned(), "1".to_owned(), true)]);
+
+    // A tag added elsewhere shows on the tick.
+    let mut more = zyme_filing::tags::FolderTags::load(&one).expect("tags");
+    more.add("b.png", "PAPER");
+    more.save(&one).expect("tagged elsewhere");
+    ui.ctx.with(|panes| _ = panes.follow_disk());
+    assert_eq!(names(ui.ctx.panes.borrow().active()), ["a.png", "b.png"]);
+    assert_eq!(sidebar(&ui), [("Paper".to_owned(), "2".to_owned(), true)]);
+
+    // Show in folder: the picture's own folder, with it selected; back
+    // returns to the tag view.
+    ui.click("b.png");
+    ui.app.invoke_show_in_folder();
+    {
+        let panes = ui.ctx.panes.borrow();
+        let b = panes.active();
+        assert!(b.tag.is_none() && b.dir == one);
+        assert_eq!(b.selected(), [one.join("b.png")]);
+    }
+    assert!(!ui.app.get_in_tag());
+    ui.app.invoke_back();
+    assert_eq!(ui.ctx.panes.borrow().active().tag.as_deref(), Some("Paper"));
+}
+
+#[test]
+fn the_pickers_have_no_tags() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("tag-pickers", &[], &["Zyme/one"]);
+    let one = scratch.0.join("Zyme/one");
+    picture(&one.join("a.png"), 4, 3);
+    let mut tags = zyme_filing::tags::FolderTags::default();
+    tags.add("a.png", "paper");
+    tags.save(&one).expect("tags");
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut picker = Browser::new(Some(Pick::File(Vec::new())), Thumbnailer::new(send.clone()));
+    picker.zyme = Some(scratch.0.join("Zyme"));
+    let mut panes = Panes::new(picker, send);
+    assert!(panes.active().tagged.is_none());
+    assert!(!panes.active_mut().open_tag("paper", true), "no tag views while picking");
+}
+
+/// A window on `dir` (home `home`) that pulls from a local HTTP folder
+/// of `files`, and where its pull reports.
+fn pulling_window(
+    dir: &Path,
+    home: &Path,
+    files: &[&str],
+) -> (Window, futures_channel::mpsc::UnboundedReceiver<crate::pull::Event>) {
+    let ui = window_with_home(dir, home);
+    let (send, events) = futures_channel::mpsc::unbounded();
+    ui.ctx.with(|panes| {
+        panes.pull.server = crate::pull::test_server::serve(files);
+        panes.pull.send = Some(send);
+    });
+    (ui, events)
+}
+
+/// Runs the pull's reports through the panes as the UI thread does,
+/// until `done` says so.
+fn run_pull(
+    ui: &Window,
+    events: &mut futures_channel::mpsc::UnboundedReceiver<crate::pull::Event>,
+    done: impl Fn(&Panes) -> bool,
+) {
+    let started = std::time::Instant::now();
+    while !done(&ui.ctx.panes.borrow()) {
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "the pull didn't finish");
+        match events.try_recv() {
+            Ok(event) => {
+                let mut panes = ui.ctx.panes.borrow_mut();
+                panes.pull_event(event);
+                panes.present(&ui.app);
+            }
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    }
+}
+
+fn top_level_files(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .expect("read")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn pull_brings_new_pictures_into_the_open_folder_and_a_second_pull_skips_them() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("pull", &["Zyme/pics/sorted/p00.jpg"], &["Zyme/pics/sorted"]);
+    let pics = scratch.0.join("Zyme/pics");
+    let server: Vec<String> = (0..25).map(|i| format!("p{i:02}.jpg")).collect();
+    let server: Vec<&str> = server.iter().map(String::as_str).collect();
+    let (ui, mut events) = pulling_window(&pics, &scratch.0, &server);
+
+    // Nothing selected in a folder of your own: offered, at 50.
+    assert!(ui.app.get_info_pull() && !ui.app.get_info_pulling());
+    assert_eq!(ui.app.get_info_pull_count(), "50");
+    assert!(ElementHandle::find_by_accessible_label(&ui.app, "how many to pull").next().is_some());
+
+    // Pull 20: twenty new ones, shown as they land, each with where it came from.
+    ui.app.set_info_pull_count("20".into());
+    ui.app.invoke_pull("20".into());
+    assert!(ui.app.get_info_pulling());
+    run_pull(&ui, &mut events, |panes| !panes.pull.running());
+    assert_eq!(ui.app.get_info_pull_status(), "Pulled 20");
+    assert!(!ui.app.get_info_pull_alarm());
+    let landed: Vec<String> = top_level_files(&pics).into_iter().filter(|name| name.ends_with(".jpg")).collect();
+    assert_eq!(landed.len(), 20);
+    assert!(!landed.contains(&"p00.jpg".to_owned()), "p00.jpg was in a subfolder: not pulled again");
+    let shown = ui.ctx.panes.borrow().active().entries.iter().filter(|entry| entry.kind == "jpg").count();
+    assert_eq!(shown, 20, "the listing shows them");
+    assert_eq!(ui.app.get_info_count(), "20 pictures");
+    let record = zyme_filing::tags::FolderTags::load(&pics).expect("record");
+    assert_eq!(record.fetched.len(), 20);
+    let server_url = ui.ctx.panes.borrow().pull.server.clone();
+    assert_eq!(record.fetched[&landed[0]].url, format!("{server_url}{}", landed[0]));
+
+    // A second pull of 20: only the four that aren't here.
+    ui.app.invoke_pull("20".into());
+    run_pull(&ui, &mut events, |panes| !panes.pull.running());
+    assert_eq!(ui.app.get_info_pull_status(), "Pulled 4 of 20: only 4 were new");
+    assert_eq!(top_level_files(&pics).iter().filter(|name| name.ends_with(".jpg")).count(), 24);
+
+    // Out of range: brought into it.
+    ui.app.invoke_pull("900".into());
+    assert_eq!(ui.app.get_info_pull_count(), "500");
+    run_pull(&ui, &mut events, |panes| !panes.pull.running());
+    assert_eq!(ui.app.get_info_pull_status(), "Nothing new on the server");
+
+    // Not a number: said, nothing started.
+    ui.app.invoke_pull("lots".into());
+    assert!(!ui.app.get_info_pulling());
+    assert!(ui.app.get_error().contains("number"));
+
+    // With something selected it isn't offered.
+    ui.click(&landed[0]);
+    assert!(!ui.app.get_info_pull());
+}
+
+#[test]
+fn a_cancelled_pull_keeps_what_arrived_and_goes_on_into_its_folder_from_elsewhere() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("pull-cancel", &[], &["Zyme/more", "Zyme/pics"]);
+    let (more, pics) = (scratch.0.join("Zyme/more"), scratch.0.join("Zyme/pics"));
+    let server: Vec<String> = (0..500).map(|i| format!("q{i:03}.png")).collect();
+    let server: Vec<&str> = server.iter().map(String::as_str).collect();
+    let (ui, mut events) = pulling_window(&more, &scratch.0, &server);
+
+    ui.app.invoke_pull("500".into());
+    // Away to another folder: it goes on into `more`, and says so.
+    ui.ctx.act(|b| b.go(pics.clone()));
+    run_pull(&ui, &mut events, |_| !top_level_files(&more).iter().all(|name| name.starts_with('.')));
+    assert!(ui.app.get_info_pull() && ui.app.get_info_pulling(), "shown while it runs");
+    run_pull(&ui, &mut events, |_| ui.app.get_info_pull_status().ends_with(" into more"));
+    assert!(ui.app.get_info_pull_status().starts_with("Pulling "), "{}", ui.app.get_info_pull_status());
+    // One at a time: pics gets nothing.
+    ui.app.invoke_pull("5".into());
+    ui.app.invoke_cancel_pull();
+    run_pull(&ui, &mut events, |panes| !panes.pull.running());
+    assert!(top_level_files(&pics).is_empty());
+    assert_eq!(ui.app.get_info_pull_status(), "", "the note stays with its folder");
+
+    // Back in `more`: what arrived stays, nothing half-written.
+    ui.ctx.act(|b| b.go(more.clone()));
+    let status = ui.app.get_info_pull_status().to_string();
+    let kept: Vec<String> = top_level_files(&more).into_iter().filter(|name| name.ends_with(".png")).collect();
+    assert_eq!(status, format!("Cancelled: pulled {} of 500", kept.len()));
+    assert!(!kept.is_empty() && kept.len() < 500);
+    assert!(top_level_files(&more).iter().all(|name| !name.ends_with(".part")));
+    assert_eq!(zyme_filing::tags::FolderTags::load(&more).expect("record").fetched.len(), kept.len());
+}
+
+#[test]
+fn pull_goes_into_any_writable_folder_asking_first_in_hidden_ones_and_never_in_the_pickers() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("pull-where", &[], &["home/Zyme/pics", "home/.hidden/deep", "elsewhere", "locked"]);
+    let home = scratch.0.join("home");
+    let pics = home.join("Zyme/pics");
+    picture(&pics.join("a.png"), 4, 3);
+    let mut tags = zyme_filing::tags::FolderTags::default();
+    tags.add("a.png", "paper");
+    tags.save(&pics).expect("tags");
+    let pictures = |dir: &Path| top_level_files(dir).into_iter().filter(|name| name.ends_with(".jpg")).count();
+
+    // Outside home: offered, and it pulls, asking nothing.
+    let elsewhere = scratch.0.join("elsewhere");
+    let (ui, mut events) = pulling_window(&elsewhere, &home, &["x.jpg"]);
+    ui.app.invoke_toggle_inspector();
+    assert!(ui.app.get_info_shown() && ui.app.get_info_pull());
+    ui.app.invoke_pull("5".into());
+    assert_eq!(ui.app.get_asking(), "");
+    run_pull(&ui, &mut events, |panes| !panes.pull.running());
+    assert_eq!(pictures(&elsewhere), 1);
+    assert_eq!(ui.app.get_info_pull_status(), "Pulled 1 of 5: only 1 was new");
+    drop(ui);
+
+    // Inside a hidden folder: offered, but asked first. Cancel pulls nothing.
+    let deep = home.join(".hidden/deep");
+    let (ui, mut events) = pulling_window(&deep, &home, &["x.jpg"]);
+    ui.app.invoke_toggle_inspector();
+    assert!(ui.app.get_info_pull());
+    ui.app.invoke_pull("5".into());
+    assert!(!ui.ctx.panes.borrow().pull.running());
+    assert_eq!(ui.app.get_asking(), "deep is a hidden folder, where settings are kept. Pull pictures into it anyway?");
+    assert_eq!(ui.app.get_ask_label(), "pull anyway");
+    ui.app.invoke_ask_cancelled();
+    assert_eq!(ui.app.get_asking(), "");
+    assert!(!ui.ctx.panes.borrow().pull.running());
+    assert_eq!(pictures(&deep), 0);
+    // Asked again, and pulled anyway.
+    ui.app.invoke_pull("5".into());
+    assert_ne!(ui.app.get_asking(), "");
+    ui.app.invoke_ask_confirmed();
+    assert_eq!(ui.app.get_asking(), "");
+    run_pull(&ui, &mut events, |panes| !panes.pull.running());
+    assert_eq!(pictures(&deep), 1);
+    drop(ui);
+
+    // A folder that can't be written: said, nothing started. (Root writes
+    // anywhere, so there's nothing to see when the tests run as root.)
+    let locked = scratch.0.join("locked");
+    let unlocked = fs::metadata(&locked).expect("locked").permissions();
+    let mut readonly = unlocked.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&locked, readonly).expect("lock");
+    if fs::write(locked.join("probe"), "").is_err() {
+        let (ui, _events) = pulling_window(&locked, &home, &["x.jpg"]);
+        ui.app.invoke_pull("5".into());
+        assert!(!ui.ctx.panes.borrow().pull.running());
+        assert_eq!(ui.app.get_error(), "can't pull into locked: permission denied");
+        assert_eq!(ui.app.get_asking(), "");
+    }
+    fs::set_permissions(&locked, unlocked).expect("unlock");
+
+    // A tag view: not a folder.
+    let (ui, _events) = pulling_window(&pics, &home, &["x.jpg"]);
+    assert!(ui.app.get_info_pull());
+    ui.ctx.with(|panes| _ = panes.tagged.borrow_mut().refresh());
+    ui.ctx.act(|b| _ = b.open_tag("paper", true));
+    assert!(!ui.app.get_info_pull());
+    ui.app.invoke_pull("5".into());
+    assert!(!ui.ctx.panes.borrow().pull.running());
+    drop(ui);
+
+    // Picking: no way to start one.
+    let ui = window_with_home(&pics, &home);
+    ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
+    ui.app.set_picking(true);
+    assert!(!ui.app.get_info_pull());
+    ui.app.invoke_pull("5".into());
+    assert!(!ui.ctx.panes.borrow().pull.running());
+}
+
+/// A window on `dir` (home `home`, `~/Zyme` `home/Zyme`) following the
+/// scratch `io.json` that Promise (an input and an output) and Brush
+/// designer (an output only) have joined.
+fn io_window(dir: &Path, home: &Path, root: &Path) -> (Window, zyme_io::Config) {
+    let config = zyme_io::Config::at(root.join("config/zyme/io.json"), home.join("Zyme"));
+    assert!(config.join("promise", true).1.is_none());
+    assert!(config.join("brush-designer", false).1.is_none());
+    let ui = window_with_home(dir, home);
+    ui.ctx.with(|panes| {
+        let mut roles = panes.roles.borrow_mut();
+        roles.home = Some(home.to_owned());
+        roles.watch = Some(Watch::new(config.clone()));
+        drop(roles);
+        panes.restyle();
+    });
+    (ui, config)
+}
+
+/// What row `name` of the first pane's badges say: (inputs, outputs).
+fn badges_of(ui: &Window, name: &str) -> (String, String) {
+    let row = ui.app.get_first_rows().iter().find(|row| row.name == name).expect(name);
+    (row.inputs.to_string(), row.outputs.to_string())
+}
+
+fn elsewhere(ui: &Window) -> Vec<(String, String, String)> {
+    ui.app
+        .get_elsewhere()
+        .iter()
+        .map(|place| (place.name.to_string(), place.inputs.to_string(), place.outputs.to_string()))
+        .collect()
+}
+
+fn hover(ui: &Window, label: &str) {
+    let (x, y) = ui.centre(label);
+    ui.send(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
+}
+
+#[test]
+fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new(
+        "io",
+        &["home/Desktop/note.txt"],
+        &["home/Zyme/pics", "home/Zyme/cutouts", "home/Desktop/refs", "home/Desktop/more"],
+    );
+    let home = scratch.0.join("home");
+    let zyme = home.join("Zyme");
+    let (pics, refs, desktop) = (zyme.join("pics"), home.join("Desktop/refs"), home.join("Desktop"));
+    let (ui, config) = io_window(&zyme, &home, &scratch.0);
+    // Joined at the defaults, Promise draws from ~/Zyme itself; pointed
+    // at `pics`, a folder in it carries the input.
+    config.join("promise", true).0.set_input(pics.clone()).expect("set");
+    assert!(ui.ctx.panes.borrow_mut().follow_disk());
+
+    // ~/Zyme as a grid: pics carries Promise's `in`, its output `out`
+    // (named after the app); hovering a badge says whose it is.
+    ui.ctx.act(|b| b.set_layout(true));
+    assert_eq!(badges_of(&ui, "pics"), ("Input for Promise".to_owned(), String::new()));
+    assert_eq!(badges_of(&ui, "Promise"), (String::new(), "Output for Promise".to_owned()));
+    assert_eq!(badges_of(&ui, "Brush designer"), (String::new(), "Output for Brush designer".to_owned()));
+    assert_eq!(badges_of(&ui, "cutouts"), Default::default());
+    hover(&ui, "in badge");
+    assert_eq!(ui.app.get_tip_text(), "Input for Promise");
+    ui.send(WindowEvent::PointerMoved { position: LogicalPosition::new(5.0, 600.0) });
+    assert_eq!(ui.app.get_tip_text(), "");
+    // In the list, after the name, the same.
+    ui.ctx.act(|b| b.set_layout(false));
+    assert_eq!(badges_of(&ui, "pics"), ("Input for Promise".to_owned(), String::new()));
+    hover(&ui, "in badge");
+    assert_eq!(ui.app.get_tip_text(), "Input for Promise");
+    assert!(elsewhere(&ui).is_empty(), "everything's in ~/Zyme");
+
+    // With nothing selected, the inspector says the open folder's roles.
+    ui.ctx.act(|b| _ = b.open_dir(&pics, true));
+    assert!(ui.app.get_info_io());
+    assert_eq!(ui.app.get_info_inputs(), "Input for Promise");
+    assert_eq!(ui.app.get_info_outputs(), "");
+    assert!(ui.app.get_io_menu(), "empty space's menu is the open folder's");
+    ui.app.invoke_app_menu("input".into());
+    let items: Vec<_> =
+        ui.app.get_app_items().iter().map(|item| (item.label.to_string(), item.shortcut.to_string())).collect();
+    assert_eq!(
+        items,
+        [("Promise".to_owned(), "✓".to_owned())],
+        "only apps that take an input, the current one checked"
+    );
+    ui.app.invoke_app_menu("output".into());
+    let ids: Vec<_> = ui.app.get_app_items().iter().map(|item| item.id.to_string()).collect();
+    assert_eq!(ids, ["brush-designer", "promise"]);
+    assert!(ui.app.get_has_apps() && ui.app.get_has_input_apps());
+
+    // A folder on the Desktop: "Use as input for ▸ Promise" moves the
+    // badge, writes only Promise's input, and lists it under the places.
+    ui.ctx.act(|b| _ = b.open_dir(&desktop, true));
+    ui.ctx.act(|b| b.select_only(desktop.join("note.txt")));
+    assert!(!ui.app.get_io_menu(), "a file isn't a folder");
+    ui.ctx.act(Browser::select_all);
+    assert!(!ui.app.get_io_menu(), "nor are several things");
+    assert!(!ui.app.get_info_io());
+    ui.ctx.act(|b| b.select_only(refs.clone()));
+    assert!(ui.app.get_io_menu());
+    ui.app.invoke_app_menu("input".into());
+    assert!(ui.app.get_app_items().iter().all(|item| item.shortcut.is_empty()));
+    ui.app.invoke_use_as("input".into(), "promise".into());
+    assert_eq!(ui.app.get_error(), "");
+    let entries = config.read().expect("read");
+    assert_eq!(entries["promise"].input.as_deref(), Some(refs.as_path()));
+    assert_eq!(entries["promise"].output, zyme.join("Promise"), "only the input changed");
+    assert_eq!(badges_of(&ui, "refs"), ("Input for Promise".to_owned(), String::new()));
+    assert_eq!(elsewhere(&ui), [("refs".to_owned(), "Input for Promise".to_owned(), String::new())]);
+    // Its output too: one row, both badges.
+    ui.app.invoke_use_as("output".into(), "brush-designer".into());
+    assert_eq!(
+        elsewhere(&ui),
+        [("refs".to_owned(), "Input for Promise".to_owned(), "Output for Brush designer".to_owned())]
+    );
+    // An app that takes no input can't be given one.
+    ui.app.invoke_use_as("input".into(), "brush-designer".into());
+    assert!(!ui.app.get_error().is_empty());
+
+    // The section opens its folder, marked while it's open.
+    ui.ctx.act(|b| _ = b.open_dir(&zyme, true));
+    assert!(!ui.app.get_elsewhere().iter().any(|place| place.current));
+    ui.app.invoke_go_elsewhere(0);
+    assert_eq!(ui.ctx.panes.borrow().active().dir, refs);
+    assert!(ui.app.get_elsewhere().row_data(0).is_some_and(|place| place.current));
+    assert_eq!(ui.app.get_info_inputs(), "Input for Promise");
+
+    // Changed elsewhere (Promise's settings, Connections): the next tick
+    // follows it, badges, section and all.
+    let mut promise = config.join("promise", true).0;
+    promise.set_input(pics.clone()).expect("set");
+    config
+        .change(|entries| entries.get_mut("brush-designer").expect("joined").output = zyme.join("Brush designer"))
+        .expect("change");
+    assert!(ui.ctx.panes.borrow_mut().follow_disk());
+    ui.ctx.with(|_| {});
+    assert!(elsewhere(&ui).is_empty());
+    assert_eq!(ui.app.get_info_inputs(), "");
+    ui.ctx.act(|b| _ = b.open_dir(&zyme, true));
+    assert_eq!(badges_of(&ui, "pics"), ("Input for Promise".to_owned(), String::new()));
+    assert!(!ui.ctx.panes.borrow_mut().follow_disk(), "nothing more changed");
+}
+
+#[test]
+fn roles_are_only_in_your_own_folders_and_never_in_the_pickers() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("io-where", &[], &["home/Zyme/pics", "home/.hidden/in", "elsewhere/in"]);
+    let home = scratch.0.join("home");
+    let zyme = home.join("Zyme");
+    let (hidden, outside) = (home.join(".hidden/in"), scratch.0.join("elsewhere/in"));
+
+    // Outside home and in a hidden folder: no badges, no menu, nothing in
+    // the inspector; the sidebar lists the folder all the same.
+    let (ui, config) = io_window(&zyme, &home, &scratch.0);
+    let mut promise = config.join("promise", true).0;
+    promise.set_input(hidden.clone()).expect("set");
+    promise.set_output(outside.clone()).expect("set");
+    assert!(ui.ctx.panes.borrow_mut().follow_disk());
+    for dir in [&hidden, &outside] {
+        let parent = dir.parent().expect("parent");
+        ui.ctx.act(|b| _ = b.open_dir(parent, true));
+        assert_eq!(badges_of(&ui, "in"), Default::default());
+        ui.ctx.act(|b| b.select_only(dir.to_path_buf()));
+        assert!(!ui.app.get_io_menu());
+        ui.ctx.act(|b| _ = b.open_dir(dir, true));
+        assert!(!ui.app.get_io_menu());
+        assert!(!ui.app.get_info_io());
+    }
+    assert_eq!(elsewhere(&ui).len(), 2);
+    drop(ui);
+
+    // A tag view: not a folder.
+    let mut tags = zyme_filing::tags::FolderTags::default();
+    tags.add("a.png", "paper");
+    picture(&zyme.join("pics/a.png"), 4, 3);
+    tags.save(&zyme.join("pics")).expect("tags");
+    let (ui, _) = io_window(&zyme, &home, &scratch.0);
+    ui.ctx.with(|panes| _ = panes.tagged.borrow_mut().refresh());
+    ui.ctx.act(|b| _ = b.open_tag("paper", true));
+    assert!(!ui.app.get_io_menu());
+    assert!(!ui.app.get_info_io());
+    drop(ui);
+
+    // Picking: no badges, no menu, however io.json reads.
+    let config = zyme_io::Config::at(scratch.0.join("config/zyme/io.json"), zyme.clone());
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut picker = Browser::new(Some(Pick::File(Vec::new())), Thumbnailer::new(send));
+    picker.zyme = Some(zyme.clone());
+    assert!(picker.open_dir(&zyme, false));
+    let ui = Window::new(picker);
+    ui.app.set_picking(true);
+    ui.ctx.with(|panes| {
+        panes.roles.borrow_mut().home = Some(home.clone());
+        panes.roles.borrow_mut().watch = Some(Watch::new(config.clone()));
+        panes.restyle();
+    });
+    assert!(ui.ctx.panes.borrow().active().roles.is_none());
+    assert_eq!(badges_of(&ui, "Promise"), Default::default());
+    assert!(!ui.app.get_io_menu());
+    assert!(!ui.app.get_info_io());
+}

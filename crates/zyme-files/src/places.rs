@@ -154,7 +154,7 @@ pub fn folder_name(dir: &Path) -> String {
 
 /// Where a dropped or chosen path can be a place: a folder, not a bundle.
 pub fn placeable(path: &Path) -> Option<PathBuf> {
-    (path.is_dir() && !zyme_files::listing::is_bundle(path)).then(|| path.to_owned())
+    (path.is_dir() && !zyme_filing::listing::is_bundle(path)).then(|| path.to_owned())
 }
 
 #[cfg(test)]

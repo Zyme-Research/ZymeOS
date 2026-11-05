@@ -15,7 +15,7 @@ impl Rect {
     }
 
     /// The pixels a circle of radius `r` at (`cx`, `cy`) can touch.
-    pub fn around(cx: f32, cy: f32, r: f32) -> Rect {
+    pub(crate) fn around(cx: f32, cy: f32, r: f32) -> Rect {
         Rect {
             x0: (cx - r).floor() as i32,
             y0: (cy - r).floor() as i32,
@@ -24,7 +24,7 @@ impl Rect {
         }
     }
 
-    pub fn is_empty(self) -> bool {
+    pub(crate) fn is_empty(self) -> bool {
         self.x0 >= self.x1 || self.y0 >= self.y1
     }
 
@@ -44,7 +44,7 @@ impl Rect {
     }
 
     /// The part both cover; empty (`is_empty`) if they don't meet.
-    pub fn intersect(self, other: Rect) -> Rect {
+    pub(crate) fn intersect(self, other: Rect) -> Rect {
         Rect {
             x0: self.x0.max(other.x0),
             y0: self.y0.max(other.y0),
@@ -55,7 +55,7 @@ impl Rect {
 
     /// The bounding box of what `self` covers and `other` doesn't: empty if
     /// `other` covers all of it.
-    pub fn minus(self, other: Rect) -> Rect {
+    pub(crate) fn minus(self, other: Rect) -> Rect {
         if self.is_empty() {
             return self;
         }
@@ -71,7 +71,7 @@ impl Rect {
     }
 
     /// Grown by `by` pixels on every side; an empty one stays empty.
-    pub fn grown(self, by: i32) -> Rect {
+    pub(crate) fn grown(self, by: i32) -> Rect {
         if self.is_empty() || by <= 0 {
             return self;
         }
@@ -83,12 +83,12 @@ impl Rect {
         }
     }
 
-    pub fn offset(self, dx: i32, dy: i32) -> Rect {
+    pub(crate) fn offset(self, dx: i32, dy: i32) -> Rect {
         Rect { x0: self.x0 + dx, y0: self.y0 + dy, x1: self.x1 + dx, y1: self.y1 + dy }
     }
 
     /// The part inside an image `width` × `height`.
-    pub fn clip(self, width: u32, height: u32) -> Rect {
+    pub(crate) fn clip(self, width: u32, height: u32) -> Rect {
         let (width, height) = (i32::try_from(width).unwrap_or(i32::MAX), i32::try_from(height).unwrap_or(i32::MAX));
         Rect { x0: self.x0.max(0), y0: self.y0.max(0), x1: self.x1.min(width), y1: self.y1.min(height) }
     }

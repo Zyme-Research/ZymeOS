@@ -7,18 +7,19 @@
 //! canvas points are the canvas's own pixels.
 
 /// The zoom range, in screen pixels per canvas pixel.
-pub const MIN_ZOOM: f32 = 0.1;
-pub const MAX_ZOOM: f32 = 8.0;
+pub(crate) const MIN_ZOOM: f32 = 0.1;
+pub(crate) const MAX_ZOOM: f32 = 8.0;
 
 /// How fast the wheel zooms: `zoom *= 1 − Δy × RATE`, tuned for a trackpad.
-const RATE: f32 = 0.0018;
+/// Look's and Viz's cameras zoom at this rate too ([`wheel_zoom`]).
+pub const RATE: f32 = 0.0018;
 
 /// The largest wheel step one event takes, in pixels. Slint's winit backend
 /// already turns a mouse wheel's line into 60 pixels and passes a trackpad's
 /// pixels as they are, so both arrive in one unit; a notch is one step of
 /// 11%, and a burst from a fast or high-resolution wheel can't flip the
 /// factor or leap the range.
-const MAX_STEP: f32 = 120.0;
+pub const MAX_STEP: f32 = 120.0;
 
 /// How much of the canvas stays in the view on each axis, at least, in screen
 /// pixels: a soft clamp that keeps the page findable and the void usable.
@@ -27,6 +28,31 @@ const KEEP: f32 = 96.0;
 /// A fit fills this much of the view: a breath of void, so it reads as a
 /// floating page.
 const FIT: f32 = 0.9;
+
+/// The zoom a wheel step asks for from `zoom`, before any range: `delta`
+/// as Slint gives it (positive away from you, which zooms in), capped at
+/// [`MAX_STEP`]. The wheel-and-drag core every camera shares (this one,
+/// Look's and Viz's), so they zoom alike.
+pub fn wheel_zoom(zoom: f32, delta: f32) -> f32 {
+    // The rate's sign is the web's, where a step toward you is positive
+    // and zooms out.
+    let dy = (-delta).clamp(-MAX_STEP, MAX_STEP);
+    zoom * (1.0 - dy * RATE)
+}
+
+/// Where `origin` goes when the zoom is multiplied by `k` keeping the
+/// screen point `at` still: what was under it before is under it after.
+pub fn zoomed_origin(origin: (f32, f32), at: (f32, f32), k: f32) -> (f32, f32) {
+    (at.0 - (at.0 - origin.0) * k, at.1 - (at.1 - origin.1) * k)
+}
+
+/// Where the origin is during a drag of (`dx`, `dy`) screen pixels from
+/// where it was at the press, `from`: what's dragged follows the hand.
+/// Measured from the press, not move by move, so a drag back from a clamp
+/// returns it to where the hand is.
+pub fn panned(from: (f32, f32), dx: f32, dy: f32) -> (f32, f32) {
+    (from.0 + dx, from.1 + dy)
+}
 
 pub struct Camera {
     /// The canvas's size, in its own pixels.
@@ -40,13 +66,13 @@ pub struct Camera {
 
 impl Camera {
     /// A camera on a canvas `width` × `height`, before the view has a size.
-    pub fn new(width: u32, height: u32) -> Camera {
+    pub(crate) fn new(width: u32, height: u32) -> Camera {
         Camera { canvas: (width as f32, height as f32), view: (0.0, 0.0), zoom: 1.0, origin: (0.0, 0.0) }
     }
 
     /// The canvas has a new size (Canvas size, or New at another): the
     /// camera fits it again. True if it changed.
-    pub fn set_canvas(&mut self, width: u32, height: u32) -> bool {
+    pub(crate) fn set_canvas(&mut self, width: u32, height: u32) -> bool {
         let canvas = (width as f32, height as f32);
         if canvas == self.canvas {
             return false;
@@ -96,18 +122,14 @@ impl Camera {
     /// away from you): zooms toward `at`, the cursor's point on the screen,
     /// which stays where it is.
     pub fn wheel(&mut self, at: (f32, f32), delta: f32) {
-        // The rate's sign is the web's, where a step toward you is positive
-        // and zooms out.
-        let dy = (-delta).clamp(-MAX_STEP, MAX_STEP);
-        self.zoom_at(at, self.zoom * (1.0 - dy * RATE));
+        self.zoom_at(at, wheel_zoom(self.zoom, delta));
     }
 
     /// Zooms to `zoom` (clamped to the range) keeping the screen point `at`
     /// still: the canvas point under it before is under it after.
     pub fn zoom_at(&mut self, at: (f32, f32), zoom: f32) {
         let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
-        let k = zoom / self.zoom;
-        self.origin = (at.0 - (at.0 - self.origin.0) * k, at.1 - (at.1 - self.origin.1) * k);
+        self.origin = zoomed_origin(self.origin, at, zoom / self.zoom);
         self.zoom = zoom;
         self.clamp();
     }
@@ -116,8 +138,8 @@ impl Camera {
     /// canvas's corner was at the press, `from`: the canvas follows the hand.
     /// Measured from the press, not move by move, so a drag back from the
     /// clamp returns the canvas to where the hand is.
-    pub fn pan(&mut self, from: (f32, f32), dx: f32, dy: f32) {
-        self.origin = (from.0 + dx, from.1 + dy);
+    pub(crate) fn pan(&mut self, from: (f32, f32), dx: f32, dy: f32) {
+        self.origin = panned(from, dx, dy);
         self.clamp();
     }
 
@@ -130,7 +152,7 @@ impl Camera {
     /// The part of the canvas's plane in the view (x0, y0, x1, y1, in canvas
     /// pixels, reaching past the canvas where the view does), or `None`
     /// before the view has a size.
-    pub fn seen(&self) -> Option<[f32; 4]> {
+    pub(crate) fn seen(&self) -> Option<[f32; 4]> {
         let (vw, vh) = self.view;
         if vw <= 0.0 || vh <= 0.0 {
             return None;
@@ -183,7 +205,8 @@ impl Hand {
     }
 
     /// Armed from a key's down until both keys are up.
-    pub fn armed(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn armed(&self) -> bool {
         self.space || self.control
     }
 

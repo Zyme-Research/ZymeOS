@@ -50,7 +50,7 @@ const MAX_SIDE: f32 = 8192.0;
 
 /// What a transforming press on Move takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Grab {
+pub(crate) enum Grab {
     /// Just outside a corner: the layer turns about its centre.
     Turn,
     /// Mod on a corner (its index in the quad): it moves alone.
@@ -64,7 +64,7 @@ pub enum Grab {
 /// corners sit now, relative to the layer's own corner: the layer's pixels
 /// are `render(source, corners)`.
 #[derive(Debug, Clone)]
-pub struct Pose {
+pub(crate) struct Pose {
     pub source: RgbaImage,
     /// The layer's mask then, covering `source` exactly, as opaque grey
     /// (`mask::proxy`), mapped with the pixels.
@@ -74,20 +74,20 @@ pub struct Pose {
 
 impl Pose {
     /// `source` as it is: its corners on its own rectangle.
-    pub fn new(source: RgbaImage, mask: Option<RgbaImage>) -> Pose {
+    pub(crate) fn new(source: RgbaImage, mask: Option<RgbaImage>) -> Pose {
         let corners = rect_corners(Rect::sized(0, 0, source.width(), source.height()));
         Pose { source, mask, corners }
     }
 
     /// The corners are the source's own rectangle: it's just its pixels,
     /// and there's nothing worth keeping.
-    pub fn is_plain(&self) -> bool {
+    pub(crate) fn is_plain(&self) -> bool {
         self.corners == rect_corners(Rect::sized(0, 0, self.source.width(), self.source.height()))
     }
 
     /// The pose of a layer `size` big flipped as `flip`: the same source,
     /// its corners mirrored across the layer.
-    pub fn flipped(mut self, flip: Flip, size: (u32, u32)) -> Pose {
+    pub(crate) fn flipped(mut self, flip: Flip, size: (u32, u32)) -> Pose {
         let (width, height) = (size.0 as f32, size.1 as f32);
         for (x, y) in &mut self.corners {
             if flip.across {
@@ -102,13 +102,13 @@ impl Pose {
 }
 
 /// A rectangle's corners, top left first, clockwise.
-pub fn rect_corners(rect: Rect) -> Quad {
+pub(crate) fn rect_corners(rect: Rect) -> Quad {
     let (x0, y0, x1, y1) = (rect.x0 as f32, rect.y0 as f32, rect.x1 as f32, rect.y1 as f32);
     [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 }
 
 /// `quad` moved by (`dx`, `dy`).
-pub fn offset(quad: &Quad, dx: f32, dy: f32) -> Quad {
+pub(crate) fn offset(quad: &Quad, dx: f32, dy: f32) -> Quad {
     quad.map(|(x, y)| (x + dx, y + dy))
 }
 
@@ -123,7 +123,7 @@ pub fn centre(quad: &Quad) -> (f32, f32) {
 /// from `from` to `to`. With `snap` (Shift) the top edge (the source's)
 /// lands on a multiple of `SNAP_DEGREES`, so a turned layer can be put
 /// straight again.
-pub fn turned(start: &Quad, from: (f32, f32), to: (f32, f32), snap: bool) -> Quad {
+pub(crate) fn turned(start: &Quad, from: (f32, f32), to: (f32, f32), snap: bool) -> Quad {
     let (cx, cy) = centre(start);
     let at = |(x, y): (f32, f32)| (y - cy).atan2(x - cx);
     let mut angle = at(to) - at(from);
@@ -143,7 +143,7 @@ pub fn turned(start: &Quad, from: (f32, f32), to: (f32, f32), snap: bool) -> Qua
 /// `skew` (Mod + Shift) it slides along whichever of its two edges the drag
 /// goes most along. `None` if the quad would fold over or flatten (it must
 /// stay convex for the map to hold): the drag stops at the last good one.
-pub fn distorted(start: &Quad, corner: usize, dx: f32, dy: f32, skew: bool) -> Option<Quad> {
+pub(crate) fn distorted(start: &Quad, corner: usize, dx: f32, dy: f32, skew: bool) -> Option<Quad> {
     let corner = corner % 4;
     let (x, y) = start[corner];
     let (mut dx, mut dy) = (dx, dy);
@@ -168,7 +168,7 @@ pub fn distorted(start: &Quad, corner: usize, dx: f32, dy: f32, skew: bool) -> O
 /// The quad turns the same way at every corner and has some area: a
 /// projective map from the source's rectangle onto it holds everywhere
 /// inside. Either winding (a flipped layer turns the other way).
-pub fn convex(quad: &Quad) -> bool {
+pub(crate) fn convex(quad: &Quad) -> bool {
     let turns: [f32; 4] = std::array::from_fn(|i| {
         let (a, b, c) = (quad[i], quad[(i + 1) % 4], quad[(i + 2) % 4]);
         (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0)
@@ -178,7 +178,7 @@ pub fn convex(quad: &Quad) -> bool {
 }
 
 /// (`x`, `y`) is inside the (convex) quad or on its edge.
-pub fn contains(quad: &Quad, x: f32, y: f32) -> bool {
+pub(crate) fn contains(quad: &Quad, x: f32, y: f32) -> bool {
     let sides: [f32; 4] = std::array::from_fn(|i| {
         let (a, b) = (quad[i], quad[(i + 1) % 4]);
         (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0)
@@ -203,7 +203,7 @@ pub fn turns_at(quad: &Quad, x: f32, y: f32, reach: f32) -> bool {
 }
 
 /// The whole pixels the quad covers, at most `MAX_SIDE` a side.
-pub fn bounds(quad: &Quad) -> Rect {
+pub(crate) fn bounds(quad: &Quad) -> Rect {
     let (x0, y0, x1, y1) = quad.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |(x0, y0, x1, y1), &(x, y)| {
         (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
     });
@@ -218,7 +218,7 @@ pub fn bounds(quad: &Quad) -> Rect {
 
 /// How much the map from a `width` × `height` source onto `quad` scales
 /// it overall, along a side: the square root of the ratio of their areas.
-pub fn overall_scale(quad: &Quad, width: u32, height: u32) -> f32 {
+pub(crate) fn overall_scale(quad: &Quad, width: u32, height: u32) -> f32 {
     let area =
         quad.iter().zip(quad.iter().cycle().skip(1)).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f32>().abs() / 2.0;
     (area / (width as f32 * height as f32).max(1.0)).sqrt()
@@ -227,13 +227,13 @@ pub fn overall_scale(quad: &Quad, width: u32, height: u32) -> f32 {
 /// A projective map of the plane, a 3 × 3 matrix row by row, in `f64` so a
 /// large layer's far corner still lands where it should.
 #[derive(Debug, Clone, Copy)]
-pub struct Homography([f64; 9]);
+pub(crate) struct Homography([f64; 9]);
 
 impl Homography {
     /// The map from the unit square ((0, 0), (1, 0), (1, 1), (0, 1)) onto
     /// `quad`'s corners in order (Heckbert's square-to-quad). `None` for a
     /// quad no map reaches (three corners in a line).
-    pub fn square_to(quad: &Quad) -> Option<Homography> {
+    pub(crate) fn square_to(quad: &Quad) -> Option<Homography> {
         let [(x0, y0), (x1, y1), (x2, y2), (x3, y3)] = quad.map(|(x, y)| (f64::from(x), f64::from(y)));
         let (sx, sy) = (x0 - x1 + x2 - x3, y0 - y1 + y2 - y3);
         let (g, h) = if sx.abs() < 1e-9 && sy.abs() < 1e-9 {
@@ -250,7 +250,7 @@ impl Homography {
     }
 
     /// The map back. `None` if it has none.
-    pub fn inverse(&self) -> Option<Homography> {
+    pub(crate) fn inverse(&self) -> Option<Homography> {
         let [a, b, c, d, e, f, g, h, i] = self.0;
         let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
         if det.abs() < 1e-18 {
@@ -272,7 +272,7 @@ impl Homography {
 
     /// Where (`x`, `y`) goes; `None` past the map's horizon (a point that
     /// would land behind it), which nothing inside a convex quad is.
-    pub fn apply(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+    pub(crate) fn apply(&self, x: f64, y: f64) -> Option<(f64, f64)> {
         let m = &self.0;
         let w = m[6] * x + m[7] * y + m[8];
         (w > 1e-12).then(|| ((m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w))
@@ -288,7 +288,7 @@ impl Homography {
 /// `window` (x0, y0, x1, y1 in the drawn pixels) is drawn, if it's given,
 /// and the rest left clear. Returns the pixels and the rectangle they stand
 /// for, in `quad`'s own units.
-pub fn render(source: &RgbaImage, quad: &Quad, scale: f32, window: Option<[u32; 4]>) -> (RgbaImage, Rect) {
+pub(crate) fn render(source: &RgbaImage, quad: &Quad, scale: f32, window: Option<[u32; 4]>) -> (RgbaImage, Rect) {
     let rect = bounds(quad);
     let (width, height) = ((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
     let shown = |full: u32| ((full as f32 * scale).ceil() as u32).clamp(1, full);
@@ -333,7 +333,7 @@ pub fn render(source: &RgbaImage, quad: &Quad, scale: f32, window: Option<[u32; 
 /// scale together shrink it (`warp::shrink`), so a small result is an
 /// average, not aliased; `None` when it doesn't shrink, and the source
 /// itself is the one.
-pub fn level(source: &RgbaImage, quad: &Quad, scale: f32) -> Option<RgbaImage> {
+pub(crate) fn level(source: &RgbaImage, quad: &Quad, scale: f32) -> Option<RgbaImage> {
     let shrink = overall_scale(quad, source.width(), source.height()) * scale;
     warp::shrink(source, shrink.min(1.0))
 }

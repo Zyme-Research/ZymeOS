@@ -28,14 +28,14 @@ use crate::outline;
 use crate::scale::Handle;
 
 /// A primitive's longer side, in pixels: the brush designer's default.
-pub const SIDE: u32 = 512;
+pub(crate) const SIDE: u32 = 512;
 
 /// How far above the frame's top edge its turning knob sits, in screen
 /// pixels.
-pub const KNOB: f32 = 28.0;
+pub(crate) const KNOB: f32 = 28.0;
 
 /// A turn with Shift held snaps to this many degrees.
-pub const SNAP_DEGREES: f32 = 15.0;
+pub(crate) const SNAP_DEGREES: f32 = 15.0;
 
 /// The longest side a placement can be dragged to, in canvas pixels.
 const MAX_SIDE: f32 = 16384.0;
@@ -72,7 +72,7 @@ impl Primitive {
         Primitive::Hexagon,
     ];
 
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Primitive::Circle => "Circle",
             Primitive::Rectangle => "Rectangle",
@@ -87,7 +87,7 @@ impl Primitive {
     /// Its mask, anti-aliased, its longer side `SIDE`. The triangle (equal
     /// sided, point up), the star (five points, point up) and the hexagon
     /// (flat top) keep their own proportions; the rest are square.
-    pub fn mask(self) -> Mask {
+    pub(crate) fn mask(self) -> Mask {
         let s = SIDE as f32;
         let half = s / 2.0;
         let grey = match self {
@@ -306,12 +306,12 @@ impl Stencil {
     }
 
     /// Its full size, in its own pixels.
-    pub fn size(&self) -> (u32, u32) {
+    pub(crate) fn size(&self) -> (u32, u32) {
         (self.levels[0].width, self.levels[0].height)
     }
 
     /// Width over height.
-    pub fn aspect(&self) -> f32 {
+    pub(crate) fn aspect(&self) -> f32 {
         let (width, height) = self.size();
         width as f32 / height.max(1) as f32
     }
@@ -396,7 +396,7 @@ pub struct Frame {
 
 /// What a press on a placement takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Grab {
+pub(crate) enum Grab {
     /// A new shape dragged out corner to corner.
     Out,
     /// The shape, to move it.
@@ -409,7 +409,7 @@ pub enum Grab {
 
 impl Frame {
     /// The unit square's (`u`, `v`) on the canvas.
-    pub fn on_canvas(self, u: f32, v: f32) -> (f32, f32) {
+    pub(crate) fn on_canvas(self, u: f32, v: f32) -> (f32, f32) {
         let (lx, ly) = ((u - 0.5) * self.size.0, (v - 0.5) * self.size.1);
         let (sin, cos) = self.angle.sin_cos();
         (self.centre.0 + lx * cos - ly * sin, self.centre.1 + lx * sin + ly * cos)
@@ -423,7 +423,7 @@ impl Frame {
     }
 
     /// Its four corners, clockwise from the top left.
-    pub fn corners(&self) -> [(f32, f32); 4] {
+    pub(crate) fn corners(&self) -> [(f32, f32); 4] {
         [self.on_canvas(0.0, 0.0), self.on_canvas(1.0, 0.0), self.on_canvas(1.0, 1.0), self.on_canvas(0.0, 1.0)]
     }
 
@@ -442,14 +442,14 @@ impl Frame {
     }
 
     /// The canvas point (`x`, `y`) is inside it.
-    pub fn contains(&self, x: f32, y: f32) -> bool {
+    pub(crate) fn contains(&self, x: f32, y: f32) -> bool {
         let (lx, ly) = self.local(x, y);
         lx.abs() <= self.size.0 / 2.0 && ly.abs() <= self.size.1 / 2.0
     }
 
     /// What a press at (`x`, `y`) takes: the knob, a handle (within `reach`
     /// canvas pixels; the nearest), or the shape itself; `None` outside.
-    pub fn grab(&self, x: f32, y: f32, reach: f32, zoom: f32) -> Option<Grab> {
+    pub(crate) fn grab(&self, x: f32, y: f32, reach: f32, zoom: f32) -> Option<Grab> {
         let near = |(hx, hy): (f32, f32)| (hx - x).hypot(hy - y);
         if near(self.knob(zoom)) <= reach {
             return Some(Grab::Turn);
@@ -466,7 +466,7 @@ impl Frame {
     /// A new shape dragged out from `from` to `to`, upright, corner to
     /// corner; with `keep` (Shift) it has the shape's own `aspect` (width
     /// over height), as big as the larger of the two ways asks.
-    pub fn dragged_out(aspect: f32, from: (f32, f32), to: (f32, f32), keep: bool) -> Frame {
+    pub(crate) fn dragged_out(aspect: f32, from: (f32, f32), to: (f32, f32), keep: bool) -> Frame {
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
         let (mut width, mut height) = (dx.abs().min(MAX_SIDE), dy.abs().min(MAX_SIDE));
         if keep {
@@ -479,7 +479,7 @@ impl Frame {
     }
 
     /// Moved by (`dx`, `dy`).
-    pub fn moved(&self, dx: f32, dy: f32) -> Frame {
+    pub(crate) fn moved(&self, dx: f32, dy: f32) -> Frame {
         Frame { centre: (self.centre.0 + dx, self.centre.1 + dy), ..*self }
     }
 
@@ -487,7 +487,7 @@ impl Frame {
     /// layer but along the frame's own axes: the opposite side stays put,
     /// a corner scales both ways freely and with `keep` (Shift) keeps the
     /// aspect, an edge scales one way. Never smaller than a pixel.
-    pub fn scaled(&self, handle: Handle, from: (f32, f32), to: (f32, f32), keep: bool) -> Frame {
+    pub(crate) fn scaled(&self, handle: Handle, from: (f32, f32), to: (f32, f32), keep: bool) -> Frame {
         let (sin, cos) = self.angle.sin_cos();
         let (px, py) = (to.0 - from.0, to.1 - from.1);
         let (dx, dy) = (px * cos + py * sin, -px * sin + py * cos);
@@ -509,7 +509,7 @@ impl Frame {
     /// Turned by the angle the pointer went round its centre from `from`
     /// to `to`; with `snap` (Shift) the turn is a multiple of
     /// `SNAP_DEGREES`.
-    pub fn turned(&self, from: (f32, f32), to: (f32, f32), snap: bool) -> Frame {
+    pub(crate) fn turned(&self, from: (f32, f32), to: (f32, f32), snap: bool) -> Frame {
         let at = |(x, y): (f32, f32)| (y - self.centre.1).atan2(x - self.centre.0);
         let mut angle = self.angle + at(to) - at(from);
         if snap {
@@ -566,7 +566,7 @@ impl Placement {
     /// Its contour as ants: two sets of path commands in canvas pixels,
     /// dashes about `dash` canvas pixels long, each dash's set from where
     /// it is, as the selection's ants are.
-    pub fn dashes(&self, dash: f32) -> [String; 2] {
+    pub(crate) fn dashes(&self, dash: f32) -> [String; 2] {
         let dash = dash.max(0.5);
         let mut sets = [String::new(), String::new()];
         for &[(u0, v0), (u1, v1)] in &self.stencil.contour {
@@ -587,12 +587,12 @@ impl Placement {
 
     /// Its handles at `zoom`, in canvas pixels: Move's eight, in
     /// `Handle::ALL`'s order, then the turning knob.
-    pub fn nodes(&self, zoom: f32) -> Vec<(f32, f32)> {
+    pub(crate) fn nodes(&self, zoom: f32) -> Vec<(f32, f32)> {
         Handle::ALL.into_iter().map(|handle| self.frame.handle(handle)).chain([self.frame.knob(zoom)]).collect()
     }
 
     /// Its frame and the knob's stalk, as path commands in canvas pixels.
-    pub fn guides(&self, zoom: f32) -> String {
+    pub(crate) fn guides(&self, zoom: f32) -> String {
         let [a, b, c, d] = self.frame.corners();
         let top = self.frame.handle(Handle::Top);
         let knob = self.frame.knob(zoom);

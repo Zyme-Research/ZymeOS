@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [149] #237 — Code: split the four biggest files, share the copied scaffolding, close the canvas API, Files as a library (2026-11-05)
+What: Behaviour-preserving cleanup in four commits: the format's compositor, Files' main and the canvas's gesture impl split into modules; one `ZKeysSheet`, one `studio_glue!`, one `zyme_io::uri`, one camera wheel-and-drag core;
+`zyme-canvas` closed to what other crates use; Files' shared half is the leaf crate `zyme-filing` (0.1.0), linked by the desktop, Look, Viz and Z.
+Where: feature/149-code-cleanup
+Choices:
+- Names: `zyme-filing`; `composite.rs`; Files' `browser`, `panes`, `settings`, `run`, `wire`; the canvas's `canvas/{outlines,stencils,regions,poses,previews}.rs` with its tests in `canvas/tests.rs` (beside the type's files, not `src/tests.rs`). Moved Files items took `pub(crate)` wholesale.
+- The canvas's nine modules other crates name (`camera`, `canvas`, `keys`, `piece`, `rect`, `scale`, `selection`, `shapes`, `transform`) stay `pub`: closing them would rename every consumer's imports to clashing root names. The other twelve are `pub(crate)`; 201 fns and 36 types lost `pub`, found by rustc over all targets, not grep. Four methods nothing called were removed, eight only tests use are `cfg(test)`.
+- Only two uri-list parsers existed (shell, Viz's paste); Z's drag writes paths and thumbs only encodes. `zyme_io::uri` is the shell's reader and the encoder both used. Viz's paste now also takes `LOCALHOST` and keeps non-UTF-8 bytes on Unix; a malformed `%+X` stays literal for the shell. Existing tests cover the rest.
+- `ZKeysSheet` takes `rows`, `note`, `sheet-width`, `keys-width` and `closed`, but no mod name, since the rows carry it; `set_mod_name` stays for the menus. `studio_glue!` shares folders, `pretty`, save and choose-folder; `Then` and import differ between Z and Promise, so they stay in each app.
+- Bumped: zyme-app 0.14.0, zyme-io 0.6.0, zyme-canvas 0.23.0, zyme-files 0.21.0. Pull moved into the Files binary, so the `pull` feature and `default-features = false` are gone; `png` and `zyme-format` are Files' dev-deps now.
+Files: crates/zyme-format/src/{lib,composite}.rs, crates/zyme-files/{Cargo.toml,src/*}, crates/zyme-filing/*, crates/zyme-canvas/src/{lib,camera,canvas,glue,*}.rs, crates/zyme-canvas/src/canvas/*, crates/zyme-app/ui/controls.slint, crates/zyme-io/src/uri.rs, crates/{zyme-z,zyme-promise,zyme-viz}/ui/app.slint, crates/{zyme-look,zyme-viz}/src/camera.rs, crates/zyme-shell/src/panels.rs, crates/zyme-thumbs/src/lib.rs, Cargo.toml, Cargo.lock, components.md, apps/{files,look,viz,settings}.md, core/{shell,drag-and-drop,file-format}.md
+
 ## [148] #223 — Settings: Input, and Windows & keys (2026-11-05)
 What: Settings 0.5.0 gets Input (an XKB layout from a searchable `evdev.lst` list and its variant, key repeat, pointer speed and natural scrolling, a touchpad's tap and scrolling where one exists; Wayfire `[input]` keys) and Windows & keys (the six session binds captured by click-and-press, clashes refused and named, bare Ctrl warned, Restore defaults; centre or cascade).
 `zyme-session` 0.5.0's base adds the launch binds and names Alt+Tab, which Wayfire 0.9's fast-switcher defaulted to Alt+Esc.

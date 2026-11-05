@@ -12,9 +12,11 @@ zyme-app.workspace = true
 # Pictures decoded the way Files' grid and large view decode them (PNG, JPEG,
 # WebP, a `.zyme` flattened): one decoder stack for every app.
 zyme-thumbs.workspace = true
-# Opened on its own, a picture's folder read and ordered as Files orders it.
-# Without Files' Pull: Look links no HTTP client.
-zyme-files.workspace = true
+# Opened on its own, a picture's folder read and ordered as Files orders it
+# (Files' shared half, not the app).
+zyme-filing.workspace = true
+# The camera's wheel-and-drag core, shared with the canvas apps and Viz.
+zyme-canvas.workspace = true
 # Pictures decoded on worker threads report back to the UI thread.
 futures-channel.workspace = true
 futures-core.workspace = true

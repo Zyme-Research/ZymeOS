@@ -28,6 +28,15 @@
 //!   `nav-key`, `keys-lost`, `modifier-key`, `carries-files` and winit's modifiers. After a `moved` that changes only
 //!   the camera or the size, the app has nothing to do; one that asks for a
 //!   frame gets it.
+//!
+//! `studio_glue!(App, Studio, "Name")` writes the scaffolding Z and Promise
+//! share around the canvas, against the same `App` and a `Studio` with
+//! `io: Option<AppIo>`, `asking_where`, `status` and the canvas, and the
+//! app's own `show(app, studio)`: `show_folders` (the settings panel's
+//! folders and where Import draws from), `pretty` (a path with home as
+//! `~`), `save` and `finish_save` (Save in place, or ask where through
+//! Files), and `choose_folder` (the input or output, set in `io.json`,
+//! asked for as "Name draws from" or "Name saves to").
 
 /// Writes the canvas glue into an app: see the module's doc.
 #[macro_export]
@@ -327,6 +336,115 @@ macro_rules! canvas_glue {
                     s.canvas.alt.set(alt);
                 });
             }
+        }
+    };
+}
+
+/// Writes Z's and Promise's shared scaffolding into an app: see the
+/// module's doc.
+#[macro_export]
+macro_rules! studio_glue {
+    ($app:ident, $studio:ty, $name:literal) => {
+        /// The settings panel's folders, and where the layers' hint says Import
+        /// draws from.
+        fn show_folders(app: &$app, studio: &$studio) {
+            let Some(io) = &studio.io else {
+                app.set_input_folder("no home folder".into());
+                app.set_output_folder("no home folder".into());
+                return;
+            };
+            let folders = io.folders();
+            let input = io.input();
+            app.set_input_folder(folders.input.as_deref().map(pretty).unwrap_or_default().into());
+            app.set_input_note(match &input {
+                Some(::zyme_io::Input { folder, missing: Some(_) }) => {
+                    format!("Missing: drawing from {}", pretty(folder)).into()
+                }
+                _ => ::slint::SharedString::new(),
+            });
+            app.set_draws_from(input.map(|input| pretty(&input.folder)).unwrap_or_default().into());
+            app.set_output_folder(pretty(&folders.output).into());
+            app.set_output_note(if folders.output.is_dir() {
+                "Save opens here.".into()
+            } else {
+                "Missing: Save opens in the home folder.".into()
+            });
+        }
+
+        /// A path as shown: the home folder as `~`.
+        fn pretty(path: &::std::path::Path) -> String {
+            match ::std::env::home_dir().and_then(|home| path.strip_prefix(home).ok().map(::std::path::Path::to_owned))
+            {
+                Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+                Some(rest) => format!("~/{}", rest.display()),
+                None => path.display().to_string(),
+            }
+        }
+
+        /// Save saves in place once the piece has somewhere to go, and asks
+        /// where the first time, offering `untitled.zyme` in the output
+        /// folder. Save As (`ask`) always asks, offering where it is now; the
+        /// piece then belongs to the new place.
+        fn save(app: &$app, studio: &::std::rc::Rc<::std::cell::RefCell<$studio>>, ask: bool) {
+            use ::slint::ComponentHandle as _;
+            let suggested = {
+                let mut s = studio.borrow_mut();
+                if s.asking_where {
+                    return;
+                }
+                if s.canvas.piece.saved_to.is_some() && !ask {
+                    let result = s.canvas.piece.save(None);
+                    finish_save(app, &mut s, result);
+                    return;
+                }
+                s.asking_where = true;
+                // A piece not yet saved opens in the output folder.
+                if let Some(io) = &mut s.io {
+                    io.refresh();
+                }
+                let output = s.io.as_ref().map(::zyme_io::AppIo::output);
+                s.canvas.piece.suggested(output.as_deref())
+            };
+            let title = if ask { "Save the piece as" } else { "Save the piece" };
+            let (app, studio) = (app.as_weak(), ::std::rc::Rc::clone(studio));
+            let _ = ::slint::spawn_local(async move {
+                let chosen = ::zyme_app::save_file(title, &suggested).await;
+                let Some(app) = app.upgrade() else { return };
+                let mut s = studio.borrow_mut();
+                s.asking_where = false;
+                let Some(path) = chosen else { return };
+                let result = s.canvas.piece.save(Some(&path));
+                finish_save(&app, &mut s, result);
+            });
+        }
+
+        fn finish_save(app: &$app, studio: &mut $studio, result: Result<::std::path::PathBuf, String>) {
+            studio.status = match result {
+                Ok(path) => {
+                    format!("Saved {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
+                }
+                Err(e) => format!("Couldn't save: {e}"),
+            };
+            show(app, studio);
+        }
+
+        /// Asks for a folder and sets it as the input (`input`) or the
+        /// output, in `io.json` at once.
+        fn choose_folder(app: &$app, studio: &::std::rc::Rc<::std::cell::RefCell<$studio>>, input: bool) {
+            use ::slint::ComponentHandle as _;
+            let title = if input { concat!($name, " draws from") } else { concat!($name, " saves to") };
+            let (app, studio) = (app.as_weak(), ::std::rc::Rc::clone(studio));
+            let _ = ::slint::spawn_local(async move {
+                let chosen = ::zyme_app::pick_folder(title).await;
+                let (Some(app), Some(folder)) = (app.upgrade(), chosen) else { return };
+                let mut s = studio.borrow_mut();
+                let Some(io) = &mut s.io else { return };
+                let set = if input { io.set_input(folder) } else { io.set_output(folder) };
+                if let Err(e) = set {
+                    s.status = format!("Couldn't change the settings: {e}");
+                }
+                show(&app, &s);
+            });
         }
     };
 }

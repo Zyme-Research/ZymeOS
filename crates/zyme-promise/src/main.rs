@@ -16,7 +16,6 @@ mod tools;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use std::path::Path;
 use std::time::Duration;
 
 use futures_channel::oneshot;
@@ -34,6 +33,7 @@ slint::include_modules!();
 // The canvas on screen: `redraw`, the `show_*`, `ask_frame`, `key_press`
 // and `wire_canvas`, shared with Z.
 zyme_canvas::canvas_glue!(App, Studio);
+zyme_canvas::studio_glue!(App, Studio, "Promise");
 
 /// The blend modes, in the order of the panel's buttons.
 const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
@@ -280,39 +280,6 @@ fn show(app: &App, studio: &Studio) {
     show_folders(app, studio);
 }
 
-/// The settings panel's folders, and where the layers' hint says Import
-/// draws from.
-fn show_folders(app: &App, studio: &Studio) {
-    let Some(io) = &studio.io else {
-        app.set_input_folder("no home folder".into());
-        app.set_output_folder("no home folder".into());
-        return;
-    };
-    let folders = io.folders();
-    let input = io.input();
-    app.set_input_folder(folders.input.as_deref().map(pretty).unwrap_or_default().into());
-    app.set_input_note(match &input {
-        Some(zyme_io::Input { folder, missing: Some(_) }) => format!("Missing: drawing from {}", pretty(folder)).into(),
-        _ => SharedString::new(),
-    });
-    app.set_draws_from(input.map(|input| pretty(&input.folder)).unwrap_or_default().into());
-    app.set_output_folder(pretty(&folders.output).into());
-    app.set_output_note(if folders.output.is_dir() {
-        "Save opens here.".into()
-    } else {
-        "Missing: Save opens in the home folder.".into()
-    });
-}
-
-/// A path as shown: the home folder as `~`.
-fn pretty(path: &Path) -> String {
-    match std::env::home_dir().and_then(|home| path.strip_prefix(home).ok().map(Path::to_owned)) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
-}
-
 fn blend_name(blend: Blend) -> &'static str {
     match blend {
         Blend::Normal => "normal",
@@ -377,69 +344,6 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
             Err(e) => s.status = format!("Couldn't read {name}: {e}"),
         }
         redraw(&app, &mut s.canvas);
-        show(&app, &s);
-    });
-}
-
-/// Save saves in place once the piece has somewhere to go, and asks where
-/// the first time, offering `untitled.zyme` in the output folder. Save As (`ask`) always asks,
-/// offering where it is now; the piece then belongs to the new place.
-fn save(app: &App, studio: &Rc<RefCell<Studio>>, ask: bool) {
-    let suggested = {
-        let mut s = studio.borrow_mut();
-        if s.asking_where {
-            return;
-        }
-        if s.canvas.piece.saved_to.is_some() && !ask {
-            let result = s.canvas.piece.save(None);
-            finish_save(app, &mut s, result);
-            return;
-        }
-        s.asking_where = true;
-        // A piece not yet saved opens in the output folder.
-        if let Some(io) = &mut s.io {
-            io.refresh();
-        }
-        let output = s.io.as_ref().map(AppIo::output);
-        s.canvas.piece.suggested(output.as_deref())
-    };
-    let title = if ask { "Save the piece as" } else { "Save the piece" };
-    let (app, studio) = (app.as_weak(), Rc::clone(studio));
-    let _ = slint::spawn_local(async move {
-        let chosen = zyme_app::save_file(title, &suggested).await;
-        let Some(app) = app.upgrade() else { return };
-        let mut s = studio.borrow_mut();
-        s.asking_where = false;
-        let Some(path) = chosen else { return };
-        let result = s.canvas.piece.save(Some(&path));
-        finish_save(&app, &mut s, result);
-    });
-}
-
-fn finish_save(app: &App, studio: &mut Studio, result: Result<std::path::PathBuf, String>) {
-    studio.status = match result {
-        Ok(path) => {
-            format!("Saved {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
-        }
-        Err(e) => format!("Couldn't save: {e}"),
-    };
-    show(app, studio);
-}
-
-/// Asks for a folder and sets it as the input (`input`) or the output, in
-/// `io.json` at once.
-fn choose_folder(app: &App, studio: &Rc<RefCell<Studio>>, input: bool) {
-    let title = if input { "Promise draws from" } else { "Promise saves to" };
-    let (app, studio) = (app.as_weak(), Rc::clone(studio));
-    let _ = slint::spawn_local(async move {
-        let chosen = zyme_app::pick_folder(title).await;
-        let (Some(app), Some(folder)) = (app.upgrade(), chosen) else { return };
-        let mut s = studio.borrow_mut();
-        let Some(io) = &mut s.io else { return };
-        let set = if input { io.set_input(folder) } else { io.set_output(folder) };
-        if let Err(e) = set {
-            s.status = format!("Couldn't change the settings: {e}");
-        }
         show(&app, &s);
     });
 }

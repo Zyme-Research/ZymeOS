@@ -13,7 +13,7 @@ use image::RgbaImage;
 use crate::reveal::{premultiply, unpremultiply};
 
 /// Cells across and down.
-pub const CELLS: usize = 3;
+pub(crate) const CELLS: usize = 3;
 /// Mesh steps per cell.
 const SUB: usize = 8;
 /// A warp can't grow a layer past this, however far a node is dragged.
@@ -21,13 +21,13 @@ const MAX_SIDE: f32 = 8192.0;
 
 /// The lattice's nodes, row by row, in the layer's own pixels.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Lattice {
+pub(crate) struct Lattice {
     nodes: Vec<(f32, f32)>,
 }
 
 impl Lattice {
     /// An unbent lattice over a layer `width` × `height`.
-    pub fn new(width: u32, height: u32) -> Lattice {
+    pub(crate) fn new(width: u32, height: u32) -> Lattice {
         let n = CELLS as f32;
         let nodes = (0..=CELLS)
             .flat_map(|row| {
@@ -37,12 +37,12 @@ impl Lattice {
         Lattice { nodes }
     }
 
-    pub fn nodes(&self) -> &[(f32, f32)] {
+    pub(crate) fn nodes(&self) -> &[(f32, f32)] {
         &self.nodes
     }
 
     /// The node nearest (`x`, `y`) within `reach` pixels.
-    pub fn nearest(&self, x: f32, y: f32, reach: f32) -> Option<usize> {
+    pub(crate) fn nearest(&self, x: f32, y: f32, reach: f32) -> Option<usize> {
         self.nodes
             .iter()
             .enumerate()
@@ -52,7 +52,7 @@ impl Lattice {
             .map(|(i, _)| i)
     }
 
-    pub fn set(&mut self, node: usize, x: f32, y: f32) {
+    pub(crate) fn set(&mut self, node: usize, x: f32, y: f32) {
         if let Some(slot) = self.nodes.get_mut(node) {
             *slot = (x, y);
         }
@@ -62,7 +62,7 @@ impl Lattice {
     /// layer's own pixels, the rows first, then the columns. They follow the
     /// mesh's own edges, so a guide never shows a crease the warp doesn't
     /// have (`core/app-feel.md` §3.3).
-    pub fn guides(&self) -> Vec<Vec<(f32, f32)>> {
+    pub(crate) fn guides(&self) -> Vec<Vec<(f32, f32)>> {
         let steps = CELLS * SUB;
         let line = |k: usize, across: bool| -> Vec<(f32, f32)> {
             let at = k as f32 / CELLS as f32;
@@ -118,7 +118,7 @@ impl Lattice {
 /// it's all relative to the layer, moving the layer keeps it. In memory
 /// only: a saved layer is its pixels.
 #[derive(Debug, Clone)]
-pub struct Bend {
+pub(crate) struct Bend {
     pub source: RgbaImage,
     pub lattice: Lattice,
     pub from: (i32, i32),
@@ -130,14 +130,14 @@ pub struct Bend {
 
 impl Bend {
     /// A fresh, unbent lattice over `pixels`, as they are.
-    pub fn new(pixels: RgbaImage) -> Bend {
+    pub(crate) fn new(pixels: RgbaImage) -> Bend {
         let lattice = Lattice::new(pixels.width(), pixels.height());
         Bend { source: pixels, lattice, from: (0, 0), mask: None }
     }
 
     /// The lattice is still unbent: the warp is the source as it is, and
     /// there's nothing worth keeping.
-    pub fn is_flat(&self) -> bool {
+    pub(crate) fn is_flat(&self) -> bool {
         self.lattice == Lattice::new(self.source.width(), self.source.height())
     }
 }
@@ -236,7 +236,7 @@ const BAND_PIXELS: u32 = 16 * 1024;
 
 /// The layer bent by `lattice`, at full resolution: its new pixels, and where
 /// their top-left corner sits relative to the old layer's.
-pub fn warp(source: &RgbaImage, lattice: &Lattice) -> (RgbaImage, i32, i32) {
+pub(crate) fn warp(source: &RgbaImage, lattice: &Lattice) -> (RgbaImage, i32, i32) {
     let mesh = Mesh::new(lattice);
     let mut out = RgbaImage::new(mesh.width, mesh.height);
     mesh.draw(&mut out, source, 1.0, None);
@@ -252,7 +252,7 @@ pub fn warp(source: &RgbaImage, lattice: &Lattice) -> (RgbaImage, i32, i32) {
 /// so a drag costs no more than the view's pixels however large the layer.
 /// The rest is left clear. Returns the preview, the full warp's size (which
 /// the preview stands for), and where its corner sits, as `warp` does.
-pub fn preview(
+pub(crate) fn preview(
     small: &RgbaImage,
     lattice: &Lattice,
     scale: f32,
@@ -283,7 +283,7 @@ pub fn preview(
 /// the layer itself is the one to sample. Averaged with premultiplied alpha,
 /// so colour doesn't bleed in from transparent pixels. Made once, at the
 /// press, in bands of rows on threads of their own.
-pub fn shrink(source: &RgbaImage, scale: f32) -> Option<RgbaImage> {
+pub(crate) fn shrink(source: &RgbaImage, scale: f32) -> Option<RgbaImage> {
     let factor = (1.0 / scale.max(1e-3)).floor().max(1.0) as u32;
     if factor == 1 {
         return None;
@@ -315,7 +315,7 @@ pub fn shrink(source: &RgbaImage, scale: f32) -> Option<RgbaImage> {
 /// the drag runs. A copy, not a resample: it costs what moving the bytes
 /// does. It's written over `reuse` (the layer's last pixels), so a drag
 /// doesn't take fresh memory every frame.
-pub fn enlarge(preview: &RgbaImage, width: u32, height: u32, reuse: RgbaImage) -> RgbaImage {
+pub(crate) fn enlarge(preview: &RgbaImage, width: u32, height: u32, reuse: RgbaImage) -> RgbaImage {
     let mut raw = reuse.into_raw();
     raw.resize(width as usize * height as usize * 4, 0);
     let Some(mut out) = RgbaImage::from_raw(width, height, raw) else { return RgbaImage::new(width, height) };

@@ -4,7 +4,7 @@
 //!
 //! `zyme-look PICTURE` shows the picture in a window, stepping through the
 //! pictures of its folder in Files' order by name. `zyme-look --order
-//! PICTURE` is how Files opens it (`zyme_files::look`): in a window too,
+//! PICTURE` is how Files opens it (`zyme_filing::look`): in a window too,
 //! stepping through the pictures Files' listing shows, in its order, read
 //! from standard input. `--fullscreen` starts it fullscreen; nothing in
 //! Zyme passes it since [126], so a glance at a picture is one Esc to close. With no picture it asks for one in Files' picker.
@@ -35,8 +35,8 @@ use camera::Camera;
 use futures_core::Stream;
 use slint::platform::Key;
 use slint::{ComponentHandle, Image, SharedPixelBuffer};
-use zyme_files::listing::{self, Column};
-use zyme_files::look;
+use zyme_filing::listing::{self, Column};
+use zyme_filing::look;
 use zyme_thumbs::RgbaImage;
 
 slint::include_modules!();

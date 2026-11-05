@@ -185,7 +185,7 @@ impl MaskChange {
 impl Change {
     /// What changed between `snapshot` and `now`, the same layer at the
     /// release; `None` if nothing did.
-    pub fn between(snapshot: Snapshot, now: &Layer, current: Option<usize>) -> Option<Change> {
+    pub(crate) fn between(snapshot: Snapshot, now: &Layer, current: Option<usize>) -> Option<Change> {
         let Snapshot { index, current: was, props, pixels: a, mask } = snapshot;
         let mask = MaskChange::between(mask, now.mask.as_ref()).map(Box::new);
         let b = now.pixels();
@@ -205,7 +205,7 @@ impl Change {
     }
 
     /// A change of props alone (a blend mode) to a layer `size` big.
-    pub fn props(
+    pub(crate) fn props(
         index: usize,
         current: Option<usize>,
         before: LayerProps,
@@ -221,7 +221,7 @@ impl Change {
     /// `Err` if `layer` isn't what the side it starts from left (something
     /// changed it outside the history), and then nothing changes. Ok(true)
     /// when its pixels changed.
-    pub fn apply(&self, layer: &mut Layer, forward: bool) -> Result<bool, ()> {
+    pub(crate) fn apply(&self, layer: &mut Layer, forward: bool) -> Result<bool, ()> {
         let (from, to, offset) = if forward {
             (&self.before, &self.after, (-self.shift.0, -self.shift.1))
         } else {
@@ -252,7 +252,7 @@ impl Change {
     }
 
     /// The current layer on the side it's going to.
-    pub fn current(&self, forward: bool) -> Option<usize> {
+    pub(crate) fn current(&self, forward: bool) -> Option<usize> {
         self.current[usize::from(forward)]
     }
 
@@ -329,11 +329,11 @@ pub(crate) struct History {
 }
 
 impl History {
-    pub fn new(cap: Cap) -> History {
+    pub(crate) fn new(cap: Cap) -> History {
         History { cap, done: VecDeque::new(), undone: Vec::new() }
     }
 
-    pub fn cap(&self) -> Cap {
+    pub(crate) fn cap(&self) -> Cap {
         self.cap
     }
 
@@ -341,7 +341,7 @@ impl History {
     /// steps go until the history is within its cap. A step too big for the
     /// cap on its own goes too, and with it everything before it: nothing
     /// older can be undone past a step that isn't kept.
-    pub fn push(&mut self, step: Step) {
+    pub(crate) fn push(&mut self, step: Step) {
         self.undone.clear();
         self.done.push_back(step);
         while self.done.len() > self.cap.steps || self.bytes() > self.cap.bytes {
@@ -349,40 +349,40 @@ impl History {
         }
     }
 
-    pub fn take_undo(&mut self) -> Option<Step> {
+    pub(crate) fn take_undo(&mut self) -> Option<Step> {
         self.done.pop_back()
     }
 
-    pub fn take_redo(&mut self) -> Option<Step> {
+    pub(crate) fn take_redo(&mut self) -> Option<Step> {
         self.undone.pop()
     }
 
     /// `step` was undone: it's the next to redo.
-    pub fn undone(&mut self, step: Step) {
+    pub(crate) fn undone(&mut self, step: Step) {
         self.undone.push(step);
     }
 
     /// `step` was redone: it's the next to undo.
-    pub fn redone(&mut self, step: Step) {
+    pub(crate) fn redone(&mut self, step: Step) {
         self.done.push_back(step);
     }
 
-    pub fn can_undo(&self) -> bool {
+    pub(crate) fn can_undo(&self) -> bool {
         !self.done.is_empty()
     }
 
-    pub fn can_redo(&self) -> bool {
+    pub(crate) fn can_redo(&self) -> bool {
         !self.undone.is_empty()
     }
 
     /// The pixels the history holds, undone steps included. An undone
     /// import's layer counts, though it's the document's own, moved here.
-    pub fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         self.done.iter().chain(&self.undone).map(Step::bytes).sum()
     }
 
     /// Forgets everything: the piece changed in a way no step can follow.
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.done.clear();
         self.undone.clear();
     }

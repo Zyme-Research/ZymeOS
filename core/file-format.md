@@ -186,7 +186,7 @@ Start from a transparent canvas of the document's size. For each visible layer f
 
 ### A flat picture's lineage
 
-The folder's hidden `.zyme-library.json` (where tags and pulled pictures' `fetched` already live) has `derived`: file name → `{"from": "<a path relative to this folder, or absolute>", "how": "<short text: zyme-matte u2netp, zyme-shotgun crop 120,40 300px>"}`. `from` means what `derived_from` means and is walked the same way (Files' lineage: a path that resolves links and keeps walking, anything else shown as text). Written by Matte's `--run` and Shotgun's export through `zyme_io::record_derived`, a read-modify-rename of the whole file that keeps every other field; read by `zyme_files::tags::FolderTags`, which keeps fields it doesn't know. An entry goes when its file does; a picture renamed or moved leaves its entry behind. Older readers ignore it.
+The folder's hidden `.zyme-library.json` (where tags and pulled pictures' `fetched` already live) has `derived`: file name → `{"from": "<a path relative to this folder, or absolute>", "how": "<short text: zyme-matte u2netp, zyme-shotgun crop 120,40 300px>"}`. `from` means what `derived_from` means and is walked the same way (Files' lineage: a path that resolves links and keeps walking, anything else shown as text). Written by Matte's `--run` and Shotgun's export through `zyme_io::record_derived`, a read-modify-rename of the whole file that keeps every other field; read by `zyme_filing::tags::FolderTags`, which keeps fields it doesn't know. An entry goes when its file does; a picture renamed or moved leaves its entry behind. Older readers ignore it.
 
 ### Code
 

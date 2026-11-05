@@ -226,7 +226,7 @@ fn imports_both_ways_and_saves_with_lineage() {
     let saved = studio.canvas.piece.save(Some(&suggested)).expect("saved");
     assert!(!studio.canvas.piece.unsaved);
 
-    let strips = zyme_files::lineage::lineage(&saved, &[]);
+    let strips = zyme_filing::lineage::lineage(&saved, &[]);
     let found = |path: &Path| path.canonicalize().ok();
     let shown: Vec<(&str, Option<PathBuf>)> = strips
         .iter()

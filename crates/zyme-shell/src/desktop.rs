@@ -9,20 +9,20 @@
 //! `zyme-thumbs`.
 //!
 //! The folder is watched by polling on the shell's one-second tick: a cheap
-//! stamp of names, kinds and modification times (`zyme_files::listing::Stamp`,
+//! stamp of names, kinds and modification times (`zyme_filing::listing::Stamp`,
 //! the one `zyme-files` polls with too), and a full read only
 //! when that changes. *No new dependency or platform watcher, the same on
 //! every platform, and a Desktop folder is small.*
 //!
 //! "New folder" names first and asks after: it makes `untitled folder` (or
-//! `untitled folder 2`…) through `zyme_files::ops`, the file browser's own
+//! `untitled folder 2`…) through `zyme_filing::ops`, the file browser's own
 //! operations, and puts that icon into inline rename. Enter renames it,
 //! Escape keeps the name it has.
 //!
 //! An icon's own menu (and its keys) act on the selection: Open opens each
 //! selected icon as a double-click would, Rename puts the one selected entry
 //! into the same inline rename, and Move to trash sends the selected entries
-//! to the platform's trash through `zyme_files::ops::trash`. The launcher
+//! to the platform's trash through `zyme_filing::ops::trash`. The launcher
 //! is never renamed, copied, cut or trashed, and takes no drops: it only
 //! opens `zyme-files` on `~/Zyme` (the library's launcher until [47]
 //! retired it into Files).
@@ -40,12 +40,12 @@
 //!
 //! A drag let go over a folder puts what's dragged in it instead
 //! ([`drop_target`]): moved, or copied with Ctrl, through
-//! `zyme_files::ops::paste`, which never overwrites (`scan 2.png`), refuses a
+//! `zyme_filing::ops::paste`, which never overwrites (`scan 2.png`), refuses a
 //! folder into itself and copies then deletes across disks. A dragged
 //! launcher goes into nothing: it only moves cells.
 //!
 //! Copy and Cut put the selected entries on the clipboard every Zyme process
-//! shares (`zyme_files::clipboard`, a file in the runtime folder), and Paste
+//! shares (`zyme_filing::clipboard`, a file in the runtime folder), and Paste
 //! takes whatever is on it, from here or from a `zyme-files` window, into
 //! the Desktop folder by the same `ops::paste` rules: a cut is moved and then
 //! cleared, paths that have gone are skipped and said. What lands takes the
@@ -67,9 +67,9 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
-use zyme_files::clipboard::{self, Clip, Clipboard};
-use zyme_files::listing::{self, Entry, Stamp};
-use zyme_files::ops::{self, Paste};
+use zyme_filing::clipboard::{self, Clip, Clipboard};
+use zyme_filing::listing::{self, Entry, Stamp};
+use zyme_filing::ops::{self, Paste};
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 use crate::DesktopItem;

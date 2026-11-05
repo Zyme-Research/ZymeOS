@@ -1,6 +1,6 @@
 //! Pull, in the inspector: pictures from the server into the open folder,
 //! by hand, as the library's header did (`decisions-log.md`, 22 and 23
-//! October 2026). The fetching is `zyme_files::pull`, on a thread of its
+//! October 2026). The fetching is `crate::pull`, on a thread of its
 //! own; this is what the window keeps of it.
 //!
 //! With nothing selected in any folder (never the trash or a tag view), the
@@ -26,9 +26,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::pull;
 use futures_channel::mpsc::UnboundedSender;
-use zyme_files::pull;
-use zyme_files::tags::Fetched;
+use zyme_filing::tags::Fetched;
 
 use crate::tagged::Tagged;
 use crate::{App, Ask, Browser};

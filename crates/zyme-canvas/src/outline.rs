@@ -23,7 +23,7 @@ use crate::selection::{self, Combine};
 /// A drag smaller than this on screen, both ways, is a click, not a
 /// selection (`core/app-feel.md` §3.1). Screen pixels, so it's the hand's
 /// jitter at any zoom.
-pub const CLICK: f32 = 6.0;
+pub(crate) const CLICK: f32 = 6.0;
 
 /// Sub-scanlines per pixel row when anti-aliasing; across each one the
 /// coverage is exact.
@@ -113,7 +113,7 @@ pub struct Lasso {
 /// An outline being drawn, in canvas pixels, and how the mask it makes
 /// will meet the selection.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Outline {
+pub(crate) struct Outline {
     pub how: Combine,
     form: Form,
     /// Shift was down at the press (it meant Add) and hasn't been let go
@@ -136,50 +136,45 @@ enum Form {
 
 impl Outline {
     /// A marquee pressed at `at`; `shift` is Shift at the press.
-    pub fn marquee(shape: Shape, at: (f32, f32), how: Combine, shift: bool) -> Outline {
+    pub(crate) fn marquee(shape: Shape, at: (f32, f32), how: Combine, shift: bool) -> Outline {
         Outline { how, form: Form::Marquee { shape, from: at, to: at, constrain: false }, shift_from_press: shift }
     }
 
     /// A freehand lasso pressed at `at`.
-    pub fn freehand(at: (f32, f32), how: Combine) -> Outline {
+    pub(crate) fn freehand(at: (f32, f32), how: Combine) -> Outline {
         Outline { how, form: Form::Freehand(vec![at]), shift_from_press: false }
     }
 
     /// A polygon lasso's first corner, clicked at `at`.
-    pub fn polygon(at: (f32, f32), how: Combine) -> Outline {
+    pub(crate) fn polygon(at: (f32, f32), how: Combine) -> Outline {
         Outline { how, form: Form::Polygon { points: vec![at], hover: None }, shift_from_press: false }
     }
 
     /// A magnetic lasso, started at its first click.
-    pub fn magnetic(magnetic: Magnetic, how: Combine) -> Outline {
+    pub(crate) fn magnetic(magnetic: Magnetic, how: Combine) -> Outline {
         Outline { how, form: Form::Magnetic(Box::new(magnetic)), shift_from_press: false }
     }
 
     /// The magnetic lasso, if it's one: the canvas moves it on itself,
     /// since it needs the zoom and the lasso's settings.
-    pub fn as_magnetic(&mut self) -> Option<&mut Magnetic> {
+    pub(crate) fn as_magnetic(&mut self) -> Option<&mut Magnetic> {
         match &mut self.form {
             Form::Magnetic(magnetic) => Some(magnetic),
             _ => None,
         }
     }
 
-    pub fn is_marquee(&self) -> bool {
+    pub(crate) fn is_marquee(&self) -> bool {
         matches!(self.form, Form::Marquee { .. })
     }
 
-    /// It's a polygon, which outlives a press: open until it's closed.
-    pub fn is_polygon(&self) -> bool {
-        matches!(self.form, Form::Polygon { .. })
-    }
-
-    pub fn is_magnetic(&self) -> bool {
+    pub(crate) fn is_magnetic(&self) -> bool {
         matches!(self.form, Form::Magnetic(_))
     }
 
     /// It's open between presses until it's closed: a polygon or a
     /// magnetic lasso.
-    pub fn is_open(&self) -> bool {
+    pub(crate) fn is_open(&self) -> bool {
         matches!(self.form, Form::Polygon { .. } | Form::Magnetic(_))
     }
 
@@ -187,7 +182,7 @@ impl Outline {
     /// while Shift is held, once it's been pressed since the press), a
     /// freehand's next point if it's `step` canvas pixels from the last, or
     /// the polygon's newest corner.
-    pub fn to(&mut self, x: f32, y: f32, shift: bool, step: f32) {
+    pub(crate) fn to(&mut self, x: f32, y: f32, shift: bool, step: f32) {
         if !shift {
             self.shift_from_press = false;
         }
@@ -214,7 +209,7 @@ impl Outline {
     }
 
     /// The pointer is at (`x`, `y`) between a polygon's clicks.
-    pub fn hover(&mut self, x: f32, y: f32) {
+    pub(crate) fn hover(&mut self, x: f32, y: f32) {
         if let Form::Polygon { hover, .. } = &mut self.form {
             *hover = Some((x, y));
         }
@@ -223,7 +218,7 @@ impl Outline {
     /// A polygon's click at (`x`, `y`): true if it's on the first corner
     /// (within `reach` canvas pixels) of a polygon with three or more, which
     /// closes it; otherwise it adds a corner there.
-    pub fn click(&mut self, x: f32, y: f32, reach: f32) -> bool {
+    pub(crate) fn click(&mut self, x: f32, y: f32, reach: f32) -> bool {
         let Form::Polygon { points, hover } = &mut self.form else { return false };
         *hover = None;
         let closes = points.len() >= 3 && points.first().is_some_and(|&(fx, fy)| (x - fx).hypot(y - fy) <= reach);
@@ -235,7 +230,7 @@ impl Outline {
 
     /// The outline as a closed shape, its corners in canvas pixels: what's
     /// filled. A polygon's pointer isn't part of it.
-    pub fn shape(&self) -> Vec<(f32, f32)> {
+    pub(crate) fn shape(&self) -> Vec<(f32, f32)> {
         match &self.form {
             Form::Marquee { shape, from, to, constrain } => {
                 let (x0, y0, x1, y1) = corners(*from, *to, *constrain);
@@ -251,7 +246,7 @@ impl Outline {
 
     /// It's too small to be a selection at `zoom`: under `CLICK` screen
     /// pixels both ways, or fewer than three corners.
-    pub fn is_click(&self, zoom: f32) -> bool {
+    pub(crate) fn is_click(&self, zoom: f32) -> bool {
         let shape = self.shape();
         if shape.len() < 3 {
             return true;
@@ -261,7 +256,7 @@ impl Outline {
     }
 
     /// The mask it makes on a canvas `size` big, finished as `finish` says.
-    pub fn mask(&self, size: (u32, u32), finish: Finish) -> GrayImage {
+    pub(crate) fn mask(&self, size: (u32, u32), finish: Finish) -> GrayImage {
         let mask = fill(size, &self.shape(), finish.anti_alias);
         if finish.feather > 0.0 { selection::feather(&mask, finish.feather) } else { mask }
     }
@@ -270,7 +265,7 @@ impl Outline {
     /// canvas pixels, dashes `dash` canvas pixels long, every other one in
     /// each set. A marquee is closed; a lasso is open, a polygon running on
     /// to the pointer.
-    pub fn dashes(&self, dash: f32) -> [String; 2] {
+    pub(crate) fn dashes(&self, dash: f32) -> [String; 2] {
         let (mut line, closed) = match &self.form {
             Form::Marquee { .. } => (self.shape(), true),
             Form::Freehand(points) => (points.clone(), false),
@@ -327,7 +322,7 @@ fn extent(points: &[(f32, f32)]) -> (f32, f32, f32, f32) {
 /// is as selected as the shape covers it: `SAMPLES` scanlines down each
 /// pixel row, and across each one the exact share of each pixel inside.
 /// Hard, a pixel is selected when its centre is inside.
-pub fn fill(size: (u32, u32), points: &[(f32, f32)], anti_alias: bool) -> GrayImage {
+pub(crate) fn fill(size: (u32, u32), points: &[(f32, f32)], anti_alias: bool) -> GrayImage {
     let (width, height) = size;
     let mut mask = GrayImage::new(width, height);
     if points.len() < 3 || width == 0 {

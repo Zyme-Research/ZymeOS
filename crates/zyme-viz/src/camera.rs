@@ -1,7 +1,7 @@
 //! Where the board sits in the window and how large: the canvas apps'
 //! camera (`zyme_canvas::camera`, `core/app-feel.md` §3.1) on a plane with
-//! no edge. The same wheel rate and step cap, zoom toward the cursor, and a
-//! pan that follows the hand from the press; what differs is that there's
+//! no edge. Its wheel-and-drag core itself (the wheel rate and step cap,
+//! zoom toward the cursor, a pan that follows the hand from the press); what differs is that there's
 //! no page to keep in view (the board goes on for ever, so there's no soft
 //! clamp), the range reaches further out (a board can be wide), and a fit
 //! frames the pictures, never past 100%.
@@ -10,16 +10,11 @@
 //! view's top left; board points are board pixels, a picture's own pixels
 //! at its own size.
 
+use zyme_canvas::camera;
+
 /// The zoom range, in screen pixels per board pixel.
 pub const MIN_ZOOM: f32 = 0.02;
 pub const MAX_ZOOM: f32 = 16.0;
-
-/// How fast the wheel zooms: `zoom *= 1 − Δy × RATE`, the canvas's rate.
-const RATE: f32 = 0.0018;
-
-/// The largest wheel step one event takes, in pixels: a notch is one step
-/// of 11%, as on the canvas.
-const MAX_STEP: f32 = 120.0;
 
 /// A fit fills this much of the view, as the canvas's does.
 const FIT: f32 = 0.9;
@@ -89,23 +84,21 @@ impl Camera {
     /// A wheel step, `delta` as Slint gives it (positive away from you,
     /// which zooms in), toward `at`, the cursor's point, which stays still.
     pub fn wheel(&mut self, at: (f32, f32), delta: f32) {
-        let dy = (-delta).clamp(-MAX_STEP, MAX_STEP);
-        self.zoom_at(at, self.zoom * (1.0 - dy * RATE));
+        self.zoom_at(at, camera::wheel_zoom(self.zoom, delta));
     }
 
     /// Zooms to `zoom` (within the range), keeping the screen point `at`
     /// still.
     pub fn zoom_at(&mut self, at: (f32, f32), zoom: f32) {
         let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
-        let k = zoom / self.zoom;
-        self.origin = (at.0 - (at.0 - self.origin.0) * k, at.1 - (at.1 - self.origin.1) * k);
+        self.origin = camera::zoomed_origin(self.origin, at, zoom / self.zoom);
         self.zoom = zoom;
     }
 
     /// Moves the view by a drag of (`dx`, `dy`) screen pixels from where the
     /// origin was at the press, `from`: the board follows the hand.
     pub fn pan(&mut self, from: (f32, f32), dx: f32, dy: f32) {
-        self.origin = (from.0 + dx, from.1 + dy);
+        self.origin = camera::panned(from, dx, dy);
     }
 
     /// The board point under the screen point.
@@ -127,6 +120,7 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zyme_canvas::camera::RATE;
 
     fn camera() -> Camera {
         let mut camera = Camera::default();

@@ -37,10 +37,10 @@ updated: 2026-11-04
 
 *The executors' choices, consistent with the codebase; open to change.*
 
-- **Polling, not watching.** The open folder, TAGS and `io.json` follow the disk on a one-second tick (`zyme_files::listing::Stamp`, shared with the desktop). *Portable and on every filesystem.*
-- **One cross-process file clipboard** (`zyme_files::clipboard`, `$XDG_RUNTIME_DIR/zyme/clipboard.json`, the per-user temp folder on macOS and Windows): the newest cut or copy from any Zyme process wins, written atomically.
+- **Polling, not watching.** The open folder, TAGS and `io.json` follow the disk on a one-second tick (`zyme_filing::listing::Stamp`, shared with the desktop). *Portable and on every filesystem.*
+- **One cross-process file clipboard** (`zyme_filing::clipboard`, `$XDG_RUNTIME_DIR/zyme/clipboard.json`, the per-user temp folder on macOS and Windows): the newest cut or copy from any Zyme process wins, written atomically.
 - **Settings in `<config>/zyme/files.json`**: views, the grid size, the split and its folders, folded sections, kept places. Fields Files doesn't know are kept.
-- **The library half is a library.** `zyme_files::{listing, ops, clipboard, tags, provenance, lineage, look, opener, metadata, pull}` are used by the shell's desktop and by Look; `pull` sits behind a default feature so the desktop links no HTTP client.
+- **The library half is a crate of its own,** `zyme-filing` ([149]): `zyme_filing::{listing, ops, clipboard, tags, provenance, lineage, look, opener, metadata}`, used by the shell's desktop, Look, Viz and Z, which link no app. `pull` stays in the app (`src/pull.rs`), so Files is the one program that links an HTTP client.
 - **Writability is asked of the system** (a hidden probe file), not read from mode bits.
 
 ## 4. Open questions
@@ -72,7 +72,7 @@ updated: 2026-11-04
 - **Box selection** in list and grid, as the desktop's band; Ctrl or Shift adds; it scrolls past the edges.
 - **Media grid.** A SIZE slider (64–512px, default 120, one setting for every folder) scales the pictures, each at the cache size sharp at it; past 512 the last stretch (to 640) grows them to one column, decoded at the size shown. Rows exist only for what's on screen and a screen either side.
 - **Large view.** Space on a picture shows it over its pane; Left/Right step through the pictures in the listing's order.
-- **Open.** A picture (PNG, JPEG, WebP, a `.zyme` flattened) opens in Look with the listing's order on its standard input (`zyme_files::look`); any other file through `zyme_files::opener`, text in mousepad; `open` on macOS and Windows.
+- **Open.** A picture (PNG, JPEG, WebP, a `.zyme` flattened) opens in Look with the listing's order on its standard input (`zyme_filing::look`); any other file through `zyme_filing::opener`, text in mousepad; `open` on macOS and Windows.
 - **Inspector.** A 280px column (the `info` button, I), one for the window, following the active pane. In your own folders the selection's TAGS (added and removed for every selected picture at once) and one picture's LINEAGE (a strip per sourced layer, walking `derived_from` and `derived`, server URLs resolved, "fetched from"). Elsewhere name, kind, size and modified. METADATA for one picture anywhere: ComfyUI's prompt graph and A1111's parameters in labelled fields, then every PNG text chunk, EXIF, XMP and comment raw, each with **copy**.
 - **TAGS and tag views.** Every tag in `~/Zyme`'s tree with its count (capped at 2000 folders); a tag opens a view of its pictures from every folder, the inspector naming each one's FOLDER with **show in folder**.
 - **Pull.** In the inspector with nothing selected, a number (50, 1–500) and **pull** fetch that many random server images not already in the folder, into its top level, each recorded in `fetched`; progress and **cancel**; a hidden folder asks first, an unwritable one says so.

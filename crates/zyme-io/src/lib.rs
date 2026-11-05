@@ -31,9 +31,11 @@ use std::path::{Path, PathBuf};
 pub mod config;
 mod derived;
 mod stamp;
+pub mod uri;
 pub use config::{AppIo, Config, Folders, Input, Role, Watch, follow_rename};
 pub use derived::{Derived, LIBRARY_FILE, LIBRARY_VERSION, record_derived, reference};
 pub use stamp::{stamp, stamp_now, unclaimed, write_whole};
+pub use uri::{file_uri, local_path, uri_list};
 
 /// What can be drawn, by lowercase extension: the rasters scanners, cameras
 /// and the web produce.

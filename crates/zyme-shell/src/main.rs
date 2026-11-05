@@ -38,8 +38,8 @@ use futures_core::Stream;
 use apps::AppInfo;
 use desktop::{Icons, Open};
 use toplevels::{Window, WindowList};
-use zyme_files::clipboard::Clipboard;
-use zyme_files::ops::Paste;
+use zyme_filing::clipboard::Clipboard;
+use zyme_filing::ops::Paste;
 use zyme_thumbs::Thumbnailer;
 
 slint::include_modules!();
@@ -314,7 +314,7 @@ impl Shell {
     }
 
     /// A double-click on the desktop. The launcher opens Files on `~/Zyme`, the Trash opens Files on the trash, a folder opens in
-    /// Files, a file in its default app (`zyme_files::opener`, as Files
+    /// Files, a file in its default app (`zyme_filing::opener`, as Files
     /// opens it).
     fn open_icon(&self, index: usize) {
         let opening = self.desktop.borrow().opening(index);
@@ -755,7 +755,7 @@ fn cell_of(value: i32) -> u32 {
 }
 
 fn open_path(path: &Path) {
-    if let Err(err) = zyme_files::opener::open(path) {
+    if let Err(err) = zyme_filing::opener::open(path) {
         eprintln!("zyme-shell: could not open {}: {err}", path.display());
     }
 }
@@ -811,7 +811,7 @@ fn main() -> Result<(), PlatformError> {
     // Thumbnails are made on worker threads and come back here.
     let (send, mut thumbnails) = futures_channel::mpsc::unbounded();
     let icons =
-        Icons::new(desktop::location(), zyme_files::ops::trash_is_empty, Clipboard::user(), Thumbnailer::new(send));
+        Icons::new(desktop::location(), zyme_filing::ops::trash_is_empty, Clipboard::user(), Thumbnailer::new(send));
 
     // Pictures are decoded and fitted on a thread of their own, newest
     // request first, and come back here.

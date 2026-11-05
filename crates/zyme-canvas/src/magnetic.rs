@@ -48,15 +48,15 @@ use std::sync::Arc;
 use crate::region::Sample;
 
 /// The width Lasso opens at, in screen pixels: Photoshop's 10.
-pub const WIDTH: f32 = 10.0;
+pub(crate) const WIDTH: f32 = 10.0;
 
 /// The contrast Lasso opens at, a percentage: Photoshop's 10%.
-pub const CONTRAST: u8 = 10;
+pub(crate) const CONTRAST: u8 = 10;
 
 /// How far the pointer gets from the last anchor before one drops on its
 /// own, in screen pixels: a few anchors along a hand's span, so a wrong
 /// turn costs little to Backspace off.
-pub const SPACING: f32 = 40.0;
+pub(crate) const SPACING: f32 = 40.0;
 
 /// The spacing's and the width's limits in canvas pixels, so a window
 /// stays small at a low zoom.
@@ -93,7 +93,7 @@ impl Magnet {
 /// How strong an edge each pixel corner of the canvas is on the layer,
 /// 0–255: a lattice one wider and taller than the canvas.
 #[derive(Clone, PartialEq)]
-pub struct Edges {
+pub(crate) struct Edges {
     width: usize,
     height: usize,
     strength: Vec<u8>,
@@ -110,7 +110,7 @@ impl Edges {
     /// round it (held to the canvas) differenced across and down per
     /// channel, the strongest channel's magnitude halved (a hard 0 to 255
     /// step is 255), clamped.
-    pub fn of(sample: &Sample) -> Edges {
+    pub(crate) fn of(sample: &Sample) -> Edges {
         let (columns, rows) = sample.dimensions();
         let (width, height) = (columns + 1, rows + 1);
         let pixels = sample.pixels();
@@ -259,7 +259,7 @@ impl Tree {
 
 /// A magnetic outline being traced.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Magnetic {
+pub(crate) struct Magnetic {
     edges: Arc<Edges>,
     /// The fixed path, corner by corner, from the start through every
     /// anchor.
@@ -287,7 +287,7 @@ fn corner((x, y): (i32, i32)) -> (f32, f32) {
 impl Magnetic {
     /// The first click, at `at` on the canvas, snapped to the strongest
     /// edge within the width; `scale` is canvas pixels per screen pixel.
-    pub fn new(edges: Arc<Edges>, at: (f32, f32), scale: f32, magnet: Magnet) -> Magnetic {
+    pub(crate) fn new(edges: Arc<Edges>, at: (f32, f32), scale: f32, magnet: Magnet) -> Magnetic {
         let window = (0, 0, edges.width as i32, edges.height as i32);
         let start = edges.snap(at, width(scale, magnet), magnet.threshold(), window);
         Magnetic { edges, path: vec![start], anchors: vec![0], live: vec![start], tree: None, pointer: at, slack: 0.0 }
@@ -331,7 +331,7 @@ impl Magnetic {
     /// The pointer is at `at`: the live wire runs to the strongest edge
     /// near it, and anchors drop each spacing toward it while it's
     /// farther than that from the last.
-    pub fn follow(&mut self, at: (f32, f32), scale: f32, magnet: Magnet) {
+    pub(crate) fn follow(&mut self, at: (f32, f32), scale: f32, magnet: Magnet) {
         self.pointer = at;
         let (spacing, width, threshold) = (spacing(scale), width(scale, magnet), magnet.threshold());
         // At most this many anchors at once, however far the pointer jumped.
@@ -360,7 +360,7 @@ impl Magnetic {
     /// A click at `at`: on the start (within `reach` canvas pixels) of an
     /// outline that's gone further than that from it, it closes (true);
     /// anywhere else it anchors the live wire's end there.
-    pub fn click(&mut self, at: (f32, f32), reach: f32, scale: f32, magnet: Magnet) -> bool {
+    pub(crate) fn click(&mut self, at: (f32, f32), reach: f32, scale: f32, magnet: Magnet) -> bool {
         let start = corner(self.path[0]);
         let near = |p: (f32, f32)| (p.0 - start.0).hypot(p.1 - start.1) <= reach;
         let gone = self.path.iter().chain(&self.live).any(|&p| !near(corner(p)));
@@ -379,7 +379,7 @@ impl Magnetic {
     /// Closes it: the live wire is fixed, and a wire runs on back to the
     /// start if the last anchor's search reaches it (otherwise the fill's
     /// straight line closes it).
-    pub fn seal(&mut self, scale: f32, magnet: Magnet) {
+    pub(crate) fn seal(&mut self, scale: f32, magnet: Magnet) {
         let wire = std::mem::take(&mut self.live);
         self.anchor(&wire);
         let start = self.path[0];
@@ -400,7 +400,7 @@ impl Magnetic {
     /// Backspace: the last anchor comes off, with the path to it, and the
     /// live wire runs from the one before to the pointer. False with only
     /// the start left.
-    pub fn unanchor(&mut self, scale: f32, magnet: Magnet) -> bool {
+    pub(crate) fn unanchor(&mut self, scale: f32, magnet: Magnet) -> bool {
         if self.anchors.len() < 2 {
             return false;
         }
@@ -416,13 +416,14 @@ impl Magnetic {
     }
 
     /// How many anchors there are, the start among them.
-    pub fn anchors(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn anchors(&self) -> usize {
         self.anchors.len()
     }
 
     /// The outline so far, on the pixels' corners: the fixed path and the
     /// live wire.
-    pub fn points(&self) -> Vec<(f32, f32)> {
+    pub(crate) fn points(&self) -> Vec<(f32, f32)> {
         self.path.iter().chain(self.live.iter().skip(1)).copied().map(corner).collect()
     }
 }

@@ -29,7 +29,7 @@ image = { workspace = true, features = ["png"] }
 
 [dev-dependencies]
 # A saved piece's lineage as Files' inspector reads it.
-zyme-files.workspace = true
+zyme-filing.workspace = true
 # The window driven headless: Shift and Alt held from its key events.
 # Pinned to the exact Slint it tests.
 i-slint-backend-testing.workspace = true

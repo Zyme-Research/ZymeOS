@@ -21,5 +21,7 @@ md-5 = "0.10"
 # Zyme's own bundles: a .zyme flattened, a .zb's mask.
 zyme-format.workspace = true
 zyme-brush.workspace = true
+# The source's `file://` URI, written the one way Zyme writes them.
+zyme-io.workspace = true
 
 # A library, not a package: zbuild only packages crates with [package.metadata.deb].

@@ -87,7 +87,7 @@ impl Kind {
     /// keeps about two thirds (`reveal::noise`), so 0.15 shows the same
     /// 0.10 there, and at 1:1 a grain a pixel wide reads fainter than a
     /// block at the same amplitude, so a first stroke looks about as strong.
-    pub fn defaults(self) -> Settings {
+    pub(crate) fn defaults(self) -> Settings {
         let (size, strength) = match self {
             Kind::Blur => (115.0, 0.7),
             Kind::Noise => (115.0, 0.15),

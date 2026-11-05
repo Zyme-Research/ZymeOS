@@ -11,7 +11,7 @@ use crate::rect::Rect;
 use crate::reveal::{premultiply, unpremultiply};
 
 /// A resize can't take a side of the layer past this: warp's own limit.
-pub const MAX_SIDE: u32 = 8192;
+pub(crate) const MAX_SIDE: u32 = 8192;
 
 /// One of the eight handles on the current layer's bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +42,7 @@ impl Handle {
 
     /// Which sides it moves: −1 the left (or top), 1 the right (or bottom),
     /// 0 neither.
-    pub fn sides(self) -> (i32, i32) {
+    pub(crate) fn sides(self) -> (i32, i32) {
         match self {
             Handle::TopLeft => (-1, -1),
             Handle::Top => (0, -1),
@@ -55,7 +55,7 @@ impl Handle {
         }
     }
 
-    pub fn is_corner(self) -> bool {
+    pub(crate) fn is_corner(self) -> bool {
         let (sx, sy) = self.sides();
         sx != 0 && sy != 0
     }
@@ -72,7 +72,7 @@ impl Handle {
     }
 
     /// The handle on `rect` nearest (`x`, `y`) within `reach`.
-    pub fn at(rect: Rect, x: f32, y: f32, reach: f32) -> Option<Handle> {
+    pub(crate) fn at(rect: Rect, x: f32, y: f32, reach: f32) -> Option<Handle> {
         Handle::ALL
             .into_iter()
             .map(|handle| {
@@ -89,7 +89,7 @@ impl Handle {
     /// drag past the opposite side clamps there, it doesn't flip the layer)
     /// and at most `MAX_SIDE`. `keep` (Shift) keeps a corner's aspect, by
     /// how far the pointer has gone along the diagonal; an edge ignores it.
-    pub fn drag(self, start: Rect, dx: f32, dy: f32, keep: bool) -> Rect {
+    pub(crate) fn drag(self, start: Rect, dx: f32, dy: f32, keep: bool) -> Rect {
         let (sx, sy) = self.sides();
         let (w, h) = ((start.x1 - start.x0) as f32, (start.y1 - start.y0) as f32);
         let (mut width, mut height) = (w + sx as f32 * dx, h + sy as f32 * dy);
@@ -121,7 +121,7 @@ impl Handle {
 /// are fitted with). Edges extend. Only `window` (x0, y0, x1, y1, in the
 /// new pixels) is drawn, if it's given, and the rest left clear: a drag's
 /// preview draws only what's in the view.
-pub fn resample(source: &RgbaImage, width: u32, height: u32, window: Option<[u32; 4]>) -> RgbaImage {
+pub(crate) fn resample(source: &RgbaImage, width: u32, height: u32, window: Option<[u32; 4]>) -> RgbaImage {
     let mut out = RgbaImage::new(width, height);
     let [x0, y0, x1, y1] = window.map_or([0, 0, width, height], |[x0, y0, x1, y1]| {
         [x0.min(width), y0.min(height), x1.min(width), y1.min(height)]

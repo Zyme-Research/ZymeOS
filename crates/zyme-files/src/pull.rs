@@ -303,9 +303,9 @@ fn download(agent: &ureq::Agent, url: &str, staging: &Path, cancel: &AtomicBool)
     Ok(())
 }
 
-/// A stand-in server for tests, here and in the programs that pull: a
-/// local HTTP folder. Not for anything else.
-#[doc(hidden)]
+/// A stand-in server for tests, here and in Files' window tests: a local
+/// HTTP folder. Not for anything else.
+#[cfg(test)]
 pub mod test_server {
     use super::{percent_decode, percent_encode};
     use std::collections::BTreeMap;

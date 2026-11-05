@@ -7,7 +7,7 @@
 // opens the Keys sheet. Every key-down goes to Rust's one dispatcher
 // (src/keys.rs); a control with a key names it on hover.
 import { Theme, AppWindow } from "@zyme/theme.slint";
-import { ZButton, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZKeysSheet, ZSlider } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -465,55 +465,11 @@ export component App inherits AppWindow {
             }
         }
 
-        // The Keys sheet: every binding, on a solid sheet over the middle.
-        // It's modal: the dispatcher swallows every key but Esc while it's
-        // open, and a click anywhere closes it.
-        if root.keys-open: TouchArea {
-            clicked => { root.keys-open = false; keys.focus(); }
-            scroll-event(event) => { accept }
-
-            Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: max(52px, (parent.height - self.height) / 2);
-                width: 460px;
-                height: sheet.preferred-height;
-                background: Theme.ground;
-                border-width: Theme.hairline;
-                border-color: Theme.line;
-
-                sheet := VerticalLayout {
-                    padding: 16px;
-                    spacing: 6px;
-
-                    Label {
-                        text: "KEYS";
-                    }
-                    HRule { }
-                    for row in root.key-rows: HorizontalLayout {
-                        spacing: 12px;
-                        Text {
-                            width: 140px;
-                            text: row.keys;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-sm;
-                            color: Theme.ink;
-                        }
-                        Text {
-                            text: row.what;
-                            font-size: Theme.text-sm;
-                            color: Theme.ink;
-                            wrap: word-wrap;
-                        }
-                    }
-                    HRule { }
-                    Text {
-                        text: "New has no key: it ends the piece, and asks twice if it isn't saved. Esc or a click closes this.";
-                        font-size: Theme.text-xs;
-                        color: Theme.muted;
-                        wrap: word-wrap;
-                    }
-                }
-            }
+        // The Keys sheet: every binding, modal; a click anywhere closes it.
+        if root.keys-open: ZKeysSheet {
+            rows: root.key-rows;
+            note: "New has no key: it ends the piece, and asks twice if it isn't saved. Esc or a click closes this.";
+            closed => { root.keys-open = false; keys.focus(); }
         }
     }
 }

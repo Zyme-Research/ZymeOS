@@ -1,6 +1,7 @@
 // Controls in the desktop language: hairlines, ink, mono values, no fills
 // beyond the wash. Apps import them as "@zyme/controls.slint".
 import { Theme } from "theme.slint";
+import { KeyRow } from "canvas.slint";
 
 // A text button: hairline border, wash on hover. `active` marks the current choice.
 export component ZButton inherits Rectangle {
@@ -995,6 +996,75 @@ export component ZFlyout inherits Rectangle {
                     }
                     clicked => { root.choose(index); }
                 }
+            }
+        }
+    }
+}
+
+// An app's Keys sheet: every binding (`rows`, the app's own), on a solid
+// sheet over the middle of whatever it's placed in, with `note` under them.
+// It's modal: the app's dispatcher swallows every key but Esc while it's
+// open, and a click anywhere asks to close it (`closed`), as does Esc.
+// `keys-width` is the keys column, `sheet-width` the sheet's.
+export component ZKeysSheet inherits TouchArea {
+    in property <[KeyRow]> rows;
+    in property <string> note;
+    in property <length> sheet-width: 460px;
+    in property <length> keys-width: 140px;
+    callback closed();
+
+    clicked => { root.closed(); }
+    scroll-event(event) => { accept }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: max(52px, (parent.height - self.height) / 2);
+        width: root.sheet-width;
+        height: sheet.preferred-height;
+        background: Theme.ground;
+        border-width: Theme.hairline;
+        border-color: Theme.line;
+
+        sheet := VerticalLayout {
+            padding: 16px;
+            spacing: 6px;
+
+            Text {
+                text: "KEYS";
+                font-size: Theme.text-xs;
+                letter-spacing: Theme.tracking-label;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                height: Theme.hairline;
+                background: Theme.line;
+            }
+            for row in root.rows: HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    width: root.keys-width;
+                    text: row.keys;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-sm;
+                    color: Theme.ink;
+                }
+                Text {
+                    text: row.what;
+                    font-size: Theme.text-sm;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+            }
+            Rectangle {
+                height: Theme.hairline;
+                background: Theme.line;
+            }
+            Text {
+                text: root.note;
+                font-size: Theme.text-xs;
+                color: Theme.muted;
+                wrap: word-wrap;
             }
         }
     }

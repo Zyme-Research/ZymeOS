@@ -17,9 +17,9 @@ zyme-canvas.workspace = true
 # Pictures decoded as Files' large view and Look decode them (PNG, JPEG,
 # WebP, a `.zyme` flattened).
 zyme-thumbs.workspace = true
-# Files' clipboard, for a paste of files copied there. Without Files' Pull:
-# Viz links no HTTP client.
-zyme-files.workspace = true
+# Files' clipboard, for a paste of files copied there (its shared half,
+# zyme-filing, not the app).
+zyme-filing.workspace = true
 # Viz's entry in io.json: where Save opens.
 zyme-io.workspace = true
 # The system clipboard, for a paste: an image (copied from a browser, a
