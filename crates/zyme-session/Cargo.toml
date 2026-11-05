@@ -1,6 +1,6 @@
 [package]
 name = "zyme-session"
-version = "0.1.13"
+version = "0.2.0"
 description = "Zyme OS session: Wayfire manages the windows, zyme-shell draws the desktop"
 edition.workspace = true
 license.workspace = true
@@ -13,9 +13,10 @@ zyme-io.workspace = true
 # The launcher, Wayfire's config, the session entry a display manager would
 # list, the hook that starts the session on the first console, and the
 # session's default apps (pictures open in Look, text in mousepad).
-# procps provides the pkill behind the start-menu shortcut.
+# procps provides the pkill behind the start-menu shortcut; fonts-inter the
+# title bars' font (the apps embed theirs, Wayfire needs it installed).
 [package.metadata.deb]
-depends = "$auto, wayfire, zyme-shell, procps"
+depends = "$auto, wayfire, zyme-shell, procps, fonts-inter"
 section = "x11"
 assets = [
     ["target/release/zyme-session", "usr/bin/", "755"],

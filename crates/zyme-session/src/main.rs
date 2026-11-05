@@ -4,8 +4,9 @@
 //! It makes `~/Zyme`, where pictures live and every app draws from until
 //! pointed elsewhere, if it's missing (no `Default` in it), names the
 //! desktop for the apps that ask (portals, `OnlyShowIn=`), lets Slint apps
-//! draw without a Vulkan GPU, sends the session's output to a log file
-//! instead of the console, and then becomes Wayfire. Everything else
+//! draw without a Vulkan GPU, leaves every window's frame to the compositor,
+//! sends the session's output to a log file instead of the console, and then
+//! becomes Wayfire. Everything else
 //! about the session lives in `wayfire.ini`.
 
 use std::fs::{self, File, OpenOptions};
@@ -19,6 +20,23 @@ const CONFIG: &str = if cfg!(debug_assertions) {
 } else {
     "/usr/share/zyme-session/wayfire.ini"
 };
+
+/// What every program in the session inherits.
+const SESSION_ENV: [(&str, &str); 5] = [
+    ("XDG_CURRENT_DESKTOP", "Zyme"),
+    ("XDG_SESSION_DESKTOP", "zyme"),
+    ("XDG_SESSION_TYPE", "wayland"),
+    // Slint's window renderer can't use wgpu's OpenGL backend on Wayland
+    // and refuses CPU adapters, so where OpenGL is the only way to the
+    // GPU (the VM's virgl, GPUs without Vulkan) apps get no window at all.
+    // This lets them fall back to Mesa's CPU Vulkan driver. wgpu ranks
+    // CPU adapters last, so machines with a Vulkan GPU are unaffected.
+    ("SLINT_WGPU_CPU", "1"),
+    // Qt draws no frame of its own (its light "bradient" one) and asks the
+    // compositor for one, so Zyme's apps get the same dark bar as every
+    // other window (`wayfire.ini`'s `[decoration]`).
+    ("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1"),
+];
 
 /// `$XDG_STATE_HOME/zyme/session.log`, which survives the session for a look
 /// over SSH or from another console.
@@ -46,17 +64,7 @@ fn main() -> ExitCode {
     }
 
     let mut wayfire = Command::new("wayfire");
-    wayfire
-        .args(["-c", CONFIG])
-        .env("XDG_CURRENT_DESKTOP", "Zyme")
-        .env("XDG_SESSION_DESKTOP", "zyme")
-        .env("XDG_SESSION_TYPE", "wayland")
-        // Slint's window renderer can't use wgpu's OpenGL backend on Wayland
-        // and refuses CPU adapters, so where OpenGL is the only way to the
-        // GPU (the VM's virgl, GPUs without Vulkan) apps get no window at all.
-        // This lets them fall back to Mesa's CPU Vulkan driver. wgpu ranks
-        // CPU adapters last, so machines with a Vulkan GPU are unaffected.
-        .env("SLINT_WGPU_CPU", "1");
+    wayfire.args(["-c", CONFIG]).envs(SESSION_ENV);
 
     // On virtio-gpu (the VM) the hardware cursor comes out upside down, its
     // tip below where clicks land, whichever QEMU display shows it. Drawing
@@ -93,4 +101,46 @@ fn main() -> ExitCode {
 
     eprintln!("zyme-session: could not start wayfire: {err}");
     ExitCode::FAILURE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SESSION_ENV;
+
+    fn value(name: &str) -> Option<&'static str> {
+        SESSION_ENV.iter().find(|(key, _)| *key == name).map(|(_, value)| *value)
+    }
+
+    #[test]
+    fn qt_apps_leave_the_frame_to_the_compositor() {
+        assert_eq!(value("QT_WAYLAND_DISABLE_WINDOWDECORATION"), Some("1"));
+    }
+
+    #[test]
+    fn the_session_names_itself_and_lets_slint_fall_back() {
+        assert_eq!(value("XDG_CURRENT_DESKTOP"), Some("Zyme"));
+        assert_eq!(value("SLINT_WGPU_CPU"), Some("1"));
+    }
+
+    /// The packaged config asks every window for the compositor's bar and
+    /// styles it; the session's look depends on these lines staying.
+    #[test]
+    fn wayfire_ini_draws_one_dark_bar() {
+        let ini = include_str!("../wayfire.ini");
+        let lines: Vec<&str> = ini.lines().map(str::trim).collect();
+        for line in [
+            "preferred_decoration_mode = server",
+            "force_preferred_decoration_mode = true",
+            "[decoration]",
+            "font = Inter",
+            "active_color = #1a1a1aff",
+        ] {
+            assert!(lines.contains(&line), "wayfire.ini lacks `{line}`");
+        }
+        let plugins = lines.iter().find_map(|line| line.strip_prefix("plugins = "));
+        assert!(
+            plugins.is_some_and(|list| list.split_whitespace().any(|plugin| plugin == "decoration")),
+            "the decoration plugin is loaded"
+        );
+    }
 }

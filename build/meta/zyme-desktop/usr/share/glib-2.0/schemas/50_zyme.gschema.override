@@ -1,0 +1,17 @@
+# Zyme's defaults for the GTK app the session ships (mousepad). A person's
+# own gsettings still win; these only replace the packaged defaults.
+
+# GTK 3 on Wayland reads its theme and fonts here, not from settings.ini.
+[org.gnome.desktop.interface]
+gtk-theme='Zyme'
+font-name='Inter 10'
+monospace-font-name='JetBrains Mono 10.5'
+
+# The editor in Zyme's mono, at the terminal's size.
+[org.xfce.mousepad.preferences.view]
+use-default-monospace-font=false
+font-name='JetBrains Mono 10.5'
+
+# The compositor draws the title bar, as for every window.
+[org.xfce.mousepad.preferences.window]
+client-side-decorations=false

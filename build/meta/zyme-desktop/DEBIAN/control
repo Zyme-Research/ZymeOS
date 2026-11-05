@@ -1,5 +1,5 @@
 Package: zyme-desktop
-Version: 0.4.0
+Version: 0.5.0
 Architecture: all
 Section: metapackages
 Priority: optional
@@ -8,5 +8,6 @@ Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-look, zyme-vi
 Description: Zyme OS desktop (metapackage)
  Installs the Zyme session (Wayfire with the Zyme shell), the Zyme apps, the
  terminal (foot, themed) and the text editor (mousepad, listed in the start
- menu as Text Editor).
+ menu as Text Editor), with mousepad dark in Zyme's fonts: a GTK theme
+ (Adwaita-dark in Zyme's ground and ink), GTK settings and gsettings defaults.
  The ISO recipe names only this package.

@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [142] #216 — One dark Zyme title bar for every window; foot and mousepad match (2026-11-04)
+What: Every window now asks for Wayfire's bar (`preferred_decoration_mode = server`, forced), restyled in `wayfire.ini` to the ground and Inter; Qt draws no frame (`QT_WAYLAND_DISABLE_WINDOWDECORATION`), foot asks for server-side.
+mousepad goes dark through a small `Zyme` GTK 3 theme on Adwaita-dark, `/etc/xdg/gtk-3.0/settings.ini` and a gsettings override (Inter, JetBrains Mono in the editor).
+Where: feature/142-dark-title-bar
+Choices:
+- Restyled Wayfire 0.9's stock `decoration` plugin rather than swap it: pixdecor isn't in trixie and firedecor is only MNT Reform's build. Its gaps (title always white, never uppercase or muted; size fixed at 0.8 of the bar; buttons its own grey, coloured on hover) are recorded in `core/distro.md`.
+- `title_height = 16` (Inter at about 13px, `text-base`), `border_size = 4` (kept for grabbing), focused bar `#1a1a1a`, others `#2b2b2a` (ink at 8%); buttons kept as minimize, maximize, close.
+- A small GTK theme at `/usr/share/themes/Zyme` importing Adwaita's built-in dark CSS, because GTK 3 reads no system-wide `gtk.css`; installed system-wide (`/etc/xdg`, a schema override), not per-user skel, so a person's own settings still win.
+- On Wayland GTK takes theme and fonts from `org.gnome.desktop.interface`, so the override sets them there as well as in `settings.ini`; `gtk-dialogs-use-header=false` keeps dialogs under the compositor's bar too.
+- Versions: zyme-session 0.2.0 (now depends on `fonts-inter`, since Wayfire needs the font installed), zyme-desktop 0.5.0 (ships the GTK files), zyme-terminal 0.1.2. foot's font (JetBrains Mono 10.5) and padding (12) left as they were: they match the intent.
+Files: crates/zyme-session/{wayfire.ini,src/main.rs,Cargo.toml}, build/meta/zyme-terminal/usr/share/zyme-terminal/foot.ini, build/meta/zyme-desktop/{etc/xdg/gtk-3.0/settings.ini,usr/share/themes/Zyme/gtk-3.0/gtk.css,usr/share/glib-2.0/schemas/50_zyme.gschema.override}, core/distro.md, components.md
+
 ## [141] #215 — Viz: Board settings in the File menu (background colour, grid) (2026-11-04)
 What: Viz 0.2.0's File ▸ Board settings… opens a small panel: a hex field and six swatches for the background, None/Dots/Lines for a grid that follows the camera under the pictures.
 Changes are live undo steps, saved per board as the manifest's `board` (zyme-format 0.8.0 `BoardLook`), left out while unset, so old boards open and save as before.
