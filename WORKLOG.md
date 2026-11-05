@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [144] #219 — Settings: zyme-settings app frame, settings.json store, generated wayfire.ini (2026-11-04)
+What: A new `zyme-settings` 0.1.0, library and app: the `settings.json` store (whole-file writes, unknown fields kept), a Wayfire ini generator, and the app's sidebar frame with About (`Se` in the start menu).
+`zyme-session` 0.3.0 starts Wayfire on `~/.config/zyme/wayfire.ini`, made from the packaged base plus the settings, and `zyme-session --follow` (autostarted) remakes it on change; `zyme-desktop` 0.6.0 depends on Settings.
+Where: feature/144-settings-app
+Choices:
+- The watcher is in `zyme-session` (`--follow`, from the base's `[autostart]`), polling `settings.json` and the base every 500 ms by mtime/size/inode, writing only when the ini's text changes, ending when the Wayland socket goes. The session links the library with `default-features = false`, so no Slint or Qt.
+- A small hand ini parser: only changed lines are rewritten; an area contributes single keys (in place, else after the section's last key) or whole sections (replacing the base's, new ones appended). A raw `"wayfire": {section: {key: value}}` passthrough is the first contributor and the test path.
+- Wayfire 0.9 reloads by itself: its config backend watches the folder (`IN_CREATE | IN_MOVED_TO`) and the file (`IN_CLOSE_WRITE`) and reloads on events naming it, so a rename-in applies live; recorded in `core/distro.md`.
+- About's GPU is wgpu's first non-CPU adapter (Slint already links wgpu; `zyme_app` doesn't expose the backend), CPU and memory from `/proc` (sysctl on macOS), versions from `dpkg-query`; read off the UI thread.
+- The sidebar is Files' places in miniature (200 px, an ink hairline round the open area). The decision was already in `CONTEXT.md` §4.2 and `decisions-log.md` (4 November); both now route to the new `apps/settings.md` rather than gaining a duplicate entry.
+Files: crates/zyme-settings/{Cargo.toml,build.rs,zyme-settings.desktop,src/{lib,store,wayfire,about,main,tests}.rs,ui/app.slint}, crates/zyme-session/{src/main.rs,wayfire.ini,Cargo.toml}, Cargo.toml, build/meta/zyme-desktop/DEBIAN/control, apps/settings.md, core/distro.md, components.md, CONTEXT.md, decisions-log.md
+
 ## [143] #218 — zyme-tools: image, terminal and fetching CLI tools in the image (2026-11-04)
 What: A new no-code metapackage `zyme-tools` 0.1.0 (image tools, a nicer terminal, fetching), named in the live ISO's package list but not a `zyme-desktop` dependency.
 It ships `/etc/profile.d/zyme-tools.sh` (zoxide's `z`, fzf's bindings and completion, `fd`/`bat` aliases), also sourced from `/etc/bash_completion.d/` for foot's non-login shell.

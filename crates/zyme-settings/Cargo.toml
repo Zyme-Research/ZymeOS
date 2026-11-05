@@ -1,0 +1,52 @@
+[package]
+name = "zyme-settings"
+version = "0.1.0"
+description = "Zyme OS settings: the session's settings.json, the Wayfire config made from it, and the Settings app"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# Two crates in one, as zyme-files is: the library (the store and the
+# Wayfire generator), which zyme-session links with no UI toolkit, and the
+# Settings app, behind the default `app` feature.
+[dependencies]
+# The store, <config>/zyme/settings.json, and where <config> is on each
+# platform; written whole and renamed in, as io.json is.
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true
+zyme-io.workspace = true
+# The app: Slint on its Qt backend through zyme-app, as every app
+# (CONTEXT.md §4.5). The About page names the GPU wgpu sees (Slint's
+# renderer already links wgpu, so this adds no crate).
+slint = { workspace = true, optional = true }
+zyme-app = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+
+[features]
+# The Settings app; off for zyme-session, which needs only the library.
+default = ["app"]
+app = ["dep:slint", "dep:zyme-app", "dep:wgpu", "dep:pollster", "dep:slint-build"]
+
+[[bin]]
+name = "zyme-settings"
+required-features = ["app"]
+
+[dev-dependencies]
+# The window driven headless in tests.
+i-slint-backend-testing.workspace = true
+
+[build-dependencies]
+slint-build = { workspace = true, optional = true }
+
+# Qt loads its Wayland plugin (qt6-wayland), and the winit fallback EGL,
+# Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
+# The .desktop file is how the shell's start menu finds it.
+[package.metadata.deb]
+depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+section = "utils"
+assets = [
+    ["target/release/zyme-settings", "usr/bin/", "755"],
+    ["zyme-settings.desktop", "usr/share/applications/", "644"],
+]

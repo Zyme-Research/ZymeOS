@@ -1,0 +1,491 @@
+//! The user's Wayfire config, made from the packaged one (the **base**,
+//! `/usr/share/zyme-session/wayfire.ini`) and `settings.json`.
+//!
+//! Wayfire reads one file, so the session starts it on
+//! `$XDG_CONFIG_HOME/zyme/wayfire.ini`, made here: the base as it is, with
+//! what the settings contribute laid over it. A section nothing touches is
+//! the base's, line for line, so a base updated by a package reaches users
+//! who already have a config. Wayfire watches its file (inotify on the
+//! folder, `IN_MOVED_TO` with its name) and reloads it on change, so a file
+//! renamed in applies live.
+//!
+//! Each area contributes to an [`Overlay`]: **single keys** merged into a
+//! section (`[core] close_top_view`), or **whole sections** that replace the
+//! base's or are added (`[output:HDMI-A-1]`). For now one area does:
+//! `"wayfire"`, the raw passthrough, `{"<section>": {"<key>": value}}`, key
+//! by key. The areas still to come ([145]–[148]) add theirs in
+//! [`Overlay::from_settings`].
+//!
+//! The ini is handled by hand: Wayfire's format is `[section]` headers,
+//! `key = value` lines, `#` comments, and a trailing `\` continuing a value
+//! onto the next line. Only lines the overlay changes are rewritten.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::store::{Follow, Settings, Stamp, Store};
+
+/// The area whose section is laid over the ini as it stands.
+pub const PASSTHROUGH: &str = "wayfire";
+
+/// The first lines of the generated file.
+const HEADER: &str = "\
+# Made by zyme-session from the packaged config (the base) and
+# ~/.config/zyme/settings.json, and made again whenever either changes:
+# edits here are lost. Change settings.json, or Zyme's Settings, instead.
+
+";
+
+/// What one section gets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Contribution {
+    /// Keys set in the base's section (or a new one), in this order.
+    Keys(Vec<(String, String)>),
+    /// The whole section, replacing the base's.
+    Whole(Vec<(String, String)>),
+}
+
+impl Contribution {
+    fn keys_mut(&mut self) -> &mut Vec<(String, String)> {
+        match self {
+            Contribution::Keys(keys) | Contribution::Whole(keys) => keys,
+        }
+    }
+}
+
+/// What the settings lay over the base, section by section.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Overlay {
+    sections: BTreeMap<String, Contribution>,
+}
+
+impl Overlay {
+    /// Every area's contribution.
+    pub fn from_settings(settings: &Settings) -> Overlay {
+        let mut overlay = Overlay::default();
+        overlay.passthrough(settings);
+        overlay
+    }
+
+    /// The `"wayfire"` area: each key of each section, as given. A value is
+    /// written as its text (a string as it is, a number or a bool as JSON
+    /// writes it); `null`, arrays and objects are skipped.
+    fn passthrough(&mut self, settings: &Settings) {
+        let Some(sections) = settings.section(PASSTHROUGH) else { return };
+        for (section, keys) in sections {
+            let Some(keys) = keys.as_object() else { continue };
+            for (key, value) in keys {
+                let text = match value {
+                    Value::String(text) => text.clone(),
+                    Value::Number(number) => number.to_string(),
+                    Value::Bool(flag) => flag.to_string(),
+                    Value::Null | Value::Array(_) | Value::Object(_) => continue,
+                };
+                self.set(section, key, text);
+            }
+        }
+    }
+
+    /// One key in `section`, the base's other keys kept. A later set of the
+    /// same key wins.
+    pub fn set(&mut self, section: &str, key: &str, value: impl Into<String>) {
+        let keys = self.sections.entry(section.to_owned()).or_insert_with(|| Contribution::Keys(Vec::new())).keys_mut();
+        let value = value.into();
+        match keys.iter_mut().find(|(name, _)| name == key) {
+            Some((_, old)) => *old = value,
+            None => keys.push((key.to_owned(), value)),
+        }
+    }
+
+    /// The whole of `section`, in place of the base's (or added). Keys set
+    /// in it afterwards ([`Overlay::set`]) join it.
+    pub fn section(&mut self, section: &str, keys: Vec<(String, String)>) {
+        self.sections.insert(section.to_owned(), Contribution::Whole(keys));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sections.is_empty()
+    }
+}
+
+/// A name Wayfire can read back: no line breaks, and for a section no `]`,
+/// for a key no `=` or leading `#` or `[`. Anything else is left out.
+fn valid_section(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['\n', '\r', ']'])
+}
+
+fn valid_key(name: &str) -> bool {
+    let name = name.trim();
+    !name.is_empty() && !name.contains(['\n', '\r', '=']) && !name.starts_with(['#', '['])
+}
+
+/// A value on one line: line breaks become spaces, and a trailing `\`
+/// (which would continue it) is dropped.
+fn one_line(value: &str) -> String {
+    let flat = value.replace(['\n', '\r'], " ");
+    flat.trim_end_matches('\\').trim().to_owned()
+}
+
+fn key_line(key: &str, value: &str) -> String {
+    format!("{} = {}\n", key.trim(), one_line(value))
+}
+
+/// What a line of the ini is.
+#[derive(Debug, PartialEq, Eq)]
+enum Line<'a> {
+    Header(&'a str),
+    Key(&'a str),
+    Other,
+}
+
+fn classify(line: &str) -> Line<'_> {
+    let trimmed = line.trim();
+    if let Some(name) = trimmed.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        return Line::Header(name.trim());
+    }
+    if trimmed.starts_with('#') {
+        return Line::Other;
+    }
+    match trimmed.split_once('=') {
+        Some((key, _)) if !key.trim().is_empty() => Line::Key(key.trim()),
+        _ => Line::Other,
+    }
+}
+
+/// One key and the lines it spans (itself and any continuations).
+struct Entry<'a> {
+    key: &'a str,
+    lines: Vec<&'a str>,
+}
+
+/// A run of lines: a header (absent before the first one) and what follows.
+struct Block<'a> {
+    name: Option<&'a str>,
+    header: Option<&'a str>,
+    /// Keys and the comments and blanks among them, in order.
+    body: Vec<Part<'a>>,
+}
+
+enum Part<'a> {
+    Entry(Entry<'a>),
+    Other(&'a str),
+}
+
+fn blocks(base: &str) -> Vec<Block<'_>> {
+    let mut blocks = vec![Block { name: None, header: None, body: Vec::new() }];
+    let mut continuing = false;
+    for line in base.split_inclusive('\n') {
+        let current = blocks.len() - 1;
+        if continuing {
+            if let Some(Part::Entry(entry)) = blocks[current].body.last_mut() {
+                entry.lines.push(line);
+            }
+            continuing = line.trim_end().ends_with('\\');
+            continue;
+        }
+        match classify(line) {
+            Line::Header(name) => blocks.push(Block { name: Some(name), header: Some(line), body: Vec::new() }),
+            Line::Key(key) => {
+                continuing = line.trim_end().ends_with('\\');
+                blocks[current].body.push(Part::Entry(Entry { key, lines: vec![line] }));
+            }
+            Line::Other => blocks[current].body.push(Part::Other(line)),
+        }
+    }
+    blocks
+}
+
+/// `base` with `overlay` laid over it. Untouched sections, comments and
+/// blank lines come through as they were; a key the overlay sets is
+/// rewritten where it stands, a key the base lacks goes after the section's
+/// last key, a whole section keeps only the comments after its last key
+/// (they introduce the next section), and new sections go at the end.
+pub fn apply(base: &str, overlay: &Overlay) -> String {
+    let mut out = String::with_capacity(base.len() + 256);
+    let mut placed: Vec<&str> = Vec::new();
+    for block in blocks(base) {
+        if let Some(header) = block.header {
+            out.push_str(header);
+            if !header.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+        let contribution = block.name.filter(|name| !placed.contains(name)).and_then(|name| {
+            placed.push(name);
+            overlay.sections.get(name)
+        });
+        let last_key = block.body.iter().rposition(|part| matches!(part, Part::Entry(_)));
+        match contribution {
+            None => {
+                for part in &block.body {
+                    match part {
+                        Part::Entry(entry) => entry.lines.iter().for_each(|line| out.push_str(line)),
+                        Part::Other(line) => out.push_str(line),
+                    }
+                }
+            }
+            Some(Contribution::Whole(keys)) => {
+                push_keys(&mut out, keys.iter());
+                let trailing = last_key.map_or(0, |last| last + 1);
+                for part in &block.body[trailing..] {
+                    if let Part::Other(line) = part {
+                        out.push_str(line);
+                    }
+                }
+            }
+            Some(Contribution::Keys(keys)) => {
+                let mut used = vec![false; keys.len()];
+                let missing = |out: &mut String, used: &[bool]| {
+                    push_keys(out, keys.iter().zip(used).filter(|(_, used)| !**used).map(|(kv, _)| kv));
+                };
+                if last_key.is_none() {
+                    missing(&mut out, &used);
+                }
+                for (index, part) in block.body.iter().enumerate() {
+                    match part {
+                        Part::Other(line) => out.push_str(line),
+                        Part::Entry(entry) => {
+                            match keys.iter().position(|(key, _)| key.trim() == entry.key) {
+                                Some(at) => {
+                                    used[at] = true;
+                                    out.push_str(&key_line(&keys[at].0, &keys[at].1));
+                                }
+                                None => entry.lines.iter().for_each(|line| out.push_str(line)),
+                            }
+                            if Some(index) == last_key {
+                                missing(&mut out, &used);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (name, contribution) in &overlay.sections {
+        if placed.contains(&name.as_str()) || !valid_section(name) {
+            continue;
+        }
+        let keys = match contribution {
+            Contribution::Keys(keys) | Contribution::Whole(keys) => keys,
+        };
+        if !out.is_empty() && !out.ends_with("\n\n") {
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push('\n');
+        }
+        out.push_str(&format!("[{name}]\n"));
+        push_keys(&mut out, keys.iter());
+    }
+    out
+}
+
+fn push_keys<'a>(out: &mut String, keys: impl Iterator<Item = &'a (String, String)>) {
+    for (key, value) in keys {
+        if valid_key(key) {
+            out.push_str(&key_line(key, value));
+        }
+    }
+}
+
+/// The whole generated file: the header, then the base with the settings
+/// laid over it.
+pub fn generate(base: &str, settings: &Settings) -> String {
+    let mut out = String::from(HEADER);
+    out.push_str(&apply(base, &Overlay::from_settings(settings)));
+    out
+}
+
+/// The user's generated config: `$XDG_CONFIG_HOME/zyme/wayfire.ini`.
+pub fn user_config() -> Option<PathBuf> {
+    Some(dirs::config_dir()?.join("zyme").join("wayfire.ini"))
+}
+
+/// Makes `out` from `base` and the store, writing it (whole, renamed in)
+/// only if it differs from what's there, so Wayfire reloads only on a real
+/// change. A settings file that can't be read counts as the defaults, so a
+/// broken one never stops the session: the base still comes through.
+/// Returns whether it wrote.
+pub fn regenerate(base: &Path, store: &Store, out: &Path) -> io::Result<bool> {
+    let base = fs::read_to_string(base)?;
+    let settings = store.read().unwrap_or_else(|err| {
+        eprintln!("zyme-settings: {err}; using the defaults");
+        Settings::default()
+    });
+    let text = generate(&base, &settings);
+    if fs::read_to_string(out).is_ok_and(|old| old == text) {
+        return Ok(false);
+    }
+    if let Some(dir) = out.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    zyme_io::write_whole(out, text.as_bytes())?;
+    Ok(true)
+}
+
+/// Keeps `out` made from the base and the settings: what the session's
+/// follower runs (`zyme-session --follow`). Each [`Regenerate::tick`] costs
+/// two `stat`s when nothing changed.
+#[derive(Debug)]
+pub struct Regenerate {
+    base: PathBuf,
+    base_stamp: Option<Stamp>,
+    follow: Follow,
+    out: PathBuf,
+}
+
+impl Regenerate {
+    /// Follows `store` and `base`, writing `out`. Makes nothing yet.
+    pub fn new(base: PathBuf, store: Store, out: PathBuf) -> Regenerate {
+        Regenerate { base_stamp: Stamp::of(&base), base, follow: Follow::new(store), out }
+    }
+
+    /// Makes the file now, whatever changed. Returns whether it wrote.
+    pub fn now(&mut self) -> io::Result<bool> {
+        self.base_stamp = Stamp::of(&self.base);
+        self.follow.refresh();
+        regenerate(&self.base, self.follow.store(), &self.out)
+    }
+
+    /// Makes the file again if the settings or the base changed since the
+    /// last look (a package upgrade replaces the base mid-session). Returns
+    /// whether it wrote.
+    pub fn tick(&mut self) -> io::Result<bool> {
+        let base_changed = Stamp::of(&self.base) != self.base_stamp;
+        if !self.follow.refresh() && !base_changed {
+            return Ok(false);
+        }
+        self.now()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The packaged base the session ships.
+    const BASE: &str = include_str!("../../zyme-session/wayfire.ini");
+
+    fn passthrough(sections: Value) -> Settings {
+        let mut settings = Settings::default();
+        settings.set_area(PASSTHROUGH, &sections).expect("an object");
+        settings
+    }
+
+    /// The text of `[name]` up to the next header, in `ini`.
+    fn section<'a>(ini: &'a str, name: &str) -> &'a str {
+        let header = format!("[{name}]\n");
+        let start = ini.find(&header).unwrap_or_else(|| panic!("no [{name}]"));
+        let rest = &ini[start + header.len()..];
+        let end = rest.find("\n[").map_or(rest.len(), |at| at + 1);
+        &ini[start..start + header.len() + end]
+    }
+
+    #[test]
+    fn no_settings_is_the_base_unchanged() {
+        assert_eq!(apply(BASE, &Overlay::default()), BASE);
+        assert_eq!(generate(BASE, &Settings::default()), format!("{HEADER}{BASE}"));
+    }
+
+    #[test]
+    fn a_key_the_base_has_is_rewritten_where_it_stands() {
+        let settings = passthrough(json!({"core": {"close_top_view": "<super> KEY_Q"}}));
+        let ini = generate(BASE, &settings);
+        let expected =
+            format!("{HEADER}{}", BASE.replace("close_top_view = <alt> KEY_F4\n", "close_top_view = <super> KEY_Q\n"));
+        assert_eq!(ini, expected);
+        for untouched in ["workarounds", "decoration", "autostart", "command", "place"] {
+            assert_eq!(section(&ini, untouched), section(BASE, untouched), "[{untouched}] is the base's");
+        }
+    }
+
+    #[test]
+    fn a_key_the_base_lacks_goes_after_the_sections_last_key() {
+        let settings = passthrough(json!({"place": {"zoom": 2}, "decoration": {"title_height": 20}}));
+        let ini = apply(BASE, &Overlay::from_settings(&settings));
+        assert!(ini.ends_with("[place]\nmode = center\nzoom = 2\n"), "{ini}");
+        assert!(section(&ini, "decoration").contains("\ntitle_height = 20\nborder_size = 4\n"));
+        assert_eq!(section(&ini, "core"), section(BASE, "core"));
+    }
+
+    #[test]
+    fn a_new_section_is_added_at_the_end() {
+        let settings = passthrough(json!({"output:HDMI-A-1": {"mode": "1920x1080@60", "scale": 1.5}}));
+        let ini = apply(BASE, &Overlay::from_settings(&settings));
+        assert!(ini.starts_with(BASE));
+        assert_eq!(&ini[BASE.len()..], "\n[output:HDMI-A-1]\nmode = 1920x1080@60\nscale = 1.5\n");
+    }
+
+    #[test]
+    fn a_whole_section_replaces_the_bases_keys_and_keeps_what_introduces_the_next() {
+        let base = "[a]\nx = 1\n# about x\ny = 2\n\n# b is next\n[b]\nz = 3\n";
+        let mut overlay = Overlay::default();
+        overlay.section("a", vec![("w".into(), "9".into())]);
+        overlay.set("a", "v", "8");
+        assert_eq!(apply(base, &overlay), "[a]\nw = 9\nv = 8\n\n# b is next\n[b]\nz = 3\n");
+    }
+
+    #[test]
+    fn continued_values_and_odd_names_are_handled() {
+        let base = "[a]\nlong = one \\\n  two\nshort = s\n";
+        let mut overlay = Overlay::default();
+        overlay.set("a", "long", "one\ntwo\\");
+        overlay.set("a", "bad=key", "x");
+        overlay.set("bad]section", "k", "v");
+        assert_eq!(apply(base, &overlay), "[a]\nlong = one two\nshort = s\n");
+    }
+
+    #[test]
+    fn passthrough_skips_values_that_are_not_text() {
+        let settings = passthrough(json!({"core": {"vwidth": 2, "flag": true, "gone": null, "list": [1]}}));
+        let ini = apply(BASE, &Overlay::from_settings(&settings));
+        assert!(section(&ini, "core").contains("vwidth = 2\n"));
+        assert!(section(&ini, "core").contains("flag = true\n"));
+        assert!(!ini.contains("gone") && !ini.contains("list ="));
+    }
+
+    #[test]
+    fn a_settings_change_makes_the_file_again_and_only_then() {
+        let scratch = crate::store::tests::Scratch::new("regenerate");
+        let base = scratch.0.join("base.ini");
+        fs::write(&base, BASE).expect("base");
+        let store = Store::at(scratch.0.join("zyme").join(crate::store::FILE));
+        let out = scratch.0.join("zyme").join("wayfire.ini");
+        let mut follower = Regenerate::new(base.clone(), store.clone(), out.clone());
+
+        assert!(follower.now().expect("first"), "the file is made at the start");
+        assert_eq!(fs::read_to_string(&out).expect("read"), format!("{HEADER}{BASE}"));
+        assert!(!follower.tick().expect("tick"), "nothing changed");
+
+        store.change(|s| s.set(PASSTHROUGH, "core", json!({"zyme_test": "on"}))).expect("write settings");
+        assert!(follower.tick().expect("tick"), "settings.json changed");
+        assert!(section(&fs::read_to_string(&out).expect("read"), "core").contains("zyme_test = on\n"));
+        assert!(!follower.tick().expect("tick"));
+
+        // A change that makes the same ini doesn't touch the file (no reload).
+        store.change(|s| s.set("sound", "volume", json!(40))).expect("write settings");
+        assert!(!follower.tick().expect("tick"));
+
+        // A base replaced by a package upgrade reaches the generated file.
+        fs::write(&base, format!("{BASE}\n[new]\nkey = 1\n")).expect("new base");
+        assert!(follower.tick().expect("tick"));
+        assert!(fs::read_to_string(&out).expect("read").contains("[new]\nkey = 1\n"));
+    }
+
+    #[test]
+    fn a_broken_settings_file_still_gives_the_base() {
+        let scratch = crate::store::tests::Scratch::new("broken-regenerate");
+        let base = scratch.0.join("base.ini");
+        fs::write(&base, BASE).expect("base");
+        let store = Store::at(scratch.0.join("settings.json"));
+        fs::write(store.file(), "{ nope").expect("broken");
+        let out = scratch.0.join("out.ini");
+        assert!(regenerate(&base, &store, &out).expect("regenerate"));
+        assert_eq!(fs::read_to_string(&out).expect("read"), format!("{HEADER}{BASE}"));
+    }
+}

@@ -120,7 +120,7 @@
 *Ruminations [77] Settings (#120) and [137] terminal tools (#217).*
 
 - **[decided]** **Settings is its own app, `zyme-settings`:** a sidebar of areas, one page each, changes applied live with no OK or Apply. *One place for what belongs to the session rather than to one app.* → [144] #219
-- **[decided]** **Session settings live in `<config>/zyme/settings.json`**, written atomically like `io.json`. `zyme-session` generates the user's `wayfire.ini` from the packaged base plus the settings, and Wayfire reloads it live. *Wayfire reads one config file, so the packaged file becomes a base that updates still reach.* → [144]
+- **[decided]** **Session settings live in `<config>/zyme/settings.json`**, written atomically like `io.json`. `zyme-session` generates the user's `wayfire.ini` from the packaged base plus the settings, and Wayfire reloads it live. *Wayfire reads one config file, so the packaged file becomes a base that updates still reach.* → [144], `apps/settings.md`
 - **[decided]** **The first areas:** Displays (with a 15-second revert on risky changes), Network (NetworkManager through `nmcli`), Background and Sound (PipeWire through `wpctl`), and Input and Windows & keys (session binds on Super or Ctrl+Space). Night light, VPN and the rest wait until there is evidence of use. → [145]–[148] #220–#223
 - **[decided]** **A `zyme-tools` metapackage** ships the image-making command-line core (ffmpeg, imagemagick, exiftool, oxipng, pngquant, libvips-tools), a nicer terminal (zoxide, btop, fzf, ripgrep, fd, bat, jq) and fetching (yt-dlp, gallery-dl, rsync, git, curl), with zoxide and fzf wired into bash. → [143] #218
 

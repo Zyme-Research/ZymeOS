@@ -1,0 +1,131 @@
+// Settings: a sidebar of areas on the left, the open area's page on the
+// right. Every change applies as it's made; there is no OK or Apply. The
+// pages arrive area by area ([145]–[148]); this frame has About.
+
+import { Theme, AppWindow } from "@zyme/theme.slint";
+
+export struct Area {
+    id: string,
+    name: string,
+}
+
+export struct AboutRow {
+    label: string,
+    value: string,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+// An area in the sidebar, as Files' places: a hairline in ink round the open
+// one, in line under the pointer.
+component AreaRow inherits Rectangle {
+    in property <string> name;
+    in property <bool> open;
+    callback clicked();
+
+    height: Theme.control;
+    accessible-role: list-item;
+    accessible-label: root.name;
+    accessible-item-selected: root.open;
+    accessible-action-default => { root.clicked(); }
+    border-width: Theme.hairline;
+    border-color: root.open ? Theme.ink : touch.has-hover ? Theme.line : transparent;
+    animate border-color { duration: Theme.border-motion; }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.name;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One fact: its label on the left, its value (mono, selectable to copy) on
+// the right.
+component FactRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    height: Theme.control;
+    spacing: 12px;
+
+    Label { width: 120px; text: root.label; }
+    TextInput {
+        horizontal-stretch: 1;
+        text: root.value;
+        read-only: true;
+        single-line: true;
+        font-family: Theme.mono;
+        font-size: Theme.text-sm;
+        color: Theme.ink;
+        vertical-alignment: center;
+        accessible-label: root.label;
+    }
+}
+
+export component App inherits AppWindow {
+    title: "Settings";
+    preferred-width: 760px;
+    preferred-height: 460px;
+    min-width: 520px;
+    min-height: 320px;
+
+    in property <[Area]> areas;
+    in property <[AboutRow]> about;
+    // The open area, by its place in `areas`.
+    in-out property <int> current: 0;
+
+    public function choose(index: int) {
+        root.current = index;
+    }
+
+    HorizontalLayout {
+        VerticalLayout {
+            width: 200px;
+            padding: 12px;
+            spacing: 4px;
+            alignment: start;
+
+            Label { text: "SETTINGS"; height: 22px; }
+            for area[index] in root.areas: AreaRow {
+                name: area.name;
+                open: index == root.current;
+                clicked => { root.choose(index); }
+            }
+        }
+
+        Rectangle { width: Theme.hairline; background: Theme.line; }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 24px;
+            spacing: 12px;
+            alignment: start;
+
+            if root.areas[root.current].id == "about": VerticalLayout {
+                spacing: 12px;
+                Label { text: "ABOUT"; }
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+                VerticalLayout {
+                    for row in root.about: FactRow {
+                        label: row.label;
+                        value: row.value;
+                    }
+                }
+            }
+        }
+    }
+}

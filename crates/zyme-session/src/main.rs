@@ -5,17 +5,28 @@
 //! pointed elsewhere, if it's missing (no `Default` in it), names the
 //! desktop for the apps that ask (portals, `OnlyShowIn=`), lets Slint apps
 //! draw without a Vulkan GPU, leaves every window's frame to the compositor,
-//! sends the session's output to a log file instead of the console, and then
-//! becomes Wayfire. Everything else
-//! about the session lives in `wayfire.ini`.
+//! sends the session's output to a log file instead of the console, makes
+//! the user's Wayfire config and then becomes Wayfire. Everything else about
+//! the session lives in `wayfire.ini`.
+//!
+//! The packaged `wayfire.ini` is the **base**: Wayfire runs on
+//! `$XDG_CONFIG_HOME/zyme/wayfire.ini`, made from it and
+//! `<config>/zyme/settings.json` (`zyme_settings::wayfire`). Wayfire starts
+//! `zyme-session --follow`, which makes that file again whenever either
+//! changes; Wayfire sees the new file and reloads it, so a setting applies
+//! without a restart.
 
 use std::fs::{self, File, OpenOptions};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::time::Duration;
 
-/// The packaged config. Debug builds use the one beside this file, so a
-/// change can be tried without reinstalling.
-const CONFIG: &str = if cfg!(debug_assertions) {
+use zyme_settings::Store;
+use zyme_settings::wayfire::{self, Regenerate};
+
+/// The packaged config, the base the user's is made from. Debug builds use
+/// the one beside this file, so a change can be tried without reinstalling.
+const BASE: &str = if cfg!(debug_assertions) {
     concat!(env!("CARGO_MANIFEST_DIR"), "/wayfire.ini")
 } else {
     "/usr/share/zyme-session/wayfire.ini"
@@ -53,7 +64,65 @@ fn on_virtio_gpu() -> bool {
     fs::exists("/sys/module/virtio_gpu").unwrap_or(false)
 }
 
+/// How often the follower looks at `settings.json` and the base: one `stat`
+/// each, and a change applies within this.
+const FOLLOW_EVERY: Duration = Duration::from_millis(500);
+
+/// The config Wayfire is started on: the user's, made now from the base and
+/// the settings, or the base itself where it can't be made (no config
+/// folder, a full disk), so a session always starts.
+fn config() -> PathBuf {
+    let base = PathBuf::from(BASE);
+    let (Some(store), Some(out)) = (Store::open(), wayfire::user_config()) else {
+        return base;
+    };
+    match Regenerate::new(base.clone(), store, out.clone()).now() {
+        Ok(_) => out,
+        Err(err) => {
+            eprintln!("zyme-session: can't make {} from {BASE}: {err}; starting on the base", out.display());
+            base
+        }
+    }
+}
+
+/// The compositor's socket, while the session lasts: the follower ends when
+/// it goes. `None` outside a Wayland session (a follower started by hand
+/// runs until stopped).
+fn wayland_socket() -> Option<PathBuf> {
+    let display = PathBuf::from(std::env::var_os("WAYLAND_DISPLAY")?);
+    if display.is_absolute() {
+        return Some(display);
+    }
+    Some(Path::new(&std::env::var_os("XDG_RUNTIME_DIR")?).join(display))
+}
+
+/// `zyme-session --follow`, started by Wayfire (`[autostart]`): makes the
+/// user's config again whenever `settings.json` or the base changes, until
+/// the session ends.
+fn follow() -> ExitCode {
+    let (Some(store), Some(out)) = (Store::open(), wayfire::user_config()) else {
+        eprintln!("zyme-session: no config folder, nothing to follow");
+        return ExitCode::FAILURE;
+    };
+    let socket = wayland_socket();
+    let mut follower = Regenerate::new(PathBuf::from(BASE), store, out);
+    if let Err(err) = follower.now() {
+        eprintln!("zyme-session: {err}");
+    }
+    while socket.as_ref().is_none_or(|socket| socket.exists()) {
+        std::thread::sleep(FOLLOW_EVERY);
+        if let Err(err) = follower.tick() {
+            eprintln!("zyme-session: {err}");
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
+    if std::env::args().nth(1).is_some_and(|arg| arg == "--follow") {
+        return follow();
+    }
+
     // `~/Zyme`: where pictures live and every input starts (`decisions-log.md`,
     // 3 November 2026), there before any app is opened so pictures can be put
     // in it first. Not having one isn't a reason to refuse a session.
@@ -64,7 +133,7 @@ fn main() -> ExitCode {
     }
 
     let mut wayfire = Command::new("wayfire");
-    wayfire.args(["-c", CONFIG]).envs(SESSION_ENV);
+    wayfire.arg("-c").arg(config()).envs(SESSION_ENV);
 
     // On virtio-gpu (the VM) the hardware cursor comes out upside down, its
     // tip below where clicks land, whichever QEMU display shows it. Drawing
@@ -137,6 +206,10 @@ mod tests {
         ] {
             assert!(lines.contains(&line), "wayfire.ini lacks `{line}`");
         }
+        assert!(
+            lines.iter().any(|line| line.starts_with("settings = exec zyme-session --follow")),
+            "Wayfire starts the follower that keeps the user's config made"
+        );
         let plugins = lines.iter().find_map(|line| line.strip_prefix("plugins = "));
         assert!(
             plugins.is_some_and(|list| list.split_whitespace().any(|plugin| plugin == "decoration")),

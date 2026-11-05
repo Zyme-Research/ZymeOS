@@ -7176,8 +7176,25 @@ dependencies = [
 
 [[package]]
 name = "zyme-session"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
+ "zyme-io",
+ "zyme-settings",
+]
+
+[[package]]
+name = "zyme-settings"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "i-slint-backend-testing",
+ "pollster 1.0.1",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "wgpu",
+ "zyme-app",
  "zyme-io",
 ]
 

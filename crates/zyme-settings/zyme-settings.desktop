@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=The session's settings, applied as they change
+Exec=zyme-settings
+Terminal=false
+Categories=Settings;
+X-Zyme-Glyph=Se
