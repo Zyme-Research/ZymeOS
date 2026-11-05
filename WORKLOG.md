@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [136] #235 — Build inner loop: debug info, one Slint, workspace deps, zbuild check/sweep/prune, template (2026-11-04)
+What: Line-table debug info, one Slint build for every app and the workspace, shared deps hoisted, `zbuild check`/`sweep`/`prune`, a template with a passing window test; debug `zyme-z` 362 MB.
+`sweep` took `target/` from 811 GB to 559 GB; `prune` took `dist/` from 12 GB to 2.4 GB (`dist/repo` 588 MB to 190 MB).
+Where: fix/136-build-inner-loop
+Choices:
+- One Slint needed more than its own features: `zyme-app` 0.13.1 pins the union of the features members ask of eight crates Slint links (arboard, image, serde, smithay-client-toolkit…), and `[profile.dev.build-override]` gets the same debug level, so a crate both a build script and an app use is one build. No `[workspace.lints]`: bare `cargo clippy` can't equal CI's `-D warnings` without failing local builds on warnings.
+- Hoisted by hand, plus `futures-core`; the workspace `image` and `zyme-files` entries carry `default-features = false`. Only `zyme-app` bumps (its dependency list changed); the hoist changes no code or resolved version, so other crates keep theirs.
+- `sweep` keeps the directories a build makes (cargo's, `debian`, `debian-arm64`, `live`, `live-arm64`) and removes the rest. Before the run, the fingerprints' access times (which cargo-sweep reads) were set back to their modify times, because the audit had read through `target/`.
+- `prune` keeps the highest version of each package and architecture (`sort -V`; retired packages keep their last) and remakes the index in the build container, since the host has no dpkg-dev. ISOs are ranked by modify time.
+- `cargo-deb` pinned to 3.8.0, the version in the current image; the template's `Comment=` defaults to the app's name, like its Cargo `description`.
+Files: Cargo.toml, crates/*/Cargo.toml, build/zbuild, build/template/, build/Containerfile, .github/workflows/check.yml, CLAUDE.md, core/distro.md, vm/README.md, components.md
+
 ## [135] #234 — Docs re-cut for the build phase: CONTEXT, components, WORKLOG, decisions-log, piece files (2026-11-04)
 What: One rewrite of the docs: CONTEXT.md gets an index, loses §3/§5's table/§6/§9, an open-only §8, the real tree and no `[suggested]`; components.md is short rows with versions; WORKLOG [01]–[100] move to `WORKLOG-2026-10.md`.
 Where: feature/135-docs-recut

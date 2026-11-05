@@ -8,6 +8,10 @@
 #   zbuild iso       build the packages, then the live ISO from build/live → dist/zyme-os-DATE-ARCH.iso
 #   zbuild new SLUG [NAME] [GLYPH]
 #                    start a new app: crates/zyme-SLUG from build/template, on zyme-app
+#   zbuild check [--fix]
+#                    run the four lines CI runs (--fix: cargo fmt and clippy --fix first)
+#   zbuild sweep     drop target/ artefacts older than 7 days, and target/ dirs no build makes
+#   zbuild prune     keep the newest 2 ISOs and the newest .deb of each package in dist/repo
 #
 # ZARCH=arm64 builds for arm64 instead of amd64 (the default), in an arm64 container:
 # native on Apple Silicon, emulated by qemu-user on an x86 host (slow, see core/distro.md).
@@ -119,7 +123,69 @@ case "${1:-}" in
       -e "s|@LABEL@|${NAME^^}|g" -e "s|@GLYPH@|$GLYPH|g" {} +
     echo "created crates/$PACKAGE ($NAME, glyph $GLYPH). Next:"
     echo "  cargo run -p $PACKAGE            # or open it from: cargo run -p zyme-shell"
+    echo "  say what it does in its Cargo.toml description and the .desktop Comment="
     echo "  add a row to components.md, and to build/meta/zyme-desktop if it's a core app"
     ;;
-  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+  check)
+    # The same four lines as .github/workflows/check.yml, in its order, so a
+    # pass here is a pass there. --fix first applies what the tools can fix.
+    cd "$REPO"
+    case "${2:-}" in
+      --fix)
+        cargo fmt --all
+        cargo clippy --workspace --all-targets --locked --fix --allow-dirty --allow-staged -- -D warnings
+        ;;
+      "") ;;
+      *) echo "usage: zbuild check [--fix]" >&2; exit 1 ;;
+    esac
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo test --workspace --locked
+    cargo deny check
+    ;;
+  sweep)
+    cd "$REPO"
+    command -v cargo-sweep >/dev/null || { echo "cargo-sweep isn't installed: cargo install --locked cargo-sweep" >&2; exit 1; }
+    du -sh target 2>/dev/null || true
+    # cargo sweep dates a build by when cargo last read its fingerprint files
+    # (their access time): reading through target/ (a grep, a backup) makes
+    # everything look fresh, and then there's nothing to sweep.
+    cargo sweep --time 7
+    # Every directory a build makes in target/: cargo's own (profiles, doc,
+    # package, tmp, rust-analyzer's), and zbuild's Debian target dirs and
+    # live-build scratch trees, one each per architecture (the names at the
+    # top). Anything else was made by hand for an experiment
+    # (CARGO_TARGET_DIR=target/qt24, say) and goes.
+    for dir in target/*/; do
+      case "$(basename "$dir")" in
+        debug | release | doc | package | tmp | rust-analyzer | debian | debian-arm64 | live | live-arm64) ;;
+        *) echo "removing $dir"; rm -rf "$dir" ;;
+      esac
+    done
+    du -sh target
+    ;;
+  prune)
+    # dist/ keeps every ISO and every .deb version zbuild has made; apt and the
+    # ISO only ever want the newest, so the rest go and the index is remade.
+    du -sh "$REPO/dist"
+    # The ISOs, newest first: all but two go.
+    ls -1t "$REPO"/dist/*.iso 2>/dev/null | tail -n +3 | while read -r iso; do
+      echo "removing ${iso#"$REPO"/}"; rm -f "$iso"
+    done
+    # The .debs, named NAME_VERSION_ARCH.deb: each name and architecture keeps
+    # its highest version (a retired package keeps its last), the older go.
+    for deb in "$OUT"/*.deb; do
+      base="$(basename "$deb" .deb)"
+      version="${base#*_}"
+      echo "${base%%_*}_${base##*_} ${version%_*} $deb"
+    done | sort -k1,1 -k2,2V | awk '$1 == key { print path } { key = $1; path = $3 }' | while read -r deb; do
+      echo "removing ${deb#"$REPO"/}"; rm -f "$deb"
+    done
+    # The index, made in the build container as zbuild makes it (no dpkg-dev on the host).
+    podman image exists "$IMAGE" || image
+    podman run --rm --platform "linux/$ARCH" -v "$OUT":/repo:Z -w /repo "$IMAGE" \
+      bash -euc 'dpkg-scanpackages --multiversion . /dev/null > Packages && gzip -kf Packages'
+    du -sh "$REPO/dist"
+    ;;
+  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

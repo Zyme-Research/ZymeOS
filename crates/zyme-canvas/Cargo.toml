@@ -13,17 +13,20 @@ authors.workspace = true
 # fallback: Slint drops a Shift key-up on some layouts
 # (`shift:both_capslock_cancel`), so its `modifiers.shift` sticks. On Qt (every
 # app's backend) it never fires and the key events keep Shift instead. An
-# unstable Slint API, so only this crate names it.
-slint = { workspace = true, features = ["unstable-winit-030"] }
-zyme-format = { path = "../zyme-format" }
+# unstable Slint API (`unstable-winit-030`), named on the workspace's slint
+# rather than here: a feature only this crate named gave Slint another
+# configuration whenever an app without the canvas was built, so switching
+# apps rebuilt it.
+slint.workspace = true
+zyme-format.workspace = true
 # `is_piece`: a drawn `.zyme` is read flattened (`piece::read`).
-zyme-io = { path = "../zyme-io" }
+zyme-io.workspace = true
 # Mask shapes ([88]) are brush masks: one format, so any shape doubles as a
 # brush and the brush designer can make shapes.
-zyme-brush = { path = "../zyme-brush" }
+zyme-brush.workspace = true
 # What scanners, cameras and the web produce.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 # Seeds for noise and smudge jitter.
-fastrand = "2"
+fastrand.workspace = true
 
 # A library, not a package: zbuild only packages crates with [package.metadata.deb].

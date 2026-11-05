@@ -6,6 +6,7 @@ A QEMU/KVM virtual machine running the Debian stable baseline that Zyme OS deriv
 
 ```sh
 sudo pacman -S --needed qemu-desktop   # adds the gtk/GL display, virtio-gpu, qemu-img, pipewire audio
+sudo pacman -S --needed socat imagemagick   # zvm screenshot: the QEMU monitor socket, PPM to PNG
 ```
 
 ## The baseline

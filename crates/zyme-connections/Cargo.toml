@@ -10,12 +10,12 @@ authors.workspace = true
 slint.workspace = true
 zyme-app.workspace = true
 # Every app's input and output folders: io.json, followed through Watch.
-zyme-io = { path = "../zyme-io" }
+zyme-io.workspace = true
 # Where nodes were put by hand: <config>/zyme/connections.json, the app's own
 # setting, never io.json.
-dirs = "7"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+dirs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

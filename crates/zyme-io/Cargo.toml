@@ -10,10 +10,10 @@ authors.workspace = true
 # network. Apps link only this.
 [dependencies]
 # The config file, <config>/zyme/io.json, and where <config> is on each platform.
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-dirs = "7"
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true
 # Picks at random. Small, no system dependencies, and seedable for tests.
-fastrand = "2"
+fastrand.workspace = true
 
 # A library, not a package: zbuild only packages crates with [package.metadata.deb].

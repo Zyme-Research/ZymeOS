@@ -31,7 +31,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      # Slint's Qt backend (zyme-files) finds Qt 6 through qmake.
+      # Slint's Qt backend (every app, through zyme-app, since 3 November
+      # 2026) finds Qt 6 through qmake.
       QMAKE: /usr/lib/qt6/bin/qmake
       # No debug info: every test binary links Slint, wgpu and Qt statically,
       # and with full debug info they filled the runner's disk (lld died with

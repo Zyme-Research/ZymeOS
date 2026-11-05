@@ -8,7 +8,7 @@ authors.workspace = true
 
 [dependencies]
 # Where ~/Zyme is, made at login so Files and the apps find it.
-zyme-io = { path = "../zyme-io" }
+zyme-io.workspace = true
 
 # The launcher, Wayfire's config, the session entry a display manager would
 # list, the hook that starts the session on the first console, and the

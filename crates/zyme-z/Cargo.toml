@@ -12,27 +12,27 @@ zyme-app.workspace = true
 # The canvas: camera, layers, brushes, warp, resizing, keys and gestures
 # (Shift from winit comes with it). Z is the canvas with no limits on it.
 zyme-canvas.workspace = true
-zyme-format = { path = "../zyme-format" }
+zyme-format.workspace = true
 # Its folders (the central io.json) and pictures drawn at random from its input.
-zyme-io = { path = "../zyme-io" }
+zyme-io.workspace = true
 # Mask shapes ([88]) are `.zb` brush bundles: the shape library is read and
 # written through the brush format.
-zyme-brush = { path = "../zyme-brush" }
+zyme-brush.workspace = true
 # Cut out subject: the on-device cutout model, run on the current layer.
-zyme-matte = { path = "../zyme-matte" }
+zyme-matte.workspace = true
 # Z's own settings file, <config>/zyme/z.json: the size New remembers.
-serde_json = "1"
+serde_json.workspace = true
 # A picture read on a worker thread reports back to the UI thread.
-futures-channel = "0.3"
+futures-channel.workspace = true
 # The pixels a picture is read into, before it lands as a layer.
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { workspace = true, features = ["png"] }
 
 [dev-dependencies]
 # A saved piece's lineage as Files' inspector reads it.
-zyme-files = { path = "../zyme-files", default-features = false }
+zyme-files.workspace = true
 # The window driven headless: Shift and Alt held from its key events.
 # Pinned to the exact Slint it tests.
-i-slint-backend-testing = "=1.18.1"
+i-slint-backend-testing.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

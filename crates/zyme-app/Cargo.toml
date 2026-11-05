@@ -1,6 +1,6 @@
 [package]
 name = "zyme-app"
-version = "0.13.0"
+version = "0.13.1"
 description = "What every Zyme app shares: the desktop language as a Slint library, the fonts, and window setup"
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,7 @@ links = "zyme_app"
 slint.workspace = true
 # pick_file runs zyme-files and waits for it on a thread; the answer comes
 # back to the UI thread through a oneshot.
-futures-channel = "0.3"
+futures-channel.workspace = true
 # pick_file's fallback where zyme-files isn't installed: the XDG portal on
 # Linux, the native dialog on macOS and Windows.
 rfd = "0.17"
@@ -24,6 +24,26 @@ rfd = "0.17"
 # whether Qt was compiled in and a packaged build can refuse to go without it.
 # No default features: "required" would fail every build on a host without Qt.
 qttypes = { version = "0.2", default-features = false, optional = true }
+
+# Feature pins, not used in code. Cargo unifies a dependency's features over
+# the packages a build selects, so `cargo build -p zyme-hello` and
+# `cargo test --workspace` gave these crates, which Slint links, different
+# features, and Slint was rebuilt on every switch between one app and the
+# workspace. Every Slint build links zyme-app, so naming here the union of
+# what the members ask of them gives every build the same Slint. When
+# switching starts rebuilding Slint again, compare
+# `cargo tree -e features -p zyme-hello -e normal,build` with `--workspace`
+# and add what differs.
+arboard = { version = "3.6", default-features = false, features = ["image-data", "wayland-data-control"] }
+crossbeam-utils = "0.8"
+half = "2"
+image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
+num-traits = { version = "0.2", features = ["i128"] }
+scopeguard = "1"
+serde = { workspace = true, features = ["alloc"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+smithay-client-toolkit = "0.19"
 
 [features]
 # Slint's Qt backend, which `init` selects (falling back to winit where Qt

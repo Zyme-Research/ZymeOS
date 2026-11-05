@@ -7,8 +7,8 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-wgpu = "30"
-pollster = "1"
+wgpu.workspace = true
+pollster.workspace = true
 # Slint, as every app (CONTEXT.md §4.5). zyme-app brings the
 # desktop language and the window setup.
 slint.workspace = true
@@ -17,7 +17,7 @@ zyme-app.workspace = true
 [dev-dependencies]
 # The window driven headless: the menu bar's open, switch and close.
 # Pinned to the exact Slint it tests.
-i-slint-backend-testing = "=1.18.1"
+i-slint-backend-testing.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

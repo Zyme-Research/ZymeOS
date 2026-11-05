@@ -10,20 +10,20 @@ authors.workspace = true
 slint.workspace = true
 zyme-app.workspace = true
 # A `.zyme` piece is flattened before it's shot.
-zyme-format = { path = "../zyme-format" }
+zyme-format.workspace = true
 # Its folders (the central io.json) and pictures drawn at random from its input;
 # each crop's source recorded in .zyme-library.json (`derived`).
-zyme-io = { path = "../zyme-io" }
+zyme-io.workspace = true
 # A picture read, or a blast exported, on a worker thread reports back to the UI thread.
-futures-channel = "0.3"
+futures-channel.workspace = true
 # Reads what the input folder holds, crops and resamples the holes, writes PNGs.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 # The blast's seed: small, no system dependencies, as zyme-io draws with.
-fastrand = "2"
+fastrand.workspace = true
 
 [dev-dependencies]
 # The tests read back the `.zyme-library.json` an export records into.
-serde_json = "1"
+serde_json.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

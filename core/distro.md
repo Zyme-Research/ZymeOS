@@ -74,7 +74,6 @@ Zyme OS on Linux is a **Debian derivative**: stock Debian stable, plus a Zyme ap
 - Test the core on a Raspberry Pi 4B: boot time, idle RAM, and whether the shell and Wayfire stay smooth.
 - A cheap used older GPU in the dev host's spare slot, serving as both the passthrough card and a modest-hardware stand-in.
 - Retest Venus (`ZVM_VENUS=1`) after NVIDIA driver or virglrenderer updates. Vulkan in the guest would remove the GL-only blind spot.
-- CI (e.g. GitHub Actions) running the same container recipe, so loop 2 is reproducible off the dev machine.
 
 ## 6. Research
 
@@ -144,9 +143,10 @@ The guest sees OpenGL through virgl and no Vulkan, which is how the session is s
 *28 October 2026 (#142).* `.github/workflows/check.yml` runs on every PR and every push to `master`, on GitHub's `ubuntu-24.04` runner. *It checks `/execute`'s merges first and contributors' PRs later (`decisions-log.md`, 2026-10-28). Moving a job to another runner (Blacksmith, say) changes only its `runs-on`.*
 
 - **`fmt, clippy, test`:** `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`. **`cargo deny`**, in parallel: `cargo deny check` against `deny.toml` (licences compatible with GPL-3.0, RustSec advisories, sources).
-- **To reproduce a failure, run the same line locally.** For `cargo deny`, install it first with `cargo install --locked cargo-deny`.
+- **To reproduce a failure, run `build/zbuild check`:** the same four lines, in CI's order (`--fix` runs `cargo fmt` and `cargo clippy --fix` first). For `cargo deny`, install it first with `cargo install --locked cargo-deny`.
 - **Formatting is `rustfmt.toml`'s:** 120 columns, `use_small_heuristics = "Max"`. The one-time reformat is in `.git-blame-ignore-revs`; run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once so local `git blame` skips it too.
-- **No debug info in CI** (`CARGO_PROFILE_{DEV,TEST}_DEBUG=0`). With it, the test binaries, each linking Slint, wgpu and Qt, filled the runner's ~14 GB disk and `rust-lld` died with SIGBUS. Without it, `target/` is 2.8 GB.
+- **No debug info in CI** (`CARGO_PROFILE_{DEV,TEST}_DEBUG=0`). With it, the test binaries, each linking Slint, wgpu and Qt, filled the runner's ~14 GB disk and `rust-lld` died with SIGBUS. Without it, `target/` is 2.8 GB. Local builds keep line tables only (`[profile.dev]` in the root `Cargo.toml`), so backtraces name file and line; `CARGO_PROFILE_DEV_DEBUG=2` brings full debug info back for a debugger session.
+- **The local cache:** `zbuild sweep` drops `target/` artefacts older than 7 days (`cargo sweep`) and any `target/` directory the build doesn't make; `zbuild prune` keeps the newest two ISOs and the newest `.deb` of each package in `dist/repo`.
 - **Times:** cold (no cache), 34 min (Clippy 13.75, tests 17.5, mostly compiling); warm (cache restored, nothing changed in the dependencies), about 4 min (Clippy 40 s, tests 2 min). `cargo deny` takes under a minute. *Clippy and the tests compile the tree separately, so a cold run builds it twice.*
 - **System libraries** come from Ubuntu's apt (`libfontconfig-dev`, `libxkbcommon-dev`, `qt6-base-dev`), not the trixie container. *The check is for code, not packaging; [94] builds packages in the container.*
 

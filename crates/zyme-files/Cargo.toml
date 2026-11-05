@@ -9,11 +9,12 @@ authors.workspace = true
 [dependencies]
 # On Slint's Qt backend (zyme_app::init, as every app), for native drag and
 # drop: between its windows, to and from other programs, onto the desktop.
-# Falls back to winit where Qt can't start. core/drag-and-drop.md §6.9.
-slint = { workspace = true, features = ["backend-qt"] }
+# Falls back to winit where Qt can't start. core/drag-and-drop.md §6.9. The
+# Qt backend comes through zyme-app's default `qt` feature.
+slint.workspace = true
 zyme-app.workspace = true
 # Places in the sidebar (home, pictures…) on every platform.
-dirs = "7"
+dirs.workspace = true
 # Delete moves to the trash: the freedesktop spec on Linux, the Recycle Bin and
 # the Bin on Windows and macOS.
 trash = "5"
@@ -21,33 +22,33 @@ trash = "5"
 # opener (the freedesktop MIME apps lists, on Linux) finds none.
 open = "5"
 # Finished copies and thumbnails report back to the UI thread.
-futures-channel = "0.3"
-futures-core = "0.3"
+futures-channel.workspace = true
+futures-core.workspace = true
 # Thumbnails, and which directories are bundles: shared with the desktop, so
 # both use one cache.
-zyme-thumbs = { path = "../zyme-thumbs" }
+zyme-thumbs.workspace = true
 # Lineage, in the inspector: derived_from, read from .zyme
 # manifests.
-zyme-format = { path = "../zyme-format" }
+zyme-format.workspace = true
 # Metadata, in the inspector: the text chunks a PNG carries (ComfyUI's and
 # A1111's recipes among them), read with the png crate the thumbnails already
 # link. A JPEG's EXIF, XMP and comment are read by hand (`metadata`).
-png = "0.18"
+png.workspace = true
 # A folder renamed or moved is followed in the central input/output config;
 # the `derived` records in `.zyme-library.json` share its type and writer.
-zyme-io = { path = "../zyme-io" }
+zyme-io.workspace = true
 # The shared clipboard: a small JSON file every Zyme process reads.
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
 # Pull, in the inspector: fetching from the server over HTTPS (rustls, its own
 # roots), blocking, on a thread of its own; and a random pick, seedable for
 # tests. Files is the one program that links an HTTP client (decisions-log.md,
 # 22 and 23 October 2026).
 # Optional so the desktop (zyme-shell), which shares the lib crate, links
 # none of it.
-ureq = { version = "3", optional = true }
-fastrand = { version = "2", optional = true }
+ureq = { workspace = true, optional = true }
+fastrand = { workspace = true, optional = true }
 
 [features]
 # `zyme_files::pull`: on for Files, off for the desktop.
@@ -56,7 +57,7 @@ pull = ["dep:ureq", "dep:fastrand"]
 
 [dev-dependencies]
 # The window driven headless in tests (the save dialog's name field).
-i-slint-backend-testing = "=1.18.1"
+i-slint-backend-testing.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

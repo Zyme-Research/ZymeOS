@@ -23,7 +23,7 @@ Nothing else unless the issue or a piece file points there.
 
 ## Check
 
-Before every commit, the four lines CI runs (`.github/workflows/check.yml`):
+Before every commit, run **`build/zbuild check`**: the four lines CI runs (`.github/workflows/check.yml`), in its order. `build/zbuild check --fix` runs `cargo fmt` and `cargo clippy --fix` first.
 
 ```
 cargo fmt --all --check

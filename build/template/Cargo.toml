@@ -10,6 +10,10 @@ authors.workspace = true
 slint.workspace = true
 zyme-app.workspace = true
 
+[dev-dependencies]
+# The window driven headless in tests.
+i-slint-backend-testing.workspace = true
+
 [build-dependencies]
 slint-build.workspace = true
 

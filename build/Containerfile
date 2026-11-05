@@ -8,8 +8,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 ARG RUST_VERSION
+# cargo-deb pinned, so a rebuilt image packages the same way; bump it on purpose.
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION" \
-    && cargo install --locked cargo-deb
+    && cargo install --locked cargo-deb --version 3.8.0
 
 # ISO building (zbuild iso). A separate layer, so the Rust layers above stay cached.
 # The boot loaders are per-architecture: amd64 boots UEFI and BIOS (GRUB, isolinux),
@@ -24,7 +25,8 @@ RUN case "$(dpkg --print-architecture)" in \
 
 # Headers for crates that link system libraries at build time. Slint's text
 # stack links fontconfig; the shell's layer-shell panels link xkbcommon (keymaps);
-# Slint's Qt backend (zyme-files) builds against Qt 6, found through qmake.
+# Slint's Qt backend (every app, through zyme-app, since 3 November 2026) builds
+# against Qt 6, found through qmake.
 # Kept last so adding one doesn't rebuild the layers above.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libfontconfig-dev libxkbcommon-dev qt6-base-dev \

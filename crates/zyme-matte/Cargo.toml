@@ -12,21 +12,21 @@ authors.workspace = true
 # macOS and on Windows.
 tract-onnx = "0.23"
 # Pictures in, cut-outs and masks out; resampling to and from the model's size.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 # A `.zyme` input is flattened first.
-zyme-format = { path = "../zyme-format" }
+zyme-format.workspace = true
 # Its default output folder (io.json, `matte`), what a folder holds, the stamp,
 # `~/Zyme` for --library, and the `derived` records in .zyme-library.json.
-zyme-io = { path = "../zyme-io" }
+zyme-io.workspace = true
 # The weights are downloaded on first use (as zyme-files' pull: rustls, no
 # system TLS), checked against a pinned SHA-256, and cached in <cache>/zyme.
-ureq = "3"
+ureq.workspace = true
 sha2 = "0.10"
-dirs = "7"
+dirs.workspace = true
 
 [dev-dependencies]
 # The tests read back the `.zyme-library.json` a run records into.
-serde_json = "1"
+serde_json.workspace = true
 
 # A command-line tool with no window: no GPU or display libraries to name, so
 # $auto (glibc) is all it depends on.

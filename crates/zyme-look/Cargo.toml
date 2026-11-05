@@ -11,18 +11,18 @@ slint.workspace = true
 zyme-app.workspace = true
 # Pictures decoded the way Files' grid and large view decode them (PNG, JPEG,
 # WebP, a `.zyme` flattened): one decoder stack for every app.
-zyme-thumbs = { path = "../zyme-thumbs" }
+zyme-thumbs.workspace = true
 # Opened on its own, a picture's folder read and ordered as Files orders it.
 # Without Files' Pull: Look links no HTTP client.
-zyme-files = { path = "../zyme-files", default-features = false }
+zyme-files.workspace = true
 # Pictures decoded on worker threads report back to the UI thread.
-futures-channel = "0.3"
-futures-core = "0.3"
+futures-channel.workspace = true
+futures-core.workspace = true
 
 [dev-dependencies]
 # The window driven headless in tests.
-i-slint-backend-testing = "=1.18.1"
-image = { version = "0.25", default-features = false, features = ["png"] }
+i-slint-backend-testing.workspace = true
+image = { workspace = true, features = ["png"] }
 
 [build-dependencies]
 slint-build.workspace = true

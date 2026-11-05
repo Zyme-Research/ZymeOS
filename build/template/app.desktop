@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=@NAME@
+Comment=@NAME@
 Exec=@PACKAGE@
 Terminal=false
 Categories=Graphics;

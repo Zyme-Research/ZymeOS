@@ -12,14 +12,14 @@ zyme-app.workspace = true
 # The canvas: camera, layers, brushes, warp, resizing, keys and gestures
 # (Shift from winit comes with it). Promise is its tools and budgets on top.
 zyme-canvas.workspace = true
-zyme-format = { path = "../zyme-format" }
+zyme-format.workspace = true
 # Its folders (the central io.json) and pictures drawn at random from its input.
-zyme-io = { path = "../zyme-io" }
+zyme-io.workspace = true
 # A picture read on a worker thread reports back to the UI thread.
-futures-channel = "0.3"
+futures-channel.workspace = true
 
 [dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { workspace = true, features = ["png"] }
 
 [build-dependencies]
 slint-build.workspace = true

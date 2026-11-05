@@ -10,30 +10,30 @@ authors.workspace = true
 slint.workspace = true
 zyme-app.workspace = true
 # A board is a .zyme piece: each picture a layer with its transform.
-zyme-format = { path = "../zyme-format" }
+zyme-format.workspace = true
 # The key dispatcher, the held Shift, the Arrange keys, and the handles'
 # geometry (corners, the turn zone) the canvas apps' Move uses.
 zyme-canvas.workspace = true
 # Pictures decoded as Files' large view and Look decode them (PNG, JPEG,
 # WebP, a `.zyme` flattened).
-zyme-thumbs = { path = "../zyme-thumbs" }
+zyme-thumbs.workspace = true
 # Files' clipboard, for a paste of files copied there. Without Files' Pull:
 # Viz links no HTTP client.
-zyme-files = { path = "../zyme-files", default-features = false }
+zyme-files.workspace = true
 # Viz's entry in io.json: where Save opens.
-zyme-io = { path = "../zyme-io" }
+zyme-io.workspace = true
 # The system clipboard, for a paste: an image (copied from a browser, a
 # screenshot), files copied in another program, or text naming files.
 # Slint's own clipboard is text only. The same arboard Slint's winit backend
 # links; image data and Wayland's data-control protocol switched on.
 arboard = { version = "3.6", default-features = false, features = ["image-data", "wayland-data-control"] }
 # Pictures read on worker threads report back to the UI thread.
-futures-channel = "0.3"
+futures-channel.workspace = true
 
 [dev-dependencies]
 # The window driven headless in tests.
-i-slint-backend-testing = "=1.18.1"
-image = { version = "0.25", default-features = false, features = ["png"] }
+i-slint-backend-testing.workspace = true
+image = { workspace = true, features = ["png"] }
 
 [build-dependencies]
 slint-build.workspace = true

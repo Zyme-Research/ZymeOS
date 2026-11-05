@@ -7,26 +7,27 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-# The panels' platform renders through Slint's wgpu texture renderer.
-slint = { workspace = true, features = ["unstable-wgpu-30"] }
+# The panels' platform renders through Slint's wgpu texture renderer
+# (`unstable-wgpu-30`, on the workspace's slint so every crate builds one Slint).
+slint.workspace = true
 # The desktop language's tokens and fonts, shared with the apps.
 zyme-app.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono.workspace = true
 # The desktop: the platform's Desktop folder, read and ordered the way the
 # file browser reads it, with the thumbnails (and cache) it shares with
 # Files. Files open in their default app through zyme-files' opener.
 # Without Files' Pull: the desktop links no HTTP client.
-dirs = "7"
-zyme-files = { path = "../zyme-files", default-features = false }
-zyme-thumbs = { path = "../zyme-thumbs" }
+dirs.workspace = true
+zyme-files.workspace = true
+zyme-thumbs.workspace = true
 # Where ~/Zyme is, which the launcher opens Files on.
-zyme-io = { path = "../zyme-io" }
+zyme-io.workspace = true
 # Where the icons sit, saved beside them as `.zyme-desktop.json`.
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
 # Finished thumbnails report back to the UI thread.
-futures-channel = "0.3"
-futures-core = "0.3"
+futures-channel.workspace = true
+futures-core.workspace = true
 
 # The Linux platform layer: the compositor's window list for the taskbar, and
 # the layer-shell panels (`--panels`). winit already links the Wayland crates.
@@ -35,7 +36,7 @@ wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 smithay-client-toolkit = "0.19"
 raw-window-handle = "0.6"
-pollster = "1"
+pollster.workspace = true
 
 # SIGUSR1 toggles the start menu: the compositor owns global shortcuts.
 [target.'cfg(unix)'.dependencies]
@@ -44,7 +45,7 @@ signal-hook = "0.4"
 # Drives the desktop's UI headless in tests: presses, drags and bands
 # without a window. Pinned to the exact Slint it tests.
 [dev-dependencies]
-i-slint-backend-testing = "=1.18.1"
+i-slint-backend-testing.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

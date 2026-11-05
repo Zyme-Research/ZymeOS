@@ -8,12 +8,12 @@ authors.workspace = true
 
 # Format only, no GPU: every app that keeps layers links this.
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
 # Chunks are named by the BLAKE3 hash of their PNG bytes.
 blake3 = "1"
 # Chunks are PNGs; flat images come in as PNG or JPEG and go out the same way.
 # The same version as zyme-files, so its thumbnailer shares the RgbaImage type.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { workspace = true, features = ["png", "jpeg"] }
 
 # A library, not a package: zbuild only packages crates with [package.metadata.deb].

@@ -7010,12 +7010,20 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
+ "arboard",
+ "crossbeam-utils",
  "futures-channel",
+ "half",
+ "image",
+ "num-traits",
  "qttypes",
  "rfd",
+ "scopeguard",
+ "serde",
  "slint",
+ "smithay-client-toolkit",
 ]
 
 [[package]]

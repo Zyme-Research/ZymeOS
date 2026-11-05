@@ -8,8 +8,8 @@ authors.workspace = true
 
 # Format only, no GPU: every app that takes a brush links this.
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-png = "0.18"
+serde.workspace = true
+serde_json.workspace = true
+png.workspace = true
 
 # A library, not a package: zbuild only packages crates with [package.metadata.deb].

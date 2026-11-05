@@ -7,8 +7,13 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 authors = ["stewrat"]
 
-# One Slint for the shell and every app: the same version and renderer, drawn
-# through wgpu (renderer-femtovg-wgpu) to keep to the portability rule.
+# One Slint for the shell and every app: the same version, renderer and
+# features, drawn through wgpu (renderer-femtovg-wgpu) to keep to the
+# portability rule. The two unstable APIs live here, not in the crates that
+# use them (winit's modifier state in zyme-canvas, the wgpu texture renderer
+# in zyme-shell): Cargo unifies features per build, so a feature named by one
+# crate gave Slint a different configuration for each `-p` and `--workspace`,
+# and switching between apps rebuilt it.
 [workspace.dependencies]
 slint = { version = "1.18", default-features = false, features = [
     "std",
@@ -16,10 +21,54 @@ slint = { version = "1.18", default-features = false, features = [
     "accessibility",
     "backend-winit",
     "renderer-femtovg-wgpu",
+    "unstable-winit-030",
+    "unstable-wgpu-30",
 ] }
 slint-build = "1.18"
+# The window driven headless in tests, pinned to the exact Slint it tests.
+i-slint-backend-testing = "=1.18.1"
+
+# Shared by several members: one version for all, each member adding the
+# features it needs (`image` comes with no default features: a member names
+# the formats it reads).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false }
+png = "0.18"
+futures-channel = "0.3"
+futures-core = "0.3"
+dirs = "7"
+fastrand = "2"
+wgpu = "30"
+pollster = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ureq = "3"
+
+# The workspace's own crates. zyme-files without its default Pull: only the
+# Files app turns it on (its own default), so no other member links an HTTP
+# client.
 zyme-app = { path = "crates/zyme-app" }
+zyme-brush = { path = "crates/zyme-brush" }
 zyme-canvas = { path = "crates/zyme-canvas" }
+zyme-files = { path = "crates/zyme-files", default-features = false }
+zyme-format = { path = "crates/zyme-format" }
+zyme-io = { path = "crates/zyme-io" }
+zyme-matte = { path = "crates/zyme-matte" }
+zyme-thumbs = { path = "crates/zyme-thumbs" }
+
+# Line tables only: backtraces keep file and line, without the full debug info
+# that made each debug app binary about 1 GB. CI runs with debug=0 (its
+# check.yml); CARGO_PROFILE_DEV_DEBUG=2 restores full info for a debugger
+# session.
+[profile.dev]
+debug = "line-tables-only"
+
+# Build scripts, proc macros and what they link get the same debug level as
+# everything else. A crate both an app and a build script use (serde_json,
+# under Slint's compiler) is then one build, not one per role, and an app
+# built alone (`-p zyme-hello`) reuses what `--workspace` built.
+[profile.dev.build-override]
+debug = "line-tables-only"
 
 # Debug builds optimise every dependency, and the image-heavy path crates the
 # apps share, so `cargo run` flattens and decodes near release speed while the
