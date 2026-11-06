@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux
 connects: [shell, design-system, file-format, recursion-server]
-updated: 2026-11-04
+updated: 2026-11-06
 ---
 
 # Distro
@@ -123,6 +123,11 @@ An ISO built with `live-build` in the build container: trixie + the local Zyme r
   - Promise imported pictures from the Pool as layers.
 - **Not tested:** the double-click on the Pool folder. The QEMU monitor's `mouse_move` didn't reach the guest's pointer, so the guest was driven by keyboard only.
 - **Screendumps come out sheared** at the VM's 1261 px width. It's a capture artifact, not what the screen shows.
+
+**Power and snapping, 6 November 2026 ([159], #266).** `zvm live` with the 20261106 ISO (built from 836a281, which has [151] and [152]), run headless with GL so Z's window opens: `zvm live`'s QEMU line with `-display egl-headless`, `-device usb-kbd` and a `-qmp` socket added. Screenshots came from `grim` in the guest over SSH (a throwaway key copied in from tty2 over 9p), keys from the monitor's `sendkey`, and the pointer from QMP's `input-send-event` with absolute axes on the `usb-tablet`. *That's what HMP's relative `mouse_move` couldn't do on 14 October. A title-bar drag only starts if the button is held about a second before the pointer moves, in steps of a few pixels.*
+- **Snapping works:** a title-bar drag to the left or right edge shows the half's preview and fills that half between the bars; dragged off, the window gets its old size back; Super+Left and Super+Right snap the focused window, and foot and Z sat side by side.
+- **Power off and Restart work** with no windows open (Enter confirms, Esc backs out to the menu) and with Z holding an unsaved piece: Z's Save / Don't save / Cancel sheet appears, and Cancel keeps Z and the machine running. The shell logged that it gave up after 60 s.
+- **Found:** after that Cancel, the shell's 60 s wait stays armed. Closing Z by hand within the 60 s (Alt+F4, Don't save) still restarted the machine. Filed as [168] (#278); `core/shell.md` §4.
 
 **arm64, 23 October 2026 (#90).** `ZARCH=arm64 build/zbuild iso` builds every package and a 1.1 GB UEFI-only ISO, which boots to the Zyme session in an emulated arm64 VM (§6). Not yet booted in UTM on a real Mac.
 

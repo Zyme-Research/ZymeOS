@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [159] #266 — VM pass: Power off / Restart and window snapping in zvm (2026-11-06)
+What: ran [151]'s Power off / Restart and [152]'s snapping in `zvm live` (20261106 ISO); all checks pass, nothing needed fixing here.
+One failure past the checks: after Cancel in Z's sheet, closing Z by hand within the shell's 60 s wait still restarts, filed as [168] (#278).
+Where: fix/159-vm-pass
+Choices:
+- Live ISO rather than the installed baseline, run headless with GL (`egl-headless`) so Z's window opens; `grim` in the guest for screenshots, since screendump has no surface under virgl.
+- Driven by HMP `sendkey` for keys, QMP `input-send-event` (absolute, `usb-tablet`) for the pointer, SSH via a throwaway key copied in from tty2 over 9p. No change to `zvm`.
+- The armed-wait bug is filed, not fixed: calling the wait off needs a design call (a visible "waiting… Cancel" sheet, focus as a signal, or a shorter wait), so `proposed`, `small`, `p3`.
+Files: core/{distro,shell}.md, WORKLOG.md
+
 ## [158] #265 — Z tests: stroke_across passes screen points where press wants canvas points (2026-11-06)
 What: `Canvas::press`/`drag` take canvas pixels (`pointer_down`/`pointer_moved` turn screen points with `to_canvas` first); their doc comments now say so, and `stroke_across` passes canvas points.
 It was wrong: it passed only because `painted > 0` held wherever the stroke fell. A new test strokes at zoom 0.25 and 2 and checks the middle is erased; it fails with the old helper.

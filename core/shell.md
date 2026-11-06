@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux, mac, windows
 connects: [distro, files, app-template, drag-and-drop, thumbnails, design-system]
-updated: 2026-11-05
+updated: 2026-11-06
 ---
 
 # Shell
@@ -23,7 +23,7 @@ updated: 2026-11-05
 - **One `ShellState` global, owned by Rust,** copied to every surface and kept in step. The Slint side only asks.
 - **The start-menu shortcut belongs to the compositor.** The session binds Ctrl+Space to `pkill -USR1 -x zyme-shell`; SIGUSR1 toggles the menu in either shape. Settings ▸ Windows & keys changes the key (`[command] binding_start` in the generated config), never what it runs ([148]).
 - **Apps are found by `.desktop` files** in the XDG data directories; only entries with `X-Zyme-Glyph` are listed. *An app appears in the start menu by being installed.* The shell starts apps as child processes, reaped once a second.
-- **Power off and Restart, in the start menu** ([151], #253, 0.11.0): a Power section at its bottom, under its own line, in the Linux session only (`--panels`; the window shape is the contained world and the dev view, where they'd end the host). **No Log out:** one person per machine, the default user `user`. Each item first shows a confirm sheet in the list's place ("Power off? Open windows will close.", the action and Cancel; Enter confirms, Esc and Cancel back out to the menu). Confirmed, the menu closes, every window gets the usual close request through `wlr-foreign-toplevel-management` (so Z, with an unsaved piece, asks to save), and once none is left the shell runs `systemctl poweroff` or `systemctl reboot`, which logind allows the active local user with no password (`src/power.rs`). *Windows that stay open after 60 s mean an app's prompt was cancelled or the app ignores the request; the shell then gives up, saying so on stderr, rather than end unsaved work.*
+- **Power off and Restart, in the start menu** ([151], #253, 0.11.0): a Power section at its bottom, under its own line, in the Linux session only (`--panels`; the window shape is the contained world and the dev view, where they'd end the host). **No Log out:** one person per machine, the default user `user`. Each item first shows a confirm sheet in the list's place ("Power off? Open windows will close.", the action and Cancel; Enter confirms, Esc and Cancel back out to the menu). Confirmed, the menu closes, every window gets the usual close request through `wlr-foreign-toplevel-management` (so Z, with an unsaved piece, asks to save), and once none is left the shell runs `systemctl poweroff` or `systemctl reboot`, which logind allows the active local user with no password (`src/power.rs`). *Windows that stay open after 60 s mean an app's prompt was cancelled or the app ignores the request; the shell then gives up, saying so on stderr, rather than end unsaved work.* Checked in `zvm live` ([159], #266, `core/distro.md` §7): both work with no windows and with Z unsaved, where Z's sheet appears and Cancel keeps it open.
 - **An app's `.desktop` name is its `app_id`** (or its `StartupWMClass`, since 0.9.1), so windows match their glyphs.
 - **A full-width taskbar in the shape of Windows 10's,** 44px, the Zyme logo as the start button at bottom left. **Nothing is pinned:** a cell exists only while its app has a window.
 - **The taskbar follows the compositor's window list** (`wlr-foreign-toplevel-management`): one cell per app, the rule marking focus, a click focusing the app's newest window. Where the protocol is missing (macOS, Windows, X11) it tracks the processes the shell started. *The contained world has no compositor, so it needs that path anyway.*
@@ -49,6 +49,7 @@ updated: 2026-11-05
 - The window shape takes no drops (winit has none on Wayland).
 - The shutdown ritual: the machine's own way of ending a session, distinct from quitting. The plain Power off and Restart (§2) ship now; a ritual can wrap them later.
 - A Power off that gives up (a window stayed open) says so only on stderr; the session has no notifications yet.
+- **Cancel in an app's save prompt doesn't call off the end.** The shell can't see the Cancel, so its 60 s wait stays armed: closing that window by hand within it still powers off or restarts (seen in the VM, [159]), and a second Power off or Restart picked in that time is ignored. [168] (#278) chooses the fix.
 - Slint's licence for the contained world if that ships closed (GPLv3 fits the ISO).
 
 ## 5. Ideas
