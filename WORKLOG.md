@@ -12,6 +12,13 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [157] #264 — Session: our own window snapping, past Wayfire's fixed top-edge maximise (2026-11-06)
+What: rumination settled: the top-edge maximise and bottom-half snap stay, and Zyme writes no Wayfire plugin of its own; nothing is built.
+Where: fix/157-snapping-ruling (closed-no-action; the ruling is in `decisions-log.md`)
+Choices:
+- None; both calls were the author's.
+Files: decisions-log.md, core/distro.md, WORKLOG.md
+
 ## [155] #257 — Z: adjustment layers cover the whole canvas, Hide all (Alt-click, Mod+I) to paint them in (2026-11-06)
 What: a new adjustment layer (Z 0.34.0, `zyme-canvas` 0.26.0's `add_adjustment(effect, hides)`) covers the whole canvas, or the selection (then dropped), tool unchanged; Alt-click on the entry adds it black, Mod+I on one inverts it, either way with the Brush in hand on white.
 `zyme-format` 0.9.0 saves a uniform adjustment mask as a 1 × 1 chunk. Closes rumination #256 [154]; its ruling is in `decisions-log.md`.

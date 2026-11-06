@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-06 — Window snapping stays Wayfire's stock behaviour
+
+*Author's ruling in rumination [157] (#264). [152] found that Wayfire 0.9's `move` always maximises on a drag to the top edge and takes the bottom half on the bottom edge, with no option for either.*
+
+- **[decided]** **Keep it:** the top-edge maximise and bottom-half snap are fine, as on Windows and GNOME.
+- **[decided]** **No compositor plugin of Zyme's own:** snapping and window layout use only what Wayfire's stock plugins allow. A C++ plugin isn't worth its upkeep and packaging.
+- Routed to `core/distro.md` §"Windows float, and snap to halves".
+
+---
+
 ## 2026-11-06 — Adjustment layers cover the whole canvas; Hide all to paint them in
 
 *Author's ruling in rumination [154] (#256), built in [155] (#257). Reverses [133]/[140]'s "a new adjustment layer starts empty, its mask black": it did nothing until painted, which isn't how Photoshop or Affinity behave.*
