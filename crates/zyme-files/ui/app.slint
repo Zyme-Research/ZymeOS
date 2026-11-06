@@ -1787,7 +1787,6 @@ export component App inherits AppWindow {
     in property <bool> can-back;
     in property <bool> can-forward;
     in property <bool> can-up;
-    in property <bool> show-hidden;
     in property <int> selected-count;
     in property <bool> can-paste;
     in property <string> status;
@@ -2234,10 +2233,6 @@ export component App inherits AppWindow {
                     VerticalLayout {
                         alignment: center;
                         ZButton { text: "grid"; active: root.grid-view; clicked => { root.view-changed(true); keys.focus(); } }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        ZButton { text: "hidden"; active: root.show-hidden; clicked => { root.toggle-hidden(); keys.focus(); } }
                     }
                     if !root.picking: VerticalLayout {
                         alignment: center;

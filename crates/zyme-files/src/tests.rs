@@ -1321,6 +1321,21 @@ fn names(browser: &Browser) -> Vec<&str> {
 }
 
 #[test]
+fn ctrl_h_shows_and_hides_dotfiles_and_no_button_does() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("hidden-keys", &["shown/a.png", "shown/.dot"], &["shown/.config"]);
+    let ui = Window::new(browser_at(&scratch.0.join("shown"), Vec::new()));
+    let listed = || names(&ui.ctx.panes.borrow().panes[0]).iter().map(|&name| name.to_owned()).collect::<Vec<_>>();
+    assert!(ElementHandle::find_by_accessible_label(&ui.app, "hidden").next().is_none(), "no hidden-files button");
+    // Off by default; Ctrl+H shows them, and again hides them.
+    assert_eq!(listed(), ["a.png"]);
+    ui.key_with_ctrl("h");
+    assert_eq!(listed(), [".config", ".dot", "a.png"]);
+    ui.key_with_ctrl("h");
+    assert_eq!(listed(), ["a.png"]);
+}
+
+#[test]
 fn f3_splits_the_window_tab_switches_and_drags_cross_between_panes() {
     i_slint_backend_testing::init_no_event_loop();
     let scratch = Scratch::new("split-ui", &["left/a.png", "left/b.png", "right/c.png"], &["left/inner", "right/deep"]);

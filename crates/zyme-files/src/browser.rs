@@ -1478,7 +1478,6 @@ impl Browser {
         let (question, answer) = self.question();
         app.set_asking(question.into());
         app.set_ask_label(answer.into());
-        app.set_show_hidden(self.show_hidden);
         app.set_selected_count(self.selection.len() as i32);
         app.set_can_paste(self.can_paste());
         app.set_status(self.summary().into());

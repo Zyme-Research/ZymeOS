@@ -12,6 +12,15 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [161] #268 — Files: no hidden-files button; Ctrl+H toggles them (2026-11-06)
+What: removed the `hidden` button from Files' toolbar (and the `show-hidden` property only it read); Ctrl+H, already bound, still shows and hides dotfiles, off by default.
+Where: fix/161-hidden-button
+Choices:
+- Kept today's behaviour: the toggle is per pane, not remembered across launches; a split's new pane copies the active one's.
+- The pickers and save dialog honour Ctrl+H, as they already did (the key isn't gated on `picking`).
+- Added a test that Ctrl+H shows and hides dotfiles and no `hidden` button exists; no version bump, as with [160].
+Files: crates/zyme-files/ui/app.slint, crates/zyme-files/src/browser.rs, crates/zyme-files/src/tests.rs, apps/files.md
+
 ## [160] #267 — Z: the Clip button leaves the options bar (C and Image ▸ Clip to canvas stay) (2026-11-06)
 What: removed the Clip button from the right end of Z's options bar; C and Image ▸ Clip to canvas (checked) still flip `Canvas::clip`, kept under `clip` in `z.json`. Partly reverses [150] (#252).
 Where: fix/160-clip-button

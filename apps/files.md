@@ -28,6 +28,7 @@ updated: 2026-11-04
 - **A folder shows its own pictures**, not its subfolders'. **Tags stay.**
 - **The inspector is shown by default inside `~/Zyme`** and hidden elsewhere until toggled. **List or grid is remembered per folder.**
 - **Media features appear only in your own folders** (under home, outside hidden folders); elsewhere Files is a plain file browser. **The picker and save dialogs stay lean**: no inspector, Pull, tags or badges.
+- **Hidden files are Ctrl+H only** (#268): no button, *since they're rarely wanted and the terminal shows them too*, as GNOME Files and Dolphin bind it. Off at every launch and not remembered; a split's second pane starts as the first is; the pickers and save dialog honour it too.
 - **`Zyme` (`~/Zyme`) heads the places**, above Home; browsing with no path opens on it. The desktop's launcher opens Files on `~/Zyme`.
 - **No `xdg-utils` in the core.** Opening a file goes through Files' own freedesktop lookup (#184): the person's `mimeapps.list`, then the session's `zyme-mimeapps.list`. *The ISO has no `xdg-utils`, and `xdg-open` would find nothing there.*
 - **Pictures open in Look** (#172, [111]) on a double-click or Enter; Space keeps the large view, the quick look.
@@ -65,7 +66,7 @@ updated: 2026-11-04
 
 **As shipped: `zyme-files` 0.20.2, in `zyme-desktop`.**
 
-- **Browsing.** Places (`Zyme`, Home, Desktop…, the trash), breadcrumbs, back/forward/up, list and grid, sorting, filter, multi-select, keyboard navigation, hidden files. `.zyme` and `.zb` bundles are single files, never gone into. Right-click opens the shared `ZMenu` (new folder, rename, copy, cut, paste, move to trash), on an item or empty space; with the keys it's the one place the actions live.
+- **Browsing.** Places (`Zyme`, Home, Desktop…, the trash), breadcrumbs, back/forward/up, list and grid, sorting, filter, multi-select, keyboard navigation, hidden files (Ctrl+H). `.zyme` and `.zb` bundles are single files, never gone into. Right-click opens the shared `ZMenu` (new folder, rename, copy, cut, paste, move to trash), on an item or empty space; with the keys it's the one place the actions live.
 - **Pickers.** `--pick` and `--folder` choose; `--save` shows folders and files of the suggested name's extension with a name field along the bottom (selected up to its extension, the extension added if missing, "Replace <name>?" asked in the bar, a clicked file lending its name).
 - **Trash.** A place in the sidebar and `zyme-files --trash`: items by original name, FROM and DELETED; Put back, Delete forever and Empty trash, both deletes asked first. Freedesktop trash on Linux, the Recycle Bin on Windows; macOS can't be listed, so the place isn't offered there.
 - **Drag.** Within the window, a selection drags onto a folder, a place or a step of the path, boxed in ink; a drop moves (Ctrl copies), the Trash place throws away. Between windows and programs on Qt; a drop from outside moves.
@@ -92,6 +93,7 @@ updated: 2026-11-04
 - Metadata in the inspector (#107, 0.16.0).
 - Editable places (#108, 0.17.0); bottom-right buttons removed, the size slider alone ([109], 0.17.1); one column (#110, 0.17.2).
 - Open in Look (#111, 0.18.0); flat-picture lineage through `derived` (#175, 0.19.0); open in the default app (#184, 0.20.0); Look opened in a window ([126], 0.20.1).
+- The hidden-files button removed; Ctrl+H alone ([161], #268).
 - Measured: 5000 pictures on Qt offscreen, release, no frame over 33 ms scrolling top to bottom (median tick 0.36 ms at size 120, 1.9 ms at size 64).
 
 ## 8. Connects to
