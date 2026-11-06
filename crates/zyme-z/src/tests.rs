@@ -1792,10 +1792,9 @@ fn merges_through_z() {
     assert_eq!(names(&studio), ["noisy", "two", "three"]);
 }
 
-/// Clip to canvas ([150]): C, Image ▸ Clip to canvas and the options
-/// bar's button (which chooses the menu's id) flip one state with any tool
-/// in hand, Move taking it up changes nothing, and it survives a restart
-/// through `z.json`.
+/// Clip to canvas ([150], [160]): C and Image ▸ Clip to canvas flip one
+/// state with any tool in hand, Move taking it up changes nothing, and it
+/// survives a restart through `z.json`.
 #[test]
 fn clip_to_canvas_is_one_toggle_and_is_kept() {
     let (config, dir) = scratch("clip");

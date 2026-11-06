@@ -12,6 +12,15 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [160] #267 — Z: the Clip button leaves the options bar (C and Image ▸ Clip to canvas stay) (2026-11-06)
+What: removed the Clip button from the right end of Z's options bar; C and Image ▸ Clip to canvas (checked) still flip `Canvas::clip`, kept under `clip` in `z.json`. Partly reverses [150] (#252).
+Where: fix/160-clip-button
+Choices:
+- The whole trailing block goes (its rule and gap too), so the selection's actions are the bar's right end again, as before [150].
+- `CanvasState.clipped` stays: the menu item's check mark still reads it.
+- The test `clip_to_canvas_is_one_toggle_and_is_kept` is unchanged but for its doc comment, which no longer names the button; no version bump (a UI removal, no API or behaviour change worth naming).
+Files: crates/zyme-z/ui/app.slint, crates/zyme-z/src/tests.rs, apps/z.md, WORKLOG.md
+
 ## [159] #266 — VM pass: Power off / Restart and window snapping in zvm (2026-11-06)
 What: ran [151]'s Power off / Restart and [152]'s snapping in `zvm live` (20261106 ISO); all checks pass, nothing needed fixing here.
 One failure past the checks: after Cancel in Z's sheet, closing Z by hand within the shell's 60 s wait still restarts, filed as [168] (#278).

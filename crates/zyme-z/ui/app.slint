@@ -1293,22 +1293,6 @@ export component App inherits AppWindow {
                         changed hovered => { root.hover(self.hovered, "Clear what's selected of the layer — Delete", self.absolute-position.x - 120px, self.absolute-position.y + self.height + 6px); }
                     }
                 }
-                // Clip to canvas ([150]): at the right end with every
-                // tool, lit while it clips; Image ▸ Clip to canvas and C
-                // flip the same state.
-                HorizontalLayout {
-                    padding-top: 5px;
-                    padding-bottom: 5px;
-                    spacing: 4px;
-                    VRule { }
-                    Rectangle { width: 4px; }
-                    ZButton {
-                        text: "Clip";
-                        active: CanvasState.clipped;
-                        clicked => { root.menu-chosen("image.clip"); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, (CanvasState.clipped ? "Clip to canvas: on" : "Clip to canvas: off") + " — C", self.absolute-position.x - 120px, self.absolute-position.y + self.height + 6px); }
-                    }
-                }
             }
             HRule { }
 
