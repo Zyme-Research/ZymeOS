@@ -1056,6 +1056,103 @@ fn a_resize_previews_at_the_zoom_and_commits_full_resolution() {
     }
 }
 
+/// A resize of a layer with an adjustment ([162]) previews from its
+/// pixels adjusted once at the press: a frame shows them as they are,
+/// never adjusting them again. The release is the source resampled, as
+/// without, and the flatten exact.
+#[test]
+fn a_resize_previews_an_adjusted_layer_adjusted_once() {
+    for zoom in [0.3, 1.0] {
+        let (mut studio, source) = studio_to_resize(zoom);
+        let adjust =
+            zyme_format::Adjust { brightness: 25.0, contrast: 40.0, ..zyme_format::Adjust::hsl(60.0, -40.0, 0.0) };
+        if let Some(layer) = studio.piece.layer_mut() {
+            layer.props.adjust = adjust;
+        }
+        assert!(shows_the_flatten(&mut studio));
+        let adjusted = studio.piece.layer().map(|layer| layer.adjusted().into_owned()).expect("a layer");
+        let at = studio.piece.layer_rect();
+        let (sx, sy) = studio.camera.to_screen(at.x1 as f32, at.y1 as f32);
+        studio.pointer_down(sx, sy, false);
+        studio.pointer_moved(sx + 90.0 * zoom, sy + 60.0 * zoom);
+        assert!(studio.frame().is_some());
+        let layer = studio.piece.layer().expect("a layer");
+        assert_eq!(layer.props.adjust, adjust, "the adjustment stays");
+        assert!(*layer.adjusted() == *layer.pixels(), "at {zoom}×: the preview isn't adjusted again");
+        if zoom >= 1.0 {
+            // At 1× the preview is the adjusted pixels resampled, where
+            // it's in the view.
+            let want = scale::resample(&adjusted, 390, 300, None);
+            let [vx0, vy0, vx1, vy1] = studio.camera.seen().expect("a view");
+            let during = studio.piece.layer_rect();
+            let seen = |x: u32, y: u32| {
+                let (cx, cy) = ((during.x0 + x as i32) as f32, (during.y0 + y as i32) as f32);
+                cx >= vx0 && cy >= vy0 && cx + 1.0 <= vx1 && cy + 1.0 <= vy1
+            };
+            let pixels = layer.pixels();
+            assert!(
+                pixels.enumerate_pixels().filter(|&(x, y, _)| seen(x, y)).all(|(x, y, p)| p == want.get_pixel(x, y))
+            );
+        }
+        studio.pointer_up();
+        let layer = studio.piece.layer().expect("a layer");
+        assert!(*layer.pixels() == scale::resample(&source, 390, 300, None), "at {zoom}×: the release is the source");
+        assert_eq!(layer.props.adjust, adjust);
+        assert!(shows_the_flatten(&mut studio), "at {zoom}×: and shows exactly");
+    }
+}
+
+/// A Move holds the layers under what it moves flat, and the plain ones
+/// over it flat as one picture, for a layer alone and for a group
+/// ([162]): a frame is within rounding of the flatten, and once let go
+/// the view is the flatten exactly.
+#[test]
+fn a_move_holds_the_layers_under_and_over_it() {
+    let mut rng = fastrand::Rng::with_seed(162);
+    let mut noisy = |alpha: bool| {
+        RgbaImage::from_fn(300, 240, |_, _| {
+            image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), if alpha { rng.u8(..) } else { 255 }])
+        })
+    };
+    for group in [false, true] {
+        let mut studio = undoable(Cap::DEFAULT);
+        studio.camera.set_view(900.0, 800.0);
+        studio.tool = Kind::Move;
+        for (i, at) in [(500, 700), (550, 750), (600, 800), (650, 850)].into_iter().enumerate() {
+            studio.piece.place(format!("n{i}"), noisy(i > 0), String::new());
+            if let Some(layer) = studio.piece.layer_mut() {
+                (layer.props.x, layer.props.y) = at;
+                layer.props.opacity = if i == 3 { 0.6 } else { 1.0 };
+                layer.props.adjust = zyme_format::Adjust::hsl(30.0 * i as f32, 0.0, 0.0);
+            }
+        }
+        studio.piece.choose(1);
+        if group {
+            assert!(studio.piece.pick(2));
+        }
+        assert!(shows_the_flatten(&mut studio));
+        studio.press(700.0, 900.0);
+        assert!(studio.piece.holds_below() && studio.piece.holds_above(), "group {group}: both held");
+        for i in 1..=4 {
+            studio.moved(700.0 + 23.0 * i as f32, 900.0 - 17.0 * i as f32);
+            studio.frame();
+            let flat = zyme_format::flatten(&studio.piece.doc);
+            // In premultiplied terms: a colour at little alpha shows little.
+            let near = studio.piece.flat().pixels().zip(flat.pixels()).all(|(a, b)| {
+                let alpha = a[3].abs_diff(b[3]) <= 2;
+                alpha
+                    && (0..3).all(|i| {
+                        (u32::from(a[i]) * u32::from(a[3])).abs_diff(u32::from(b[i]) * u32::from(b[3])) <= 2 * 255
+                    })
+            });
+            assert!(near, "group {group}: a frame is the flatten, to within rounding");
+        }
+        studio.release();
+        assert!(!studio.piece.holds_above());
+        assert!(shows_the_flatten(&mut studio), "group {group}: the release is exact");
+    }
+}
+
 /// [64]'s case, measured as [58]'s warp: a corner of a noisy 1000 px and
 /// 2000 px square layer dragged out, in a 1000 × 860 view at its fit and
 /// at 1×: the press, one step of the drag (the move, its frame and what
@@ -4338,5 +4435,83 @@ fn adjustment_timing() {
         eprintln!(
             "{effect:?}: flatten {full:.0} ms, press {press:.0} ms, painting {frame:.1} ms a frame, release {release:.0} ms; settings drag {drag:.1} ms a frame, settle {settle:.0} ms"
         );
+    }
+}
+
+/// Times Move on a 4096² canvas ([162]): a 2048² noisy layer over a
+/// full-canvas picture and four half-clear 2048² layers, under four more,
+/// with no adjustment, an HSL and a brightness/contrast, in a 1000 × 860
+/// view at its fit. For each: a frame of a corner handle dragged out, of
+/// a plain move, and of a group's move (it and the layer over it), each
+/// with what hangs off the canvas. Run in release:
+/// `cargo test --release -p zyme-canvas -- --ignored --nocapture move_timing`.
+#[test]
+#[ignore = "a timing, not a check"]
+fn move_timing() {
+    let ms = |start: std::time::Instant| start.elapsed().as_secs_f64() * 1000.0;
+    let (side, half) = (4096, 2048);
+    let steps = 20;
+    let adjusts = [
+        ("none", zyme_format::Adjust::default()),
+        ("HSL", zyme_format::Adjust::hsl(40.0, -30.0, 10.0)),
+        ("B/C", zyme_format::Adjust { brightness: 20.0, contrast: 30.0, ..zyme_format::Adjust::default() }),
+    ];
+    for (named, adjust) in adjusts {
+        let mut studio = Canvas::new(&Kind::ALL, Counted::default(), (side, side)).with_undo(Cap::DEFAULT);
+        studio.transforms = true;
+        studio.camera.set_view(1000.0, 860.0);
+        studio.camera.fit();
+        let picture = RgbaImage::from_fn(side, side, |x, y| {
+            image::Rgba([(x % 256) as u8, (y % 256) as u8, ((x ^ y) % 256) as u8, 255])
+        });
+        studio.piece.place("picture".to_owned(), picture, String::new());
+        let striped = |shade: u8| {
+            RgbaImage::from_fn(half, half, |x, _| image::Rgba([shade, 40, 90, if x % 2 == 0 { 0 } else { 160 }]))
+        };
+        for shade in 0..4 {
+            studio.piece.place(format!("under {shade}"), striped(40 * shade), String::new());
+        }
+        let mut rng = fastrand::Rng::with_seed(64);
+        let noisy = RgbaImage::from_fn(half, half, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+        studio.piece.place("noisy".to_owned(), noisy, String::new());
+        for shade in 0..4 {
+            studio.piece.place(format!("over {shade}"), striped(200 - 40 * shade), String::new());
+        }
+        studio.piece.choose(5);
+        if let Some(layer) = studio.piece.layer_mut() {
+            layer.props.adjust = adjust;
+        }
+        studio.piece.touch(studio.piece.bounds());
+        studio.piece.redraw();
+        drop(studio.piece.overhang());
+        studio.tool = Kind::Move;
+        let time = |studio: &mut Studio, from: (f32, f32), by: (f32, f32)| {
+            let start = std::time::Instant::now();
+            studio.press(from.0, from.1);
+            let mut shown = studio.frame();
+            let press = ms(start);
+            let start = std::time::Instant::now();
+            for i in 1..=steps {
+                studio.moved(from.0 + by.0 * i as f32, from.1 + by.1 * i as f32);
+                shown = studio.frame().or(shown);
+                drop(studio.piece.overhang());
+            }
+            let step = ms(start) / f64::from(steps);
+            let start = std::time::Instant::now();
+            studio.release();
+            shown = studio.frame().or(shown);
+            drop((shown, studio.piece.overhang()));
+            (press, step, ms(start))
+        };
+        let at = studio.piece.layer_rect();
+        let (press, resize, release) = time(&mut studio, (at.x1 as f32, at.y1 as f32), (12.0, 9.0));
+        eprintln!("{named}: resize press {press:.0} ms, {resize:.1} ms a frame, release {release:.0} ms");
+        let at = studio.piece.layer_rect();
+        let middle = ((at.x0 + at.x1) as f32 / 2.0, (at.y0 + at.y1) as f32 / 2.0);
+        let (press, moving, release) = time(&mut studio, middle, (-15.0, -10.0));
+        eprintln!("{named}: move press {press:.0} ms, {moving:.1} ms a frame, release {release:.0} ms");
+        studio.piece.pick(6);
+        let (press, group, release) = time(&mut studio, middle, (10.0, 12.0));
+        eprintln!("{named}: group move press {press:.0} ms, {group:.1} ms a frame, release {release:.0} ms");
     }
 }

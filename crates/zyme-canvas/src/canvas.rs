@@ -102,6 +102,11 @@ enum Stroke {
         /// source averaged down near it.
         scale: f32,
         small: Option<RgbaImage>,
+        /// The layer has an adjustment ([162]): `small` is the source
+        /// through it, made once at the press (and averaged down, where
+        /// that gains), so a frame never adjusts the layer again. The
+        /// release resamples `source`, as without.
+        adjusted: bool,
         /// The rectangle under the hand, and whether the layer shows it yet.
         to: Rect,
         stale: bool,
@@ -198,6 +203,9 @@ struct Posed {
     /// The source (and its mask) averaged down near the display scale.
     small: Option<RgbaImage>,
     mask_small: Option<RgbaImage>,
+    /// As a resize's ([162]): the layer has an adjustment, and `small` is
+    /// the source through it.
+    adjusted: bool,
 }
 
 impl Posing {
@@ -1180,9 +1188,16 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             self.handles_hidden = !self.piece.selected().into_iter().any(|index| self.piece.shows_at(index, x, y));
         }
         // Every tool but a group's Move changes only the current layer, so
-        // the ones under it stay flat for the whole gesture.
-        if !group {
+        // the ones under it stay flat for the whole gesture; a group's Move
+        // keeps those under its lowest layer flat ([162]). A Move keeps the
+        // ones over what it moves flat too, as one picture laid on top.
+        if group {
+            self.piece.hold_group();
+        } else {
             self.piece.hold_below();
+        }
+        if kind == Kind::Move {
+            self.piece.hold_above();
         }
         if kind.is_brush() {
             self.drag(x, y);
@@ -1505,6 +1520,31 @@ type Held = (Option<Bend>, Option<zyme_format::Mask>);
 
 /// A mask's stand-in, previewed at a smaller size, stretched back to the
 /// layer's `width` × `height` and read back as a mask.
+/// `source` through `layer`'s adjustment, as a flatten shows it, if it has
+/// one: made once at a Move's press for its previews ([162]). `own`: the
+/// source is the layer's pixels, whose kept adjusted pixels it copies.
+fn through_adjust(layer: &zyme_format::Layer, source: &RgbaImage, own: bool) -> Option<RgbaImage> {
+    if layer.props.adjust.is_none() {
+        return None;
+    }
+    if own {
+        return Some(layer.adjusted().into_owned());
+    }
+    let mut stand = zyme_format::Layer::new(String::new(), source.clone());
+    stand.props.adjust = layer.props.adjust;
+    Some(stand.adjusted().into_owned())
+}
+
+/// A Move's preview into `layer`: `preview` as its pixels, through its
+/// adjustment already (`adjusted`, [162]) or not.
+fn show_preview(layer: &mut zyme_format::Layer, preview: RgbaImage, adjusted: bool) {
+    if adjusted {
+        layer.set_adjusted_pixels(preview);
+    } else {
+        layer.set_pixels(preview);
+    }
+}
+
 fn stand_in(preview: &RgbaImage, width: u32, height: u32) -> image::GrayImage {
     if preview.dimensions() == (width, height) {
         return mask::read_back(preview);

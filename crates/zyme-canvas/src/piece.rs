@@ -93,8 +93,20 @@ pub struct Piece {
     /// copies this in and composites from the current layer up. Allocated at
     /// the first gesture and reused for every later one.
     below: RgbaImage,
-    /// The layer `below` lies under, while it's kept.
+    /// The layer `below` lies under, while it's kept: the current one, or
+    /// the lowest of a group's Move ([162]).
     below_of: Option<usize>,
+    /// The flatten of every layer over the ones a Move is moving, onto
+    /// clear, the canvas's size, as a layer of its own, while that Move
+    /// holds it (`hold_above`): a frame composites it over the moving
+    /// layers rather than every layer above them ([162]). Allocated at
+    /// the first Move and reused.
+    above: Layer,
+    /// The lowest layer in `above`, while it's kept, and where those
+    /// layers cover the canvas: what's drawn there from it joins `coarse`,
+    /// drawn exactly again once it's let go, as `effected`'s is.
+    above_of: Option<usize>,
+    above_covers: Rect,
     /// Each layer's pixels as an image of their own, by index, made when the
     /// layer first hangs off the canvas and again after its pixels change:
     /// what shows of it past the edge, under the crop matte. Each with the
@@ -370,6 +382,9 @@ impl Piece {
             adjusting_effect: None,
             below: RgbaImage::new(0, 0),
             below_of: None,
+            above: Layer::new(String::new(), RgbaImage::new(0, 0)),
+            above_of: None,
+            above_covers: Rect::sized(0, 0, 0, 0),
             loose: Vec::new(),
             landed: None,
             grown: None,
@@ -444,6 +459,7 @@ impl Piece {
             self.flat = RgbaImage::new(width, height);
             self.views = [SharedPixelBuffer::new(width, height), SharedPixelBuffer::new(width, height)];
             self.below = RgbaImage::new(0, 0);
+            self.above.set_pixels(RgbaImage::new(0, 0));
         }
         let all = self.bounds();
         self.behind = [all; 2];
@@ -829,11 +845,65 @@ impl Piece {
         (factor > 1).then(|| Effected::of(&self.below, effect, factor)).flatten()
     }
 
+    /// Flattens the layers under the lowest of a group's Move into
+    /// `below` ([162]): its frames then composite from there up, not the
+    /// whole stack.
+    pub(crate) fn hold_group(&mut self) {
+        if let Some(lowest) = self.gesture_layers().into_iter().min() {
+            self.hold_under_at(lowest);
+        }
+    }
+
+    /// Flattens the layers over the ones a Move moves into `above`, while
+    /// the layers under them are held (`hold_below`, `hold_group`), so a
+    /// frame composites only the moving layers and one picture over them
+    /// ([162]). Only when every layer shown above is plain (normal blend,
+    /// no adjustment layer): those composite onto clear and then over the
+    /// rest as they would have one by one, to within rounding, which the
+    /// release's exact redraw (`drop_below`) takes out.
+    pub(crate) fn hold_above(&mut self) {
+        self.above_of = None;
+        let Some(top) = self.gesture_layers().into_iter().max() else { return };
+        if self.below_of.is_none() || top + 1 >= self.doc.layers.len() {
+            return;
+        }
+        let shown = |layer: &&Layer| layer.props.visible && layer.props.opacity > 0.0;
+        let over = &self.doc.layers[top + 1..];
+        if over.iter().filter(shown).any(|layer| layer.is_adjustment() || layer.props.blend != Blend::Normal) {
+            return;
+        }
+        let covers = (top + 1..self.doc.layers.len())
+            .filter(|&index| self.doc.layers.get(index).is_some_and(|layer| shown(&layer)))
+            .fold(Rect::sized(0, 0, 0, 0), |covers, index| covers.union(self.rect_of(index)))
+            .clip(self.doc.width, self.doc.height);
+        if covers.is_empty() {
+            return;
+        }
+        let size = self.size();
+        let mut pixels = std::mem::take(self.above.pixels_mut());
+        if pixels.dimensions() == size {
+            pixels.fill(0);
+        } else {
+            pixels = RgbaImage::new(size.0, size.1);
+        }
+        zyme_format::composite_area(&self.doc.layers[top + 1..], &mut pixels, area(covers, size));
+        self.above.set_pixels(pixels);
+        self.above_of = Some(top + 1);
+        self.above_covers = covers;
+    }
+
     /// Flattens the layers under the current one into `below` (`hold_below`
     /// without the averaged-down effect).
     fn hold_under(&mut self) {
+        if let Some(current) = self.current {
+            self.hold_under_at(current);
+        }
+    }
+
+    /// Flattens the layers under layer `lowest` into `below`.
+    fn hold_under_at(&mut self, lowest: usize) {
         self.effected = None;
-        let Some(current) = self.current.filter(|&current| current < self.doc.layers.len()) else { return };
+        let Some(current) = Some(lowest).filter(|&lowest| lowest < self.doc.layers.len()) else { return };
         let size = self.size();
         if self.below.dimensions() == size {
             self.below.fill(0);
@@ -853,9 +923,16 @@ impl Piece {
     /// under it. Its buffer stays for the next gesture.
     pub(crate) fn drop_below(&mut self) {
         self.below_of = None;
+        self.above_of = None;
         // What was drawn from an averaged-down effect is drawn exactly.
         self.effected = None;
         self.exact = self.exact.union(std::mem::replace(&mut self.coarse, Rect::sized(0, 0, 0, 0)));
+    }
+
+    /// Stops using `above`; what was drawn from it is drawn exactly once
+    /// `below` goes too, as `coarse` is.
+    fn drop_above(&mut self) {
+        self.above_of = None;
     }
 
     /// What's been flattened so far: what the view shows, on the canvas.
@@ -867,6 +944,12 @@ impl Piece {
     #[cfg(test)]
     pub(crate) fn holds_below(&self) -> bool {
         self.below_of.is_some()
+    }
+
+    /// The layers over a Move are held flat as one picture ([162]).
+    #[cfg(test)]
+    pub(crate) fn holds_above(&self) -> bool {
+        self.above_of.is_some()
     }
 
     pub fn layer(&self) -> Option<&Layer> {
@@ -1521,6 +1604,11 @@ impl Piece {
                 (twin.props.x, twin.props.y) = at;
                 if self.below_of.is_some_and(|below_of| index < below_of) {
                     self.drop_below();
+                }
+                // One in the flatten held over the move: it's let go, and
+                // the frames composite every layer above again.
+                if self.above_of.is_some_and(|above_of| index >= above_of) {
+                    self.drop_above();
                 }
                 self.touch(old.union(self.rect_of(index)));
             }
@@ -2289,21 +2377,22 @@ impl Piece {
     /// what shows of it past the canvas's edge, stretched to its size: a warp
     /// being dragged shows its preview there as it is, without making an
     /// image of the whole layer.
-    pub(crate) fn repixeled_as(&mut self, shown: &RgbaImage) {
+    pub(crate) fn repixeled_as(&mut self, shown: &RgbaImage, adjusted: bool) {
         if let Some(current) = self.current {
-            self.repixeled_as_at(current, shown);
+            self.repixeled_as_at(current, shown, adjusted);
         }
     }
 
     /// Layer `index`'s pixels stand for `shown`, as `repixeled_as` for the
-    /// current one.
-    pub(crate) fn repixeled_as_at(&mut self, current: usize, shown: &RgbaImage) {
+    /// current one. `adjusted`: `shown` is through the layer's adjustment
+    /// already (a Move's preview, [162]).
+    pub(crate) fn repixeled_as_at(&mut self, current: usize, shown: &RgbaImage, adjusted: bool) {
         if self.loose.len() < self.doc.layers.len() {
             self.loose.resize(self.doc.layers.len(), None);
         }
         let Some(hsl) = self.doc.layers.get(current).map(|layer| layer.props.adjust) else { return };
         // Through the layer's HSL, as the canvas shows it ([122]).
-        let image = if hsl.is_none() {
+        let image = if adjusted || hsl.is_none() {
             loose_image(shown)
         } else {
             let mut adjusted = shown.clone();
@@ -2473,22 +2562,29 @@ impl Piece {
         }
         self.keep_adjusted();
         let size = self.size();
-        match self.below_of.filter(|&below_of| Some(below_of) == self.current) {
-            Some(current) => self.flatten_held(current, changed.clip(size.0, size.1)),
+        // Held under the current layer, or under the lowest of a group's
+        // Move ([162]).
+        let lowest = if self.gesture { self.gesture_layers().into_iter().min() } else { None };
+        match self.below_of.filter(|&below_of| Some(below_of) == self.current || Some(below_of) == lowest) {
+            Some(held) => self.flatten_held(held, changed.clip(size.0, size.1)),
             None => zyme_format::flatten_area(&self.doc, &mut self.flat, area(changed, size)),
         }
     }
 
-    /// Flattens `changed` (inside the canvas) from `below` and the current
-    /// layer up. A blur adjustment layer ([133]) among them reads what's
+    /// Flattens `changed` (inside the canvas) from `below` and layer
+    /// `held` (the current one, or a group's lowest) up. A blur adjustment
+    /// layer ([133]) among them reads what's
     /// under it past `changed`, so `below` is laid in that far too for
     /// the flatten, and what `flat` held there is put back after. With an
     /// averaged-down effect at hand (`effected`), the current layer is
     /// mixed in from it, and the flatten goes on from the layer above.
-    fn flatten_held(&mut self, current: usize, changed: Rect) {
+    /// With the layers over a Move held in `above` ([162]), the flatten
+    /// stops under them and lays `above` on top.
+    fn flatten_held(&mut self, held: usize, changed: Rect) {
         let size = self.size();
-        let from = if self.effected.is_some() { current + 1 } else { current };
-        let grown = changed.grown(reach(&self.doc.layers[from..])).clip(size.0, size.1);
+        let from = if self.effected.is_some() { held + 1 } else { held };
+        let to = self.above_of.unwrap_or(self.doc.layers.len()).max(from);
+        let grown = changed.grown(reach(&self.doc.layers[from..to])).clip(size.0, size.1);
         let kept = (grown != changed).then(|| crop(&self.flat, grown));
         let stride = size.0 as usize * 4;
         let span = grown.x0 as usize * 4..grown.x1 as usize * 4;
@@ -2496,11 +2592,15 @@ impl Piece {
         for (onto, from) in rows.skip(grown.y0 as usize).take((grown.y1 - grown.y0) as usize) {
             onto[span.clone()].copy_from_slice(&from[span.clone()]);
         }
-        if let (Some(effected), Some(layer)) = (&self.effected, self.doc.layers.get(current)) {
+        if let (Some(effected), Some(layer)) = (&self.effected, self.doc.layers.get(held)) {
             mix_effected(&mut self.flat, layer, effected, grown);
             self.coarse = self.coarse.union(changed);
         }
-        zyme_format::composite_area(&self.doc.layers[from..], &mut self.flat, area(changed, size));
+        zyme_format::composite_area(&self.doc.layers[from..to], &mut self.flat, area(changed, size));
+        if self.above_of.is_some() {
+            zyme_format::composite_area(std::slice::from_ref(&self.above), &mut self.flat, area(changed, size));
+            self.coarse = self.coarse.union(changed.intersect(self.above_covers));
+        }
         if let Some(kept) = kept {
             restore(&mut self.flat, &kept, grown, changed);
         }

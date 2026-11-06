@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [162] #269 — Z: fast Move and resize on layers with HSL or brightness/contrast (2026-11-06)
+What: a resize, turn or distort previews from the layer's pixels adjusted once at the press, never re-adjusted a frame; a Move holds the layers under it (a group's too) and the plain ones over it flat.
+At 4096², a 2048² resize frame went 20/49/31 ms (none/HSL/B/C) to 13 ms for all three; a group's Move 31 to 15 ms (`move_timing`, numbers in `core/canvas.md`).
+Where: feature/162-fast-move
+Choices:
+- The cost was the adjustment, not the image upload: a resize's enlarged preview was HSL-shifted per pixel in the flatten and its overhang again on one thread. The fix marks a preview as already adjusted (`zyme_format::Layer::set_adjusted_pixels`, `zyme-format` 0.10.0), not zeroing the props (the sliders would jump).
+- The layers over a Move are cached as one picture only when all shown are normal blend with no adjustment layer among them; over-compositing is associative only to within rounding, so what was drawn from it joins `coarse` and is drawn exactly at the release (about 27 ms once).
+- A group's Move holds `below` under its lowest layer; layers between members composite live. Twins moving into the cached layers let the cache go.
+- Preview resolution unchanged (the display scale); the preview is the adjusted pixels resampled, the release the real pixels resampled, so undo, the kept pose and the release's pixels are as before. Warp's preview is left as it was (not Move).
+- Fix in zyme-canvas (0.26.1) and zyme-format, nothing in Z; `apps/z.md` drops "a group's Move flattens the whole stack".
+Files: crates/zyme-format/src/lib.rs, crates/zyme-canvas/src/{piece.rs,canvas.rs,canvas/poses.rs,canvas/previews.rs,canvas/tests.rs}, core/canvas.md, apps/z.md, components.md
+
 ## [161] #268 — Files: no hidden-files button; Ctrl+H toggles them (2026-11-06)
 What: removed the `hidden` button from Files' toolbar (and the `show-hidden` property only it read); Ctrl+H, already bound, still shows and hides dotfiles, off by default.
 Where: fix/161-hidden-button

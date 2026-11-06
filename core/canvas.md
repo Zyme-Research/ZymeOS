@@ -34,6 +34,7 @@ updated: 2026-11-06
 - **Held keys come from the window's key events on Qt** (`CanvasState.modifier-key`, `keys::modifier_key`, a Caps Lock release letting Shift go) and from winit's modifiers on the fallback (#176, 0.16.0).
 - **Repeated transforms don't compound blur:** a layer's `Pose` (or its warp lattice) is kept beside it and mapped once at the release.
 - **Redraws keep each shown layer's adjusted pixels** (`zyme_format::Layer::keep_adjusted`) except the ones a gesture is changing, which are adjusted only where they're painted.
+- **A Move's frame draws only what moves** ([162]): the layers under what it moves are held flat (`hold_below`, and for a group under its lowest layer, `hold_group`), and the plain layers over it (normal blend, no adjustment layer among them) are held flat as one picture laid on top (`hold_above`). Over-compositing is associative to within rounding, so what was drawn from that picture is drawn exactly once the Move is let go, as an averaged-down blur's is (`coarse`); the release's pixels, undo and kept pose are as before. A resize, turn or distort of a layer with an adjustment previews from its pixels adjusted once at the press (`zyme_format::Layer::set_adjusted_pixels`, `zyme-format` 0.10.0): a frame never adjusts it again, and the release maps the real pixels. The preview stays at the display scale, as before. *A resize on an HSL layer adjusted the whole enlarged preview every frame, and its overhang again on one thread; a group's Move flattened the whole stack.*
 - **A blur adjustment reaching past `EXACT_REACH` (24 px)** is mixed in from an averaged-down effect while its mask is painted, and drawn exactly at the release. A settings drag draws a blur averaged down near the display scale. HSV and Noise are drawn exactly as they move.
 - **A blur of radius 8 or more is three box blurs** (`zyme-format` 0.9.1, [156]): extended boxes (Gwosdek et al.) with the Gaussian's variance, in integers so an area matches the whole, threaded in bands across and strips down; within 4 bytes a channel of the exact kernel, which still draws radii under 8. A full flatten costs about the same at any radius (table below). *Settles [133]'s open question on the exact blur's cost.*
 - **Noise lays one ±90 grey offset per canvas pixel** (white noise; strength 0.15, Zyme Draw's own; #211, [128]). *Slint's Qt renderer and femtovg scale bilinearly, so pixel grain already shows a grain per screen pixel at about ⅔ amplitude at zoom 0.38–0.45 (½ at exactly 0.5), measured through Qt 6 offscreen. Blue noise cancels more in that 2 × 2 mix.*
@@ -81,6 +82,7 @@ updated: 2026-11-06
 - Adjustment layers (#118, [133], 0.21.0).
 - Renaming a layer (#119, [140], 0.22.0).
 - The greyscale mask Brush and its greys; Restore gone (#255, [153], 0.25.0).
+- A fast Move: the layers under and over it held flat, a resize's adjustment made once (#269, [162], 0.26.1).
 
 **Measured** (release, 4096², one picture layer, `adjustment_timing`, 24 cores, `zyme-format` threads capped at 8; flatten is a full redraw, painting a 600 px brush moving 40 px a frame, drag a settings change a frame at zoom 0.25), with the three boxes ([156]):
 
@@ -93,6 +95,16 @@ updated: 2026-11-06
 | HSV | 106 ms | 70 ms | 3.6 ms | — | 106 ms | 0 |
 
 Before, with the exact kernel at every radius (same machine, same run): flatten 608 ms at 10, 1.52 s at 24, 8.5 s at 100, 77.5 s at 400; settle 1.3 s, 2.4 s, 9.8 s, 79.5 s; release 0, 0, 110 ms, 850 ms. The rest unchanged.
+
+**Move** ([162], `move_timing`, release, 4096², same machine): a 2048² noisy layer over a full-canvas picture and four half-clear 2048² layers, under four more, in a 1000 × 860 view at its fit; a frame with what hangs off the canvas, before → after:
+
+| Adjustment on the layer | Resize a frame | Move a frame | Group's Move a frame (it and the layer over it) |
+|---|---|---|---|
+| None | 20.1 → 13.0 ms | 18.6 → 10.7 ms | 31.4 → 14.5 ms |
+| HSL | 48.8 → 13.4 ms | 18.1 → 11.5 ms | 29.6 → 14.9 ms |
+| Brightness/contrast | 30.7 → 13.0 ms | 19.5 → 10.6 ms | 28.4 → 14.7 ms |
+
+The press costs about 15 ms more (the layers over it flattened once), and a Move's release about 27 ms more (what was drawn from them, drawn exactly). Before the fix, a resize's frame on an HSL layer went 13 ms on the preview (its overhang adjusted on one thread) and 24 ms on the flatten (the shift per pixel); Move and a group's Move were never re-adjusted (their pixels don't change, so the kept adjusted pixels stand), they composited every layer above and, for the group, below. What's left of a frame is mostly copying `below` in and laying the view onto white; Qt's own cost per frame (`core/drag-and-drop.md` §6.10) isn't in these numbers.
 
 `EXACT_REACH` is 24 because the exact frame there was 10.7 ms ([133]); with the boxes a large blur's exact frame may now be cheap enough to raise it, untested.
 

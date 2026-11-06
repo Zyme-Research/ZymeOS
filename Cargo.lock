@@ -7052,7 +7052,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-canvas"
-version = "0.26.0"
+version = "0.26.1"
 dependencies = [
  "fastrand",
  "image",
@@ -7115,7 +7115,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-format"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "blake3",
  "image",

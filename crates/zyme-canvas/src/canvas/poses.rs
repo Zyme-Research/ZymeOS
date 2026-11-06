@@ -66,9 +66,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         let mask = layer.mask.clone();
         let mask_source =
             mask.as_ref().map(|mask| mask::proxy(mask.covering(source.width(), source.height()).pixels()));
+        // Previewed through its adjustment, made once here ([162]).
+        let shown = through_adjust(layer, &source, true);
         let bend = self.piece.take_bend();
         let scale = zoom.min(1.0);
-        let small = warp::shrink(&source, scale);
+        let adjusted = shown.is_some();
+        let small = warp::shrink(shown.as_ref().unwrap_or(&source), scale).or(shown);
         let mask_small = mask_source.as_ref().and_then(|mask| warp::shrink(mask, scale));
         Some(Stroke::Scale {
             handle,
@@ -81,6 +84,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             mask_small,
             scale,
             small,
+            adjusted,
             to: start,
             stale: false,
         })
@@ -113,9 +117,13 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                     (Pose::new(source, proxy), None)
                 }
             };
-            let small = transform::level(&pose.source, &start, scale);
+            // Previewed through its adjustment, made once here ([162]).
+            let shown = through_adjust(layer, &pose.source, held.is_none());
+            let adjusted = shown.is_some();
+            let small = transform::level(shown.as_ref().unwrap_or(&pose.source), &start, scale).or(shown);
             let mask_small = pose.mask.as_ref().and_then(|mask| transform::level(mask, &start, scale));
-            members.push(Posed { index, start, kept: held.is_some(), pose, held, at, mask, bend, small, mask_small });
+            let kept = held.is_some();
+            members.push(Posed { index, start, kept, pose, held, at, mask, bend, small, mask_small, adjusted });
         }
         if members.is_empty() {
             return None;

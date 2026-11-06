@@ -178,7 +178,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **Shapes:** the designer's brushes aren't in the picker unless copied into `~/Zyme/shapes`; no flip or feather of its own; the library is read on the UI thread.
 - **Transforms:** no numeric entry; no transform of a selection or a placed shape.
 - **Masks:** a warp's preview past the canvas's edge shows the layer unmasked until release. No Quick Mask, Select and Mask, or vector masks; the mask view is grey only. The Brush paints black or white only (no grey picker, no colour brush on pixels), its cursor doesn't change, and it wasn't driven by hand.
-- **Layers:** no auto-scroll while dragging rows (the panel doesn't scroll). Select ▸ All layers and Stamp visible have no key (the dispatcher declines Alt combinations). No key to delete layers; no linking or grouping. A group's Move flattens the whole stack every frame. A merge's undo doesn't relink twins. The opacity slider shows only the current layer's value.
+- **Layers:** no auto-scroll while dragging rows (the panel doesn't scroll). Select ▸ All layers and Stamp visible have no key (the dispatcher declines Alt combinations). No key to delete layers; no linking or grouping. A merge's undo doesn't relink twins. The opacity slider shows only the current layer's value.
 - **Tool bar:** only the tools are arranged; no dividers; Reset asks nothing.
 - **Drops:** the layer list takes none, no hover preview of where pictures land, none taken mid-stroke.
 - **Drag out:** the cursor inside the selection with Mod still shows the hand; several layers go as several files; a crash leaves the temporary folder behind.

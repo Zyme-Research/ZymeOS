@@ -337,14 +337,24 @@ fn adjust_image(pixels: &RgbaImage, shift: Shift) -> RgbaImage {
 
 /// A layer's pixels through its adjustment, kept with the adjustment they were made for
 /// (`Layer::keep_adjusted`), so a flatten reads them rather than adjusting
-/// each time. A cache: a copy of the layer starts without it, and two
-/// layers compare the same whatever they keep.
+/// each time; or the mark that the pixels themselves are already through
+/// it (`Layer::set_adjusted_pixels`, a gesture's preview). A cache: a copy
+/// of the layer starts without kept pixels (the mark goes with it), and
+/// two layers compare the same whatever they keep.
 #[derive(Default)]
-struct Adjusted(Option<Box<(Adjust, RgbaImage)>>);
+enum Adjusted {
+    #[default]
+    None,
+    Kept(Box<(Adjust, RgbaImage)>),
+    Already(Adjust),
+}
 
 impl Clone for Adjusted {
     fn clone(&self) -> Self {
-        Adjusted(None)
+        match self {
+            Adjusted::Already(adjust) => Adjusted::Already(*adjust),
+            Adjusted::None | Adjusted::Kept(_) => Adjusted::None,
+        }
     }
 }
 
@@ -356,7 +366,11 @@ impl PartialEq for Adjusted {
 
 impl fmt::Debug for Adjusted {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(if self.0.is_some() { "Adjusted(kept)" } else { "Adjusted(none)" })
+        f.write_str(match self {
+            Adjusted::None => "Adjusted(none)",
+            Adjusted::Kept(_) => "Adjusted(kept)",
+            Adjusted::Already(_) => "Adjusted(already)",
+        })
     }
 }
 
@@ -708,7 +722,7 @@ impl Layer {
             adjust: Adjust::default(),
             transform: Transform::IDENTITY,
         };
-        Layer { props, mask: None, pixels, chunk: None, adjusted: Adjusted::default(), effect: None }
+        Layer { props, mask: None, pixels, chunk: None, adjusted: Adjusted::None, effect: None }
     }
 
     /// A new adjustment layer ([132]) on a canvas `width` × `height`: its
@@ -775,16 +789,20 @@ impl Layer {
     pub fn keep_adjusted(&mut self) {
         let hsl = self.props.adjust;
         match hsl.shift() {
-            None => self.adjusted.0 = None,
+            None => self.adjusted = Adjusted::None,
             Some(_) if self.kept().is_some() => {}
-            Some(shift) => self.adjusted.0 = Some(Box::new((hsl, adjust_image(&self.pixels, shift)))),
+            Some(shift) => self.adjusted = Adjusted::Kept(Box::new((hsl, adjust_image(&self.pixels, shift)))),
         }
     }
 
     /// The kept pixels through the adjustment, if they were made for the adjustment it
     /// has now.
     fn kept(&self) -> Option<&RgbaImage> {
-        self.adjusted.0.as_deref().filter(|(hsl, _)| *hsl == self.props.adjust).map(|(_, pixels)| pixels)
+        match &self.adjusted {
+            Adjusted::Kept(kept) if kept.0 == self.props.adjust => Some(&kept.1),
+            Adjusted::Already(adjust) if *adjust == self.props.adjust => Some(&self.pixels),
+            _ => None,
+        }
     }
 
     /// Bakes the adjustment into the pixels, and it's 0 after: the layer shows the
@@ -814,7 +832,7 @@ impl Layer {
     /// The pixels, to change. The layer gets a new chunk on the next save.
     pub fn pixels_mut(&mut self) -> &mut RgbaImage {
         self.chunk = None;
-        self.adjusted.0 = None;
+        self.adjusted = Adjusted::None;
         &mut self.pixels
     }
 
@@ -822,7 +840,19 @@ impl Layer {
     /// on the next save.
     pub fn set_pixels(&mut self, pixels: RgbaImage) {
         self.chunk = None;
-        self.adjusted.0 = None;
+        self.adjusted = Adjusted::None;
+        self.pixels = pixels;
+    }
+
+    /// Replaces the pixels with ones already through the layer's adjustment
+    /// as it is now ([162]): a flatten shows them as they are, without
+    /// adjusting them again, until the pixels or the adjustment change. For
+    /// a gesture's preview made from the adjusted pixels, which a
+    /// [`Layer::set_pixels`] of the real ones then replaces: until it does,
+    /// [`Layer::pixels`] are these, and a save would write them adjusted.
+    pub fn set_adjusted_pixels(&mut self, pixels: RgbaImage) {
+        self.chunk = None;
+        self.adjusted = Adjusted::Already(self.props.adjust);
         self.pixels = pixels;
     }
 
@@ -1734,6 +1764,20 @@ mod tests {
         let mut fresh = doc.clone();
         fresh.layers[1].keep_adjusted();
         assert_eq!(flatten(&doc), flatten(&fresh));
+
+        // Pixels through the adjustment already ([162], a preview) show
+        // as they are, a copy of the layer too, until the pixels or the
+        // adjustment change.
+        let through = fresh.layers[1].adjusted().into_owned();
+        let mut already = fresh.clone();
+        already.layers[1].set_adjusted_pixels(through.clone());
+        assert_eq!(flatten(&already), flatten(&fresh), "not adjusted again");
+        assert_eq!(flatten(&already.clone()), flatten(&fresh), "nor in a copy");
+        already.layers[1].props.adjust = Adjust::hsl(-30.0, 0.0, 0.0);
+        assert!(*already.layers[1].adjusted() != through, "a new adjustment adjusts them");
+        already.layers[1].set_pixels(fresh.layers[1].pixels().clone());
+        already.layers[1].props.adjust = fresh.layers[1].props.adjust;
+        assert_eq!(flatten(&already), flatten(&fresh), "set again, adjusted as ever");
 
         // A reader before [122] sees no HSL; one after reads a manifest
         // without it as none.

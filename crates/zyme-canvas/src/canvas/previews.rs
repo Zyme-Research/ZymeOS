@@ -36,7 +36,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         } else {
             let reuse = std::mem::take(layer.pixels_mut());
             layer.set_pixels(warp::enlarge(&shown, width, height, reuse));
-            self.piece.repixeled_as(&shown);
+            self.piece.repixeled_as(&shown, false);
         }
         if let Some(layer) = self.piece.layer_mut() {
             (layer.props.x, layer.props.y) = (at.0 + dx, at.1 + dy);
@@ -50,10 +50,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// shows its preview. The rectangle is the release's, so the release
     /// changes only its sharpness.
     pub(super) fn preview_scale(&mut self) {
-        let Some(Stroke::Scale { source, small, mask_source, mask_small, scale, to, stale, .. }) = &mut self.stroke
+        let Some(Stroke::Scale { source, small, mask_source, mask_small, scale, adjusted, to, stale, .. }) =
+            &mut self.stroke
         else {
             return;
         };
+        let adjusted = *adjusted;
         if !std::mem::take(stale) {
             return;
         }
@@ -80,12 +82,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         let Some(layer) = self.piece.layer_mut() else { return };
         set_mask(layer, mask);
         if (pw, ph) == (width, height) {
-            layer.set_pixels(preview);
+            show_preview(layer, preview, adjusted);
             self.piece.repixeled();
         } else {
             let reuse = std::mem::take(layer.pixels_mut());
-            layer.set_pixels(warp::enlarge(&preview, width, height, reuse));
-            self.piece.repixeled_as(&preview);
+            show_preview(layer, warp::enlarge(&preview, width, height, reuse), adjusted);
+            self.piece.repixeled_as(&preview, adjusted);
         }
         if let Some(layer) = self.piece.layer_mut() {
             (layer.props.x, layer.props.y) = (to.x0, to.y0);
@@ -119,24 +121,24 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                     at(y1, rect.y0, ph, height).ceil() as u32 + 1,
                 ]
             });
-            let (preview, _) =
-                transform::render(member.small.as_ref().unwrap_or(&member.pose.source), &to, scale, window);
+            let from = member.small.as_ref().unwrap_or(&member.pose.source);
+            let (preview, _) = transform::render(from, &to, scale, window);
             // The mask maps with the pixels.
             let mask = member.pose.mask.as_ref().map(|mask| {
                 let (shown, _) = transform::render(member.mask_small.as_ref().unwrap_or(mask), &to, scale, window);
                 stand_in(&shown, width, height)
             });
-            let index = member.index;
+            let (index, adjusted) = (member.index, member.adjusted);
             let old = self.piece.rect_of(index);
             let Some(layer) = self.piece.doc.layers.get_mut(index) else { continue };
             set_mask(layer, mask);
             if preview.dimensions() == (width, height) {
-                layer.set_pixels(preview);
+                show_preview(layer, preview, adjusted);
                 self.piece.repixeled_at(index);
             } else {
                 let reuse = std::mem::take(layer.pixels_mut());
-                layer.set_pixels(warp::enlarge(&preview, width, height, reuse));
-                self.piece.repixeled_as_at(index, &preview);
+                show_preview(layer, warp::enlarge(&preview, width, height, reuse), adjusted);
+                self.piece.repixeled_as_at(index, &preview, adjusted);
             }
             if let Some(layer) = self.piece.doc.layers.get_mut(index) {
                 (layer.props.x, layer.props.y) = (rect.x0, rect.y0);
