@@ -624,6 +624,12 @@ export component App inherits AppWindow {
     in property <[SizePreset]> presets;
     // Select ▸ Feather…'s sheet (and Shift+F6): the radius is `feather`.
     in-out property <bool> feather-open;
+    // The close sheet: the window was asked to close (its close button, or
+    // the session powering off) while the piece isn't saved. Save closes once
+    // it's written, Don't save closes, Cancel (or Esc) keeps Z open.
+    in-out property <bool> closing-open;
+    callback closing-save();
+    callback closing-discard();
     // The Adjust section ([122], [131]): the current layer's hue
     // (−180–180°), saturation, lightness, brightness and contrast
     // (−100–100), whole numbers.
@@ -744,6 +750,11 @@ export component App inherits AppWindow {
     callback close-feather-sheet();
     close-feather-sheet => {
         root.feather-open = false;
+        keys.focus();
+    }
+    callback close-closing-sheet();
+    close-closing-sheet => {
+        root.closing-open = false;
         keys.focus();
     }
     // The Adjust section's values moved (live, no undo step yet) and let
@@ -2288,6 +2299,80 @@ export component App inherits AppWindow {
                                 clicked => {
                                     root.feather-accepted();
                                     root.close-feather-sheet();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The close sheet, modal as the feather sheet is: Enter saves, Esc
+        // keeps Z open.
+        if root.closing-open: TouchArea {
+            scroll-event(event) => { accept }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: max(52px, (parent.height - self.height) / 2);
+                width: 360px;
+                height: closing-sheet.preferred-height;
+                background: Theme.ground;
+                border-width: Theme.hairline;
+                border-color: Theme.line;
+
+                TouchArea { }
+
+                FocusScope {
+                    init => { self.focus(); }
+                    key-pressed(event) => {
+                        if event.text == Key.Escape {
+                            root.close-closing-sheet();
+                            return accept;
+                        }
+                        if event.text == Key.Return {
+                            root.close-closing-sheet();
+                            root.closing-save();
+                            return accept;
+                        }
+                        accept
+                    }
+
+                    closing-sheet := VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+
+                        Label {
+                            text: "UNSAVED PIECE";
+                        }
+                        HRule { }
+                        Text {
+                            text: "This piece isn't saved. Save it before Z closes?";
+                            wrap: word-wrap;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                        }
+                        HRule { }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+                            ZButton {
+                                text: "Cancel";
+                                clicked => { root.close-closing-sheet(); }
+                            }
+                            ZButton {
+                                text: "Don't save";
+                                clicked => {
+                                    root.close-closing-sheet();
+                                    root.closing-discard();
+                                }
+                            }
+                            ZButton {
+                                text: "Save";
+                                active: true;
+                                clicked => {
+                                    root.close-closing-sheet();
+                                    root.closing-save();
                                 }
                             }
                         }

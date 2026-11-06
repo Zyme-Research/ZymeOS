@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux, mac, windows
 connects: [distro, files, app-template, drag-and-drop, thumbnails, design-system]
-updated: 2026-11-04
+updated: 2026-11-05
 ---
 
 # Shell
@@ -23,6 +23,7 @@ updated: 2026-11-04
 - **One `ShellState` global, owned by Rust,** copied to every surface and kept in step. The Slint side only asks.
 - **The start-menu shortcut belongs to the compositor.** The session binds Ctrl+Space to `pkill -USR1 -x zyme-shell`; SIGUSR1 toggles the menu in either shape. Settings ▸ Windows & keys changes the key (`[command] binding_start` in the generated config), never what it runs ([148]).
 - **Apps are found by `.desktop` files** in the XDG data directories; only entries with `X-Zyme-Glyph` are listed. *An app appears in the start menu by being installed.* The shell starts apps as child processes, reaped once a second.
+- **Power off and Restart, in the start menu** ([151], #253, 0.11.0): a Power section at its bottom, under its own line, in the Linux session only (`--panels`; the window shape is the contained world and the dev view, where they'd end the host). **No Log out:** one person per machine, the default user `user`. Each item first shows a confirm sheet in the list's place ("Power off? Open windows will close.", the action and Cancel; Enter confirms, Esc and Cancel back out to the menu). Confirmed, the menu closes, every window gets the usual close request through `wlr-foreign-toplevel-management` (so Z, with an unsaved piece, asks to save), and once none is left the shell runs `systemctl poweroff` or `systemctl reboot`, which logind allows the active local user with no password (`src/power.rs`). *Windows that stay open after 60 s mean an app's prompt was cancelled or the app ignores the request; the shell then gives up, saying so on stderr, rather than end unsaved work.*
 - **An app's `.desktop` name is its `app_id`** (or its `StartupWMClass`, since 0.9.1), so windows match their glyphs.
 - **A full-width taskbar in the shape of Windows 10's,** 44px, the Zyme logo as the start button at bottom left. **Nothing is pinned:** a cell exists only while its app has a window.
 - **The taskbar follows the compositor's window list** (`wlr-foreign-toplevel-management`): one cell per app, the rule marking focus, a click focusing the app's newest window. Where the protocol is missing (macOS, Windows, X11) it tracks the processes the shell started. *The contained world has no compositor, so it needs that path anyway.*
@@ -46,7 +47,8 @@ updated: 2026-11-04
 - The top bar's workspaces are static cells; the compositor runs one workspace.
 - **Ctrl doesn't make a copy under Wayfire** for drops from a file manager (`core/drag-and-drop.md` §4).
 - The window shape takes no drops (winit has none on Wayland).
-- The shutdown ritual: the machine's own way of ending a session, distinct from quitting.
+- The shutdown ritual: the machine's own way of ending a session, distinct from quitting. The plain Power off and Restart (§2) ship now; a ritual can wrap them later.
+- A Power off that gives up (a window stayed open) says so only on stderr; the session has no notifications yet.
 - Slint's licence for the contained world if that ships closed (GPLv3 fits the ISO).
 
 ## 5. Ideas
@@ -66,7 +68,7 @@ updated: 2026-11-04
 
 - **Wallpaper.** Zyme's own picture (`ui/assets/wallpaper.png`, `cover`) until Settings ▸ Background sets a picture (fitted Fill, Fit, Centre or Tile) or a plain colour; it follows `settings.json` live (0.10.0).
 
-- **Start menu.** A 380px panel standing on the taskbar at bottom left, opened by the logo or Ctrl+Space, Up/Down/Enter to pick, typing filters; an overlay surface holding the keyboard while open.
+- **Start menu.** A 380px panel standing on the taskbar at bottom left, opened by the logo or Ctrl+Space, Up/Down/Enter to pick, typing filters; an overlay surface holding the keyboard while open. In the session, POWER at its bottom: Power off and Restart, each asked first (§2).
 - **Top bar.** 44px: workspace micro cells (static) and the mono clock.
 - **Taskbar.** One cell per app with an open window, two-letter mono glyphs, the focused app marked by a 3px rule, a hover tag above.
 - **Desktop icons.** The launcher first (Files' glyph `Fi`, labelled Files; Open runs `zyme-files ~/Zyme`; saved under `"library"` in the layout, an old `"pool"` cell read in its place), the Trash after it (a hairline bin, empty or full; Open runs `zyme-files --trash`; Empty trash asked first), then the platform's Desktop folder (`~/Desktop` or the XDG user dir, dot-files hidden) on a snapping grid of 104px cells (96px tiles, 24px margin). Thumbnails from `zyme-thumbs`, a folder glyph, or the kind as type.
@@ -85,6 +87,7 @@ updated: 2026-11-04
 - The Pool's folder on the desktop, then the library's launcher, then Files' (#50; #74, 0.9.0).
 - Files opens pictures in Look and text in mousepad through `zyme_filing::opener` (#184); `StartupWMClass` read as the app's id (0.9.1).
 - The wallpaper follows Settings ▸ Background (#222, 0.10.0).
+- Power off and Restart in the start menu, asked first, windows closed first (#253, 0.11.0).
 - Measured: ~340 MB resident in panels mode against ~200 MB windowed (debug build, 13 October 2026); a release build on a Pi is the real number.
 
 ## 8. Connects to

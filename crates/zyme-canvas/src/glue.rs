@@ -35,9 +35,10 @@
 //! with `io: Option<AppIo>`, `asking_where`, `status` and the canvas, and the
 //! app's own `show(app, studio)`: `show_folders` (the settings panel's
 //! folders and where Import draws from), `pretty` (a path with home as
-//! `~`), `save` and `finish_save` (Save in place, or ask where through
-//! Files), `choose_folder` (the input or output, set in `io.json`,
-//! asked for as "Name draws from" or "Name saves to"), and `recall_clip`
+//! `~`), `save`, `save_then` and `finish_save` (Save in place, or ask where
+//! through Files; `save_then` follows a written save with more),
+//! `choose_folder` (the input or output, set in `io.json`, asked for as
+//! "Name draws from" or "Name saves to"), and `recall_clip`
 //! and `toggle_clip` (Clip to canvas read from, and written to, the app's
 //! own settings file, `<SLUG>.json`).
 
@@ -420,6 +421,19 @@ macro_rules! studio_glue {
         /// folder. Save As (`ask`) always asks, offering where it is now; the
         /// piece then belongs to the new place.
         fn save(app: &$app, studio: &::std::rc::Rc<::std::cell::RefCell<$studio>>, ask: bool) {
+            save_then(app, studio, ask, |_| {});
+        }
+
+        /// Save, then `then` once the piece is safely written (never when
+        /// the choice of where is called off, or the write fails): Z's
+        /// close sheet closes the window after it.
+        #[allow(dead_code)]
+        fn save_then(
+            app: &$app,
+            studio: &::std::rc::Rc<::std::cell::RefCell<$studio>>,
+            ask: bool,
+            then: impl FnOnce(&$app) + 'static,
+        ) {
             use ::slint::ComponentHandle as _;
             let suggested = {
                 let mut s = studio.borrow_mut();
@@ -428,7 +442,9 @@ macro_rules! studio_glue {
                 }
                 if s.canvas.piece.saved_to.is_some() && !ask {
                     let result = s.canvas.piece.save(None);
-                    finish_save(app, &mut s, result);
+                    if finish_save(app, &mut s, result) {
+                        then(app);
+                    }
                     return;
                 }
                 s.asking_where = true;
@@ -448,11 +464,15 @@ macro_rules! studio_glue {
                 s.asking_where = false;
                 let Some(path) = chosen else { return };
                 let result = s.canvas.piece.save(Some(&path));
-                finish_save(&app, &mut s, result);
+                if finish_save(&app, &mut s, result) {
+                    then(&app);
+                }
             });
         }
 
-        fn finish_save(app: &$app, studio: &mut $studio, result: Result<::std::path::PathBuf, String>) {
+        /// Says how the save went; true if it was written.
+        fn finish_save(app: &$app, studio: &mut $studio, result: Result<::std::path::PathBuf, String>) -> bool {
+            let saved = result.is_ok();
             studio.status = match result {
                 Ok(path) => {
                     format!("Saved {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
@@ -460,6 +480,7 @@ macro_rules! studio_glue {
                 Err(e) => format!("Couldn't save: {e}"),
             };
             show(app, studio);
+            saved
         }
 
         /// Asks for a folder and sets it as the input (`input`) or the

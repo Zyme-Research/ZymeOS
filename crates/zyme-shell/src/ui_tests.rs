@@ -288,3 +288,64 @@ fn the_trash_menu_empties_only_once_asked() {
     key(Key::Return);
     assert_eq!(*asked.borrow(), ["empty", "open"]);
 }
+
+/// The start menu's Power section: each item asks first, in a sheet in the
+/// list's place; Esc and Cancel back out, and only the sheet's own button
+/// (or Enter) asks Rust, with the item's id.
+#[test]
+fn power_off_and_restart_ask_first() {
+    use i_slint_backend_testing::ElementHandle;
+
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&asked);
+    state.on_power(move |id| log.borrow_mut().push(id.to_string()));
+    let shown =
+        |label: &str| ElementHandle::find_by_accessible_label(&ui, label).any(|element| element.size().width > 0.0);
+    let click = |label: &str| {
+        let found = ElementHandle::find_by_accessible_label(&ui, label)
+            .find(|element| element.size().width > 0.0)
+            .unwrap_or_else(|| panic!("{label} shows"));
+        let (at, size) = (found.absolute_position(), found.size());
+        let (x, y) = (at.x + size.width / 2.0, at.y + size.height / 2.0);
+        press(&ui, x, y);
+        release(&ui, x, y);
+    };
+    let key = |key: Key| {
+        send(&ui, WindowEvent::KeyPressed { text: key.into() });
+        send(&ui, WindowEvent::KeyReleased { text: key.into() });
+    };
+
+    // The window shape has no Power section: it's the session's alone.
+    state.set_start_open(true);
+    assert!(!shown("Power off"));
+    state.set_start_open(false);
+    state.set_power_shown(true);
+    state.set_start_open(true);
+    assert!(shown("Power off") && shown("Restart"), "at the menu's bottom");
+
+    // Power off asks; Esc backs out to the menu, which stays open.
+    click("Power off");
+    assert!(shown("Power off? Open windows will close."));
+    assert!(!shown("Restart"), "the sheet takes the list's place");
+    key(Key::Escape);
+    assert!(!shown("Power off? Open windows will close."));
+    assert!(state.get_start_open() && shown("Restart"), "back to the menu");
+
+    // Restart asks; Cancel backs out.
+    click("Restart");
+    assert!(shown("Restart? Open windows will close."));
+    click("Cancel");
+    assert!(!shown("Restart? Open windows will close."));
+    assert!(asked.borrow().is_empty(), "nothing asked of Rust yet");
+
+    // Confirmed by the sheet's button, then by Enter.
+    click("Restart");
+    click("Restart");
+    click("Power off");
+    key(Key::Return);
+    assert_eq!(*asked.borrow(), ["reboot", "poweroff"]);
+}

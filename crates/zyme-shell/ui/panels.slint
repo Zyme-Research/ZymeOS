@@ -119,6 +119,8 @@ export component MenuPanel inherits Window {
             results: ShellState.results;
             query-changed(query) => { ShellState.query-changed(query); }
             launch(id) => { ShellState.launch(id); }
+            power-shown: ShellState.power-shown;
+            power(id) => { ShellState.power(id); }
         }
     }
 }

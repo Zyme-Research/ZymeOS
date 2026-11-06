@@ -13,6 +13,7 @@ mod arrange;
 mod desktop;
 #[cfg(target_os = "linux")]
 mod panels;
+mod power;
 #[cfg(target_os = "linux")]
 mod toplevels;
 #[cfg(test)]
@@ -26,7 +27,7 @@ use std::pin::Pin;
 use std::process::Child;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use slint::{
     ComponentHandle, Image, Model, ModelRc, PlatformError, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer,
@@ -37,6 +38,7 @@ use futures_core::Stream;
 
 use apps::AppInfo;
 use desktop::{Icons, Open};
+use power::{Power, Step};
 use toplevels::{Window, WindowList};
 use zyme_filing::clipboard::Clipboard;
 use zyme_filing::ops::Paste;
@@ -65,6 +67,10 @@ mod toplevels {
 
     impl WindowList {
         pub fn activate(&self, _app_id: &str) {}
+        pub fn close_all(&self, _except: &str) {}
+        pub fn open(&self, _except: &str) -> usize {
+            0
+        }
     }
 
     pub fn watch(_on_change: impl Fn(Vec<Window>) + Send + 'static) -> Option<WindowList> {
@@ -154,6 +160,8 @@ impl Surfaces {
         placer.place(bar.window(), Spec::top_bar(px(bar.get_surface_height())));
         placer.place(taskbar.window(), Spec::taskbar(px(taskbar.get_surface_height()), px(taskbar.get_reserved())));
         placer.place(menu.window(), Spec::menu());
+        // Power off and Restart are the session's alone (`power.rs`).
+        menu.global::<ShellState>().set_power_shown(true);
         Ok(Self::Panels { placer, wallpaper, bar, taskbar, menu })
     }
 
@@ -294,6 +302,8 @@ struct Shell {
     wallpaper: RefCell<wallpaper::Follower>,
     wallpaper_wanted: Cell<u64>,
     wallpaper_worker: mpsc::Sender<wallpaper::Request>,
+    /// Power off or Restart, confirmed: running while the windows close.
+    ending: Timer,
 }
 
 impl Shell {
@@ -306,6 +316,39 @@ impl Shell {
         self.surfaces.each(|state| state.set_start_open(open));
         if let Err(err) = self.surfaces.show_start(open) {
             eprintln!("zyme-shell: could not show the start menu: {err}");
+        }
+    }
+
+    /// Power off or Restart, confirmed in the start menu: every window is
+    /// asked to close, and once none is left logind is asked (`power.rs`).
+    fn power(self: &Rc<Self>, id: &str) {
+        self.set_start_open(false);
+        let Some(power) = Power::from_id(id) else { return };
+        if self.ending.running() {
+            return;
+        }
+        if let Some(windows) = &self.windows {
+            windows.close_all(SHELL_ID);
+        }
+        let since = Instant::now();
+        let shell = Rc::downgrade(self);
+        self.ending.start(TimerMode::Repeated, power::EVERY, move || {
+            with(&shell, |shell| shell.wait_to_end(power, since));
+        });
+    }
+
+    fn wait_to_end(&self, power: Power, since: Instant) {
+        let open = self.windows.as_ref().map_or(0, |windows| windows.open(SHELL_ID));
+        match power::step(open, since.elapsed()) {
+            Step::Wait => {}
+            Step::Act => {
+                self.ending.stop();
+                power.run();
+            }
+            Step::GiveUp => {
+                self.ending.stop();
+                eprintln!("zyme-shell: {open} window(s) stayed open, so no {}", power.verb());
+            }
         }
     }
 
@@ -674,6 +717,12 @@ impl Shell {
             let shell = Rc::downgrade(self);
             state.on_launch(move |id| with(&shell, |shell| shell.launch(&id)));
             let shell = Rc::downgrade(self);
+            state.on_power(move |id| {
+                if let Some(shell) = shell.upgrade() {
+                    shell.power(&id);
+                }
+            });
+            let shell = Rc::downgrade(self);
             state.on_desktop_press(move |index, toggle, extend| {
                 with(&shell, |shell| shell.press_icon(index_of(index), toggle, extend));
             });
@@ -841,6 +890,7 @@ fn main() -> Result<(), PlatformError> {
         wallpaper: RefCell::new(wallpaper::Follower::new(zyme_settings::Store::open())),
         wallpaper_wanted: Cell::new(0),
         wallpaper_worker,
+        ending: Timer::default(),
     });
     shell.connect();
     #[cfg(target_os = "linux")]

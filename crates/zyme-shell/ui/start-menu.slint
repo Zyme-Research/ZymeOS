@@ -1,4 +1,5 @@
 import { Theme, Metrics, AppEntry } from "theme.slint";
+import { ZButton } from "@zyme/controls.slint";
 
 component GroupLabel inherits VerticalLayout {
     in property <string> text;
@@ -76,20 +77,68 @@ component ResultRow inherits Rectangle {
     }
 }
 
+// One of the Power section's items: a result row's height and hover, with
+// nothing in the glyph lane.
+component PowerRow inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+
+    height: Theme.control;
+    border-width: Theme.hairline;
+    border-color: touch.has-hover ? Theme.line : transparent;
+    animate border-color { duration: Theme.border-motion; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    HorizontalLayout {
+        padding-left: 40px;
+        padding-right: 8px;
+
+        Text {
+            text: root.text;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 // v1's 380px panel, anchored to the bottom-left corner and standing on the
 // taskbar's line: 100% border on three sides, none on the side it stands on.
 // Filtering happens in Rust: the query goes out, matching apps come back.
 export component StartMenu inherits Rectangle {
     in property <[AppEntry]> results;
     in-out property <int> selected;
+    // The Power section (Power off, Restart), and which one the confirm
+    // sheet in its place is asking about ("poweroff", "reboot"; "" none).
+    in property <bool> power-shown;
+    in-out property <string> asking;
     callback query-changed(string);
     callback launch(string);
+    callback power(string);
 
     public function reset() {
         input.text = "";
+        root.asking = "";
         root.selected = 0;
         root.query-changed("");
         input.focus();
+    }
+
+    function ask(id: string) {
+        root.asking = id;
+        input.focus();
+    }
+
+    function confirm() {
+        let id = root.asking;
+        root.asking = "";
+        root.power(id);
     }
 
     function launch-selected() {
@@ -123,6 +172,17 @@ export component StartMenu inherits Rectangle {
                     // Up and Down move the selection while typing keeps going
                     // to the field.
                     capture-key-pressed(event) => {
+                        // The confirm sheet holds the keys: Esc backs out,
+                        // Enter confirms, typing waits. Ctrl+Space still
+                        // closes the menu.
+                        if (root.asking != "" && !event.modifiers.control) {
+                            if (event.text == Key.Escape) {
+                                root.asking = "";
+                            } else if (event.text == Key.Return) {
+                                root.confirm();
+                            }
+                            return accept;
+                        }
                         if (event.text == Key.DownArrow) {
                             root.selected = min(root.selected + 1, root.results.length - 1);
                             return accept;
@@ -155,7 +215,7 @@ export component StartMenu inherits Rectangle {
             }
         }
 
-        VerticalLayout {
+        if root.asking == "": VerticalLayout {
             padding-top: 8px;
             padding-left: 12px;
             padding-right: 12px;
@@ -176,6 +236,51 @@ export component StartMenu inherits Rectangle {
                 font-size: Theme.text-sm;
                 color: Theme.muted;
                 vertical-alignment: center;
+            }
+
+            // At the bottom, under its own line.
+            if root.power-shown: VerticalLayout {
+                padding-top: 8px;
+                spacing: 2px;
+
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+                GroupLabel { text: "POWER"; }
+                PowerRow {
+                    text: "Power off";
+                    clicked => { root.ask("poweroff"); }
+                }
+                PowerRow {
+                    text: "Restart";
+                    clicked => { root.ask("reboot"); }
+                }
+            }
+        }
+
+        // The confirm sheet, in the list's place: the action and Cancel.
+        if root.asking != "": VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+
+            Text {
+                text: (root.asking == "reboot" ? "Restart?" : "Power off?") + " Open windows will close.";
+                wrap: word-wrap;
+                font-size: Theme.text-sm;
+                color: Theme.ink;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                ZButton {
+                    text: "Cancel";
+                    clicked => { root.asking = ""; }
+                }
+                ZButton {
+                    text: root.asking == "reboot" ? "Restart" : "Power off";
+                    active: true;
+                    clicked => { root.confirm(); }
+                }
             }
         }
     }

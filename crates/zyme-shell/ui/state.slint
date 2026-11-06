@@ -23,6 +23,11 @@ export global ShellState {
     callback launch(string);
     callback activate(string);
     callback query-changed(string);
+    // The start menu's Power section: the Linux session's alone (`--panels`).
+    // Its confirm sheet asks first; then `power("poweroff")` or
+    // `power("reboot")` closes every window and asks logind.
+    in property <bool> power-shown;
+    callback power(string);
     // The desktop's icons: the launcher (Files, on ~/Zyme), the Trash, then the Desktop folder's entries.
     in property <[DesktopItem]> desktop;
     // A press on icon `index`, with Ctrl (toggle) and Shift (run).

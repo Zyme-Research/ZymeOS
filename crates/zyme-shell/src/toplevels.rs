@@ -66,6 +66,30 @@ impl WindowList {
     }
 }
 
+impl WindowList {
+    /// Asks every window but those of `except` to close, as its own close
+    /// button would: an app with unsaved work can ask first (Power off and
+    /// Restart, `power.rs`).
+    pub fn close_all(&self, except: &str) {
+        for window in lock(&self.windows).iter() {
+            if window.current.as_ref().is_some_and(|current| current.app_id != except) {
+                window.handle.close();
+            }
+        }
+        if let Err(err) = self.connection.flush() {
+            eprintln!("zyme-shell: could not reach the compositor: {err}");
+        }
+    }
+
+    /// How many windows are open, not counting those of `except`.
+    pub fn open(&self, except: &str) -> usize {
+        lock(&self.windows)
+            .iter()
+            .filter(|window| window.current.as_ref().is_some_and(|current| current.app_id != except))
+            .count()
+    }
+}
+
 struct Listener {
     windows: Windows,
     on_change: Box<dyn Fn(Vec<Window>) + Send>,

@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [151] #253 — Shell: Power off and Restart in the start menu (2026-11-05)
+What: `zyme-shell` 0.11.0's start menu gets a POWER section (Power off, Restart; no Log out) in the Linux session, each asked first in a sheet; confirmed, every window is asked to close, then `systemctl poweroff`/`reboot`.
+Z 0.32.0 answers a close on an unsaved piece with a close sheet (Save, Don't save, Cancel), so the save prompt comes before the action runs.
+Where: fix/151-power-menu
+Choices:
+- Waiting: the shell counts the compositor's windows every 250 ms and acts once none is left; if any are still open after 60 s (a prompt cancelled, an app ignoring the request) it gives up, said on stderr, rather than force unsaved work closed. Close goes through `wlr-foreign-toplevel-management`'s `close`, as the window's own close button.
+- The section shows only in `--panels` (`ShellState.power-shown`), never in the window shape, where it would end the dev host. It sits at the menu's bottom under a hairline with a POWER label, rows at the result rows' height and hover; the confirm sheet takes the list's place in the same panel (the overlay surface already holds the keyboard): the question, Cancel and the action as an active `ZButton`. Enter confirms, Esc and Cancel back out to the menu.
+- Z had no close prompt, so one was added, modelled on the feather sheet ("UNSAVED PIECE"). Its Save goes through a new `save_then` in `studio_glue!` (`zyme-canvas` 0.24.1; `finish_save` now says whether it wrote), so a cancelled Save-where or a failed write leaves Z open. Promise isn't given one.
+- The shell's debug builds now carry Slint debug info (as Settings' and Files') so the test finds the menu's items by label.
+- `systemctl` runs on a thread of its own; logind's polkit default allows the active local user without a password, so nothing new ships in the image.
+Files: crates/zyme-shell/{Cargo.toml,build.rs,src/{power,main,toplevels,ui_tests}.rs,ui/{start-menu,state,panels,desktop}.slint}, crates/zyme-z/{Cargo.toml,src/{main,tests}.rs,ui/app.slint}, crates/zyme-canvas/{Cargo.toml,src/glue.rs}, Cargo.lock, components.md, core/shell.md, apps/z.md
+
 ## [150] #252 — Z: Clip to canvas, a toggle on C, a button and Image ▸ Clip to canvas (2026-11-05)
 What: Clip to canvas is one state, `zyme-canvas`'s (`Canvas::clip`, on by default), the same for every tool; Move no longer shows what hangs off. C, a Clip button at the right end of the options bar and (in Z) a checkable Image ▸ Clip to canvas flip it in Z 0.31.0 and Promise 0.12.0.
 It's remembered under `clip` in each app's own settings file, never in `.zyme`; display only.

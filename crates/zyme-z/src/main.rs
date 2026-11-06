@@ -2173,6 +2173,40 @@ fn wire_tools(app: &App, studio: &Rc<RefCell<Studio>>) {
     }
 }
 
+/// Closing the window (its close button, or the session's Power off and
+/// Restart asking every window to close, `core/shell.md`): a saved piece
+/// just closes; an unsaved one keeps the window and opens the close sheet,
+/// whose Save closes once the piece is written and Don't save closes.
+fn wire_closing(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.window().on_close_requested(move || {
+            let Some(app) = weak.upgrade() else { return slint::CloseRequestResponse::HideWindow };
+            if studio.borrow().canvas.piece.unsaved {
+                app.set_closing_open(true);
+                slint::CloseRequestResponse::KeepWindowShown
+            } else {
+                slint::CloseRequestResponse::HideWindow
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_closing_save(move || {
+            let Some(app) = weak.upgrade() else { return };
+            save_then(&app, &studio, false, |_| close_now());
+        });
+    }
+    app.on_closing_discard(close_now);
+}
+
+/// Ends Z: its one window's `run` returns.
+fn close_now() {
+    if let Err(e) = slint::quit_event_loop() {
+        eprintln!("zyme-z: couldn't close: {e}");
+    }
+}
+
 fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(studio));
@@ -2311,6 +2345,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     wire_tools(&app, &studio);
+    wire_closing(&app, &studio);
     {
         // Every key-down in the window, through the one dispatcher.
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));

@@ -2992,3 +2992,29 @@ fn adjustment_layers_in_the_window() {
     app.invoke_layer_renamed(0, "Grit".into());
     assert_eq!(app.get_layers().row_data(0).map(|row| row.name), Some("Grit".into()));
 }
+
+/// Closing the window (the session's Power off asks every window to):
+/// a saved piece closes at once; an unsaved one stays and opens the close
+/// sheet, which Cancel closes again.
+#[test]
+fn closing_an_unsaved_piece_asks_first() {
+    use slint::platform::WindowEvent;
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    let studio = Rc::new(RefCell::new(studio_with_a_layer()));
+    wire_closing(&app, &studio);
+    app.show().expect("shown");
+
+    studio.borrow_mut().canvas.piece.unsaved = true;
+    app.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(app.window().is_visible(), "an unsaved piece keeps the window");
+    assert!(app.get_closing_open(), "and asks");
+    app.invoke_close_closing_sheet();
+    assert!(!app.get_closing_open(), "Cancel keeps Z open");
+    assert!(app.window().is_visible());
+
+    studio.borrow_mut().canvas.piece.unsaved = false;
+    app.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(!app.get_closing_open(), "a saved piece doesn't ask");
+    assert!(!app.window().is_visible(), "it just closes");
+}
