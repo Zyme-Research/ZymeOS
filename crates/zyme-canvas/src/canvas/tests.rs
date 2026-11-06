@@ -150,6 +150,10 @@ fn frames_from_the_layers_below_are_the_whole_flatten() {
             let mut studio = studio_with_a_stack();
             studio.piece.choose(current);
             studio.tool = tool;
+            // The Brush paints a mask, so it needs one ([153]).
+            if tool == Kind::Brush {
+                assert!(studio.piece.add_mask(None, false) && studio.piece.target_mask(true));
+            }
             // Warp grabs its corner node; the others work from there too.
             let (x, y) = studio.piece.layer().map_or((0.0, 0.0), |layer| (layer.props.x as f32, layer.props.y as f32));
             studio.press(x, y);
@@ -360,6 +364,10 @@ fn a_pan_never_spends_a_use() {
             let mut studio = studio_with_a_layer();
             studio.camera.set_view(900.0, 800.0);
             studio.tool = tool;
+            // The Brush paints a mask, so it needs one ([153]).
+            if tool == Kind::Brush {
+                assert!(studio.piece.add_mask(None, false) && studio.piece.target_mask(true));
+            }
             // Shape drags out the shape it has.
             studio.choose_stencil(Arc::new(Stencil::primitive(crate::shapes::Primitive::Circle)));
             studio.piece.redraw();
@@ -2149,8 +2157,9 @@ fn mask_at(studio: &Studio, x: i32, y: i32) -> u8 {
 }
 
 /// While the mask is targeted every brush paints the mask, never the
-/// pixels: Erase conceals and, restoring, shows; Blur softens its edge;
-/// Smudge smears it; Noise roughens it. Each is one step that undoes.
+/// pixels: Erase conceals; the Brush paints its foreground, white showing
+/// ([153]); Blur softens its edge; Smudge smears it; Noise grains it. Each
+/// is one step that undoes.
 #[test]
 fn every_brush_paints_a_targeted_mask() {
     let mut studio = masked_studio();
@@ -2161,10 +2170,11 @@ fn every_brush_paints_a_targeted_mask() {
     drag_stroke(&mut studio, (720.0, 950.0), (760.0, 950.0), 6);
     assert_eq!(mask_at(&studio, 740, 950), 0, "erase conceals");
     assert_eq!(zyme_format::flatten(&studio.piece.doc).get_pixel(740, 950)[3], 0);
-    studio.restore = true;
+    studio.greys = Greys::DEFAULT.swapped();
+    brush(&mut studio, Kind::Brush, 30.0);
     drag_stroke(&mut studio, (840.0, 1050.0), (880.0, 1050.0), 6);
-    assert_eq!(mask_at(&studio, 860, 1050), 255, "restore shows");
-    studio.restore = false;
+    assert_eq!(mask_at(&studio, 860, 1050), 255, "the Brush's white shows");
+    studio.greys = Greys::DEFAULT;
 
     let before = mask_at(&studio, 795, 1000);
     brush(&mut studio, Kind::Blur, 60.0);
@@ -2181,7 +2191,7 @@ fn every_brush_paints_a_targeted_mask() {
     brush(&mut studio, Kind::Noise, 60.0);
     drag_stroke(&mut studio, (730.0, 1040.0), (770.0, 1040.0), 6);
     let mask_after = studio.piece.layer().and_then(|layer| layer.mask.clone());
-    assert!(mask_before.zip(mask_after).is_some_and(|(a, b)| !a.same(&b)), "noise roughens");
+    assert!(mask_before.zip(mask_after).is_some_and(|(a, b)| !a.same(&b)), "noise grains it");
 
     assert!(studio.piece.layer().map(|layer| layer.pixels().clone()) == pixels, "the pixels are untouched");
     studio.piece.redraw();
@@ -2197,6 +2207,57 @@ fn every_brush_paints_a_targeted_mask() {
     drag_stroke(&mut studio, (720.0, 950.0), (760.0, 950.0), 6);
     assert_eq!(alpha_at(&studio, 740, 950), 0);
     assert_eq!(mask_at(&studio, 740, 950), 255);
+}
+
+/// The mask Brush ([153]): black (the default) hides and white shows,
+/// in greys between at the opacity, each stroke one undo step; swapped
+/// and reset as X and D do. Off a mask it misses and marks nothing, and
+/// `take_brush` puts it in hand with a chosen foreground.
+#[test]
+fn the_brush_paints_its_grey_onto_a_targeted_mask() {
+    let mut studio = masked_studio();
+    let pixels = studio.piece.layer().map(|layer| layer.pixels().clone());
+    assert_eq!(studio.greys, Greys { fore: 0, back: 255 }, "black over white");
+
+    brush(&mut studio, Kind::Brush, 30.0);
+    studio.settings[Kind::Brush as usize].softness = 0.0;
+    drag_stroke(&mut studio, (720.0, 950.0), (760.0, 950.0), 6);
+    assert_eq!(mask_at(&studio, 740, 950), 0, "black hides");
+    studio.greys = studio.greys.swapped();
+    assert_eq!(studio.greys, Greys { fore: 255, back: 0 }, "X swaps");
+    drag_stroke(&mut studio, (840.0, 950.0), (880.0, 950.0), 6);
+    assert_eq!(mask_at(&studio, 860, 950), 255, "white reveals");
+    // At half opacity a stroke goes halfway to its grey.
+    studio.settings[Kind::Brush as usize].strength = 0.5;
+    drag_stroke(&mut studio, (840.0, 1050.0), (880.0, 1050.0), 6);
+    assert!((126..=129).contains(&mask_at(&studio, 860, 1050)), "half opacity: {}", mask_at(&studio, 860, 1050));
+    assert!(studio.piece.layer().map(|layer| layer.pixels().clone()) == pixels, "the pixels are untouched");
+    studio.piece.redraw();
+    assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc), "the view is the flatten");
+
+    // Each stroke one undo step.
+    assert!(studio.undo());
+    assert_eq!(mask_at(&studio, 860, 1050), 0);
+    assert!(studio.undo());
+    assert_eq!(mask_at(&studio, 860, 950), 0);
+    assert!(studio.undo());
+    assert_eq!(mask_at(&studio, 740, 950), 255, "all undone");
+    assert!(!studio.undo(), "three strokes, three steps");
+    assert_eq!(Greys::default(), Greys::DEFAULT, "D resets");
+
+    // Off the mask the Brush misses, and nothing is recorded.
+    assert!(studio.piece.target_mask(false));
+    assert!(matches!(studio.press(740.0, 950.0), Pressed::Missed));
+    assert!(!studio.pressing() && !studio.piece.can_undo(), "nothing marked");
+
+    // An app puts it in hand with white to paint.
+    assert!(studio.piece.target_mask(true));
+    studio.tool = Kind::Move;
+    assert!(studio.take_brush(255));
+    assert_eq!((studio.tool, studio.greys), (Kind::Brush, Greys { fore: 255, back: 0 }));
+    let mut promise = Canvas::new(&[Kind::Move, Kind::Erase], Unlimited, SIZE);
+    assert!(!promise.take_brush(255), "an app without the Brush");
+    assert_eq!(promise.greys, Greys::DEFAULT);
 }
 
 /// Every mask command, a mask stroke, and Move, resize and warp carrying
@@ -3805,6 +3866,8 @@ fn a_click_off_every_layer_hides_the_handles() {
 fn adjusting() -> Studio {
     let mut studio = Canvas::new(&Kind::ALL, Counted::default(), (400, 300)).with_undo(Cap::DEFAULT);
     studio.adjustments = true;
+    // White in hand, so the Brush paints an effect in ([153]).
+    studio.greys = Greys::with_fore(255);
     let gradient = RgbaImage::from_fn(400, 300, |x, y| {
         image::Rgba([(x * 255 / 400) as u8, (y * 255 / 300) as u8, ((x + y) % 256) as u8, 255])
     });
@@ -3870,8 +3933,8 @@ fn each_type_is_added_above_the_current_layer_empty() {
     assert_eq!(studio.effect(), Some(BLUR));
 }
 
-/// The brushes paint an adjustment layer's mask: Noise paints the
-/// effect in (white) and Erase takes it out (black); painting in and
+/// The brushes paint an adjustment layer's mask: the Brush, white in
+/// hand, paints the effect in and Erase takes it out (black); painting in and
 /// erasing all of it out leaves the mask black again. The pixels
 /// below never change, the view is the flatten after every stroke,
 /// and undo takes a stroke back.
@@ -3881,7 +3944,7 @@ fn brushes_paint_the_effect_in_and_erase_it_out() {
         let mut studio = adjusting();
         let pictures: Vec<RgbaImage> = studio.piece.doc.layers.iter().map(|l| l.pixels().clone()).collect();
         assert!(studio.add_adjustment(effect));
-        mask_brush(&mut studio, Kind::Noise, 40.0, 1.0);
+        mask_brush(&mut studio, Kind::Brush, 40.0, 1.0);
         drag_stroke(&mut studio, (100.0, 150.0), (300.0, 150.0), 8);
         let mask = mask_of(&studio);
         assert_eq!(mask.get_pixel(200, 150)[0], 255, "{effect:?}: painted in");
@@ -3910,13 +3973,30 @@ fn brushes_paint_the_effect_in_and_erase_it_out() {
     }
 }
 
+/// Noise on an adjustment layer's mask lays greyscale grain, a texture of
+/// its own, not the effect painted in flat ([153]); one undo step.
+#[test]
+fn noise_grains_an_adjustment_layer_s_mask() {
+    let mut studio = adjusting();
+    assert!(studio.add_adjustment(HSV));
+    mask_brush(&mut studio, Kind::Noise, 80.0, 1.0);
+    drag_stroke(&mut studio, (150.0, 150.0), (250.0, 150.0), 8);
+    let mask = mask_of(&studio);
+    let stroke: Vec<u8> = (160..240).map(|x| mask.get_pixel(x, 150)[0]).collect();
+    assert!(stroke.iter().any(|&v| v > 0), "grain shows some of it");
+    assert!(stroke.iter().all(|&v| v < 255), "never painted in whole");
+    assert!(stroke.windows(2).any(|pair| pair[0] != pair[1]), "a texture, not one grey");
+    assert!(studio.undo());
+    assert!(mask_of(&studio).iter().all(|&v| v == 0), "undone");
+}
+
 /// Blur softens an adjustment layer's mask and Smudge drags it, as on
 /// any mask; Move and Warp don't apply, and show no handles.
 #[test]
 fn blur_and_smudge_work_the_mask_and_move_and_warp_do_not_apply() {
     let mut studio = adjusting();
     assert!(studio.add_adjustment(HSV));
-    mask_brush(&mut studio, Kind::Noise, 60.0, 1.0);
+    mask_brush(&mut studio, Kind::Brush, 60.0, 1.0);
     drag_stroke(&mut studio, (200.0, 150.0), (201.0, 150.0), 1);
     let painted = mask_of(&studio);
     mask_brush(&mut studio, Kind::Blur, 120.0, 1.0);
@@ -3954,7 +4034,7 @@ fn live_edits_equal_the_flatten_on_release() {
         // Zoomed out, as on a large canvas: the display scale is a third.
         studio.camera.zoom_at((0.0, 0.0), 0.3);
         assert!(studio.add_adjustment(effect));
-        mask_brush(&mut studio, Kind::Noise, 160.0, 1.0);
+        mask_brush(&mut studio, Kind::Brush, 160.0, 1.0);
         drag_stroke(&mut studio, (80.0, 150.0), (320.0, 150.0), 6);
         assert!(shows_the_flatten(&mut studio));
         for (i, live) in then.into_iter().enumerate() {
@@ -3988,7 +4068,7 @@ fn the_redraw_stays_exact_around_blurs() {
     for radius in [6.0, 80.0] {
         let mut studio = adjusting();
         assert!(studio.add_adjustment(zyme_format::Effect::Blur { radius }));
-        mask_brush(&mut studio, Kind::Noise, 50.0, 1.0);
+        mask_brush(&mut studio, Kind::Brush, 50.0, 1.0);
         studio.press(120.0, 140.0);
         for x in [150.0, 200.0, 250.0] {
             studio.drag(x, 140.0);
@@ -4007,7 +4087,7 @@ fn the_redraw_stays_exact_around_blurs() {
         // And one above it.
         assert!(studio.add_adjustment(HSV));
         studio.piece.choose(2);
-        mask_brush(&mut studio, Kind::Noise, 30.0, 1.0);
+        mask_brush(&mut studio, Kind::Brush, 30.0, 1.0);
         drag_stroke(&mut studio, (100.0, 100.0), (140.0, 120.0), 4);
         assert!(shows_the_flatten(&mut studio), "radius {radius}: a blur's mask under another layer");
     }
@@ -4021,7 +4101,7 @@ fn adjustment_layers_reorder_and_delete() {
     let mut studio = adjusting();
     studio.piece.choose(0);
     assert!(studio.add_adjustment(HSV));
-    mask_brush(&mut studio, Kind::Noise, 400.0, 1.0);
+    mask_brush(&mut studio, Kind::Brush, 400.0, 1.0);
     drag_stroke(&mut studio, (200.0, 150.0), (201.0, 150.0), 1);
     assert!(shows_the_flatten(&mut studio));
     let under = studio.piece.flat().clone();
@@ -4053,7 +4133,7 @@ fn merging_bakes_an_adjustment_layer_in() {
         let mut studio = adjusting();
         studio.piece.choose(0);
         assert!(studio.add_adjustment(zyme_format::Effect::Hsv { hue: 90.0, saturation: 0.0, lightness: 0.0 }));
-        mask_brush(&mut studio, Kind::Noise, 120.0, 1.0);
+        mask_brush(&mut studio, Kind::Brush, 120.0, 1.0);
         drag_stroke(&mut studio, (150.0, 150.0), (250.0, 150.0), 4);
         let shown = zyme_format::flatten(&studio.piece.doc);
         assert!(studio.piece.merge(merge), "{merge:?}");
@@ -4065,7 +4145,7 @@ fn merging_bakes_an_adjustment_layer_in() {
     // layer growing as far as the blur spread it, and no further.
     let mut studio = adjusting();
     assert!(studio.add_adjustment(BLUR));
-    mask_brush(&mut studio, Kind::Noise, 400.0, 1.0);
+    mask_brush(&mut studio, Kind::Brush, 400.0, 1.0);
     drag_stroke(&mut studio, (200.0, 150.0), (201.0, 150.0), 1);
     let patch = studio.piece.rect_of(1);
     assert!(studio.piece.merge(Merge::Down));
@@ -4091,7 +4171,7 @@ fn adjustment_layers_save_and_reopen() {
     let mut studio = adjusting();
     for (effect, at) in [(BLUR, 120.0), (NOISE, 200.0), (HSV, 280.0)] {
         assert!(studio.add_adjustment(effect));
-        mask_brush(&mut studio, Kind::Noise, 70.0, 0.8);
+        mask_brush(&mut studio, Kind::Brush, 70.0, 0.8);
         drag_stroke(&mut studio, (at, 60.0), (at, 240.0), 6);
     }
     if let Some(layer) = studio.piece.layer_mut() {

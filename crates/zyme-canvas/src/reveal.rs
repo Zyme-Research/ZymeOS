@@ -23,8 +23,9 @@ pub(crate) enum Effect {
     Noise(u64),
     /// Transparency.
     Erase,
-    /// One colour everywhere: what Erase and its restore reveal on a mask
-    /// (black hides, white shows; `Canvas` paints a mask as opaque grey).
+    /// One colour everywhere: what Erase (black) and the mask Brush (its
+    /// foreground grey) reveal on a mask (black hides, white shows;
+    /// `Canvas` paints a mask as opaque grey).
     Flat(Rgba<u8>),
 }
 

@@ -85,7 +85,7 @@ pub use canvas::{Canvas, Moved, Pressed};
 pub use history::Cap;
 pub use keys::SelectKey;
 pub use magnetic::Magnet;
-pub use mask::MaskOp;
+pub use mask::{Greys, MaskOp};
 pub use mirror::{Axis, Flip, Mirror};
 pub use outline::{Finish, Lasso, Marquee, Shape, Trace};
 pub use piece::{Arrange, Merge};

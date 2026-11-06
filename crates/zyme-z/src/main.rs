@@ -135,12 +135,12 @@ use std::time::Duration;
 
 use futures_channel::oneshot;
 use image::RgbaImage;
-use slint::{ComponentHandle, DataTransfer, Model, ModelRc, SharedString, VecModel};
+use slint::{Color, ComponentHandle, DataTransfer, Model, ModelRc, SharedString, VecModel};
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
 use zyme_canvas::{
-    Arrange, Axis, Canvas, Cap, Combine, Finish, Flip, Kind, MaskOp, Merge, Pressed, SelectKey, Shape, Trace,
+    Arrange, Axis, Canvas, Cap, Combine, Finish, Flip, Greys, Kind, MaskOp, Merge, Pressed, SelectKey, Shape, Trace,
 };
 use zyme_format::{Adjust, Blend};
 use zyme_io::{AppIo, Config, Draw, Drawn, settings};
@@ -209,6 +209,9 @@ struct Studio {
     sizes: Remembered,
     /// The tool bar's order and its hidden tools ([105]).
     toolbar: Toolbar,
+    /// The tool the mask Brush was taken up from ([153]), given back when
+    /// no mask is targeted any more, since the Brush paints only a mask.
+    brush_from: Kind,
     /// The Shape tool's picker: the primitives and the shape library.
     shapes: shapes::Library,
     /// Shape from layer brightness: the threshold and the softness, in
@@ -319,6 +322,7 @@ impl Studio {
             confirm_new: false,
             sizes,
             toolbar: Toolbar::open(None),
+            brush_from: Kind::Erase,
             status: String::new(),
         }
     }
@@ -423,9 +427,18 @@ impl Studio {
         };
     }
 
-    /// Takes `tool` in hand, unless a gesture is under way.
+    /// Takes `tool` in hand, unless a gesture is under way. The Brush only
+    /// while a mask is targeted ([153]).
     fn choose_tool(&mut self, tool: Kind) -> bool {
+        if tool == Kind::Brush && !self.canvas.piece.on_mask() {
+            self.status = "The Brush paints a mask: click a mask's thumbnail first.".to_owned();
+            return false;
+        }
+        let from = self.canvas.tool();
         let chosen = self.canvas.choose_tool(tool);
+        if chosen && tool == Kind::Brush && from != Kind::Brush {
+            self.brush_from = from;
+        }
         if chosen {
             self.status = String::new();
             // Shapes saved elsewhere since show up when Shape is taken.
@@ -435,6 +448,28 @@ impl Studio {
             self.note_member();
         }
         chosen
+    }
+
+    /// Takes the mask Brush up with `fore` to paint (0 hides, 255 shows),
+    /// as a new adjustment layer does: the way an app puts it in hand with
+    /// a chosen foreground ([153], `Canvas::take_brush`).
+    fn hold_brush(&mut self, fore: u8) -> bool {
+        let from = self.canvas.tool();
+        let taken = self.canvas.take_brush(fore);
+        if taken && from != Kind::Brush {
+            self.brush_from = from;
+        }
+        taken
+    }
+
+    /// With no mask targeted the Brush has nothing to paint, and it's off
+    /// the bar: the tool it was taken up from comes back ([153]). Every
+    /// `show` starts here, so whatever untargeted the mask (the pixels'
+    /// thumbnail, another layer, the mask deleted, an undo) is covered.
+    fn settle_brush(&mut self) {
+        if self.canvas.tool() == Kind::Brush && !self.canvas.piece.on_mask() {
+            self.canvas.choose_tool(self.brush_from);
+        }
     }
 
     /// The selection tool in hand, as the flyout names it ([130]); `None`
@@ -709,8 +744,12 @@ impl Studio {
             // Cut out subject copies the layer as Export reads it.
             Action::CutOut if self.canvas.pressing() => Then::Nothing,
             Action::CutOut => Then::CutOut,
-            Action::Restore => {
-                self.canvas.restore = !self.canvas.restore;
+            Action::SwapGreys => {
+                self.canvas.greys = self.canvas.greys.swapped();
+                Then::Show
+            }
+            Action::ResetGreys => {
+                self.canvas.greys = Greys::DEFAULT;
                 Then::Show
             }
             Action::InvertMask => {
@@ -810,9 +849,10 @@ impl Studio {
         if !self.canvas.add_adjustment(effect) {
             return false;
         }
-        self.choose_tool(Kind::Noise);
+        // Empty, so the Brush in hand with white paints it in ([153]).
+        self.hold_brush(255);
         let name = effects::title(effect);
-        self.status = format!("{name} layer added, empty: Noise paints it in, Erase takes it out.");
+        self.status = format!("{name} layer added, empty: the Brush's white paints it in, X swaps to black.");
         true
     }
 
@@ -1571,6 +1611,25 @@ fn chosen(path: PathBuf) -> Drawn {
     Drawn { path, derived_from }
 }
 
+/// The options bar's line for a brush on a targeted mask ([153]): the
+/// Brush's greys and keys, or what the brush does to the mask. Empty off
+/// a mask's brushes; the bar shows it only on one.
+fn mask_hint(tool: Kind, greys: Greys) -> String {
+    let painting = match greys.fore {
+        0 => "black hides",
+        255 => "white reveals",
+        _ => "grey shows in part",
+    };
+    match tool {
+        Kind::Brush => format!("Painting the mask: {painting}. X swaps black and white, D resets."),
+        Kind::Erase => "Painting the mask: Erase hides, as black does.".to_owned(),
+        Kind::Noise => "Painting the mask: Noise lays grain on it.".to_owned(),
+        Kind::Blur => "Painting the mask: Blur softens its edge.".to_owned(),
+        Kind::Smudge => "Painting the mask: Smudge smears it.".to_owned(),
+        _ => String::new(),
+    }
+}
+
 /// Move's line under its settings: what its handles, the corners and the
 /// keys do ([90]), and how a click picks or puts the handles away ([129]).
 fn move_hint() -> String {
@@ -1600,16 +1659,22 @@ fn selector_hint(tool: Kind, trace: Trace) -> String {
     }
 }
 
-/// Puts everything but the canvas on screen.
-fn show(app: &App, studio: &Studio) {
+/// Puts everything but the canvas on screen, the Brush first given back
+/// if no mask is targeted (`settle_brush`).
+fn show(app: &App, studio: &mut Studio) {
+    studio.settle_brush();
+    let studio = &*studio;
     // As arranged in the settings ([105]); `index` is the tool's place in
     // `tools::ALL`, whatever its place on the bar. The selection tools are
     // one slot showing the last one used ([130]).
     let in_hand = studio.member();
     let face = studio.toolbar.face();
+    // The Brush only while a mask is targeted ([153]).
+    let on_mask = studio.canvas.piece.on_mask();
     let tools: Vec<ToolButton> = studio
         .toolbar
         .shown()
+        .filter(|&slot| on_mask || slot != Slot::Tool(Kind::Brush))
         .map(|slot| match slot {
             Slot::Tool(tool) => ToolButton {
                 index: tools::index(tool),
@@ -1645,6 +1710,8 @@ fn show(app: &App, studio: &Studio) {
     app.set_blur(studio.canvas.tool() == Kind::Blur);
     let settings = studio.canvas.settings();
     app.set_softness(settings.softness);
+    // The Brush's Hardness is the other way round from Softness ([153]).
+    app.set_hardness(1.0 - settings.softness);
     app.set_strength(settings.strength);
     app.set_radius(settings.radius);
     app.set_can_import(!studio.importing);
@@ -1714,8 +1781,11 @@ fn show(app: &App, studio: &Studio) {
     app.set_on_mask(on_mask);
     app.set_has_mask(mask.is_some());
     app.set_mask_on(mask.is_some_and(|mask| mask.enabled));
-    app.set_restore(studio.canvas.restore);
-    app.set_erase(studio.canvas.tool() == Kind::Erase);
+    let greys = studio.canvas.greys;
+    app.set_paint(studio.canvas.tool() == Kind::Brush);
+    app.set_fore_grey(Color::from_rgb_u8(greys.fore, greys.fore, greys.fore));
+    app.set_back_grey(Color::from_rgb_u8(greys.back, greys.back, greys.back));
+    app.set_mask_hint(mask_hint(studio.canvas.tool(), greys).into());
 
     let layers = &studio.canvas.piece.doc.layers;
     let canvas_size = studio.canvas.piece.size();
@@ -1784,7 +1854,7 @@ fn show(app: &App, studio: &Studio) {
     app.set_effect_a(a);
     app.set_effect_b(b);
     app.set_effect_c(c);
-    let hint = effect.and_then(|effect| effects::painting(effect, studio.canvas.tool()));
+    let hint = effect.and_then(|effect| effects::painting(effect, studio.canvas.tool(), greys.fore));
     app.set_painting_hint(hint.unwrap_or_default().into());
     // The slider shows the current layer's opacity, whatever the others'.
     app.set_layer_opacity(studio.canvas.piece.layer().map_or(100.0, |layer| (layer.props.opacity * 100.0).round()));
@@ -1857,17 +1927,17 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
                 drawn
             }
             Ok(None) => {
-                show(app, &s);
+                show(app, &mut s);
                 return;
             }
             Err(e) => {
                 s.status = e;
-                show(app, &s);
+                show(app, &mut s);
                 return;
             }
         }
     };
-    show(app, &studio.borrow());
+    show(app, &mut studio.borrow_mut());
     load(app, studio, drawn);
 }
 
@@ -1879,7 +1949,7 @@ fn open_image(app: &App, studio: &Rc<RefCell<Studio>>) {
             return;
         }
         s.importing = true;
-        show(app, &s);
+        show(app, &mut s);
     }
     let (app, studio) = (app.as_weak(), Rc::clone(studio));
     let _ = slint::spawn_local(async move {
@@ -1890,7 +1960,7 @@ fn open_image(app: &App, studio: &Rc<RefCell<Studio>>) {
             None => {
                 let mut s = studio.borrow_mut();
                 s.importing = false;
-                show(&app, &s);
+                show(&app, &mut s);
             }
         }
     });
@@ -1919,7 +1989,7 @@ fn load(app: &App, studio: &Rc<RefCell<Studio>>, from: Drawn) {
             show_camera(&app, &s.canvas);
         }
         redraw(&app, &mut s.canvas);
-        show(&app, &s);
+        show(&app, &mut s);
     });
 }
 
@@ -1940,7 +2010,7 @@ fn open_piece(app: &App, studio: &Rc<RefCell<Studio>>, from: Drawn) {
             show_camera(&app, &s.canvas);
         }
         redraw(&app, &mut s.canvas);
-        show(&app, &s);
+        show(&app, &mut s);
     });
 }
 
@@ -1972,7 +2042,7 @@ fn drop_files(app: &App, studio: &Rc<RefCell<Studio>>, x: f32, y: f32, paths: Ve
         let mut s = studio.borrow_mut();
         s.dropped(pictures, skipped, at);
         redraw(&app, &mut s.canvas);
-        show(&app, &s);
+        show(&app, &mut s);
         show_camera(&app, &s.canvas);
     });
 }
@@ -1992,7 +2062,7 @@ fn wire_drags(app: &App, studio: &Rc<RefCell<Studio>>) {
             let mut s = studio.borrow_mut();
             app.global::<CanvasState>().set_takes_drops(false);
             s.drag_began();
-            show(&app, &s);
+            show(&app, &mut s);
         };
         state.on_drag_began(began.clone());
         app.on_layer_drag_began(began);
@@ -2039,7 +2109,7 @@ fn export_png(app: &App, studio: &Rc<RefCell<Studio>>, layer: bool) {
         let mut s = studio.borrow_mut();
         let stamp = zyme_io::stamp_now();
         let job = if layer { s.export_layer(stamp) } else { s.export(stamp) };
-        show(app, &s);
+        show(app, &mut s);
         let Some(job) = job else { return };
         job
     };
@@ -2053,7 +2123,7 @@ fn export_png(app: &App, studio: &Rc<RefCell<Studio>>, layer: bool) {
         let Some(app) = app.upgrade() else { return };
         let mut s = studio.borrow_mut();
         s.exported(result);
-        show(&app, &s);
+        show(&app, &mut s);
     });
 }
 
@@ -2065,7 +2135,7 @@ fn cut_out(app: &App, studio: &Rc<RefCell<Studio>>) {
     let job = {
         let mut s = studio.borrow_mut();
         let job = s.cut_out();
-        show(app, &s);
+        show(app, &mut s);
         let Some(job) = job else { return };
         job
     };
@@ -2089,7 +2159,7 @@ fn cut_out(app: &App, studio: &Rc<RefCell<Studio>>) {
         {
             let mut s = studio.borrow_mut();
             s.cut_notice(id, &line);
-            show(&app, &s);
+            show(&app, &mut s);
         }
         let done = receive.await.unwrap_or_else(|_| subject::Done {
             id,
@@ -2101,7 +2171,7 @@ fn cut_out(app: &App, studio: &Rc<RefCell<Studio>>) {
         if s.cut_done(done) {
             redraw(&app, &mut s.canvas);
         }
-        show(&app, &s);
+        show(&app, &mut s);
     });
 }
 
@@ -2128,7 +2198,7 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
             }
         }
         Then::FocusAdjust => {
-            show(app, &studio.borrow());
+            show(app, &mut studio.borrow_mut());
             app.invoke_focus_adjust();
         }
         Then::Rename(row) => app.set_renaming(i32::try_from(row).unwrap_or(-1)),
@@ -2156,7 +2226,7 @@ fn wire_tools(app: &App, studio: &Rc<RefCell<Studio>>) {
             let (Some(app), Some(tool)) = (weak.upgrade(), tools::from_index(index)) else { return };
             let mut s = studio.borrow_mut();
             if s.choose_tool(tool) {
-                show(&app, &s);
+                show(&app, &mut s);
             }
         });
     }
@@ -2167,7 +2237,7 @@ fn wire_tools(app: &App, studio: &Rc<RefCell<Studio>>) {
             let mut s = studio.borrow_mut();
             if s.pick(member) {
                 redraw(&app, &mut s.canvas);
-                show(&app, &s);
+                show(&app, &mut s);
             }
         });
     }
@@ -2242,7 +2312,7 @@ fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
             if s.canvas.effect().is_some() {
                 redraw(&app, &mut s.canvas);
             }
-            show(&app, &s);
+            show(&app, &mut s);
         });
     }
     {
@@ -2251,7 +2321,7 @@ fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
             let (Some(app), Ok(row)) = (weak.upgrade(), usize::try_from(row)) else { return };
             let mut s = studio.borrow_mut();
             s.rename_row(row, &name);
-            show(&app, &s);
+            show(&app, &mut s);
         });
     }
     {
@@ -2261,7 +2331,7 @@ fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
             let then = {
                 let mut s = studio.borrow_mut();
                 let then = s.adjust_badge(row);
-                show(&app, &s);
+                show(&app, &mut s);
                 then
             };
             follow(&app, &studio, then);
@@ -2277,7 +2347,7 @@ fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
                 s.settle();
                 // Whatever it did, or why it couldn't, shows.
                 redraw(&app, &mut s.canvas);
-                show(&app, &s);
+                show(&app, &mut s);
                 show_camera(&app, &s.canvas);
                 show_size(&app, &s.canvas);
                 then
@@ -2293,7 +2363,7 @@ fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
             s.feather_by(app.get_feather());
             app.set_feather(s.canvas.feather);
             redraw(&app, &mut s.canvas);
-            show(&app, &s);
+            show(&app, &mut s);
         });
     }
 }
@@ -2339,7 +2409,7 @@ fn main() -> Result<(), slint::PlatformError> {
         // And Clip to canvas, app-wide ([150]).
         recall_clip(&mut s);
         redraw(&app, &mut s.canvas);
-        show(&app, &s);
+        show(&app, &mut s);
         show_toolbar(&app, &s.toolbar);
         show_camera(&app, &s.canvas);
     }
@@ -2373,7 +2443,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         ask_frame(weak.clone(), Rc::clone(&studio));
                     }
                     redraw(&app, &mut s.canvas);
-                    show(&app, &s);
+                    show(&app, &mut s);
                     show_camera(&app, &s.canvas);
                     show_size(&app, &s.canvas);
                 }
@@ -2389,9 +2459,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             let size = app.global::<CanvasState>().get_size();
+            // The Brush's slider is Hardness ([153]).
+            let brush = s.canvas.tool() == Kind::Brush;
             let settings = s.canvas.settings_mut();
             settings.size = size;
-            settings.softness = app.get_softness();
+            settings.softness = if brush { 1.0 - app.get_hardness() } else { app.get_softness() };
             settings.strength = app.get_strength();
             settings.radius = app.get_radius();
             s.canvas.feather = app.get_feather();
@@ -2422,7 +2494,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = studio.borrow_mut();
             if s.choose_mode(index) {
                 redraw(&app, &mut s.canvas);
-                show(&app, &s);
+                show(&app, &mut s);
             }
         });
     }
@@ -2443,7 +2515,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 Down::Canvas | Down::Nothing => state.set_drag_data(DataTransfer::default()),
             }
             redraw(&app, &mut s.canvas);
-            show(&app, &s);
+            show(&app, &mut s);
             show_camera(&app, &s.canvas);
             show_size(&app, &s.canvas);
         });
@@ -2459,7 +2531,7 @@ fn main() -> Result<(), slint::PlatformError> {
             s.canvas.pointer_up();
             s.settle();
             redraw(&app, &mut s.canvas);
-            show(&app, &s);
+            show(&app, &mut s);
             show_camera(&app, &s.canvas);
             show_size(&app, &s.canvas);
         });
@@ -2473,7 +2545,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if s.canvas.double_click(x, y) {
                 // The view of a mask ends when another layer is current.
                 redraw(&app, &mut s.canvas);
-                show(&app, &s);
+                show(&app, &mut s);
             }
         });
     }
@@ -2508,7 +2580,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = studio.borrow_mut();
             if s.choose_shape(index) {
                 redraw(&app, &mut s.canvas);
-                show(&app, &s);
+                show(&app, &mut s);
             }
         });
     }
@@ -2522,7 +2594,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = studio.borrow_mut();
             s.shape_from(source);
             redraw(&app, &mut s.canvas);
-            show(&app, &s);
+            show(&app, &mut s);
         });
     }
     {
@@ -2535,7 +2607,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 // The view of a mask ends when another layer is current.
                 redraw(&app, &mut s.canvas);
             }
-            show(&app, &s);
+            show(&app, &mut s);
         });
     }
     {
@@ -2548,7 +2620,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if s.toggle_row(row) {
                 redraw(&app, &mut s.canvas);
             }
-            show(&app, &s);
+            show(&app, &mut s);
         });
     }
     {
@@ -2569,7 +2641,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.canvas.piece.settle_props();
-            show(&app, &s);
+            show(&app, &mut s);
         });
     }
     {
@@ -2582,7 +2654,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if s.move_row(from, to) {
                 redraw(&app, &mut s.canvas);
             }
-            show(&app, &s);
+            show(&app, &mut s);
         });
     }
     {
@@ -2595,7 +2667,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if s.thumb(row, mask, command) {
                 redraw(&app, &mut s.canvas);
             }
-            show(&app, &s);
+            show(&app, &mut s);
         });
     }
     {
@@ -2606,17 +2678,18 @@ fn main() -> Result<(), slint::PlatformError> {
             let Ok(index) = usize::try_from(index) else { return };
             let mut s = studio.borrow_mut();
             if s.choose_combine(index) {
-                show(&app, &s);
+                show(&app, &mut s);
             }
         });
     }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_restore_toggled(move || {
+        // The options bar's swatches: a click swaps them, as X does ([153]).
+        app.on_greys_swapped(move || {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
-            s.canvas.restore = !s.canvas.restore;
-            show(&app, &s);
+            s.canvas.greys = s.canvas.greys.swapped();
+            show(&app, &mut s);
         });
     }
     {
@@ -2627,7 +2700,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = studio.borrow_mut();
             s.canvas.piece.set_blend(blend);
             redraw(&app, &mut s.canvas);
-            show(&app, &s);
+            show(&app, &mut s);
         });
     }
     {
@@ -2651,7 +2724,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 s.make_new(size);
             }
             redraw(&app, &mut s.canvas);
-            show(&app, &s);
+            show(&app, &mut s);
             show_camera(&app, &s.canvas);
             true
         });
@@ -2680,7 +2753,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let (Some(app), Ok(row)) = (weak.upgrade(), usize::try_from(row)) else { return };
             let mut s = studio.borrow_mut();
             if s.toggle_tool_row(row) {
-                show(&app, &s);
+                show(&app, &mut s);
                 show_toolbar(&app, &s.toolbar);
             }
         });
@@ -2693,7 +2766,7 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             let mut s = studio.borrow_mut();
             if s.move_tool_row(from, to) {
-                show(&app, &s);
+                show(&app, &mut s);
                 show_toolbar(&app, &s.toolbar);
             }
         });
@@ -2704,7 +2777,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.reset_toolbar();
-            show(&app, &s);
+            show(&app, &mut s);
             show_toolbar(&app, &s.toolbar);
         });
     }

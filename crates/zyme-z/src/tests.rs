@@ -823,8 +823,9 @@ fn export_writes_the_whole_canvas_flattened() {
 }
 
 /// Layer masks through Z ([85]): Add from the selection, the mask's
-/// thumbnail targeting it so every brush paints it (X switching Erase to
-/// restore), the pixels' thumbnail going back, Shift + click switching it
+/// thumbnail targeting it so every brush paints it (the Brush on P, black
+/// hiding and white revealing, X swapping and D resetting them, [153]),
+/// the pixels' thumbnail going back, Shift + click switching it
 /// off, Invert, Apply and Delete, each one step that undoes; Cut a masked
 /// copy; and a masked piece saved and loaded back the same.
 #[test]
@@ -846,6 +847,9 @@ fn masks_through_z() {
     assert_eq!(studio.status, "This layer has no mask.");
     assert!(studio.thumb(0, true, false) && !studio.canvas.piece.on_mask());
     assert_eq!(key(&mut studio, "x", false, false), None, "X is nothing off a mask");
+    assert!(!studio.choose_tool(Kind::Brush), "no Brush off a mask");
+    assert_eq!(key(&mut studio, "p", false, false), None, "nor its key");
+    assert_eq!(key(&mut studio, "d", false, false), None, "nor D");
 
     // Add, from a selection of the layer's left half.
     let (width, height) = studio.canvas.piece.size();
@@ -856,7 +860,8 @@ fn masks_through_z() {
     assert_eq!(studio.status, "This layer has a mask already.");
     assert_eq!((shows(&mut studio, cx - 50.0), shows(&mut studio, cx + 50.0)), (255, 0));
 
-    // The mask's thumbnail: Erase hides, X restores; the pixels never change.
+    // The mask's thumbnail: Erase hides; the Brush's black hides and its
+    // white reveals, X swapping them; the pixels never change.
     assert!(studio.thumb(0, true, false) && studio.canvas.piece.on_mask());
     assert!(studio.choose_tool(Kind::Erase));
     studio.canvas.settings_mut().size = 30.0;
@@ -864,12 +869,30 @@ fn masks_through_z() {
     studio.canvas.drag(cx - 40.0, cy);
     studio.canvas.release();
     assert_eq!(shows(&mut studio, cx - 45.0), 0, "erase hides");
+    let stroke = |studio: &mut Studio, x: f32, y: f32| {
+        studio.press(x, y);
+        studio.canvas.drag(x + 10.0, y);
+        studio.canvas.release();
+    };
+    assert!(key(&mut studio, "p", false, false).is_some());
+    assert_eq!(studio.canvas.tool(), Kind::Brush);
+    assert_eq!(studio.canvas.greys, Greys::DEFAULT, "black to paint");
+    studio.canvas.settings_mut().size = 30.0;
+    studio.canvas.settings_mut().softness = 0.0;
+    stroke(&mut studio, cx - 30.0, cy + 30.0);
+    assert_eq!(flat(&mut studio).get_pixel((cx - 25.0) as u32, (cy + 30.0) as u32)[3], 0, "black hides");
     assert_eq!(key(&mut studio, "x", false, false), Some(Then::Show));
-    assert!(studio.canvas.restore);
-    studio.press(cx + 50.0, cy);
-    studio.canvas.drag(cx + 40.0, cy);
-    studio.canvas.release();
-    assert_eq!(shows(&mut studio, cx + 45.0), 255, "restore shows");
+    assert_eq!(studio.canvas.greys, Greys { fore: 255, back: 0 }, "X swaps");
+    stroke(&mut studio, cx + 50.0, cy);
+    assert_eq!(shows(&mut studio, cx + 55.0), 255, "white reveals");
+    assert_eq!(key(&mut studio, "d", false, false), Some(Then::Show));
+    assert_eq!(studio.canvas.greys, Greys::DEFAULT, "D resets");
+    // Each stroke one undo step: the white's undone, the black's still there.
+    assert_eq!(key(&mut studio, "z", true, false), Some(Then::Show));
+    assert_eq!(shows(&mut studio, cx + 55.0), 0, "the white stroke undone");
+    assert_eq!(flat(&mut studio).get_pixel((cx - 25.0) as u32, (cy + 30.0) as u32)[3], 0, "the black kept");
+    assert_eq!(key(&mut studio, "z", true, true), Some(Then::Show));
+    assert_eq!(shows(&mut studio, cx + 55.0), 255, "redone");
     for tool in [Kind::Blur, Kind::Smudge, Kind::Noise] {
         assert!(studio.choose_tool(tool));
         let before = studio.canvas.piece.layer().and_then(|layer| layer.mask.clone());
@@ -1821,7 +1844,7 @@ fn the_tool_bar_is_arranged_in_the_settings_and_kept() {
     assert!(studio.toggle_tool_row(1));
     assert_eq!(studio.status, "Took Blur off the tool bar: B still picks it up.");
     assert!(studio.move_tool_row(default_order().len() - 1, 0));
-    assert_eq!(studio.status, "Moved Shape to 1 of 8 on the tool bar.");
+    assert_eq!(studio.status, "Moved Shape to 1 of 9 on the tool bar.");
     assert!(!studio.move_tool_row(99, 0), "no such row");
     let shown: Vec<Slot> = studio.toolbar.shown().collect();
     assert_eq!(shown[..3], [Slot::Tool(Kind::Shape), Slot::Tool(Kind::Move), Slot::Tool(Kind::Noise)]);
@@ -1830,7 +1853,7 @@ fn the_tool_bar_is_arranged_in_the_settings_and_kept() {
     // The selection tools are one row: it moves and hides as one ([130]).
     let group = studio.toolbar.order().iter().position(|&slot| slot == Slot::Select).expect("the group");
     assert!(studio.move_tool_row(group, 1));
-    assert_eq!(studio.status, "Moved Select to 2 of 8 on the tool bar.");
+    assert_eq!(studio.status, "Moved Select to 2 of 9 on the tool bar.");
     assert!(studio.toggle_tool_row(1));
     assert_eq!(studio.status, "Took Select off the tool bar: M, L, Q and A still pick its tools up.");
     let press = |text: &str| zyme_canvas::keys::KeyPress { text: text.into(), ..Default::default() };
@@ -1925,7 +1948,7 @@ fn the_select_slot_and_its_flyout_in_the_window() {
     app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
     let studio = Rc::new(RefCell::new(studio_with_a_layer()));
     wire_tools(&app, &studio);
-    show(&app, &studio.borrow());
+    show(&app, &mut studio.borrow_mut());
     let centre = |label: &str| {
         let found = ElementHandle::find_by_accessible_label(&app, label)
             .find(|element| element.size().width > 0.0)
@@ -1953,7 +1976,8 @@ fn the_select_slot_and_its_flyout_in_the_window() {
         (slot.key.to_string(), slot.name.to_string(), slot.active)
     };
     let tiles = app.get_tools().row_count();
-    assert_eq!(tiles, toolbar::default_order().len(), "one slot for the selection tools");
+    // The Brush is off the bar with no mask targeted ([153]).
+    assert_eq!(tiles, toolbar::default_order().len() - 1, "one slot for the selection tools");
     assert_eq!(face(), ("M".to_owned(), "Marquee".to_owned(), false));
 
     // A click picks the face.
@@ -1974,7 +1998,7 @@ fn the_select_slot_and_its_flyout_in_the_window() {
 
     // A held press opens it, and its release isn't a click.
     studio.borrow_mut().choose_tool(Kind::Blur);
-    show(&app, &studio.borrow());
+    show(&app, &mut studio.borrow_mut());
     down(slot, PointerEventButton::Left);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(350));
     slint::platform::update_timers_and_animations();
@@ -2070,7 +2094,7 @@ fn frame_times_at_4096() {
         let pixels = RgbaImage::from_fn(4096, 4096, |_, _| image::Rgba([rng(), rng(), rng(), 255]));
         s.canvas.piece.place("noisy".to_owned(), pixels, "noisy.png".to_owned());
         redraw(&app, &mut s.canvas);
-        show(&app, &s);
+        show(&app, &mut s);
     }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
@@ -2447,10 +2471,10 @@ fn a_row_dragged_in_the_window_reorders_and_lets_its_file_go() {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.move_row(from as usize, to as usize);
-            show(&app, &s);
+            show(&app, &mut s);
         });
     }
-    show(&app, &studio.borrow());
+    show(&app, &mut studio.borrow_mut());
     let rows: Vec<_> = ElementHandle::find_by_element_id(&app, "App::row-touch").collect();
     assert_eq!(rows.len(), 3, "a row per layer");
     let at = |row: usize| {
@@ -2517,7 +2541,7 @@ fn the_menus_reach_the_studio_through_the_window() {
     app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
     let studio = Rc::new(RefCell::new(studio_with_a_layer()));
     wire_menus(&app, &studio);
-    show(&app, &studio.borrow());
+    show(&app, &mut studio.borrow_mut());
     let centre = |label: &str| {
         let found = ElementHandle::find_by_accessible_label(&app, label)
             .find(|element| element.size().width > 0.0)
@@ -2648,7 +2672,7 @@ fn the_adjust_section_in_the_window() {
     app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
     let studio = Rc::new(RefCell::new(studio_with_a_layer()));
     wire_menus(&app, &studio);
-    show(&app, &studio.borrow());
+    show(&app, &mut studio.borrow_mut());
     let click = |label: &str| {
         let found = ElementHandle::find_by_accessible_label(&app, label)
             .find(|element| element.size().width > 0.0)
@@ -2837,8 +2861,9 @@ fn adjustment_layers_through_z() {
         let current = studio.canvas.piece.current().expect("current");
         assert_eq!(current, below + 1, "above the current layer");
         assert_eq!(effects::kind(studio.canvas.effect()), effects::kind(Some(fresh.effect(0))));
-        assert_eq!(studio.canvas.tool(), Kind::Noise, "the brush is in hand");
-        assert!(studio.status.contains("Noise paints it in"), "{}", studio.status);
+        assert_eq!(studio.canvas.tool(), Kind::Brush, "the Brush is in hand ([153])");
+        assert_eq!(studio.canvas.greys.fore, 255, "white, to paint it in");
+        assert!(studio.status.contains("white paints it in"), "{}", studio.status);
         assert_eq!(painted(&studio), 0, "empty");
         assert!(flat(&mut studio) == before, "{fresh:?} changes nothing until painted");
 
@@ -2962,7 +2987,7 @@ fn adjustment_layers_in_the_window() {
     app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
     let studio = Rc::new(RefCell::new(studio_with_a_layer()));
     wire_menus(&app, &studio);
-    show(&app, &studio.borrow());
+    show(&app, &mut studio.borrow_mut());
     assert_eq!(app.get_effect_kind(), -1);
     assert_eq!(app.get_painting_hint(), "");
 
@@ -2975,7 +3000,22 @@ fn adjustment_layers_in_the_window() {
     assert_eq!(app.get_effect_kind(), 1);
     assert_eq!(app.get_effect_title(), "Noise");
     assert_eq!((app.get_effect_a(), app.get_effect_b()), (15.0, 1.0));
-    assert_eq!(app.get_painting_hint(), "Painting Noise in · Erase takes it out");
+    assert_eq!(app.get_painting_hint(), "Painting Noise in · X swaps to take it out");
+    // The Brush in hand with white, on the bar while the mask is targeted ([153]).
+    let tool_names = |app: &App| app.get_tools().iter().map(|tool| tool.name.to_string()).collect::<Vec<_>>();
+    let before = studio.borrow().brush_from;
+    assert_eq!(studio.borrow().canvas.tool(), Kind::Brush);
+    assert_eq!(studio.borrow().canvas.greys, Greys::with_fore(255), "white to paint it in");
+    assert!(app.get_paint());
+    assert_eq!(
+        (app.get_fore_grey(), app.get_back_grey()),
+        (Color::from_rgb_u8(255, 255, 255), Color::from_rgb_u8(0, 0, 0))
+    );
+    assert!(tool_names(&app).contains(&"Brush".to_owned()), "on the bar");
+    assert_eq!(studio.borrow_mut().key(keys::Action::SwapGreys), Then::Show);
+    show(&app, &mut studio.borrow_mut());
+    assert_eq!(app.get_painting_hint(), "Taking Noise out · X swaps to paint it in", "X swaps");
+    assert_eq!(app.get_fore_grey(), Color::from_rgb_u8(0, 0, 0));
 
     app.set_effect_a(50.0);
     app.set_effect_b(4.0);
@@ -2991,6 +3031,15 @@ fn adjustment_layers_in_the_window() {
     assert_eq!(app.get_renaming(), 0, "the current row's name is up");
     app.invoke_layer_renamed(0, "Grit".into());
     assert_eq!(app.get_layers().row_data(0).map(|row| row.name), Some("Grit".into()));
+
+    // The picture below current, no mask targeted: the Brush leaves the
+    // bar and the tool it was taken up from comes back.
+    assert!(studio.borrow_mut().choose_row(1, false));
+    show(&app, &mut studio.borrow_mut());
+    assert!(!studio.borrow().canvas.piece.on_mask());
+    assert_eq!(studio.borrow().canvas.tool(), before);
+    assert!(!app.get_paint());
+    assert!(!tool_names(&app).contains(&"Brush".to_owned()), "off the bar");
 }
 
 /// Closing the window (the session's Power off asks every window to):

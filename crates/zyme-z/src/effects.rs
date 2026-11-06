@@ -95,13 +95,18 @@ pub fn with_values(effect: Effect, values: [f32; 3]) -> Effect {
 }
 
 /// What the options bar says while `tool` is in hand on an adjustment
-/// layer of `effect`: every brush paints its mask ([133]). `None` for a
-/// tool that doesn't paint.
-pub fn painting(effect: Effect, tool: Kind) -> Option<String> {
+/// layer of `effect`, the Brush's foreground `fore`: every brush paints its
+/// mask ([133]). The Brush's white paints it in and its black takes it out;
+/// Noise lays grain on the mask ([153]). `None` for a tool that doesn't
+/// paint.
+pub fn painting(effect: Effect, tool: Kind, fore: u8) -> Option<String> {
     let name = title(effect);
     match tool {
-        Kind::Noise => Some(format!("Painting {name} in · Erase takes it out")),
-        Kind::Erase => Some(format!("Taking {name} out · Noise paints it in")),
+        Kind::Brush if fore == 255 => Some(format!("Painting {name} in · X swaps to take it out")),
+        Kind::Brush if fore == 0 => Some(format!("Taking {name} out · X swaps to paint it in")),
+        Kind::Brush => Some(format!("Painting {name} in part")),
+        Kind::Erase => Some(format!("Taking {name} out")),
+        Kind::Noise => Some(format!("Graining {name}'s mask")),
         Kind::Blur => Some(format!("Softening {name}'s edge")),
         Kind::Smudge => Some(format!("Smudging {name}'s edge")),
         _ => None,
@@ -128,7 +133,10 @@ mod tests {
         let hsv = with_values(Fresh::Hsv.effect(0), [200.0, -150.0, f32::NAN]);
         assert_eq!(hsv, Effect::Hsv { hue: 180.0, saturation: -100.0, lightness: 0.0 });
         assert_eq!([kind(None), kind(Some(noise)), kind(Some(hsv))], [-1, 1, 2]);
-        assert!(painting(noise, Kind::Move).is_none());
-        assert_eq!(painting(noise, Kind::Erase).as_deref(), Some("Taking Noise out · Noise paints it in"));
+        assert!(painting(noise, Kind::Move, 0).is_none());
+        assert_eq!(painting(noise, Kind::Erase, 0).as_deref(), Some("Taking Noise out"));
+        assert_eq!(painting(noise, Kind::Brush, 255).as_deref(), Some("Painting Noise in · X swaps to take it out"));
+        assert_eq!(painting(noise, Kind::Brush, 0).as_deref(), Some("Taking Noise out · X swaps to paint it in"));
+        assert_eq!(painting(noise, Kind::Noise, 0).as_deref(), Some("Graining Noise's mask"));
     }
 }

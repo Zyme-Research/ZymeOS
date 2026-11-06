@@ -5,7 +5,7 @@ priority: P1
 constraint: depth
 platforms: linux, mac, windows
 connects: [app-feel, file-format, brush-format, promise, io, app-template]
-updated: 2026-11-04
+updated: 2026-11-06
 ---
 
 # Z
@@ -67,12 +67,12 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 ## 7. MVP
 
-*The MVP as shipped (Z 0.31.0, in `zyme-desktop`). What happens inside the canvas (undo's steps, poses, masks, the brush engine, redraws) is `zyme-canvas`'s and is written up in `core/canvas.md`; this is what Z does with it.*
+*The MVP as shipped (Z 0.33.0, in `zyme-desktop`). What happens inside the canvas (undo's steps, poses, masks, the brush engine, redraws) is `zyme-canvas`'s and is written up in `core/canvas.md`; this is what Z does with it.*
 
 ### Canvas and files
 
 - **The window:** the tools down the left, each showing its key and name, never fading. The canvas in the middle. An options bar along the top for the tool in hand. The right side is ADJUST, then blend and opacity, then LAYERS. A status strip along the bottom. Title, label and shell glyph: Z.
-- **Every tool, no limits:** Move (resize handles, turn, distort, flip), Blur, Noise, Erase, Smudge, Warp (its lattice kept between drags), the Select group and Shape. No budget, no fading, nothing spent. Blur and Smudge reach the whole canvas. Noise lays one ±90 grey offset per canvas pixel, at 0.15 by default. *The screen scales the canvas bilinearly (Qt and femtovg alike), so each screen pixel keeps its own grain at about two thirds of its 1:1 amplitude near fit.*
+- **Every tool, no limits:** Move (resize handles, turn, distort, flip), Blur, Noise, Erase, Smudge, Warp (its lattice kept between drags), the Select group and Shape, and the mask Brush while a mask is targeted (Masks). No budget, no fading, nothing spent. Blur and Smudge reach the whole canvas. Noise lays one ±90 grey offset per canvas pixel, at 0.15 by default. *The screen scales the canvas bilinearly (Qt and femtovg alike), so each screen pixel keeps its own grain at about two thirds of its 1:1 amplitude near fit.*
 - **The keys, camera, brush sizes and feel are `zyme-canvas`'s**, identical to Promise's (`core/app-feel.md`): Mod + scroll zooms to the cursor, Space or Mod + drag pans, 0 fits, `[ ]` and Shift + drag size the brush, Esc backs out a press, `?` the Keys sheet. Z's table (`src/keys.rs`) is Promise's plus its own commands.
 - **Pictures in:** **Import** (I) draws one at random from the input folder (`zyme_io::Draw`); **Open image…** (Mod + O) asks Files' picker (PNG, JPEG, WebP, `.zyme`). Each is read on a thread, fitted within 65% of the canvas and lands as the top layer, named after its file, its path as `derived_from`. One at a time. A `.zyme` lands flattened (a Viz board's scale, turn and flip baked in, and the status line says so), except that **Open image… on a `.zyme` with an empty canvas opens it as the piece**, layers, masks and adjustment layers whole, and Save writes back to it.
 - **Any canvas size:** **New…** asks width × height (presets 4:5 1600 × 2000, Square 2048², 3:2, 2:3, 16:9; or typed, 64–8192 a side), remembered in `<config>/zyme/z.json`. **Canvas size…** (Mod + Shift + C) changes it around one of nine anchors; what falls off hangs off and is saved with the piece. One undo step.
@@ -102,7 +102,9 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 ### Masks
 
-- A layer mask hides pixels without erasing them, saved in `.zyme` (`core/file-format.md`). Clicking the mask thumbnail targets it, and every brush paints it: Erase hides (X or Restore reveals), Blur softens the edge, Smudge smears, Noise roughens. Shift + click disables it; Alt + click (or `\`) views it alone; Mod + click loads it (or the layer's alpha) as a selection.
+- A layer mask hides pixels without erasing them, saved in `.zyme` (`core/file-format.md`). Clicking the mask thumbnail targets it, and every brush paints it. Shift + click disables it; Alt + click (or `\`) views it alone; Mod + click loads it (or the layer's alpha) as a selection.
+- **The Brush** (P, [153]) paints greyscale onto the targeted mask: black hides, white reveals, as Photoshop's. It's on the tool bar only while a mask is targeted (a mask thumbnail clicked, or an adjustment layer current); untargeted, it leaves the bar and the tool it was taken up from comes back, and P does nothing. It paints the foreground grey, black over white to start: **X swaps** them and **D resets** them, both only on a mask, and a click on the options bar's two swatches swaps them too. The bar offers Size, Hardness and Opacity. Each stroke one undo step, through `zyme-canvas`'s brush engine; the mask stays the format's greyscale. Black and white only for now: no grey picker.
+- **The other brushes on a mask:** Erase hides, as black does. Blur softens the edge and Smudge smears it. Noise lays greyscale grain on it, for grainy, noisy cutouts: a texture of its own, not the way to paint a mask back (that's the Brush's white).
 - Layer ▸ Mask ▸ Invert (Mod + I), Replace with selection, Load as selection, View alone, Apply, Disable/Enable, Delete. Add mask reveals the selection, Add mask hiding hides it. Each one undo step. Move, resize and warp carry the mask.
 
 ### Transforms
@@ -112,11 +114,12 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 ### Adjust
 
 - **ADJUST**, at the top of the right side and always there: the current layer's Hue (±180°), Saturation, Lightness, Brightness and Contrast (±100), live while dragged, one undo step let go; a double-click resets one, Reset all clears the five. Mod + U and Layer ▸ Hue/Saturation give it the keys (Up/Down pick, Left/Right nudge, Shift by 10, Esc back). Saved in `.zyme` and applied by every reader's flatten. *Everyday utilities, so not behind a dialog: an exception to the visibility tiers the author asked for (`core/app-feel.md` §3.7).*
-- **Adjustment layers** (Blur, Noise, Hue/Saturation/Lightness, [140]): **Layer ▸ New adjustment layer ▸** (the menu bar, and a layer row's right-click) adds one above the current layer, current, **empty** (its mask black), with Noise in hand, so the next stroke paints it in; Erase takes it out, Blur softens its edge, Smudge drags it. No key: new items start in menus. While one is current the options bar starts with what the brush does to it ("Painting Blur in · Erase takes it out"), and ADJUST shows its settings in place of the five: Blur its Radius (0–200 px; a new one 12), Noise its Amount (0–100 % of the brush's ±90; 15) and Size (1–32 px a cell; 1, its grain seeded afresh for each layer), Hue/Saturation its Hue, Saturation and Lightness (0 to start). Live while dragged (a large blur averaged down), exact and one undo step let go; the keys, double-click and Reset all work as for the five. Blend and opacity are below as for any layer, the opacity named **Amount**. It's hidden, renamed, reordered, deleted and saved as any layer; Merge down bakes it into a layer of pixels below (onto another adjustment layer it says why not), Merge visible and Flatten bake it in, Export as PNG writes it, Flip and Mask ▸ Apply and Delete are greyed. Alt + click on its mask views the mask alone, as on any layer. A dragged-out row of one carries no file.
+- **Adjustment layers** (Blur, Noise, Hue/Saturation/Lightness, [140]): **Layer ▸ New adjustment layer ▸** (the menu bar, and a layer row's right-click) adds one above the current layer, current, **empty** (its mask black), with the Brush in hand and white to paint, so the next stroke paints it in; X swaps to black, or Erase, to take it out, Blur softens its edge, Smudge drags it, Noise grains it. *Until [155] gives new ones a white mask.* No key: new items start in menus. While one is current the options bar starts with what the brush does to it ("Painting Blur in · X swaps to take it out"), and ADJUST shows its settings in place of the five: Blur its Radius (0–200 px; a new one 12), Noise its Amount (0–100 % of the brush's ±90; 15) and Size (1–32 px a cell; 1, its grain seeded afresh for each layer), Hue/Saturation its Hue, Saturation and Lightness (0 to start). Live while dragged (a large blur averaged down), exact and one undo step let go; the keys, double-click and Reset all work as for the five. Blend and opacity are below as for any layer, the opacity named **Amount**. It's hidden, renamed, reordered, deleted and saved as any layer; Merge down bakes it into a layer of pixels below (onto another adjustment layer it says why not), Merge visible and Flatten bake it in, Export as PNG writes it, Flip and Mask ▸ Apply and Delete are greyed. Alt + click on its mask views the mask alone, as on any layer. A dragged-out row of one carries no file.
 
 ### Menus and keys
 
 - Photoshop's layout under the four visibility tiers (`core/app-feel.md` §3.7): the top bar holds the Z mark, the menu bar's titles, the file name and Save. **File, Edit, Image, Layer, Select** (F10) hold every command with its key, each going by its id through `Studio::menu` (`src/menus.rs`) as its key's action, so a menu and its key can't drift. Right-click menus on the canvas, layer rows and mask thumbnails. No clipboard, so no Paste.
+- **The Keys sheet** (`?`) lists every binding in `src/keys.rs`, the mask's among them: P the Brush, X swapping its black and white, D resetting them, Mod + I inverting, `\` viewing it alone, all only while a mask is targeted.
 - **Settings…:** the input and output folders, and a TOOLBAR list that hides tools (their keys still work) and drags them into order, with Reset, kept by name in `z.json`.
 
 ### Drag and drop
@@ -162,6 +165,8 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - Adjustment layers' engine on; Open image… opens a `.zyme` whole onto an empty canvas (#118, [133], 0.29.0).
 - Blur, Noise and Hue/Saturation adjustment layers in the interface; layers renamed (#119, [140], 0.30.0).
 - Clip to canvas, one toggle for every tool (#252, [150], 0.31.0).
+- The close sheet on an unsaved piece (#253, [151], 0.32.0).
+- A greyscale mask Brush, black hides and white reveals, X swaps, D resets (#255, [153], 0.33.0).
 
 ### Gaps
 
@@ -170,7 +175,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **Selections:** a selection can't be moved or transformed; the marquee draws only from a corner. Delete, Copy and Cut reach only what's on the canvas. The magnetic lasso's anchors aren't drawn, its edges are the layer at the first click, and it has no frequency setting or pen pressure. Quick has no auto-enhance; the Wand samples one pixel and only the current layer.
 - **Shapes:** the designer's brushes aren't in the picker unless copied into `~/Zyme/shapes`; no flip or feather of its own; the library is read on the UI thread.
 - **Transforms:** no numeric entry; no transform of a selection or a placed shape.
-- **Masks:** a warp's preview past the canvas's edge shows the layer unmasked until release. No Quick Mask, Select and Mask, D/X painting, or vector masks; the mask view is grey only.
+- **Masks:** a warp's preview past the canvas's edge shows the layer unmasked until release. No Quick Mask, Select and Mask, or vector masks; the mask view is grey only. The Brush paints black or white only (no grey picker, no colour brush on pixels), its cursor doesn't change, and it wasn't driven by hand.
 - **Layers:** no auto-scroll while dragging rows (the panel doesn't scroll). Select ▸ All layers and Stamp visible have no key (the dispatcher declines Alt combinations). No key to delete layers; no linking or grouping. A group's Move flattens the whole stack every frame. A merge's undo doesn't relink twins. The opacity slider shows only the current layer's value.
 - **Tool bar:** only the tools are arranged; no dividers; Reset asks nothing.
 - **Drops:** the layer list takes none, no hover preview of where pictures land, none taken mid-stroke.

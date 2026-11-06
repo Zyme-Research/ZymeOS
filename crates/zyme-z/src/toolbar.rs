@@ -256,7 +256,7 @@ mod tests {
         let order = default_order();
         assert_eq!(order.len(), tools::ALL.len() - select::KINDS.len() + 1);
         assert_eq!(order.iter().filter(|&&slot| slot == Slot::Select).count(), 1);
-        assert_eq!(order[6], Slot::Select, "where Marquee was");
+        assert_eq!(order[7], Slot::Select, "where Marquee was");
         assert_eq!(order.last(), Some(&Slot::Tool(Kind::Shape)));
         assert!(!order.iter().any(|slot| matches!(slot, Slot::Tool(tool) if select::holds(*tool))));
         assert_eq!(Slot::Select.keys(), "M L Q A");

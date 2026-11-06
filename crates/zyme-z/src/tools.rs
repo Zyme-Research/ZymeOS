@@ -4,12 +4,14 @@
 //! M and L for the selection tools ([82]), and Q and A for Quick and Wand
 //! ([83]): Photoshop gives both W, which is Warp here; Q for quick, and A
 //! beside it, so the two that read the layer sit under one finger. Shape
-//! ([88]) is U, Photoshop's key for its shape tools.
+//! ([88]) is U, Photoshop's key for its shape tools. The mask Brush
+//! ([153]) is P, for paint: Photoshop's B is Blur here. It's on the bar
+//! only while a mask is targeted, and its key does nothing otherwise.
 
 use zyme_canvas::Kind;
 
 /// In the tool bar's default order (the settings can change it, `toolbar`).
-pub const ALL: [Kind; 11] = Kind::ALL;
+pub const ALL: [Kind; 12] = Kind::ALL;
 
 pub fn from_index(index: i32) -> Option<Kind> {
     usize::try_from(index).ok().and_then(|index| ALL.get(index).copied())
@@ -27,6 +29,7 @@ pub fn name(tool: Kind) -> &'static str {
         Kind::Blur => "Blur",
         Kind::Noise => "Noise",
         Kind::Erase => "Erase",
+        Kind::Brush => "Brush",
         Kind::Smudge => "Smudge",
         Kind::Warp => "Warp",
         Kind::Marquee => "Marquee",
@@ -44,6 +47,7 @@ pub fn key(tool: Kind) -> &'static str {
         Kind::Blur => "B",
         Kind::Noise => "N",
         Kind::Erase => "E",
+        Kind::Brush => "P",
         Kind::Smudge => "S",
         Kind::Warp => "W",
         Kind::Marquee => "M",
@@ -62,6 +66,7 @@ pub fn id(tool: Kind) -> &'static str {
         Kind::Blur => "blur",
         Kind::Noise => "noise",
         Kind::Erase => "erase",
+        Kind::Brush => "brush",
         Kind::Smudge => "smudge",
         Kind::Warp => "warp",
         Kind::Marquee => "marquee",

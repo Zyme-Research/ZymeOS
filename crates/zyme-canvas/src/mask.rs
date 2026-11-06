@@ -10,11 +10,13 @@
 //! shows.
 //!
 //! Every brush paints a mask through a stand-in: the mask as opaque grey
-//! pixels (`proxy`), which Blur softens, Smudge smears and Noise roughens
-//! just as they do a picture's colour, and which Erase takes towards black
-//! (conceal) or, restoring, white (`Effect::Flat`). Resize and warp carry
-//! it the same way, through the same resample and mesh as the pixels. What
-//! the stand-in becomes is read back as the mask (`read_back`).
+//! pixels (`proxy`), which Blur softens, Smudge smears and Noise grains
+//! just as they do a picture's colour, which Erase takes towards black
+//! (hides), and onto which the mask Brush lays its foreground grey
+//! (`Greys`, [153]: black hides, white shows; `Effect::Flat`). Resize and
+//! warp carry it the same way, through the same resample and mesh as the
+//! pixels. What the stand-in becomes is read back as the mask
+//! (`read_back`).
 
 use image::{GrayImage, Luma, Rgba, RgbaImage};
 use zyme_format::Mask;
@@ -45,8 +47,42 @@ pub enum MaskOp {
 
 /// Black on a mask: hidden.
 pub(crate) const CONCEAL: Rgba<u8> = Rgba([0, 0, 0, 255]);
-/// White on a mask: shown.
-pub(crate) const REVEAL: Rgba<u8> = Rgba([255, 255, 255, 255]);
+
+/// The mask Brush's two greys ([153]), as Photoshop's foreground and
+/// background colours: it paints `fore`; an app's X swaps them and D
+/// resets them to black over white (`DEFAULT`). 0 hides, 255 shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Greys {
+    pub fore: u8,
+    pub back: u8,
+}
+
+impl Greys {
+    /// Black to paint, white behind: what D resets to.
+    pub const DEFAULT: Greys = Greys { fore: 0, back: 255 };
+
+    /// `fore` to paint with its opposite behind it: white over black,
+    /// black over white.
+    pub fn with_fore(fore: u8) -> Greys {
+        Greys { fore, back: 255 - fore }
+    }
+
+    /// The two the other way round: X.
+    pub fn swapped(self) -> Greys {
+        Greys { fore: self.back, back: self.fore }
+    }
+
+    /// The foreground as the stand-in's opaque grey.
+    pub(crate) fn paint(self) -> Rgba<u8> {
+        Rgba([self.fore, self.fore, self.fore, 255])
+    }
+}
+
+impl Default for Greys {
+    fn default() -> Greys {
+        Greys::DEFAULT
+    }
+}
 
 /// The mask as opaque grey pixels, for a brush, a resample or a warp.
 pub(crate) fn proxy(mask: &GrayImage) -> RgbaImage {

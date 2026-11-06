@@ -498,7 +498,7 @@ macro_rules! studio_glue {
                 if let Err(e) = set {
                     s.status = format!("Couldn't change the settings: {e}");
                 }
-                show(&app, &s);
+                show(&app, &mut s);
             });
         }
     };

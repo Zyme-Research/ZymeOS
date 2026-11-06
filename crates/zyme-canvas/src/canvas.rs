@@ -41,7 +41,7 @@ use crate::camera::{Camera, Hand};
 use crate::history::Cap;
 use crate::keys::{CanvasKey, HeldKey, SelectKey};
 use crate::magnetic::{Edges, Magnetic};
-use crate::mask;
+use crate::mask::{self, Greys};
 use crate::mirror::Flip;
 use crate::outline::{self, Finish, Lasso, Marquee, Outline, Trace};
 use crate::piece::{self, Anchor, Arrange, Dropped, Merge, Piece};
@@ -314,8 +314,9 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// The shape on the canvas, being moved, scaled and turned, until it's
     /// committed to the selection (`place`) or dropped (Esc).
     placement: Option<Placement>,
-    /// Erase on a mask restores (paints white) rather than conceals.
-    pub restore: bool,
+    /// The mask Brush's two greys ([153], `Greys`): it paints the
+    /// foreground; X swaps them and D resets them in an app's keys.
+    pub greys: Greys,
     /// Move turns (just outside a corner) and distorts (Mod on a corner)
     /// the layer ([90], `transform`): off unless an app turns it on, so
     /// Promise's Move stays as it was.
@@ -397,7 +398,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             outline: None,
             stencil: None,
             placement: None,
-            restore: false,
+            greys: Greys::DEFAULT,
             transforms: false,
             picks: false,
             adjustments: false,
@@ -556,6 +557,20 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         // its handles back ([129]).
         self.handles_hidden = false;
         true
+    }
+
+    /// Takes the mask Brush in hand with `fore` as its foreground grey
+    /// (0 hides, 255 shows) and the opposite behind it (`Greys::with_fore`),
+    /// for an app that puts it in hand for the user: Z's new adjustment
+    /// layer, white to paint the effect in ([153], [155]). False, the greys
+    /// unchanged, if the app has no Brush or it can't be taken up now.
+    pub fn take_brush(&mut self, fore: u8) -> bool {
+        let Some(&brush) = self.tools.iter().find(|tool| tool.kind() == Kind::Brush) else { return false };
+        let taken = self.choose_tool(brush);
+        if taken {
+            self.greys = Greys::with_fore(fore);
+        }
+        taken
     }
 
     /// A double-click at the screen point (`x`, `y`) with Move in hand
@@ -1092,6 +1107,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         if self.piece.on_adjustment() && matches!(kind, Kind::Move | Kind::Warp) {
             return Pressed::Missed;
         }
+        // The mask Brush paints a targeted mask and nothing else ([153]).
+        if kind == Kind::Brush && !self.piece.on_mask() {
+            return Pressed::Missed;
+        }
         // A brush on a targeted mask paints the mask, not the pixels; on
         // an adjustment layer it always does ([133]).
         let on_mask = kind.is_brush() && self.piece.on_mask();
@@ -1121,17 +1140,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         let settings = self.stroke_settings();
         self.mask_stroke = layer.mask.as_ref().filter(|_| on_mask).map(|mask| mask::proxy(mask.pixels()));
         let pixels = self.mask_stroke.as_ref().unwrap_or(layer.pixels());
-        // On a mask, Erase conceals (black), or restoring shows (white).
-        let erase = match (on_mask, self.restore) {
-            (false, _) => Effect::Erase,
-            (true, false) => Effect::Flat(mask::CONCEAL),
-            (true, true) => Effect::Flat(mask::REVEAL),
-        };
-        // On an adjustment layer's mask, Noise paints the effect in
-        // (white), as a paint brush would ([133]); Blur softens the mask's
-        // edge and Smudge drags it, as on any mask.
-        let noise =
-            if self.piece.on_adjustment() { Effect::Flat(mask::REVEAL) } else { Effect::Noise(fastrand::u64(..)) };
+        // On a mask Erase hides, as black does ([153]); off one it takes
+        // the pixels' alpha away.
+        let erase = if on_mask { Effect::Flat(mask::CONCEAL) } else { Effect::Erase };
         self.stroke = match kind {
             Kind::Move => self.grip(x, y, command).or_else(|| {
                 let starts = self.piece.gesture_layers().into_iter().map(|index| (index, self.piece.rect_of(index)));
@@ -1139,8 +1150,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 Some(Stroke::Move { from: (x, y), starts, click: true })
             }),
             Kind::Blur => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Blur(settings.radius), settings))),
-            Kind::Noise => Some(Stroke::Reveal(Reveal::begin(pixels, noise, settings))),
+            // Noise lays grain, on a mask as on pixels ([153]): a texture
+            // of its own, never the way to paint a mask back.
+            Kind::Noise => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Noise(fastrand::u64(..)), settings))),
             Kind::Erase => Some(Stroke::Reveal(Reveal::begin(pixels, erase, settings))),
+            Kind::Brush => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Flat(self.greys.paint()), settings))),
             Kind::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, fastrand::u64(..)))),
             Kind::Warp => self.grab(x, y),
             Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand | Kind::Shape => None,

@@ -10,8 +10,8 @@
 //! close a polygon or magnetic lasso or (with Shift, Mod or both) commit a placed shape,
 //! Backspace (or Delete) taking a magnetic lasso's last anchor off mid-trace, Mod + Shift + W for
 //! Export as PNG, the whole canvas (Photoshop's Export As, without its Alt), Mod + Alt + Shift + W
-//! for Export layer as PNG ([127], Z's one Alt key: `alt`), Mod + Shift + O for Cut out subject, and X, while a mask is targeted, switching Erase between
-//! hiding and restoring (Photoshop's swap of black and white), Y switching
+//! for Export layer as PNG ([127], Z's one Alt key: `alt`), Mod + Shift + O for Cut out subject, and X and D, while a mask is targeted, swapping the mask
+//! Brush's black and white and resetting them (Photoshop's, [153]), Y switching
 //! Mirror on and off and Shift + Y for Mirror duplicate ([89]), and H and
 //! Shift + H for Flip horizontal and Flip vertical ([90]), Photoshop's
 //! Arrange keys (Mod + ] and Mod + [ up and down the stack, with Shift to
@@ -54,8 +54,8 @@ pub struct Context {
     /// A magnetic lasso is open, so Backspace (or Delete) takes its last
     /// anchor off rather than clearing the selection's pixels.
     pub anchoring: bool,
-    /// The current layer's mask is targeted, so X switches Erase's restore
-    /// and Mod + I inverts it.
+    /// The current layer's mask is targeted, so P takes the mask Brush, X
+    /// and D swap and reset its greys, and Mod + I inverts it.
     pub on_mask: bool,
     /// The current layer has a mask, so `\\` views it alone.
     pub masked: bool,
@@ -98,8 +98,10 @@ pub enum Action {
     ExportLayer,
     /// Cut out subject: the current layer's subject, selected.
     CutOut,
-    /// On a mask, Erase switches between hiding and restoring.
-    Restore,
+    /// On a mask, the Brush's black and white swap (X, [153]).
+    SwapGreys,
+    /// On a mask, the Brush's greys back to black over white (D).
+    ResetGreys,
     /// Invert the targeted mask (Photoshop's Mod + I on a mask, [96]).
     InvertMask,
     /// View the current layer's mask alone, or the piece again.
@@ -211,7 +213,10 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
     match press.text.as_str() {
         "?" => return Some(Action::OpenSheet),
         "i" => return Some(Action::Import),
-        "x" if context.on_mask => return Some(Action::Restore),
+        "x" if context.on_mask => return Some(Action::SwapGreys),
+        "d" if context.on_mask => return Some(Action::ResetGreys),
+        // The Brush paints a mask and nothing else ([153]).
+        "p" if !context.on_mask => return None,
         "\\" if context.masked => return Some(Action::ViewMask),
         "y" | "Y" => return Some(if press.shift { Action::MirrorDuplicate } else { Action::Mirror }),
         "h" | "H" => return Some(Action::Flip { across: !press.shift }),
@@ -224,7 +229,8 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
 pub fn sheet() -> Vec<(String, String)> {
     let row = |keys: &str, what: &str| (keys.to_owned(), what.to_owned());
     let mut rows: Vec<(String, String)> =
-        tools::ALL.into_iter().map(|tool| row(tools::key(tool), tools::name(tool))).collect();
+        // The Brush has a row of its own below, saying it's a mask's.
+        tools::ALL.into_iter().filter(|&tool| tool != Kind::Brush).map(|tool| row(tools::key(tool), tools::name(tool))).collect();
     rows.push(row("M  L again", "The next selection tool on the key: marquee or ellipse; lasso, polygon, magnetic"));
     rows.push(row("Hold or right-click Select", "Every selection tool, to pick one"));
     rows.push(row("I", "Import a picture at random"));
@@ -248,7 +254,9 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row(&format!("{MOD}+Shift/Alt+click"), "Add the thumbnail to the selection, or subtract it"));
     rows.push(row("Layer ▸ Add mask, hiding", "A mask hiding the selection, or hiding all"));
     rows.push(row(&format!("{MOD}+I"), "On a mask: invert it"));
-    rows.push(row("X", "On a mask: Erase hides, or restores"));
+    rows.push(row("P", "On a mask: the Brush, black hides and white reveals"));
+    rows.push(row("X", "On a mask: swap the Brush's black and white"));
+    rows.push(row("D", "On a mask: the Brush back to black over white"));
     rows.push(row("Y", "Mirror on or off"));
     rows.push(row("Shift+Y", "Mirror duplicate: a flipped twin across the axis"));
     rows.push(row("H", "Flip the layer horizontal"));
@@ -284,10 +292,13 @@ mod tests {
 
     #[test]
     fn the_tool_letters_are_promises() {
-        let letters = ["v", "b", "n", "e", "s", "w", "m", "l", "q", "a", "u"];
+        let letters = ["v", "b", "n", "e", "p", "s", "w", "m", "l", "q", "a", "u"];
         assert_eq!(letters.len(), tools::ALL.len());
+        let on_mask = Context { on_mask: true, ..Context::default() };
         for (letter, tool) in letters.into_iter().zip(tools::ALL) {
-            assert_eq!(dispatch(&press(letter), Context::default()), Some(Action::Tool(tool)));
+            assert_eq!(dispatch(&press(letter), on_mask), Some(Action::Tool(tool)));
+            let off = if tool == Kind::Brush { None } else { Some(Action::Tool(tool)) };
+            assert_eq!(dispatch(&press(letter), Context::default()), off, "{letter}: the Brush only on a mask");
         }
         assert_eq!(dispatch(&press("i"), Context::default()), Some(Action::Import));
         assert_eq!(dispatch(&press("0"), Context::default()), Some(Action::Canvas(CanvasKey::Fit)));
@@ -303,8 +314,13 @@ mod tests {
         let rows = sheet();
         assert!(rows.iter().any(|(keys, what)| keys == "H" && what.starts_with("Flip")));
         assert!(rows.iter().any(|(keys, what)| keys == "Shift+H" && what.starts_with("Flip")));
-        let on_mask = Context { on_mask: true, ..Context::default() };
-        assert_eq!(dispatch(&press("x"), on_mask), Some(Action::Restore));
+        // X swaps the Brush's greys and D resets them, on a mask only ([153]).
+        assert_eq!(dispatch(&press("x"), on_mask), Some(Action::SwapGreys));
+        assert_eq!(dispatch(&press("d"), on_mask), Some(Action::ResetGreys));
+        assert_eq!(dispatch(&press("d"), Context::default()), None, "D only on a mask");
+        assert!(rows.iter().any(|(keys, what)| keys == "X" && what.contains("swap")));
+        assert!(rows.iter().any(|(keys, what)| keys == "D" && what.contains("black over white")));
+        assert_eq!(rows.iter().filter(|(keys, _)| keys == "P").count(), 1, "one row for the Brush");
     }
 
     #[test]
@@ -549,11 +565,9 @@ mod tests {
     fn the_sheet_lists_every_tool() {
         let rows = sheet();
         for tool in tools::ALL {
-            assert!(
-                rows.iter().any(|(keys, what)| keys == tools::key(tool) && what == tools::name(tool)),
-                "{}",
-                tools::name(tool)
-            );
+            // The Brush's row says it's a mask's ([153]).
+            let named = |what: &str| what == tools::name(tool) || what.starts_with("On a mask: the Brush");
+            assert!(rows.iter().any(|(keys, what)| keys == tools::key(tool) && named(what)), "{}", tools::name(tool));
         }
     }
 }

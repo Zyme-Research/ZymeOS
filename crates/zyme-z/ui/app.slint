@@ -322,6 +322,43 @@ component BarSlider inherits ZSlider {
     value-width: 30px;
 }
 
+// The mask Brush's two greys ([153]), as Photoshop's colour swatches:
+// the foreground's square over the background's, down and to the right.
+// Outlined so black and white both read on the bar.
+component Greys inherits Rectangle {
+    in property <color> fore;
+    in property <color> back;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+    width: Theme.control;
+    height: Theme.control;
+    accessible-role: button;
+    accessible-label: "Swap the Brush's black and white";
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        x: 11px;
+        y: 11px;
+        width: 17px;
+        height: 17px;
+        background: root.back;
+        border-width: 1px;
+        border-color: Theme.line;
+    }
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: 17px;
+        height: 17px;
+        background: root.fore;
+        border-width: 1px;
+        border-color: touch.has-hover ? Theme.ink : Theme.line;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 // One of a selection tool's four modes, drawn as Photoshop draws them:
 // a square for New, two joined for Add, one bitten for Subtract, their
 // overlap for Intersect (`how`, an index into Rust's `COMBINES`).
@@ -528,6 +565,8 @@ export component App inherits AppWindow {
     // `CanvasState.brush`, and its size `CanvasState.size`).
     in property <bool> blur;
     in-out property <float> softness;
+    // The Brush's Softness the other way round ([153]).
+    in-out property <float> hardness;
     in-out property <float> strength;
     in-out property <float> radius;
     // A selection tool's (`CanvasState.selector`): its modes by name, the
@@ -571,13 +610,16 @@ export component App inherits AppWindow {
     in-out property <float> shape-softness: 32;
     in property <string> shapes-folder;
     in property <[LayerRow]> layers;
-    // The current layer's mask: it has one, it's on, and it's targeted;
-    // Erase restores on it; Erase is in hand.
+    // The current layer's mask: it has one, it's on, and it's targeted.
     in property <bool> has-mask;
     in property <bool> mask-on;
     in property <bool> on-mask;
-    in property <bool> restore;
-    in property <bool> erase;
+    // The mask Brush is in hand ([153]), its foreground and background
+    // greys, and the options bar's line for a brush on a mask.
+    in property <bool> paint;
+    in property <color> fore-grey: black;
+    in property <color> back-grey: white;
+    in property <string> mask-hint;
     // The view shows the current layer's mask alone.
     in property <bool> viewing-mask;
     // Something is selected; Feather's radius in canvas pixels.
@@ -718,7 +760,8 @@ export component App inherits AppWindow {
     callback thumb-chosen(int, bool, bool);
     // The selection tools' mode, by its index in `COMBINES`.
     callback combine-chosen(int);
-    callback restore-toggled();
+    // The options bar's swatches clicked: the Brush's greys swap ([153]).
+    callback greys-swapped();
     callback blend-chosen(int);
     callback settings-changed();
     // The picker's shape, by its index in `shape-tiles`.
@@ -1051,6 +1094,14 @@ export component App inherits AppWindow {
                             min-width: self.preferred-width;
                         }
                         if root.painting-hint != "": VRule { }
+                        // The Brush's two greys, foreground over
+                        // background as Photoshop draws them; a click swaps.
+                        if root.paint: Greys {
+                            fore: root.fore-grey;
+                            back: root.back-grey;
+                            clicked => { root.greys-swapped(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Black hides, white reveals — X swaps, D resets", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
                         if CanvasState.brush: BarSlider {
                             label: "Size";
                             value <=> CanvasState.size;
@@ -1059,13 +1110,18 @@ export component App inherits AppWindow {
                             integer: true;
                             changed => { root.settings-changed(); }
                         }
-                        if CanvasState.brush && !CanvasState.selector: BarSlider {
+                        if CanvasState.brush && !CanvasState.selector && !root.paint: BarSlider {
                             label: "Softness";
                             value <=> root.softness;
                             changed => { root.settings-changed(); }
                         }
+                        if root.paint: BarSlider {
+                            label: "Hardness";
+                            value <=> root.hardness;
+                            changed => { root.settings-changed(); }
+                        }
                         if CanvasState.brush && !CanvasState.selector: BarSlider {
-                            label: "Strength";
+                            label: root.paint ? "Opacity" : "Strength";
                             value <=> root.strength;
                             minimum: 0.05;
                             changed => { root.settings-changed(); }
@@ -1077,12 +1133,6 @@ export component App inherits AppWindow {
                             maximum: 80;
                             integer: true;
                             changed => { root.settings-changed(); }
-                        }
-                        if root.erase && root.on-mask: ZButton {
-                            text: "Restore";
-                            active: root.restore;
-                            clicked => { root.restore-toggled(); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Erase restores the mask — X", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         // Photoshop's four: a new selection, added to,
                         // subtracted from and intersected with the one
@@ -1182,7 +1232,7 @@ export component App inherits AppWindow {
                         // work, cut short where the row runs out; its whole
                         // text on hover.
                         hint := Text {
-                            property <string> line: CanvasState.brush && root.on-mask ? "Painting the mask: " + (root.erase ? (root.restore ? "Erase shows what it hid." : "Erase hides; X restores.") : "the brush works its edge.")
+                            property <string> line: CanvasState.brush && root.on-mask ? root.mask-hint
                                 : root.move-tool ? root.move-hint
                                 : CanvasState.selector ? root.selector-hint : "";
                             horizontal-stretch: 1;

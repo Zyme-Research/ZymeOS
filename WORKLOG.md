@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [153] #255 — Z: a greyscale mask brush, black hides, white reveals, X swaps, D resets (2026-11-06)
+What: `zyme-canvas` 0.25.0's `Kind::Brush` paints the targeted mask with its foreground grey (`Canvas::greys`, black over white); Erase on a mask hides, Noise grains it, Restore is gone.
+Z 0.33.0 shows the Brush (P) only while a mask is targeted, X swaps and D resets its greys, the options bar has the two swatches, Size, Hardness and Opacity.
+Where: feature/153-mask-brush
+Choices:
+- Key P (for paint; B is Blur, Photoshop's P is a pen Z doesn't have), off a mask P does nothing. No glyph: Z's tool bar shows each tool's key and name, not icons. It sits after Erase in `Kind::ALL`; a stored toolbar order gets it at the end.
+- Black and white only in the interface for now, no grey picker; `Greys` holds any grey (0–255) so a picker can be added later. Clicking the swatches swaps them, as X does. Hardness is 1 − the engine's softness and Opacity is its strength, so the brush engine is unchanged.
+- For [155]: `Canvas::take_brush(fore)` puts the Brush in hand with `fore` painting and the opposite grey behind it (`Greys::with_fore`). A new adjustment layer uses it with white, since the layer is still black-masked (the old "Noise in hand" painted white too) until [155] changes that.
+- When the mask stops being targeted (pixels' thumbnail, another layer, mask deleted, undo), the tool the Brush was taken up from comes back. Z's `show` now takes `&mut Studio` and calls `settle_brush` first, so every route is covered; `studio_glue!`'s one `show` call passes `&mut s`, which Promise's `&Studio` show still takes.
+- Noise on an adjustment layer's mask now lays grain like on any mask instead of painting it in flat white; the options bar's hint names what each brush does to the mask (`mask_hint`, `effects::painting`).
+Files: crates/zyme-canvas/{Cargo.toml,src/{tool,canvas,mask,reveal,glue,lib}.rs,src/canvas/tests.rs}, crates/zyme-z/{Cargo.toml,src/{tools,keys,main,effects,toolbar,tests}.rs,ui/app.slint}, Cargo.lock, components.md, apps/z.md, core/canvas.md
+
 ## [152] #254 — Session: snap two windows side by side (edge drag, Super+arrows) (2026-11-05)
 What: `zyme-session` 0.6.0's base loads Wayfire's `grid` and sets `move`'s snap: a title bar dragged to the left or right edge previews and fills that half inside the bars, Super+Left/Right do the same, dragging away restores the size.
 Settings 0.6.0's Windows & keys table gains Snap left and Snap right (`[grid] slot_l`/`slot_r`), clashes refused as for the rest. Not run in the VM; config and binds covered by tests.

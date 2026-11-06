@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [file-format, brush-format, app-feel, app-template, z, promise]
-updated: 2026-11-04
+updated: 2026-11-06
 ---
 
 # Canvas
@@ -24,6 +24,7 @@ updated: 2026-11-04
 - **The canvas on screen is shared:** `@zyme/canvas.slint`'s `CanvasView` and its Rust glue `canvas_glue!` in `zyme-app` (#109), used by Z and Promise.
 - **Pixels are drawn on the CPU and handed to Slint as an image.** *Every app runs on Slint's Qt backend, which has no wgpu surface (`CONTEXT.md` §4.5).*
 - **Adjustment layers are part of the stack** behind the `adjustments` switch (#118, [133]). Painting them never touches pixels; every brush paints the mask.
+- **Masks are painted with a greyscale Brush** (author, 5 November 2026, #255, [153]): `Kind::Brush` paints the targeted mask with its foreground grey, black hiding and white showing, and nothing else (off a mask its press misses). `Canvas::greys` (`Greys`, black over white to start) holds the two; an app swaps them (X) and resets them (D). Erase on a mask hides, the same as black; Noise grains a mask as a texture of its own, no longer the way to paint one back. *Erase-to-hide and Noise-or-Restore-to-reveal was unintuitive; photo tools paint masks with a brush.* `Canvas::take_brush(fore)` puts it in hand with a chosen foreground, for an app's own reasons (Z's new adjustment layer takes white; [155]).
 - **Clip to canvas is one state, the canvas's** (`Canvas::clip`, `zyme_canvas::clip`; author, 5 November 2026, #252, [150]): on by default, hiding layer pixels past the canvas's edge; off, they show dimmed under the matte. The same for every tool; Move no longer shows them by itself (it did from #123, [76]). Display only: nothing kept, saved or exported changes. Each app flips it by C (`keys::clip`) and a button at the right end of its options bar through `studio_glue!`'s `toggle_clip`, and remembers it app-wide under `clip` in its own settings file (`zyme_io::settings`, `<slug>.json` beside `io.json`), never in `.zyme`.
 
 ## 3. Leaning
@@ -55,18 +56,18 @@ updated: 2026-11-04
 
 ## 7. MVP
 
-**As shipped: `zyme-canvas` 0.21.0.**
+**As shipped: `zyme-canvas` 0.25.0.**
 
 - **Camera.** A pasteboard round the piece; zoom to the cursor, pan, fit (`core/app-feel.md` §3.1).
 - **Layers and flattening** through `zyme-format`: order (`Piece::move_layer`, `Piece::arrange` up/down/top/bottom, `keys::arrange` on Mod + ] and Mod + [); several selected layers beside the current one (`pick`, `pick_range`, `selected`), acted on together by Move, visibility, opacity, blend, duplicate, delete and arrange; merge (`Piece::merge`: Down, Selected, Visible, Flatten, through `zyme_format`'s own compositing; `keys::merge` on Mod + E and Mod + Shift + E); drops (`Piece::drop_layers`, `piece::read_dropped`, a `.zyme` flattened); opening a `.zyme` whole (`piece::open`, `Canvas::open`, flattened with `adjustments` off).
-- **Brushes.** Reveal brushes (Erase, Blur, Noise) and Smudge, warp with its kept lattice.
+- **Brushes.** Reveal brushes (Erase, Blur, Noise, and the mask Brush laying a flat grey) and Smudge, warp with its kept lattice.
 - **Selections.** A whole-canvas 8-bit mask owned by the `Canvas`, never saved: Select all, Deselect, Invert, Feather, Delete, Copy and Cut to a new layer; marching ants along the 50% contour; `Canvas::select(mask, Combine)`. Tools: Marquee and Lasso (`outline.rs`), Magnetic lasso (`magnetic.rs`, a live wire over the layer's edges), Quick and Wand (`region.rs`), mask shapes (`shapes.rs`: a `Stencil` from a `.zb`, seven primitives, placed, scaled and turned, committed with `Canvas::place`). Photoshop's modifiers: Shift adds, Mod or Alt subtracts, Shift with either intersects; a sticky mode, Reselect, `load_selection`. `Canvas::part` for Export layer as PNG.
-- **Masks.** The format's `Mask`, targeted per layer (`Piece::target_mask`), painted by every brush through an opaque grey stand-in; Erase conceals or restores; carried by Move, resize and warp; `Canvas::mask_op` adds, makes from the selection, applies, deletes, switches, inverts, adds hidden; a mask-alone view.
+- **Masks.** The format's `Mask`, targeted per layer (`Piece::target_mask`), painted by every brush through an opaque grey stand-in; the Brush lays its foreground grey (`Greys`, swapped and reset by the app), Erase hides, Noise grains; carried by Move, resize and warp; `Canvas::mask_op` adds, makes from the selection, applies, deletes, switches, inverts, adds hidden; a mask-alone view.
 - **Transforms.** Resize handles; turn just outside a corner (Shift snaps to 15°), distort a corner with Mod (a projective map; Mod + Shift skews), flip (`Piece::flip`), behind `transforms`; Move's picking (`Piece::shows_at`, `layer_at`, alpha over 25 after mask and opacity; `Canvas::double_click`; handles hidden off every layer) behind `picks`.
 - **Mirror.** Linked twins across the centre (`mirror.rs`); every gesture's result flips onto the twins, one step; off by default.
 - **Adjust.** `Piece::adjust_layer` sets the current layer's hue, saturation, lightness, brightness and contrast live; `settle_props` makes it one step, `revert_props` puts it back. Merge down bakes it in.
 - **Renaming.** `Piece::rename_layer` renames a layer, trimmed, one undo step; an empty name changes nothing ([140]).
-- **Adjustment layers.** `Canvas::add_adjustment` puts a Blur, Noise or HSV layer above the current one, its mask black. Noise paints the effect in, Erase takes it out, Blur softens the edge, Smudge drags it. `Canvas::adjust_effect` changes settings live; `Step::Effect` on release. Move, Warp, flip, apply/delete mask and Mirror duplicate don't apply; the merges bake it in. A change under a blur spreads by its radius.
+- **Adjustment layers.** `Canvas::add_adjustment` puts a Blur, Noise or HSV layer above the current one, its mask black. The Brush paints the effect in with white and out with black, Erase takes it out, Blur softens the edge, Smudge drags it, Noise grains it. `Canvas::adjust_effect` changes settings live; `Step::Effect` on release. Move, Warp, flip, apply/delete mask and Mirror duplicate don't apply; the merges bake it in. A change under a blur spreads by its radius.
 - **Undo.** One step per gesture, `Step::Many`, `Step::Moved`, `Step::Order`, `Step::Picked`, `Step::Removed`, `Step::Whole`, `Step::Effect`.
 
 **Built** (one line each; the detail is in the WORKLOG entry):
@@ -79,6 +80,7 @@ updated: 2026-11-04
 - Hue/Saturation (#182, 0.18.0); pixel grain (#211, [128], 0.18.2); Move picking (#212, [129], 0.19.0); Adjust (#214, [131], 0.20.0).
 - Adjustment layers (#118, [133], 0.21.0).
 - Renaming a layer (#119, [140], 0.22.0).
+- The greyscale mask Brush and its greys; Restore gone (#255, [153], 0.25.0).
 
 **Measured** (release, 4096², one picture layer, `adjustment_timing`, 24 threads; flatten is a full exact redraw, painting a 600 px brush moving 40 px a frame, drag a settings change a frame at zoom 0.25):
 

@@ -1,6 +1,7 @@
 //! What the canvas can do with a press, and how an app hangs its own tool
-//! set and its limits on that. The canvas knows eleven kinds of gesture (six
-//! that work the pixels, five that make selections); an app
+//! set and its limits on that. The canvas knows twelve kinds of gesture
+//! (six that work the pixels, the mask Brush, five that make selections);
+//! an app
 //! names its tools, gives them keys, and maps each to a kind (`Tool`). An app
 //! that limits its tools says so through a `Budget`, which the canvas asks
 //! before a gesture starts and tells when one has marked. Without one
@@ -16,6 +17,10 @@ pub enum Kind {
     Blur,
     Noise,
     Erase,
+    /// Paints a targeted mask with its foreground grey (`Greys`, [153]):
+    /// black hides, white shows. It works nothing else, so off a mask a
+    /// press of it misses.
+    Brush,
     Smudge,
     /// Drags a node of the current layer's warp lattice.
     Warp,
@@ -34,11 +39,12 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Move,
         Kind::Blur,
         Kind::Noise,
         Kind::Erase,
+        Kind::Brush,
         Kind::Smudge,
         Kind::Warp,
         Kind::Marquee,
@@ -57,7 +63,7 @@ impl Kind {
 
     /// It's a brush that works the pixels (or a targeted mask).
     pub fn is_brush(self) -> bool {
-        matches!(self, Kind::Blur | Kind::Noise | Kind::Erase | Kind::Smudge)
+        matches!(self, Kind::Blur | Kind::Noise | Kind::Erase | Kind::Brush | Kind::Smudge)
     }
 
     /// It has a size, a ring, `[ ]` and Shift + drag: every brush, and
@@ -92,6 +98,8 @@ impl Kind {
             Kind::Blur => (115.0, 0.7),
             Kind::Noise => (115.0, 0.15),
             Kind::Erase => (45.0, 1.0),
+            // The mask's own brush opens as Erase does, its counterpart.
+            Kind::Brush => (45.0, 1.0),
             Kind::Smudge => (75.0, 0.6),
             // Quick's dab: small enough to keep to a part of a subject at
             // the fit zoom, as Photoshop's opens at about this on screen.
