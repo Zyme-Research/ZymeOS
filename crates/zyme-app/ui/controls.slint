@@ -208,13 +208,16 @@ export struct ZSubmenuItem {
 // handles the key itself. A separator is a hairline between groups; its other
 // fields are ignored. An item with a `submenu` opens it beside the menu (▸
 // drawn where a shortcut would be) rather than being chosen, so its own `id`
-// is never reported; its lines' ids are.
+// is never reported; its lines' ids are. A `checkable` item is a switch:
+// `checked` draws ✓ before its key (Z's Image ▸ Clip to canvas).
 export struct ZMenuItem {
     id: string,
     label: string,
     shortcut: string,
     enabled: bool,
     separator: bool,
+    checkable: bool,
+    checked: bool,
     submenu: [ZSubmenuItem],
 }
 
@@ -362,6 +365,9 @@ component MenuLine inherits Rectangle {
     in property <bool> separator;
     // It opens a submenu: ▸ where the key would be.
     in property <bool> opens;
+    // A switch, and whether it's on: ✓ before the key.
+    in property <bool> checkable;
+    in property <bool> checked;
     in property <bool> highlighted;
     in property <length> row-height: 26px;
     out property <bool> hovered: touch.has-hover;
@@ -380,6 +386,12 @@ component MenuLine inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             text: root.separator ? "" : root.label;
+            font-size: Theme.text-sm;
+            color: root.enabled ? Theme.ink : Theme.muted;
+            vertical-alignment: center;
+        }
+        if root.checked && !root.separator: Text {
+            text: "✓";
             font-size: Theme.text-sm;
             color: root.enabled ? Theme.ink : Theme.muted;
             vertical-alignment: center;
@@ -406,6 +418,8 @@ component MenuLine inherits Rectangle {
         accessible-role: button;
         accessible-label: root.label;
         accessible-enabled: root.enabled;
+        accessible-checkable: root.checkable;
+        accessible-checked: root.checked;
         accessible-action-default => { root.clicked(); }
     }
 
@@ -450,6 +464,8 @@ component MenuPanel inherits Rectangle {
             label: item.label;
             shortcut: item.shortcut;
             opens: item.submenu.length > 0;
+            checkable: item.checkable;
+            checked: item.checked;
             enabled: item.enabled;
             separator: item.separator;
             highlighted: index == root.highlight;

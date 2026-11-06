@@ -36,6 +36,8 @@ pub enum Action {
     /// One of the canvas's own: back out, size, fit, the hand.
     Canvas(CanvasKey),
     Tool(Tool),
+    /// Clip to canvas on or off ([150], `zyme_canvas::clip`).
+    Clip,
     Import,
     Save,
     SaveAs,
@@ -62,12 +64,15 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
     keys::gesture(press, context.pressing, context.brush).map(Action::Canvas)
 }
 
-/// The window: the canvas's navigation keys and fit, Mod + S, the tool
-/// letters, Import, and `?` for the sheet. New has no key: it ends the
+/// The window: the canvas's navigation keys and fit, C for Clip to canvas,
+/// Mod + S, the tool letters, Import, and `?` for the sheet. New has no key: it ends the
 /// piece, so it's click only (§3.4).
 fn window(press: &KeyPress, _: &Context) -> Option<Action> {
     if let Some(key) = keys::navigation(press) {
         return Some(Action::Canvas(key));
+    }
+    if keys::clip(press) {
+        return Some(Action::Clip);
     }
     if press.command {
         let save = press.text.eq_ignore_ascii_case("s");
@@ -87,6 +92,7 @@ pub fn sheet() -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = Tool::ALL.into_iter().map(|tool| row(tool.key(), tool.name())).collect();
     rows.push(row("I", "Import a picture"));
     rows.extend(keys::sheet());
+    rows.extend(keys::clip_sheet());
     rows.extend([
         row(&format!("{MOD}+S"), "Save"),
         row(&format!("{MOD}+Shift+S"), "Save As"),
@@ -118,6 +124,16 @@ mod tests {
         assert_eq!(dispatch(&press("0"), Context::default()), Some(Action::Canvas(CanvasKey::Fit)));
         assert_eq!(dispatch(&press("?"), Context::default()), Some(Action::OpenSheet));
         assert_eq!(dispatch(&press("x"), Context::default()), None);
+    }
+
+    /// C flips Clip to canvas with any tool in hand ([150]); the sheet
+    /// swallows it.
+    #[test]
+    fn c_clips_to_the_canvas() {
+        assert_eq!(dispatch(&press("c"), Context::default()), Some(Action::Clip));
+        assert_eq!(dispatch(&press("c"), Context { brush: true, ..Context::default() }), Some(Action::Clip));
+        assert_eq!(dispatch(&press("c"), Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+        assert!(sheet().iter().any(|(keys, what)| keys == "C" && what.starts_with("Clip to canvas")));
     }
 
     #[test]

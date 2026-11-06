@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 pub mod config;
 mod derived;
+pub mod settings;
 mod stamp;
 pub mod uri;
 pub use config::{AppIo, Config, Folders, Input, Role, Watch, follow_rename};

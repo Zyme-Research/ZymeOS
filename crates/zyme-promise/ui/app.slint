@@ -167,6 +167,8 @@ export component App inherits AppWindow {
     callback layer-chosen(int);
     callback blend-chosen(int);
     callback settings-changed();
+    // The options bar's Clip button: Clip to canvas on or off, as C.
+    callback clip-toggled();
     // A key-down, to the dispatcher: true if something took it.
     callback dispatch(KeyPress) -> bool;
     callback choose-input();
@@ -321,8 +323,20 @@ export component App inherits AppWindow {
                     spacing: 10px;
                     alignment: start;
 
-                    Label {
-                        text: root.tool-name.to-uppercase();
+                    // The tool's name, and at the row's right end Clip
+                    // to canvas ([150]), the same with every tool.
+                    HorizontalLayout {
+                        Label {
+                            text: root.tool-name.to-uppercase();
+                            vertical-alignment: center;
+                        }
+                        Rectangle { }
+                        ZButton {
+                            text: "Clip";
+                            active: CanvasState.clipped;
+                            clicked => { root.clip-toggled(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, (CanvasState.clipped ? "Clip to canvas: on" : "Clip to canvas: off") + " — C", self.absolute-position.x - 80px, self.absolute-position.y + self.height + 6px); }
+                        }
                     }
                     if CanvasState.brush: ZSlider {
                         label: "Size";

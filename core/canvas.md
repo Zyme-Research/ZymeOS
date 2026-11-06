@@ -24,6 +24,7 @@ updated: 2026-11-04
 - **The canvas on screen is shared:** `@zyme/canvas.slint`'s `CanvasView` and its Rust glue `canvas_glue!` in `zyme-app` (#109), used by Z and Promise.
 - **Pixels are drawn on the CPU and handed to Slint as an image.** *Every app runs on Slint's Qt backend, which has no wgpu surface (`CONTEXT.md` §4.5).*
 - **Adjustment layers are part of the stack** behind the `adjustments` switch (#118, [133]). Painting them never touches pixels; every brush paints the mask.
+- **Clip to canvas is one state, the canvas's** (`Canvas::clip`, `zyme_canvas::clip`; author, 5 November 2026, #252, [150]): on by default, hiding layer pixels past the canvas's edge; off, they show dimmed under the matte. The same for every tool; Move no longer shows them by itself (it did from #123, [76]). Display only: nothing kept, saved or exported changes. Each app flips it by C (`keys::clip`) and a button at the right end of its options bar through `studio_glue!`'s `toggle_clip`, and remembers it app-wide under `clip` in its own settings file (`zyme_io::settings`, `<slug>.json` beside `io.json`), never in `.zyme`.
 
 ## 3. Leaning
 

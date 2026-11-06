@@ -1769,6 +1769,43 @@ fn merges_through_z() {
     assert_eq!(names(&studio), ["noisy", "two", "three"]);
 }
 
+/// Clip to canvas ([150]): C, Image ▸ Clip to canvas and the options
+/// bar's button (which chooses the menu's id) flip one state with any tool
+/// in hand, Move taking it up changes nothing, and it survives a restart
+/// through `z.json`.
+#[test]
+fn clip_to_canvas_is_one_toggle_and_is_kept() {
+    let (config, dir) = scratch("clip");
+    let (io, _) = config.join(SLUG, true);
+    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    recall_clip(&mut studio);
+    assert!(studio.canvas.clip, "on by default");
+    let press = |text: &str| zyme_canvas::keys::KeyPress { text: text.into(), ..Default::default() };
+    for tool in [Kind::Blur, Kind::Move, Kind::Marquee] {
+        assert!(studio.choose_tool(tool));
+        let before = studio.canvas.clip;
+        let action = keys::dispatch(&press("c"), studio.context(false, false, false)).expect("C is taken");
+        assert_eq!(studio.key(action), Then::Show);
+        assert_eq!(studio.canvas.clip, !before, "C with {tool:?}");
+        assert_eq!(studio.menu("image.clip"), Then::Show);
+        assert_eq!(studio.canvas.clip, before, "the menu with {tool:?}");
+    }
+    assert!(studio.choose_tool(Kind::Move));
+    assert!(studio.canvas.clip, "Move doesn't show what hangs off by itself");
+    assert_eq!(studio.menu("image.clip"), Then::Show);
+    assert!(!studio.canvas.clip);
+    assert!(studio.choose_tool(Kind::Blur));
+    assert!(!studio.canvas.clip, "nor hide it when put down");
+
+    // A restart reads it back from z.json.
+    let file = settings::beside(config.file(), SLUG).expect("beside");
+    assert_eq!(settings::read(&file).expect("z.json")["clip"], false);
+    let mut again = Studio::new(Some(config.join(SLUG, true).0), Remembered::open(None));
+    recall_clip(&mut again);
+    assert!(!again.canvas.clip, "kept across launches");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The tool bar arranged in the settings ([105]): a hidden tool leaves the
 /// bar but its key still picks it up, a moved one moves, and both survive a
 /// restart through `z.json`; Reset puts back the default.
@@ -1776,7 +1813,7 @@ fn merges_through_z() {
 fn the_tool_bar_is_arranged_in_the_settings_and_kept() {
     use toolbar::default_order;
     let (config, dir) = scratch("toolbar");
-    let file = settings::beside(config.file()).expect("beside");
+    let file = settings::beside(config.file(), SLUG).expect("beside");
     let mut studio = Studio { toolbar: Toolbar::open(Some(file.clone())), ..Studio::new(None, Remembered::open(None)) };
     assert!(studio.toolbar.shown().eq(default_order()), "every slot, in the default order");
 
@@ -1827,7 +1864,7 @@ fn the_tool_bar_is_arranged_in_the_settings_and_kept() {
 #[test]
 fn the_selection_tools_share_one_slot_and_cycle_on_their_keys() {
     let (config, dir) = scratch("select-slot");
-    let file = settings::beside(config.file()).expect("beside");
+    let file = settings::beside(config.file(), SLUG).expect("beside");
     let mut studio = Studio { toolbar: Toolbar::open(Some(file.clone())), ..Studio::new(None, Remembered::open(None)) };
     let key = |studio: &mut Studio, text: &str| {
         let press = zyme_canvas::keys::KeyPress { text: text.into(), ..Default::default() };

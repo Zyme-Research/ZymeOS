@@ -71,10 +71,11 @@ export global CanvasState {
     // canvas pixels; empty when there's no lattice.
     in property <string> guides;
     in property <[Loose]> overhang;
-    // Whether what hangs off the canvas is shown: only with Move, where
-    // placing and resizing need it. Every other tool sees the piece clipped
-    // to the canvas, as it will be saved.
-    in property <bool> overhang-shown;
+    // Clip to canvas ([150]): on, what hangs off the canvas is hidden, as
+    // it will be exported; off, it shows past the edge, dimmed under the
+    // matte. One state for every tool, the app's (`Canvas::clip`); the
+    // options bar's button reads it.
+    in property <bool> clipped: true;
     // Move's handles on the current layer: shown, its bounds, and the one
     // being dragged (an index into Rust's `Handle::ALL`), or -1.
     in property <bool> grips;
@@ -282,7 +283,7 @@ export component CanvasView inherits Rectangle {
 
     // What hangs off the canvas, under it: the canvas covers the rest.
     for loose in CanvasState.overhang: Image {
-        visible: CanvasState.overhang-shown;
+        visible: !CanvasState.clipped;
         source: loose.image;
         x: (CanvasState.origin-x + loose.x * CanvasState.zoom) * 1px;
         y: (CanvasState.origin-y + loose.y * CanvasState.zoom) * 1px;

@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [150] #252 — Z: Clip to canvas, a toggle on C, a button and Image ▸ Clip to canvas (2026-11-05)
+What: Clip to canvas is one state, `zyme-canvas`'s (`Canvas::clip`, on by default), the same for every tool; Move no longer shows what hangs off. C, a Clip button at the right end of the options bar and (in Z) a checkable Image ▸ Clip to canvas flip it in Z 0.31.0 and Promise 0.12.0.
+It's remembered under `clip` in each app's own settings file, never in `.zyme`; display only.
+Where: fix/150-clip-to-canvas
+Choices:
+- The button is a text `ZButton` "Clip", lit (`active`) while it clips, as Anti-alias is; its hover names the state and C. Promise has no options bar, so its button sits at the right end of the tool's settings row (the name's row) in its side panel, visible with every tool. The dimming is the matte's existing `rgba(18,18,20,0.62)`, unchanged.
+- Storage follows Z's `z.json`: Z's `settings.rs` moved to `zyme_io::settings` (`<slug>.json` beside `io.json`), so Promise gets `promise.json`. `zyme_canvas::clip` owns the key (`clip`, a bool) and `studio_glue!` (now taking the slug) owns `recall_clip` and `toggle_clip`, so both apps flip and write it the same way; a missing file or key clips.
+- C is each app's own `Action::Clip` (`zyme_canvas::keys::clip`, plain C only: Shift + C and Mod + C stay free, Mod + Shift + C is Canvas size), not a `CanvasKey`, since it writes the app's settings; `keys::clip_sheet` is the Keys sheet's row in both. Z's menu item and button go by the id `image.clip` through `Studio::menu`.
+- A checkable menu item is new to `zyme-app` 0.15.0: `ZMenuItem` gains `checkable` and `checked`, drawing ✓ before the key and exposed as accessible-checked. `CanvasState.overhang-shown` became `clipped` (default true).
+- `core/app-feel.md` §3.1's "only with Move" note was rewritten in place too, as the issue's Flags replace it. Bumped zyme-canvas 0.24.0, zyme-io 0.7.0, zyme-app 0.15.0.
+Files: crates/zyme-canvas/src/{clip,canvas,glue,keys,lib}.rs, crates/zyme-io/src/{settings,lib}.rs, crates/zyme-z/src/{keys,menus,main,size,toolbar,tests}.rs (settings.rs removed), crates/zyme-z/ui/app.slint, crates/zyme-promise/{src/keys.rs,src/main.rs,ui/app.slint}, crates/zyme-app/ui/{canvas,controls}.slint, crates/zyme-settings/src/display_page.rs, Cargo.toml versions, Cargo.lock, components.md, apps/{z,promise}.md, core/{canvas,app-feel}.md
+
 ## [149] #237 — Code: split the four biggest files, share the copied scaffolding, close the canvas API, Files as a library (2026-11-05)
 What: Behaviour-preserving cleanup in four commits: the format's compositor, Files' main and the canvas's gesture impl split into modules; one `ZKeysSheet`, one `studio_glue!`, one `zyme_io::uri`, one camera wheel-and-drag core;
 `zyme-canvas` closed to what other crates use; Files' shared half is the leaf crate `zyme-filing` (0.1.0), linked by the desktop, Look, Viz and Z.

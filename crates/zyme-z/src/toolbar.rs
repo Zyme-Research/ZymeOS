@@ -1,6 +1,6 @@
 //! The tool bar as the user arranges it ([105]): the slots' order and the
 //! hidden ones, set in the settings panel and kept in Z's settings file
-//! (`settings`) under `toolbar`:
+//! (`zyme_io::settings`) under `toolbar`:
 //!
 //! ```json
 //! "toolbar": { "order": ["move", "blur", …, "select", "shape"], "hidden": ["noise"] }
@@ -29,7 +29,8 @@ use serde_json::Value;
 use zyme_canvas::Kind;
 
 use crate::select::{self, Member};
-use crate::{settings, tools};
+use crate::tools;
+use zyme_io::settings;
 
 /// The key in `z.json`.
 const KEY: &str = "toolbar";
@@ -246,7 +247,7 @@ mod tests {
     fn scratch(name: &str) -> (PathBuf, PathBuf) {
         let dir = std::env::temp_dir().join(format!("zyme-z-toolbar-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let file = settings::beside(&dir.join("zyme/io.json")).expect("beside");
+        let file = settings::beside(&dir.join("zyme/io.json"), crate::SLUG).expect("beside");
         (dir, file)
     }
 

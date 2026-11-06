@@ -46,6 +46,8 @@
 //!   map), baked into its pixels at the release from a pose kept beside
 //!   it, so repeated transforms don't compound; off unless an app turns
 //!   it on.
+//! - `clip`: Clip to canvas ([150]), one display state for every tool
+//!   (`Canvas::clip`), remembered in each app's own settings file.
 //! - `glue`: `canvas_glue!`, the window glue every app shares.
 //!
 //! No `.slint` here: the canvas on screen (the picture, the matte, the
@@ -58,6 +60,7 @@
 pub(crate) mod brush;
 pub mod camera;
 pub mod canvas;
+pub mod clip;
 mod glue;
 pub(crate) mod history;
 pub mod keys;

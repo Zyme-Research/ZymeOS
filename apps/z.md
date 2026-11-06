@@ -67,7 +67,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 ## 7. MVP
 
-*The MVP as shipped (Z 0.30.0, in `zyme-desktop`). What happens inside the canvas (undo's steps, poses, masks, the brush engine, redraws) is `zyme-canvas`'s and is written up in `core/canvas.md`; this is what Z does with it.*
+*The MVP as shipped (Z 0.31.0, in `zyme-desktop`). What happens inside the canvas (undo's steps, poses, masks, the brush engine, redraws) is `zyme-canvas`'s and is written up in `core/canvas.md`; this is what Z does with it.*
 
 ### Canvas and files
 
@@ -76,6 +76,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **The keys, camera, brush sizes and feel are `zyme-canvas`'s**, identical to Promise's (`core/app-feel.md`): Mod + scroll zooms to the cursor, Space or Mod + drag pans, 0 fits, `[ ]` and Shift + drag size the brush, Esc backs out a press, `?` the Keys sheet. Z's table (`src/keys.rs`) is Promise's plus its own commands.
 - **Pictures in:** **Import** (I) draws one at random from the input folder (`zyme_io::Draw`); **Open image…** (Mod + O) asks Files' picker (PNG, JPEG, WebP, `.zyme`). Each is read on a thread, fitted within 65% of the canvas and lands as the top layer, named after its file, its path as `derived_from`. One at a time. A `.zyme` lands flattened (a Viz board's scale, turn and flip baked in, and the status line says so), except that **Open image… on a `.zyme` with an empty canvas opens it as the piece**, layers, masks and adjustment layers whole, and Save writes back to it.
 - **Any canvas size:** **New…** asks width × height (presets 4:5 1600 × 2000, Square 2048², 3:2, 2:3, 16:9; or typed, 64–8192 a side), remembered in `<config>/zyme/z.json`. **Canvas size…** (Mod + Shift + C) changes it around one of nine anchors; what falls off hangs off and is saved with the piece. One undo step.
+- **Clip to canvas** (C, Image ▸ Clip to canvas, or the Clip button at the right end of the options bar, with any tool): on (the default) hides layer pixels past the canvas's edge; off shows them dimmed under the matte. One state for every tool, `zyme-canvas`'s (`Canvas::clip`); Move no longer shows them by itself (#252, [150]). It's display only: hidden pixels are kept, saved and exported as before. Remembered across launches under `clip` in `z.json`, never in `.zyme`.
 - **Save and Save As** write `.zyme`, opening in the output folder the first time. New asks twice on an unsaved piece. Its folders are `io.json`'s `z` entry (`~/Zyme` in, `~/Zyme/Z` out), edited in its Settings.
 - **Export as PNG** (Mod + Shift + W) writes the whole canvas flattened exactly as `zyme-format` flattens it, at canvas size with alpha, untrimmed, as `<piece name or untitled>-<UTC stamp>.png`. **Export layer as PNG** (Mod + Alt + Shift + W, Z's one Alt key) writes what's selected of the current layer, or the whole layer, trimmed, with alpha. Both go straight into the output folder, no dialog, on a worker thread. *Someone who reaches for Export as PNG expects the picture.*
 - **Undo and redo** (Mod + Z, Mod + Shift + Z): on, one step per gesture, 100 steps in 256 MiB, oldest first (`core/canvas.md`). Selections aren't undo steps.
@@ -160,6 +161,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - Right panel restacked: Adjust always there, brightness and contrast (#214, [131], 0.28.0).
 - Adjustment layers' engine on; Open image… opens a `.zyme` whole onto an empty canvas (#118, [133], 0.29.0).
 - Blur, Noise and Hue/Saturation adjustment layers in the interface; layers renamed (#119, [140], 0.30.0).
+- Clip to canvas, one toggle for every tool (#252, [150], 0.31.0).
 
 ### Gaps
 
@@ -173,7 +175,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **Tool bar:** only the tools are arranged; no dividers; Reset asks nothing.
 - **Drops:** the layer list takes none, no hover preview of where pictures land, none taken mid-stroke.
 - **Drag out:** the cursor inside the selection with Mod still shows the hand; several layers go as several files; a crash leaves the temporary folder behind.
-- **Menus:** no clipboard, so no Paste; no New layer or Flip canvas; no check marks beside keys; narrow option sliders; the feather sheet has no live preview.
+- **Menus:** no clipboard, so no Paste; no New layer or Flip canvas; Clip to canvas is the only item with a check mark; narrow option sliders; the feather sheet has no live preview.
 - **Adjust:** Master only (no ranges, Colorize or presets); no number fields, no Auto, no legacy Brightness/Contrast.
 - **Adjustment layers:** three kinds only; no key to add one; Noise's Amount and the layer's Amount (its opacity) share a name; the cursor doesn't change on one, only the options bar says so; a mask's Disable on one isn't greyed (the effect then covers the canvas); Export layer as PNG on one writes nothing; none are made from the selection.
 - **Not driven by hand:** most of the above was checked by tests and short runs on Qt offscreen, not by hand under Wayfire (the author's desktop was live): the magnetic lasso, Quick, Shape, transforms, masks' thumbnails, layer order, several layers, merge, the tool bar list, drops, drag out, the menus, Adjust, and adjustment layers and renaming ([140]: the row's name field, its focus and Esc, not driven at all).

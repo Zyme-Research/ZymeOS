@@ -33,7 +33,7 @@ slint::include_modules!();
 // The canvas on screen: `redraw`, the `show_*`, `ask_frame`, `key_press`
 // and `wire_canvas`, shared with Z.
 zyme_canvas::canvas_glue!(App, Studio);
-zyme_canvas::studio_glue!(App, Studio, "Promise");
+zyme_canvas::studio_glue!(App, Studio, "Promise", SLUG);
 
 /// The blend modes, in the order of the panel's buttons.
 const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
@@ -175,6 +175,10 @@ impl Studio {
                 } else {
                     Then::Nothing
                 }
+            }
+            Action::Clip => {
+                toggle_clip(self);
+                Then::Show
             }
             Action::Import => Then::Import,
             // A warp or a resize being dragged has its preview standing in
@@ -371,6 +375,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let mut s = studio.borrow_mut();
+        // Clip to canvas as Promise left it ([150]), in promise.json.
+        recall_clip(&mut s);
         redraw(&app, &mut s.canvas);
         show(&app, &s);
         show_camera(&app, &s.canvas);
@@ -524,6 +530,16 @@ fn main() -> Result<(), slint::PlatformError> {
             show_camera(&app, &s.canvas);
         });
     }
+    {
+        // The options bar's Clip button: what C does ([150]).
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_clip_toggled(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.key(Action::Clip);
+            show(&app, &s);
+        });
+    }
 
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
@@ -588,6 +604,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch");
         (Config::at(dir.join("config/io.json"), dir.join("Zyme")), dir)
+    }
+
+    /// Clip to canvas ([150]): C flips it with any tool in hand, Move
+    /// leaves it be, and it's kept in `promise.json` across launches.
+    #[test]
+    fn clip_to_canvas_is_one_toggle_and_is_kept() {
+        let (config, dir) = scratch("clip");
+        let mut studio = Studio::new(Some(config.join(SLUG, true).0));
+        recall_clip(&mut studio);
+        assert!(studio.canvas.clip, "on by default");
+        let c = zyme_canvas::keys::KeyPress { text: "c".into(), ..Default::default() };
+        for tool in Tool::ALL {
+            assert!(studio.choose_tool(tool));
+            let before = studio.canvas.clip;
+            let action = keys::dispatch(&c, studio.context(false, false)).expect("C is taken");
+            assert_eq!(studio.key(action), Then::Show);
+            assert_eq!(studio.canvas.clip, !before, "C with {}", tool.name());
+        }
+        assert!(studio.choose_tool(Tool::Move));
+        assert!(studio.canvas.clip, "Move doesn't show what hangs off by itself");
+        assert_eq!(studio.key(keys::Action::Clip), Then::Show);
+        let file = zyme_io::settings::beside(config.file(), SLUG).expect("beside");
+        assert_eq!(file.file_name().and_then(|n| n.to_str()), Some("promise.json"));
+        let mut again = Studio::new(Some(config.join(SLUG, true).0));
+        recall_clip(&mut again);
+        assert!(!again.canvas.clip, "kept across launches");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

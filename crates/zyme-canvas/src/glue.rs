@@ -16,7 +16,8 @@
 //! - `redraw(app, canvas)`: the changed part of the piece, and what hangs
 //!   off; it also keeps `CanvasState.canvas-width/height` on the piece's size.
 //! - `show_overhang`, `show_lattice`, `show_grips`, `show_camera`,
-//!   `show_size`, `show_tool` (whether the tool has a ring, and its size),
+//!   `show_size`, `show_tool` (whether the tool has a ring, and its size,
+//!   and `show_clip`, Clip to canvas),
 //!   `show_selection` (the marching ants, remade only when the selection
 //!   or their dash length changed; `redraw`, `show_camera` and every
 //!   frame call it, so Quick's selection follows its stroke),
@@ -29,14 +30,16 @@
 //!   the camera or the size, the app has nothing to do; one that asks for a
 //!   frame gets it.
 //!
-//! `studio_glue!(App, Studio, "Name")` writes the scaffolding Z and Promise
-//! share around the canvas, against the same `App` and a `Studio` with
-//! `io: Option<AppIo>`, `asking_where`, `status` and the canvas, and the
+//! `studio_glue!(App, Studio, "Name", SLUG)` writes the scaffolding Z and
+//! Promise share around the canvas, against the same `App` and a `Studio`
+//! with `io: Option<AppIo>`, `asking_where`, `status` and the canvas, and the
 //! app's own `show(app, studio)`: `show_folders` (the settings panel's
 //! folders and where Import draws from), `pretty` (a path with home as
 //! `~`), `save` and `finish_save` (Save in place, or ask where through
-//! Files), and `choose_folder` (the input or output, set in `io.json`,
-//! asked for as "Name draws from" or "Name saves to").
+//! Files), `choose_folder` (the input or output, set in `io.json`,
+//! asked for as "Name draws from" or "Name saves to"), and `recall_clip`
+//! and `toggle_clip` (Clip to canvas read from, and written to, the app's
+//! own settings file, `<SLUG>.json`).
 
 /// Writes the canvas glue into an app: see the module's doc.
 #[macro_export]
@@ -184,8 +187,7 @@ macro_rules! canvas_glue {
         }
 
         /// Whether the tool in hand has a ring (a brush, or Quick), and its
-        /// size; and whether what hangs off the canvas shows, which is
-        /// Move's alone.
+        /// size; and Clip to canvas, which every tool shares.
         #[allow(dead_code)]
         fn show_tool<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
             use ::slint::ComponentHandle as _;
@@ -193,8 +195,17 @@ macro_rules! canvas_glue {
             let kind = $crate::Tool::kind(canvas.tool());
             state.set_brush(kind.sized());
             state.set_selector(kind.makes_selection());
-            state.set_overhang_shown(kind == $crate::Kind::Move);
             state.set_size(canvas.settings().size);
+            show_clip(app, canvas);
+        }
+
+        /// Clip to canvas ([150], `zyme_canvas::clip`): on, what hangs off
+        /// the canvas is hidden; off, it shows dimmed under the matte. The
+        /// options bar's button and Z's menu item read it too.
+        #[allow(dead_code)]
+        fn show_clip<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
+            use ::slint::ComponentHandle as _;
+            app.global::<CanvasState>().set_clipped(canvas.clip);
         }
 
         /// Draws the frame a move asked for on the next turn of the event
@@ -344,7 +355,30 @@ macro_rules! canvas_glue {
 /// module's doc.
 #[macro_export]
 macro_rules! studio_glue {
-    ($app:ident, $studio:ty, $name:literal) => {
+    ($app:ident, $studio:ty, $name:literal, $slug:expr) => {
+        /// The app's own settings file, beside `io.json`; none without a
+        /// home folder.
+        fn settings_file(studio: &$studio) -> Option<::std::path::PathBuf> {
+            studio.io.as_ref().and_then(|io| ::zyme_io::settings::beside(io.config().file(), $slug))
+        }
+
+        /// Clip to canvas as the app left it last ([150]): on unless its
+        /// settings file says off.
+        fn recall_clip(studio: &mut $studio) {
+            studio.canvas.clip = settings_file(studio).as_deref().is_none_or($crate::clip::remembered);
+        }
+
+        /// Clip to canvas flipped, by its key (C), the options bar's button
+        /// or Z's Image menu, all with any tool in hand, and written to the
+        /// app's settings file at once.
+        fn toggle_clip(studio: &mut $studio) {
+            studio.canvas.clip = !studio.canvas.clip;
+            let Some(file) = settings_file(studio) else { return };
+            if let Err(e) = $crate::clip::remember(&file, studio.canvas.clip) {
+                studio.status = format!("Couldn't remember Clip to canvas: {e}");
+            }
+        }
+
         /// The settings panel's folders, and where the layers' hint says Import
         /// draws from.
         fn show_folders(app: &$app, studio: &$studio) {

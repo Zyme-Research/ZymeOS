@@ -1,7 +1,8 @@
 //! Z's keys (`core/app-feel.md` §3.4): its table over the canvas's
 //! dispatcher (`zyme_canvas::keys`), and the Keys sheet that lists what it
 //! binds. Promise's table, plus Mod + O for Open image, Mod + Z and Mod +
-//! Shift + Z for undo and redo, Mod + Shift + C for Canvas size, and the
+//! Shift + Z for undo and redo, Mod + Shift + C for Canvas size, C for Clip
+//! to canvas ([150]), and the
 //! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
 //! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), M and L
 //! for Marquee and Lasso (again, the next on the key: the other marquee,
@@ -103,6 +104,8 @@ pub enum Action {
     InvertMask,
     /// View the current layer's mask alone, or the piece again.
     ViewMask,
+    /// Clip to canvas on or off ([150], `zyme_canvas::clip`).
+    Clip,
     /// Mirror on or off.
     Mirror,
     /// Mirror duplicate: flipped, linked copies of the current layer.
@@ -168,7 +171,7 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 }
 
 /// The window: the canvas's navigation keys and fit, undo and redo, the
-/// selection's keys, the Arrange and Merge keys, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + Shift + W, Mod + U, the tool letters,
+/// selection's keys, the Arrange and Merge keys, C for Clip to canvas, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + Shift + W, Mod + U, the tool letters,
 /// Import, F10 for the menu bar, and `?` for the sheet. New has no key: it
 /// ends the piece, so it's click only (§3.4).
 fn window(press: &KeyPress, context: &Context) -> Option<Action> {
@@ -182,6 +185,9 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
         .or_else(|| keys::merge(press))
     {
         return Some(Action::Canvas(key));
+    }
+    if keys::clip(press) {
+        return Some(Action::Clip);
     }
     if press.command {
         if press.text.eq_ignore_ascii_case("o") {
@@ -231,6 +237,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.extend(keys::arrange_sheet());
     rows.extend(keys::merge_sheet());
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
+    rows.extend(keys::clip_sheet());
     rows.push(row(&format!("{MOD}+Shift+O"), "Cut out subject: select the current layer's subject"));
     rows.push(row(&format!("{MOD}+Shift+W"), "Export as PNG: the whole canvas"));
     rows.push(row(&format!("{MOD}+Alt+Shift+W"), "Export layer as PNG: the selection, or the layer, trimmed"));
@@ -378,7 +385,11 @@ mod tests {
         let canvas_size = KeyPress { command: true, shift: true, ..press("C") };
         assert_eq!(dispatch(&canvas_size, Context::default()), Some(Action::CanvasSize));
         assert_eq!(dispatch(&KeyPress { command: true, ..press("c") }, Context::default()), None, "Mod + C is nothing");
-        assert_eq!(dispatch(&press("c"), Context::default()), None, "plain C is nothing");
+        assert_eq!(dispatch(&press("c"), Context::default()), Some(Action::Clip), "plain C clips");
+        assert_eq!(dispatch(&KeyPress { shift: true, ..press("C") }, Context::default()), None, "Shift + C is nothing");
+        let brush = Context { brush: true, ..Context::default() };
+        assert_eq!(dispatch(&press("c"), brush), Some(Action::Clip), "with any tool");
+        assert!(sheet().iter().any(|(keys, what)| keys == "C" && what.starts_with("Clip to canvas")));
         let open = Context { size_sheet: true, ..Context::default() };
         assert_eq!(dispatch(&escape(), open), Some(Action::CloseSizeSheet));
         assert_eq!(dispatch(&press("b"), open), Some(Action::Swallow), "no tool behind it");

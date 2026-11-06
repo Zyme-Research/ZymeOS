@@ -121,7 +121,6 @@ mod export;
 mod keys;
 mod menus;
 mod select;
-mod settings;
 mod shapes;
 mod size;
 mod subject;
@@ -144,7 +143,7 @@ use zyme_canvas::{
     Arrange, Axis, Canvas, Cap, Combine, Finish, Flip, Kind, MaskOp, Merge, Pressed, SelectKey, Shape, Trace,
 };
 use zyme_format::{Adjust, Blend};
-use zyme_io::{AppIo, Config, Draw, Drawn};
+use zyme_io::{AppIo, Config, Draw, Drawn, settings};
 
 use keys::{Action, Context};
 use select::Member;
@@ -156,7 +155,7 @@ slint::include_modules!();
 // The canvas on screen: `redraw`, the `show_*`, `ask_frame`, `key_press`
 // and `wire_canvas`, shared with Promise.
 zyme_canvas::canvas_glue!(App, Studio);
-zyme_canvas::studio_glue!(App, Studio, "Z");
+zyme_canvas::studio_glue!(App, Studio, "Z", SLUG);
 
 /// The blend modes, in the order of the panel's buttons.
 const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
@@ -720,6 +719,10 @@ impl Studio {
             }
             Action::ViewMask => {
                 self.view_mask();
+                Then::Show
+            }
+            Action::Clip => {
+                toggle_clip(self);
                 Then::Show
             }
             Action::Mirror => {
@@ -2290,7 +2293,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // The size New offers is Z's own, in z.json beside io.json.
     let sizes = Remembered::open(io.as_ref().and_then(|io| Remembered::beside(io.config().file())));
     // So is the tool bar's arrangement ([105]).
-    let toolbar = Toolbar::open(io.as_ref().and_then(|io| settings::beside(io.config().file())));
+    let toolbar = Toolbar::open(io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG)));
     let studio = Rc::new(RefCell::new(Studio { toolbar, ..Studio::new(io, sizes) }));
     app.set_feather(studio.borrow().canvas.feather);
     if let Some(e) = error {
@@ -2299,6 +2302,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let mut s = studio.borrow_mut();
+        // And Clip to canvas, app-wide ([150]).
+        recall_clip(&mut s);
         redraw(&app, &mut s.canvas);
         show(&app, &s);
         show_toolbar(&app, &s.toolbar);

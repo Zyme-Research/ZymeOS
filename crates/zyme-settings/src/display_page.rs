@@ -427,8 +427,7 @@ fn item(id: String, label: String, hint: Option<&str>) -> ZMenuItem {
         label: label.into(),
         shortcut: hint.unwrap_or_default().into(),
         enabled: true,
-        separator: false,
-        submenu: ModelRc::default(),
+        ..Default::default()
     }
 }
 

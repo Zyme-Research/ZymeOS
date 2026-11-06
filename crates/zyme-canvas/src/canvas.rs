@@ -330,6 +330,11 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// live (`open`). Off unless an app turns it on, so Promise stays as
     /// it was.
     pub adjustments: bool,
+    /// Clip to canvas ([150], `clip`): layer pixels past the canvas's edge
+    /// are hidden (on, the default) or shown dimmed under the matte (off).
+    /// One state for every tool, Move's included; display only, so nothing
+    /// saved or exported changes with it.
+    pub clip: bool,
     /// A brush stroke on the current layer's mask: the mask as opaque grey
     /// (`mask::proxy`), which the stroke works and the mask is copied
     /// back from.
@@ -396,6 +401,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             transforms: false,
             picks: false,
             adjustments: false,
+            clip: true,
             mask_stroke: None,
             handles_hidden: false,
         }

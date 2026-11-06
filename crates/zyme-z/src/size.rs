@@ -2,7 +2,7 @@
 //! sheet's presets and limits, a typed size read, and the size New offers,
 //! remembered from the last one chosen in Z's own settings file,
 //! `<config>/zyme/z.json` (beside `io.json`, which holds only folders;
-//! `settings`).
+//! `zyme_io::settings`).
 //!
 //! The limits are the sheet's: 64 to 8192 px a side. `.zyme` refuses
 //! nothing bigger, and neither does the canvas.
@@ -10,7 +10,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::settings;
+use zyme_io::settings;
 
 /// The smallest and largest side the sheet takes, in pixels.
 pub const MIN_SIDE: u32 = 64;
@@ -67,7 +67,7 @@ impl Remembered {
 
     /// Z's settings file beside the central config's `io.json`.
     pub fn beside(io_json: &Path) -> Option<PathBuf> {
-        settings::beside(io_json)
+        settings::beside(io_json, crate::SLUG)
     }
 
     pub fn size(&self) -> (u32, u32) {

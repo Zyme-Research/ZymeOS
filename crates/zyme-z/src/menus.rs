@@ -70,6 +70,7 @@ pub fn item(id: &str) -> Option<Item> {
         "edit.clear" => select(SelectKey::Delete),
         "edit.keys" => key(Action::OpenSheet),
         "image.canvas-size" => key(Action::CanvasSize),
+        "image.clip" => key(Action::Clip),
         "image.mirror" => key(Action::Mirror),
         "image.axis-0" => Some(Item::Axis(0)),
         "image.axis-1" => Some(Item::Axis(1)),

@@ -207,6 +207,19 @@ pub fn navigation(press: &KeyPress) -> Option<CanvasKey> {
     (!press.command && press.text == "0").then_some(CanvasKey::Fit)
 }
 
+/// C: Clip to canvas on or off (`clip`, [150]), for an app to put in its
+/// window's scope as its own action, since it's remembered in the app's
+/// settings (`studio_glue!`'s `toggle_clip`). Plain C only: Mod + Shift + C
+/// is Z's Canvas size, and Shift + C is nothing.
+pub fn clip(press: &KeyPress) -> bool {
+    !press.command && !press.shift && press.text.eq_ignore_ascii_case("c")
+}
+
+/// The Keys sheet's row for C, for an app that binds it.
+pub fn clip_sheet() -> Vec<(String, String)> {
+    vec![("C".to_owned(), "Clip to canvas: hide what hangs off, or show it dimmed".to_owned())]
+}
+
 /// Undo and redo, Mod + Z and Mod + Shift + Z, for an app that turns undo
 /// on to put in its window's scope. Slint reports Shift + Z as `Z`.
 pub fn history(press: &KeyPress) -> Option<CanvasKey> {
@@ -451,6 +464,16 @@ mod tests {
         assert_eq!(gesture(&KeyPress { shift: true, ..press("}") }, false, true), Some(CanvasKey::Size(10.0)));
         assert_eq!(gesture(&press("]"), false, false), None);
         assert_eq!(gesture(&KeyPress { command: true, ..press("]") }, false, true), None, "Mod + ]");
+    }
+
+    #[test]
+    fn plain_c_clips() {
+        assert!(clip(&press("c")));
+        assert!(clip(&press("C")), "Caps Lock");
+        assert!(!clip(&KeyPress { shift: true, ..press("C") }));
+        assert!(!clip(&KeyPress { command: true, shift: true, ..press("C") }), "Canvas size");
+        assert!(!clip(&KeyPress { command: true, ..press("c") }));
+        assert!(!clip(&press("x")));
     }
 
     #[test]
