@@ -2774,7 +2774,7 @@ fn a_piece_with_adjustment_layers_saves_and_reopens_whole() {
     let mut studio = studio_with_a_layer();
     assert!(studio.canvas.adjustments, "Z turns adjustment layers on");
     let blur = zyme_format::Effect::Blur { radius: 5.0 };
-    assert!(studio.canvas.add_adjustment(blur));
+    assert!(studio.canvas.add_adjustment(blur, true));
     if let Some(mask) = studio.canvas.piece.layer_mut().and_then(|layer| layer.mask.as_mut()) {
         let (width, height) = mask.pixels().dimensions();
         *mask.pixels_mut() = image::GrayImage::from_fn(width, height, |x, _| image::Luma([(x % 256) as u8]));
@@ -2827,10 +2827,86 @@ fn painted(studio: &Studio) -> u64 {
     mask.pixels().pixels().map(|pixel| u64::from(pixel[0])).sum()
 }
 
-/// Adjustment layers through Z ([140]): Layer ▸ New adjustment layer adds
-/// each of the three above the current layer, current, empty (the piece
-/// shows the same) and Noise in hand; a stroke paints it in, Erase takes
-/// it out, its settings tune it live, one undo step each let go. It's
+/// A new adjustment layer covers the whole canvas ([155]): a Blur from the
+/// menu blurs everything at once, the tool in hand unchanged; with a
+/// selection it blurs only inside it and the selection is dropped. Mod + I
+/// on it is Hide all: black, one undo step, the Brush in hand with white,
+/// whose stroke paints the blur back in. Saved, the whole-canvas mask is
+/// one white pixel, and the piece opens again the same.
+#[test]
+fn a_new_adjustment_covers_the_whole_canvas() {
+    let (_, dir) = scratch("whole-canvas");
+    // One layer of stripes over the canvas, so a blur changes every pixel.
+    let striped = || {
+        let mut studio = Studio::new(None, Remembered::open(None));
+        studio.canvas.camera.set_view(900.0, 800.0);
+        studio.canvas.camera.zoom_at((450.0, 400.0), 0.25);
+        let (width, height) = studio.canvas.piece.size();
+        let stripes = RgbaImage::from_fn(width, height, |x, _| {
+            if (x / 8) % 2 == 0 { image::Rgba([220, 60, 40, 255]) } else { image::Rgba([30, 90, 200, 255]) }
+        });
+        studio.canvas.piece.place("stripes".to_owned(), stripes, String::new());
+        studio
+    };
+    let mut studio = striped();
+    let (width, height) = studio.canvas.piece.size();
+    assert!(studio.choose_tool(Kind::Erase));
+    let before = flat(&mut studio);
+    assert_eq!(studio.menu("layer.new-adjustment.blur"), Then::Show);
+    assert_eq!(studio.canvas.tool(), Kind::Erase, "the tool in hand unchanged");
+    assert!(studio.status.contains("whole canvas"), "{}", studio.status);
+    let blurred = flat(&mut studio);
+    assert!(blurred == zyme_format::flatten(&studio.canvas.piece.doc));
+    let differs = |a: &RgbaImage, x: u32, y: u32| a.get_pixel(x, y) != before.get_pixel(x, y);
+    let (third, rest) = (width / 3, width * 2 / 3);
+    assert!(differs(&blurred, 7, 5) && differs(&blurred, rest + 7, height - 5), "blurred everywhere at once");
+
+    // Saved, its mask is one white pixel, and it opens again the same.
+    let path = studio.canvas.piece.save(Some(&dir.join("whole"))).expect("saved");
+    let manifest = zyme_format::load_manifest(&path).expect("manifest");
+    let Some(zyme_format::ManifestEntry::Adjust(entry)) = manifest.layers.last() else { panic!("an adjustment") };
+    let mask = entry.mask.as_ref().expect("an explicit mask");
+    assert_eq!((mask.width, mask.height, mask.default), (1, 1, 255));
+    let mut fresh = Studio::new(None, Remembered::open(None));
+    assert!(fresh.open_piece(&chosen(path.clone()), piece::open(&path)));
+    assert!(flat(&mut fresh) == blurred, "it opens blurring everything");
+
+    // Mod + I: Hide all, one step, the Brush in hand with white.
+    assert_eq!(studio.key(Action::InvertMask), Then::Show);
+    assert!(flat(&mut studio) == before, "hidden, nothing blurred");
+    assert_eq!(studio.canvas.tool(), Kind::Brush);
+    assert_eq!(studio.canvas.greys.fore, 255);
+    assert!(studio.canvas.undo());
+    assert!(flat(&mut studio) == blurred, "one step");
+    assert!(studio.canvas.redo());
+    // A stroke across the middle, in canvas pixels.
+    let mid = height / 2;
+    assert_eq!(studio.press(third as f32, mid as f32), Pressed::Started);
+    for step in 1..=8 {
+        studio.canvas.drag((third + (rest - third) * step / 8) as f32, mid as f32);
+    }
+    assert!(studio.canvas.release());
+    let painted_in = flat(&mut studio);
+    assert!(differs(&painted_in, width / 2, mid), "the stroke paints the blur in");
+    assert!(!differs(&painted_in, 7, 5), "only there");
+
+    // With a selection, it blurs only inside it, and the selection goes.
+    let mut selecting = striped();
+    let before = flat(&mut selecting);
+    let left = image::GrayImage::from_fn(width, height, |x, _| image::Luma([if x < third { 255 } else { 0 }]));
+    assert!(selecting.canvas.select(left, zyme_canvas::Combine::Replace));
+    assert_eq!(selecting.menu("layer.new-adjustment.blur"), Then::Show);
+    assert!(selecting.canvas.selection().is_none(), "the selection becomes the mask");
+    let inside = flat(&mut selecting);
+    assert!(inside.get_pixel(7, 5) != before.get_pixel(7, 5), "blurred inside");
+    assert!(inside.get_pixel(rest + 7, 5) == before.get_pixel(rest + 7, 5), "untouched outside");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Adjustment layers through Z ([140]): Layer ▸ New adjustment layer
+/// Alt-clicked adds each of the three above the current layer, current,
+/// hidden (the piece shows the same) and the Brush in hand ([155]); a
+/// stroke paints it in, Erase takes it out, its settings tune it live, one undo step each let go. It's
 /// hidden, renamed, reordered and deleted as any layer, saved and opened
 /// again the same, Export as PNG writes it in, and Merge down bakes it.
 #[test]
@@ -2857,7 +2933,10 @@ fn adjustment_layers_through_z() {
         assert!(studio.choose_tool(Kind::Move));
         let below = studio.canvas.piece.current().expect("a layer");
         let before = flat(&mut studio);
+        // Alt + click: Hide all ([155]), the Brush in hand to paint it in.
+        studio.canvas.alt.set(true);
         assert_eq!(studio.menu(id), Then::Show, "{fresh:?}");
+        studio.canvas.alt.set(false);
         let current = studio.canvas.piece.current().expect("current");
         assert_eq!(current, below + 1, "above the current layer");
         assert_eq!(effects::kind(studio.canvas.effect()), effects::kind(Some(fresh.effect(0))));
@@ -2991,7 +3070,10 @@ fn adjustment_layers_in_the_window() {
     assert_eq!(app.get_effect_kind(), -1);
     assert_eq!(app.get_painting_hint(), "");
 
+    // Alt + click: Hide all ([155]), the Brush in hand with white.
+    studio.borrow_mut().canvas.alt.set(true);
     app.invoke_menu_chosen("layer.new-adjustment.noise".into());
+    studio.borrow_mut().canvas.alt.set(false);
     let row = app.get_layers().row_data(0).expect("a row");
     assert_eq!(row.adjustment, 1, "the top row is Noise");
     assert!(row.has_mask);

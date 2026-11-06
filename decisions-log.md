@@ -6,6 +6,19 @@
 
 ---
 
+## 2026-11-06 — Adjustment layers cover the whole canvas; Hide all to paint them in
+
+*Author's ruling in rumination [154] (#256), built in [155] (#257). Reverses [133]/[140]'s "a new adjustment layer starts empty, its mask black": it did nothing until painted, which isn't how Photoshop or Affinity behave.*
+
+- **[decided]** **A new adjustment layer covers the whole canvas**: its mask all white, above the current layer, current, its settings shown, the tool in hand unchanged. **One menu entry per kind.**
+- **[decided]** **With a selection, the selection becomes the mask** (its feather included), and the selection is dropped, as in Photoshop.
+- **[decided]** **Hide all, to paint it in:** Alt + click on the menu entry adds it with a black mask; Mod + I on an adjustment layer's mask inverts it (one undo step, as on any mask). Either way the Brush ([153]) is put in hand with white.
+- **[decided]** **No clipping for now:** an adjustment affects everything below it. Affinity-style clipping to one layer is an [idea] in `apps/z.md`.
+- The format keeps [132]'s meaning (an absent mask is black), so a whole-canvas layer is saved with an explicit white mask.
+- Routed to `apps/z.md` §7 "Adjust", `core/file-format.md` §2a "Adjustment layers", `core/canvas.md`.
+
+---
+
 ## 2026-11-04 — CI runs once per merge, advisories go daily, dev builds are stamped
 
 *[138] (#236), from the 4 November audit: 42 of 99 CI runs re-tested on `master` the tree the PR had just passed, both real failures were advisories aging onto unrelated PRs, and hand version bumps touched `Cargo.toml` in 80 of 93 PRs only so apt in the VM would see a build.*

@@ -647,10 +647,13 @@ impl Piece {
     }
 
     /// A new adjustment layer of `effect` ([133]) directly above the
-    /// current layer (at the top with none), its mask black, so it changes
-    /// nothing until it's painted on; it's the current layer after, alone.
-    /// One undo step. Nothing happens during a gesture. True if it did.
-    pub(crate) fn add_adjustment(&mut self, effect: Effect) -> bool {
+    /// current layer (at the top with none), covering the whole canvas
+    /// ([155]): its mask is what `selection` selects (its feather too), or
+    /// with none all white, inverted if it `hides` (Hide all: black, so it
+    /// changes nothing until it's painted in). It's the current layer
+    /// after, alone. One undo step. Nothing happens during a gesture. True
+    /// if it did.
+    pub(crate) fn add_adjustment(&mut self, effect: Effect, selection: Option<&Selection>, hides: bool) -> bool {
         if self.gesture || self.pending.is_some() {
             return false;
         }
@@ -659,7 +662,12 @@ impl Piece {
         let current = self.current;
         let index = current.map_or(self.doc.layers.len(), |current| current + 1).min(self.doc.layers.len());
         let (width, height) = self.size();
-        let layer = Layer::adjustment(adjustment_name(effect), effect, width, height);
+        let mut layer = Layer::adjustment(adjustment_name(effect), effect, width, height);
+        let mut made = mask::made((width, height), (0, 0), selection);
+        if hides {
+            made.invert();
+        }
+        layer.mask = Some(made);
         let picked = std::mem::take(&mut self.picked);
         self.insert(index, layer);
         self.push_steps(vec![

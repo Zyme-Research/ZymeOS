@@ -422,7 +422,10 @@ pub struct ManifestAdjust {
     pub visible: bool,
     pub effect: Effect,
     /// Where the effect applies, white fully; its corner relative to the
-    /// canvas's. Absent, it's all black: the effect applies nowhere.
+    /// canvas's. Absent, it's all black: the effect applies nowhere. One
+    /// that covers the whole canvas ([155]) is written explicitly: a 1 × 1
+    /// white chunk with `default` 255, which every reader takes as white
+    /// everywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask: Option<ManifestMask>,
 }
@@ -633,6 +636,18 @@ impl Mask {
         }
         let pixels = GrayImage::from_fn(width, height, |x, y| image::Luma([self.at(i64::from(x), i64::from(y))]));
         Mask { pixels, chunk: None, x: 0, y: 0, ..*self }
+    }
+
+    /// Changed pixels that are all `default` (an adjustment layer that
+    /// covers the whole canvas, [155], or one hidden whole) become one
+    /// pixel of it: it hides the same, and saves as a 1 × 1 chunk instead
+    /// of the canvas's size. Pixels with a chunk are left as they are, so
+    /// an unchanged mask writes back byte for byte.
+    pub fn compact(&mut self) {
+        let one = image::Luma([self.default]);
+        if self.chunk.is_none() && self.pixels.dimensions() != (1, 1) && self.pixels.pixels().all(|p| *p == one) {
+            self.set_pixels(GrayImage::from_pixel(1, 1, one));
+        }
     }
 
     /// Black for white: what it hid shows and what showed is hidden.
@@ -991,6 +1006,7 @@ pub fn save(dir: &Path, doc: &mut Document) -> Result<(), Error> {
             // layer is folded into it.
             let mask = match &mut layer.mask {
                 Some(mask) => {
+                    mask.compact();
                     let mut entry = save_mask(dir, mask)?;
                     entry.x = entry.x.saturating_add(layer.props.x);
                     entry.y = entry.y.saturating_add(layer.props.y);
@@ -2365,6 +2381,47 @@ mod tests {
         assert_eq!(fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest"), old, "byte for byte");
         let preview = image::open(scratch.bundle().join(PREVIEW)).expect("preview").to_rgba8();
         assert_eq!(preview, flatten(&loaded));
+    }
+
+    /// An adjustment layer over the whole canvas ([155]) saves its white
+    /// mask as one pixel with `default` 255, read back as white everywhere
+    /// and flattening the same; one hidden whole saves as one black pixel.
+    /// A mask loaded and left alone keeps its chunk, whatever its pixels.
+    #[test]
+    fn a_whole_canvas_adjustment_saves_as_one_white_pixel() {
+        let scratch = Scratch::new("whole-canvas");
+        let (width, height) = (23, 17);
+        let mut doc = Document::new(width, height);
+        doc.layers.push(Layer::new("paper", busy(width, height, 19)));
+        let mut blur = Layer::adjustment("blur", Effect::Blur { radius: 3.0 }, width, height);
+        blur.mask = Some(Mask::new(0, 0, GrayImage::from_pixel(width, height, image::Luma([255])), 255));
+        doc.layers.push(blur);
+        doc.layers.push(Layer::adjustment("hidden", Effect::Noise { amount: 0.5, size: 1, seed: 3 }, width, height));
+        let flat = flatten(&doc);
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let manifest = load_manifest(&scratch.bundle()).expect("manifest");
+        for (index, value) in [(1, 255), (2, 0)] {
+            let ManifestEntry::Adjust(entry) = &manifest.layers[index] else { panic!("an adjustment layer") };
+            let mask = entry.mask.as_ref().expect("an explicit mask");
+            assert_eq!((mask.width, mask.height, mask.default), (1, 1, value), "{index}");
+        }
+        let loaded = load(&scratch.bundle()).expect("load");
+        let white = loaded.layers[1].mask.as_ref().expect("a mask");
+        assert!([(0, 0), (22, 16), (40, -3)].iter().all(|&(x, y)| white.at(x, y) == 255));
+        assert_eq!(flatten(&loaded), flat, "it blurs everything, as before the save");
+        assert_ne!(
+            flat,
+            flatten(&{
+                let mut plain = loaded.clone();
+                plain.layers.truncate(1);
+                plain
+            })
+        );
+        // A whole mask loaded with its chunk isn't touched.
+        let mut kept = Mask::new(0, 0, GrayImage::from_pixel(3, 3, image::Luma([0])), 0);
+        kept.chunk = Some("a".repeat(64));
+        kept.compact();
+        assert_eq!(kept.pixels().dimensions(), (3, 3));
     }
 
     /// A new adjustment layer's mask is all black, and so is none: either

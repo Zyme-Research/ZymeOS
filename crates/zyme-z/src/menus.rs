@@ -42,7 +42,8 @@ pub enum Item {
     /// Select ▸ All layers ([102]).
     AllLayers,
     /// Layer ▸ New adjustment layer ▸ Blur, Noise or Hue/Saturation
-    /// ([140]): above the current layer, empty, the brush in hand.
+    /// ([140], [155]): above the current layer, over the whole canvas or
+    /// the selection; Alt + click hides it all, the Brush in hand.
     NewAdjustment(Fresh),
     /// Layer ▸ Rename layer…: the current row's name, to type over.
     Rename,

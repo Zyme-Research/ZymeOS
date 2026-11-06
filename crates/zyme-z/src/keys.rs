@@ -253,7 +253,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row(&format!("{MOD}+click a thumbnail"), "Load the layer's pixels, or its mask, as the selection"));
     rows.push(row(&format!("{MOD}+Shift/Alt+click"), "Add the thumbnail to the selection, or subtract it"));
     rows.push(row("Layer ▸ Add mask, hiding", "A mask hiding the selection, or hiding all"));
-    rows.push(row(&format!("{MOD}+I"), "On a mask: invert it"));
+    rows.push(row(&format!("{MOD}+I"), "On a mask: invert it (an adjustment's: Hide all, the Brush in hand)"));
     rows.push(row("P", "On a mask: the Brush, black hides and white reveals"));
     rows.push(row("X", "On a mask: swap the Brush's black and white"));
     rows.push(row("D", "On a mask: the Brush back to black over white"));

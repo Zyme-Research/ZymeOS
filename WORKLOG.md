@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [155] #257 — Z: adjustment layers cover the whole canvas, Hide all (Alt-click, Mod+I) to paint them in (2026-11-06)
+What: a new adjustment layer (Z 0.34.0, `zyme-canvas` 0.26.0's `add_adjustment(effect, hides)`) covers the whole canvas, or the selection (then dropped), tool unchanged; Alt-click on the entry adds it black, Mod+I on one inverts it, either way with the Brush in hand on white.
+`zyme-format` 0.9.0 saves a uniform adjustment mask as a 1 × 1 chunk. Closes rumination #256 [154]; its ruling is in `decisions-log.md`.
+Where: feature/155-whole-canvas-adjustments
+Choices:
+- Storage: an explicit mask, never an absent one. `Mask::compact` turns a changed adjustment mask whose pixels are all its `default` into one pixel of it on save, so a whole-canvas layer writes a 1 × 1 white chunk with `default` 255, which [132]-era readers already read as white everywhere; no new field. Pixel layers' masks and untouched chunks are left alone, so old pieces write back byte for byte.
+- Alt-click is read from `canvas.alt.held()` (winit's modifiers, followed through the menu, as Load as selection already does), so there is one entry per kind and no "…, hidden" fallback item. Alt with a selection hides it (the selection's inverse), as Add mask, hiding does.
+- Mod+I acts on the targeted mask, which an adjustment layer always is when current; after inverting an adjustment layer's mask, from the key or Layer ▸ Mask ▸ Invert, the Brush is put in hand with white, whatever the mask now holds.
+- The dropped selection goes where Deselect puts it, so Reselect brings it back; the add stays one undo step and the selection isn't part of it.
+- The status line names what happened (whole canvas, inside the selection, or hidden); existing engine tests that relied on a black start pass `hides: true`.
+Files: crates/zyme-format/{Cargo.toml,src/lib.rs}, crates/zyme-canvas/{Cargo.toml,src/{canvas,piece}.rs,src/canvas/tests.rs}, crates/zyme-z/{Cargo.toml,src/{main,menus,keys,tests}.rs,ui/app.slint}, Cargo.lock, components.md, apps/z.md, core/{file-format,canvas}.md, decisions-log.md
+
 ## [153] #255 — Z: a greyscale mask brush, black hides, white reveals, X swaps, D resets (2026-11-06)
 What: `zyme-canvas` 0.25.0's `Kind::Brush` paints the targeted mask with its foreground grey (`Canvas::greys`, black over white); Erase on a mask hides, Noise grains it, Restore is gone.
 Z 0.33.0 shows the Brush (P) only while a mask is targeted, X swaps and D resets its greys, the options bar has the two swatches, Size, Hardness and Opacity.

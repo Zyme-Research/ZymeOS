@@ -766,11 +766,20 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     }
 
     /// A new adjustment layer of `effect` ([133]) directly above the
-    /// current layer, current after, its mask black so it changes nothing
-    /// until a brush paints it in (`Piece::add_adjustment`). One undo
-    /// step. Only with adjustment layers on, and not during a press.
-    pub fn add_adjustment(&mut self, effect: zyme_format::Effect) -> bool {
-        self.adjustments && !self.pressing() && self.piece.add_adjustment(effect)
+    /// current layer, current after, over the whole canvas ([155]): its
+    /// mask white, or with a selection the selection, which is then
+    /// dropped (Reselect brings it back), as Photoshop's. `hides` (Hide
+    /// all, Alt + click) inverts it, so it changes nothing until a brush
+    /// paints it in (`Piece::add_adjustment`). One undo step. Only with
+    /// adjustment layers on, and not during a press.
+    pub fn add_adjustment(&mut self, effect: zyme_format::Effect, hides: bool) -> bool {
+        let added =
+            self.adjustments && !self.pressing() && self.piece.add_adjustment(effect, self.selection.as_ref(), hides);
+        if added && self.selection.is_some() {
+            self.dropped = self.selection.take();
+            self.set_selection(None);
+        }
+        added
     }
 
     /// The current adjustment layer's effect becomes `effect` (the same

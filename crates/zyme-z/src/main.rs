@@ -832,10 +832,12 @@ impl Studio {
         Then::FocusAdjust
     }
 
-    /// Layer ▸ New adjustment layer ▸ `fresh` ([140]): an adjustment layer
-    /// above the current one, current, empty (its mask black), and Noise
-    /// in hand, so the next stroke paints it in. One undo step. Not during
-    /// a press.
+    /// Layer ▸ New adjustment layer ▸ `fresh` ([140], [155]): an
+    /// adjustment layer above the current one, current, over the whole
+    /// canvas (or the selection, which it then drops), the tool in hand
+    /// unchanged. Alt + click is Hide all: its mask black, and the Brush in
+    /// hand with white, so the next stroke paints it in. One undo step. Not
+    /// during a press.
     fn new_adjustment(&mut self, fresh: effects::Fresh) -> bool {
         if self.canvas.pressing() {
             return false;
@@ -846,13 +848,20 @@ impl Studio {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.subsec_nanos() ^ since.as_secs() as u32);
         let effect = fresh.effect(seed);
-        if !self.canvas.add_adjustment(effect) {
+        let (hides, selected) = (self.canvas.alt.held(), self.canvas.selection().is_some());
+        if !self.canvas.add_adjustment(effect, hides) {
             return false;
         }
-        // Empty, so the Brush in hand with white paints it in ([153]).
-        self.hold_brush(255);
         let name = effects::title(effect);
-        self.status = format!("{name} layer added, empty: the Brush's white paints it in, X swaps to black.");
+        self.status = if hides {
+            // Hidden, so the Brush in hand with white paints it in ([153]).
+            self.hold_brush(255);
+            format!("{name} layer added, hidden: the Brush's white paints it in, X swaps to black.")
+        } else if selected {
+            format!("{name} layer added inside the selection.")
+        } else {
+            format!("{name} layer added over the whole canvas · {MOD}+I hides it all, to paint it in.")
+        };
         true
     }
 
@@ -1273,6 +1282,12 @@ impl Studio {
     fn mask_op(&mut self, op: MaskOp) -> bool {
         let done = self.canvas.mask_op(op);
         self.confirm_new = false;
+        // An adjustment layer's mask inverted ([155], Hide all from one
+        // that covers the canvas): the Brush in hand with white, to paint
+        // the effect back in where it's wanted.
+        if done && op == MaskOp::Invert && self.canvas.effect().is_some() {
+            self.hold_brush(255);
+        }
         let layer = self.canvas.piece.layer();
         self.status = match (done, op) {
             _ if self.canvas.pressing() => String::new(),

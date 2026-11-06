@@ -878,8 +878,9 @@ export component App inherits AppWindow {
 
     // The Layer menu, and a layer row's right-click menu: the same items.
     property <[ZMenuItem]> layer-items: [
-        // Adjustment layers ([140]): above the current layer, empty, the
-        // brush in hand to paint them in.
+        // Adjustment layers ([140], [155]): above the current layer, over
+        // the whole canvas (or the selection); Alt + click hides it all,
+        // the Brush in hand to paint it in.
         {
             id: "layer.new-adjustment",
             label: "New adjustment layer",
