@@ -12,8 +12,9 @@
 //! Each lives where Wayfire reads it ([`BINDS`]): the start menu's and the
 //! launch keys as `[command] binding_<name>` (the base keeps the
 //! `command_<name>` they run), closing a window as `[core] close_top_view`,
-//! Alt+Tab as `[fast-switcher] activate`. A bind not in `binds` is the
-//! base's, so Restore defaults is an empty `binds`. The start menu is the
+//! Alt+Tab as `[fast-switcher] activate`, snapping a window to the left or
+//! right half as `[grid] slot_l` and `slot_r` ([152]). A bind not in `binds`
+//! is the base's, so Restore defaults is an empty `binds`. The start menu is the
 //! compositor's to bind (a layer-shell surface can't grab keys), so its bind
 //! lives in the base's `[command]` and signals the shell; the page changes
 //! the key, never what it runs.
@@ -45,10 +46,12 @@ pub struct Bind {
 
 /// The session's binds, in the page's order. The defaults are the base's
 /// (a test holds them to it).
-pub const BINDS: [Bind; 6] = [
+pub const BINDS: [Bind; 8] = [
     Bind { id: "start", name: "Start menu", section: "command", key: "binding_start", default: "<ctrl> KEY_SPACE" },
     Bind { id: "close", name: "Close window", section: "core", key: "close_top_view", default: "<alt> KEY_F4" },
     Bind { id: "switch", name: "Switch windows", section: "fast-switcher", key: "activate", default: "<alt> KEY_TAB" },
+    Bind { id: "snap_left", name: "Snap left", section: "grid", key: "slot_l", default: "<super> KEY_LEFT" },
+    Bind { id: "snap_right", name: "Snap right", section: "grid", key: "slot_r", default: "<super> KEY_RIGHT" },
     Bind { id: "files", name: "Open Files", section: "command", key: "binding_files", default: "<super> KEY_E" },
     Bind {
         id: "terminal",
@@ -387,6 +390,25 @@ mod tests {
     }
 
     #[test]
+    fn the_base_snaps_to_halves_only() {
+        let core = section(BASE, "core");
+        let plugins = core.lines().find(|line| line.starts_with("plugins = ")).expect("[core] plugins");
+        assert!(plugins.split_whitespace().any(|plugin| plugin == "grid"), "grid loaded: {plugins}");
+        assert!(plugins.split_whitespace().any(|plugin| plugin == "move"));
+        let snap = section(BASE, "move");
+        for line in ["enable_snap = true", "enable_snap_off = true", "quarter_snap_threshold = 0"] {
+            assert!(snap.contains(&format!("\n{line}\n")), "[move] has `{line}`");
+        }
+        // Wayfire's grid binds Super+Up (maximise), the keypad and Super+Down
+        // (restore) by default; the base binds only the two halves.
+        let grid = section(BASE, "grid");
+        for slot in ["slot_c", "slot_t", "slot_b", "slot_tl", "slot_tr", "slot_bl", "slot_br", "restore"] {
+            assert!(grid.contains(&format!("\n{slot} =\n")), "[grid] {slot} bound to nothing");
+        }
+        assert!(grid.contains("\nslot_l = <super> KEY_LEFT\nslot_r = <super> KEY_RIGHT\n"));
+    }
+
+    #[test]
     fn combos_read_and_write_as_wayfire_does() {
         let start = combo("<ctrl> KEY_SPACE");
         assert_eq!(start.label(), "Ctrl+Space");
@@ -423,6 +445,8 @@ mod tests {
         let keys = Keys::default();
         assert_eq!(keys.check("files", &combo("<super> KEY_T")), Err("Super+T is already Open Terminal.".to_owned()));
         assert_eq!(keys.check("start", &combo("<alt> KEY_TAB")), Err("Alt+Tab is already Switch windows.".to_owned()));
+        assert_eq!(keys.check("files", &combo("<super> KEY_LEFT")), Err("Super+Left is already Snap left.".to_owned()));
+        assert_eq!(keys.check("snap_right", &combo("<super> KEY_E")), Err("Super+E is already Open Files.".to_owned()));
         assert_eq!(keys.check("files", &combo("<super> KEY_E")), Ok(None), "its own combo isn't a clash");
         let mut moved = Keys::default();
         moved.set("terminal", &combo("<super> KEY_ENTER"));
@@ -455,6 +479,7 @@ mod tests {
         keys.set("close", &combo("<super> KEY_Q"));
         keys.set("switch", &combo("<super> KEY_TAB"));
         keys.set("files", &combo("<super> <shift> KEY_F"));
+        keys.set("snap_left", &combo("<super> <alt> KEY_LEFT"));
         keys.placement = Some(Placement::Cascade);
         let mut settings = Settings::default();
         settings.set_area(AREA, &keys).expect("an object");
@@ -470,7 +495,9 @@ mod tests {
                 .contains("activate = <super> KEY_TAB\nactivate_backward = <super> <shift> KEY_TAB\n")
         );
         assert!(section(&ini, "place").contains("mode = cascade\n"));
-        for untouched in ["workarounds", "decoration", "autostart"] {
+        let grid = section(&ini, "grid");
+        assert!(grid.contains("\nslot_l = <super> <alt> KEY_LEFT\nslot_r = <super> KEY_RIGHT\nslot_c =\n"), "{grid}");
+        for untouched in ["workarounds", "decoration", "autostart", "move"] {
             assert_eq!(section(&ini, untouched), section(BASE, untouched), "[{untouched}] is the base's");
         }
         let core_rest =

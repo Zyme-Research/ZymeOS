@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [152] #254 — Session: snap two windows side by side (edge drag, Super+arrows) (2026-11-05)
+What: `zyme-session` 0.6.0's base loads Wayfire's `grid` and sets `move`'s snap: a title bar dragged to the left or right edge previews and fills that half inside the bars, Super+Left/Right do the same, dragging away restores the size.
+Settings 0.6.0's Windows & keys table gains Snap left and Snap right (`[grid] slot_l`/`slot_r`), clashes refused as for the rest. Not run in the VM; config and binds covered by tests.
+Where: fix/152-snap-halves
+Choices:
+- Gap, not fixed: Wayfire 0.9's `move` maximises on a drag to the top edge and takes the bottom half on the bottom edge, with no option against either (`calc_slot` in `move.cpp`, read in trixie's 0.9.0-5 source); halving those away needs a plugin of Zyme's own, out of a `small`'s scope. The keyboard is halves only: the grid's other slots, keypad quarters and Super+Up/Down restore are bound to nothing (an empty activator, which wf-config 0.9 reads as unbound).
+- Threshold: Wayfire's default 10 px for `snap_threshold` and `snap_off_threshold`; `quarter_snap_threshold = 0` so quarters need the very corner. Option names checked against trixie's `grid.xml`/`move.xml`.
+- Preview is Wayfire's own, styled in the desktop language: ink at 8% (wash) fill, ink at 22% (line) 2px border; the grid's animation is `none`, as the base keeps effects off.
+- Restore size is Wayfire's last windowed geometry (snap-off sends a tile request of 0), so Zyme stores nothing.
+- The binds' ids are `snap_left`/`snap_right`, named "Snap left"/"Snap right", placed after Switch windows and before the launch keys.
+Files: crates/zyme-session/{wayfire.ini,Cargo.toml}, crates/zyme-settings/{Cargo.toml,src/{keys,wayfire,tests}.rs}, Cargo.lock, components.md, core/{distro,shell}.md, apps/settings.md
+
 ## [151] #253 — Shell: Power off and Restart in the start menu (2026-11-05)
 What: `zyme-shell` 0.11.0's start menu gets a POWER section (Power off, Restart; no Log out) in the Linux session, each asked first in a sheet; confirmed, every window is asked to close, then `systemctl poweroff`/`reboot`.
 Z 0.32.0 answers a close on an unsaved piece with a close sheet (Save, Don't save, Cancel), so the save prompt comes before the action runs.

@@ -419,7 +419,7 @@ mod tests {
     fn a_key_the_base_lacks_goes_after_the_sections_last_key() {
         let settings = passthrough(json!({"place": {"zoom": 2}, "decoration": {"title_height": 20}}));
         let ini = apply(BASE, &Overlay::from_settings(&settings));
-        assert!(ini.ends_with("[place]\nmode = center\nzoom = 2\n"), "{ini}");
+        assert!(section(&ini, "place").starts_with("[place]\nmode = center\nzoom = 2\n"), "{ini}");
         assert!(section(&ini, "decoration").contains("\ntitle_height = 20\nborder_size = 4\n"));
         assert_eq!(section(&ini, "core"), section(BASE, "core"));
     }

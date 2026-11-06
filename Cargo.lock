@@ -7191,7 +7191,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-session"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "zyme-io",
  "zyme-settings",
@@ -7199,7 +7199,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-settings"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "dirs",
  "i-slint-backend-testing",
