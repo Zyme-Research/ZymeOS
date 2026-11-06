@@ -35,11 +35,11 @@ updated: 2026-11-06
 - **Repeated transforms don't compound blur:** a layer's `Pose` (or its warp lattice) is kept beside it and mapped once at the release.
 - **Redraws keep each shown layer's adjusted pixels** (`zyme_format::Layer::keep_adjusted`) except the ones a gesture is changing, which are adjusted only where they're painted.
 - **A blur adjustment reaching past `EXACT_REACH` (24 px)** is mixed in from an averaged-down effect while its mask is painted, and drawn exactly at the release. A settings drag draws a blur averaged down near the display scale. HSV and Noise are drawn exactly as they move.
+- **A blur of radius 8 or more is three box blurs** (`zyme-format` 0.9.1, [156]): extended boxes (Gwosdek et al.) with the Gaussian's variance, in integers so an area matches the whole, threaded in bands across and strips down; within 4 bytes a channel of the exact kernel, which still draws radii under 8. A full flatten costs about the same at any radius (table below). *Settles [133]'s open question on the exact blur's cost.*
 - **Noise lays one ±90 grey offset per canvas pixel** (white noise; strength 0.15, Zyme Draw's own; #211, [128]). *Slint's Qt renderer and femtovg scale bilinearly, so pixel grain already shows a grain per screen pixel at about ⅔ amplitude at zoom 0.38–0.45 (½ at exactly 0.5), measured through Qt 6 offscreen. Blue noise cancels more in that 2 × 2 mix.*
 
 ## 4. Open questions
 
-- **The exact blur's cost at large radii on large canvases** (a release after a radius drag, a reopen, an undo). `zyme-format`'s Gaussian is O(radius) a pixel; a faster exact-consistent blur is a format decision. **[open]**
 - **Qt's frame times at 4096²** (a Move at about 10 frames a second, `core/drag-and-drop.md` §6.10): wgpu off-screen compositing, or a view-sized image (#197, [125]).
 - **`pub(crate)` and splitting `canvas.rs`** (about 6400 lines) by gesture, folded into the next issue that touches it.
 - What a derivation is built from, beyond switches: rumination [65].
@@ -82,17 +82,19 @@ updated: 2026-11-06
 - Renaming a layer (#119, [140], 0.22.0).
 - The greyscale mask Brush and its greys; Restore gone (#255, [153], 0.25.0).
 
-**Measured** (release, 4096², one picture layer, `adjustment_timing`, 24 threads; flatten is a full exact redraw, painting a 600 px brush moving 40 px a frame, drag a settings change a frame at zoom 0.25):
+**Measured** (release, 4096², one picture layer, `adjustment_timing`, 24 cores, `zyme-format` threads capped at 8; flatten is a full redraw, painting a 600 px brush moving 40 px a frame, drag a settings change a frame at zoom 0.25), with the three boxes ([156]):
 
 | Adjustment | Flatten | Press | Painting a frame | Release | Drag a frame | Settle |
 |---|---|---|---|---|---|---|
-| Blur 8 | 480 ms | 74 ms | 6.2 ms | 0 | 106 ms | 1.15 s |
-| Blur 24 | 1.55 s | 98 ms | 10.7 ms | 0 | 110 ms | 2.3 s |
-| Blur 100 | 8.8 s | 102 ms | 2.8 ms (averaged down) | 108 ms | 115 ms | 10.7 s |
-| Blur 400 | 78 s | 100 ms | 2.9 ms | 0.9 s | 105 ms | 79 s |
-| HSV | 111 ms | 77 ms | 3.5 ms | — | 98 ms | 0 |
+| Blur 10 | 552 ms | 88 ms | 8.3 ms | 0 | 112 ms | 487 ms |
+| Blur 24 | 441 ms | 96 ms | 8.5 ms | 0 | 119 ms | 446 ms |
+| Blur 100 | 426 ms | 107 ms | 3.0 ms (averaged down) | 26 ms | 123 ms | 451 ms |
+| Blur 400 | 445 ms | 96 ms | 3.0 ms | 42 ms | 107 ms | 435 ms |
+| HSV | 106 ms | 70 ms | 3.6 ms | — | 106 ms | 0 |
 
-`EXACT_REACH` is 24 because the exact frame there is 10.7 ms.
+Before, with the exact kernel at every radius (same machine, same run): flatten 608 ms at 10, 1.52 s at 24, 8.5 s at 100, 77.5 s at 400; settle 1.3 s, 2.4 s, 9.8 s, 79.5 s; release 0, 0, 110 ms, 850 ms. The rest unchanged.
+
+`EXACT_REACH` is 24 because the exact frame there was 10.7 ms ([133]); with the boxes a large blur's exact frame may now be cheap enough to raise it, untested.
 
 ## 8. Connects to
 

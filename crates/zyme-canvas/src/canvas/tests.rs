@@ -4270,7 +4270,7 @@ fn adjustment_layers_save_and_reopen() {
 }
 
 /// Times an adjustment layer covering a 4096² canvas ([133]): a Blur
-/// (radius 8, 24, 100 and 400) and an HSV layer, over one picture
+/// (radius 10, 24, 100 and 400) and an HSV layer, over one picture
 /// layer. For each: the full flatten, the press's hold (and the
 /// averaged-down effect, past `EXACT_REACH`), a frame of its mask
 /// painted with a 600 px brush moving 40 px, the release's exact
@@ -4282,7 +4282,7 @@ fn adjustment_timing() {
     let ms = |start: std::time::Instant| start.elapsed().as_secs_f64() * 1000.0;
     let side = 4096;
     for effect in [
-        zyme_format::Effect::Blur { radius: 8.0 },
+        zyme_format::Effect::Blur { radius: 10.0 },
         zyme_format::Effect::Blur { radius: 24.0 },
         zyme_format::Effect::Blur { radius: 100.0 },
         zyme_format::Effect::Blur { radius: 400.0 },

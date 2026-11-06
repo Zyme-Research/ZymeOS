@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [156] #263 — zyme-canvas: a fast blur for large radii (box or IIR Gaussian) (2026-11-06)
+What: `zyme-format` 0.9.1 draws a blur of radius 8 or more as three extended box blurs with the Gaussian's variance, cost independent of the radius: a 4096² flatten at radius 400 went from 77.5 s to 0.45 s.
+The exact kernel still draws radii under 8; `.zyme` is unchanged, and a test holds the boxes within 4 bytes a channel of it. Settles [133]'s [open] blur cost.
+Where: feature/156-fast-blur
+Choices:
+- Algorithm: extended box filtering (Gwosdek et al.), three equal boxes whose fractional end weights (in 1/1024ths) match the variance exactly, so a radius drag moves smoothly rather than in integer steps. Done in integers, premultiplied (channel × alpha), so an area is the same sum as the whole, as `flatten_area` requires.
+- Cut-over at radius 8 (`BOX_FROM`): from there the boxes are as close as at 100; below, a box is a few pixels wide and the exact kernel is cheap anyway.
+- Tolerance 4 bytes a channel, premultiplied and alpha (straight colour under near-zero alpha isn't compared; the mix weighs it by alpha). Measured worst on edges, a clear edge and a busy picture at radius 8–97: 4.
+- Threads: `std::thread::scope` as the rest of `zyme-format` does (rows in bands across, strips of 32 columns down, `MAX_THREADS`); no rayon, which isn't a `zyme-format` dependency.
+- `Effect::margin` is now the larger of the radius and the boxes' reach (up to a pixel or two more), so areas still match. `adjustment_timing` measures radius 10 instead of 8; `EXACT_REACH` left at 24.
+Files: crates/zyme-format/{Cargo.toml,src/effect.rs}, crates/zyme-canvas/src/canvas/tests.rs, Cargo.lock, components.md, core/{canvas,file-format}.md, decisions-log.md, WORKLOG.md
+
 ## [157] #264 — Session: our own window snapping, past Wayfire's fixed top-edge maximise (2026-11-06)
 What: rumination settled: the top-edge maximise and bottom-half snap stay, and Zyme writes no Wayfire plugin of its own; nothing is built.
 Where: fix/157-snapping-ruling (closed-no-action; the ruling is in `decisions-log.md`)
