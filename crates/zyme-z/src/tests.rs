@@ -2808,17 +2808,36 @@ fn a_piece_with_adjustment_layers_saves_and_reopens_whole() {
 }
 
 /// One horizontal stroke of the tool in hand across the middle of the
-/// canvas, from a third of the way in to two thirds.
+/// canvas, from a third of the way in to two thirds, in canvas pixels as
+/// `press` and `drag` take them, so the zoom doesn't move it.
 fn stroke_across(studio: &mut Studio) {
     let (width, height) = studio.canvas.piece.size();
     let (y, from, to) = (height as f32 / 2.0, width as f32 / 3.0, width as f32 * 2.0 / 3.0);
-    let (sx, sy) = studio.canvas.camera.to_screen(from, y);
-    let (ex, _) = studio.canvas.camera.to_screen(to, y);
-    assert_eq!(studio.press(sx, sy), Pressed::Started);
+    assert_eq!(studio.press(from, y), Pressed::Started);
     for step in 1..=8 {
-        studio.canvas.drag(sx + (ex - sx) * step as f32 / 8.0, sy);
+        studio.canvas.drag(from + (to - from) * step as f32 / 8.0, y);
     }
     assert!(studio.canvas.release(), "the stroke marked");
+}
+
+/// `stroke_across` lands where it says at any zoom ([158]): zoomed out and
+/// in, its Erase clears the canvas's middle and leaves a quarter of the way
+/// down alone.
+#[test]
+fn stroke_across_lands_on_the_middle_at_any_zoom() {
+    for zoom in [0.25, 2.0] {
+        let mut studio = Studio::new(None, Remembered::open(None));
+        studio.canvas.camera.set_view(900.0, 800.0);
+        studio.canvas.camera.zoom_at((450.0, 400.0), zoom);
+        let (width, height) = studio.canvas.piece.size();
+        let white = RgbaImage::from_pixel(width, height, image::Rgba([255; 4]));
+        studio.canvas.piece.place("white".to_owned(), white, String::new());
+        assert!(studio.choose_tool(Kind::Erase));
+        stroke_across(&mut studio);
+        let pixels = studio.canvas.piece.layer().expect("a layer").pixels();
+        assert!(pixels.get_pixel(width / 2, height / 2)[3] < 255, "zoom {zoom}: the middle erased");
+        assert_eq!(pixels.get_pixel(width / 2, height / 4)[3], 255, "zoom {zoom}: only there");
+    }
 }
 
 /// How much of the current adjustment layer's mask is painted in.

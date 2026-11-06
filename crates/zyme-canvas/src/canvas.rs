@@ -1090,14 +1090,16 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         Settings { size: settings.size / self.camera.zoom(), ..settings }
     }
 
-    /// A press at (`x`, `y`) on the canvas, for the tool in hand: the start
-    /// of a gesture. Ctrl/Cmd counts as held if the hand has it.
+    /// A press at (`x`, `y`) in canvas pixels, for the tool in hand: the
+    /// start of a gesture. Not screen points: the window's pointer goes
+    /// through `pointer_down`, which turns it with `Camera::to_canvas`
+    /// first. Ctrl/Cmd counts as held if the hand has it.
     pub fn press(&mut self, x: f32, y: f32) -> Pressed {
         self.press_with(x, y, self.hand.control())
     }
 
-    /// A press at (`x`, `y`) on the canvas with Mod (`command`) held or not:
-    /// it matters only to a tool that makes selections.
+    /// A press at (`x`, `y`) in canvas pixels with Mod (`command`) held or
+    /// not: it matters only to a tool that makes selections.
     pub(crate) fn press_with(&mut self, x: f32, y: f32, command: bool) -> Pressed {
         match self.tool.kind() {
             Kind::Marquee | Kind::Lasso => return self.press_outline(x, y, command),
@@ -1188,7 +1190,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         Pressed::Started
     }
 
-    /// The gesture goes on to (`x`, `y`) on the canvas.
+    /// The gesture goes on to (`x`, `y`) in canvas pixels, as `press` takes
+    /// them (`pointer_moved` turns a screen point first).
     pub fn drag(&mut self, x: f32, y: f32) {
         // Shift as it is now, for a corner's aspect: it can change mid-drag.
         let keep = self.shift.held();
@@ -1352,7 +1355,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.piece.redraw()
     }
 
-    /// Ends the gesture. A stroke that marked pixels (a brush stroke, or a
+    /// Ends the gesture; it takes no point, the last `drag` is where it
+    /// ends. A stroke that marked pixels (a brush stroke, or a
     /// warp that bent) leaves the piece unsaved and spends one of its tool's;
     /// true for one.
     pub fn release(&mut self) -> bool {

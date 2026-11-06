@@ -409,7 +409,8 @@ impl Studio {
         }
     }
 
-    /// A press on the canvas at (`x`, `y`), for the tool in hand.
+    /// A press at (`x`, `y`) in canvas pixels, for the tool in hand, as
+    /// `Canvas::press` takes it; `pointer_down` is the one for screen points.
     #[cfg(test)]
     fn press(&mut self, x: f32, y: f32) -> Pressed {
         let pressed = self.canvas.press(x, y);

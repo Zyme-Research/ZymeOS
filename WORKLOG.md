@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [158] #265 — Z tests: stroke_across passes screen points where press wants canvas points (2026-11-06)
+What: `Canvas::press`/`drag` take canvas pixels (`pointer_down`/`pointer_moved` turn screen points with `to_canvas` first); their doc comments now say so, and `stroke_across` passes canvas points.
+It was wrong: it passed only because `painted > 0` held wherever the stroke fell. A new test strokes at zoom 0.25 and 2 and checks the middle is erased; it fails with the old helper.
+Where: fix/158-stroke-across
+Choices:
+- Parameters stay `x, y`, the space named in each doc comment, as the rest of `Canvas` does; `release` takes no point and says so.
+- The new test erases a white full-canvas layer and checks alpha at the centre and a quarter down, rather than strengthening `adjustment_layers_through_z`'s asserts.
+- Other helpers checked: `drag` and the inline presses already pass canvas points; every `to_screen` call feeds `pointer_down`/`pointer_moved`, which take screen points. No other fix needed.
+- No version bump: doc comments and tests only.
+Files: crates/zyme-canvas/src/canvas.rs, crates/zyme-z/src/{main.rs,tests.rs}, WORKLOG.md
+
 ## [156] #263 — zyme-canvas: a fast blur for large radii (box or IIR Gaussian) (2026-11-06)
 What: `zyme-format` 0.9.1 draws a blur of radius 8 or more as three extended box blurs with the Gaussian's variance, cost independent of the radius: a 4096² flatten at radius 400 went from 77.5 s to 0.45 s.
 The exact kernel still draws radii under 8; `.zyme` is unchanged, and a test holds the boxes within 4 bytes a channel of it. Settles [133]'s [open] blur cost.
