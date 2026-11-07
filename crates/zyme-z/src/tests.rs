@@ -3279,3 +3279,42 @@ fn the_canvas_menu_carries_the_layer_commands() {
     assert_eq!(enabled(&app, "layer.rasterise"), Some(false));
     assert_eq!(enabled(&app, "layer.duplicate"), Some(true));
 }
+
+/// Add mask leaves it ready to paint ([165]): the new mask targeted and
+/// the Brush in hand with the colour that undoes its bulk. Add mask
+/// hiding, then a stroke, reveals where it went; Add mask, then a stroke,
+/// hides there; no tool or colour chosen between. One undo step takes the
+/// mask off.
+#[test]
+fn a_new_mask_puts_the_brush_in_hand() {
+    let mut studio = Studio::new(None, Remembered::open(None));
+    studio.canvas.camera.set_view(900.0, 800.0);
+    studio.canvas.camera.zoom_at((450.0, 400.0), 0.25);
+    let (width, height) = studio.canvas.piece.size();
+    let white = RgbaImage::from_pixel(width, height, image::Rgba([255; 4]));
+    studio.canvas.piece.place("white".to_owned(), white, String::new());
+    assert!(studio.choose_tool(Kind::Erase));
+    let alpha = |studio: &mut Studio, y: u32| flat(studio).get_pixel(width / 2, y)[3];
+    let has_mask = |studio: &Studio| studio.canvas.piece.layer().is_some_and(|layer| layer.mask.is_some());
+
+    // Hiding: all black, the Brush's white reveals.
+    assert_eq!(studio.menu("layer.add-hiding-mask"), Then::Show);
+    assert!(studio.canvas.piece.on_mask(), "the mask targeted");
+    assert_eq!((studio.canvas.tool(), studio.canvas.greys.fore), (Kind::Brush, 255));
+    assert_eq!(alpha(&mut studio, height / 2), 0, "all hidden");
+    stroke_across(&mut studio);
+    assert!(alpha(&mut studio, height / 2) > 0, "the stroke reveals");
+    assert_eq!(alpha(&mut studio, height / 4), 0, "only there");
+    assert!(studio.canvas.undo() && has_mask(&studio), "the stroke undone");
+    assert!(studio.canvas.undo() && !has_mask(&studio), "then the mask, one step");
+
+    // Revealing: all white, the Brush's black hides.
+    assert_eq!(studio.menu("layer.add-mask"), Then::Show);
+    assert!(studio.canvas.piece.on_mask(), "the mask targeted");
+    assert_eq!((studio.canvas.tool(), studio.canvas.greys.fore), (Kind::Brush, 0));
+    assert_eq!(alpha(&mut studio, height / 2), 255, "all shown");
+    stroke_across(&mut studio);
+    assert!(alpha(&mut studio, height / 2) < 255, "the stroke hides");
+    assert_eq!(alpha(&mut studio, height / 4), 255, "only there");
+    assert!(studio.canvas.undo() && studio.canvas.undo() && !has_mask(&studio), "one step");
+}

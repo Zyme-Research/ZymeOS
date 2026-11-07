@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [165] #272 — Z: Add mask targets the mask and puts the Brush in hand with the opposite colour (2026-11-06)
+What: Add mask and Add mask hiding (Layer menu, the canvas right-click's Mask ▸, the options bar's Mask) now target the new mask and put the Brush in hand: black on a revealing mask, white on a hiding one.
+Where: fix/165-mask-ready-brush
+Choices:
+- The rule lives in `Studio::mask_op`, beside [155]'s Invert path, so every route to `MaskOp::Add`/`AddHidden` (menu ids, the options bar's Alt + Mask) gets it; it reuses `hold_brush` (`Canvas::take_brush`) and `Piece::target_mask`.
+- The colour follows the op, not the selection: Add always gives black and Add hiding white, as the spec says, whether or not a selection shaped the mask.
+- Replace with selection (the options bar's Mask on a layer that has one) is left alone: it makes no new mask.
+- No status line of its own: the Brush's mask hint already says what it paints and that X swaps it.
+- Z bumped to 0.37.0 (Add mask behaves differently).
+Files: crates/zyme-z/src/{main.rs,tests.rs}, crates/zyme-z/Cargo.toml, apps/z.md, components.md, WORKLOG.md
+
 ## [164] #271 — Z: the canvas right-click carries the layer's commands (mask, duplicate, delete, flip, rasterise, merge) (2026-11-06)
 What: with a current layer, the canvas right-click adds Mask ▸ (Add mask, Add mask hiding, Layer ▸ Mask's items), Duplicate, Delete, Flip H/V, Rasterise and Merge down, by the Layer menu's ids. New Layer ▸ Rasterise bakes the layer's HSL, B/C and mask into its pixels, one undo step.
 Where: fix/164-canvas-layer-menu

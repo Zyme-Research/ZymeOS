@@ -32,7 +32,7 @@
 //! every brush paints the mask (Erase hides, or with Restore, X, shows),
 //! clicking the pixels' goes back, and Shift + click on the mask disables
 //! or enables it. Layer ▸ Add mask adds one (from the selection, or
-//! white), and Layer ▸ Mask (or a right-click on the mask's thumbnail)
+//! white), targeted, with the Brush in hand to paint it ([165]), and Layer ▸ Mask (or a right-click on the mask's thumbnail)
 //! makes it from the selection, applies, deletes, switches and inverts it,
 //! each one undo step. Cut to a new layer makes a masked copy of the whole
 //! layer, so a rough cut can be touched up after.
@@ -1316,6 +1316,13 @@ impl Studio {
         // the effect back in where it's wanted.
         if done && op == MaskOp::Invert && self.canvas.effect().is_some() {
             self.hold_brush(255);
+        }
+        // A new mask ([165]): targeted, and the Brush in hand with the
+        // colour that undoes its bulk, white on a hiding mask and black on a
+        // revealing one, so the next stroke paints it.
+        if done && matches!(op, MaskOp::Add | MaskOp::AddHidden) {
+            self.canvas.piece.target_mask(true);
+            self.hold_brush(if op == MaskOp::AddHidden { 255 } else { 0 });
         }
         let layer = self.canvas.piece.layer();
         self.status = match (done, op) {
