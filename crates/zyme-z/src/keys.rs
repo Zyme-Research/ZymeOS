@@ -4,11 +4,13 @@
 //! Shift + Z for undo and redo, Mod + Shift + C for Canvas size, C for Clip
 //! to canvas ([150]), and the
 //! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
-//! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), M and L
+//! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), Delete
+//! (or Backspace) with nothing selected deleting the selected layers
+//! (Layer ▸ Delete, [163]), M and L
 //! for Marquee and Lasso (again, the next on the key: the other marquee,
 //! the next lasso, [130], `select::keyed`), Q and A for Quick and Wand, U for Shape, Enter to
 //! close a polygon or magnetic lasso or (with Shift, Mod or both) commit a placed shape,
-//! Backspace (or Delete) taking a magnetic lasso's last anchor off mid-trace, Mod + Shift + W for
+//! Backspace (or Delete) taking a polygon's or magnetic lasso's last corner or anchor off mid-trace, Mod + Shift + W for
 //! Export as PNG, the whole canvas (Photoshop's Export As, without its Alt), Mod + Alt + Shift + W
 //! for Export layer as PNG ([127], Z's one Alt key: `alt`), Mod + Shift + O for Cut out subject, and X and D, while a mask is targeted, swapping the mask
 //! Brush's black and white and resetting them (Photoshop's, [153]), Y switching
@@ -51,9 +53,13 @@ pub struct Context {
     /// A polygon or magnetic lasso is open between its clicks, so Enter
     /// closes it.
     pub tracing: bool,
-    /// A magnetic lasso is open, so Backspace (or Delete) takes its last
-    /// anchor off rather than clearing the selection's pixels.
+    /// A polygon or magnetic lasso is open, so Backspace (or Delete) takes
+    /// its last corner or anchor off rather than clearing the selection's
+    /// pixels or deleting layers.
     pub anchoring: bool,
+    /// There's a selection, so Delete clears its pixels; without one it
+    /// deletes the selected layers.
+    pub selected: bool,
     /// The current layer's mask is targeted, so P takes the mask Brush, X
     /// and D swap and reset its greys, and Mod + I inverts it.
     pub on_mask: bool,
@@ -98,6 +104,9 @@ pub enum Action {
     ExportLayer,
     /// Cut out subject: the current layer's subject, selected.
     CutOut,
+    /// Layer ▸ Delete: every selected layer, one undo step (Delete or
+    /// Backspace with nothing selected, [163]).
+    DeleteLayers,
     /// On a mask, the Brush's black and white swap (X, [153]).
     SwapGreys,
     /// On a mask, the Brush's greys back to black over white (D).
@@ -162,8 +171,8 @@ fn alt(press: &KeyPress) -> Option<Action> {
 }
 
 /// The tool in hand: the canvas's Esc and size keys, Enter closing a
-/// polygon or magnetic lasso, Backspace taking a magnetic lasso's last
-/// anchor off, and Enter (with Shift or Mod) committing a placed shape.
+/// polygon or magnetic lasso, Backspace taking a polygon's or magnetic
+/// lasso's last corner or anchor off, and Enter (with Shift or Mod) committing a placed shape.
 fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
     keys::gesture(press, context.pressing, context.brush)
         .or_else(|| keys::outline(press, context.tracing))
@@ -173,12 +182,17 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 }
 
 /// The window: the canvas's navigation keys and fit, undo and redo, the
-/// selection's keys, the Arrange and Merge keys, C for Clip to canvas, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + Shift + W, Mod + U, the tool letters,
+/// selection's keys (Delete, with nothing selected, deleting the selected
+/// layers, Photoshop's rule), the Arrange and Merge keys, C for Clip to canvas, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + Shift + W, Mod + U, the tool letters,
 /// Import, F10 for the menu bar, and `?` for the sheet. New has no key: it
 /// ends the piece, so it's click only (§3.4).
 fn window(press: &KeyPress, context: &Context) -> Option<Action> {
     if press.is(Key::F10) && !press.command {
         return Some(Action::MenuBar);
+    }
+    let delete = press.is(Key::Delete) || press.is(Key::Backspace);
+    if delete && !context.selected && !press.command && !press.shift {
+        return Some(Action::DeleteLayers);
     }
     if let Some(key) = keys::navigation(press)
         .or_else(|| keys::history(press))
@@ -240,6 +254,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.extend(keys::shape_sheet());
     rows.extend(keys::history_sheet());
     rows.extend(keys::selection_sheet());
+    rows.push(row("Delete  Backspace", "With nothing selected: delete the selected layers"));
     rows.extend(keys::arrange_sheet());
     rows.extend(keys::merge_sheet());
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
@@ -425,11 +440,9 @@ mod tests {
         assert_eq!(dispatch(&mod_key("j", false), Context::default()), select(SelectKey::Copy));
         assert_eq!(dispatch(&mod_key("J", true), Context::default()), select(SelectKey::Cut));
         let delete = press(&char::from(Key::Delete).to_string());
-        assert_eq!(dispatch(&delete, Context::default()), select(SelectKey::Delete));
-        assert_eq!(
-            dispatch(&press(&char::from(Key::Backspace).to_string()), Context::default()),
-            select(SelectKey::Delete)
-        );
+        let selected = Context { selected: true, ..Context::default() };
+        assert_eq!(dispatch(&delete, selected), select(SelectKey::Delete));
+        assert_eq!(dispatch(&press(&char::from(Key::Backspace).to_string()), selected), select(SelectKey::Delete));
         let feather = KeyPress { shift: true, ..press(&char::from(Key::F6).to_string()) };
         assert_eq!(dispatch(&feather, Context::default()), select(SelectKey::Feather));
         // The others keep theirs.
@@ -543,11 +556,36 @@ mod tests {
         let backspace = press(&char::from(Key::Backspace).to_string());
         let magnetic = Context { tracing: true, anchoring: true, pressing: true, ..Context::default() };
         assert_eq!(dispatch(&backspace, magnetic), Some(Action::Canvas(CanvasKey::Unanchor)));
+        // With nothing selected, mid-trace it still unanchors.
         assert_eq!(
-            dispatch(&backspace, Context::default()),
+            dispatch(&backspace, Context { selected: false, ..magnetic }),
+            Some(Action::Canvas(CanvasKey::Unanchor))
+        );
+        assert_eq!(
+            dispatch(&backspace, Context { selected: true, ..Context::default() }),
             Some(Action::Canvas(CanvasKey::Select(zyme_canvas::SelectKey::Delete)))
         );
         assert!(sheet().iter().any(|(keys, what)| keys == "Backspace" && what.contains("anchor")));
+    }
+
+    /// Delete and Backspace with nothing selected delete the selected
+    /// layers ([163]); with a selection they clear it; a text field or a
+    /// sheet keeps them.
+    #[test]
+    fn delete_with_nothing_selected_deletes_the_layers() {
+        for key in [Key::Delete, Key::Backspace] {
+            let delete = press(&char::from(key).to_string());
+            assert_eq!(dispatch(&delete, Context::default()), Some(Action::DeleteLayers));
+            assert_eq!(
+                dispatch(&delete, Context { selected: true, ..Context::default() }),
+                Some(Action::Canvas(CanvasKey::Select(SelectKey::Delete)))
+            );
+            assert_eq!(dispatch(&KeyPress { typing: true, ..delete.clone() }, Context::default()), None);
+            assert_eq!(dispatch(&delete, Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+            assert_eq!(dispatch(&delete, Context { size_sheet: true, ..Context::default() }), Some(Action::Swallow));
+            assert_eq!(dispatch(&KeyPress { command: true, ..delete }, Context::default()), None);
+        }
+        assert!(sheet().iter().any(|(keys, what)| keys == "Delete  Backspace" && what.contains("layers")));
     }
 
     #[test]

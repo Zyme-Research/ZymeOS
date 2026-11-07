@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [163] #270 — Z: Delete removes the selected layers when nothing is selected (2026-11-06)
+What: with no pixel selection, Delete or Backspace runs Layer ▸ Delete (every selected layer, one undo step); with one it still clears the pixels. Layer ▸ Delete shows "Delete" when nothing is selected.
+Where: fix/163-delete-layers
+Choices:
+- The rule lives in the keymap: `Context.selected` and a new `Action::DeleteLayers`, which Layer ▸ Delete now maps to (`Item::Delete` gone), so key and item share one action. Edit ▸ Clear stays `SelectKey::Delete` and still says "Nothing is selected."
+- The last layer: deleted, leaving an empty piece, as Layer ▸ Delete already did; undo brings it back.
+- Polygonal lasso: Backspace had no unanchor, so mid-trace with nothing selected it would have deleted layers. `Canvas::anchoring` now covers polygons too and Backspace takes the last corner off (`Outline::unpoint`, zyme-canvas 0.27.0); Z's polygon hint says so.
+- Mod or Shift + Delete stays unbound, as `keys::selection` already declined them.
+- Z bumped to 0.35.0 (a new key); the Keys sheet gets a row.
+Files: crates/zyme-z/src/{keys.rs,menus.rs,main.rs,tests.rs}, crates/zyme-z/ui/app.slint, crates/zyme-canvas/src/{outline.rs,canvas/outlines.rs,keys.rs,canvas/tests.rs}, apps/z.md, components.md
+
 ## [162] #269 — Z: fast Move and resize on layers with HSL or brightness/contrast (2026-11-06)
 What: a resize, turn or distort previews from the layer's pixels adjusted once at the press, never re-adjusted a frame; a Move holds the layers under it (a group's too) and the plain ones over it flat.
 At 4096², a 2048² resize frame went 20/49/31 ms (none/HSL/B/C) to 13 ms for all three; a group's Move 31 to 15 ms (`move_timing`, numbers in `core/canvas.md`).

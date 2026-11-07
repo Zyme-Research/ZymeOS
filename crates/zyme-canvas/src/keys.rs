@@ -158,8 +158,9 @@ pub fn outline(press: &KeyPress, tracing: bool) -> Option<CanvasKey> {
     (tracing && press.is(Key::Return) && !press.command).then_some(CanvasKey::Close)
 }
 
-/// A magnetic lasso being traced (`anchoring`, `Canvas::anchoring`):
-/// Backspace, or Delete, takes its last anchor off. Taken with any
+/// A polygon or magnetic lasso being traced (`anchoring`,
+/// `Canvas::anchoring`): Backspace, or Delete, takes its last corner or
+/// anchor off. Taken with any
 /// modifier, so it never falls through to clearing the selection's pixels
 /// mid-trace.
 pub fn anchors(press: &KeyPress, anchoring: bool) -> Option<CanvasKey> {

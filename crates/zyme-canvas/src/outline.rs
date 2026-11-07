@@ -164,12 +164,17 @@ impl Outline {
         }
     }
 
-    pub(crate) fn is_marquee(&self) -> bool {
-        matches!(self.form, Form::Marquee { .. })
+    /// A polygon lasso's last corner taken off (Backspace), while it has
+    /// one past its first. True if one came off.
+    pub(crate) fn unpoint(&mut self) -> bool {
+        match &mut self.form {
+            Form::Polygon { points, .. } if points.len() > 1 => points.pop().is_some(),
+            _ => false,
+        }
     }
 
-    pub(crate) fn is_magnetic(&self) -> bool {
-        matches!(self.form, Form::Magnetic(_))
+    pub(crate) fn is_marquee(&self) -> bool {
+        matches!(self.form, Form::Marquee { .. })
     }
 
     /// It's open between presses until it's closed: a polygon or a

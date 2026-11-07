@@ -2076,8 +2076,9 @@ fn a_freehand_lasso_follows_the_drag() {
 }
 
 /// A polygon lasso: clicks add corners, a click on the first closes it,
-/// Enter closes it, Esc cancels it; between clicks it follows the
-/// pointer, and Mod at its first click subtracts.
+/// Enter closes it, Esc cancels it, Backspace takes its last corner off;
+/// between clicks it follows the pointer, and Mod at its first click
+/// subtracts.
 #[test]
 fn a_polygon_lasso_closes_on_its_first_corner_or_enter() {
     let mut studio = outlining(Kind::Lasso);
@@ -2114,6 +2115,11 @@ fn a_polygon_lasso_closes_on_its_first_corner_or_enter() {
     for &corner in &corners[..3] {
         click(&mut studio, corner, false);
     }
+    // Backspace takes corners off down to the first ([163]).
+    assert!(studio.anchoring());
+    assert!(studio.key(CanvasKey::Unanchor) && studio.key(CanvasKey::Unanchor));
+    assert!(!studio.key(CanvasKey::Unanchor), "only the first corner");
+    assert!(studio.tracing());
     assert!(studio.key(CanvasKey::BackOut));
     assert!(!studio.tracing() && !studio.outlining());
     assert_eq!(selected(&studio), before);

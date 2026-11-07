@@ -25,9 +25,7 @@ pub enum Item {
     Axis(usize),
     /// Layer ▸ Add mask: revealing the selection, or all (`hides`: hiding
     /// it, or all, Photoshop's Alt + click).
-    AddMask {
-        hides: bool,
-    },
+    AddMask { hides: bool },
     /// The options bar's Mask: the layer masked to the selection (Alt
     /// hides), or a mask it has replaced by the selection.
     SelectionMask,
@@ -36,9 +34,8 @@ pub enum Item {
     Mask(MaskOp),
     /// Layer ▸ Mask ▸ Load as selection (Shift adds, Alt subtracts).
     LoadMask,
-    /// Layer ▸ Duplicate and Delete: every selected layer.
+    /// Layer ▸ Duplicate: every selected layer.
     Duplicate,
-    Delete,
     /// Select ▸ All layers ([102]).
     AllLayers,
     /// Layer ▸ New adjustment layer ▸ Blur, Noise or Hue/Saturation
@@ -82,7 +79,7 @@ pub fn item(id: &str) -> Option<Item> {
         "layer.new-adjustment.hsv" => Some(Item::NewAdjustment(Fresh::Hsv)),
         "layer.rename" => Some(Item::Rename),
         "layer.duplicate" => Some(Item::Duplicate),
-        "layer.delete" => Some(Item::Delete),
+        "layer.delete" => key(Action::DeleteLayers),
         "layer.add-mask" => Some(Item::AddMask { hides: false }),
         "layer.add-hiding-mask" => Some(Item::AddMask { hides: true }),
         "layer.selection-mask" => Some(Item::SelectionMask),
@@ -145,7 +142,7 @@ mod tests {
             Item::Settings,
             Item::AllLayers,
             Item::Duplicate,
-            Item::Delete,
+            Item::Key(Action::DeleteLayers),
             Item::LoadMask,
             Item::Rename,
             Item::NewAdjustment(Fresh::Blur),

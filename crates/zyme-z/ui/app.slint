@@ -894,7 +894,7 @@ export component App inherits AppWindow {
         { separator: true },
         { id: "layer.rename", label: "Rename layer…", shortcut: "double-click", enabled: root.has-layer },
         { id: "layer.duplicate", label: root.several ? "Duplicate layers" : "Duplicate layer", shortcut: root.has-selection ? "" : root.mod-name + "+J", enabled: root.has-layer },
-        { id: "layer.delete", label: root.several ? "Delete layers" : "Delete layer", enabled: root.has-layer },
+        { id: "layer.delete", label: root.several ? "Delete layers" : "Delete layer", shortcut: root.has-selection ? "" : "Delete", enabled: root.has-layer },
         { separator: true },
         { id: "layer.add-mask", label: "Add mask", enabled: root.has-layer && !root.has-mask },
         { id: "layer.add-hiding-mask", label: "Add mask, hiding", enabled: root.has-layer && !root.has-mask },

@@ -85,17 +85,16 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         true
     }
 
-    /// Backspace: the magnetic lasso's last anchor comes off. True if one
-    /// did; with only its start left, nothing does.
+    /// Backspace: the polygon's last corner, or the magnetic lasso's last
+    /// anchor, comes off. True if one did; with only its start left,
+    /// nothing does.
     pub(crate) fn unanchor(&mut self) -> bool {
         if self.stroke.is_some() {
             return false;
         }
         let scale = 1.0 / self.camera.zoom();
-        self.outline
-            .as_mut()
-            .and_then(Outline::as_magnetic)
-            .is_some_and(|magnetic| magnetic.unanchor(scale, self.lasso.magnet))
+        let Some(outline) = self.outline.as_mut() else { return false };
+        outline.unpoint() || outline.as_magnetic().is_some_and(|magnetic| magnetic.unanchor(scale, self.lasso.magnet))
     }
 
     /// A polygon or magnetic lasso is open between its clicks: Enter
@@ -104,9 +103,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.outline.as_ref().is_some_and(Outline::is_open)
     }
 
-    /// A magnetic lasso is open: Backspace takes its last anchor off.
+    /// A polygon or magnetic lasso is open: Backspace takes its last corner
+    /// or anchor off.
     pub fn anchoring(&self) -> bool {
-        self.outline.as_ref().is_some_and(Outline::is_magnetic)
+        self.outline.as_ref().is_some_and(Outline::is_open)
     }
 
     /// Drops an outline being drawn, as Esc does, unless a press is under

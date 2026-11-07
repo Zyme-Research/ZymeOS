@@ -606,6 +606,7 @@ impl Studio {
             pressing: self.canvas.abandonable(),
             tracing: self.canvas.tracing(),
             anchoring: self.canvas.anchoring(),
+            selected: self.canvas.selection().is_some(),
             on_mask: self.canvas.piece.on_mask(),
             masked: self.canvas.piece.layer().is_some_and(|layer| layer.mask.is_some()),
             placed: self.canvas.placed(),
@@ -745,6 +746,13 @@ impl Studio {
             // Cut out subject copies the layer as Export reads it.
             Action::CutOut if self.canvas.pressing() => Then::Nothing,
             Action::CutOut => Then::CutOut,
+            Action::DeleteLayers => {
+                if self.delete_layers() {
+                    Then::Show
+                } else {
+                    Then::Nothing
+                }
+            }
             Action::SwapGreys => {
                 self.canvas.greys = self.canvas.greys.swapped();
                 Then::Show
@@ -797,7 +805,6 @@ impl Studio {
             Item::Mask(op) => self.mask_op(op),
             Item::LoadMask => self.mask_to_selection(),
             Item::Duplicate => self.duplicate_layers(),
-            Item::Delete => self.delete_layers(),
             Item::AllLayers => self.select_all_layers(),
             Item::NewAdjustment(fresh) => self.new_adjustment(fresh),
             Item::Rename => return self.rename_current(),
@@ -1669,7 +1676,7 @@ fn selector_hint(tool: Kind, trace: Trace) -> String {
         _ => {
             let polygon = tool == Kind::Lasso && trace == Trace::Polygon;
             let close =
-                if polygon { "Click each corner; click the first, or Enter, to close. Esc cancels. " } else { "" };
+                if polygon { "Click each corner; click the first, or Enter, to close. Backspace takes the last corner off; Esc cancels. " } else { "" };
             format!("{close}Shift adds, Alt subtracts, both intersect; a click deselects.")
         }
     }

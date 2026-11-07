@@ -441,7 +441,8 @@ fn canvas_size_grows_and_shrinks_around_each_anchor_with_layers_kept() {
 /// Selections in Z, through its keys: Select all, then Invert, Feather,
 /// Delete, Copy and Cut to a new layer, each piece-changing one undone and
 /// redone byte for byte; a selection set as a tool will set one (a mask)
-/// works the same. Nothing selected says so.
+/// works the same. With nothing selected, Edit ▸ Clear says so and Delete
+/// deletes the layer, even the last, one undo bringing it back ([163]).
 #[test]
 fn selections_through_the_keys() {
     use slint::platform::Key;
@@ -466,8 +467,16 @@ fn selections_through_the_keys() {
     };
 
     let mut studio = studio_with_a_layer();
-    assert_eq!(key(&mut studio, &delete, false, false), Then::Show);
+    assert_eq!(studio.menu("edit.clear"), Then::Show);
     assert_eq!(studio.status, "Nothing is selected.");
+    let before = layers(&studio);
+    assert_eq!(key(&mut studio, &delete, false, false), Then::Show);
+    assert_eq!(studio.status, "Deleted the layer.");
+    let after = layers(&studio);
+    assert!(after.0.is_empty(), "the last layer goes, as Layer ▸ Delete's does");
+    undo_redo(&mut studio, &before, &after, "delete the layer");
+    assert_eq!(key(&mut studio, "z", true, false), Then::Show);
+    assert!(layers(&studio) == before);
     let rect = studio.canvas.piece.layer_rect();
 
     // Select all, then Invert: nothing; Invert again: all.
@@ -1723,6 +1732,15 @@ fn several_layers_act_together_through_z() {
     assert_eq!(studio.menu("layer.delete"), Then::Show);
     assert_eq!(names(&studio), ["two"]);
     assert_eq!(studio.status, "Deleted 2 layers.");
+    key(&mut studio, "z", true);
+    assert_eq!(names(&studio), ["noisy", "two", "three"]);
+    // Delete with nothing selected does the same, one undo step ([163]).
+    let delete =
+        zyme_canvas::keys::KeyPress { text: char::from(slint::platform::Key::Delete).into(), ..Default::default() };
+    let action = keys::dispatch(&delete, studio.context(false, false, false));
+    assert_eq!(action, Some(keys::Action::DeleteLayers));
+    assert_eq!(studio.key(keys::Action::DeleteLayers), Then::Show);
+    assert_eq!(names(&studio), ["two"]);
     key(&mut studio, "z", true);
     assert_eq!(names(&studio), ["noisy", "two", "three"]);
 
