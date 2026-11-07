@@ -118,8 +118,8 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **A control row is three columns:** label, control, value (mono, with its unit: `40px`, `15%`, `12°`). Values from 0 to 1 show and edit as whole percentages.
 - **Hide controls that don't apply; don't disable them.** But a disabled control that still carries information stays readable. *A spent tool in Promise is the decided exception: it stays, faded, as the record of what was spent.*
 - **Modes are icons with hover names**, plus a hint line saying what the active one does. *"The words were hard to teach."*
-- **One behaviour is one tool**, not a mode in a dropdown. A global effect always has an amount control.
-- **Related tools share one bar slot** *([130])*: the slot shows the last one used, with a small corner triangle; a click picks it, a press held 300 ms or a right-click opens `@zyme`'s `ZFlyout` of the group (glyph, name, key). The keys still pick each one, a shared key cycling through the tools on it. In the settings the group is one entry. Z's selection tools are the first group.
+- **One behaviour is one tool**, not a mode in a dropdown. A global effect always has an amount control. *Z's Select is the exception ([166]): its selection tools take too much of the bar and the keys as tools of their own.*
+- **Related tools can be one tool with kinds** *([166], replacing [130]'s flyout on the bar)*: one bar slot and one key; the options bar starts with a dropdown of the kinds (`@zyme`'s `ZFlyout`: glyph, name), the one in hand on its face; the key again goes to the next kind, Shift + the key to the previous, and the kind last used is remembered. In the settings it's one entry. Z's Select (Q) is the first.
 - **A reset appears only once its value has moved off the default.**
 - **Keep the work visible while deciding anything about it.** Resolve the choice beside the canvas. If an overlay must cover it, the overlay shows the current work.
 - **A full-screen decision owns its one action;** the other primary controls go rather than sitting inert.

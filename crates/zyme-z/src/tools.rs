@@ -1,9 +1,8 @@
 //! Z's tools: every kind of gesture the canvas knows, at its defaults, with
 //! no limits (`apps/z.md` §2: the base has no opinions). Z adds only their
-//! names and letters: Promise's, so the hands carry over, Photoshop's
-//! M and L for the selection tools ([82]), and Q and A for Quick and Wand
-//! ([83]): Photoshop gives both W, which is Warp here; Q for quick, and A
-//! beside it, so the two that read the layer sit under one finger. Shape
+//! names and letters: Promise's, so the hands carry over, and Q for every
+//! selection tool, the kinds of one Select tool ([166], `select`), which
+//! the key cycles: Photoshop's M, L and W are free (W is Warp here). Shape
 //! ([88]) is U, Photoshop's key for its shape tools. The mask Brush
 //! ([153]) is P, for paint: Photoshop's B is Blur here. It's on the bar
 //! only while a mask is targeted, and its key does nothing otherwise.
@@ -40,7 +39,7 @@ pub fn name(tool: Kind) -> &'static str {
     }
 }
 
-/// Its key, also shown on its button.
+/// Its key, also shown on its button: Select's Q for its kinds.
 pub fn key(tool: Kind) -> &'static str {
     match tool {
         Kind::Move => "V",
@@ -50,10 +49,7 @@ pub fn key(tool: Kind) -> &'static str {
         Kind::Brush => "P",
         Kind::Smudge => "S",
         Kind::Warp => "W",
-        Kind::Marquee => "M",
-        Kind::Lasso => "L",
-        Kind::Quick => "Q",
-        Kind::Wand => "A",
+        Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand => "Q",
         Kind::Shape => "U",
     }
 }

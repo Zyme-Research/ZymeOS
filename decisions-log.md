@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-11-06 — Z's selection tools are one Select tool on Q, its kind in the options bar
+
+*[166] (#273). Replaces [130]'s flyout on the tool bar: the selection tools took too much of Z's bar and keys. Shape (U) is parked as its own tool.*
+
+- **[decided]** **One Select tool, one slot, key Q.** The options bar starts with a **dropdown of its kinds** (quick selection, magic wand, rectangular and elliptical marquee, lasso, polygonal and magnetic lasso); **quick selection** is the default on first launch, and the **last kind used is remembered** in `z.json`.
+- **[decided]** **Q again** goes to the next kind, **Shift + Q** to the previous. **M, L and A are freed** (M for [167]'s mask keys).
+- **[decided]** After the dropdown, **New, Add, Subtract, Intersect**; Shift, Mod and Shift + Mod override them for a gesture. Each kind's options follow. Cut out subject and the Select menu unchanged.
+- Routed to `apps/z.md` §"Selections", `core/app-feel.md` §3.6.
+
+---
+
 ## 2026-11-06 — Window snapping stays Wayfire's stock behaviour
 
 *Author's ruling in rumination [157] (#264). [152] found that Wayfire 0.9's `move` always maximises on a drag to the top edge and takes the bottom half on the bottom edge, with no option for either.*

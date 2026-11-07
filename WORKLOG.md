@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [166] #273 — Z: one Select tool on Q, its kind in the options bar, quick selection by default (2026-11-06)
+What: the selection tools are the kinds of one Select tool on Q: the options bar opens with a kind dropdown (quick selection by default, the last kind kept in `z.json`), then New/Add/Subtract/Intersect; Q again cycles the kinds, Shift + Q back. M, L and A are free.
+Where: feature/166-one-select-tool
+Choices:
+- The dropdown is [130]'s `ZFlyout`, dropped from an options-bar button ("Quick selection ▾", as Shape's picker button); the slot's hold and right-click flyout, its corner mark and the Marquee/Lasso mode buttons go (the dropdown names every shape and way). The tile reads "Q / Select" whatever the kind.
+- The combine buttons are the existing `CombineButton`s, moved to sit right after the dropdown; Quick still shows only Add and Subtract (its engine only adds or takes away). Hints now say Mod subtracts (Alt still does too).
+- Migration: an old order's selection names (the four tools', or any of the seven kinds' ids) read as one Select at the first one's place, the rest of the order kept; the kind stays under `select` in `z.json`, so an old file keeps the kind last used and only a fresh one starts on Quick.
+- Q is a new `Action::Select { back }`; `tools::key` gives the four selection `Kind`s Select's Q, and the letter search skips them. The menus test's label lookup skips the tool bar's column, since the tile's text now says "Select".
+- Z bumped to 0.38.0 (keys and the bar change).
+Files: crates/zyme-z/src/{select.rs,toolbar.rs,tools.rs,keys.rs,main.rs,tests.rs}, crates/zyme-z/ui/app.slint, crates/zyme-z/Cargo.toml, apps/z.md, core/app-feel.md, decisions-log.md, components.md
+
 ## [165] #272 — Z: Add mask targets the mask and puts the Brush in hand with the opposite colour (2026-11-06)
 What: Add mask and Add mask hiding (Layer menu, the canvas right-click's Mask ▸, the options bar's Mask) now target the new mask and put the Brush in hand: black on a revealing mask, white on a hiding one.
 Where: fix/165-mask-ready-brush

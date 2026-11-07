@@ -94,8 +94,8 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 ### Selections
 
 - A selection is a canvas-sized greyscale mask, never saved. Select ▸ All (Mod + A), Deselect (Mod + D), Reselect (Mod + Shift + D), Inverse (Mod + Shift + I), Feather… (Shift + F6, a sheet), Clear (Delete; with nothing selected Delete deletes the selected layers instead, Photoshop's rule), Copy to new layer (Mod + J), Cut to new layer (Mod + Shift + J, a masked copy). Marching ants along the 50% contour.
-- **The Select slot:** one slot on the bar showing the last selection tool used; a click picks it, a held press (300 ms) or right-click opens a flyout of all seven: rectangular and elliptical marquee (M), lasso, polygonal and magnetic lasso (L), quick selection (Q), magic wand (A). A shared key pressed again goes to the next tool on it.
-- **Modes:** New, Add, Subtract, Intersect on the options bar; Shift adds, Alt or Mod subtracts, Shift + Alt intersects, overriding the mode. Feather and Anti-alias per tool.
+- **The Select tool** (Q, [166]): one slot on the bar, the selection tools its kinds. The options bar starts with a dropdown of them: quick selection (the default), magic wand, rectangular and elliptical marquee, lasso, polygonal and magnetic lasso. A click on the slot, or Q, takes Select up at the kind last used (kept in `z.json`); Q again with Select in hand goes to the next kind in the dropdown, Shift + Q to the previous. M, L and A pick nothing. In the settings' tool bar list Select is one entry.
+- **Modes:** after the dropdown, New, Add, Subtract, Intersect (Quick: Add and Subtract); Shift adds, Mod (or Alt) subtracts, Shift + Mod intersects, overriding the mode for that gesture. Then the kind's own options; Feather and Anti-alias per kind.
 - **Polygonal lasso:** click corners, Backspace takes the last one off ([163]), Enter or a click on the first closes.
 - **Magnetic lasso:** a live wire along the current layer's edges between anchors dropped every 40 screen px; click anchors, Backspace unanchors, Enter or a click on the start closes. Width and Contrast.
 - **Quick and Wand** read the current layer through its mask. Wand selects by colour within a Tolerance, Contiguous or not. Quick is a brush whose dabs grow a region over like colour, stopping at strong edges; it always adds.
@@ -163,6 +163,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - Pixel-fine Noise grain (#211, [128], 0.25.1).
 - Picking with Move (#212, [129], 0.26.0).
 - Selection tools in one slot with a flyout (#213, [130], 0.27.0).
+- One Select tool on Q, its kind in the options bar, quick selection by default (#273, [166], 0.38.0).
 - Right panel restacked: Adjust always there, brightness and contrast (#214, [131], 0.28.0).
 - Adjustment layers' engine on; Open image… opens a `.zyme` whole onto an empty canvas (#118, [133], 0.29.0).
 - Blur, Noise and Hue/Saturation adjustment layers in the interface; layers renamed (#119, [140], 0.30.0).

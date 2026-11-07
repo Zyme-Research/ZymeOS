@@ -6,21 +6,23 @@
 //! "toolbar": { "order": ["move", "blur", …, "select", "shape"], "hidden": ["noise"] }
 //! ```
 //!
-//! A slot is a tool, or the selection tools' group ([130], `select`), one
-//! slot showing the last one used, stored as `select`. Slots are stored by
-//! name (`tools::id`), never by index or by the name on screen, so the order
+//! A slot is a tool, or the Select tool ([166], `select`), whose kinds are
+//! the selection tools, stored as `select`. Slots are stored by name
+//! (`tools::id`), never by index or by the name on screen, so the order
 //! outlives tools added, moved or renamed later: a stored name with no slot
 //! any more is skipped, and a slot the file doesn't name (a new one) goes at
-//! the end, shown. Hiding takes a slot off the bar only: its keys still pick
-//! its tools up. Reset takes the key out of the file, back to `tools::ALL`'s
-//! order with every slot shown.
+//! the end, shown. Hiding takes a slot off the bar only: its key still picks
+//! it up. Reset takes the key out of the file, back to `tools::ALL`'s order
+//! with every slot shown.
 //!
-//! Before [130] each selection tool had a slot of its own. Such a file
-//! still reads: the group takes the place of the first selection tool it
-//! names, and it's hidden only if every one of them was.
+//! Before [130] each selection tool had a slot of its own, and a name of
+//! any of Select's kinds (`select::Member::id`) may be in an older file.
+//! Such a file still reads: Select takes the place of the first of them it
+//! names, the rest of the order as it was, and it's hidden only if every
+//! selection tool was.
 //!
-//! The group's face, the selection tool last used, is kept beside it under
-//! `select` (a member's `select::Member::id`), so Reset doesn't forget it.
+//! Select's kind last used is kept beside it under `select` (a
+//! `select::Member::id`), so Reset doesn't forget it.
 
 use std::io;
 use std::path::PathBuf;
@@ -34,9 +36,9 @@ use zyme_io::settings;
 
 /// The key in `z.json`.
 const KEY: &str = "toolbar";
-/// The group's face in `z.json`.
+/// Select's kind last used, in `z.json`.
 const FACE: &str = "select";
-/// The group's name in the stored order.
+/// Select's name in the stored order.
 const GROUP: &str = "select";
 
 /// A place on the bar.
@@ -44,7 +46,7 @@ const GROUP: &str = "select";
 pub enum Slot {
     /// A tool of its own.
     Tool(Kind),
-    /// The selection tools ([130]).
+    /// The Select tool, the selection tools its kinds ([166]).
     Select,
 }
 
@@ -65,23 +67,11 @@ impl Slot {
         }
     }
 
-    /// Its keys, as the settings panel's row shows them.
-    pub fn keys(self) -> String {
+    /// Its key, as the settings panel's row and the status line say it.
+    pub fn key(self) -> &'static str {
         match self {
-            Slot::Tool(tool) => tools::key(tool).to_owned(),
-            Slot::Select => select::KINDS.map(tools::key).join(" "),
-        }
-    }
-
-    /// Its keys in a sentence: "B", or "M, L, Q and A".
-    pub fn keys_said(self) -> String {
-        match self {
-            Slot::Tool(tool) => tools::key(tool).to_owned(),
-            Slot::Select => {
-                let keys = select::KINDS.map(tools::key);
-                let (last, rest) = keys.split_last().unwrap_or((&"", &[]));
-                format!("{} and {last}", rest.join(", "))
-            }
+            Slot::Tool(tool) => tools::key(tool),
+            Slot::Select => SELECT_KEY,
         }
     }
 
@@ -90,18 +80,21 @@ impl Slot {
         if select::holds(tool) { Slot::Select } else { Slot::Tool(tool) }
     }
 
-    /// The slot stored as `id`, the old names of the selection tools
-    /// reading as the group.
+    /// The slot stored as `id`, the old names of the selection tools and
+    /// of Select's kinds reading as Select.
     fn from_id(id: &str) -> Option<Slot> {
-        if id == GROUP {
+        if id == GROUP || Member::from_id(id).is_some() {
             return Some(Slot::Select);
         }
         tools::from_id(id).map(Slot::of)
     }
 }
 
-/// Every slot, once each, in `tools::ALL`'s order: the group where its
-/// first tool is.
+/// Select's key ([166]): every selection tool's.
+pub const SELECT_KEY: &str = "Q";
+
+/// Every slot, once each, in `tools::ALL`'s order: Select where its first
+/// tool is.
 pub fn default_order() -> Vec<Slot> {
     let mut order = Vec::new();
     for slot in tools::ALL.map(Slot::of) {
@@ -119,7 +112,7 @@ pub struct Toolbar {
     /// Every slot, once each, top first.
     order: Vec<Slot>,
     hidden: Vec<Slot>,
-    /// The selection tool the group's slot shows: the last one used.
+    /// Select's kind last used: Q takes it up.
     face: Member,
 }
 
@@ -151,13 +144,13 @@ impl Toolbar {
         !self.hidden.contains(&slot)
     }
 
-    /// The selection tool the group's slot shows.
+    /// Select's kind last used.
     pub fn face(&self) -> Member {
         self.face
     }
 
-    /// `member` was used: the group's slot shows it from now on, this
-    /// launch and the next. `Ok(false)` if it already did.
+    /// `member` was used: Select takes it up from now on, this launch and
+    /// the next. `Ok(false)` if it already did.
     pub fn use_member(&mut self, member: Member) -> io::Result<bool> {
         if member == self.face {
             return Ok(false);
@@ -192,7 +185,7 @@ impl Toolbar {
         self.save().map(|()| true)
     }
 
-    /// Back to the default order, every slot shown. The group's face stays.
+    /// Back to the default order, every slot shown. Select's kind stays.
     pub fn reset(&mut self) -> io::Result<()> {
         (self.order, self.hidden) = parse(&Value::Null);
         match &self.file {
@@ -214,8 +207,8 @@ impl Toolbar {
 /// The order and the hidden slots in a stored `toolbar`: names no slot has
 /// any more, and repeats, skipped; slots it doesn't name appended in the
 /// default order. Anything that isn't a list reads as an empty one. The
-/// selection tools' old names read as the group, at the first one's place;
-/// the group is hidden if `select` is, or if every one of them is.
+/// selection tools' old names read as Select, at the first one's place;
+/// Select is hidden if `select` is, or if every one of them is.
 fn parse(toolbar: &Value) -> (Vec<Slot>, Vec<Slot>) {
     let ids =
         |key: &str| -> Vec<&str> { toolbar[key].as_array().into_iter().flatten().filter_map(Value::as_str).collect() };
@@ -259,8 +252,8 @@ mod tests {
         assert_eq!(order[7], Slot::Select, "where Marquee was");
         assert_eq!(order.last(), Some(&Slot::Tool(Kind::Shape)));
         assert!(!order.iter().any(|slot| matches!(slot, Slot::Tool(tool) if select::holds(*tool))));
-        assert_eq!(Slot::Select.keys(), "M L Q A");
-        assert_eq!(Slot::Select.keys_said(), "M, L, Q and A");
+        assert_eq!(Slot::Select.key(), "Q");
+        assert!(select::KINDS.iter().all(|&tool| tools::key(tool) == Slot::Select.key()));
     }
 
     #[test]
@@ -280,8 +273,8 @@ mod tests {
         assert!(!toolbar.is_shown(Slot::Tool(Kind::Blur)));
         assert_eq!(toolbar.shown().next(), Some(Slot::Tool(Kind::Noise)));
 
-        // The group moves and hides as one.
-        let group = toolbar.order().iter().position(|&slot| slot == Slot::Select).expect("the group");
+        // Select moves and hides as one.
+        let group = toolbar.order().iter().position(|&slot| slot == Slot::Select).expect("Select");
         assert!(toolbar.move_slot(group, 0).expect("written"));
         assert!(toolbar.toggle(0).expect("written"));
         assert!(!toolbar.is_shown(Slot::Select));
@@ -330,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn an_order_from_before_the_group_maps_onto_it() {
+    fn an_order_from_before_select_maps_onto_it() {
         let (dir, file) = scratch("older");
         fs::create_dir_all(file.parent().expect("folder")).expect("scratch");
         // [105]'s file: each selection tool a slot, Lasso moved to the top.
@@ -343,10 +336,10 @@ mod tests {
         let toolbar = Toolbar::open(Some(file.clone()));
         assert_eq!(toolbar.order().len(), default_order().len(), "the four are one");
         assert_eq!(toolbar.order()[..2], [Slot::Select, Slot::Tool(Kind::Move)], "where the first of them was");
-        assert!(toolbar.is_shown(Slot::Select), "only Wand was hidden: the group stays");
+        assert!(toolbar.is_shown(Slot::Select), "only Wand was hidden: Select stays");
         assert!(!toolbar.is_shown(Slot::Tool(Kind::Blur)));
 
-        // Every one hidden: the group is.
+        // Every one hidden: Select is.
         fs::write(&file, old(r#""marquee", "lasso", "quick", "wand""#)).expect("scratch");
         let mut toolbar = Toolbar::open(Some(file.clone()));
         assert!(!toolbar.is_shown(Slot::Select));
@@ -357,6 +350,20 @@ mod tests {
         let stored = settings::read(&file).expect("z.json");
         assert_eq!(stored[KEY]["order"][0], "select");
         assert_eq!(stored[KEY]["hidden"], serde_json::json!(["select", "move"]));
+
+        // An order naming the seven kinds, as the flyout listed them: one
+        // Select where the first was, the others' order kept.
+        fs::write(
+            &file,
+            r#"{"toolbar": {"order": ["blur", "move", "marquee", "ellipse", "lasso", "polygon", "magnetic", "quick", "wand", "shape", "noise"], "hidden": ["polygon"]}}"#,
+        )
+        .expect("scratch");
+        let toolbar = Toolbar::open(Some(file.clone()));
+        assert_eq!(toolbar.order().len(), default_order().len());
+        let start = [Slot::Tool(Kind::Blur), Slot::Tool(Kind::Move), Slot::Select, Slot::Tool(Kind::Shape)];
+        assert_eq!(toolbar.order()[..4], start);
+        assert_eq!(toolbar.order()[4], Slot::Tool(Kind::Noise));
+        assert!(toolbar.is_shown(Slot::Select), "one kind hidden: Select stays");
         let _ = fs::remove_dir_all(&dir);
     }
 

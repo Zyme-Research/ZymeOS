@@ -6,9 +6,9 @@
 //! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
 //! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), Delete
 //! (or Backspace) with nothing selected deleting the selected layers
-//! (Layer ▸ Delete, [163]), M and L
-//! for Marquee and Lasso (again, the next on the key: the other marquee,
-//! the next lasso, [130], `select::keyed`), Q and A for Quick and Wand, U for Shape, Enter to
+//! (Layer ▸ Delete, [163]), Q for
+//! Select at its kind last used (again, the next kind; Shift + Q the previous,
+//! [166], `select::keyed`; M, L and A take nothing), U for Shape, Enter to
 //! close a polygon or magnetic lasso or (with Shift, Mod or both) commit a placed shape,
 //! Backspace (or Delete) taking a polygon's or magnetic lasso's last corner or anchor off mid-trace, Mod + Shift + W for
 //! Export as PNG, the whole canvas (Photoshop's Export As, without its Alt), Mod + Alt + Shift + W
@@ -32,6 +32,7 @@ use slint::platform::Key;
 use zyme_canvas::Kind;
 use zyme_canvas::keys::{self, CanvasKey, KeyPress, MOD, Scope};
 
+use crate::select;
 use crate::tools;
 
 /// What the dispatcher is told about the window when a key goes down.
@@ -89,6 +90,11 @@ pub enum Action {
     /// One of the canvas's own: back out, size, fit, the hand.
     Canvas(CanvasKey),
     Tool(Kind),
+    /// Q: the Select tool at its kind last used, or with Select in hand the
+    /// next kind (`back`, Shift + Q: the previous one, [166]).
+    Select {
+        back: bool,
+    },
     /// A picture at random from the input folder.
     Import,
     /// A picture chosen through Files' picker.
@@ -234,19 +240,29 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
         "\\" if context.masked => return Some(Action::ViewMask),
         "y" | "Y" => return Some(if press.shift { Action::MirrorDuplicate } else { Action::Mirror }),
         "h" | "H" => return Some(Action::Flip { across: !press.shift }),
+        "q" | "Q" => return Some(Action::Select { back: press.shift }),
         _ => {}
     }
-    tools::ALL.into_iter().find(|&tool| tools::key(tool).to_lowercase() == press.text.as_str()).map(Action::Tool)
+    tools::ALL
+        .into_iter()
+        .filter(|&tool| !select::holds(tool))
+        .find(|&tool| tools::key(tool).to_lowercase() == press.text.as_str())
+        .map(Action::Tool)
 }
 
 /// The Keys sheet: every binding, as the keys and what they do.
 pub fn sheet() -> Vec<(String, String)> {
     let row = |keys: &str, what: &str| (keys.to_owned(), what.to_owned());
     let mut rows: Vec<(String, String)> =
-        // The Brush has a row of its own below, saying it's a mask's.
-        tools::ALL.into_iter().filter(|&tool| tool != Kind::Brush).map(|tool| row(tools::key(tool), tools::name(tool))).collect();
-    rows.push(row("M  L again", "The next selection tool on the key: marquee or ellipse; lasso, polygon, magnetic"));
-    rows.push(row("Hold or right-click Select", "Every selection tool, to pick one"));
+        // The Brush has a row of its own below, saying it's a mask's;
+        // Select's kinds are one tool, on Q ([166]).
+        tools::ALL
+            .into_iter()
+            .filter(|&tool| tool != Kind::Brush && !select::holds(tool))
+            .map(|tool| row(tools::key(tool), tools::name(tool)))
+            .collect();
+    rows.push(row("Q", "Select: the selection tool last used; again, the next kind"));
+    rows.push(row("Shift+Q", "Select: the previous kind"));
     rows.push(row("I", "Import a picture at random"));
     rows.push(row(&format!("{MOD}+O"), "Open an image…"));
     rows.extend(keys::sheet());
@@ -307,13 +323,22 @@ mod tests {
 
     #[test]
     fn the_tool_letters_are_promises() {
-        let letters = ["v", "b", "n", "e", "p", "s", "w", "m", "l", "q", "a", "u"];
-        assert_eq!(letters.len(), tools::ALL.len());
+        let letters = ["v", "b", "n", "e", "p", "s", "w", "u"];
+        let own: Vec<Kind> = tools::ALL.into_iter().filter(|&tool| !select::holds(tool)).collect();
+        assert_eq!(letters.len(), own.len());
         let on_mask = Context { on_mask: true, ..Context::default() };
-        for (letter, tool) in letters.into_iter().zip(tools::ALL) {
+        for (letter, tool) in letters.into_iter().zip(own) {
             assert_eq!(dispatch(&press(letter), on_mask), Some(Action::Tool(tool)));
             let off = if tool == Kind::Brush { None } else { Some(Action::Tool(tool)) };
             assert_eq!(dispatch(&press(letter), Context::default()), off, "{letter}: the Brush only on a mask");
+        }
+        // The selection tools are Select's kinds, on Q ([166]); M, L and A
+        // are free.
+        assert_eq!(dispatch(&press("q"), Context::default()), Some(Action::Select { back: false }));
+        let shift_q = KeyPress { shift: true, ..press("Q") };
+        assert_eq!(dispatch(&shift_q, Context::default()), Some(Action::Select { back: true }));
+        for free in ["m", "l", "a"] {
+            assert_eq!(dispatch(&press(free), Context::default()), None, "{free} takes nothing");
         }
         assert_eq!(dispatch(&press("i"), Context::default()), Some(Action::Import));
         assert_eq!(dispatch(&press("0"), Context::default()), Some(Action::Canvas(CanvasKey::Fit)));
@@ -603,8 +628,13 @@ mod tests {
     fn the_sheet_lists_every_tool() {
         let rows = sheet();
         for tool in tools::ALL {
-            // The Brush's row says it's a mask's ([153]).
-            let named = |what: &str| what == tools::name(tool) || what.starts_with("On a mask: the Brush");
+            // The Brush's row says it's a mask's ([153]); the selection
+            // tools' is Select's.
+            let named = |what: &str| {
+                what == tools::name(tool)
+                    || what.starts_with("On a mask: the Brush")
+                    || (select::holds(tool) && what.starts_with("Select: the selection tool"))
+            };
             assert!(rows.iter().any(|(keys, what)| keys == tools::key(tool) && named(what)), "{}", tools::name(tool));
         }
     }

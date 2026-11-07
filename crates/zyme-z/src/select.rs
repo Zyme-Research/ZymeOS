@@ -1,19 +1,20 @@
-//! The selection tools as one group on the tool bar ([130]): one Select
-//! slot showing the last one used, and a flyout (`@zyme`'s `ZFlyout`)
-//! listing them all. A member is a selection tool as the hand meets it, so
-//! Marquee's two shapes and Lasso's three ways are members of their own, as
-//! Photoshop lists them; Quick and Wand are one each. Cut out subject stays
-//! an action (Select ▸, Mod + Shift + O), not a member: it runs once and
-//! leaves a selection, it isn't held.
+//! The selection tools as one Select tool ([166], replacing [130]'s
+//! flyout on the tool bar): one slot on Q, and its kind chosen first on the
+//! options bar, from a dropdown (`@zyme`'s `ZFlyout`) listing them all. A
+//! kind (`Member`) is a selection tool as the hand meets it, so Marquee's
+//! two shapes and Lasso's three ways are kinds of their own, as Photoshop
+//! lists them; Quick and Wand are one each. Cut out subject stays an action
+//! (Select ▸, Mod + Shift + O), not a kind: it runs once and leaves a
+//! selection, it isn't held.
 //!
-//! The keys still pick the tools (`tools::key`), and a key shared by several
-//! members (M, L) goes to the next of them when its tool is already in hand
-//! (`keyed`), as Photoshop's do without Shift.
+//! Q takes up Select at the kind last used (`Toolbar::face`, kept in
+//! `z.json`); Q again, with Select in hand, the next kind in the dropdown,
+//! and Shift + Q the previous one (`cycled`). M, L and A pick nothing.
 
 use zyme_canvas::Kind;
 use zyme_canvas::{Shape, Trace};
 
-/// A selection tool in the flyout.
+/// A kind of the Select tool, in its dropdown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Member {
     Rectangle,
@@ -25,17 +26,18 @@ pub enum Member {
     Wand,
 }
 
-/// In the flyout's order, top first: Photoshop's, by tool.
+/// In the dropdown's order, top first: the two that read the layer, then
+/// the marquees and the lassos, as the spec lists them; Q cycles in it.
 pub const MEMBERS: [Member; 7] =
-    [Member::Rectangle, Member::Ellipse, Member::Lasso, Member::Polygon, Member::Magnetic, Member::Quick, Member::Wand];
+    [Member::Quick, Member::Wand, Member::Rectangle, Member::Ellipse, Member::Lasso, Member::Polygon, Member::Magnetic];
 
-/// The tools the group holds, in `tools::ALL`'s order.
+/// The canvas's tools Select holds, in `tools::ALL`'s order.
 pub const KINDS: [Kind; 4] = [Kind::Marquee, Kind::Lasso, Kind::Quick, Kind::Wand];
 
-/// Shown until one is used: the first.
-pub const DEFAULT: Member = Member::Rectangle;
+/// Until one is used: quick selection, the first.
+pub const DEFAULT: Member = Member::Quick;
 
-/// The tool is one of the group's.
+/// The tool is one of Select's.
 pub fn holds(tool: Kind) -> bool {
     KINDS.contains(&tool)
 }
@@ -80,7 +82,7 @@ impl Member {
         })
     }
 
-    /// Its name in the flyout.
+    /// Its name in the dropdown.
     pub fn name(self) -> &'static str {
         match self {
             Member::Rectangle => "Rectangular marquee",
@@ -93,26 +95,8 @@ impl Member {
         }
     }
 
-    /// Its name on the slot's face, short enough for a tile.
-    pub fn short(self) -> &'static str {
-        match self {
-            Member::Rectangle => "Marquee",
-            Member::Ellipse => "Ellipse",
-            Member::Lasso => "Lasso",
-            Member::Polygon => "Polygon",
-            Member::Magnetic => "Magnetic",
-            Member::Quick => "Quick",
-            Member::Wand => "Wand",
-        }
-    }
-
-    /// Its tool's key.
-    pub fn key(self) -> &'static str {
-        crate::tools::key(self.tool())
-    }
-
-    /// Its name in Z's settings file (the slot's face) and the flyout's
-    /// choice: never changed.
+    /// Its name in Z's settings file (the kind last used) and the
+    /// dropdown's choice: never changed.
     pub fn id(self) -> &'static str {
         match self {
             Member::Rectangle => "marquee",
@@ -129,7 +113,7 @@ impl Member {
         MEMBERS.into_iter().find(|member| member.id() == id)
     }
 
-    /// Its glyph in the flyout: SVG path commands in a 16 × 16 box, drawn
+    /// Its glyph in the dropdown: SVG path commands in a 16 × 16 box, drawn
     /// as a hairline.
     pub fn glyph(self) -> &'static str {
         match self {
@@ -149,20 +133,21 @@ impl Member {
         }
     }
 
-    /// The next member on the same key, wrapping: itself when it's alone
-    /// on its key.
-    pub fn next_on_key(self) -> Member {
-        let same: Vec<Member> = MEMBERS.into_iter().filter(|member| member.key() == self.key()).collect();
-        let at = same.iter().position(|&member| member == self).unwrap_or(0);
-        same[(at + 1) % same.len()]
+    /// The next kind in the dropdown (`back`: the previous one), wrapping.
+    pub fn cycled(self, back: bool) -> Member {
+        let at = MEMBERS.iter().position(|&member| member == self).unwrap_or(0);
+        let step = if back { MEMBERS.len() - 1 } else { 1 };
+        MEMBERS[(at + step) % MEMBERS.len()]
     }
 }
 
-/// What a press of a group tool's key picks: `held`, that tool as it was
-/// last left (Marquee at its shape, Lasso its way), or, when that's already
-/// in hand, the next member on the key.
-pub fn keyed(in_hand: Option<Member>, held: Member) -> Member {
-    if in_hand == Some(held) { held.next_on_key() } else { held }
+/// What a press of Q picks ([166]): Select at `last`, the kind last used,
+/// or, when Select is in hand already, the kind after it (Shift: before).
+pub fn keyed(in_hand: Option<Member>, last: Member, back: bool) -> Member {
+    match in_hand {
+        Some(member) => member.cycled(back),
+        None => last,
+    }
 }
 
 #[cfg(test)]
@@ -184,18 +169,21 @@ mod tests {
     }
 
     #[test]
-    fn a_shared_key_cycles_through_its_members() {
-        // M: the marquee as last left, then the other, and round.
-        assert_eq!(keyed(None, Member::Ellipse), Member::Ellipse, "from another tool");
-        assert_eq!(keyed(Some(Member::Wand), Member::Rectangle), Member::Rectangle);
-        assert_eq!(keyed(Some(Member::Rectangle), Member::Rectangle), Member::Ellipse);
-        assert_eq!(keyed(Some(Member::Ellipse), Member::Ellipse), Member::Rectangle);
-        // L: three.
-        assert_eq!(keyed(Some(Member::Lasso), Member::Lasso), Member::Polygon);
-        assert_eq!(keyed(Some(Member::Polygon), Member::Polygon), Member::Magnetic);
-        assert_eq!(keyed(Some(Member::Magnetic), Member::Magnetic), Member::Lasso);
-        // Alone on its key: itself.
-        assert_eq!(keyed(Some(Member::Quick), Member::Quick), Member::Quick);
-        assert_eq!(keyed(Some(Member::Wand), Member::Wand), Member::Wand);
+    fn q_cycles_through_the_kinds_in_the_dropdowns_order() {
+        assert_eq!(MEMBERS[0], DEFAULT, "quick selection first, and the default");
+        // From another tool: the kind last used.
+        assert_eq!(keyed(None, Member::Ellipse, false), Member::Ellipse);
+        assert_eq!(keyed(None, Member::Ellipse, true), Member::Ellipse);
+        // In hand: the next, round the end; Shift the previous.
+        let mut member = Member::Quick;
+        let mut seen = Vec::new();
+        for _ in MEMBERS {
+            seen.push(member);
+            member = keyed(Some(member), Member::Quick, false);
+        }
+        assert_eq!(seen, MEMBERS);
+        assert_eq!(member, Member::Quick, "round");
+        assert_eq!(keyed(Some(Member::Quick), Member::Quick, true), Member::Magnetic);
+        assert_eq!(keyed(Some(Member::Rectangle), Member::Quick, true), Member::Wand);
     }
 }

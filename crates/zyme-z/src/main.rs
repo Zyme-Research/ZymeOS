@@ -69,10 +69,11 @@
 //! The tool bar ([105]): the settings panel's TOOLBAR list shows every
 //! tool with an eye to hide it from the bar (its key still works) and a
 //! drag to reorder it, and Reset puts back the default; the arrangement is
-//! kept by name in `z.json` (`toolbar`). The selection tools are one Select
-//! slot there and on the bar ([130], `select`): it shows the last one used
-//! (kept in `z.json`), a click picks that, and a held press or a
-//! right-click opens `@zyme`'s flyout of them all.
+//! kept by name in `z.json` (`toolbar`). The selection tools are the kinds
+//! of one Select tool there and on the bar ([166], `select`), on Q: a click
+//! or Q takes it up at the kind last used (kept in `z.json`), Q again the
+//! next kind, and the options bar opens with a dropdown (`@zyme`'s flyout)
+//! of them all, then the four combine modes.
 //! Drops ([116]): pictures dragged from Files, the desktop or another
 //! program onto the canvas land as new layers above the current one, the
 //! first centred on the drop point and the rest cascading from it, read as
@@ -473,13 +474,13 @@ impl Studio {
         }
     }
 
-    /// The selection tool in hand, as the flyout names it ([130]); `None`
-    /// for a tool outside the group.
+    /// The selection tool in hand, as Select's kind ([166]); `None` for a
+    /// tool outside it.
     fn member(&self) -> Option<Member> {
         Member::of(self.canvas.tool(), self.canvas.marquee.shape, self.canvas.lasso.trace)
     }
 
-    /// A selection tool in hand becomes the Select slot's face, kept in
+    /// A selection tool in hand becomes Select's kind last used, kept in
     /// `z.json` for the next launch.
     fn note_member(&mut self) {
         let Some(member) = self.member() else { return };
@@ -488,8 +489,8 @@ impl Studio {
         }
     }
 
-    /// Picks the selection tool `member` ([130]): from the Select slot, its
-    /// flyout, or a key. False if the tool can't be taken now.
+    /// Picks Select's kind `member` ([166]): from the Select slot, the
+    /// options bar's dropdown, or Q. False if the tool can't be taken now.
     fn pick(&mut self, member: Member) -> bool {
         if !self.choose_tool(member.tool()) {
             return false;
@@ -505,15 +506,10 @@ impl Studio {
         true
     }
 
-    /// A tool's key: the tool, or for a selection tool the one the key picks
-    /// (`select::keyed`): as last left, or the next on the key when it's in
-    /// hand already.
-    fn key_tool(&mut self, tool: Kind) -> bool {
-        let held = Member::of(tool, self.canvas.marquee.shape, self.canvas.lasso.trace);
-        match held {
-            Some(held) => self.pick(select::keyed(self.member(), held)),
-            None => self.choose_tool(tool),
-        }
+    /// Q ([166], `select::keyed`): Select at its kind last used, or with
+    /// Select in hand the next kind (`back`: the previous).
+    fn key_select(&mut self, back: bool) -> bool {
+        self.pick(select::keyed(self.member(), self.toolbar.face(), back))
     }
 
     /// Reads the shape library again, keeping the chosen shape if it's
@@ -615,30 +611,10 @@ impl Studio {
         }
     }
 
-    /// The selection tool in hand's modes, by name, and which it's in; none
-    /// for any other tool.
-    fn modes(&self) -> (Vec<&'static str>, i32) {
-        match self.canvas.tool() {
-            Kind::Marquee => {
-                let shape = self.canvas.marquee.shape;
-                (
-                    Shape::ALL.map(Shape::name).to_vec(),
-                    Shape::ALL.iter().position(|&s| s == shape).map_or(-1, |i| i as i32),
-                )
-            }
-            Kind::Lasso => {
-                let trace = self.canvas.lasso.trace;
-                (
-                    Trace::ALL.map(Trace::name).to_vec(),
-                    Trace::ALL.iter().position(|&t| t == trace).map_or(-1, |i| i as i32),
-                )
-            }
-            _ => (Vec::new(), -1),
-        }
-    }
-
-    /// The selection tool in hand switches to its mode `index`; an outline
-    /// left open in the old one is dropped. True if it changed.
+    /// The selection tool in hand switches to its mode `index` (Marquee's
+    /// shape, Lasso's way, `Shape::ALL` and `Trace::ALL`), as a kind picked
+    /// from Select's dropdown does; an outline left open in the old one is
+    /// dropped. True if it changed.
     fn choose_mode(&mut self, index: usize) -> bool {
         let changed = match self.canvas.tool() {
             Kind::Marquee => Shape::ALL.get(index).is_some_and(|&shape| {
@@ -722,8 +698,15 @@ impl Studio {
                     Then::Nothing
                 }
             }
+            Action::Select { back } => {
+                if self.key_select(back) {
+                    Then::Show
+                } else {
+                    Then::Nothing
+                }
+            }
             Action::Tool(tool) => {
-                if self.key_tool(tool) {
+                if self.choose_tool(tool) {
                     Then::Show
                 } else {
                     Then::Nothing
@@ -1135,10 +1118,7 @@ impl Studio {
         self.status = match done {
             Ok(false) => return false,
             Ok(true) if self.toolbar.is_shown(slot) => format!("{name} is back on the tool bar."),
-            Ok(true) if slot == Slot::Select => {
-                format!("Took {name} off the tool bar: {} still pick its tools up.", slot.keys_said())
-            }
-            Ok(true) => format!("Took {name} off the tool bar: {} still picks it up.", slot.keys_said()),
+            Ok(true) => format!("Took {name} off the tool bar: {} still picks it up.", slot.key()),
             Err(e) => format!("Couldn't keep the tool bar: {e}"),
         };
         true
@@ -1693,19 +1673,26 @@ fn move_hint() -> String {
 /// and its modifiers work.
 fn selector_hint(tool: Kind, trace: Trace) -> String {
     match tool {
-        Kind::Lasso if trace == Trace::Magnetic => "Click on an edge, then move along it: the outline snaps to the strongest edge within the width, anchoring as it goes. Click to anchor, Backspace takes the last anchor off; click the start, or Enter, to close. Esc cancels. Shift adds, Alt subtracts, both intersect.".to_owned(),
+        Kind::Lasso if trace == Trace::Magnetic => format!(
+            "Click on an edge, then move along it: the outline snaps to the strongest edge within the width, anchoring as it goes. Click to anchor, Backspace takes the last anchor off; click the start, or Enter, to close. Esc cancels. Shift adds, {MOD} subtracts, both intersect."
+        ),
         Kind::Shape => format!(
             "Drag out a shape (Shift keeps its aspect). Drag inside to move it, a handle to scale it, the knob to turn it (Shift snaps). Enter selects it as the mode says; Shift + Enter adds, {MOD} + Enter subtracts, both intersect. Esc drops it."
         ),
-        Kind::Quick => "Paint over what to take: it grows over like colour and stops at strong edges. It adds; Alt subtracts. [ ] or Shift + drag sizes it.".to_owned(),
+        Kind::Quick => format!(
+            "Paint over what to take: it grows over like colour and stops at strong edges. It adds; {MOD} subtracts. [ ] or Shift + drag sizes it."
+        ),
         Kind::Wand => {
-            "Click to select by colour from the current layer. Shift adds, Alt subtracts, both intersect.".to_owned()
+            format!("Click to select by colour from the current layer. Shift adds, {MOD} subtracts, both intersect.")
         }
         _ => {
             let polygon = tool == Kind::Lasso && trace == Trace::Polygon;
-            let close =
-                if polygon { "Click each corner; click the first, or Enter, to close. Backspace takes the last corner off; Esc cancels. " } else { "" };
-            format!("{close}Shift adds, Alt subtracts, both intersect; a click deselects.")
+            let close = if polygon {
+                "Click each corner; click the first, or Enter, to close. Backspace takes the last corner off; Esc cancels. "
+            } else {
+                ""
+            };
+            format!("{close}Shift adds, {MOD} subtracts, both intersect; a click deselects.")
         }
     }
 }
@@ -1717,7 +1704,7 @@ fn show(app: &App, studio: &mut Studio) {
     let studio = &*studio;
     // As arranged in the settings ([105]); `index` is the tool's place in
     // `tools::ALL`, whatever its place on the bar. The selection tools are
-    // one slot showing the last one used ([130]).
+    // one Select slot ([166]), its kind chosen on the options bar.
     let in_hand = studio.member();
     let face = studio.toolbar.face();
     // The Brush only while a mask is targeted ([153]).
@@ -1736,8 +1723,8 @@ fn show(app: &App, studio: &mut Studio) {
             },
             Slot::Select => ToolButton {
                 index: -1,
-                name: face.short().into(),
-                key: face.key().into(),
+                name: slot.name().into(),
+                key: slot.key().into(),
                 active: in_hand.is_some(),
                 group: true,
             },
@@ -1749,14 +1736,16 @@ fn show(app: &App, studio: &mut Studio) {
             id: member.id().into(),
             glyph: member.glyph().into(),
             name: member.name().into(),
-            key: member.key().into(),
+            key: SharedString::new(),
             active: in_hand == Some(member),
         })
         .collect();
     app.set_select_members(ModelRc::new(VecModel::from(members)));
     app.set_select_face(face.id().into());
+    app.set_select_kind(in_hand.map_or("", Member::name).into());
     app.set_tools(ModelRc::new(VecModel::from(tools)));
-    app.set_tool_name(tools::name(studio.canvas.tool()).into());
+    let tool_name = if in_hand.is_some() { Slot::Select.name() } else { tools::name(studio.canvas.tool()) };
+    app.set_tool_name(tool_name.into());
     show_tool(app, &studio.canvas);
     app.set_blur(studio.canvas.tool() == Kind::Blur);
     let settings = studio.canvas.settings();
@@ -1783,10 +1772,6 @@ fn show(app: &App, studio: &mut Studio) {
     app.set_combine(COMBINES.iter().position(|&how| how == studio.canvas.combine).map_or(0, |i| i as i32));
     app.set_quick(studio.canvas.tool() == Kind::Quick);
     app.set_viewing_mask(studio.canvas.piece.viewing_mask());
-    let (modes, mode) = studio.modes();
-    let modes: Vec<SharedString> = modes.into_iter().map(SharedString::from).collect();
-    app.set_modes(ModelRc::new(VecModel::from(modes)));
-    app.set_mode(mode);
     let lasso = studio.canvas.tool() == Kind::Lasso;
     let trace = studio.canvas.lasso.trace;
     app.set_polygon(lasso && trace == Trace::Polygon);
@@ -1950,7 +1935,7 @@ fn show_toolbar(app: &App, toolbar: &Toolbar) {
     let rows: Vec<ToolbarRow> = toolbar
         .order()
         .iter()
-        .map(|&slot| ToolbarRow { name: slot.name().into(), key: slot.keys().into(), shown: toolbar.is_shown(slot) })
+        .map(|&slot| ToolbarRow { name: slot.name().into(), key: slot.key().into(), shown: toolbar.is_shown(slot) })
         .collect();
     app.set_toolbar_rows(ModelRc::new(VecModel::from(rows)));
 }
@@ -2268,8 +2253,8 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
 /// menus, and the options bar's selection buttons, by id through
 /// `Studio::menu`; the feather sheet's Feather; and the Adjust section's
 /// values and release, and a row's `adj` badge.
-/// The tool bar: a tool's tile, and the Select slot and its flyout
-/// ([130]), which pick a selection tool by its `select::Member::id`.
+/// The tool bar: a tool's tile, and the Select slot and the options bar's
+/// dropdown of its kinds ([166]), which pick one by its `select::Member::id`.
 fn wire_tools(app: &App, studio: &Rc<RefCell<Studio>>) {
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(studio));
@@ -2534,19 +2519,6 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             s.threshold = app.get_threshold().round().clamp(0.0, 255.0);
             s.softness = app.get_shape_softness().round().clamp(0.0, 255.0);
-        });
-    }
-    {
-        // The selection tool's mode switch: Marquee's shape, Lasso's way.
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_mode_chosen(move |index| {
-            let Some(app) = weak.upgrade() else { return };
-            let Ok(index) = usize::try_from(index) else { return };
-            let mut s = studio.borrow_mut();
-            if s.choose_mode(index) {
-                redraw(&app, &mut s.canvas);
-                show(&app, &mut s);
-            }
         });
     }
     {
