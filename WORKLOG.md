@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [164] #271 — Z: the canvas right-click carries the layer's commands (mask, duplicate, delete, flip, rasterise, merge) (2026-11-06)
+What: with a current layer, the canvas right-click adds Mask ▸ (Add mask, Add mask hiding, Layer ▸ Mask's items), Duplicate, Delete, Flip H/V, Rasterise and Merge down, by the Layer menu's ids. New Layer ▸ Rasterise bakes the layer's HSL, B/C and mask into its pixels, one undo step.
+Where: fix/164-canvas-layer-menu
+Choices:
+- The layer items sit below the canvas's own Select and Edit items, after one separator, so the context-sensitive selection items stay where the hand expects them; no separators between the layer items (the spec's order reads as one block).
+- A right-click acts on the current layer and doesn't pick the layer under the pointer: the Move tool's auto-pick is a separate rule, and the menu stays predictable.
+- Slint can't join arrays, so `app.slint` spells out four canvas menus (with/without selection × with/without layer) behind one `canvas-items` (an `out` property, for the test).
+- Rasterise is `Piece::rasterise` in zyme-canvas (adjust baked first, then the mask, as `Layer::shown` draws them; a disabled mask just goes); greyed (`can-rasterise`) on an adjustment layer and with no mask or adjustment. In the Layer menu it sits under Hue/Saturation.
+- zyme-canvas 0.28.0 (new API), Z 0.36.0 (new command).
+Files: crates/zyme-z/{ui/app.slint,src/menus.rs,src/main.rs,src/tests.rs}, crates/zyme-canvas/src/{piece.rs,canvas.rs,canvas/tests.rs}, apps/z.md, components.md
+
 ## [163] #270 — Z: Delete removes the selected layers when nothing is selected (2026-11-06)
 What: with no pixel selection, Delete or Backspace runs Layer ▸ Delete (every selected layer, one undo step); with one it still clears the pixels. Layer ▸ Delete shows "Delete" when nothing is selected.
 Where: fix/163-delete-layers

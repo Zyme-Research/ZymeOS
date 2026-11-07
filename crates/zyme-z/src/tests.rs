@@ -3185,3 +3185,97 @@ fn closing_an_unsaved_piece_asks_first() {
     assert!(!app.get_closing_open(), "a saved piece doesn't ask");
     assert!(!app.window().is_visible(), "it just closes");
 }
+
+/// The canvas's right-click ([164]): after the Select and Edit items, the
+/// current layer's own by the Layer menu's ids (Mask ▸, Duplicate, Delete,
+/// Flip, Rasterise, Merge down), each doing what its twin does; Flip and
+/// Rasterise grey on an adjustment layer, and with no layer they're gone.
+#[test]
+fn the_canvas_menu_carries_the_layer_commands() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    let studio = Rc::new(RefCell::new(Studio::new(None, Remembered::open(None))));
+    wire_menus(&app, &studio);
+    show(&app, &mut studio.borrow_mut());
+    let ids = |app: &App| app.get_canvas_items().iter().map(|item| item.id.to_string()).collect::<Vec<_>>();
+    let names = |studio: &Studio| -> Vec<String> {
+        studio.canvas.piece.doc.layers.iter().map(|layer| layer.props.name.clone()).collect()
+    };
+    let enabled =
+        |app: &App, id: &str| app.get_canvas_items().iter().find(|item| item.id == id).map(|item| item.enabled);
+    assert!(!ids(&app).iter().any(|id| id.starts_with("layer.")), "no layer, no layer items");
+
+    *studio.borrow_mut() = studio_with_a_layer();
+    show(&app, &mut studio.borrow_mut());
+    let layer_ids: Vec<String> = ids(&app).into_iter().filter(|id| id.starts_with("layer.")).collect();
+    let expected = [
+        "layer.mask",
+        "layer.duplicate",
+        "layer.delete",
+        "layer.flip-h",
+        "layer.flip-v",
+        "layer.rasterise",
+        "layer.merge",
+    ];
+    assert_eq!(layer_ids, expected, "in order, after the canvas's own");
+    assert_eq!(ids(&app).first().map(String::as_str), Some("select.all"), "the canvas's own stay first");
+    let mask = app.get_canvas_items().iter().find(|item| item.id == "layer.mask").expect("Mask ▸");
+    let mask_ids: Vec<String> =
+        mask.submenu.iter().map(|item| item.id.to_string()).filter(|id| !id.is_empty()).collect();
+    for id in [
+        "layer.add-mask",
+        "layer.add-hiding-mask",
+        "layer.mask.invert",
+        "layer.mask.apply",
+        "layer.mask.toggle",
+        "layer.mask.delete",
+    ] {
+        assert!(mask_ids.iter().any(|it| it == id), "{id} in Mask ▸");
+        assert!(menus::item(id).is_some());
+    }
+    assert_eq!(enabled(&app, "layer.rasterise"), Some(false), "nothing to bake");
+    assert_eq!(enabled(&app, "layer.flip-h"), Some(true));
+
+    // Each does what its Layer-menu twin does.
+    app.invoke_menu_chosen("layer.add-mask".into());
+    assert!(studio.borrow().canvas.piece.layer().is_some_and(|layer| layer.mask.is_some()));
+    if let Some(layer) = studio.borrow_mut().canvas.piece.layer_mut() {
+        layer.props.adjust = zyme_format::Adjust::hsl(90.0, 0.0, 0.0);
+    }
+    show(&app, &mut studio.borrow_mut());
+    assert_eq!(enabled(&app, "layer.rasterise"), Some(true), "a mask and a hue to bake");
+    let flattened = || zyme_format::flatten(&studio.borrow().canvas.piece.doc);
+    let before = flattened();
+    app.invoke_menu_chosen("layer.rasterise".into());
+    {
+        let s = studio.borrow();
+        let layer = s.canvas.piece.layer().expect("a layer");
+        assert!(layer.mask.is_none() && layer.props.adjust.is_none(), "baked");
+    }
+    assert!(flattened() == before, "and it shows the same");
+    assert!(flat(&mut studio.borrow_mut()) == before, "and the view is the flatten");
+    assert_eq!(app.get_adjust_hue(), 0.0, "the section reads 0 after");
+    assert!(studio.borrow_mut().canvas.undo(), "one step");
+    assert!(studio.borrow().canvas.piece.layer().is_some_and(|layer| layer.mask.is_some()));
+
+    app.invoke_menu_chosen("layer.duplicate".into());
+    assert_eq!(names(&studio.borrow()), ["noisy", "noisy copy"]);
+    app.invoke_menu_chosen("layer.merge".into());
+    assert_eq!(names(&studio.borrow()).len(), 1, "merged down");
+    let pixels = || studio.borrow().canvas.piece.layer().map(|layer| layer.pixels().clone());
+    let unflipped = pixels();
+    app.invoke_menu_chosen("layer.flip-h".into());
+    assert!(pixels() != unflipped, "flipped");
+    app.invoke_menu_chosen("layer.flip-v".into());
+    app.invoke_menu_chosen("layer.delete".into());
+    assert!(names(&studio.borrow()).is_empty(), "deleted");
+    assert!(!ids(&app).iter().any(|id| id.starts_with("layer.")), "and the layer items go with it");
+
+    // On an adjustment layer, Flip and Rasterise grey, as in the Layer menu.
+    *studio.borrow_mut() = studio_with_a_layer();
+    app.invoke_menu_chosen("layer.new-adjustment.blur".into());
+    assert!(studio.borrow().canvas.effect().is_some());
+    assert_eq!(enabled(&app, "layer.flip-h"), Some(false));
+    assert_eq!(enabled(&app, "layer.rasterise"), Some(false));
+    assert_eq!(enabled(&app, "layer.duplicate"), Some(true));
+}

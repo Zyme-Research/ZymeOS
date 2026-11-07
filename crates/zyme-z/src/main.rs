@@ -808,6 +808,7 @@ impl Studio {
             Item::AllLayers => self.select_all_layers(),
             Item::NewAdjustment(fresh) => self.new_adjustment(fresh),
             Item::Rename => return self.rename_current(),
+            Item::Rasterise => self.rasterise(),
         };
         if done { Then::Show } else { Then::Nothing }
     }
@@ -958,6 +959,26 @@ impl Studio {
             (true, _) => (if across { "Flipped horizontal." } else { "Flipped vertical." }).to_owned(),
             (false, None) => "Import or open a picture first.".to_owned(),
             (false, Some(_)) => String::new(),
+        };
+        done
+    }
+
+    /// Layer ▸ Rasterise ([164]): the current layer's HSL, brightness and
+    /// contrast and its mask baked into its pixels (`Canvas::rasterise`),
+    /// one undo step. Not during a press. One that can't says why.
+    fn rasterise(&mut self) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        let done = self.canvas.rasterise();
+        self.confirm_new = false;
+        self.status = match (done, self.canvas.piece.layer()) {
+            (true, _) => "Rasterised: the mask and the adjustment are in the pixels.".to_owned(),
+            (false, None) => "Import or open a picture first.".to_owned(),
+            (false, Some(layer)) if layer.is_adjustment() => {
+                "An adjustment layer has no pixels to rasterise.".to_owned()
+            }
+            (false, Some(_)) => "Nothing to rasterise: no mask or adjustment.".to_owned(),
         };
         done
     }

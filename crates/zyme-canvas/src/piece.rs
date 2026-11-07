@@ -1434,6 +1434,19 @@ impl Piece {
         !self.on_adjustment() && self.change_layer(Layer::apply_mask)
     }
 
+    /// Rasterise ([164]): the current layer's per-layer adjustment (its
+    /// HSL and brightness/contrast) and then its mask baked into its
+    /// pixels, both gone after, so it shows the same. One undo step. Not on
+    /// an adjustment layer, which has no pixels of its own. False with
+    /// nothing to bake.
+    pub(crate) fn rasterise(&mut self) -> bool {
+        !self.on_adjustment()
+            && self.change_layer(|layer| {
+                let adjusted = layer.apply_adjust();
+                layer.apply_mask() || adjusted
+            })
+    }
+
     /// Delete mask: the current layer's mask goes, its pixels untouched.
     /// One undo step. Not on an adjustment layer, as `apply_mask`.
     pub(crate) fn delete_mask(&mut self) -> bool {

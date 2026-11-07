@@ -41,7 +41,10 @@
 // adds one; its row shows its kind's glyph and its mask. A double-click on
 // a row, or Layer ▸ Rename layer…, types over its name.
 // Right-clicks: a layer row has the Layer items, a mask thumbnail Layer ▸
-// Mask's, the canvas the Select and Edit items that apply.
+// Mask's, the canvas the Select and Edit items that apply and then the
+// current layer's own (Mask ▸, Duplicate, Delete, Flip, Rasterise, Merge
+// down; [164]). Layer ▸ Rasterise bakes the layer's mask and its HSL and
+// brightness/contrast into its pixels.
 // LAYERS: each row shows the layer's eye, its pixels
 // and, if it has one, its mask, as Photoshop's Layers panel does: clicking
 // a thumbnail targets it (the brushes paint it), Mod + click loads it as
@@ -875,6 +878,9 @@ export component App inherits AppWindow {
     property <[string]> initials: ["N", "M", "S", "D", "L"];
     // A layer to work on.
     property <bool> has-layer: root.blend >= 0;
+    // Rasterise ([164]) has something to bake: a layer with pixels of its
+    // own, and a mask or a per-layer adjustment.
+    property <bool> can-rasterise: root.has-layer && root.effect-kind < 0 && (root.has-mask || root.adjust-hue != 0 || root.adjust-saturation != 0 || root.adjust-lightness != 0 || root.adjust-brightness != 0 || root.adjust-contrast != 0);
 
     // The Layer menu, and a layer row's right-click menu: the same items.
     property <[ZMenuItem]> layer-items: [
@@ -915,6 +921,7 @@ export component App inherits AppWindow {
         },
         { separator: true },
         { id: "layer.hsl", label: "Hue/Saturation", shortcut: root.mod-name + "+U", enabled: root.has-layer },
+        { id: "layer.rasterise", label: "Rasterise", enabled: root.can-rasterise },
         { separator: true },
         { id: "layer.flip-h", label: "Flip horizontal", shortcut: "H", enabled: root.has-layer && root.effect-kind < 0 },
         { id: "layer.flip-v", label: "Flip vertical", shortcut: "Shift+H", enabled: root.has-layer && root.effect-kind < 0 },
@@ -946,7 +953,11 @@ export component App inherits AppWindow {
         { id: "edit.keys", label: "Keys…", shortcut: "?", enabled: true },
     ];
     // A right-click on the canvas: the Select and Edit items that apply,
-    // with a selection and without one.
+    // with a selection and without one; then, with a current layer, its
+    // own commands ([164]) by the Layer menu's ids, so they do and grey as
+    // there: Mask ▸ (Add mask and Layer ▸ Mask's items), Duplicate,
+    // Delete, Flip, Rasterise and Merge down. Slint can't join arrays, so
+    // each with-layer menu spells its first part out again.
     property <[ZMenuItem]> selected-items: [
         { id: "select.deselect", label: "Deselect", shortcut: root.mod-name + "+D", enabled: true },
         { id: "select.invert", label: "Select inverse", shortcut: root.mod-name + "+Shift+I", enabled: true },
@@ -966,6 +977,78 @@ export component App inherits AppWindow {
         { id: "edit.undo", label: "Undo", shortcut: root.mod-name + "+Z", enabled: root.can-undo },
         { id: "edit.redo", label: "Redo", shortcut: root.mod-name + "+Shift+Z", enabled: root.can-redo },
     ];
+    property <[ZMenuItem]> selected-layer-items: [
+        { id: "select.deselect", label: "Deselect", shortcut: root.mod-name + "+D", enabled: true },
+        { id: "select.invert", label: "Select inverse", shortcut: root.mod-name + "+Shift+I", enabled: true },
+        { id: "select.feather", label: "Feather…", shortcut: "Shift+F6", enabled: true },
+        { separator: true },
+        { id: "edit.copy", label: "Copy to new layer", shortcut: root.mod-name + "+J", enabled: root.has-layer },
+        { id: "edit.cut", label: "Cut to new layer", shortcut: root.mod-name + "+Shift+J", enabled: root.has-layer },
+        { id: "edit.clear", label: "Clear", shortcut: "Delete", enabled: root.has-layer },
+        { separator: true },
+        { id: "edit.undo", label: "Undo", shortcut: root.mod-name + "+Z", enabled: root.can-undo },
+        { id: "edit.redo", label: "Redo", shortcut: root.mod-name + "+Shift+Z", enabled: root.can-redo },
+        { separator: true },
+        {
+            id: "layer.mask",
+            label: "Mask",
+            enabled: true,
+            submenu: [
+                { id: "layer.add-mask", label: "Add mask", enabled: !root.has-mask },
+                { id: "layer.add-hiding-mask", label: "Add mask, hiding", enabled: !root.has-mask },
+                { separator: true },
+                { id: "layer.mask.invert", label: "Invert", shortcut: root.mod-name + "+I", enabled: root.has-mask },
+                { id: "layer.mask.from-selection", label: "Replace with selection", enabled: root.has-mask && root.has-selection },
+                { id: "layer.mask.load", label: "Load as selection", shortcut: root.mod-name + "+click", enabled: root.has-mask },
+                { id: "layer.mask.view", label: root.viewing-mask ? "View the piece" : "View alone", shortcut: "\\", enabled: root.has-mask },
+                { separator: true },
+                { id: "layer.mask.apply", label: "Apply", enabled: root.has-mask && root.effect-kind < 0 },
+                { id: "layer.mask.toggle", label: root.mask-on ? "Disable" : "Enable", shortcut: "Shift+click", enabled: root.has-mask },
+                { id: "layer.mask.delete", label: "Delete", enabled: root.has-mask && root.effect-kind < 0 },
+            ],
+        },
+        { id: "layer.duplicate", label: root.several ? "Duplicate layers" : "Duplicate layer", shortcut: root.has-selection ? "" : root.mod-name + "+J", enabled: true },
+        { id: "layer.delete", label: root.several ? "Delete layers" : "Delete layer", shortcut: root.has-selection ? "" : "Delete", enabled: true },
+        { id: "layer.flip-h", label: "Flip horizontal", shortcut: "H", enabled: root.effect-kind < 0 },
+        { id: "layer.flip-v", label: "Flip vertical", shortcut: "Shift+H", enabled: root.effect-kind < 0 },
+        { id: "layer.rasterise", label: "Rasterise", enabled: root.can-rasterise },
+        { id: "layer.merge", label: root.several ? "Merge selected" : "Merge down", shortcut: root.mod-name + "+E", enabled: root.several || root.can-merge-down },
+    ];
+    property <[ZMenuItem]> unselected-layer-items: [
+        { id: "select.all", label: "Select all", shortcut: root.mod-name + "+A", enabled: true },
+        { id: "select.reselect", label: "Reselect", shortcut: root.mod-name + "+Shift+D", enabled: true },
+        { separator: true },
+        { id: "edit.undo", label: "Undo", shortcut: root.mod-name + "+Z", enabled: root.can-undo },
+        { id: "edit.redo", label: "Redo", shortcut: root.mod-name + "+Shift+Z", enabled: root.can-redo },
+        { separator: true },
+        {
+            id: "layer.mask",
+            label: "Mask",
+            enabled: true,
+            submenu: [
+                { id: "layer.add-mask", label: "Add mask", enabled: !root.has-mask },
+                { id: "layer.add-hiding-mask", label: "Add mask, hiding", enabled: !root.has-mask },
+                { separator: true },
+                { id: "layer.mask.invert", label: "Invert", shortcut: root.mod-name + "+I", enabled: root.has-mask },
+                { id: "layer.mask.from-selection", label: "Replace with selection", enabled: root.has-mask && root.has-selection },
+                { id: "layer.mask.load", label: "Load as selection", shortcut: root.mod-name + "+click", enabled: root.has-mask },
+                { id: "layer.mask.view", label: root.viewing-mask ? "View the piece" : "View alone", shortcut: "\\", enabled: root.has-mask },
+                { separator: true },
+                { id: "layer.mask.apply", label: "Apply", enabled: root.has-mask && root.effect-kind < 0 },
+                { id: "layer.mask.toggle", label: root.mask-on ? "Disable" : "Enable", shortcut: "Shift+click", enabled: root.has-mask },
+                { id: "layer.mask.delete", label: "Delete", enabled: root.has-mask && root.effect-kind < 0 },
+            ],
+        },
+        { id: "layer.duplicate", label: root.several ? "Duplicate layers" : "Duplicate layer", shortcut: root.has-selection ? "" : root.mod-name + "+J", enabled: true },
+        { id: "layer.delete", label: root.several ? "Delete layers" : "Delete layer", shortcut: root.has-selection ? "" : "Delete", enabled: true },
+        { id: "layer.flip-h", label: "Flip horizontal", shortcut: "H", enabled: root.effect-kind < 0 },
+        { id: "layer.flip-v", label: "Flip vertical", shortcut: "Shift+H", enabled: root.effect-kind < 0 },
+        { id: "layer.rasterise", label: "Rasterise", enabled: root.can-rasterise },
+        { id: "layer.merge", label: root.several ? "Merge selected" : "Merge down", shortcut: root.mod-name + "+E", enabled: root.several || root.can-merge-down },
+    ];
+    out property <[ZMenuItem]> canvas-items: root.has-layer
+        ? (root.has-selection ? root.selected-layer-items : root.unselected-layer-items)
+        : (root.has-selection ? root.selected-items : root.unselected-items);
 
     // The hover name: the control under the pointer and its key, shown in
     // a solid label at a point in the window. A control sets it on hover
@@ -1324,7 +1407,8 @@ export component App inherits AppWindow {
 
                 // The pasteboard: the canvas in a dark void, under the camera
                 // (`@zyme/canvas.slint`, shared with Promise). A right-click
-                // opens the Select and Edit items that apply.
+                // opens the Select and Edit items that apply, and the
+                // current layer's own.
                 CanvasView {
                     context-menu(x, y) => {
                         root.hover-name = "";
@@ -2426,7 +2510,7 @@ export component App inherits AppWindow {
         // The right-click menus, last but the menu bar so they draw over
         // everything: a layer row's (the Layer menu's items), a mask
         // thumbnail's (Layer ▸ Mask's) and the canvas's (the Select and
-        // Edit items that apply).
+        // Edit items that apply, and the current layer's).
         layer-menu := ZMenu {
             x: 0;
             y: 0;
@@ -2459,7 +2543,7 @@ export component App inherits AppWindow {
             y: 0;
             width: parent.width;
             height: parent.height;
-            items: root.has-selection ? root.selected-items : root.unselected-items;
+            items: root.canvas-items;
             closed => { keys.focus(); }
             chosen(id) => { root.menu-chosen(id); }
         }

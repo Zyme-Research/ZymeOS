@@ -2457,6 +2457,32 @@ fn mask_commands_and_carried_masks_undo_exactly() {
     }
 }
 
+/// Rasterise ([164]) bakes the layer's adjustment and mask into its
+/// pixels as one undo step: it shows the same, with neither left; with
+/// nothing to bake, or on an adjustment layer, it does nothing.
+#[test]
+fn rasterise_bakes_the_adjustment_and_the_mask() {
+    let mut studio = studio_with_a_layer();
+    studio.piece.set_undo(Some(Cap::DEFAULT));
+    assert!(!studio.rasterise(), "nothing to bake");
+    assert!(studio.piece.add_mask(Some(&mask_selection()), false));
+    if let Some(layer) = studio.piece.layer_mut() {
+        layer.props.adjust = zyme_format::Adjust { contrast: 40.0, ..zyme_format::Adjust::hsl(60.0, -40.0, 20.0) };
+    }
+    let before = masked(&studio);
+    let shown = studio.piece.layer().map(|layer| layer.shown().into_owned());
+    assert!(studio.rasterise());
+    let layer = studio.piece.layer().expect("a layer");
+    assert!(layer.mask.is_none() && layer.props.adjust.is_none(), "both baked");
+    assert_eq!(Some(layer.pixels().clone()), shown, "it shows the same");
+    assert!(!studio.rasterise(), "nothing left to bake");
+    assert!(studio.undo(), "one step");
+    assert!(masked(&studio) == before, "undone, byte for byte");
+    studio.adjustments = true;
+    assert!(studio.add_adjustment(zyme_format::Effect::Blur { radius: 4.0 }, false));
+    assert!(!studio.rasterise(), "an adjustment layer has no pixels of its own");
+}
+
 /// The selection the mask tests cut with: the canvas's left half.
 fn mask_selection() -> Selection {
     Selection::new(mask(Rect { x0: 0, y0: 0, x1: 800, y1: 2000 })).expect("a selection")

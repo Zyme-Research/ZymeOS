@@ -773,6 +773,13 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
     }
 
+    /// Rasterise (`Piece::rasterise`, [164]): the current layer's
+    /// adjustment and mask baked into its pixels, one undo step. Not during
+    /// a press. True if there was anything to bake.
+    pub fn rasterise(&mut self) -> bool {
+        !self.pressing() && self.piece.rasterise()
+    }
+
     /// A new adjustment layer of `effect` ([133]) directly above the
     /// current layer, current after, over the whole canvas ([155]): its
     /// mask white, or with a selection the selection, which is then

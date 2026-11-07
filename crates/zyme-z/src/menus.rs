@@ -44,6 +44,9 @@ pub enum Item {
     NewAdjustment(Fresh),
     /// Layer ▸ Rename layer…: the current row's name, to type over.
     Rename,
+    /// Layer ▸ Rasterise ([164]): the layer's mask and its HSL and
+    /// brightness/contrast baked into its pixels, one undo step.
+    Rasterise,
 }
 
 /// The item with the id `id`, or `None` for one Z doesn't have (a
@@ -91,6 +94,7 @@ pub fn item(id: &str) -> Option<Item> {
         "layer.mask.toggle" => Some(Item::Mask(MaskOp::Toggle)),
         "layer.mask.delete" => Some(Item::Mask(MaskOp::Delete)),
         "layer.hsl" => key(Action::Adjust),
+        "layer.rasterise" => Some(Item::Rasterise),
         "layer.flip-h" => key(Action::Flip { across: true }),
         "layer.flip-v" => key(Action::Flip { across: false }),
         "layer.arrange.front" => canvas(CanvasKey::Arrange(Arrange::Top)),
@@ -145,6 +149,7 @@ mod tests {
             Item::Key(Action::DeleteLayers),
             Item::LoadMask,
             Item::Rename,
+            Item::Rasterise,
             Item::NewAdjustment(Fresh::Blur),
             Item::NewAdjustment(Fresh::Noise),
             Item::NewAdjustment(Fresh::Hsv),
