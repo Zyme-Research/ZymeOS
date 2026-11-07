@@ -752,6 +752,10 @@ impl Studio {
                 self.view_mask();
                 Then::Show
             }
+            Action::AddMask { hides } => {
+                let done = self.mask_op(if hides { MaskOp::AddHidden } else { MaskOp::Add });
+                if done { Then::Show } else { Then::Nothing }
+            }
             Action::Clip => {
                 toggle_clip(self);
                 Then::Show
@@ -783,7 +787,6 @@ impl Studio {
             Item::New => return if self.new_piece() { Then::New } else { Then::Nothing },
             Item::Settings => return Then::Settings,
             Item::Axis(index) => self.choose_axis(index),
-            Item::AddMask { hides } => self.mask_op(if hides { MaskOp::AddHidden } else { MaskOp::Add }),
             Item::SelectionMask => self.add_mask(),
             Item::Mask(op) => self.mask_op(op),
             Item::LoadMask => self.mask_to_selection(),

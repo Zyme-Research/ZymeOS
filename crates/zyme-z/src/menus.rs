@@ -23,9 +23,6 @@ pub enum Item {
     Settings,
     /// Image ▸ Mirror ▸ an axis, by its index in `Axis::ALL`.
     Axis(usize),
-    /// Layer ▸ Add mask: revealing the selection, or all (`hides`: hiding
-    /// it, or all, Photoshop's Alt + click).
-    AddMask { hides: bool },
     /// The options bar's Mask: the layer masked to the selection (Alt
     /// hides), or a mask it has replaced by the selection.
     SelectionMask,
@@ -83,8 +80,8 @@ pub fn item(id: &str) -> Option<Item> {
         "layer.rename" => Some(Item::Rename),
         "layer.duplicate" => Some(Item::Duplicate),
         "layer.delete" => key(Action::DeleteLayers),
-        "layer.add-mask" => Some(Item::AddMask { hides: false }),
-        "layer.add-hiding-mask" => Some(Item::AddMask { hides: true }),
+        "layer.add-mask" => key(Action::AddMask { hides: false }),
+        "layer.add-hiding-mask" => key(Action::AddMask { hides: true }),
         "layer.selection-mask" => Some(Item::SelectionMask),
         "layer.mask.invert" => Some(Item::Mask(MaskOp::Invert)),
         "layer.mask.from-selection" => Some(Item::Mask(MaskOp::FromSelection)),
@@ -147,6 +144,8 @@ mod tests {
             Item::AllLayers,
             Item::Duplicate,
             Item::Key(Action::DeleteLayers),
+            Item::Key(Action::AddMask { hides: false }),
+            Item::Key(Action::AddMask { hides: true }),
             Item::LoadMask,
             Item::Rename,
             Item::Rasterise,

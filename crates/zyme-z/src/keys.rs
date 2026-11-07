@@ -8,7 +8,8 @@
 //! (or Backspace) with nothing selected deleting the selected layers
 //! (Layer ▸ Delete, [163]), Q for
 //! Select at its kind last used (again, the next kind; Shift + Q the previous,
-//! [166], `select::keyed`; M, L and A take nothing), U for Shape, Enter to
+//! [166], `select::keyed`; L and A take nothing), M and Shift + M for
+//! Layer ▸ Add mask and Add mask hiding ([167]), U for Shape, Enter to
 //! close a polygon or magnetic lasso or (with Shift, Mod or both) commit a placed shape,
 //! Backspace (or Delete) taking a polygon's or magnetic lasso's last corner or anchor off mid-trace, Mod + Shift + W for
 //! Export as PNG, the whole canvas (Photoshop's Export As, without its Alt), Mod + Alt + Shift + W
@@ -121,6 +122,11 @@ pub enum Action {
     InvertMask,
     /// View the current layer's mask alone, or the piece again.
     ViewMask,
+    /// Layer ▸ Add mask (M), or Add mask hiding (`hides`, Shift + M,
+    /// [167]): revealing or hiding the selection, or all.
+    AddMask {
+        hides: bool,
+    },
     /// Clip to canvas on or off ([150], `zyme_canvas::clip`).
     Clip,
     /// Mirror on or off.
@@ -189,8 +195,8 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 
 /// The window: the canvas's navigation keys and fit, undo and redo, the
 /// selection's keys (Delete, with nothing selected, deleting the selected
-/// layers, Photoshop's rule), the Arrange and Merge keys, C for Clip to canvas, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + Shift + W, Mod + U, the tool letters,
-/// Import, F10 for the menu bar, and `?` for the sheet. New has no key: it
+/// layers, Photoshop's rule), the Arrange and Merge keys, C for Clip to canvas, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + Shift + W, Mod + U, M and Shift + M for
+/// Add mask, the tool letters, Import, F10 for the menu bar, and `?` for the sheet. New has no key: it
 /// ends the piece, so it's click only (§3.4).
 fn window(press: &KeyPress, context: &Context) -> Option<Action> {
     if press.is(Key::F10) && !press.command {
@@ -241,6 +247,8 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
         "y" | "Y" => return Some(if press.shift { Action::MirrorDuplicate } else { Action::Mirror }),
         "h" | "H" => return Some(Action::Flip { across: !press.shift }),
         "q" | "Q" => return Some(Action::Select { back: press.shift }),
+        // On a layer that has a mask, the studio says so ([167]).
+        "m" | "M" => return Some(Action::AddMask { hides: press.shift }),
         _ => {}
     }
     tools::ALL
@@ -283,7 +291,8 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row("Alt+click a mask  \\", "View the mask alone, or the piece again"));
     rows.push(row(&format!("{MOD}+click a thumbnail"), "Load the layer's pixels, or its mask, as the selection"));
     rows.push(row(&format!("{MOD}+Shift/Alt+click"), "Add the thumbnail to the selection, or subtract it"));
-    rows.push(row("Layer ▸ Add mask, hiding", "A mask hiding the selection, or hiding all"));
+    rows.push(row("M", "Add mask: revealing the selection, or all; the Brush in hand on it"));
+    rows.push(row("Shift+M", "Add mask, hiding: hiding the selection, or all; the Brush in hand on it"));
     rows.push(row(&format!("{MOD}+I"), "On a mask: invert it (an adjustment's: Hide all, the Brush in hand)"));
     rows.push(row("P", "On a mask: the Brush, black hides and white reveals"));
     rows.push(row("X", "On a mask: swap the Brush's black and white"));
@@ -332,12 +341,18 @@ mod tests {
             let off = if tool == Kind::Brush { None } else { Some(Action::Tool(tool)) };
             assert_eq!(dispatch(&press(letter), Context::default()), off, "{letter}: the Brush only on a mask");
         }
-        // The selection tools are Select's kinds, on Q ([166]); M, L and A
-        // are free.
+        // The selection tools are Select's kinds, on Q ([166]); L and A are
+        // free, and M adds a mask, Shift + M a hiding one ([167]).
         assert_eq!(dispatch(&press("q"), Context::default()), Some(Action::Select { back: false }));
         let shift_q = KeyPress { shift: true, ..press("Q") };
         assert_eq!(dispatch(&shift_q, Context::default()), Some(Action::Select { back: true }));
-        for free in ["m", "l", "a"] {
+        assert_eq!(dispatch(&press("m"), Context::default()), Some(Action::AddMask { hides: false }));
+        let shift_m = KeyPress { shift: true, ..press("M") };
+        assert_eq!(dispatch(&shift_m, Context::default()), Some(Action::AddMask { hides: true }));
+        let masked = Context { masked: true, on_mask: true, ..Context::default() };
+        assert_eq!(dispatch(&press("m"), masked), Some(Action::AddMask { hides: false }), "the studio declines");
+        assert_eq!(dispatch(&press("m"), Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+        for free in ["l", "a"] {
             assert_eq!(dispatch(&press(free), Context::default()), None, "{free} takes nothing");
         }
         assert_eq!(dispatch(&press("i"), Context::default()), Some(Action::Import));
@@ -354,6 +369,8 @@ mod tests {
         let rows = sheet();
         assert!(rows.iter().any(|(keys, what)| keys == "H" && what.starts_with("Flip")));
         assert!(rows.iter().any(|(keys, what)| keys == "Shift+H" && what.starts_with("Flip")));
+        assert!(rows.iter().any(|(keys, what)| keys == "M" && what.starts_with("Add mask")));
+        assert!(rows.iter().any(|(keys, what)| keys == "Shift+M" && what.starts_with("Add mask, hiding")));
         // X swaps the Brush's greys and D resets them, on a mask only ([153]).
         assert_eq!(dispatch(&press("x"), on_mask), Some(Action::SwapGreys));
         assert_eq!(dispatch(&press("d"), on_mask), Some(Action::ResetGreys));

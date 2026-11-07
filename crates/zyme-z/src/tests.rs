@@ -3318,3 +3318,34 @@ fn a_new_mask_puts_the_brush_in_hand() {
     assert_eq!(alpha(&mut studio, height / 4), 255, "only there");
     assert!(studio.canvas.undo() && studio.canvas.undo() && !has_mask(&studio), "one step");
 }
+
+/// M and Shift + M ([167]): Layer ▸ Add mask and Add mask hiding by their
+/// keys, the mask targeted and the Brush in hand as from the menu ([165]);
+/// on a layer that has a mask, M adds nothing and says so.
+#[test]
+fn m_adds_a_mask_and_shift_m_a_hiding_one() {
+    let mut studio = Studio::new(None, Remembered::open(None));
+    let (width, height) = studio.canvas.piece.size();
+    let white = RgbaImage::from_pixel(width, height, image::Rgba([255; 4]));
+    studio.canvas.piece.place("white".to_owned(), white, String::new());
+    let key = |studio: &mut Studio, shift: bool| {
+        let text = if shift { "M" } else { "m" };
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), shift, ..Default::default() };
+        keys::dispatch(&press, studio.context(false, false, false)).map(|action| studio.key(action))
+    };
+
+    assert_eq!(key(&mut studio, true), Some(Then::Show));
+    assert!(studio.canvas.piece.on_mask(), "the mask targeted");
+    assert_eq!((studio.canvas.tool(), studio.canvas.greys.fore), (Kind::Brush, 255), "white on a hiding mask");
+    assert_eq!(flat(&mut studio).get_pixel(width / 2, height / 2)[3], 0, "all hidden");
+
+    assert_eq!(key(&mut studio, false), Some(Then::Nothing), "a mask already");
+    assert_eq!(studio.status, "This layer has a mask already.");
+
+    assert!(studio.canvas.undo());
+    assert!(studio.choose_tool(Kind::Erase));
+    assert_eq!(key(&mut studio, false), Some(Then::Show));
+    assert!(studio.canvas.piece.on_mask(), "the mask targeted");
+    assert_eq!((studio.canvas.tool(), studio.canvas.greys.fore), (Kind::Brush, 0), "black on a revealing mask");
+    assert_eq!(flat(&mut studio).get_pixel(width / 2, height / 2)[3], 255, "all shown");
+}

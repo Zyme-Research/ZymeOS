@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [167] #274 — Z: M adds a mask, Shift+M a hiding one (2026-11-06)
+What: M runs Layer ▸ Add mask and Shift + M Add mask hiding, through the menu ids' new shared `Action::AddMask`, so the Layer menu, the layer row's and the canvas's Mask ▸ show the keys; [165]'s targeted mask and Brush follow either.
+Where: fix/167-mask-keys
+Choices:
+- On a layer that already has a mask (an adjustment layer always does), M and Shift + M do nothing but say "This layer has a mask already." on the status line, as the menu path does; the key is still taken rather than falling through, so the item and its key behave alike.
+- `Item::AddMask` goes: the two ids are `Item::Key(Action::AddMask { hides })`, the pattern every keyed item uses; the shortcut strings are added in all three menus in `ui/app.slint`.
+- The Keys sheet's "Layer ▸ Add mask, hiding" row becomes M and Shift + M rows.
+- Z bumped to 0.39.0 (new keys).
+Files: crates/zyme-z/src/{keys.rs,menus.rs,main.rs,tests.rs}, crates/zyme-z/ui/app.slint, crates/zyme-z/Cargo.toml, apps/z.md, components.md
+
 ## [166] #273 — Z: one Select tool on Q, its kind in the options bar, quick selection by default (2026-11-06)
 What: the selection tools are the kinds of one Select tool on Q: the options bar opens with a kind dropdown (quick selection by default, the last kind kept in `z.json`), then New/Add/Subtract/Intersect; Q again cycles the kinds, Shift + Q back. M, L and A are free.
 Where: feature/166-one-select-tool

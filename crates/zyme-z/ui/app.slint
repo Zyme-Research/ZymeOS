@@ -856,8 +856,8 @@ export component App inherits AppWindow {
         { id: "layer.duplicate", label: root.several ? "Duplicate layers" : "Duplicate layer", shortcut: root.has-selection ? "" : root.mod-name + "+J", enabled: root.has-layer },
         { id: "layer.delete", label: root.several ? "Delete layers" : "Delete layer", shortcut: root.has-selection ? "" : "Delete", enabled: root.has-layer },
         { separator: true },
-        { id: "layer.add-mask", label: "Add mask", enabled: root.has-layer && !root.has-mask },
-        { id: "layer.add-hiding-mask", label: "Add mask, hiding", enabled: root.has-layer && !root.has-mask },
+        { id: "layer.add-mask", label: "Add mask", shortcut: "M", enabled: root.has-layer && !root.has-mask },
+        { id: "layer.add-hiding-mask", label: "Add mask, hiding", shortcut: "Shift+M", enabled: root.has-layer && !root.has-mask },
         {
             id: "layer.mask",
             label: "Mask",
@@ -948,8 +948,8 @@ export component App inherits AppWindow {
             label: "Mask",
             enabled: true,
             submenu: [
-                { id: "layer.add-mask", label: "Add mask", enabled: !root.has-mask },
-                { id: "layer.add-hiding-mask", label: "Add mask, hiding", enabled: !root.has-mask },
+                { id: "layer.add-mask", label: "Add mask", shortcut: "M", enabled: !root.has-mask },
+                { id: "layer.add-hiding-mask", label: "Add mask, hiding", shortcut: "Shift+M", enabled: !root.has-mask },
                 { separator: true },
                 { id: "layer.mask.invert", label: "Invert", shortcut: root.mod-name + "+I", enabled: root.has-mask },
                 { id: "layer.mask.from-selection", label: "Replace with selection", enabled: root.has-mask && root.has-selection },
@@ -980,8 +980,8 @@ export component App inherits AppWindow {
             label: "Mask",
             enabled: true,
             submenu: [
-                { id: "layer.add-mask", label: "Add mask", enabled: !root.has-mask },
-                { id: "layer.add-hiding-mask", label: "Add mask, hiding", enabled: !root.has-mask },
+                { id: "layer.add-mask", label: "Add mask", shortcut: "M", enabled: !root.has-mask },
+                { id: "layer.add-hiding-mask", label: "Add mask, hiding", shortcut: "Shift+M", enabled: !root.has-mask },
                 { separator: true },
                 { id: "layer.mask.invert", label: "Invert", shortcut: root.mod-name + "+I", enabled: root.has-mask },
                 { id: "layer.mask.from-selection", label: "Replace with selection", enabled: root.has-mask && root.has-selection },
