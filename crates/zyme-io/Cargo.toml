@@ -1,6 +1,6 @@
 [package]
 name = "zyme-io"
-version = "0.7.0"
+version = "0.8.0"
 description = "Where Zyme apps take pictures from and save to: the central input/output config and the random draw"
 edition.workspace = true
 license.workspace = true
@@ -15,5 +15,11 @@ serde_json.workspace = true
 dirs.workspace = true
 # Picks at random. Small, no system dependencies, and seedable for tests.
 fastrand.workspace = true
+# A pull server's list of pictures (`pull`), for Files' Pull and Settings'
+# Test: an HTTP client, so only those two turn it on.
+ureq = { workspace = true, optional = true }
+
+[features]
+pull = ["dep:ureq"]
 
 # A library, not a package: zbuild only packages crates with [package.metadata.deb].

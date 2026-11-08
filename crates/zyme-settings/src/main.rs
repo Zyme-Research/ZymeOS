@@ -27,6 +27,8 @@ mod network;
 #[cfg(target_os = "linux")]
 mod network_page;
 #[cfg(target_os = "linux")]
+mod pull_page;
+#[cfg(target_os = "linux")]
 mod sound;
 #[cfg(target_os = "linux")]
 mod sound_page;
@@ -125,6 +127,8 @@ fn run() -> Result<(), slint::PlatformError> {
         let network = Rc::new(RefCell::new(network_page::Page::default()));
         let sink = network_page::worker(&app, Rc::clone(&network), network::Nmcli::default());
         network_page::attach(&app, network, sink, &opened);
+        let pull = Rc::new(RefCell::new(pull_page::Page::new(zyme_settings::Store::open())));
+        pull_page::attach(&app, pull);
         let sound = Rc::new(RefCell::new(sound_page::Page::default()));
         let sink = sound_page::worker(&app, Rc::clone(&sound), sound::Wpctl::default());
         sound_page::attach(&app, sound, sink, &opened);

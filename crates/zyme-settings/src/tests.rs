@@ -3,7 +3,9 @@
 //! page's model and revert countdown, over a scratch `settings.json`; the
 //! Network and Sound pages over fake `nmcli` and `wpctl` scripts; and the
 //! Background, Input and Windows & keys pages over a scratch
-//! `settings.json`, with the ini the session would make from it.
+//! `settings.json`, with the ini the session would make from it; and the
+//! Network page's Pull server over a scratch `settings.json` and a local
+//! HTTP folder.
 
 use slint::{ComponentHandle, Model};
 
@@ -1323,5 +1325,155 @@ mod keys {
         assert_eq!(stored(&scratch).binds.get("terminal").map(String::as_str), Some("<super> KEY_ENTER"));
         assert!(scratch.ini().contains("\nbinding_terminal = <super> KEY_ENTER\ncommand_terminal = foot\n"));
         app.hide().expect("hide");
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod pull {
+    use std::cell::RefCell;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    use zyme_settings::Store;
+    use zyme_settings::pull::{DEFAULT, server_in};
+
+    use super::*;
+    use crate::pull_page::{Page, attach, count};
+
+    /// A scratch folder for a `settings.json`, gone after.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir = std::env::temp_dir().join(format!("zyme-settings-pull-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("scratch");
+            Scratch(dir)
+        }
+
+        fn store(&self) -> Store {
+            Store::at(self.0.join("zyme").join("settings.json"))
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A local HTTP folder answering every request with `status` and, for
+    /// its listing, links to `files` (no `index.json`). Its address.
+    fn serve(status: &'static str, files: &[&str]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = format!("http://{}/pictures/", listener.local_addr().expect("address"));
+        let links: String = files.iter().map(|name| format!("<a href=\"{name}\">{name}</a>\n")).collect();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().filter_map(Result::ok) {
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                let _ = reader.read_line(&mut line);
+                let path = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let (status, body) =
+                    if path == "/pictures/" { (status, links.clone()) } else { ("404 Not Found", String::new()) };
+                let mut stream = &stream;
+                let _ =
+                    write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(body.as_bytes());
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn the_default_is_preloaded_and_a_server_is_saved_and_reset() {
+        let scratch = Scratch::new("save");
+        let store = scratch.store();
+        std::fs::create_dir_all(store.file().parent().expect("dir")).expect("dir");
+        std::fs::write(store.file(), br#"{"network": {"kept": true}}"#).expect("settings");
+        let mut page = Page::new(Some(store.clone()));
+        assert_eq!(page.server, DEFAULT);
+
+        assert!(page.save(" http://127.0.0.1:8000/pics/ "));
+        assert_eq!(server_in(Some(&store)), "http://127.0.0.1:8000/pics/");
+        assert!(!page.save("http://127.0.0.1:8000/pics/"), "the same again writes nothing");
+        assert_eq!(store.read().expect("read").get("network", "kept"), Some(&true.into()), "other areas kept");
+
+        assert!(!page.save("ftp://elsewhere/"));
+        assert_eq!(page.status, "A server address starts with http:// or https://.");
+        assert_eq!(server_in(Some(&store)), "http://127.0.0.1:8000/pics/", "not saved");
+
+        page.reset();
+        assert_eq!(page.server, DEFAULT);
+        assert_eq!(page.status, "Back to the default server.");
+        assert_eq!(store.read().expect("read").get("pull", "server"), None, "the default saves as nothing");
+        assert_eq!(server_in(Some(&store)), DEFAULT);
+
+        page.save("http://127.0.0.1:8000/pics/");
+        assert!(page.save(""), "an emptied field is the default");
+        assert_eq!(server_in(Some(&store)), DEFAULT);
+    }
+
+    #[test]
+    fn a_test_counts_the_pictures_or_says_why_not() {
+        let server = serve("200 OK", &["a.jpg", "b.png", "notes.txt", "../c.jpg"]);
+        assert_eq!(count(&server, Duration::from_secs(5)), Ok(2));
+        assert_eq!(count(&serve("200 OK", &[]), Duration::from_secs(5)), Ok(0));
+        assert_eq!(
+            count(&serve("404 Not Found", &[]), Duration::from_secs(5)),
+            Err("Couldn't read the server: nothing is at that address (404).".to_owned())
+        );
+        assert_eq!(
+            count("http://127.0.0.1:9/", Duration::from_secs(5)),
+            Err("Couldn't read the server: the server refused the connection.".to_owned())
+        );
+
+        let mut page = Page::new(None);
+        assert_eq!(page.test("nonsense"), None);
+        assert_eq!(page.status, "A server address starts with http:// or https://.");
+        assert_eq!(page.test(&server).as_deref(), Some(server.as_str()));
+        assert_eq!(page.test(&server), None, "one test at a time");
+        page.tested(Ok(2));
+        assert_eq!(page.status, "Found 2 pictures.");
+        page.test(&server);
+        page.tested(Ok(0));
+        assert_eq!(page.status, "Reached the server, but it lists no pictures.");
+    }
+
+    #[test]
+    fn the_window_saves_resets_and_says_what_a_test_found() {
+        let scratch = Scratch::new("window");
+        let store = scratch.store();
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(store.clone()))));
+        attach(&app, Rc::clone(&page));
+        assert_eq!(app.get_pull_server(), DEFAULT, "the default preloaded");
+
+        let server = serve("200 OK", &["a.jpg", "b.jpg", "c.webp"]);
+        app.invoke_pull_server_accepted(server.as_str().into());
+        assert_eq!(app.get_pull_server(), server.as_str());
+        assert_eq!(server_in(Some(&store)), server, "what Files' next pull reads");
+
+        app.invoke_pull_server_test(server.as_str().into());
+        assert!(app.get_pull_testing());
+        assert_eq!(app.get_pull_status(), "Testing…");
+        // The thread's answer, as it lands on the UI thread (no event loop
+        // runs here; `count` itself is tested above).
+        app.invoke_pull_tested(3, "".into());
+        assert!(!app.get_pull_testing());
+        assert_eq!(app.get_pull_status(), "Found 3 pictures.");
+        app.invoke_pull_server_test(server.as_str().into());
+        app.invoke_pull_tested(-1, "Couldn't read the server: no server has that name.".into());
+        assert_eq!(app.get_pull_status(), "Couldn't read the server: no server has that name.");
+
+        app.invoke_pull_server_reset();
+        assert_eq!(app.get_pull_server(), DEFAULT);
+        assert_eq!(server_in(Some(&store)), DEFAULT);
     }
 }

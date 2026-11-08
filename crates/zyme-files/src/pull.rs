@@ -2,8 +2,10 @@
 //! (`decisions-log.md`, 22 October 2026; `apps/files.md`).
 //!
 //! The server is one big flat folder of images, served with a directory
-//! listing and nothing else, at one built-in address ([`SERVER`]). A pull
-//! reads its `index.json` if it has one and its listing otherwise, picks that
+//! listing and nothing else, at the address saved in Settings ▸ Network
+//! (`settings.json`'s `pull.server`, read as each pull starts), [`SERVER`]
+//! until one is. A pull reads its `index.json` if it has one and its listing
+//! otherwise (`zyme_io::pull`, which Settings' Test reads it with too), picks that
 //! many images at random whose file names aren't anywhere in the folder or
 //! its subfolders (matched without regard to case: no hashes), and downloads
 //! them into the folder's top level, each beside its place and renamed in, so
@@ -25,9 +27,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// The server, built in: for now the recursion server's favourites folder,
-/// standing in for the VPS. Later changeable in the OS settings.
-pub const SERVER: &str = "https://tailnet-host.example:8443/favorites/";
+pub use zyme_io::pull::Entry;
+use zyme_io::pull::{base, list, percent_encode};
+
+/// The server until another is saved in Settings: for now the recursion
+/// server's favourites folder, standing in for the VPS.
+pub const SERVER: &str = zyme_settings::pull::DEFAULT;
 
 /// How many a pull asks for at first, and its bounds.
 pub const DEFAULT_COUNT: u32 = 50;
@@ -36,13 +41,6 @@ pub const MAX_COUNT: u32 = 500;
 
 /// No single image larger than this is fetched.
 const MAX_IMAGE: u64 = 64 << 20;
-
-/// One image the server lists.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Entry {
-    /// Its file name on the server, which it keeps here.
-    pub file: String,
-}
 
 /// What a running pull reports, in order: `Started` once the server is read,
 /// a `Landed` or `Failed` per image, then `Finished`, always last.
@@ -78,8 +76,8 @@ pub fn run(server: &str, dir: &Path, count: usize, cancel: &AtomicBool, say: &mu
 }
 
 fn pull(server: &str, dir: &Path, count: usize, cancel: &AtomicBool, say: &mut impl FnMut(Event)) -> bool {
-    let base = if server.ends_with('/') { server.to_owned() } else { format!("{server}/") };
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(60))).build().into();
+    let base = base(server);
+    let agent = zyme_io::pull::agent(Duration::from_secs(60));
     let listing = match list(&agent, &base) {
         Ok(listing) => listing,
         Err(err) => {
@@ -152,104 +150,6 @@ pub fn present_names(dir: &Path) -> HashSet<String> {
     names
 }
 
-/// The server's images: its `index.json` if it has one, else its listing.
-fn list(agent: &ureq::Agent, base: &str) -> Result<Vec<Entry>, String> {
-    if let Some(entries) = get_text(agent, &format!("{base}index.json")).ok().as_deref().and_then(parse_index) {
-        return Ok(entries);
-    }
-    get_text(agent, base).map(|html| parse_listing(&html))
-}
-
-fn get_text(agent: &ureq::Agent, url: &str) -> Result<String, String> {
-    agent
-        .get(url)
-        .call()
-        .map_err(|e| format!("{url}: {e}"))?
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| format!("{url}: {e}"))
-}
-
-/// Reads an `index.json`: `{"images": [...]}`, `{"files": [...]}` or a bare
-/// array, of names or `{"file" | "name"}` objects. The shapes Zyme Draw and
-/// the Pool read.
-pub fn parse_index(text: &str) -> Option<Vec<Entry>> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let list = match &value {
-        serde_json::Value::Array(list) => list,
-        serde_json::Value::Object(map) => map.get("images").or_else(|| map.get("files"))?.as_array()?,
-        _ => return None,
-    };
-    Some(
-        list.iter()
-            .filter_map(|item| match item {
-                serde_json::Value::String(file) => Some(file.clone()),
-                serde_json::Value::Object(map) => {
-                    map.get("file").or_else(|| map.get("name"))?.as_str().map(str::to_owned)
-                }
-                _ => None,
-            })
-            .filter(|file| is_safe(file))
-            .map(|file| Entry { file })
-            .collect(),
-    )
-}
-
-/// Reads a server's directory listing (Python's, nginx's, Apache's, Caddy's):
-/// every `href` naming an image in the folder itself.
-pub fn parse_listing(html: &str) -> Vec<Entry> {
-    let mut entries = Vec::new();
-    let mut seen = HashSet::new();
-    for piece in html.split("href=\"").skip(1) {
-        let Some(href) = piece.split('"').next() else { continue };
-        let file = percent_decode(href);
-        if is_safe(&file) && seen.insert(file.clone()) {
-            entries.push(Entry { file });
-        }
-    }
-    entries
-}
-
-/// A plain image file name: nothing that could climb out of the folder or
-/// hide in it.
-fn is_safe(file: &str) -> bool {
-    !file.is_empty()
-        && !file.starts_with('.')
-        && !file.contains(['/', '\\', '?', '#', ':'])
-        && Path::new(file)
-            .extension()
-            .is_some_and(|ext| zyme_io::KINDS.contains(&ext.to_string_lossy().to_lowercase().as_str()))
-}
-
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = |b: u8| (b as char).to_digit(16);
-        match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
-            (b'%', Some(high), Some(low)) => {
-                out.push((high * 16 + low) as u8);
-                i += 3;
-            }
-            (byte, _, _) => {
-                out.push(byte);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn percent_encode(text: &str) -> String {
-    text.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
 enum Fetch {
     Cancelled,
     Failed(String),
@@ -307,10 +207,10 @@ fn download(agent: &ureq::Agent, url: &str, staging: &Path, cancel: &AtomicBool)
 /// HTTP folder. Not for anything else.
 #[cfg(test)]
 pub mod test_server {
-    use super::{percent_decode, percent_encode};
     use std::collections::BTreeMap;
     use std::io::{self, BufRead, Write};
     use std::net::TcpListener;
+    use zyme_io::pull::{percent_decode, percent_encode};
 
     /// A local HTTP folder: a Python-style directory listing of `files`, and
     /// each file's bytes. No `index.json`. Returns its address.
@@ -383,33 +283,6 @@ mod tests {
 
     fn entries(names: &[&str]) -> Vec<Entry> {
         names.iter().map(|file| Entry { file: (*file).to_owned() }).collect()
-    }
-
-    #[test]
-    fn reads_an_index_in_every_shape() {
-        let files = |entries: Option<Vec<Entry>>| {
-            entries.map(|entries| entries.into_iter().map(|entry| entry.file).collect::<Vec<_>>())
-        };
-        assert_eq!(
-            files(parse_index(
-                r#"{"images": [{"file": "a.jpg"}, {"name": "b.png"}, "c.webp", "notes.txt", "../d.jpg"]}"#
-            )),
-            Some(vec!["a.jpg".to_owned(), "b.png".to_owned(), "c.webp".to_owned()])
-        );
-        assert_eq!(parse_index(r#"["a.jpg"]"#).map(|e| e.len()), Some(1));
-        assert_eq!(parse_index(r#"{"files": ["a.jpg"]}"#).map(|e| e.len()), Some(1));
-        assert_eq!(parse_index("<html>"), None);
-    }
-
-    #[test]
-    fn reads_a_directory_listing() {
-        let html = r#"<ul><li><a href="../">..</a></li><li><a href="sub/">sub/</a></li>
-            <li><a href="torn%20paper.jpg">torn paper.jpg</a></li><li><a href="a.png">a.png</a></li>
-            <li><a href="a.png">again</a></li><li><a href="index.json">index.json</a></li>
-            <li><a href="https://elsewhere/x.jpg">x</a></li><li><a href=".hidden.jpg">h</a></li></ul>"#;
-        let files: Vec<String> = parse_listing(html).into_iter().map(|entry| entry.file).collect();
-        assert_eq!(files, ["torn paper.jpg", "a.png"]);
-        assert_eq!(percent_encode("torn paper.jpg"), "torn%20paper.jpg");
     }
 
     #[test]

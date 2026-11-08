@@ -1,6 +1,6 @@
 [package]
 name = "zyme-settings"
-version = "0.6.0"
+version = "0.7.0"
 description = "Zyme OS settings: the session's settings.json, the Wayfire config made from it, and the Settings app"
 edition.workspace = true
 license.workspace = true
@@ -26,11 +26,14 @@ pollster = { workspace = true, optional = true }
 # The Background page's recent pictures as thumbnails, from the cache Files
 # and the desktop share.
 zyme-thumbs = { workspace = true, optional = true }
+# The Network page's Pull server Test reads the server's list as Files' Pull
+# does (zyme-io's `pull`, which links ureq): the app's alone, so zyme-session
+# and Files, which link the library, get no HTTP client from here.
 
 [features]
 # The Settings app; off for zyme-session, which needs only the library.
 default = ["app"]
-app = ["dep:slint", "dep:zyme-app", "dep:wgpu", "dep:pollster", "dep:zyme-thumbs", "dep:slint-build"]
+app = ["dep:slint", "dep:zyme-app", "dep:wgpu", "dep:pollster", "dep:zyme-thumbs", "dep:slint-build", "zyme-io/pull"]
 
 [[bin]]
 name = "zyme-settings"

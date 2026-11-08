@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [169] #288 — Settings: a Pull server URL on the Network page, the default preloaded, with Reset and Test (2026-11-07)
+What: Settings ▸ Network ends in a Pull server field (the default preloaded) saved to `settings.json`'s `pull.server` on Enter or leaving it, with Reset and an off-thread Test that counts the server's pictures or says why not; Files reads it as each pull starts.
+Where: fix/169-pull-server-setting
+Choices:
+- Key `pull.server`; the area, its default and the http/https-with-a-host check are a new `zyme_settings::pull` module (library half), and Files reads it through zyme-settings' store with default features off (no UI, no new HTTP client). The default saves as nothing; empty, missing or invalid stored values read as the default. `pull::SERVER` stays, now `= zyme_settings::pull::DEFAULT` (Settings can't depend on Files).
+- Test reuses Pull's own listing code: the listing fetch and parse (`list`, `parse_index`, `parse_listing`, the percent codec, `Entry`) moved from Files' `pull.rs` into `zyme_io::pull`, behind a new optional `pull` feature (ureq), which only Files and Settings' `app` feature turn on; zyme-session and Files get no HTTP client from zyme-settings' library. Settings is now a second program linking ureq.
+- Test's timeout is 10 s; ureq's errors become a short plain-words table (refused, timeout, no such name, 404, other status, certificate), else ureq's line. Testing an empty field tests the default.
+- Saving on focus loss needed `ZField` to expose `out property <bool> has-focus` (zyme-app, no bump); the field is a `ServerField` in Settings' `app.slint`, 280 px to fit the 760 px window.
+- Bumped zyme-settings 0.7.0, zyme-files 0.22.0, zyme-io 0.8.0 (new public module and feature).
+Files: crates/zyme-io/{Cargo.toml,src/lib.rs,src/pull.rs}, crates/zyme-settings/{Cargo.toml,src/lib.rs,src/pull.rs,src/pull_page.rs,src/main.rs,src/tests.rs,ui/app.slint}, crates/zyme-files/{Cargo.toml,src/pull.rs,src/pulling.rs,src/tests.rs}, crates/zyme-app/ui/controls.slint, apps/settings.md, apps/files.md, components.md
+
 ## [167] #274 — Z: M adds a mask, Shift+M a hiding one (2026-11-06)
 What: M runs Layer ▸ Add mask and Shift + M Add mask hiding, through the menu ids' new shared `Action::AddMask`, so the Layer menu, the layer row's and the canvas's Mask ▸ show the keys; [165]'s targeted mask and Brush follow either.
 Where: fix/167-mask-keys

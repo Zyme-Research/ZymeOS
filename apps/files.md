@@ -5,7 +5,7 @@ priority: unranked
 constraint: other
 platforms: linux, mac, windows
 connects: [file-format, io-config, thumbnails, app-template, shell, look, drag-and-drop]
-updated: 2026-11-04
+updated: 2026-11-07
 ---
 
 # Files
@@ -41,7 +41,7 @@ updated: 2026-11-04
 - **Polling, not watching.** The open folder, TAGS and `io.json` follow the disk on a one-second tick (`zyme_filing::listing::Stamp`, shared with the desktop). *Portable and on every filesystem.*
 - **One cross-process file clipboard** (`zyme_filing::clipboard`, `$XDG_RUNTIME_DIR/zyme/clipboard.json`, the per-user temp folder on macOS and Windows): the newest cut or copy from any Zyme process wins, written atomically.
 - **Settings in `<config>/zyme/files.json`**: views, the grid size, the split and its folders, folded sections, kept places. Fields Files doesn't know are kept.
-- **The library half is a crate of its own,** `zyme-filing` ([149]): `zyme_filing::{listing, ops, clipboard, tags, provenance, lineage, look, opener, metadata}`, used by the shell's desktop, Look, Viz and Z, which link no app. `pull` stays in the app (`src/pull.rs`), so Files is the one program that links an HTTP client.
+- **The library half is a crate of its own,** `zyme-filing` ([149]): `zyme_filing::{listing, ops, clipboard, tags, provenance, lineage, look, opener, metadata}`, used by the shell's desktop, Look, Viz and Z, which link no app. `pull` stays in the app (`src/pull.rs`); the server's list is read through `zyme_io::pull` (zyme-io's `pull` feature), which Settings' Pull server Test reads it with too, so Files and Settings are the programs that link an HTTP client (#288).
 - **Writability is asked of the system** (a hidden probe file), not read from mode bits.
 
 ## 4. Open questions
@@ -76,7 +76,7 @@ updated: 2026-11-04
 - **Open.** A picture (PNG, JPEG, WebP, a `.zyme` flattened) opens in Look with the listing's order on its standard input (`zyme_filing::look`); any other file through `zyme_filing::opener`, text in mousepad; `open` on macOS and Windows.
 - **Inspector.** A 280px column (the `info` button, I), one for the window, following the active pane. In your own folders the selection's TAGS (added and removed for every selected picture at once) and one picture's LINEAGE (a strip per sourced layer, walking `derived_from` and `derived`, server URLs resolved, "fetched from"). Elsewhere name, kind, size and modified. METADATA for one picture anywhere: ComfyUI's prompt graph and A1111's parameters in labelled fields, then every PNG text chunk, EXIF, XMP and comment raw, each with **copy**.
 - **TAGS and tag views.** Every tag in `~/Zyme`'s tree with its count (capped at 2000 folders); a tag opens a view of its pictures from every folder, the inspector naming each one's FOLDER with **show in folder**.
-- **Pull.** In the inspector with nothing selected, a number (50, 1–500) and **pull** fetch that many random server images not already in the folder, into its top level, each recorded in `fetched`; progress and **cancel**; a hidden folder asks first, an unwritable one says so.
+- **Pull.** In the inspector with nothing selected, a number (50, 1–500) and **pull** fetch that many random server images not already in the folder, into its top level, each recorded in `fetched`; progress and **cancel**; a hidden folder asks first, an unwritable one says so. The server is Settings ▸ Network's **Pull server** (`settings.json`'s `pull.server`, through `zyme_settings::pull`, the library alone), read as each pull starts, so a change needs no restart; nothing saved is `pull::SERVER`. On macOS and Windows, where Settings has no Network page, it is still read from the file (#288).
 - **Input and output.** `in`/`out` badges on folders that are some app's input or output in `io.json`; **Use as input/output for ▸** in the menu and as inspector buttons, writing one field through `zyme_io::Watch::set`; ELSEWHERE lists `io.json` folders outside `~/Zyme`.
 - **Editable places.** PLACES, ELSEWHERE and TAGS fold; Add to Places, Remove from Places, Restore default places; places drag into order; a gone place shows muted.
 - **Split view** (F3): two panes, each with its own folder, history, selection, sort and view; Tab switches; a drag into the other pane moves there.
@@ -90,6 +90,7 @@ updated: 2026-11-04
 - Box selection (#68, 0.8.0).
 - Media grid (#69, 0.9.0), inspector (#70, 0.10.0), TAGS and tag views (#71, 0.11.0), Pull (#72, 0.12.0), input/output badges (#73, 0.13.0), the library retired (#74, 0.14.0): the merge, in five steps.
 - Pull in any writable folder, hidden ones asked first (#106, 0.15.0).
+- Pull from the server saved in Settings (#288, 0.22.0).
 - Metadata in the inspector (#107, 0.16.0).
 - Editable places (#108, 0.17.0); bottom-right buttons removed, the size slider alone ([109], 0.17.1); one column (#110, 0.17.2).
 - Open in Look (#111, 0.18.0); flat-picture lineage through `derived` (#175, 0.19.0); open in the default app (#184, 0.20.0); Look opened in a window ([126], 0.20.1).

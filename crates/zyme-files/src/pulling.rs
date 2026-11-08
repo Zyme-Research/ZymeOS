@@ -57,8 +57,10 @@ struct Note {
 }
 
 pub struct Pull {
-    /// Where it fetches from: `pull::SERVER`, or a local folder in tests.
-    pub server: String,
+    /// Where the server's address is read from as each pull starts:
+    /// `settings.json`'s `pull.server` (`zyme_settings::pull`), its default
+    /// `pull::SERVER` with no store. Another file in tests.
+    pub settings: Option<zyme_settings::Store>,
     /// How many it asks for, as last pressed.
     pub count: u32,
     running: Option<Running>,
@@ -70,7 +72,13 @@ pub struct Pull {
 
 impl Pull {
     pub fn new() -> Self {
-        Pull { server: pull::SERVER.to_owned(), count: pull::DEFAULT_COUNT, running: None, note: None, send: None }
+        Pull {
+            settings: zyme_settings::Store::open(),
+            count: pull::DEFAULT_COUNT,
+            running: None,
+            note: None,
+            send: None,
+        }
     }
 
     /// Whether `pane` is somewhere a pull can go: a folder, any folder.
@@ -117,7 +125,12 @@ impl Pull {
             cancel: Arc::clone(&cancel),
         });
         self.note = None;
-        let (server, count) = (self.server.clone(), self.count as usize);
+        // Read now, so a server changed in Settings is the next pull's.
+        let server = self
+            .settings
+            .as_ref()
+            .map_or_else(|| pull::SERVER.to_owned(), |store| zyme_settings::pull::server_in(Some(store)));
+        let count = self.count as usize;
         std::thread::spawn(move || {
             pull::run(&server, &dir, count, &cancel, &mut |event| {
                 let _ = send.unbounded_send(event);

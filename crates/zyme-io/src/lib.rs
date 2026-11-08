@@ -22,6 +22,10 @@
 //! A flat picture made from another records where it came from in its
 //! folder's `.zyme-library.json` ([`record_derived`]), so an app that writes
 //! them needs only this crate.
+//!
+//! Behind the `pull` feature, `pull` reads a pull server's list of pictures,
+//! for Files' Pull and Settings' Test; it's the one part that links an HTTP
+//! client.
 
 use std::collections::HashSet;
 use std::fs;
@@ -30,6 +34,8 @@ use std::path::{Path, PathBuf};
 
 pub mod config;
 mod derived;
+#[cfg(feature = "pull")]
+pub mod pull;
 pub mod settings;
 mod stamp;
 pub mod uri;

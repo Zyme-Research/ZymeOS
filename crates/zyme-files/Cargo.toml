@@ -1,6 +1,6 @@
 [package]
 name = "zyme-files"
-version = "0.21.0"
+version = "0.22.0"
 description = "Zyme OS file browser: browse, open and choose files, in the desktop language"
 edition.workspace = true
 license.workspace = true
@@ -24,16 +24,19 @@ futures-core.workspace = true
 # Thumbnails, and which directories are bundles: shared with the desktop, so
 # both use one cache.
 zyme-thumbs.workspace = true
-# A folder renamed or moved is followed in the central input/output config.
-zyme-io.workspace = true
+# A folder renamed or moved is followed in the central input/output config
+# (and, with `pull`, below).
 # Files' own settings, files.json.
 serde.workspace = true
 serde_json.workspace = true
 # Pull, in the inspector: fetching from the server over HTTPS (rustls, its own
 # roots), blocking, on a thread of its own; and a random pick, seedable for
-# tests. Files is the one program that links an HTTP client (decisions-log.md,
-# 22 and 23 October 2026).
+# tests. The server's list is read as Settings' Test reads it (zyme-io's
+# `pull`); its address is Settings' (`pull.server` in settings.json, through
+# zyme-settings' store, its library alone, no UI).
 ureq.workspace = true
+zyme-io = { workspace = true, features = ["pull"] }
+zyme-settings.workspace = true
 fastrand.workspace = true
 
 [dev-dependencies]

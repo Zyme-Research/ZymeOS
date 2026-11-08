@@ -2029,7 +2029,8 @@ fn the_pickers_have_no_tags() {
 }
 
 /// A window on `dir` (home `home`) that pulls from a local HTTP folder
-/// of `files`, and where its pull reports.
+/// of `files`, as Settings names it in a `settings.json` in `home`, and
+/// where its pull reports.
 fn pulling_window(
     dir: &Path,
     home: &Path,
@@ -2037,11 +2038,23 @@ fn pulling_window(
 ) -> (Window, futures_channel::mpsc::UnboundedReceiver<crate::pull::Event>) {
     let ui = window_with_home(dir, home);
     let (send, events) = futures_channel::mpsc::unbounded();
+    let store = zyme_settings::Store::at(home.join("settings.json"));
+    point_pull_at(&store, &crate::pull::test_server::serve(files));
     ui.ctx.with(|panes| {
-        panes.pull.server = crate::pull::test_server::serve(files);
+        panes.pull.settings = Some(store);
         panes.pull.send = Some(send);
     });
     (ui, events)
+}
+
+/// Saves `server` as Settings ▸ Network's Pull server does.
+fn point_pull_at(store: &zyme_settings::Store, server: &str) {
+    store.change(|settings| zyme_settings::pull::set_server(settings, server)).expect("settings.json");
+}
+
+/// The server the window's next pull reads.
+fn pull_server(ui: &Window) -> String {
+    zyme_settings::pull::server_in(ui.ctx.panes.borrow().pull.settings.as_ref())
 }
 
 /// Runs the pull's reports through the panes as the UI thread does,
@@ -2105,7 +2118,7 @@ fn pull_brings_new_pictures_into_the_open_folder_and_a_second_pull_skips_them() 
     assert_eq!(ui.app.get_info_count(), "20 pictures");
     let record = zyme_filing::tags::FolderTags::load(&pics).expect("record");
     assert_eq!(record.fetched.len(), 20);
-    let server_url = ui.ctx.panes.borrow().pull.server.clone();
+    let server_url = pull_server(&ui);
     assert_eq!(record.fetched[&landed[0]].url, format!("{server_url}{}", landed[0]));
 
     // A second pull of 20: only the four that aren't here.
@@ -2119,6 +2132,17 @@ fn pull_brings_new_pictures_into_the_open_folder_and_a_second_pull_skips_them() 
     assert_eq!(ui.app.get_info_pull_count(), "500");
     run_pull(&ui, &mut events, |panes| !panes.pull.running());
     assert_eq!(ui.app.get_info_pull_status(), "Nothing new on the server");
+
+    // Another server saved in Settings: the next pull, in the same window,
+    // fetches from it.
+    let store = ui.ctx.panes.borrow().pull.settings.clone().expect("store");
+    let other = crate::pull::test_server::serve(&["elsewhere.png"]);
+    point_pull_at(&store, &other);
+    ui.app.invoke_pull("5".into());
+    run_pull(&ui, &mut events, |panes| !panes.pull.running());
+    assert_eq!(ui.app.get_info_pull_status(), "Pulled 1 of 5: only 1 was new");
+    let record = zyme_filing::tags::FolderTags::load(&pics).expect("record");
+    assert_eq!(record.fetched["elsewhere.png"].url, format!("{other}elsewhere.png"));
 
     // Not a number: said, nothing started.
     ui.app.invoke_pull("lots".into());

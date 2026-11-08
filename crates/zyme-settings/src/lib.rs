@@ -3,7 +3,8 @@
 //! `<config>/zyme/settings.json` ([`store`]), and the user's Wayfire config
 //! made from it over the packaged base ([`wayfire`]). The areas others
 //! follow have their own typed sections: [`displays`], [`input`], [`keys`],
-//! [`background`] (which `zyme-shell` draws).
+//! [`background`] (which `zyme-shell` draws), [`pull`] (where Files' Pull
+//! fetches from, which Files reads).
 //!
 //! The library is portable: on macOS and Windows it just stores the file.
 //! Only `zyme-session` turns settings into a compositor's config. The
@@ -15,6 +16,7 @@ pub mod background;
 pub mod displays;
 pub mod input;
 pub mod keys;
+pub mod pull;
 pub mod store;
 pub mod wayfire;
 

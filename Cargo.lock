@@ -7077,7 +7077,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "dirs",
  "fastrand",
@@ -7094,6 +7094,7 @@ dependencies = [
  "zyme-filing",
  "zyme-format",
  "zyme-io",
+ "zyme-settings",
  "zyme-thumbs",
 ]
 
@@ -7137,12 +7138,13 @@ dependencies = [
 
 [[package]]
 name = "zyme-io"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "dirs",
  "fastrand",
  "serde",
  "serde_json",
+ "ureq",
 ]
 
 [[package]]
@@ -7199,7 +7201,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-settings"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "dirs",
  "i-slint-backend-testing",

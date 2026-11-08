@@ -424,6 +424,23 @@ component HexField inherits ZField {
     placeholder: "#1a1a1a";
 }
 
+// The Pull server field: it follows the server Rust has saved and hands
+// what's typed back on Enter and when it's left.
+component ServerField inherits ZField {
+    in property <string> server;
+    callback left(string);
+    init => { self.text = root.server; }
+    changed server => { self.text = root.server; }
+    changed has-focus => {
+        if !self.has-focus { root.left(self.text); }
+    }
+    width: 280px;
+    mono: true;
+    placeholder: "https://…";
+    accessible-role: text-input;
+    accessible-label: "Pull server";
+}
+
 // A recent picture: its thumbnail in a hairline square, the current one in ink.
 component RecentTile inherits Rectangle {
     in property <RecentPicture> picture;
@@ -602,6 +619,18 @@ export component App inherits AppWindow {
     callback network-join(password: string);
     callback network-cancel();
     callback network-forget(ssid: string);
+
+    // The Pull server ([169]): the server saved (the default until another
+    // is), a line under it (a test's result, what's wrong with what was
+    // typed), and whether a test is on its way. A test hands back the
+    // pictures found, or -1 and why not.
+    in property <string> pull-server;
+    in property <string> pull-status;
+    in property <bool> pull-testing;
+    callback pull-server-accepted(url: string);
+    callback pull-server-reset();
+    callback pull-server-test(url: string);
+    callback pull-tested(found: int, why: string);
 
     // Background: Zyme's own ("zyme"), a picture ("picture") or the colour
     // alone ("colour"); the fit; the colour, as hex and as a colour; the
@@ -988,6 +1017,45 @@ export component App inherits AppWindow {
                                     vertical-alignment: center;
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Where Files' Pull fetches from: saved on Enter or when
+                // the field is left; Test reads what's typed.
+                VerticalLayout {
+                    spacing: 4px;
+                    padding-top: 12px;
+                    Label { text: "PULL SERVER"; height: 22px; }
+                    ControlRow {
+                        label: "URL";
+                        server-field := ServerField {
+                            server: root.pull-server;
+                            accepted(text) => { root.pull-server-accepted(text); }
+                            left(text) => { root.pull-server-accepted(text); }
+                        }
+                        ZButton {
+                            text: "Reset";
+                            clicked => {
+                                root.pull-server-reset();
+                                server-field.text = root.pull-server;
+                            }
+                        }
+                        ZButton {
+                            text: "Test";
+                            enabled: !root.pull-testing;
+                            clicked => { root.pull-server-test(server-field.text); }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 132px;
+                        Text {
+                            height: 22px;
+                            text: root.pull-status;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
                         }
                     }
                 }
