@@ -49,7 +49,7 @@ Bump a crate's `Cargo.toml` version only when its behaviour or API changes in a 
 ## Repo layout
 
 - `crates/`: the Cargo workspace (`members = ["crates/*"]`), one crate per component, `zyme-<slug>`, each with a `Cargo.toml`. Every app links `zyme-app` (`@zyme` in .slint); start one with `build/zbuild new <slug>`.
-- `build/`: `zbuild` builds the packaged crates and `build/meta/` packages into `.deb`s in a trixie container and publishes `dist/repo`; `zbuild iso` builds the live ISO (`build/live/`).
+- `build/`: `zbuild` builds the packaged crates and `build/meta/` packages into `.deb`s in a trixie container and publishes `dist/repo`; `zbuild iso` builds the live ISO (`build/live/`). **amd64 only:** never run `ZARCH=arm64` builds or ISOs, nor release an arm64 one, until the 1.0 public release (the author emulates the amd64 ISO in UTM on the Mac).
 - `vm/`: `zvm` runs the QEMU baseline (`vm/README.md`).
 - `apps/`: per-app piece files. `core/`: cross-cutting piece files (`core/distro.md`: the baseline, the build, the preview loops).
 

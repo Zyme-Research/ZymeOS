@@ -12,6 +12,13 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [170] #290 — Build: amd64 only; no arm64 builds or ISOs until the 1.0 public release (2026-11-07)
+What: the author's ruling recorded: builds, ISOs and releases are amd64 only until 1.0; `zbuild`'s arm64 recipe stays, unused.
+Where: fix/170-amd64-only
+Choices:
+- None; the ruling is the author's.
+Files: CLAUDE.md, core/distro.md, decisions-log.md, WORKLOG.md
+
 ## [169] #288 — Settings: a Pull server URL on the Network page, the default preloaded, with Reset and Test (2026-11-07)
 What: Settings ▸ Network ends in a Pull server field (the default preloaded) saved to `settings.json`'s `pull.server` on Enter or leaving it, with Reset and an off-thread Test that counts the server's pictures or says why not; Files reads it as each pull starts.
 Where: fix/169-pull-server-setting

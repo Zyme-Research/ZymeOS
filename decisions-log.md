@@ -17,6 +17,15 @@
 
 ---
 
+## 2026-11-07 — amd64 only until 1.0
+
+*Author's ruling ([170], #290). The emulated arm64 ISO costs about two hours a release, and the author now tests by emulating the amd64 ISO in UTM on the Mac.*
+
+- **[decided]** **No arm64 builds, ISOs or releases until the 1.0 public release.** Testing and pre-releases are amd64 only. `ZARCH=arm64` stays in `zbuild`, unused.
+- Routed to `CLAUDE.md` "Repo layout", `core/distro.md` §"arm64".
+
+---
+
 ## 2026-11-06 — Window snapping stays Wayfire's stock behaviour
 
 *Author's ruling in rumination [157] (#264). [152] found that Wayfire 0.9's `move` always maximises on a drag to the top edge and takes the bottom half on the bottom edge, with no option for either.*
