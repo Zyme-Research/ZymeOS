@@ -68,6 +68,7 @@ pub(crate) mod magnetic;
 pub(crate) mod mask;
 pub(crate) mod mirror;
 pub(crate) mod outline;
+pub mod perf;
 pub mod piece;
 pub mod rect;
 pub(crate) mod region;

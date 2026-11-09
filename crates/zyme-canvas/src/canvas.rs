@@ -44,6 +44,7 @@ use crate::magnetic::{Edges, Magnetic};
 use crate::mask::{self, Greys};
 use crate::mirror::Flip;
 use crate::outline::{self, Finish, Lasso, Marquee, Outline, Trace};
+use crate::perf;
 use crate::piece::{self, Anchor, Arrange, Dropped, Merge, Piece};
 use crate::rect::Rect;
 use crate::region::{self, Grow, Quick, Sample, Wand};
@@ -1376,11 +1377,29 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// flattened once.
     pub fn frame(&mut self) -> Option<slint::Image> {
         self.frame_due = false;
+        let started = perf::start();
         self.preview_quick();
         self.preview_warp();
         self.preview_scale();
         self.preview_pose();
+        perf::add(perf::Phase::Preview, started);
         self.piece.redraw()
+    }
+
+    /// What's under way, as the timing log names it (`perf`): a pan, a
+    /// brush's size, a layer's resize, turn or move, a warp, or else the
+    /// tool in hand, lower case.
+    pub fn doing(&self) -> String {
+        let named = match &self.stroke {
+            _ if self.pan.is_some() => "pan",
+            _ if self.resize.is_some() => "brush size",
+            Some(Stroke::Scale { .. }) => "resize",
+            Some(Stroke::Pose(_)) => "turn",
+            Some(Stroke::Move { .. }) => "move",
+            Some(Stroke::Warp { .. }) => "warp",
+            _ => return format!("{:?}", self.tool.kind()).to_lowercase(),
+        };
+        named.to_owned()
     }
 
     /// Ends the gesture; it takes no point, the last `drag` is where it

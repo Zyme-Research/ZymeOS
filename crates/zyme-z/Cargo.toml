@@ -1,6 +1,6 @@
 [package]
 name = "zyme-z"
-version = "0.40.0"
+version = "0.41.0"
 description = "Zyme OS Z: the master canvas app, every canvas tool with no limits"
 edition.workspace = true
 license.workspace = true
@@ -26,6 +26,10 @@ serde_json.workspace = true
 futures-channel.workspace = true
 # The pixels a picture is read into, before it lands as a layer.
 image = { workspace = true, features = ["png"] }
+# `--bench` (`perf`): its documents' noise, and the cache folder its
+# tables and the `ZYME_PERF` timing log go to.
+fastrand.workspace = true
+dirs.workspace = true
 
 [dev-dependencies]
 # A saved piece's lineage as Files' inspector reads it.

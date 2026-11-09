@@ -7052,7 +7052,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-canvas"
-version = "0.29.0"
+version = "0.30.0"
 dependencies = [
  "fastrand",
  "image",
@@ -7295,8 +7295,10 @@ dependencies = [
 
 [[package]]
 name = "zyme-z"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
+ "dirs",
+ "fastrand",
  "futures-channel",
  "i-slint-backend-testing",
  "image",

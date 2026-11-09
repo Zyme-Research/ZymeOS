@@ -5,7 +5,7 @@ priority: P1
 constraint: depth
 platforms: linux, mac, windows
 connects: [app-feel, file-format, brush-format, promise, io, app-template]
-updated: 2026-11-06
+updated: 2026-11-09
 ---
 
 # Z
@@ -171,6 +171,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - The close sheet on an unsaved piece (#253, [151], 0.32.0).
 - A greyscale mask Brush, black hides and white reveals, X swaps, D resets (#255, [153], 0.33.0).
 - New adjustment layers cover the whole canvas or the selection; Hide all by Alt + click or Mod + I (#257, [155], 0.34.0).
+- A timing log (`ZYME_PERF=1`) and `zyme-z --bench`, its gestures' frame times as a table (#302, [177], 0.41.0; `core/performance.md`).
 
 ### Gaps
 

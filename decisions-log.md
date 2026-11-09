@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-11-09 — The smoothness rules: 60 fps on the Surface Laptop 3
+
+*[177] (#302). Z's brushes and drags were choppy on the bare-metal Surface; the author set one bar and seven rules before any rendering path changes.*
+
+- **[decided]** **The reference machine is the Surface Laptop 3**; every interactive gesture holds 60 fps there, measured by `zyme-z --bench`. Never hand the screen more pixels than it shows; work per frame follows what changed; a fast preview during a gesture, full quality on release; at most one redraw per displayed frame, no input dropped; nothing heavy at the press; a timing test for every interactive path.
+- Routed to `core/performance.md` §2, `CONTEXT.md` §4.5.
+
+---
+
 ## 2026-11-06 — Z's selection tools are one Select tool on Q, its kind in the options bar
 
 *[166] (#273). Replaces [130]'s flyout on the tool bar: the selection tools took too much of Z's bar and keys. Shape (U) is parked as its own tool.*

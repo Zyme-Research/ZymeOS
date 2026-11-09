@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [177] #302 — Performance: a timing log and benchmark for Z, and the smoothness rules (2026-11-09)
+What: `ZYME_PERF=1` makes Z log a row per frame (stamp, preview, flatten, paint, handoff, interval) to `~/.cache/zyme/perf/z-<stamp>.tsv`; `zyme-z --bench` plays 7 gestures on 4 generated documents in Z's window (Qt offscreen with no display) and prints and saves p50/p95/max. New `core/performance.md` holds the seven rules, the Findings and the dev-box numbers.
+Where: feature/177-perf-log-bench
+Choices:
+- The timings live in a new `zyme_canvas::perf` (a relaxed atomic switch, a thread-local tally, a line-buffered log; off, each point is one branch), timed in `Piece::redraw` and `Canvas::frame` and closed as rows by the shared glue (a frame, a pan move) and Z's press and release handlers; `Canvas::doing` names the action. The handoff column is `set_canvas` alone: Qt converts the image when it paints, so that cost shows in the interval.
+- `--bench` runs in Z's own fully wired window with no io config (folders and `z.json` untouched), each gesture through `CanvasState`'s callbacks on a fresh document (`Canvas::clear`, not New); one move per 1 ms tick as `frame_times_at_4096`, so a move's gap is its whole cost, and Z's own work comes from the timing rows. Gestures: Blur, Noise, Erase, Smudge strokes (the mask-only Brush left out), Move, Resize (bottom right handle), Pan (Space); 2048² and 4096² noise, plain or with the layer's HSL (which a brush press bakes, [172]); 120 moves each, window 1600 × 1000.
+- With no Wayland or X11 display (or `QT_QPA_PLATFORM=offscreen`) the bench sets Qt offscreen and drops `QT_QPA_PLATFORMTHEME` and `QT_IM_MODULE`: a gtk3 theme aborted with no display, and fcitx's plugin crashed in Qt's teardown at exit.
+- The table goes beside the log as `z-bench-<stamp>.txt` (plain text, the printed table); `ZYME_PERF` is on for any value but empty or `0`; the binary is `zyme-z`, so it's `zyme-z --bench`.
+- Bumped zyme-canvas 0.30.0 (new `perf` module, `Canvas::doing`) and zyme-z 0.41.0; Z gains `dirs` and `fastrand` (workspace). The rules also go in `decisions-log.md` and a line in `CONTEXT.md` §4.5.
+Files: crates/zyme-canvas/{Cargo.toml,src/perf.rs,src/lib.rs,src/canvas.rs,src/piece.rs,src/glue.rs}, crates/zyme-z/{Cargo.toml,src/perf.rs,src/main.rs}, Cargo.lock, core/performance.md, core/canvas.md, apps/z.md, CONTEXT.md, components.md, decisions-log.md
+
 ## [174] #297 — Settings: a Date & Time page (automatic time, time zone) (2026-11-09)
 What: Settings gets Date & Time after Network (Linux only): the date and time ticking, the zone and its offset, an Automatic time switch (`timedatectl set-ntp`) with the sync state in plain words, and a searchable zone list (`list-timezones`, `set-timezone`), all through one `timedatectl` worker thread.
 Where: feature/174-date-time-page

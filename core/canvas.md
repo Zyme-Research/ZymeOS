@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [file-format, brush-format, app-feel, app-template, z, promise]
-updated: 2026-11-06
+updated: 2026-11-09
 ---
 
 # Canvas
@@ -106,6 +106,8 @@ Before, with the exact kernel at every radius (same machine, same run): flatten 
 
 The press costs about 15 ms more (the layers over it flattened once), and a Move's release about 27 ms more (what was drawn from them, drawn exactly). Before the fix, a resize's frame on an HSL layer went 13 ms on the preview (its overhang adjusted on one thread) and 24 ms on the flatten (the shift per pixel); Move and a group's Move were never re-adjusted (their pixels don't change, so the kept adjusted pixels stand), they composited every layer above and, for the group, below. What's left of a frame is mostly copying `below` in and laying the view onto white; Qt's own cost per frame (`core/drag-and-drop.md` §6.10) isn't in these numbers.
 
+**Frame timings** ([177]): `zyme_canvas::perf` tallies each frame's stamping, preview, flatten, paint and handoff when switched on (one branch each when off); the glue closes a row per frame and per pan move. Z's `ZYME_PERF=1` log and `zyme-z --bench` read it; the rules and the numbers through Qt are `core/performance.md`.
+
 `EXACT_REACH` is 24 because the exact frame there was 10.7 ms ([133]); with the boxes a large blur's exact frame may now be cheap enough to raise it, untested.
 
 ## 8. Connects to
@@ -116,3 +118,4 @@ The press costs about 15 ms more (the layers over it flattened once), and a Move
 - **app-template:** `@zyme/canvas.slint` and `canvas_glue!` in `zyme-app`.
 - **z:** the master app, every switch on (`apps/z.md`).
 - **promise:** the first derivation, undo off (`apps/promise.md`).
+- **performance:** the smoothness rules, the timing log and the benchmark (`core/performance.md`).

@@ -144,6 +144,7 @@ These are the tests every new idea is measured against. If an idea conflicts wit
 - **[decided]** The caveats are accepted. Rust's GUI story is rough compared to Qt. Lifetime errors need manual intervention. **A strict compiler guarantees safety, not quality.** AI-written Rust tends to take the escape hatches: scattered clones, `unwrap` calls, bloated types. These are architectural problems rather than lurking crashes, so they can be tidied at leisure.
 - **[decided]** The tidying strategy is to **lint continuously (Clippy), refactor deliberately, and have a human review the architecture periodically.** *Repeated automated tidying passes drift: each one is a local improvement, while the whole quietly loses coherence.*
 - **[decided]** **The portability rule:** the real constraint is the graphics layer, not the language. Write against **wgpu** (Rust) or **Qt** (C++), never directly against Wayland or X. **Every Rust app runs on Slint's Qt backend** through `zyme_app::init`, falling back to winit with `femtovg-wgpu` where Qt can't start. *Slint's Qt backend can drag between windows and programs and its winit backend can't (`core/drag-and-drop.md` §2). Qt has no wgpu surface, so GPU work, where wanted, runs on its own wgpu device off-screen and hands Slint an image (the brush designer's pattern); Z's and Promise's canvases are drawn on the CPU and handed over the same way. Re-check winit's drag and drop at each Slint bump (winit PR #4571, Slint PR #11966).* *Revised 3 November 2026 ([115], #176); from 16 October only `zyme-files` ran on Qt.*
+- **[decided]** **Smoothness:** every interactive gesture holds 60 fps (16 ms a frame) on the reference machine, the Surface Laptop 3, measured by `zyme-z --bench`. The seven rules, the timing log (`ZYME_PERF=1`) and the numbers are `core/performance.md`. *9 November 2026 ([177], #302).*
 - **[decided]** C++ with Qt is the fallback if Rust's UI ecosystem proves painful.
 - **[decided]** Python + Rust is downgraded. *Bundling an interpreter plus native extensions for three platforms is a known misery.*
 - **[decided]** Don't refactor desktop Zyme now. *It works. Rewriting a finished thing to chase efficiency is how projects die.*
@@ -312,7 +313,7 @@ Blender isn't a Zyme app. *It's a known quantity and integrates in interesting w
 │   └── shotgun.md  viz.md  z.md
 ├── core/                   ← cross-cutting piece files
 │   ├── app-feel.md  brush-format.md  canvas.md  distro.md
-│   └── drag-and-drop.md  file-format.md  shell.md
+│   └── drag-and-drop.md  file-format.md  performance.md  shell.md
 ├── archive/                ← retired piece files (library.md, pool.md)
 ├── crates/                 ← Cargo workspace, one crate per component (zyme-<slug>)
 ├── build/                  ← zbuild: crates and build/meta/ → .debs → dist/repo; zbuild iso

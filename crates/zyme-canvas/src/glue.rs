@@ -24,6 +24,8 @@
 //!   `show_outline` (the outline Marquee or Lasso is drawing, as ants of its
 //!   own; `redraw` and every frame call it).
 //! - `ask_frame(weak, studio)`: the frame a drag asked for, on the next turn.
+//!   With the timings on (`perf`), each frame, and each pan move, closes a
+//!   row of the timing log.
 //! - `key_press(press)`: the window's key-down, for the dispatcher.
 //! - `wire_canvas(app, studio)`: hooks up `moved`, `zoomed`, `view-resized`,
 //!   `nav-key`, `keys-lost`, `modifier-key`, `carries-files` and winit's modifiers. After a `moved` that changes only
@@ -56,10 +58,12 @@ macro_rules! canvas_glue {
             use ::slint::ComponentHandle as _;
             let state = app.global::<CanvasState>();
             if let Some(image) = canvas.piece.redraw() {
+                let started = $crate::perf::start();
                 let (width, height) = canvas.piece.size();
                 state.set_canvas_width(width as i32);
                 state.set_canvas_height(height as i32);
                 state.set_canvas(image);
+                $crate::perf::add($crate::perf::Phase::Hand, started);
             }
             show_overhang(app, canvas);
             show_selection(app, canvas);
@@ -220,7 +224,9 @@ macro_rules! canvas_glue {
                 let Some(app) = weak.upgrade() else { return };
                 let Ok(mut s) = studio.try_borrow_mut() else { return ask_frame(weak, ::std::rc::Rc::clone(&studio)) };
                 if let Some(image) = s.canvas.frame() {
+                    let started = $crate::perf::start();
                     app.global::<CanvasState>().set_canvas(image);
+                    $crate::perf::add($crate::perf::Phase::Hand, started);
                 }
                 show_overhang(&app, &mut s.canvas);
                 show_outline(&app, &s.canvas);
@@ -233,6 +239,8 @@ macro_rules! canvas_glue {
                 }
                 // A move or a resize carries the handles with the layer.
                 show_grips(&app, &s.canvas);
+                // The frame's row in the timing log (`perf`).
+                $crate::perf::frame(|| s.canvas.doing());
             });
         }
 
@@ -263,11 +271,19 @@ macro_rules! canvas_glue {
             {
                 let (weak, studio) = (app.as_weak(), Rc::clone(studio));
                 state.on_moved(move |x, y| {
+                    $crate::perf::event();
+                    let started = $crate::perf::start();
                     let moved = studio.borrow_mut().canvas.pointer_moved(x, y);
+                    $crate::perf::add($crate::perf::Phase::Stamp, started);
                     match moved {
                         $crate::Moved::Camera => {
                             if let Some(app) = weak.upgrade() {
+                                // A pan draws no frame of Z's: the window
+                                // moves the image, so each move is a row.
+                                let started = $crate::perf::start();
                                 show_camera(&app, &studio.borrow().canvas);
+                                $crate::perf::add($crate::perf::Phase::Hand, started);
+                                $crate::perf::frame(|| "pan".to_owned());
                             }
                         }
                         $crate::Moved::Size => {

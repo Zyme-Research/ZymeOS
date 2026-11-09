@@ -114,13 +114,16 @@
 //! gestures; on screen it's `@zyme/canvas.slint`, filled by
 //! `canvas_glue!`, both shared with Promise so the feel can't drift. Z adds
 //! its window (`ui/app.slint`), its letters (`tools`) and its key table
-//! (`keys`).
+//! (`keys`). `ZYME_PERF=1` writes a row of timings per frame, and
+//! `zyme-z --bench` plays scripted gestures and prints their frame times
+//! (`perf`, `core/performance.md`).
 
 mod drag;
 mod effects;
 mod export;
 mod keys;
 mod menus;
+mod perf;
 mod select;
 mod shapes;
 mod size;
@@ -2412,7 +2415,12 @@ fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // `--bench` plays scripted gestures and prints their frame times
+    // (`perf`); with no display it draws offscreen, chosen before Qt starts.
+    let bench = std::env::args().skip(1).any(|arg| arg == perf::FLAG).then(perf::Screen::choose);
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
+    // `ZYME_PERF=1`: a row of timings per frame (`core/performance.md`).
+    perf::open_log();
     let app = App::new()?;
     let state = app.global::<CanvasState>();
     app.set_mod_name(zyme_canvas::keys::MOD.into());
@@ -2430,11 +2438,13 @@ fn main() -> Result<(), slint::PlatformError> {
     app.set_presets(ModelRc::new(VecModel::from(presets)));
     // Joining adds Z's entry at the defaults the first time, and makes its
     // folders.
-    let (io, error) = match Config::open() {
+    // The benchmark leaves the folders and Z's settings alone.
+    let (io, error) = match bench.map_or_else(Config::open, |_| None) {
         Some(config) => {
             let (io, error) = config.join(SLUG, true);
             (Some(io), error.map(|e| format!("Settings: {e}")))
         }
+        None if bench.is_some() => (None, None),
         None => (None, Some("No home folder: nothing to import.".to_owned())),
     };
     // The size New offers is Z's own, in z.json beside io.json.
@@ -2537,7 +2547,10 @@ fn main() -> Result<(), slint::PlatformError> {
             // a lift's files, else nothing, so the drag lets go of the
             // canvas's own press ([117]).
             let state = app.global::<CanvasState>();
-            match s.pointer_down(x, y, control) {
+            let started = zyme_canvas::perf::start();
+            let down = s.pointer_down(x, y, control);
+            zyme_canvas::perf::add(zyme_canvas::perf::Phase::Stamp, started);
+            match down {
                 Down::Lifted(paths, image) => {
                     state.set_drag_image(image);
                     state.set_drag_data(carrying(paths));
@@ -2548,6 +2561,7 @@ fn main() -> Result<(), slint::PlatformError> {
             show(&app, &mut s);
             show_camera(&app, &s.canvas);
             show_size(&app, &s.canvas);
+            zyme_canvas::perf::frame(|| format!("press {}", s.canvas.doing()));
         });
     }
     {
@@ -2558,12 +2572,16 @@ fn main() -> Result<(), slint::PlatformError> {
             // A lift let go before it was dragged: its file goes.
             s.outbox.withdraw();
             app.global::<CanvasState>().set_drag_data(drag_mark());
+            let doing = zyme_canvas::perf::on().then(|| s.canvas.doing());
+            let started = zyme_canvas::perf::start();
             s.canvas.pointer_up();
             s.settle();
+            zyme_canvas::perf::add(zyme_canvas::perf::Phase::Stamp, started);
             redraw(&app, &mut s.canvas);
             show(&app, &mut s);
             show_camera(&app, &s.canvas);
             show_size(&app, &s.canvas);
+            zyme_canvas::perf::frame(|| format!("release {}", doing.unwrap_or_default()));
         });
     }
     {
@@ -2827,7 +2845,11 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    app.run()
+    let Some(screen) = bench else { return app.run() };
+    let bench = perf::start(&app, &studio, screen);
+    app.run()?;
+    bench.report(&app);
+    Ok(())
 }
 
 #[cfg(test)]

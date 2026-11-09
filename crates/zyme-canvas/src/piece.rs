@@ -13,6 +13,7 @@ use zyme_format::{Adjust, Area, Blend, Document, Effect, Layer, LayerProps, Mask
 use crate::history::{Cap, Change, History, Snapshot, Step};
 use crate::mask;
 use crate::mirror::{Flip, Links, Mirror, Twin};
+use crate::perf;
 use crate::rect::Rect;
 use crate::reveal::{premultiply, unpremultiply};
 use crate::selection::{self, Selection};
@@ -2565,13 +2566,18 @@ impl Piece {
         if changed.is_empty() {
             return None;
         }
+        let started = perf::start();
         self.flatten(changed);
+        perf::add(perf::Phase::Flatten, started);
+        let started = perf::start();
         let next = 1 - self.shown;
         self.behind = self.behind.map(|behind| behind.union(changed));
         self.paint_view(next, self.behind[next]);
         self.behind[next] = Rect::sized(0, 0, 0, 0);
         self.shown = next;
-        Some(Image::from_rgb8(self.views[next].clone()))
+        let image = Image::from_rgb8(self.views[next].clone());
+        perf::add(perf::Phase::Paint, started);
+        Some(image)
     }
 
     /// Every shown layer with an HSL keeps its adjusted pixels ([122]), so
