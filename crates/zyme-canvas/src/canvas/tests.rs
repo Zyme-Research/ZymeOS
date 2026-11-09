@@ -2483,6 +2483,71 @@ fn rasterise_bakes_the_adjustment_and_the_mask() {
     assert!(!studio.rasterise(), "an adjustment layer has no pixels of its own");
 }
 
+/// The adjustment the bake tests set: every slider off 0.
+fn some_adjust() -> zyme_format::Adjust {
+    zyme_format::Adjust { brightness: -20.0, contrast: 30.0, ..zyme_format::Adjust::hsl(60.0, -40.0, 20.0) }
+}
+
+/// A stroke on an adjusted layer's pixels bakes its adjustment first
+/// ([172]): the layer has none once the stroke starts, its pixels are
+/// what painting the adjusted pixels gives, and one undo gives back the
+/// unpainted layer with its adjustment.
+#[test]
+fn a_stroke_bakes_the_adjustment_first() {
+    for tool in [Kind::Erase, Kind::Blur] {
+        let mut studio = studio_with_a_layer();
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        // The same layer, adjusted by hand, painted the same way.
+        let mut plain = studio_with_a_layer();
+        if let Some(layer) = studio.piece.layer_mut() {
+            layer.props.adjust = some_adjust();
+        }
+        if let Some(layer) = plain.piece.layer_mut() {
+            layer.props.adjust = some_adjust();
+            assert!(layer.apply_adjust());
+        }
+        let before = masked(&studio);
+        let (x, y) = studio.piece.layer().map_or((0, 0), |layer| (layer.props.x, layer.props.y));
+        let (from, to) = ((x as f32 + 40.0, y as f32 + 100.0), (x as f32 + 160.0, y as f32 + 100.0));
+        for one in [&mut studio, &mut plain] {
+            brush(one, tool, 40.0);
+            assert_eq!(one.press(from.0, from.1), Pressed::Started, "{}", name(tool));
+            assert!(one.piece.layer().is_some_and(|layer| layer.props.adjust.is_none()), "{}", name(tool));
+            one.drag(to.0, to.1);
+            one.release();
+        }
+        let layer = studio.piece.layer().expect("a layer");
+        assert!(layer.props.adjust.is_none(), "{}: baked", name(tool));
+        assert!(
+            Some(layer.pixels()) == plain.piece.layer().map(zyme_format::Layer::pixels),
+            "{}: adjusted, then painted",
+            name(tool)
+        );
+        assert!(masked(&studio) != before, "{}: painted", name(tool));
+        assert!(studio.undo(), "{}: one step", name(tool));
+        assert!(masked(&studio) == before, "{}: undone, pixels and adjustment", name(tool));
+        assert!(!studio.piece.can_undo(), "{}: the bake and the stroke are one step", name(tool));
+    }
+}
+
+/// A stroke on a targeted mask isn't one on the pixels: the layer's
+/// adjustment stays live ([172]).
+#[test]
+fn a_mask_stroke_keeps_the_adjustment() {
+    let mut studio = masked_studio();
+    if let Some(layer) = studio.piece.layer_mut() {
+        layer.props.adjust = some_adjust();
+    }
+    let pixels = studio.piece.layer().map(|layer| layer.pixels().clone());
+    for tool in [Kind::Brush, Kind::Erase, Kind::Blur] {
+        brush(&mut studio, tool, 80.0);
+        stroke(&mut studio, (300.0, 1000.0), (1300.0, 1000.0));
+        let layer = studio.piece.layer().expect("a layer");
+        assert_eq!(layer.props.adjust, some_adjust(), "{}", name(tool));
+        assert_eq!(Some(layer.pixels().clone()), pixels, "{}: the pixels untouched", name(tool));
+    }
+}
+
 /// The selection the mask tests cut with: the canvas's left half.
 fn mask_selection() -> Selection {
     Selection::new(mask(Rect { x0: 0, y0: 0, x1: 800, y1: 2000 })).expect("a selection")

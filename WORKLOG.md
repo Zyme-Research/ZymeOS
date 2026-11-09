@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [172] #293 — Z: painting on an adjusted layer commits its adjustment first (fast strokes) (2026-11-08)
+What: a brush stroke on a layer's pixels (Erase, Blur, Smudge, Noise) first bakes the layer's own HSL, brightness and contrast into them (Rasterise's bake without the mask), inside the stroke's undo step, so no stroke runs on an adjusted layer; mask strokes leave the adjustment live.
+Where: fix/172-bake-adjust-on-stroke
+Choices:
+- The bake hooks in `Canvas::press_with`, right after `begin_step` and before the layer grows to the canvas, as a new `Piece::bake_adjust` (`Layer::apply_adjust`, then touch, `repixeled`, `drop_below`); being inside the gesture's snapshot makes bake + stroke one step with no history change.
+- "Pixel-changing gesture" is every `Kind::is_brush` press off a mask. Warp and Move/resize/turn are left as [162] made them (their previews already adjust once at the press); Z has no fill tool.
+- Status line "Adjustment applied." on a press that baked; Studio compares the layer's adjust before and after the press.
+- `apps/z.md`'s Adjust bullet and `core/canvas.md`'s Adjust line describe the commit.
+- Bumped zyme-canvas 0.29.0 and zyme-z 0.40.0 (strokes change the layer's adjustment).
+Files: crates/zyme-canvas/src/{canvas.rs,piece.rs,canvas/tests.rs}, crates/zyme-z/src/{main.rs,tests.rs}, crates/zyme-{canvas,z}/Cargo.toml, apps/z.md, core/canvas.md, components.md
+
 ## [171] #292 — Install to disk: Calamares on the live ISO, fixed user with autologin, optional LUKS, Secure Boot (2026-11-08)
 What: the live ISO gets "Install Zyme OS" in the start menu: Calamares (new `zyme-installer` config package, live only) copies the live squashfs to a disk with Erase disk or Manual, an optional LUKS root and shim + signed GRUB, then creates `user` with tty1 autologin and removes itself and the live packages.
 Where: feature/171-calamares-installer

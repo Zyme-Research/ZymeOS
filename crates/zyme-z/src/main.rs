@@ -335,8 +335,9 @@ impl Studio {
         if self.lifts_at(x, y, control) {
             return self.lift();
         }
+        let adjusted = !self.adjust().is_none();
         if let Some(pressed) = self.canvas.pointer_down(x, y, control) {
-            self.pressed(pressed);
+            self.pressed(pressed, adjusted);
         }
         Down::Canvas
     }
@@ -414,17 +415,20 @@ impl Studio {
     /// `Canvas::press` takes it; `pointer_down` is the one for screen points.
     #[cfg(test)]
     fn press(&mut self, x: f32, y: f32) -> Pressed {
+        let adjusted = !self.adjust().is_none();
         let pressed = self.canvas.press(x, y);
-        self.pressed(pressed);
+        self.pressed(pressed, adjusted);
         pressed
     }
 
-    /// A press reached the tool: it says why nothing started. Nothing is
-    /// ever spent here.
-    fn pressed(&mut self, pressed: Pressed) {
+    /// A press reached the tool: it says why nothing started, or that a
+    /// stroke on an `adjusted` layer put its adjustment into the pixels
+    /// first ([172]). Nothing is ever spent here.
+    fn pressed(&mut self, pressed: Pressed, adjusted: bool) {
         self.confirm_new = false;
         self.status = match pressed {
             Pressed::NoLayer => "Import or open a picture first.".to_owned(),
+            Pressed::Started if adjusted && self.adjust().is_none() => "Adjustment applied.".to_owned(),
             Pressed::Started | Pressed::Missed | Pressed::Spent => String::new(),
         };
     }

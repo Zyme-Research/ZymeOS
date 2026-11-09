@@ -2744,6 +2744,26 @@ fn the_adjust_section_in_the_window() {
     assert!(!badge(&app));
     assert!(studio.borrow_mut().canvas.undo());
     assert_eq!(adjust(), Adjust { hue: 91.0, brightness: 10.0, contrast: -25.0, ..Adjust::default() }, "one step");
+
+    // A stroke on the pixels bakes the adjustment first ([172]): the
+    // sliders read 0, and one undo gives them back.
+    {
+        let mut s = studio.borrow_mut();
+        assert!(s.choose_tool(Kind::Erase));
+        let (x, y) = middle(&s);
+        assert_eq!(s.press(x, y), Pressed::Started);
+        assert_eq!(s.status, "Adjustment applied.");
+        s.canvas.drag(x + 40.0, y);
+        assert!(s.canvas.release());
+        show(&app, &mut s);
+    }
+    assert_eq!(adjust(), Adjust::default(), "baked");
+    assert_eq!((app.get_adjust_hue(), app.get_adjust_brightness(), app.get_adjust_contrast()), (0.0, 0.0, 0.0));
+    assert!(!badge(&app));
+    assert!(studio.borrow_mut().canvas.undo());
+    show(&app, &mut studio.borrow_mut());
+    assert_eq!(adjust(), Adjust { hue: 91.0, brightness: 10.0, contrast: -25.0, ..Adjust::default() }, "undone");
+    assert_eq!(app.get_adjust_hue(), 91.0);
 }
 
 /// Move picks by double-click and puts its handles away by a click off

@@ -1149,6 +1149,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         } else {
             self.piece.begin_step();
         }
+        // A brush on the pixels paints what shows: the layer's own
+        // adjustment goes into them first, so the stroke never runs on an
+        // adjusted layer ([172]). A mask stroke leaves it live.
+        if kind.is_brush() && !on_mask {
+            self.piece.bake_adjust();
+        }
         if on_mask {
             // The mask lines up with the pixels; it never needs the canvas.
             self.piece.cover_mask();

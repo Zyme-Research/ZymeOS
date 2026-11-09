@@ -1447,6 +1447,28 @@ impl Piece {
             })
     }
 
+    /// A stroke starts on the current layer's pixels ([172]): its own
+    /// adjustment (HSL, brightness/contrast) is baked into them first, as
+    /// Rasterise bakes it, its mask left alone. It shows the same, and the
+    /// stroke then runs as it does on a plain layer, with no adjustment to
+    /// make again for every dab. Part of the gesture's step, so one undo
+    /// gives back the unpainted layer with its adjustment. Not on an
+    /// adjustment layer. True if there was one to bake.
+    pub(crate) fn bake_adjust(&mut self) -> bool {
+        if !self.gesture || self.on_adjustment() {
+            return false;
+        }
+        let at = self.layer_rect();
+        if !self.layer_mut().is_some_and(Layer::apply_adjust) {
+            return false;
+        }
+        self.touch(at);
+        self.repixeled();
+        self.drop_below();
+        self.unsaved = true;
+        true
+    }
+
     /// Delete mask: the current layer's mask goes, its pixels untouched.
     /// One undo step. Not on an adjustment layer, as `apply_mask`.
     pub(crate) fn delete_mask(&mut self) -> bool {
