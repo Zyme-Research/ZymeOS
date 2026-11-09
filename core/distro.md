@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux
 connects: [shell, design-system, file-format, recursion-server]
-updated: 2026-11-08
+updated: 2026-11-09
 ---
 
 # Distro
@@ -33,6 +33,7 @@ Zyme OS on Linux is a **Debian derivative**: stock Debian stable, plus a Zyme ap
   - **Emulated, not cross-compiled.** On an x86 host the arm64 container runs under qemu-user (binfmt `qemu-aarch64`, flags `PF`); on Apple Silicon it's native. *Cross-compiling Rust with Qt and Debian's libraries means a sysroot to keep in step; emulation needs nothing but time, and that's accepted for the MVP.* Cross-compiling is a later optimisation.
   - **`auto/config` reads `ZARCH`** for the per-architecture options: arm64 adds `--architecture arm64 --linux-flavours arm64 --bootloaders grub-efi`; amd64 keeps live-build's defaults. The Containerfile installs each architecture's boot loader tools (`grub-efi-arm64-bin` on arm64; GRUB for both firmwares and isolinux on amd64). The one GRUB template serves both; its x86-only modules (UGA, Bochs and Cirrus video, the PC speaker's start-up beep) are loaded only when `grub_cpu` is x86.
   - **`zvm` stays x86.** `zvm live` boots the newest ISO that isn't `-arm64`; an arm64 ISO is booted by hand (below) or in UTM.
+- **[decided] Packages build with Cargo's default release profile, for baseline x86-64** ([181], #306), as Debian trixie itself targets. Fat LTO with one codegen unit, and `target-cpu=x86-64-v2` or `-v3` on top, were measured with `zyme-z --bench` and gained nothing beyond the run-to-run spread (`core/performance.md` §6, "The release profile"), while a release build of Z went from 3.1 to about 10.5 min cold and from 46 s to 7.3 min after a change to `zyme-canvas` (dev box, 24 threads; `zbuild` builds every packaged crate). *If a target CPU is ever adopted, it goes in a checked-in `.cargo/config.toml` (`[target.x86_64-unknown-linux-gnu] rustflags`), for every crate and native builds alike: `zbuild`'s `podman run` passes only the variables it names (`-e`), so a `RUSTFLAGS` on the host never reaches `cargo deb`. Never v3 while older test machines lack AVX2.*
 - **Recommends are installed** (`--apt-recommends true`), as on a netinst install. *Without them the live user, D-Bus and logind silently go missing. They cost ~30 MB.*
 - **No `aspell` in the image** (`config/archives/no-aspell.pref.chroot`). *Rootless podman can't make device nodes, so the chroot's `/dev/null` is a plain file; `aspell-autobuildhash` (pulled in by mousepad's spell checker, [124]) reads it as its config and fails the build. Enchant uses `hunspell-en-us` instead.*
 - **Boot menus time out after 3 s.** The stock GRUB (UEFI) and isolinux (BIOS) templates live in `build/live/config/bootloaders/`. *Old studio hardware may only boot BIOS, so both are kept.* The arm64 ISO boots UEFI only (GRUB): arm64 machines have no BIOS.

@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [181] #306 — Build: release profile (LTO, codegen units, target CPU), measured (2026-11-09)
+What: measured `lto = "fat"` + `codegen-units = 1`, and x86-64-v2 and -v3 on top, with `zyme-z --bench` (offscreen, three interleaved runs each). Every option is rejected on the numbers: no gesture gains beyond the run-to-run spread, and fat LTO makes a release rebuild of Z about 10× slower. The release profile stays Cargo's default; numbers and build times go in `core/performance.md` and `core/distro.md`.
+Where: fix/181-release-profile
+Choices:
+- "A gain" read as a gain outside the run-to-run spread on the medians of three runs: LTO's best was Smudge's Z p50, about 5% (15.0 → 14.3 ms at 2048²), which LTO + v2 on the same code didn't repeat (15.7); summed over all 28 rows, Z's work moved 1.5% and the releases 1%. Against 3.1 → 10.5 min cold and 46 s → 7.3 min after touching zyme-canvas, no profile is added.
+- Target CPU measured on top of LTO (like for like, the profile it would ship with): v2 gains nothing ≥10% on any brush or drag (best: Blur 2048² plain's release, 5.9 → 3.7 ms, a 2–8 ms column that moves that much between runs), v3 at most 7% (4096² HSL resize release 144 → 135 ms). Neither adopted; v3's numbers recorded for later.
+- Not changing `zbuild`: its `podman run` passes only named variables, so a `RUSTFLAGS` set on the host would never reach `cargo deb`; recorded in `core/distro.md` that a target CPU would go in a checked-in `.cargo/config.toml` (every crate, native builds alike), not `-e RUSTFLAGS`.
+- Built zyme-z alone (`cargo build --release -p zyme-z`, a fresh target dir per configuration) rather than the whole package set: Z is the gesture the bench measures and its build is most of the dependency tree.
+Files: core/performance.md, core/distro.md
+
 ## [180] #305 — Z brushes: dabs across cores, cheaper falloff, no stall at the press (2026-11-09)
 What: Blur, Noise, Erase and the mask Brush keep the layer as it was, their mask and their effect a 64 px tile at a time as the brush first reaches it, Smudge its pixels likewise; dabs run in bands on threads with a falloff table and slices. The press copies nothing (undo's pixels come from the tiles at the release), bakes HSL without a copy or redraw, and `below` flattens by tile as frames need it.
 At 4096² (offscreen) every brush's p95 is 4–11 ms (Smudge was 27) and its press 4–13 ms (was 21–166), but Blur's as the first 4096² gesture: 12–17.

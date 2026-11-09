@@ -9,7 +9,7 @@ updated: 2026-11-09
 
 # Performance
 
-*How smooth every Zyme app has to be, and how it's measured (9 November 2026, [177], #302; the canvas on screen and frame pacing, [178], #303; drags as a view-sized overlay, [179], #304; brushes by tile and on threads, [180], #305). Z's brushes and drags were choppy on the bare-metal Surface Laptop 3; this file holds the rules every interactive path follows, the tools that measure them, and the numbers. Later issues update the table in §6 rather than adding sections.*
+*How smooth every Zyme app has to be, and how it's measured (9 November 2026, [177], #302; the canvas on screen and frame pacing, [178], #303; drags as a view-sized overlay, [179], #304; brushes by tile and on threads, [180], #305; the release profile measured and left at Cargo's default, [181], #306). Z's brushes and drags were choppy on the bare-metal Surface Laptop 3; this file holds the rules every interactive path follows, the tools that measure them, and the numbers. Later issues update the table in §6 rather than adding sections.*
 
 ## 1. Purpose
 
@@ -30,6 +30,7 @@ The smoothness rules, from #302 (the author's spec):
 And the tools (#302):
 
 - **[decided]** **The timing log.** `ZYME_PERF=1` in the environment (the only switch, no menu item) makes Z write a tab-separated log, one file per launch, `~/.cache/zyme/perf/z-<YYYYMMDD-HHMMSS>.tsv` (UTC, the platform's cache folder elsewhere). Off, the timings cost one branch on a relaxed atomic at each point; nothing is read or stored. *So it can stay in release builds and run on the reference machine.*
+- **[decided]** **Release builds keep Cargo's default profile and baseline x86-64** ([181], #306): no `lto = "fat"`, no `codegen-units = 1`, no `target-cpu`. *Measured with the benchmark (§6, "The release profile"): none moved a brush or drag beyond the run-to-run spread, and fat LTO made a release rebuild of Z ten times slower. The hot loops are already threaded and tiled ([180]); codegen flags don't reach what's left, memory and Qt's paint. x86-64-v3 (AVX2) is never adopted before the old test machines retire; its numbers are kept below.*
 - **[decided]** **The benchmark.** `zyme-z --bench` replays fixed gestures on generated documents, prints p50 / p95 / max per gesture, and writes the same table to `~/.cache/zyme/perf/z-bench-<stamp>.txt`, to send. It opens a real Z window and plays the gestures on screen, so the backend's paint and the compositor are measured too; with no display it falls back to Qt offscreen, and the table's header says which. It asks the user not to touch the window while it runs (about a minute on the dev box).
 
 ## 3. Leaning
@@ -43,7 +44,6 @@ And the tools (#302):
 ## 4. Open questions
 
 - **[open]** How to count the frames the backend really paints. Slint's Qt backend has no rendering notifier, so the benchmark's gap is per pointer move, sent as fast as Z takes them; since [178] a frame falls on about one move in sixteen, and whether Qt painted each is inferred from the pace, not seen. On Wayland a late frame callback could still let a frame outrun the paint. `SLINT_DEBUG_PERFORMANCE=refresh_lazy,console` counts painted frames meanwhile.
-- **[open]** Whether release packages should build for a newer x86-64 level than the baseline, or with other codegen settings (Findings).
 
 ## 5. Ideas
 
@@ -63,7 +63,7 @@ And the tools (#302):
 - A Blur stroke's first dab still blurs its tiles (3–5 ms at 4096² for a 476 px brush, a 692² window, its rows and only the kept columns), so it has the dearest press of the brushes; the blur scales to about 4 threads and no further (memory, not arithmetic).
 - *Fixed in [178]:* `ask_frame` was a zero-delay timer, so Rust could flatten more often than Qt paints; it's paced now (§3). Hovering a brush ring still repaints the whole window, but the canvas in it is a view-sized pixmap Slint keeps until the image changes, drawn unscaled.
 - After [178] the 4096² brushes spent their frame in the dabs: Blur and Noise stamped for about 11 ms of a 14 ms frame, Smudge for 31 of 33 ([178]'s log). After [180] a move's dabs cost 0.7 (Erase) to 4.6 ms (Smudge) on the dev box (`brush_timing`).
-- Release packages build for baseline x86-64 with default codegen settings.
+- Release packages build for baseline x86-64 with Cargo's default release profile (thin-local LTO, 16 codegen units); fat LTO, one codegen unit and x86-64-v2/v3 were measured and rejected in [181] ("The release profile", below).
 - All past numbers come from a 24-thread desktop; the Surface is expected to be 2–3× slower.
 
 ### What the tools measure
@@ -156,6 +156,31 @@ Before [180], the same press at 4096² spent 12 ms copying the layer for undo, 8
 Read: Move and Resize hold 60 fps at 4096² with room to spare: a frame costs Z about 3 ms for a Move and 6–9 for a resize (its preview resampled from the press's averaged-down pixels, then drawn into the view), against 22–34 before. The cost moved to the ends, where rule 4 puts it: a Move's press samples what's below and above (about 18 ms at 4096², from 11), its release flattens what the drag covered once (about 28 ms for a canvas-sized layer); a resize's release is the full resample, as before (85 ms plain, 150 ms with HSL at 4096²). A Move's longest gap (18–23 ms) is one move in 120, inside p95. Nothing else changed: the brushes, Smudge and the pan read as after [178], to within the run-to-run spread.
 
 [178]'s table (`zyme-z 0.42.0`, the view at its own pixels and paced frames, before [179]) and [177]'s first run (`zyme-z 0.41.0`, the whole canvas handed to Qt each frame) are in this file's history (#308, #309): at 4096² no gesture but the pan held 60 fps, a Move's p95 was 62–64 ms and a resize's 69.
+
+### The release profile ([181], #306)
+
+`zyme-z 0.44.0`, `cargo build --release -p zyme-z` into a fresh target directory per configuration, Rust 1.98.1, dev box, Qt offscreen; three `--bench` runs of each, interleaved (base, LTO, LTO + v2, LTO + v3, then again), each cell the median of its three. *Base* is Cargo's default release profile, baseline x86-64; *LTO* is `lto = "fat"` and `codegen-units = 1`; v2 and v3 add `-C target-cpu=x86-64-v2` / `-v3` to LTO, so each is compared with the profile it would ship with. Milliseconds, base / LTO / v2 / v3.
+
+| Gesture | Document | Z p50 | Z p95 | Press | Release |
+|---|---|---|---|---|---|
+| Blur | 4096² plain | 10.2 / 10.1 / 10.5 / 10.1 | 12.4 / 13.5 / 12.4 / 11.9 | 13.3 / 14.1 / 12.9 / 14.0 | 18.0 / 18.2 / 14.8 / 18.0 |
+| Noise | 4096² plain | 9.6 / 9.3 / 9.3 / 8.9 | 10.3 / 10.0 / 11.0 / 10.3 | 8.0 / 7.3 / 7.9 / 7.0 | 18.1 / 15.8 / 14.9 / 16.6 |
+| Erase | 4096² plain | 8.7 / 8.9 / 9.6 / 10.0 | 12.1 / 12.7 / 12.4 / 11.7 | 5.4 / 5.5 / 5.0 / 5.4 | 8.8 / 8.9 / 8.6 / 8.4 |
+| Smudge | 2048² plain | 15.0 / 14.3 / 15.7 / 15.7 | 17.3 / 16.3 / 16.5 / 15.8 | 5.4 / 7.0 / 6.1 / 7.3 | 2.3 / 2.9 / 2.8 / 2.2 |
+| Smudge | 4096² plain | 17.3 / 16.3 / 18.1 / 18.4 | 20.1 / 19.3 / 21.0 / 21.9 | 7.1 / 6.8 / 6.6 / 7.8 | 9.2 / 10.2 / 8.2 / 9.8 |
+| Smudge | 4096² HSL | 17.6 / 16.8 / 18.6 / 18.0 | 21.0 / 20.2 / 20.6 / 22.1 | 8.2 / 8.8 / 6.8 / 8.3 | 26.0 / 28.6 / 28.2 / 25.2 |
+| Move | 4096² plain | 2.9 / 2.7 / 2.6 / 2.7 | 3.5 / 2.9 / 2.9 / 2.8 | 18.4 / 18.0 / 18.3 / 17.3 | 27.6 / 27.4 / 27.2 / 26.7 |
+| Resize | 4096² plain | 6.0 / 6.1 / 5.7 / 5.6 | 7.0 / 6.7 / 6.3 / 6.3 | 30.6 / 31.2 / 30.4 / 28.2 | 85.1 / 81.8 / 82.0 / 81.3 |
+| Resize | 4096² HSL | 5.9 / 5.9 / 5.9 / 5.8 | 7.5 / 7.5 / 7.0 / 6.2 | 44.9 / 46.3 / 44.0 / 44.1 | 145.6 / 143.7 / 141.9 / 134.9 |
+| All 28 rows, summed | | 210.6 / 207.5 / 212.3 / 209.8 | 247.7 / 245.8 / 243.9 / 240.2 | 282.5 / 277.1 / 274.9 / 274.1 | 589.5 / 582.4 / 571.1 / 563.4 |
+
+| Build of zyme-z | Base | LTO | LTO + v2 | LTO + v3 |
+|---|---|---|---|---|
+| Cold (empty target directory) | 3.1 min | about 10.5 min | 10.4 min | 10.8 min |
+| After touching `zyme-canvas` | 46 s | about 7.3 min | 7.3 min | 7.9 min |
+| Binary | 78.5 MB | 56.9 MB | 57.2 MB | 59.0 MB |
+
+Read: nothing gains beyond the spread. LTO's one steady edge is Smudge's Z p50, about 5% on each of its four documents, but LTO + v2 on the same code is slower than base there, so it's inside the noise a build's code layout adds; summed, Z's work moves 1.5% and the releases 1%. v2's largest change on a brush or drag is a 2–8 ms column (Blur 2048²'s release, 5.9 → 3.7) that wanders that much between runs, never 10% on a gesture's frame; v3 trims the summed releases 4% (a 4096² HSL resize, 144 → 135 ms) and Z's p95 2%. Against that, fat LTO with one codegen unit links the whole of Z (Slint, wgpu, Qt's bindings) in one LLVM module on one thread: a change to `zyme-canvas` costs 7 minutes to see instead of 46 s, and `zbuild` builds every packaged crate that way. *Rejected, all three ([181]); the binaries are 28% smaller with LTO, which isn't worth the build. Worth measuring again on the Surface, where 4 cores leave less to spread across, and if a hot loop ever becomes single-threaded arithmetic again.*
 
 ### Surface Laptop 3
 
