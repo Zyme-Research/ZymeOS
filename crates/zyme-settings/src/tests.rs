@@ -1,7 +1,8 @@
 //! Settings driven headless: the window made without a display, through
 //! Slint's testing backend; the About page's readers; and the Displays
 //! page's model and revert countdown, over a scratch `settings.json`; the
-//! Network and Sound pages over fake `nmcli` and `wpctl` scripts; and the
+//! Network, Date & Time and Sound pages over fake `nmcli`, `timedatectl` and
+//! `wpctl` scripts; and the
 //! Background, Input and Windows & keys pages over a scratch
 //! `settings.json`, with the ini the session would make from it; and the
 //! Network page's Pull server over a scratch `settings.json` and a local
@@ -26,7 +27,8 @@ fn the_window_opens_on_its_first_area() {
     #[cfg(target_os = "linux")]
     assert_eq!(
         names,
-        ["Displays", "Network", "Background", "Sound", "Input", "Windows & keys", "About"].map(SharedString::from)
+        ["Displays", "Network", "Date & Time", "Background", "Sound", "Input", "Windows & keys", "About"]
+            .map(SharedString::from)
     );
     #[cfg(not(target_os = "linux"))]
     assert_eq!(names, ["Background", "About"].map(SharedString::from), "the host owns the displays and sound");
@@ -994,6 +996,292 @@ esac
         assert_eq!(jobs.borrow_mut().pop(), Some(Job::Act(Action::Mute(52, false))));
         app.invoke_sound_choose(true, 53);
         assert!(jobs.borrow().is_empty(), "the input is already the default");
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod datetime {
+    use std::cell::RefCell;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use slint::Model;
+
+    use super::*;
+    use crate::datetime::{Action, Clock, Timedatectl, city, matches, parse_show, parse_zones, plain};
+    use crate::datetime_page::{Job, Page, Sink, apply, attach, run, show};
+
+    /// `timedatectl show` on a desktop (systemd 262): New York, synchronised.
+    const DESKTOP: &str = include_str!("../fixtures/timedatectl-show-desktop.txt");
+    /// As the live system starts (trixie's 257): UTC, network time on, not
+    /// synchronised yet.
+    const LIVE: &str = include_str!("../fixtures/timedatectl-show-live.txt");
+    /// No network time service and no zone set.
+    const NO_NTP: &str = include_str!("../fixtures/timedatectl-show-no-ntp.txt");
+    /// `timedatectl list-timezones` (tzdata 2025): 598 zones.
+    const ZONES: &str = include_str!("../fixtures/timedatectl-list-timezones.txt");
+
+    #[test]
+    fn show_reads_the_zone_and_network_time() {
+        let desktop = parse_show(DESKTOP);
+        assert_eq!(desktop, Clock { zone: "America/New_York".to_owned(), can_ntp: true, ntp: true, synced: true });
+        assert_eq!(desktop.sync_words(), "Synchronised");
+        let live = parse_show(LIVE);
+        assert_eq!(live.zone, "Etc/UTC");
+        assert_eq!(live.sync_words(), "Not synchronised yet");
+        let off = Clock { ntp: false, ..live };
+        assert_eq!(off.sync_words(), "Off");
+        let none = parse_show(NO_NTP);
+        assert_eq!(none, Clock::default());
+        assert_eq!(none.sync_words(), "No network time service is installed.");
+        assert_eq!(parse_show("garbage\nNTP=maybe\n"), Clock::default());
+    }
+
+    #[test]
+    fn the_zones_read_and_filter_by_city_region_or_id() {
+        let zones = parse_zones(ZONES);
+        assert_eq!(zones.len(), 598);
+        assert_eq!(zones.first().map(String::as_str), Some("Africa/Abidjan"));
+        assert!(zones.iter().any(|zone| zone == "UTC"));
+        assert_eq!(city("America/Port_of_Spain"), "Port of Spain");
+        assert_eq!(city("America/Argentina/Buenos_Aires"), "Buenos Aires");
+        assert_eq!(city("UTC"), "UTC");
+
+        let found = |query: &str| -> Vec<&str> {
+            zones.iter().filter(|zone| matches(zone, query)).map(String::as_str).collect()
+        };
+        assert_eq!(found("london"), ["Europe/London"], "a city, any case");
+        assert_eq!(found("New York"), ["America/New_York"], "a space for the underscore");
+        assert_eq!(found(" new_york "), ["America/New_York"], "the ID's own spelling, trimmed");
+        assert_eq!(found("Europe/Lisbon"), ["Europe/Lisbon"], "the whole ID");
+        let australia = found("australia");
+        assert!(australia.len() > 5 && australia.iter().all(|zone| zone.starts_with("Australia/")), "a region");
+        assert_eq!(found("").len(), 598, "nothing typed is every zone");
+        assert!(found("atlantis").is_empty());
+    }
+
+    #[test]
+    fn timedatectl_errors_read_in_plain_words() {
+        let refused = "This account isn't allowed to change the time (polkit refused).";
+        assert_eq!(plain("Failed to set time zone: Access denied\n"), refused);
+        assert_eq!(plain("Failed to set ntp: Interactive authentication required.\n"), refused);
+        assert_eq!(
+            plain("Failed to set time zone: Invalid or not installed time zone 'Foo/Bar'\n"),
+            "That time zone isn't installed."
+        );
+        assert_eq!(plain("Failed to set ntp: NTP not supported\n"), "No network time service is installed.");
+        let away = "The time service isn't running (systemd-timedated can't be reached).";
+        assert_eq!(plain("Failed to connect to bus: No such file or directory\n"), away);
+        assert_eq!(plain("System has not been booted with systemd as init system (PID 1). Can't operate.\n"), away);
+        assert_eq!(plain("Failed to query server: Connection timed out\n"), "The time service didn't answer.");
+        assert_eq!(plain("Failed to set time zone: Something new\n"), "Something new");
+        assert_eq!(plain(""), "timedatectl failed.");
+    }
+
+    /// A scratch folder with a fake `timedatectl`: `show` prints the zone and
+    /// network time it was last set to, `list-timezones` the sample, and
+    /// every call's arguments are logged. A `deny` file makes every change
+    /// fail as polkit's refusal does.
+    struct Fake(PathBuf);
+
+    impl Fake {
+        fn new(name: &str) -> Fake {
+            let dir = std::env::temp_dir().join(format!("zyme-settings-datetime-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("scratch");
+            std::fs::write(dir.join("zones"), ZONES).expect("zones");
+            std::fs::write(dir.join("zone"), "Etc/UTC").expect("zone");
+            std::fs::write(dir.join("ntp"), "yes").expect("ntp");
+            let script = format!(
+                r#"#!/bin/sh
+d="{dir}"
+echo "$*" >> "$d/calls"
+[ "$1" = --no-ask-password ] && shift
+case "$1" in
+  show) printf 'Timezone=%s\nCanNTP=yes\nNTP=%s\nNTPSynchronized=no\n' "$(cat "$d/zone")" "$(cat "$d/ntp")" ;;
+  list-timezones) cat "$d/zones" ;;
+  set-timezone|set-ntp)
+    if [ -e "$d/deny" ]; then echo "Failed to set time zone: Access denied" >&2; exit 1; fi
+    if [ "$1" = set-timezone ]; then printf '%s' "$2" > "$d/zone";
+    elif [ "$2" = true ]; then echo yes > "$d/ntp"; else echo no > "$d/ntp"; fi ;;
+  *) echo "Unknown command verb $1." >&2; exit 1 ;;
+esac
+"#,
+                dir = dir.display()
+            );
+            let program = dir.join("timedatectl");
+            std::fs::write(&program, script).expect("script");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+            Fake(dir)
+        }
+
+        fn timedatectl(&self) -> Timedatectl {
+            Timedatectl::at(self.0.join("timedatectl"))
+        }
+
+        fn calls(&self) -> Vec<String> {
+            std::fs::read_to_string(self.0.join("calls")).unwrap_or_default().lines().map(str::to_owned).collect()
+        }
+
+        fn deny(&self) {
+            std::fs::write(self.0.join("deny"), "").expect("deny");
+        }
+
+        fn run(&self, page: &mut Page, jobs: Vec<Job>) {
+            for outcome in run(&self.timedatectl(), jobs) {
+                apply(page, outcome);
+            }
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn the_page_sets_the_zone_and_network_time_and_reads_again() {
+        let fake = Fake::new("set");
+        let mut page = Page::default();
+        let jobs: Vec<Job> = [page.read(), page.read_zones()].into_iter().flatten().collect();
+        assert_eq!(jobs, [Job::Read, Job::Zones]);
+        assert_eq!(page.read(), None, "one read at a time");
+        assert_eq!(page.read_zones(), None, "the zones are read once");
+        fake.run(&mut page, jobs);
+        assert_eq!(page.status, "");
+        assert_eq!(page.clock.zone, "Etc/UTC");
+        assert_eq!(
+            page.rows().iter().filter(|row| row.current).map(|row| row.id.to_string()).collect::<Vec<_>>(),
+            ["Etc/UTC"]
+        );
+
+        assert_eq!(page.choose("Etc/UTC"), None, "already the zone");
+        assert_eq!(page.choose("Atlantis/Lost"), None, "not one timedatectl offers");
+        let london = page.choose("Europe/London").expect("a job");
+        assert_eq!(london, Job::Act(Action::Zone("Europe/London".to_owned())));
+        fake.run(&mut page, vec![london]);
+        assert_eq!(page.clock.zone, "Europe/London", "read back from timedated");
+
+        assert_eq!(page.ntp(true), None, "already on");
+        let off = page.ntp(false).expect("a job");
+        assert!(!page.shown_ntp(), "the switch shows what was asked at once");
+        fake.run(&mut page, vec![off]);
+        assert!(!page.clock.ntp);
+        assert_eq!(page.clock.sync_words(), "Off");
+
+        page.search("lond");
+        assert_eq!(
+            page.rows().iter().map(|row| (row.city.to_string(), row.current)).collect::<Vec<_>>(),
+            [("London".to_owned(), true)]
+        );
+        assert_eq!(
+            fake.calls(),
+            [
+                "--no-ask-password list-timezones",
+                "--no-ask-password show",
+                "--no-ask-password set-timezone Europe/London",
+                "--no-ask-password show",
+                "--no-ask-password set-ntp false",
+                "--no-ask-password show",
+            ],
+            "every action reads again after"
+        );
+        assert_eq!(page.in_flight, 0);
+        assert_eq!(page.notice, "");
+    }
+
+    #[test]
+    fn a_refusal_is_said_and_nothing_moves() {
+        let fake = Fake::new("deny");
+        let mut page = Page::default();
+        let jobs: Vec<Job> = [page.read(), page.read_zones()].into_iter().flatten().collect();
+        fake.run(&mut page, jobs);
+        fake.deny();
+        let paris = page.choose("Europe/Paris").expect("a job");
+        fake.run(&mut page, vec![paris]);
+        assert_eq!(page.notice, "This account isn't allowed to change the time (polkit refused).");
+        assert_eq!(page.clock.zone, "Etc/UTC");
+        let off = page.ntp(false).expect("a job");
+        fake.run(&mut page, vec![off]);
+        assert!(page.shown_ntp(), "back to what timedated has");
+    }
+
+    #[test]
+    fn no_timedatectl_says_so() {
+        let mut page = Page::default();
+        let jobs: Vec<Job> = [page.read(), page.read_zones()].into_iter().flatten().collect();
+        for outcome in run(&Timedatectl::at("/nonexistent/timedatectl"), jobs) {
+            apply(&mut page, outcome);
+        }
+        assert_eq!(page.status, "systemd's timedatectl isn't installed.");
+        assert!(page.rows().is_empty());
+        assert_eq!(page.ntp(false), None, "nothing read, nothing to switch");
+    }
+
+    #[test]
+    fn the_zone_list_takes_what_the_window_leaves() {
+        use i_slint_backend_testing::ElementHandle;
+
+        let fake = Fake::new("layout");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::default()));
+        {
+            let mut page = page.borrow_mut();
+            let jobs = [page.read(), page.read_zones()].into_iter().flatten().collect();
+            fake.run(&mut page, jobs);
+        }
+        attach(&app, Rc::clone(&page), Rc::new(|_| {}), &Opened::install(&app));
+        app.window().set_size(slint::LogicalSize::new(760.0, 460.0));
+        app.show().expect("show");
+        app.invoke_choose(area("datetime"));
+        let list = ElementHandle::find_by_element_id(&app, "App::zone-list").next().expect("the list");
+        let (at, size) = (list.absolute_position(), list.size());
+        assert!((at.y + size.height - 436.0).abs() < 1.0, "down to the padding: {at:?} {size:?}");
+        assert!(size.height >= 90.0, "three rows at least at 760 × 460: {size:?}");
+        app.hide().expect("hide");
+    }
+
+    #[test]
+    fn the_window_shows_the_clock_and_sends_a_zone() {
+        let fake = Fake::new("window");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::default()));
+        let jobs: Rc<RefCell<Vec<Job>>> = Rc::default();
+        let sink: Sink = {
+            let jobs = Rc::clone(&jobs);
+            Rc::new(move |job| jobs.borrow_mut().push(job))
+        };
+        attach(&app, Rc::clone(&page), sink, &Opened::install(&app));
+        assert_eq!(app.get_datetime_status(), "Reading the clock…");
+        assert!(!app.get_datetime_time().is_empty(), "the clock shows at once");
+        app.invoke_choose(area("datetime"));
+        assert_eq!(jobs.borrow().as_slice(), [Job::Read, Job::Zones], "opening the page reads it");
+        let asked = std::mem::take(&mut *jobs.borrow_mut());
+        fake.run(&mut page.borrow_mut(), asked);
+        show(&app, &mut page.borrow_mut());
+        assert_eq!(app.get_datetime_status(), "");
+        assert_eq!(app.get_datetime_zone(), "Etc/UTC");
+        assert!(app.get_datetime_can_ntp());
+        assert!(app.get_datetime_ntp());
+        assert_eq!(app.get_datetime_sync(), "Not synchronised yet");
+        assert!(app.get_datetime_zones_read());
+        assert_eq!(app.get_datetime_zones().row_count(), 598);
+
+        app.invoke_datetime_search("tokyo".into());
+        let zones = app.get_datetime_zones();
+        assert_eq!(zones.row_count(), 1);
+        assert_eq!(
+            zones.row_data(0).map(|row| (row.id, row.city, row.current)),
+            Some(("Asia/Tokyo".into(), "Tokyo".into(), false))
+        );
+        assert!(jobs.borrow().is_empty(), "a search asks nothing of timedated");
+        app.invoke_datetime_zone_chosen("Asia/Tokyo".into());
+        assert_eq!(jobs.borrow_mut().pop(), Some(Job::Act(Action::Zone("Asia/Tokyo".to_owned()))));
+        app.invoke_datetime_ntp_set(false);
+        assert_eq!(jobs.borrow_mut().pop(), Some(Job::Act(Action::Ntp(false))));
+        assert!(!app.get_datetime_ntp(), "the switch moves at once");
     }
 }
 

@@ -1,0 +1,13 @@
+// Zyme's Settings ▸ Date & Time ([174]): the person at the machine (an
+// active local session in sudo) sets the time zone and turns network time on
+// or off without a password. systemd's own policy asks an admin for one
+// (auth_admin_keep), and the session runs no polkit agent to ask with; the
+// one user may use sudo without a password anyway. Setting the time by hand
+// still asks.
+polkit.addRule(function(action, subject) {
+    if ((action.id == "org.freedesktop.timedate1.set-timezone" ||
+         action.id == "org.freedesktop.timedate1.set-ntp") &&
+        subject.local && subject.active && subject.isInGroup("sudo")) {
+        return polkit.Result.YES;
+    }
+});

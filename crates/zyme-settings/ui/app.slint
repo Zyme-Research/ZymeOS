@@ -1,7 +1,7 @@
 // Settings: a sidebar of areas on the left, the open area's page on the
 // right. Every change applies as it's made; there is no OK or Apply. The
-// pages arrive area by area ([145]–[148]): Displays, Network, Sound, Input
-// and Windows & keys (Linux only), Background and About.
+// pages arrive area by area ([145]–[148], [174]): Displays, Network, Date &
+// Time, Sound, Input and Windows & keys (Linux only), Background and About.
 
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
@@ -90,6 +90,14 @@ export struct LayoutRow {
     name: string,
     description: string,
     chosen: bool,
+}
+
+// A time zone in the Date & Time page's list: its ID (`America/New_York`),
+// its city in words ("New York"), and whether it's the zone now.
+export struct ZoneRow {
+    id: string,
+    city: string,
+    current: bool,
 }
 
 // A session bind in the Windows & keys table: its combo as people write it
@@ -359,7 +367,7 @@ component SoundSide inherits VerticalLayout {
 }
 
 // A line of a list to choose one from (the Input page's layouts and
-// variants): the chosen one carries a rule on its left.
+// variants, Date & Time's zones): the chosen one carries a rule on its left.
 component ChoiceLine inherits Rectangle {
     in property <string> text;
     in property <string> hint;
@@ -632,6 +640,30 @@ export component App inherits AppWindow {
     callback pull-server-test(url: string);
     callback pull-tested(found: int, why: string);
 
+    // Date & Time: the time, date and UTC offset, ticking while the page is
+    // open; the zone ("None set (UTC)" for none); whether a network time
+    // service is there, whether it's on and the sync in words; the zones
+    // the search finds, the current one marked, and whether they've been
+    // read; a line while it's read or when it can't be ("" once in); the
+    // last action's failure.
+    in property <string> datetime-time;
+    in property <string> datetime-date;
+    in property <string> datetime-offset;
+    in property <string> datetime-zone;
+    in property <bool> datetime-can-ntp;
+    in property <bool> datetime-ntp;
+    in property <string> datetime-sync;
+    in property <[ZoneRow]> datetime-zones;
+    in property <bool> datetime-zones-read;
+    in property <string> datetime-status: "Reading the clock…";
+    in property <string> datetime-notice;
+
+    // timedatectl's answers are in, off the UI thread.
+    callback datetime-ready();
+    callback datetime-ntp-set(on: bool);
+    callback datetime-search(query: string);
+    callback datetime-zone-chosen(id: string);
+
     // Background: Zyme's own ("zyme"), a picture ("picture") or the colour
     // alone ("colour"); the fit; the colour, as hex and as a colour; the
     // picture's path; a change that couldn't be saved; the swatches; and
@@ -756,8 +788,10 @@ export component App inherits AppWindow {
             horizontal-stretch: 1;
             padding: 24px;
             spacing: 12px;
-            // A page sits at the top; Input's, which scrolls, fills the column.
-            alignment: root.areas[root.current].id == "input" ? LayoutAlignment.stretch : LayoutAlignment.start;
+            // A page sits at the top; Input's, which scrolls, and Date &
+            // Time's, whose zone list takes what's left, fill the column.
+            alignment: root.areas[root.current].id == "input" || root.areas[root.current].id == "datetime"
+                ? LayoutAlignment.stretch : LayoutAlignment.start;
 
             if root.areas[root.current].id == "displays": VerticalLayout {
                 spacing: 12px;
@@ -1056,6 +1090,114 @@ export component App inherits AppWindow {
                             color: Theme.ink;
                             vertical-alignment: center;
                             wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            if root.areas[root.current].id == "datetime": VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 4px;
+                Label { text: "DATE & TIME"; height: 22px; }
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+                Rectangle { height: 8px; }
+
+                if root.datetime-notice != "": Text {
+                    text: root.datetime-notice;
+                    font-size: Theme.text-base;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+
+                if root.datetime-status != "": Text {
+                    text: root.datetime-status;
+                    font-size: Theme.text-base;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+
+                ControlRow {
+                    label: "TIME";
+                    Text {
+                        text: root.datetime-time;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-md;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+                }
+                ControlRow {
+                    label: "DATE";
+                    Text {
+                        text: root.datetime-date;
+                        font-size: Theme.text-base;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if root.datetime-status == "": ControlRow {
+                    label: "TIME ZONE";
+                    Text {
+                        text: root.datetime-zone;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-sm;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.datetime-offset;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.datetime-status == "" && root.datetime-can-ntp: ControlRow {
+                    label: "AUTOMATIC";
+                    OnOff { on: root.datetime-ntp; toggled(on) => { root.datetime-ntp-set(on); } }
+                }
+                if root.datetime-status == "": ControlRow {
+                    label: root.datetime-can-ntp ? "" : "AUTOMATIC";
+                    Text {
+                        text: root.datetime-sync;
+                        font-size: Theme.text-base;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if root.datetime-zones-read: ControlRow {
+                    label: "";
+                    ZField {
+                        width: 240px;
+                        placeholder: "Search zones: city, region or ID";
+                        edited(text) => { root.datetime-search(text); }
+                    }
+                }
+                // The zones take what's left of the column and scroll.
+                if root.datetime-zones-read: HorizontalLayout {
+                    vertical-stretch: 1;
+                    padding-left: 132px;
+                    zone-list := Flickable {
+                        min-height: 2 * Theme.control;
+                        preferred-height: 2 * Theme.control;
+                        content-height: max(root.datetime-zones.length, 1) * Theme.control;
+                        VerticalLayout {
+                            alignment: start;
+                            if root.datetime-zones.length == 0: Text {
+                                height: Theme.control;
+                                text: "No time zone matches.";
+                                font-size: Theme.text-base;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            for zone in root.datetime-zones: ChoiceLine {
+                                text: zone.city;
+                                hint: zone.id;
+                                chosen: zone.current;
+                                clicked => { root.datetime-zone-chosen(zone.id); }
+                            }
                         }
                     }
                 }

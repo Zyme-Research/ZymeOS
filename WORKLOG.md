@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [174] #297 — Settings: a Date & Time page (automatic time, time zone) (2026-11-09)
+What: Settings gets Date & Time after Network (Linux only): the date and time ticking, the zone and its offset, an Automatic time switch (`timedatectl set-ntp`) with the sync state in plain words, and a searchable zone list (`list-timezones`, `set-timezone`), all through one `timedatectl` worker thread.
+Where: feature/174-date-time-page
+Choices:
+- Debian's polkit gives timedated's `set-timezone` and `set-ntp` only `auth_admin_keep` (a password through an agent, which the session hasn't), not a sudo rule as the Spec assumed, so zyme-settings ships `/usr/share/polkit-1/rules.d/50-zyme-datetime.rules`: an active local session in `sudo` may set those two without asking (`user` already has passwordless sudo). `polkitd` joins Settings' depends; `timedatectl` runs with `--no-ask-password`.
+- The shell needed no change: chrono's `Local` re-reads `/etc/localtime` when its symlink's mtime moves, checked at most once a second, and timedated replaces the symlink, so the taskbar clock follows within its 1 s tick; `clock_text` now says so.
+- The zone list keeps timedatectl's order (by ID, so grouped by region), each row the city in words with the ID beside it, the current one marked; the search matches anywhere in the ID, ignoring case, `_` read as a space. Only a zone in the list is ever set.
+- While open the page ticks once a second (chrono's local time) and reads `timedatectl show` again every 5 s, so the sync state turns over by itself; the zones are read once, the first time the page opens.
+- Bumped zyme-settings 0.8.0 (a new area); chrono joins its app feature (already in the tree through zyme-io's `pull`).
+Files: crates/zyme-settings/{Cargo.toml,src/datetime.rs,src/datetime_page.rs,src/main.rs,src/tests.rs,ui/app.slint,fixtures/timedatectl-*.txt,50-zyme-datetime.rules}, crates/zyme-shell/src/main.rs, Cargo.lock, apps/settings.md, core/shell.md, components.md
+
 ## [173] #296 — Time: systemd-timesyncd and hwclock in the image; a wrong clock named in Pull's errors (2026-11-09)
 What: `systemd-timesyncd` joins `zyme-desktop`'s depends and the live list, `util-linux-extra` (hwclock) the live list; a certificate rustls rejects as not yet valid or expired now reads "This computer's clock looks wrong (it says <date>). Check Settings ▸ Date & Time." in Files' Pull and Settings' Test.
 Where: fix/173-time-sync

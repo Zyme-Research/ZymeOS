@@ -1,6 +1,6 @@
 [package]
 name = "zyme-settings"
-version = "0.7.0"
+version = "0.8.0"
 description = "Zyme OS settings: the session's settings.json, the Wayfire config made from it, and the Settings app"
 edition.workspace = true
 license.workspace = true
@@ -26,6 +26,8 @@ pollster = { workspace = true, optional = true }
 # The Background page's recent pictures as thumbnails, from the cache Files
 # and the desktop share.
 zyme-thumbs = { workspace = true, optional = true }
+# The Date & Time page's clock, local time as /etc/localtime has it.
+chrono = { workspace = true, optional = true }
 # The Network page's Pull server Test reads the server's list as Files' Pull
 # does (zyme-io's `pull`, which links ureq): the app's alone, so zyme-session
 # and Files, which link the library, get no HTTP client from here.
@@ -33,7 +35,7 @@ zyme-thumbs = { workspace = true, optional = true }
 [features]
 # The Settings app; off for zyme-session, which needs only the library.
 default = ["app"]
-app = ["dep:slint", "dep:zyme-app", "dep:wgpu", "dep:pollster", "dep:zyme-thumbs", "dep:slint-build", "zyme-io/pull"]
+app = ["dep:slint", "dep:zyme-app", "dep:wgpu", "dep:pollster", "dep:zyme-thumbs", "dep:chrono", "dep:slint-build", "zyme-io/pull"]
 
 [[bin]]
 name = "zyme-settings"
@@ -51,12 +53,16 @@ slint-build = { workspace = true, optional = true }
 # The Displays page reads the outputs by running wlr-randr (trixie 0.4.1,
 # amd64 and arm64). The Network page runs nmcli, from network-manager
 # (trixie 1.52.1, amd64 and arm64). The Sound page runs wpctl, from
-# wireplumber (trixie 0.5.8, amd64 and arm64).
+# wireplumber (trixie 0.5.8, amd64 and arm64). The Date & Time page runs
+# timedatectl (systemd's, always there) against systemd-timedated, which asks
+# polkit: polkitd (trixie 126) reads the rule that lets the person at the
+# machine set the zone and network time without a password.
 # The .desktop file is how the shell's start menu finds it.
 [package.metadata.deb]
-depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0, wlr-randr, network-manager, wireplumber"
+depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0, wlr-randr, network-manager, wireplumber, polkitd"
 section = "utils"
 assets = [
     ["target/release/zyme-settings", "usr/bin/", "755"],
     ["zyme-settings.desktop", "usr/share/applications/", "644"],
+    ["50-zyme-datetime.rules", "usr/share/polkit-1/rules.d/", "644"],
 ]

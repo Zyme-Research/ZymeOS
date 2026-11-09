@@ -119,6 +119,11 @@ fn matching(apps: &[AppInfo], query: &str) -> Vec<AppEntry> {
     apps.iter().filter(|app| app.name.to_lowercase().contains(&query)).map(entry).collect()
 }
 
+/// The taskbar clock, in local time. A zone set in Settings ▸ Date & Time
+/// shows at the next tick with no restart: chrono's `Local` checks
+/// `/etc/localtime`'s mtime (the symlink's, which timedated replaces) at
+/// most once a second and reads the zone again when it moved, as it does
+/// `TZ` (the session sets none).
 fn clock_text() -> SharedString {
     chrono::Local::now().format("%a %-d %b %H:%M").to_string().into()
 }

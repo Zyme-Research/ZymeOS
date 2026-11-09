@@ -70,7 +70,7 @@ updated: 2026-11-06
 - **Wallpaper.** Zyme's own picture (`ui/assets/wallpaper.png`, `cover`) until Settings ▸ Background sets a picture (fitted Fill, Fit, Centre or Tile) or a plain colour; it follows `settings.json` live (0.10.0).
 
 - **Start menu.** A 380px panel standing on the taskbar at bottom left, opened by the logo or Ctrl+Space, Up/Down/Enter to pick, typing filters; an overlay surface holding the keyboard while open. In the session, POWER at its bottom: Power off and Restart, each asked first (§2).
-- **Top bar.** 44px: workspace micro cells (static) and the mono clock.
+- **Top bar.** 44px: workspace micro cells (static) and the mono clock, in local time: a zone set in Settings ▸ Date & Time shows within a second, with no restart (chrono re-reads `/etc/localtime` when it changes).
 - **Taskbar.** One cell per app with an open window, two-letter mono glyphs, the focused app marked by a 3px rule, a hover tag above.
 - **Desktop icons.** The launcher first (Files' glyph `Fi`, labelled Files; Open runs `zyme-files ~/Zyme`; saved under `"library"` in the layout, an old `"pool"` cell read in its place), the Trash after it (a hairline bin, empty or full; Open runs `zyme-files --trash`; Empty trash asked first), then the platform's Desktop folder (`~/Desktop` or the XDG user dir, dot-files hidden) on a snapping grid of 104px cells (96px tiles, 24px margin). Thumbnails from `zyme-thumbs`, a folder glyph, or the kind as type.
 - **Arranging.** Icons drag where you want them (a selection moves together, keeping its shape) and snap to the nearest free cell; they never overlap. A saved cell off a smaller screen is drawn at the nearest free one that fits. A band on bare wallpaper selects (Ctrl adds).

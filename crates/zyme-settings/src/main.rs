@@ -2,9 +2,10 @@
 //! one app (`CONTEXT.md` §4.2). A sidebar of areas, one page each; a change
 //! applies as it's made, written to `settings.json` (`zyme_settings::Store`)
 //! and followed from there, with no OK or Apply. The pages arrive one area
-//! at a time ([145]–[148]): Displays, Network, Sound, Input and Windows &
-//! keys (Linux only: on macOS and Windows the host owns the displays, the
-//! network, the sound, the keyboard and the window manager),
+//! at a time ([145]–[148], [174]): Displays, Network, Date & Time, Sound,
+//! Input and Windows & keys (Linux only: on macOS and Windows the host owns
+//! the displays, the network, the clock, the sound, the keyboard and the
+//! window manager),
 //! Background (everywhere: the shell's wallpaper in the contained world too)
 //! and About.
 
@@ -16,6 +17,10 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 mod about;
 mod background_page;
+#[cfg(target_os = "linux")]
+mod datetime;
+#[cfg(target_os = "linux")]
+mod datetime_page;
 #[cfg(target_os = "linux")]
 mod display_page;
 #[cfg(target_os = "linux")]
@@ -40,6 +45,7 @@ slint::include_modules!();
 const AREAS: &[(&str, &str)] = &[
     ("displays", "Displays"),
     ("network", "Network"),
+    ("datetime", "Date & Time"),
     ("background", "Background"),
     ("sound", "Sound"),
     ("input", "Input"),
@@ -129,6 +135,9 @@ fn run() -> Result<(), slint::PlatformError> {
         network_page::attach(&app, network, sink, &opened);
         let pull = Rc::new(RefCell::new(pull_page::Page::new(zyme_settings::Store::open())));
         pull_page::attach(&app, pull);
+        let datetime = Rc::new(RefCell::new(datetime_page::Page::default()));
+        let sink = datetime_page::worker(&app, Rc::clone(&datetime), datetime::Timedatectl::default());
+        datetime_page::attach(&app, datetime, sink, &opened);
         let sound = Rc::new(RefCell::new(sound_page::Page::default()));
         let sink = sound_page::worker(&app, Rc::clone(&sound), sound::Wpctl::default());
         sound_page::attach(&app, sound, sink, &opened);

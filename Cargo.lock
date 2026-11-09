@@ -7203,8 +7203,9 @@ dependencies = [
 
 [[package]]
 name = "zyme-settings"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
+ "chrono",
  "dirs",
  "i-slint-backend-testing",
  "pollster 1.0.1",
