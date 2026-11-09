@@ -2,14 +2,17 @@
 //! their commits at its release.
 
 use super::*;
+use crate::overlay::Standing;
 
 impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// Shows the warp being dragged, if its lattice has moved: the layer bent
     /// at the drag's display scale (`core/app-feel.md` §3.2, preview cheap,
-    /// commit once), stretched back to full size to stand in the layer so it
-    /// flattens with the rest, and shown as it is past the canvas's edge.
-    /// It has the full warp's mesh and bounds, so the release changes only
-    /// its sharpness. Only the part in the view is drawn.
+    /// commit once), standing in the layer in the drag's overlay ([179]),
+    /// and shown as it is past the canvas's edge. Where there's no overlay
+    /// it's stretched back to full size to stand in the layer and flatten
+    /// with the rest. It has the full warp's mesh and bounds, so the
+    /// release changes only its sharpness. Only the part in the view is
+    /// drawn.
     pub(super) fn preview_warp(&mut self) {
         let Some(Stroke::Warp { bend, at, scale, small, mask_small, stale, .. }) = &mut self.stroke else { return };
         if !std::mem::take(stale) {
@@ -21,6 +24,17 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         });
         let (shown, (width, height), dx, dy) =
             warp::preview(small.as_ref().unwrap_or(&bend.source), &bend.lattice, *scale, seen);
+        if self.piece.overlaid() {
+            let mask = bend
+                .mask
+                .as_ref()
+                .map(|mask| warp::preview(mask_small.as_ref().unwrap_or(mask), &bend.lattice, *scale, seen).0);
+            let rect = Rect::sized(at.0 + dx, at.1 + dy, width, height);
+            let Some(index) = self.piece.current() else { return };
+            self.piece.repixeled_as(&shown, false);
+            self.piece.stand(index, Standing { image: shown, mask, rect, adjusted: false });
+            return;
+        }
         // The mask bends with the pixels, through the same mesh.
         let mask = bend.mask.as_ref().map(|mask| {
             let (shown, ..) = warp::preview(mask_small.as_ref().unwrap_or(mask), &bend.lattice, *scale, seen);
@@ -46,9 +60,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
 
     /// Shows the layer resize being dragged, if its rectangle has moved: the
     /// layer resampled at the drag's display scale, only where the view is,
-    /// stretched back to the new size to stand in the layer, as a warp drag
-    /// shows its preview. The rectangle is the release's, so the release
-    /// changes only its sharpness.
+    /// standing in the layer as a warp drag's preview does (stretched back
+    /// to the new size without an overlay). The rectangle is the
+    /// release's, so the release changes only its sharpness.
     pub(super) fn preview_scale(&mut self) {
         let Some(Stroke::Scale { source, small, mask_source, mask_small, scale, adjusted, to, stale, .. }) =
             &mut self.stroke
@@ -74,6 +88,14 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             ]
         });
         let preview = scale::resample(small.as_ref().unwrap_or(source), pw, ph, window);
+        if self.piece.overlaid() {
+            let mask =
+                mask_source.as_ref().map(|mask| scale::resample(mask_small.as_ref().unwrap_or(mask), pw, ph, window));
+            let Some(index) = self.piece.current() else { return };
+            self.piece.repixeled_as(&preview, adjusted);
+            self.piece.stand(index, Standing { image: preview, mask, rect: to, adjusted });
+            return;
+        }
         // The mask resamples with the pixels.
         let mask = mask_source
             .as_ref()
@@ -97,8 +119,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
 
     /// Shows the turn or distort being dragged, if its corners have moved:
     /// each layer mapped onto its corners at the drag's display scale, only
-    /// where the view is, stretched back to full size to stand in the
-    /// layer, as a resize shows its preview. The bounds are the release's.
+    /// where the view is, standing in the layer as a resize's preview does.
+    /// The bounds are the release's.
     pub(super) fn preview_pose(&mut self) {
         let Some(Stroke::Pose(posing)) = &mut self.stroke else { return };
         if !std::mem::take(&mut posing.stale) {
@@ -123,6 +145,16 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             });
             let from = member.small.as_ref().unwrap_or(&member.pose.source);
             let (preview, _) = transform::render(from, &to, scale, window);
+            if self.piece.overlaid() {
+                let mask =
+                    member.pose.mask.as_ref().map(|mask| {
+                        transform::render(member.mask_small.as_ref().unwrap_or(mask), &to, scale, window).0
+                    });
+                let (index, adjusted) = (member.index, member.adjusted);
+                self.piece.repixeled_as_at(index, &preview, adjusted);
+                self.piece.stand(index, Standing { image: preview, mask, rect, adjusted });
+                continue;
+            }
             // The mask maps with the pixels.
             let mask = member.pose.mask.as_ref().map(|mask| {
                 let (shown, _) = transform::render(member.mask_small.as_ref().unwrap_or(mask), &to, scale, window);

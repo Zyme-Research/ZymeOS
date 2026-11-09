@@ -1036,6 +1036,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         if let Some(resize) = self.resize.take() {
             self.settings_mut().size = resize.from;
         }
+        // The layers go back as they were, not as a preview showed them.
+        self.piece.end_overlay();
         match self.stroke.take() {
             Some(Stroke::Move { starts, .. }) => {
                 for (index, start) in starts {
@@ -1215,7 +1217,13 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         } else {
             self.piece.hold_below();
         }
-        if kind == Kind::Move {
+        // A Move, resize, turn, distort or warp is shown at the view's
+        // pixels over pictures of what's below and above it, and flattened
+        // once at the release ([179]); where it can't be, its frames
+        // flatten from `below`, with what's above as one picture.
+        let eager = matches!(self.stroke, Some(Stroke::Move { .. }));
+        let overlaid = matches!(kind, Kind::Move | Kind::Warp) && self.piece.hold_overlay(eager);
+        if kind == Kind::Move && !overlaid {
             self.piece.hold_above();
         }
         if kind.is_brush() {

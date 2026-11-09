@@ -211,6 +211,31 @@ impl View {
         self.shown = next;
         Some(Shown { image: Image::from_rgb8(buffer.pixels.clone()), at: (covers.x0, covers.y0) })
     }
+
+    /// A drag's frame ([179], `overlay`): `frame`, the view's pixels
+    /// `covers` (straight alpha), laid on white as it is. The view it
+    /// lands in no longer shows the flatten, so the next `show` paints it
+    /// whole.
+    pub(crate) fn show_overlay(&mut self, frame: &RgbaImage, covers: Rect) -> Shown {
+        let next = 1 - self.shown;
+        let buffer = &mut self.buffers[next];
+        let (width, height) = frame.dimensions();
+        if (buffer.pixels.width(), buffer.pixels.height()) != (width, height) {
+            buffer.pixels = SharedPixelBuffer::new(width, height);
+        }
+        let from = frame.as_raw().as_chunks::<4>().0;
+        let row = width as usize;
+        in_bands(buffer.pixels.make_mut_slice(), row, 0, row, |y, out| {
+            for (pixel, &canvas) in out.iter_mut().zip(&from[y * row..(y + 1) * row]) {
+                let [r, g, b] = over_white(canvas);
+                *pixel = Rgb8Pixel::new(r, g, b);
+            }
+        });
+        buffer.sight = None;
+        buffer.behind = none();
+        self.shown = next;
+        Shown { image: Image::from_rgb8(buffer.pixels.clone()), at: (covers.x0, covers.y0) }
+    }
 }
 
 /// A canvas pixel laid on white, as the view shows it.

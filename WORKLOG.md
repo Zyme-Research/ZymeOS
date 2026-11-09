@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [179] #304 — Z drags: move, resize, turn and distort as a view-sized overlay, full quality on release (2026-11-09)
+What: a Move, resize, turn, distort or warp now draws each frame at the view's pixels (`zyme_canvas::overlay`): the moving layers, or their preview, between pictures of what's below and above them sampled once at the press, with adjustment layers above applied; no full-resolution flatten and no `warp::enlarge` until the release, which flattens once, exactly as before. At 4096² (offscreen) Move's p95 is 4–5 ms (was 28–31), Resize's 7–8 (was 33–34).
+Where: feature/179-drag-overlays
+Choices:
+- The overlay is composited in Rust into the view's image (`View::show_overlay`), not a separate Slint `Image`: layers above, adjustment layers among them, must apply to the moving one, which only a composite does. Plain layers above in a row become one picture at the press; another blend mode or an adjustment layer stays its own layer at view size.
+- A blur adjustment above is previewed as a blur of radius × zoom at the view's pixels; a Noise adjustment's cells scale the same way, its amount weakened by the cell's size on screen when under a pixel (as averaging would). Pictures are averaged down by `warp::shrink`'s whole factor, then sampled bilinearly, premultiplied (nearest at 100%+ for canvas-sized pictures, as the view).
+- During the drag the layer keeps its press pixels; the preview's rectangle stands in for it in `rect_of` (handles) and `overhang`. The press flattens anything pending first, so the release's flatten is the drag's alone.
+- No overlay (today's per-frame flatten, enlarge kept) while the mask is viewed alone, while Mirror's twins follow a Move, or with a layer transformed the old way ([123]) at or over the moving ones; `Piece::overlays` switches it off for the [162] tests. A wheel zoom mid-drag makes the overlay again.
+- Bumped zyme-canvas 0.32.0 (new `overlay`, drags), zyme-z 0.43.0, zyme-promise 0.12.2 (its warp and resize drags); `core/performance.md`'s [177] table moved to history, the [178] one is now "Before [179]".
+Files: crates/zyme-canvas/{Cargo.toml,src/overlay.rs,src/piece.rs,src/view.rs,src/canvas.rs,src/canvas/previews.rs,src/canvas/tests.rs,src/lib.rs}, crates/zyme-z/Cargo.toml, crates/zyme-promise/Cargo.toml, Cargo.lock, core/performance.md, core/canvas.md, apps/z.md, apps/promise.md, components.md
+
 ## [178] #303 — Z canvas: hand the screen only the visible area at its own size, paced to frames (2026-11-09)
 What: the canvas on screen is now only the part in view, sampled at the view's physical pixels from the flatten (nearest from 100% up) or its box-averaged halvings (zoomed out) and drawn 1:1; a dirty rect refreshes the halvings and that bit of view only, a pan or zoom re-samples without flattening. Frames are paced: at most one per 16.7 ms, never before Qt's update has had room to paint.
 Where: feature/178-view-sized-canvas

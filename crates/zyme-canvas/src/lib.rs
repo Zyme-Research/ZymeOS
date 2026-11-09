@@ -50,6 +50,9 @@
 //!   (`Canvas::clip`), remembered in each app's own settings file.
 //! - `view`: the canvas on screen ([178]): only what the view shows, at its
 //!   own pixels, sampled from the flatten and its halvings, drawn 1:1.
+//! - `overlay`: drags at the view's own pixels ([179]): a Move, resize,
+//!   turn, distort or warp drawn over pictures of what's below and above
+//!   it, flattened at full resolution once, at the release.
 //! - `pace`: frame pacing, at most one frame per displayed frame.
 //! - `glue`: `canvas_glue!`, the window glue every app shares.
 //!
@@ -71,6 +74,7 @@ pub(crate) mod magnetic;
 pub(crate) mod mask;
 pub(crate) mod mirror;
 pub(crate) mod outline;
+pub(crate) mod overlay;
 pub mod pace;
 pub mod perf;
 pub mod piece;

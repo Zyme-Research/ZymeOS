@@ -9,7 +9,7 @@ updated: 2026-11-09
 
 # Performance
 
-*How smooth every Zyme app has to be, and how it's measured (9 November 2026, [177], #302; the canvas on screen and frame pacing, [178], #303). Z's brushes and drags were choppy on the bare-metal Surface Laptop 3; this file holds the rules every interactive path follows, the tools that measure them, and the numbers. Later issues update the table in §6 rather than adding sections.*
+*How smooth every Zyme app has to be, and how it's measured (9 November 2026, [177], #302; the canvas on screen and frame pacing, [178], #303; drags as a view-sized overlay, [179], #304). Z's brushes and drags were choppy on the bare-metal Surface Laptop 3; this file holds the rules every interactive path follows, the tools that measure them, and the numbers. Later issues update the table in §6 rather than adding sections.*
 
 ## 1. Purpose
 
@@ -34,7 +34,8 @@ And the tools (#302):
 
 ## 3. Leaning
 
-- **[leaning]** The fixes, in the order the Findings suggest: a view-sized image instead of the whole canvas (rule 2, the Qt handoff; done, [178]), then Move's flatten (rule 3), then the press's clone and mask (rule 6), and the dabs themselves (Smudge, a 4096² brush's stamping). The Surface numbers decide.
+- **[leaning]** The fixes, in the order the Findings suggest: a view-sized image instead of the whole canvas (rule 2, the Qt handoff; done, [178]), then Move's and Resize's flatten (rules 3 and 4; done, [179]: the drag at the view's pixels, flattened once on release), then the press's clone and mask (rule 6), and the dabs themselves (Smudge, a 4096² brush's stamping). The Surface numbers decide.
+- **[leaning]** **A drag's overlay is composited in Rust into the view's image** ([179], `zyme_canvas::overlay`), not shown as a second Slint `Image` over the canvas: the layers above the moving one, adjustment layers among them, have to apply to it, which only a composite can do, and the view's image is already the one thing handed to Qt each frame. A blur adjustment above is previewed as a blur at the view's pixels (its radius times the zoom), a grain's cells likewise (weakened, under a pixel, as averaging it down would).
 - **[leaning]** **Frames are paced from Qt's own clock** ([178], `zyme_canvas::pace`): a frame waits 16.7 ms after the last began and 6 ms after the last image was handed over, one on its way at a time, so Qt's update (5 ms after the request on X11 and offscreen, the compositor's frame callback on Wayland) paints before the next frame starts. *The Qt backend has no rendering notifier; a binding read at paint time would be one, but rests on Slint's internals.*
 - **[leaning]** Promise and the other canvas apps get the same log by opening it (`zyme_canvas::perf::open_log`); the rows already come from the shared glue.
 
@@ -54,18 +55,18 @@ And the tools (#302):
 
 - *Fixed in [178]:* every canvas change handed Slint the **whole document** as a `SharedPixelBuffer<Rgb8Pixel>` (`Piece::redraw`). Slint's Qt backend converted it with `QPixmap::fromImage` (a fresh 64 MB allocation and a format conversion of all 16.7 M pixels at 4096², about 10 ms on the dev box), then QPainter scaled it bilinearly to the window on the CPU, whatever the dirty rect. Now Z hands over only the part of the canvas in view at the view's physical pixels (`zyme_canvas::view`), drawn 1:1.
 - **Qt converts every image format** (measured, Qt 6.12 raster, offscreen, `QPixmap::fromImage` of an opaque image): RGB888, RGBA8888 and RGBA8888_Premultiplied all become RGB32, the platform's own. At 1440 × 900: RGB888 0.20 ms, premultiplied 0.43 ms, RGBA8888 0.79 ms; at 4096²: 10.6, 15.2 and 20.0 ms. So the view stays RGB888: premultiplied RGBA would cost more, not less.
-- Move flattens the full canvas each frame for a canvas-sized layer (11–16 ms on the 24-thread dev box, `move_timing`), then pays the same Qt handoff: about 10 fps.
-- Resize, turn, distort and warp previews are `warp::enlarge`d back to full layer resolution every frame (`canvas/previews.rs`).
+- *Fixed in [179]:* Move flattened the full canvas each frame for a canvas-sized layer (11–16 ms on the 24-thread dev box, `move_timing`), and resize, turn, distort and warp previews were `warp::enlarge`d back to full layer resolution every frame (`canvas/previews.rs`) to be flattened with the rest. Now a drag is drawn at the view's pixels over pictures of what's below and above it, made at the press (`zyme_canvas::overlay`), and flattened once on release; a 4096² Move's frame costs Z about 3 ms, a resize's about 6.
+- A drag's press now samples what's below and above at the view's size (a Move's at 4096²: about 18 ms, from 11), and its release flattens what the drag covered at full resolution (a canvas-sized Move: about 28 ms; a 4096² resize: 85 ms plain, 150 ms with HSL, the full resample as before). A Move's longest gap at 4096² is 18–23 ms, one move in 120.
 - Dabs are single-threaded f32 loops with `hypot`/`powf` and bounds-checked pixel access. Smudge spaces dabs at 8% of the radius, so it places about 4× as many.
 - The press clones the layer and allocates an f32 mask of the same size (about 128 MB at 4096²); Blur blurs the whole layer (about 100 ms).
 - *Fixed in [178]:* `ask_frame` was a zero-delay timer, so Rust could flatten more often than Qt paints; it's paced now (§3). Hovering a brush ring still repaints the whole window, but the canvas in it is a view-sized pixmap Slint keeps until the image changes, drawn unscaled.
-- The 4096² brushes now spend their frame in the dabs: Blur and Noise stamp for about 11 ms of a 14 ms frame, Smudge for 31 of 33 ([178]'s log). Move's frame is its flatten (12 ms) and the halvings it touches (6 ms).
+- The 4096² brushes now spend their frame in the dabs: Blur and Noise stamp for about 11 ms of a 14 ms frame, Smudge for 31 of 33 ([178]'s log).
 - Release packages build for baseline x86-64 with default codegen settings.
 - All past numbers come from a 24-thread desktop; the Surface is expected to be 2–3× slower.
 
 ### What the tools measure
 
-**The log's columns:** `time_ms` (since launch), `action` (what was under way: `blur`, `erase`, `smudge`, `move`, `resize`, `turn`, `warp`, `pan`, `brush size`, or `press …` / `release …`), `events` (pointer moves since the last row), then milliseconds: `stamp` (the pointer's moves, which stamp a brush or move a layer, and a press's or release's own work), `preview` (a warp's, resize's, turn's or Quick's preview), `flatten`, `paint` (the view sampled from the flattened canvas and its halvings, brought up to date first), `hand` (the image set on the window), `work` (their sum) and `interval` (since the previous row). One row per drawn frame (a pan's too, since [178]: it samples the view again) and per press and release. A redraw outside them (a key's, an undo's) lands in the next row. Slint's Qt backend converts the image only when it paints, so that cost shows in `interval`, not `hand`. The timings live in `zyme_canvas::perf`.
+**The log's columns:** `time_ms` (since launch), `action` (what was under way: `blur`, `erase`, `smudge`, `move`, `resize`, `turn`, `warp`, `pan`, `brush size`, or `press …` / `release …`), `events` (pointer moves since the last row), then milliseconds: `stamp` (the pointer's moves, which stamp a brush or move a layer, and a press's or release's own work), `preview` (a warp's, resize's, turn's or Quick's preview), `flatten`, `paint` (the view sampled from the flattened canvas and its halvings, brought up to date first), `hand` (the image set on the window), `work` (their sum) and `interval` (since the previous row). One row per drawn frame (a pan's too, since [178]: it samples the view again) and per press and release. During a drag shown as an overlay ([179]), `preview` is the moving layers drawn at the view's pixels (and, at the press, the pictures of what's below and above), `flatten` their composite at the view's size and `paint` laying it on white; the release's row has the one full-resolution flatten. A redraw outside them (a key's, an undo's) lands in the next row. Slint's Qt backend converts the image only when it paints, so that cost shows in `interval`, not `hand`. The timings live in `zyme_canvas::perf`.
 
 **The benchmark's gestures** (`crates/zyme-z/src/perf.rs`): a stroke of each brush that works pixels (Blur, Noise, Erase, Smudge) across the middle 70% of the canvas and back, about 10 screen px a move; Move dragging the layer by a fifth; Resize dragging its bottom right corner a quarter in; a pan of 400 px (Space held). Each gesture is a press, 120 moves and a release, through the same `CanvasState` callbacks the view calls, on a fresh document: one opaque layer of noise, 2048² and 4096², each plain and with an HSL adjustment on the layer (which a brush's press bakes in, [172]). The window is 1600 × 1000, the canvas fitted. A 1 ms timer sends one move a tick, as `frame_times_at_4096` does, so a move's gap is its whole cost: stamping and, for the move a paced frame falls on, Z's frame, the handoff and the backend's paint. Columns: the press and the release (ms, the handlers' own time), the gap's p50 / p95 / max, Z's own work per timing row (p50 / p95; a move that stamps nothing draws no frame, so a brush's gap p50 can sit below it), and whether p95 is within 16.7 ms.
 
@@ -73,7 +74,43 @@ And the tools (#302):
 
 Both tables: `zyme-z --bench`, release, **Qt offscreen (no display)**: Z and Qt's paint are measured, the compositor and the screen are not, so how long the real screen takes to show a frame isn't in them. AMD Ryzen 9 3900X, 12 cores, 24 threads; 9 November 2026. Milliseconds.
 
-**After [178]** (`zyme-z 0.42.0`: the view at its own pixels, paced frames). A run to run spread of about 2 ms at p95 (a second run: Blur 4096² plain 16.5, HSL 15.8).
+**After [179]** (`zyme-z 0.43.0`: drags at the view's pixels, flattened once on release). A second run's Move and Resize at 4096²: p95 4.0–4.2 and 7.1–7.4 ms, Z p95 3.1 and 6.7–9.2.
+
+| Gesture | Document | Press | p50 | p95 | Max | Z p50 | Z p95 | Release | 60 fps |
+|---|---|---|---|---|---|---|---|---|---|
+| Blur | 2048² plain | 42.7 | 2.3 | 5.9 | 8.3 | 9.9 | 12.7 | 5.5 | yes |
+| Noise | 2048² plain | 31.7 | 2.2 | 5.9 | 6.8 | 9.9 | 10.0 | 3.7 | yes |
+| Erase | 2048² plain | 8.5 | 1.3 | 4.2 | 5.4 | 4.8 | 7.6 | 4.2 | yes |
+| Smudge | 2048² plain | 8.5 | 5.0 | 7.7 | 9.1 | 18.8 | 20.1 | 3.1 | yes |
+| Move | 2048² plain | 10.6 | 1.1 | 4.4 | 13.3 | 2.8 | 3.7 | 7.4 | yes |
+| Resize | 2048² plain | 13.1 | 1.1 | 7.5 | 14.5 | 6.5 | 7.6 | 22.4 | yes |
+| Pan | 2048² plain | 0.2 | 1.1 | 5.5 | 6.8 | 2.3 | 3.3 | 2.9 | yes |
+| Blur | 2048² HSL | 45.7 | 2.3 | 5.8 | 8.5 | 9.8 | 10.1 | 7.8 | yes |
+| Noise | 2048² HSL | 36.4 | 2.3 | 5.7 | 7.0 | 9.8 | 10.1 | 6.4 | yes |
+| Erase | 2048² HSL | 18.9 | 1.4 | 5.0 | 7.8 | 6.3 | 7.8 | 9.1 | yes |
+| Smudge | 2048² HSL | 21.3 | 5.0 | 8.7 | 15.9 | 18.7 | 20.3 | 7.7 | yes |
+| Move | 2048² HSL | 8.7 | 1.1 | 4.2 | 12.7 | 2.8 | 3.3 | 8.4 | yes |
+| Resize | 2048² HSL | 11.2 | 1.1 | 7.2 | 13.6 | 6.6 | 7.6 | 36.6 | yes |
+| Pan | 2048² HSL | 0.5 | 1.1 | 5.4 | 6.8 | 2.6 | 3.2 | 2.5 | yes |
+| Blur | 4096² plain | 135.4 | 3.0 | 14.8 | 16.6 | 13.5 | 14.2 | 11.9 | yes |
+| Noise | 4096² plain | 105.9 | 2.5 | 14.8 | 16.0 | 13.5 | 14.1 | 12.9 | yes |
+| Erase | 4096² plain | 26.7 | 1.1 | 3.9 | 5.8 | 13.9 | 14.1 | 10.5 | yes |
+| Smudge | 4096² plain | 21.5 | 20.9 | 27.0 | 28.1 | 38.1 | 44.4 | 10.0 | no |
+| Move | 4096² plain | 17.4 | 1.1 | 3.9 | 18.4 | 2.8 | 3.0 | 27.7 | yes |
+| Resize | 4096² plain | 31.3 | 1.1 | 7.6 | 14.3 | 6.4 | 7.0 | 85.5 | yes |
+| Pan | 4096² plain | 0.2 | 1.1 | 5.2 | 6.5 | 2.7 | 3.5 | 2.3 | yes |
+| Blur | 4096² HSL | 166.4 | 3.0 | 14.4 | 23.6 | 13.6 | 14.2 | 23.8 | yes |
+| Noise | 4096² HSL | 154.8 | 3.1 | 14.4 | 15.4 | 13.6 | 14.0 | 23.7 | yes |
+| Erase | 4096² HSL | 71.5 | 1.1 | 4.9 | 8.3 | 14.8 | 15.2 | 24.3 | yes |
+| Smudge | 4096² HSL | 71.7 | 21.0 | 27.2 | 42.1 | 38.3 | 44.5 | 22.6 | no |
+| Move | 4096² HSL | 19.0 | 1.1 | 5.4 | 23.2 | 3.3 | 3.7 | 29.5 | yes |
+| Resize | 4096² HSL | 44.8 | 1.1 | 7.4 | 19.0 | 6.2 | 8.6 | 147.6 | yes |
+| Pan | 4096² HSL | 0.5 | 1.1 | 5.2 | 6.9 | 2.5 | 3.4 | 2.6 | yes |
+
+Read: Move and Resize hold 60 fps at 4096² with room to spare: a frame costs Z about 3 ms for a Move and 6–9 for a resize (its preview resampled from the press's averaged-down pixels, then drawn into the view), against 22–34 before. The cost moved to the ends, where rule 4 puts it: a Move's press samples what's below and above (about 18 ms at 4096², from 11), its release flattens what the drag covered once (about 28 ms for a canvas-sized layer); a resize's release is the full resample, as before (85 ms plain, 150 ms with HSL at 4096²). A Move's longest gap (18–23 ms) is one move in 120, inside p95. Nothing else changed: the brushes, Smudge and the pan read as after [178], to within the run-to-run spread.
+
+**Before [179]** (`zyme-z 0.42.0`, after [178]: the view at its own pixels, paced frames). A run to run spread of about 2 ms at p95 (a second run: Blur 4096² plain 16.5, HSL 15.8).
+
 
 | Gesture | Document | Press | p50 | p95 | Max | Z p50 | Z p95 | Release | 60 fps |
 |---|---|---|---|---|---|---|---|---|---|
@@ -108,40 +145,8 @@ Both tables: `zyme-z --bench`, release, **Qt offscreen (no display)**: Z and Qt'
 
 Read: the handoff is gone from every gesture. Blur, Noise, Erase and the pan hold 60 fps at 4096²; what's left of a brush's frame is its dabs (a 4096² Blur or Noise move stamps for about 14 ms by itself, so it sits near the line). Smudge's own stamping (about 21 ms a move at 4096²) keeps it out. Move and Resize halved but still flatten the moving layer whole each frame (rule 3, next). With paced frames, Z's work per frame grows (more moves land in each) while the gap per move falls: a frame now comes about every sixteenth move. The pan costs Z 2.5–3.5 ms a frame: the view is sampled again from the halvings (before, Qt moved the image it had, scaling all of it each paint).
 
-**Before [178]** (`zyme-z 0.41.0`, [177]'s run: the whole canvas handed over each frame, zero-delay frames):
 
-| Gesture | Document | Press | p50 | p95 | Max | Z p50 | Z p95 | Release | 60 fps |
-|---|---|---|---|---|---|---|---|---|---|
-| Blur | 2048² plain | 47.2 | 3.0 | 14.6 | 18.3 | 3.7 | 12.2 | 3.2 | yes |
-| Noise | 2048² plain | 29.1 | 2.9 | 11.8 | 17.8 | 3.8 | 8.4 | 2.9 | yes |
-| Erase | 2048² plain | 8.1 | 4.7 | 7.6 | 13.3 | 1.2 | 4.9 | 2.7 | yes |
-| Smudge | 2048² plain | 6.3 | 5.0 | 19.6 | 22.1 | 11.2 | 18.7 | 2.5 | no |
-| Move | 2048² plain | 3.1 | 7.7 | 17.0 | 24.3 | 7.0 | 9.9 | 1.9 | no |
-| Resize | 2048² plain | 8.7 | 11.4 | 31.2 | 32.4 | 11.7 | 24.3 | 24.6 | no |
-| Pan | 2048² plain | 0.3 | 1.1 | 6.4 | 6.6 | 0.0 | 0.0 | 0.3 | yes |
-| Blur | 2048² HSL | 45.6 | 2.9 | 12.8 | 18.6 | 3.8 | 8.6 | 5.7 | yes |
-| Noise | 2048² HSL | 39.8 | 2.9 | 12.4 | 14.4 | 3.7 | 9.1 | 5.7 | yes |
-| Erase | 2048² HSL | 15.2 | 4.8 | 7.7 | 11.9 | 4.6 | 5.0 | 5.3 | yes |
-| Smudge | 2048² HSL | 11.5 | 5.0 | 16.9 | 22.7 | 11.9 | 15.1 | 6.5 | no |
-| Move | 2048² HSL | 1.9 | 5.8 | 20.9 | 21.7 | 6.0 | 12.5 | 2.2 | no |
-| Resize | 2048² HSL | 14.1 | 21.8 | 31.1 | 35.3 | 12.9 | 23.8 | 34.1 | no |
-| Pan | 2048² HSL | 0.5 | 1.1 | 6.2 | 7.9 | 0.0 | 0.0 | 0.6 | yes |
-| Blur | 4096² plain | 142.6 | 1.3 | 28.1 | 32.8 | 12.7 | 13.0 | 10.9 | no |
-| Noise | 4096² plain | 113.2 | 1.3 | 28.7 | 30.6 | 12.8 | 13.6 | 12.6 | no |
-| Erase | 4096² plain | 33.2 | 2.2 | 40.4 | 42.6 | 22.6 | 25.6 | 10.0 | no |
-| Smudge | 4096² plain | 24.7 | 33.8 | 40.2 | 40.9 | 37.9 | 44.0 | 9.2 | no |
-| Move | 4096² plain | 11.0 | 23.6 | 62.4 | 63.7 | 24.4 | 44.8 | 7.2 | no |
-| Resize | 4096² plain | 28.0 | 49.3 | 68.9 | 72.5 | 32.0 | 51.8 | 76.4 | no |
-| Pan | 4096² plain | 0.2 | 1.1 | 6.8 | 7.4 | 0.0 | 0.0 | 0.3 | yes |
-| Blur | 4096² HSL | 160.9 | 1.3 | 28.1 | 29.1 | 12.8 | 13.0 | 24.4 | no |
-| Noise | 4096² HSL | 136.5 | 1.4 | 27.9 | 28.4 | 12.7 | 13.0 | 25.6 | no |
-| Erase | 4096² HSL | 63.4 | 2.8 | 40.4 | 42.4 | 22.4 | 25.4 | 23.9 | no |
-| Smudge | 4096² HSL | 60.0 | 33.6 | 39.8 | 52.2 | 37.4 | 43.4 | 22.9 | no |
-| Move | 4096² HSL | 11.5 | 24.4 | 63.6 | 80.8 | 24.4 | 46.0 | 6.8 | no |
-| Resize | 4096² HSL | 40.3 | 31.6 | 69.3 | 72.5 | 32.0 | 52.4 | 161.8 | no |
-| Pan | 4096² HSL | 0.6 | 1.1 | 8.1 | 9.2 | 0.0 | 0.0 | 0.6 | yes |
-
-Read (then): at 4096² no gesture but the pan holds 60 fps even on the dev box, offscreen. A brush's p95 (28–40 ms) is about twice Z's own work (13–26 ms): the rest is the Qt handoff of the whole canvas (rule 2). Move and Resize spend 24–52 ms in Z itself (rule 3, rule 4). Blur's and Noise's presses take 110–160 ms at 4096² (rule 6). The pan is cheap because it hands over no new image: Qt scales the one it has.
+[177]'s first run (`zyme-z 0.41.0`, the whole canvas handed to Qt each frame) is in this file's history (#308): at 4096² no gesture but the pan held 60 fps, a Move's p95 was 62–64 ms and a resize's 69.
 
 ### Surface Laptop 3
 
@@ -155,17 +160,17 @@ The table later issues update: a gesture's line changes when an issue moves it.
 |---|---|---|---|---|
 | Brush strokes (Blur, Noise, Erase) | not measured | 5–16 ms (was 28–40) | a 4096² Blur's or Noise's own dabs, near the line | [178] #303 |
 | Smudge | not measured | 27 ms (was 40) | its own dabs, four times as many | [178] #303 |
-| Move | not measured | 28–31 ms (was 62–64) | a full-canvas flatten each frame | [178] #303 |
-| Resize | not measured | 33–34 ms (was 69) | the preview enlarged to full size, and its flatten | [178] #303 |
+| Move | not measured | 4–5 ms (was 28–31) | — (the press, 17–19 ms, and the release, 28 ms, carry the full-resolution work) | [179] #304 |
+| Resize | not measured | 7–8 ms (was 33–34) | — (its release resamples at full size: 85–150 ms) | [179] #304 |
 | Pan | not measured | 5–6 ms (was 7–8) | — | [178] #303 |
-| Turn, distort, warp | not measured | not in the benchmark | the preview enlarged to full size | — |
+| Turn, distort, warp | not measured | not in the benchmark | — (drawn at the view's pixels as a resize is, [179]) | [179] #304 |
 
 ## 7. MVP
 
-Built ([177], #302): the timing log (`zyme_canvas::perf`, opened by Z with `ZYME_PERF=1`), `zyme-z --bench`, and this file. [178] (#303): rule 2 (the view at its own pixels, `zyme_canvas::view`) and rule 5 (paced frames, `zyme_canvas::pace`) for every canvas app. Next: the Surface's table, then the fixes the rules call for, each with its gesture's line in §6 updated and a timing test.
+Built ([177], #302): the timing log (`zyme_canvas::perf`, opened by Z with `ZYME_PERF=1`), `zyme-z --bench`, and this file. [178] (#303): rule 2 (the view at its own pixels, `zyme_canvas::view`) and rule 5 (paced frames, `zyme_canvas::pace`) for every canvas app. [179] (#304): rule 4 for the drags (Move, resize, turn, distort, warp at the view's pixels, `zyme_canvas::overlay`, flattened once on release). Next: the Surface's table, then the fixes the rules call for, each with its gesture's line in §6 updated and a timing test.
 
 ## 8. Connects to
 
-- `crates/zyme-canvas/src/perf.rs` (the timings), `crates/zyme-canvas/src/glue.rs` (the rows), `crates/zyme-canvas/src/view.rs` (the canvas on screen), `crates/zyme-canvas/src/pace.rs` (frame pacing), `crates/zyme-z/src/perf.rs` (the log's file and the benchmark).
+- `crates/zyme-canvas/src/perf.rs` (the timings), `crates/zyme-canvas/src/glue.rs` (the rows), `crates/zyme-canvas/src/view.rs` (the canvas on screen), `crates/zyme-canvas/src/overlay.rs` (drags at the view's pixels), `crates/zyme-canvas/src/pace.rs` (frame pacing), `crates/zyme-z/src/perf.rs` (the log's file and the benchmark).
 - `core/canvas.md` (the canvas's own measurements: `adjustment_timing`, `move_timing`), `core/drag-and-drop.md` §6.10 (Z's frame times through Qt, `frame_times_at_4096`), `apps/z.md`.
 - `CONTEXT.md` §2.10 (the core runs on cheap hardware), §4.5 (every app on Slint's Qt backend, canvases drawn on the CPU).

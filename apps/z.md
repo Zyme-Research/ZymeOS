@@ -173,6 +173,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - New adjustment layers cover the whole canvas or the selection; Hide all by Alt + click or Mod + I (#257, [155], 0.34.0).
 - A timing log (`ZYME_PERF=1`) and `zyme-z --bench`, its gestures' frame times as a table (#302, [177], 0.41.0; `core/performance.md`).
 - The canvas on screen at its own pixels, sampled from the flatten's halvings, pixels as squares past 100%, and paced frames (#303, [178], 0.42.0).
+- Move, resize, turn, distort and warp drawn at the view's pixels while dragged, flattened at full resolution once on release (#304, [179], 0.43.0; `core/canvas.md`).
 
 ### Gaps
 

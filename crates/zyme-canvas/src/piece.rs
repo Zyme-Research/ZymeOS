@@ -13,6 +13,7 @@ use zyme_format::{Adjust, Area, Blend, Document, Effect, Layer, LayerProps, Mask
 use crate::history::{Cap, Change, History, Snapshot, Step};
 use crate::mask;
 use crate::mirror::{Flip, Links, Mirror, Twin};
+use crate::overlay::{self, Overlay, Standing};
 use crate::perf;
 use crate::rect::Rect;
 use crate::reveal::{premultiply, unpremultiply};
@@ -105,6 +106,13 @@ pub struct Piece {
     /// drawn exactly again once it's let go, as `effected`'s is.
     above_of: Option<usize>,
     above_covers: Rect,
+    /// A Move's, resize's, turn's, distort's or warp's drag shown at the
+    /// view's pixels ([179], `overlay`), while it runs: the flatten waits
+    /// for the release, and what's changed (`dirty`) gathers till then.
+    overlay: Option<Overlay>,
+    /// Drags may be shown as an overlay: on, but for the tests that
+    /// compare with the flatten every frame.
+    pub(crate) overlays: bool,
     /// Each layer's pixels as an image of their own, by index, made when the
     /// layer first hangs off the canvas and again after its pixels change:
     /// what shows of it past the edge, under the crop matte. Each with the
@@ -382,6 +390,8 @@ impl Piece {
             above: Layer::new(String::new(), RgbaImage::new(0, 0)),
             above_of: None,
             above_covers: Rect::sized(0, 0, 0, 0),
+            overlay: None,
+            overlays: true,
             loose: Vec::new(),
             landed: None,
             grown: None,
@@ -919,9 +929,70 @@ impl Piece {
     pub(crate) fn drop_below(&mut self) {
         self.below_of = None;
         self.above_of = None;
+        self.end_overlay();
         // What was drawn from an averaged-down effect is drawn exactly.
         self.effected = None;
         self.exact = self.exact.union(std::mem::replace(&mut self.coarse, Rect::sized(0, 0, 0, 0)));
+    }
+
+    /// Shows the drag under way as an overlay ([179], `overlay`): the
+    /// layers it moves (the current one, or a group's) drawn at the view's
+    /// pixels over a picture of what's below them (the flatten `below`,
+    /// held already) and under the layers above, sampled once, here. Not
+    /// while the mask is viewed alone, while Mirror's twins follow a
+    /// Move, or with a layer transformed the old way ([123]): those drags
+    /// flatten every frame, as before. `eager`: the moving layers show as
+    /// they are (a Move), so their pictures are made now too. True if it's
+    /// shown so.
+    pub(crate) fn hold_overlay(&mut self, eager: bool) -> bool {
+        self.overlay = None;
+        let moving = self.gesture_layers();
+        let Some(lowest) = moving.iter().copied().min() else { return false };
+        if !self.overlays || self.viewing_mask() || self.below_of != Some(lowest) {
+            return false;
+        }
+        if moving.iter().any(|&index| !self.twins_of(index).is_empty()) {
+            return false;
+        }
+        if !overlay::fits(&self.doc.layers, lowest, &moving) {
+            return false;
+        }
+        // Anything left to flatten from before the press is flattened now,
+        // so the drag's own changes are all the release has to.
+        self.flush();
+        let started = perf::start();
+        self.overlay =
+            Some(Overlay::new(&self.doc.layers, (lowest, &moving), &self.below, self.size(), self.sight(), eager));
+        perf::add(perf::Phase::Preview, started);
+        true
+    }
+
+    /// A drag is shown as an overlay.
+    pub(crate) fn overlaid(&self) -> bool {
+        self.overlay.is_some()
+    }
+
+    /// The preview standing in layer `index` in a drag's overlay, and
+    /// whether it's through the layer's adjustment already.
+    #[cfg(test)]
+    pub(crate) fn preview(&self, index: usize) -> Option<(&RgbaImage, bool)> {
+        self.overlay.as_ref().and_then(|overlay| overlay.preview(index))
+    }
+
+    /// `standing` stands in layer `index` from the next frame, while its
+    /// drag is shown as an overlay: its preview, where it's shown to be
+    /// (`rect_of`, the handles), and past the canvas's edge (`overhang`,
+    /// from `repixeled_as_at`).
+    pub(crate) fn stand(&mut self, index: usize, standing: Standing) {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.stand(index, standing);
+        }
+    }
+
+    /// The overlay ends: the view goes back to the flatten, which the next
+    /// redraw brings up to date where the drag went.
+    pub(crate) fn end_overlay(&mut self) {
+        self.overlay = None;
     }
 
     /// Stops using `above`; what was drawn from it is drawn exactly once
@@ -965,6 +1036,9 @@ impl Piece {
         // The mask's view covers the canvas, so any change redraws it whole.
         let area = if self.viewing_mask { Rect::sized(0, 0, self.doc.width, self.doc.height) } else { area };
         self.dirty = self.dirty.union(area);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.due = true;
+        }
     }
 
     /// Shows the current layer's mask alone (`on`), or the piece again.
@@ -2302,6 +2376,10 @@ impl Piece {
     /// Where layer `index` covers the canvas; empty if there's no such
     /// layer. An adjustment layer ([133]) covers the whole canvas.
     pub(crate) fn rect_of(&self, index: usize) -> Rect {
+        // Where a drag's preview stands in it ([179]).
+        if let Some(rect) = self.overlay.as_ref().and_then(|overlay| overlay.standing(index)) {
+            return rect;
+        }
         match self.doc.layers.get(index) {
             None => Rect::sized(0, 0, 0, 0),
             Some(layer) if layer.is_adjustment() => self.bounds(),
@@ -2441,13 +2519,15 @@ impl Piece {
     pub fn overhang(&mut self) -> Vec<Overhang> {
         self.loose.resize(self.doc.layers.len(), None);
         let canvas = self.bounds();
+        // Where each is shown to be: a drag's preview's rectangle ([179]).
+        let rects: Vec<Rect> = (0..self.doc.layers.len()).map(|index| self.rect_of(index)).collect();
         self.doc
             .layers
             .iter()
             .zip(&mut self.loose)
-            .filter(|(layer, _)| layer.props.visible && layer.props.opacity > 0.0)
-            .filter_map(|(layer, loose)| {
-                let at = Rect::sized(layer.props.x, layer.props.y, layer.pixels().width(), layer.pixels().height());
+            .zip(rects)
+            .filter(|((layer, _), _)| layer.props.visible && layer.props.opacity > 0.0 && !layer.is_adjustment())
+            .filter_map(|((layer, loose), at)| {
                 if at.is_empty() || canvas.union(at) == canvas {
                     return None;
                 }
@@ -2565,6 +2645,19 @@ impl Piece {
     /// from elsewhere (`look`): what changed flattened, then the view
     /// sampled again where that reaches, or whole for a new sight ([178]).
     pub fn redraw(&mut self) -> Option<Shown> {
+        if self.overlay.is_some() {
+            return self.redraw_overlay();
+        }
+        self.flush();
+        let started = perf::start();
+        let shown = self.view.show(&self.flat, self.sight());
+        perf::add(perf::Phase::Paint, started);
+        shown
+    }
+
+    /// What's changed since the view was last drawn, flattened, and the
+    /// view's levels marked stale there.
+    fn flush(&mut self) {
         // A change under a blur adjustment layer spreads as far as it
         // reaches ([133]); with none, nothing grows.
         let spread = reach(&self.doc.layers);
@@ -2577,9 +2670,33 @@ impl Piece {
             self.view.changed(changed);
             perf::add(perf::Phase::Flatten, started);
         }
-        let started = perf::start();
-        let shown = self.view.show(&self.flat, self.sight());
-        perf::add(perf::Phase::Paint, started);
+    }
+
+    /// A drag's frame, shown as an overlay ([179]): made again first if
+    /// the canvas is seen from elsewhere (a wheel turn mid-drag), and
+    /// drawn only if something moved since the last.
+    fn redraw_overlay(&mut self) -> Option<Shown> {
+        let sight = self.sight();
+        let old = self.overlay.take()?;
+        let mut overlay = if old.sight == sight {
+            old
+        } else {
+            let lowest = old.moving().into_iter().min().unwrap_or(0);
+            let moving = old.moving();
+            let mut overlay = Overlay::new(&self.doc.layers, (lowest, &moving), &self.below, self.size(), sight, true);
+            overlay.carry(old);
+            overlay.due = true;
+            overlay
+        };
+        let shown = overlay.due.then(|| {
+            let covers = overlay.covers();
+            let frame = overlay.compose(&self.doc.layers);
+            let started = perf::start();
+            let shown = self.view.show_overlay(frame, covers);
+            perf::add(perf::Phase::Paint, started);
+            shown
+        });
+        self.overlay = Some(overlay);
         shown
     }
 

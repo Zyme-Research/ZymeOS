@@ -115,6 +115,7 @@ A canvas and a layer list. Import drops a random image from the input folder as 
 - On Slint's Qt backend (#176, [115]).
 - Pixel-fine Noise grain, replacing #96's 4 × 4 cells (#211, [128], 0.11.2).
 - The canvas on screen at its own pixels, paced (#303, [178], 0.12.1, through `zyme-canvas`).
+- Warp and resize drawn at the view's pixels while dragged, flattened once on release (#304, [179], 0.12.2, through `zyme-canvas`).
 
 ### Gaps
 

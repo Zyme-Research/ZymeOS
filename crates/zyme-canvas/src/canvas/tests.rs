@@ -785,7 +785,9 @@ fn a_warp_previews_at_the_zoom_and_commits_the_full_warp() {
             assert!(studio.frame().is_some());
         }
         let during = studio.piece.layer_rect();
-        let preview = studio.piece.layer().map(|l| l.pixels().clone()).expect("a layer");
+        // The preview stands in the layer in the drag's overlay ([179]).
+        let current = studio.piece.current().expect("a layer");
+        let preview = studio.piece.preview(current).map(|(p, _)| p.clone()).expect("a preview");
         studio.release();
 
         let mut lattice = Lattice::new(before.width(), before.height());
@@ -816,7 +818,10 @@ fn a_warp_previews_only_the_view() {
     assert!(studio.stroke.is_some());
     studio.moved(x + 10.0, y + 10.0);
     studio.frame();
-    let opaque = |studio: &Studio| studio.piece.layer().map_or(0, |l| l.pixels().pixels().filter(|p| p[3] > 0).count());
+    let opaque = |studio: &Studio| {
+        let current = studio.piece.current().expect("a layer");
+        studio.piece.preview(current).map_or(0, |(p, _)| p.pixels().filter(|p| p[3] > 0).count())
+    };
     let seen = opaque(&studio);
     assert!(seen > 0 && seen < 400_000, "{seen} pixels drawn of a million");
     assert!(studio.view_moved(), "a zoom out asks for a frame");
@@ -1032,7 +1037,8 @@ fn a_resize_previews_at_the_zoom_and_commits_full_resolution() {
         assert!(studio.frame().is_some());
         let during = studio.piece.layer_rect();
         assert_eq!(during, Rect { x1: at.x1 + 90, y1: at.y1 + 60, ..at }, "at {zoom}×");
-        let preview = studio.piece.layer().map(|l| l.pixels().clone()).expect("a layer");
+        let current = studio.piece.current().expect("a layer");
+        let preview = studio.piece.preview(current).map(|(p, _)| p.clone()).expect("a preview");
         assert!(studio.previewing(), "a save waits for the release");
         studio.pointer_up();
         assert_eq!(studio.piece.layer_rect(), during, "at {zoom}×: no settle-pop");
@@ -1078,7 +1084,9 @@ fn a_resize_previews_an_adjusted_layer_adjusted_once() {
         assert!(studio.frame().is_some());
         let layer = studio.piece.layer().expect("a layer");
         assert_eq!(layer.props.adjust, adjust, "the adjustment stays");
-        assert!(*layer.adjusted() == *layer.pixels(), "at {zoom}×: the preview isn't adjusted again");
+        let current = studio.piece.current().expect("a layer");
+        let (preview, through) = studio.piece.preview(current).expect("a preview");
+        assert!(through, "at {zoom}×: the preview isn't adjusted again");
         if zoom >= 1.0 {
             // At 1× the preview is the adjusted pixels resampled, where
             // it's in the view.
@@ -1089,9 +1097,8 @@ fn a_resize_previews_an_adjusted_layer_adjusted_once() {
                 let (cx, cy) = ((during.x0 + x as i32) as f32, (during.y0 + y as i32) as f32);
                 cx >= vx0 && cy >= vy0 && cx + 1.0 <= vx1 && cy + 1.0 <= vy1
             };
-            let pixels = layer.pixels();
             assert!(
-                pixels.enumerate_pixels().filter(|&(x, y, _)| seen(x, y)).all(|(x, y, p)| p == want.get_pixel(x, y))
+                preview.enumerate_pixels().filter(|&(x, y, _)| seen(x, y)).all(|(x, y, p)| p == want.get_pixel(x, y))
             );
         }
         studio.pointer_up();
@@ -1105,7 +1112,8 @@ fn a_resize_previews_an_adjusted_layer_adjusted_once() {
 /// A Move holds the layers under what it moves flat, and the plain ones
 /// over it flat as one picture, for a layer alone and for a group
 /// ([162]): a frame is within rounding of the flatten, and once let go
-/// the view is the flatten exactly.
+/// the view is the flatten exactly. As a drag is where there's no
+/// overlay ([179]).
 #[test]
 fn a_move_holds_the_layers_under_and_over_it() {
     let mut rng = fastrand::Rng::with_seed(162);
@@ -1116,6 +1124,7 @@ fn a_move_holds_the_layers_under_and_over_it() {
     };
     for group in [false, true] {
         let mut studio = undoable(Cap::DEFAULT);
+        studio.piece.overlays = false;
         studio.camera.set_view(900.0, 800.0);
         studio.tool = Kind::Move;
         for (i, at) in [(500, 700), (550, 750), (600, 800), (650, 850)].into_iter().enumerate() {
@@ -4610,5 +4619,198 @@ fn move_timing() {
         studio.piece.pick(6);
         let (press, group, release) = time(&mut studio, middle, (10.0, 12.0));
         eprintln!("{named}: group move press {press:.0} ms, {group:.1} ms a frame, release {release:.0} ms");
+    }
+}
+
+/// [179]'s stack, 1800 × 1400, fitted in a 900 × 800 view (about 45%, so
+/// the overlay's pictures are averaged down): a noisy opaque paper and a
+/// part-clear layer under the current one; the current one, part-clear,
+/// with its own HSL and a mask that hides its left third; over it a
+/// plain layer at 70%, one in Screen, and a Hue/Saturation adjustment
+/// layer whose mask shows it on the right half only. Transforms and
+/// adjustment layers on, undo on; drags shown as an overlay or not.
+fn overlay_studio(overlays: bool) -> Studio {
+    let mut studio = Canvas::new(&Kind::ALL, Counted::default(), (1800, 1400)).with_undo(Cap::DEFAULT);
+    studio.adjustments = true;
+    studio.transforms = true;
+    studio.piece.overlays = overlays;
+    studio.camera.set_view(900.0, 800.0);
+    studio.camera.fit();
+    let mut rng = fastrand::Rng::with_seed(179);
+    let mut noisy = |width: u32, height: u32, clear: bool| {
+        RgbaImage::from_fn(width, height, |x, y| {
+            let alpha = if clear { (x * 7 + y * 3) as u8 | 0x40 } else { 255 };
+            image::Rgba([rng.u8(..), (x / 4) as u8, (y / 3) as u8, alpha])
+        })
+    };
+    let layers = [
+        ("paper", noisy(1800, 1400, false), (0, 0), Blend::Normal, 1.0),
+        ("under", noisy(700, 500, true), (300, 200), Blend::Normal, 1.0),
+        ("moving", noisy(800, 600, true), (500, 400), Blend::Normal, 1.0),
+        ("over", noisy(400, 300, true), (900, 700), Blend::Normal, 0.7),
+        ("screen", noisy(300, 300, false), (400, 800), Blend::Screen, 1.0),
+    ];
+    for (name, pixels, at, blend, opacity) in layers {
+        studio.piece.place(name.to_owned(), pixels, String::new());
+        let layer = studio.piece.layer_mut().expect("placed");
+        (layer.props.x, layer.props.y) = at;
+        (layer.props.blend, layer.props.opacity) = (blend, opacity);
+    }
+    assert!(studio.add_adjustment(HSV, false));
+    if let Some(mask) = studio.piece.layer_mut().and_then(|layer| layer.mask.as_mut()) {
+        let width = mask.pixels().width();
+        mask.pixels_mut()
+            .enumerate_pixels_mut()
+            .for_each(|(x, _, value)| value.0 = [if x < width / 2 { 0 } else { 255 }]);
+    }
+    studio.piece.choose(2);
+    assert!(studio.piece.add_mask(None, false));
+    if let Some(layer) = studio.piece.layer_mut() {
+        layer.props.adjust = zyme_format::Adjust::hsl(40.0, -20.0, 5.0);
+        if let Some(mask) = layer.mask.as_mut() {
+            mask.pixels_mut()
+                .enumerate_pixels_mut()
+                .for_each(|(x, _, value)| value.0 = [if x < 266 { 0 } else { 255 }]);
+        }
+    }
+    assert!(shows_the_flatten(&mut studio));
+    studio
+}
+
+/// The gestures [179] shows as an overlay, each with its frames as the
+/// window has them.
+#[derive(Clone, Copy, Debug)]
+enum Drag {
+    Move,
+    Group,
+    Resize,
+    Turn,
+    Distort,
+    Warp,
+}
+
+/// `drag` on `studio`, a frame after each step; the last frame shown.
+/// `during` sees the studio mid-drag.
+fn drag(studio: &mut Studio, drag: Drag, during: &mut impl FnMut(&mut Studio)) -> Option<Shown> {
+    let mut last = None;
+    let step = |studio: &mut Studio, last: &mut Option<Shown>| {
+        if let Some(shown) = studio.frame() {
+            *last = Some(shown);
+        }
+    };
+    match drag {
+        Drag::Move | Drag::Group => {
+            studio.tool = Kind::Move;
+            if let Drag::Group = drag {
+                assert!(studio.piece.pick(4));
+            }
+            studio.press(900.0, 700.0);
+            for i in 1..=4 {
+                studio.moved(900.0 + 31.0 * i as f32, 700.0 - 19.0 * i as f32);
+                step(studio, &mut last);
+            }
+        }
+        Drag::Resize | Drag::Turn | Drag::Distort => {
+            studio.tool = Kind::Move;
+            let quad = studio.quad().expect("corners");
+            let zoom = studio.camera.zoom();
+            let (x, y, command, by) = match drag {
+                Drag::Resize => (quad[2].0, quad[2].1, false, (130.0, 90.0)),
+                Drag::Distort => (quad[2].0, quad[2].1, true, (60.0, -45.0)),
+                _ => {
+                    let (cx, cy) = transform::centre(&quad);
+                    let (kx, ky) = quad[1];
+                    let length = (kx - cx).hypot(ky - cy);
+                    let reach = (length + 20.0 / zoom) / length;
+                    (cx + (kx - cx) * reach, cy + (ky - cy) * reach, false, (0.0, 120.0))
+                }
+            };
+            let (sx, sy) = studio.camera.to_screen(x, y);
+            studio.pointer_down(sx, sy, command);
+            assert!(studio.posing() || studio.scaling().is_some(), "{drag:?} taken");
+            for i in 1..=3 {
+                let t = i as f32 / 3.0;
+                studio.pointer_moved(sx + by.0 * zoom * t, sy + by.1 * zoom * t);
+                step(studio, &mut last);
+            }
+        }
+        Drag::Warp => {
+            studio.tool = Kind::Warp;
+            let (x, y) = (500.0 + 800.0 / 3.0, 400.0 + 600.0 / 3.0);
+            studio.press(x, y);
+            for i in 1..=3 {
+                studio.moved(x + 25.0 * i as f32, y + 15.0 * i as f32);
+                step(studio, &mut last);
+            }
+        }
+    }
+    during(studio);
+    if studio.stroke.is_some() {
+        studio.release();
+    } else {
+        studio.pointer_up();
+    }
+    last
+}
+
+const DRAGS: [Drag; 6] = [Drag::Move, Drag::Group, Drag::Resize, Drag::Turn, Drag::Distort, Drag::Warp];
+
+/// [179]'s check: a drag shown as an overlay ends exactly as one that
+/// flattened every frame did: the same layers (pixels, place, mask), the
+/// same flatten, which is the document's, and the view the flatten's,
+/// sampled whole again. During it, the flatten itself isn't touched.
+/// Undo takes it back as before.
+#[test]
+fn a_drag_shown_as_an_overlay_ends_as_before() {
+    for kind in DRAGS {
+        let mut shown = overlay_studio(true);
+        let mut flattened = overlay_studio(false);
+        let before = shown.piece.flat().clone();
+        let mut held = false;
+        drag(&mut shown, kind, &mut |studio| {
+            held = studio.piece.overlaid() && *studio.piece.flat() == before;
+        });
+        assert!(held, "{kind:?}: shown as an overlay, the flatten untouched till the release");
+        drag(&mut flattened, kind, &mut |studio| assert!(!studio.piece.overlaid()));
+        for (a, b) in shown.piece.doc.layers.iter().zip(&flattened.piece.doc.layers) {
+            assert!(a.pixels() == b.pixels(), "{kind:?}: {}'s pixels", a.props.name);
+            assert_eq!((&a.props, &a.mask, a.effect), (&b.props, &b.mask, b.effect), "{kind:?}");
+        }
+        let view = shown.redraw().expect("the view, drawn from the flatten again");
+        flattened.redraw();
+        assert!(shown.piece.flat() == flattened.piece.flat(), "{kind:?}: the same flatten");
+        assert!(shows_the_flatten(&mut shown), "{kind:?}: the document's");
+        let sight = shown.sight().expect("a view");
+        let fresh = crate::view::View::new().show(shown.piece.flat(), sight).expect("fresh");
+        let pixels = |shown: &Shown| shown.image.to_rgb8().expect("rgb").as_slice().to_vec();
+        assert!(pixels(&view) == pixels(&fresh), "{kind:?}: the view is the flatten's");
+        assert!(shown.undo() && flattened.undo(), "{kind:?}: one step");
+        assert!(shows_the_flatten(&mut shown) && *shown.piece.flat() == before, "{kind:?}: undone");
+    }
+}
+
+/// While it's dragged, the overlay looks like the result: each frame is
+/// within a few levels of the frame that flattened at full resolution
+/// (the averaged-down pictures and the preview's filter part them, at
+/// edges most), the Hue/Saturation layer over the moving one applied.
+/// Measured: a mean of 0.9–1.1 levels of 255, 99% within 6–7.
+#[test]
+fn an_overlay_looks_like_the_flatten() {
+    for kind in [Drag::Move, Drag::Group, Drag::Resize, Drag::Turn, Drag::Warp] {
+        let overlay = drag(&mut overlay_studio(true), kind, &mut |_| {}).expect("frames");
+        let flattened = drag(&mut overlay_studio(false), kind, &mut |_| {}).expect("frames");
+        assert_eq!(overlay.at, flattened.at);
+        let (a, b) = (overlay.image.to_rgb8().expect("rgb"), flattened.image.to_rgb8().expect("rgb"));
+        assert_eq!((a.width(), a.height()), (b.width(), b.height()));
+        let mut differences: Vec<u8> = a
+            .as_slice()
+            .iter()
+            .zip(b.as_slice())
+            .flat_map(|(a, b)| [a.r.abs_diff(b.r), a.g.abs_diff(b.g), a.b.abs_diff(b.b)])
+            .collect();
+        let mean = differences.iter().map(|&d| f64::from(d)).sum::<f64>() / differences.len() as f64;
+        differences.sort_unstable();
+        let p99 = differences[differences.len() * 99 / 100];
+        assert!(mean < 2.0 && p99 <= 12, "{kind:?}: mean {mean:.2}, 99% within {p99}");
     }
 }
