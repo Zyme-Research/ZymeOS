@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [171] #292 — Install to disk: Calamares on the live ISO, fixed user with autologin, optional LUKS, Secure Boot (2026-11-08)
+What: the live ISO gets "Install Zyme OS" in the start menu: Calamares (new `zyme-installer` config package, live only) copies the live squashfs to a disk with Erase disk or Manual, an optional LUKS root and shim + signed GRUB, then creates `user` with tty1 autologin and removes itself and the live packages.
+Where: feature/171-calamares-installer
+Choices:
+- Root via `sudo env QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=<full socket path> calamares -c /usr/share/zyme-installer`: no polkit agent in the session for pkexec, and the live user's sudo is passwordless. `-c` keeps Zyme's settings, module configs and branding one set apart from Debian's `/etc/calamares`; `calamares-settings-debian` is still installed for its `dpkg-unsafe-io` jobs.
+- The user, hostname, autologin drop-in, SSH host keys and UEFI removable path are one script (`usr/lib/zyme-installer/setup-target`, a `shellprocess` job) rather than the users module, which needs its page. `user` has no password and passwordless sudo (`/etc/sudoers.d/zyme`).
+- No swap; LUKS1 with the key file in the initramfs, as Debian's settings, so GRUB asks once. GRUB's id and menu name stay Debian's (`EFI/debian`, "Debian GNU/Linux"), so the signed GRUB finds its config and the GRUB packages keep it updated; shim also goes on `EFI/BOOT` (`force_efi_extra_removable`).
+- Calamares 3.3.14 has no setting to hide Alongside and Replace: on an empty disk only Erase and Manual show, but on a disk with partitions it still offers them.
+- `zvm bare [ISO]` boots the ISO beside a fresh blank disk (SSH 2225, so it runs beside `zvm live`) and `zvm bare-run` boots that disk alone (2224); `ZVM_HEADLESS=1` keeps QEMU's window off the host.
+Files: build/meta/zyme-installer/, build/live/config/package-lists/zyme.list.chroot, vm/zvm, vm/README.md, core/distro.md, components.md
+
 ## [170] #290 — Build: amd64 only; no arm64 builds or ISOs until the 1.0 public release (2026-11-07)
 What: the author's ruling recorded: builds, ISOs and releases are amd64 only until 1.0; `zbuild`'s arm64 recipe stays, unused.
 Where: fix/170-amd64-only

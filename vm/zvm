@@ -7,12 +7,17 @@
 #   zvm snapshot N  save the disk state under name N   (VM must be off)
 #   zvm restore N   roll the disk back to snapshot N   (VM must be off)
 #   zvm reset       delete the disk and UEFI vars, start over
-#   zvm screenshot  save the running VM's screen to vm/images/screen.png (add 'live' for the live VM)
+#   zvm screenshot  save the running VM's screen to vm/images/screen.png (add 'live',
+#                   'bare' or 'bare-run' for those VMs)
 #   zvm live [ISO]  boot a Zyme live ISO with no disk, like a USB stick in a bare
 #                   machine (default: newest amd64 dist/zyme-os-*.iso; ssh on port 2223)
+#   zvm bare [ISO]  the same, beside a blank disk (images/bare.qcow2, made anew each time)
+#                   to install Zyme OS onto; ssh on port 2225
+#   zvm bare-run    boot that disk alone, as the installed machine; ssh on port 2224
 #
 # Env: ZVM_MEM (default 8G), ZVM_CPUS (default 4), ZVM_DISK_SIZE (default 32G),
 #      ZVM_GL=0 to fall back to plain virtio-vga if host GL misbehaves,
+#      ZVM_HEADLESS=1 for no window (drive it with screenshot and the monitor socket),
 #      ZVM_VENUS=1 to try Vulkan passthrough (experimental on NVIDIA).
 
 set -euo pipefail
@@ -30,6 +35,8 @@ MEM="${ZVM_MEM:-8G}"
 CPUS="${ZVM_CPUS:-4}"
 DISK_SIZE="${ZVM_DISK_SIZE:-32G}"
 SSH_PORT=2222
+BARE_DISK="$IMAGES/bare.qcow2"
+BARE_VARS="$IMAGES/OVMF_VARS.bare.fd"
 
 die() { echo "zvm: $*" >&2; exit 1; }
 
@@ -41,6 +48,10 @@ boot() {
 
   local gpu=(-device virtio-vga-gl -display gtk,gl=on,show-cursor=on)
   [[ "${ZVM_GL:-1}" == 0 ]] && gpu=(-device virtio-vga -display gtk,show-cursor=on)
+  if [[ "${ZVM_HEADLESS:-0}" == 1 ]]; then
+    gpu=(-device virtio-vga-gl -display egl-headless)
+    [[ "${ZVM_GL:-1}" == 0 ]] && gpu=(-device virtio-vga -display none)
+  fi
   # Venus: Vulkan passthrough over virtio-gpu. Needs guest RAM in shared memory.
   [[ "${ZVM_VENUS:-0}" == 1 ]] && gpu=(
     -object memory-backend-memfd,id=mem0,size="$MEM",share=on -machine memory-backend=mem0
@@ -61,6 +72,13 @@ boot() {
     "$@"
 }
 
+# The ISO to boot: $1, or the newest that isn't an arm64 one (zyme-os-DATE-amd64.iso,
+# or zyme-os-DATE.iso from before arm64 builds existed). This VM is x86.
+live_iso() {
+  LIVE_ISO="${1:-$(ls -1 "$REPO"/dist/zyme-os-*.iso 2>/dev/null | grep -v -- '-arm64\.iso$' | sort | tail -1 || true)}"
+  [[ -f "$LIVE_ISO" ]] || die "no live ISO — run: build/zbuild iso"
+}
+
 case "${1:-}" in
   install)
     [[ -n "$ISO" ]] || die "no netinst ISO in $IMAGES"
@@ -77,22 +95,43 @@ case "${1:-}" in
   restore)  qemu-img snapshot -a "${2:?name}" "$DISK" ;;
   reset)    rm -i "$DISK" "$VARS" ;;
   screenshot)
-    port=$([[ "${2:-}" == live ]] && echo 2223 || echo "$SSH_PORT")
+    case "${2:-}" in
+      live) port=2223 ;;
+      bare) port=2225 ;;
+      bare-run) port=2224 ;;
+      *) port="$SSH_PORT" ;;
+    esac
     echo "screendump $IMAGES/screen.ppm" | socat - UNIX-CONNECT:"$IMAGES/monitor-$port.sock" >/dev/null
     for _ in {1..20}; do [[ -s "$IMAGES/screen.ppm" ]] && break; sleep 0.25; done
     magick "$IMAGES/screen.ppm" "$IMAGES/screen.png" && rm "$IMAGES/screen.ppm"
     echo "$IMAGES/screen.png"
     ;;
   live)
-    # This VM is x86, so the newest ISO that isn't an arm64 one (zyme-os-DATE-amd64.iso,
-    # or zyme-os-DATE.iso from before arm64 builds existed).
-    LIVE_ISO="${2:-$(ls -1 "$REPO"/dist/zyme-os-*.iso 2>/dev/null | grep -v -- '-arm64\.iso$' | sort | tail -1 || true)}"
-    [[ -f "$LIVE_ISO" ]] || die "no live ISO — run: build/zbuild iso"
+    live_iso "${2:-}"
     # Fresh UEFI vars and no disk each time: every boot is a first boot.
     VARS="$IMAGES/OVMF_VARS.live.fd"; cp "$OVMF_VARS_TEMPLATE" "$VARS"
     DRIVES=()
     SSH_PORT=2223
     boot -cdrom "$LIVE_ISO"
     ;;
-  *)        sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+  bare)
+    # A bare machine with a blank disk and the ISO on a stick: run "Install Zyme OS".
+    # The UEFI vars are kept for bare-run, so the boot entry the install writes is used.
+    live_iso "${2:-}"
+    rm -f "$BARE_DISK"
+    qemu-img create -f qcow2 "$BARE_DISK" "$DISK_SIZE"
+    cp "$OVMF_VARS_TEMPLATE" "$BARE_VARS"
+    DISK="$BARE_DISK"; VARS="$BARE_VARS"
+    DRIVES=(-drive file="$DISK",if=virtio,format=qcow2,discard=unmap)
+    SSH_PORT=2225
+    boot -cdrom "$LIVE_ISO"
+    ;;
+  bare-run)
+    [[ -f "$BARE_DISK" ]] || die "no bare disk — run: zvm bare"
+    DISK="$BARE_DISK"; VARS="$BARE_VARS"
+    DRIVES=(-drive file="$DISK",if=virtio,format=qcow2,discard=unmap)
+    SSH_PORT=2224
+    boot
+    ;;
+  *)        sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

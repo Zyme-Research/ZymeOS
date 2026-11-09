@@ -24,3 +24,21 @@ network-manager
 # wireplumber, pipewire-pulse and pipewire-alsa; their user units are enabled
 # globally, so the live user's systemd --user starts them at login.
 pipewire-audio
+# Installing to disk (core/distro.md "Installing to disk"). zyme-installer is
+# Calamares with Zyme's settings: live only, the install removes it. The rest
+# stay in the installed system, which is a copy of this one: GRUB for UEFI
+# (grub-efi-amd64) and BIOS (grub-pc-bin, beside it; the two grub-pc/-efi
+# packages conflict), shim and the signed GRUB for Secure Boot (Debian's
+# kernel is signed already), efibootmgr, the partitioning tools, and
+# cryptsetup with its initramfs hooks so an encrypted root unlocks at boot.
+# The firmware live-build adds (firmware-iwlwifi and the rest) stays too.
+zyme-installer
+grub-efi-amd64
+grub-pc-bin
+grub-efi-amd64-signed
+shim-signed
+efibootmgr
+parted
+dosfstools
+cryptsetup
+cryptsetup-initramfs

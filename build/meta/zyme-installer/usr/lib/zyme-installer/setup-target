@@ -1,0 +1,58 @@
+#!/bin/sh
+# Runs inside the installed system (Calamares' shellprocess@zyme, chrooted),
+# after the bootloader and before the live packages are removed. It does
+# what live-config does on each live boot, once and for good: the fixed
+# user, the hostname and the tty1 autologin that starts the Zyme session.
+set -eu
+
+USER_NAME=user
+
+# The fixed user, in sudo and the groups live-config gives the live user
+# (those that exist here). No password: it logs in by itself on tty1, and
+# sudo doesn't ask (below). `sudo passwd user` sets one for SSH or tty2.
+if ! id "$USER_NAME" >/dev/null 2>&1; then
+  useradd --create-home --shell /bin/bash --comment "Zyme" "$USER_NAME"
+fi
+groups=""
+for group in sudo audio cdrom dip floppy video plugdev netdev powerdev scanner bluetooth debian-tor; do
+  getent group "$group" >/dev/null && groups="${groups:+$groups,}$group"
+done
+usermod -a -G "$groups" "$USER_NAME"
+printf '%s ALL=(ALL:ALL) NOPASSWD: ALL\n' "$USER_NAME" > /etc/sudoers.d/zyme
+chmod 0440 /etc/sudoers.d/zyme
+
+echo zyme > /etc/hostname
+cat > /etc/hosts <<'EOF'
+127.0.0.1	localhost
+127.0.1.1	zyme
+::1		localhost ip6-localhost ip6-loopback
+ff02::1		ip6-allnodes
+ff02::2		ip6-allrouters
+EOF
+
+# Autologin on tty1, where /etc/profile.d/zyme-session.sh starts the session.
+mkdir -p /etc/systemd/system/getty@tty1.service.d
+cat > /etc/systemd/system/getty@tty1.service.d/autologin.conf <<EOF
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin $USER_NAME --noclear %I \$TERM
+EOF
+
+# live-config made the SSH host keys at each boot; the squashfs has none.
+ssh-keygen -A
+
+# An encrypted root is unlocked by GRUB, and the initramfs carries a key file
+# so it isn't asked twice; keep the initramfs readable by root only (as
+# calamares-settings-debian's bootloader-config does).
+if grep -qs '^[^#]' /etc/crypttab; then
+  echo "UMASK=0077" > /etc/initramfs-tools/conf.d/initramfs-permissions
+fi
+
+# UEFI: put shim and GRUB on the removable path (EFI/BOOT/BOOTX64.EFI) too,
+# so a laptop whose firmware forgets the boot entry still boots, with Secure
+# Boot on; and keep it there on GRUB upgrades.
+if [ -d /sys/firmware/efi ]; then
+  echo "grub-efi-amd64 grub2/force_efi_extra_removable boolean true" | debconf-set-selections
+  grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=debian \
+    --force-extra-removable --no-nvram
+fi

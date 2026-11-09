@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Install Zyme OS
+Comment=Copy this live system to a disk
+Exec=zyme-installer
+Terminal=false
+Categories=System;
+StartupWMClass=calamares
+X-Zyme-Glyph=In

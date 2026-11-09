@@ -1,0 +1,15 @@
+Package: zyme-installer
+Version: 0.1.0
+Architecture: all
+Section: admin
+Priority: optional
+Maintainer: stewrat
+Depends: calamares, calamares-settings-debian, sudo, qt6-wayland
+Description: Zyme OS installer (Calamares, for the live ISO only)
+ Installs the live system to a disk with Calamares: an "Install Zyme OS"
+ start-menu entry, Zyme's Calamares settings (welcome, location, keyboard,
+ partitions with an optional encrypted root, summary, install, finish; no
+ users page) and branding. The installed system gets the fixed user `user`,
+ logged in on tty1 into the Zyme session, and loses this package, Calamares
+ and the live-only packages.
+ The live ISO's package list names it; zyme-desktop doesn't depend on it.

@@ -1,0 +1,27 @@
+#!/bin/sh
+# Install Zyme OS: Calamares, as root, on the Zyme session's Wayland display.
+# The live user has passwordless sudo (live-config), and there's no polkit
+# agent in the session to answer pkexec, so sudo it is. Root talks to the
+# user's compositor through the socket's full path; Qt makes itself a
+# runtime directory, as root has no logind session.
+set -eu
+
+[ -n "${WAYLAND_DISPLAY:-}" ] || { echo "zyme-installer: run it from the Zyme session" >&2; exit 1; }
+case "$WAYLAND_DISPLAY" in
+  /*) display="$WAYLAND_DISPLAY" ;;
+  *) display="${XDG_RUNTIME_DIR:?}/$WAYLAND_DISPLAY" ;;
+esac
+
+# As Debian's calamares-install-debian does: the live system's /etc/fstab
+# (its overlay and tmpfs lines) is moved aside while Calamares looks at the
+# disks, and put back after.
+if [ -e /etc/fstab ]; then
+  sudo mv /etc/fstab /etc/fstab.orig.calamares
+  trap 'sudo mv /etc/fstab.orig.calamares /etc/fstab' EXIT
+fi
+
+# -c: Zyme's settings, modules' configs and branding are one set, apart from
+# Debian's /etc/calamares (calamares-settings-debian, kept for its jobs).
+sudo env QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY="$display" \
+  QT_WAYLAND_DISABLE_WINDOWDECORATION=1 \
+  calamares -c /usr/share/zyme-installer

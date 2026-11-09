@@ -85,6 +85,15 @@ The live system auto-logs in as `user` on tty1, which starts the Zyme session (W
 - Without GL, `screendump` can show a stale or patchy screen while nothing moves: the compositor has drawn the new frame, but the host's copy of the scanout only gets the changed rectangles of some buffers. Before blaming the shell for a frozen clock or a missing icon, capture the compositor's own output in the guest (`apt install grim`, then `grim` with the session's `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR`).
 - Type commands over the monitor socket `images/monitor-2223.sock` (QEMU `sendkey`), and have them write results to the repo via `sudo mount -t 9p -o trans=virtio zyme /mnt`.
 
+## Installing a Zyme ISO to a disk
+
+```sh
+ZVM_GL=0 ./zvm bare       # the newest amd64 ISO beside a blank 32G disk (images/bare.qcow2, made anew); ssh on 2225
+ZVM_GL=0 ./zvm bare-run   # afterwards: that disk alone, with the UEFI vars the install wrote; ssh on 2224
+```
+
+In the live session, Ctrl+Space, "Install Zyme OS", and go through Calamares (`core/distro.md`, "Installing to disk"). `zvm screenshot bare` sees the install, `zvm screenshot bare-run` the installed machine; `ZVM_HEADLESS=1` keeps the window off the host's screen. The installed `user` has no password, so there's no SSH or tty2 login until `sudo passwd user` in its terminal (Super+T).
+
 ## Everyday use
 
 | | |
@@ -93,5 +102,6 @@ The live system auto-logs in as `user` on tty1, which starts the Zyme session (W
 | `./zvm ssh` | shell in from the host |
 | `./zvm snapshot NAME` / `restore NAME` | save or roll back the disk (VM off) |
 | `ZVM_GL=0 ./zvm run` | if the GL display misbehaves on the NVIDIA host |
-| `./zvm screenshot [live]` | save the screen to `images/screen.png` |
+| `./zvm screenshot [live\|bare\|bare-run]` | save the screen to `images/screen.png` |
+| `./zvm bare` / `bare-run` | install an ISO to a blank disk, then boot that disk |
 | `./zvm reset` | throw it away and start over |

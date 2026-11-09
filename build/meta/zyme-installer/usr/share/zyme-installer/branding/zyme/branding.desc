@@ -1,0 +1,38 @@
+# Zyme OS's Calamares branding: Zyme's name and logo, the dark ground of the
+# Zyme title bar (#1a1a1a) with its ink, and one plain slide while it installs.
+---
+componentName: zyme
+welcomeStyleCalamares: false
+welcomeExpandingLogo: false
+windowExpanding: normal
+windowSize: 800px,560px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+strings:
+    productName:         Zyme OS
+    shortProductName:    Zyme OS
+    version:             ""
+    shortVersion:        ""
+    versionedName:       Zyme OS
+    shortVersionedName:  Zyme OS
+    # GRUB's menu and GRUB_DISTRIBUTOR: Debian's, so the GRUB packages keep
+    # EFI/debian up to date (modules/bootloader.conf).
+    bootloaderEntryName: Debian
+    productUrl:          ""
+    supportUrl:          ""
+    knownIssuesUrl:      ""
+    releaseNotesUrl:     ""
+    donateUrl:           ""
+images:
+    productLogo:         "logo.png"
+    productIcon:         "logo.png"
+    productWelcome:      "logo.png"
+slideshow:
+    - "slide.png"
+slideshowAPI: 1
+style:
+   SidebarBackground:        "#1a1a1a"
+   SidebarText:              "#e9e9e3"
+   SidebarTextCurrent:       "#1a1a1a"
+   SidebarBackgroundCurrent: "#e9e9e3"
