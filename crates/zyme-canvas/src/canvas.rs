@@ -55,6 +55,7 @@ use crate::shapes::{Frame, Grab, Placement, Stencil};
 use crate::smudge::Smudge;
 use crate::tool::{Budget, Kind, Tool, Unlimited};
 use crate::transform::{self, Grab as Take, Pose, Quad};
+use crate::view::{Shown, Sight};
 use crate::warp::{self, Bend, Lattice};
 
 mod outlines;
@@ -288,6 +289,9 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     stroke: Option<Stroke>,
     /// A redraw is waiting for the next turn of the event loop.
     frame_due: bool,
+    /// The screen's physical pixels per logical one, as the window has it
+    /// (`set_scale`): the view is sampled at the screen's own pixels.
+    scale: f32,
     /// A pan in progress: the screen point it was pressed at, and where the
     /// canvas's corner was then.
     pan: Option<((f32, f32), (f32, f32))>,
@@ -393,6 +397,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             settings: tools.iter().map(|tool| tool.defaults()).collect(),
             stroke: None,
             frame_due: false,
+            scale: 1.0,
             pan: None,
             resize: None,
             selection: None,
@@ -1374,8 +1379,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     }
 
     /// The frame `moved` asked for: everything changed since the last one,
-    /// flattened once.
-    pub fn frame(&mut self) -> Option<slint::Image> {
+    /// flattened once, and the view as the camera has it now ([178]).
+    pub fn frame(&mut self) -> Option<Shown> {
         self.frame_due = false;
         let started = perf::start();
         self.preview_quick();
@@ -1383,7 +1388,41 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.preview_scale();
         self.preview_pose();
         perf::add(perf::Phase::Preview, started);
+        self.redraw()
+    }
+
+    /// What changed flattened and the view as the camera has it, without a
+    /// frame's previews: for a redraw outside a drag (a key's, an undo's,
+    /// the camera's).
+    pub fn redraw(&mut self) -> Option<Shown> {
+        if let Some(sight) = self.sight() {
+            self.piece.look(sight);
+        }
         self.piece.redraw()
+    }
+
+    /// The screen's physical pixels per logical one (the window's scale
+    /// factor), for the view's own pixels.
+    pub fn set_scale(&mut self, scale: f32) {
+        if scale > 0.0 {
+            self.scale = scale;
+        }
+    }
+
+    /// Where the camera has the canvas, in the view's physical pixels, once
+    /// the view has a size.
+    pub fn sight(&self) -> Option<Sight> {
+        let (width, height) = self.camera.view();
+        if width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        let (x, y) = self.camera.origin();
+        let scale = self.scale;
+        Some(Sight {
+            origin: (x * scale, y * scale),
+            zoom: self.camera.zoom() * scale,
+            size: ((width * scale).round() as u32, (height * scale).round() as u32),
+        })
     }
 
     /// What's under way, as the timing log names it (`perf`): a pan, a

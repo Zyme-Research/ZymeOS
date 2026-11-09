@@ -95,6 +95,11 @@ impl Camera {
         self.origin
     }
 
+    /// The view's size, in screen pixels; (0, 0) before it has one.
+    pub fn view(&self) -> (f32, f32) {
+        self.view
+    }
+
     /// The view has a new size: the canvas is fitted to it again. True if it
     /// changed.
     pub fn set_view(&mut self, width: f32, height: f32) -> bool {

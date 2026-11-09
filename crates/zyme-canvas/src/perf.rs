@@ -9,16 +9,18 @@
 //! - **preview**: a warp's, a resize's, a turn's or Quick's preview, at the
 //!   frame (`Canvas::frame`);
 //! - **flatten**: the layers flattened where they changed (`Piece::redraw`);
-//! - **paint**: the view painted from the flattened canvas, and the image
-//!   made of it (`Piece::redraw`);
-//! - **hand**: the image set on the window (`CanvasState.canvas`). Slint's Qt
-//!   backend converts it to a `QPixmap` only when it paints, so that cost
-//!   lands in the interval, not here.
+//! - **paint**: the view sampled from the flattened canvas and its
+//!   halvings, which it brings up to date first, and the image made of it
+//!   (`Piece::redraw`, `view`);
+//! - **hand**: the image set on the window (`CanvasState.canvas`) with the
+//!   camera it was made for. Slint's Qt backend converts it to a `QPixmap`
+//!   only when it paints, so that cost lands in the interval, not here.
 //!
 //! [`frame`] closes a row: it takes the tally, writes it to the log (if one
 //! is open) with the time since the previous row, and keeps it for the
 //! benchmark (if it asked, [`keep`]). The glue closes one per drawn frame
-//! and per pan move; Z closes one at a press and a release. A redraw
+//! (a pan's and a wheel's zoom too, since [178]); Z closes one at a press
+//! and a release. A redraw
 //! outside them (a key's, an undo's) lands in the next row.
 
 use std::cell::{Cell, RefCell};

@@ -5,7 +5,7 @@ priority: P1
 constraint: other
 platforms: linux, mac, windows
 connects: [file-format, file-browser, brush-format, app-template]
-updated: 2026-11-04
+updated: 2026-11-09
 ---
 
 # Promise
@@ -114,6 +114,7 @@ A canvas and a layer list. Import drops a random image from the input folder as 
 - The import draw moved from the Pool to `zyme-io` (#50).
 - On Slint's Qt backend (#176, [115]).
 - Pixel-fine Noise grain, replacing #96's 4 × 4 cells (#211, [128], 0.11.2).
+- The canvas on screen at its own pixels, paced (#303, [178], 0.12.1, through `zyme-canvas`).
 
 ### Gaps
 
@@ -122,7 +123,7 @@ A canvas and a layer list. Import drops a random image from the input folder as 
 - A picture imported mid-drag lands as the current layer and the gesture goes on in it.
 - Shift pressed mid-resize takes effect at the next pointer move. Handles on a layer under about 28 px on screen overlap. No rotation (§4).
 - Off the canvas a layer is drawn in `Normal`, and a stroke on a layer that hangs off copies it into its own image each frame.
-- The canvas is drawn smooth at every zoom, not pixelated past 1×. Blur's radius is still in canvas pixels.
+- Blur's radius is still in canvas pixels. (Past 1× the canvas shows its pixels as squares since [178].)
 - While a Smudge or Blur stroke is held the layer is canvas-sized, so a save then writes the margin. A stroke started off the canvas can't reach past its edge.
 - No reordering, hiding or deleting layers. No reopening a saved piece: budgets belong to a composition.
 - The winit Shift fix is an unstable Slint hook, so a Slint upgrade may need it adjusted.

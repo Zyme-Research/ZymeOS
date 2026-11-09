@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [178] #303 — Z canvas: hand the screen only the visible area at its own size, paced to frames (2026-11-09)
+What: the canvas on screen is now only the part in view, sampled at the view's physical pixels from the flatten (nearest from 100% up) or its box-averaged halvings (zoomed out) and drawn 1:1; a dirty rect refreshes the halvings and that bit of view only, a pan or zoom re-samples without flattening. Frames are paced: at most one per 16.7 ms, never before Qt's update has had room to paint.
+Where: feature/178-view-sized-canvas
+Choices:
+- **Not premultiplied RGBA, against the Spec:** measured with Qt 6.12's raster `QPixmap::fromImage` (offscreen), every format Slint hands it (RGB888, RGBA8888, RGBA8888_Premultiplied) is converted to RGB32 for an opaque image, so none avoids the conversion; RGB888 is the cheapest (0.20 ms at 1440 × 900 against 0.43 ms premultiplied). The view stays `Rgb8Pixel`, the canvas on white.
+- Levels: `zyme_canvas::view`, level k the 2 × 2 average of k − 1 (level 1 from the flatten laid on white), kept per level with its own stale rect and refreshed lazily up to the level a zoom needs; sampled from the smallest at or above the size on screen (Viz's rule), bilinear within it. Two view buffers, as the two canvases were.
+- Pacing (`zyme_canvas::pace`, no rendering notifier on Qt): a frame waits 16.7 ms from the last one's start and 6 ms from the last handoff (Qt's `requestUpdate` falls due after 5 ms on X11 and offscreen, its timers fire in order), one on its way at a time. Pans and wheel zooms go through it; `show_camera` re-samples at once (keys, menus) and takes `&mut Canvas`. The camera reaches `CanvasState` with the image, so the overlays move with it.
+- Noise's grain at fit now keeps 0.17 (20%) to 0.33 (38–45%) of its amplitude, not ⅔: Qt's bilinear aliased it through, the halvings average it. `grain_survives_the_screen_at_fit` runs through the view with the new floors. Past 100% pixels are squares (Qt drew them smooth; Promise's old gap).
+- Bumped zyme-canvas 0.31.0 (`view`, `pace`, `Piece::redraw` returns `Shown`, `Canvas::redraw`/`sight`/`set_scale`), zyme-app 0.16.0 (`view-x`/`view-y`, the picture 1:1), zyme-z 0.42.0, zyme-promise 0.12.1.
+Files: crates/zyme-canvas/{Cargo.toml,src/view.rs,src/pace.rs,src/piece.rs,src/canvas.rs,src/camera.rs,src/glue.rs,src/reveal.rs,src/perf.rs,src/lib.rs,src/canvas/tests.rs}, crates/zyme-app/{Cargo.toml,ui/canvas.slint}, crates/zyme-z/{Cargo.toml,src/main.rs,src/perf.rs}, crates/zyme-promise/{Cargo.toml,src/main.rs}, Cargo.lock, core/performance.md, core/canvas.md, apps/z.md, apps/promise.md, components.md
+
 ## [177] #302 — Performance: a timing log and benchmark for Z, and the smoothness rules (2026-11-09)
 What: `ZYME_PERF=1` makes Z log a row per frame (stamp, preview, flatten, paint, handoff, interval) to `~/.cache/zyme/perf/z-<stamp>.tsv`; `zyme-z --bench` plays 7 gestures on 4 generated documents in Z's window (Qt offscreen with no display) and prints and saves p50/p95/max. New `core/performance.md` holds the seven rules, the Findings and the dev-box numbers.
 Where: feature/177-perf-log-bench

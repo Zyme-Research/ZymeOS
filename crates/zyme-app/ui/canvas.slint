@@ -55,7 +55,14 @@ export struct Loose {
 
 // What the canvas view shows and what it reports. One canvas per window.
 export global CanvasState {
+    // The canvas on screen ([178]): only the part of it the view shows, at
+    // the screen's own pixels, drawn 1:1 with its top left at (view-x,
+    // view-y) in the view's physical pixels. Rust samples it from the
+    // flatten for the camera below (`zyme_canvas::view`) and sets the three
+    // with the camera, so the overlays move with the picture.
     in property <image> canvas;
+    in property <int> view-x;
+    in property <int> view-y;
     // The piece's size, in its own pixels: set with each picture by
     // `canvas_glue!`'s `redraw`, so it follows New and Canvas size.
     in property <int> canvas-width: 1600;
@@ -216,6 +223,13 @@ export component CanvasView inherits Rectangle {
     // it on (`CanvasState.double-clicked`).
     private property <bool> doubled;
 
+    // The whole canvas on screen, where the camera has it, in logical
+    // pixels: what the overlays are laid over (the picture itself is only
+    // the part in view).
+    private property <length> page-x: CanvasState.origin-x * 1px;
+    private property <length> page-y: CanvasState.origin-y * 1px;
+    private property <length> page-width: CanvasState.canvas-width * CanvasState.zoom * 1px;
+    private property <length> page-height: CanvasState.canvas-height * CanvasState.zoom * 1px;
     // The crop matte's hole, the canvas on screen, held to a pixel past the
     // view on each side.
     private property <float> hole-x0: max(CanvasState.origin-x, -1);
@@ -292,12 +306,15 @@ export component CanvasView inherits Rectangle {
         opacity: loose.opacity;
     }
 
-    picture := Image {
+    // The part of the canvas in view, at the screen's own pixels: drawn
+    // 1:1, never scaled, so `pixelated` only keeps Qt off its smooth path.
+    Image {
         source: CanvasState.canvas;
-        x: CanvasState.origin-x * 1px;
-        y: CanvasState.origin-y * 1px;
-        width: CanvasState.canvas-width * CanvasState.zoom * 1px;
-        height: CanvasState.canvas-height * CanvasState.zoom * 1px;
+        x: CanvasState.view-x * 1phx;
+        y: CanvasState.view-y * 1phx;
+        width: CanvasState.canvas.width * 1phx;
+        height: CanvasState.canvas.height * 1phx;
+        image-rendering: pixelated;
     }
 
     // The crop: everything off the canvas dimmed, one even-odd fill, and a
@@ -324,10 +341,10 @@ export component CanvasView inherits Rectangle {
         Close { }
     }
     Rectangle {
-        x: picture.x - Theme.hairline;
-        y: picture.y - Theme.hairline;
-        width: picture.width + 2 * Theme.hairline;
-        height: picture.height + 2 * Theme.hairline;
+        x: root.page-x - Theme.hairline;
+        y: root.page-y - Theme.hairline;
+        width: root.page-width + 2 * Theme.hairline;
+        height: root.page-height + 2 * Theme.hairline;
         border-width: Theme.hairline;
         border-color: Theme.line;
     }
@@ -337,10 +354,10 @@ export component CanvasView inherits Rectangle {
     // change. The path is in canvas pixels, fitted to the canvas on screen
     // and not clipped to it.
     if CanvasState.guides != "": Path {
-        x: picture.x;
-        y: picture.y;
-        width: picture.width;
-        height: picture.height;
+        x: root.page-x;
+        y: root.page-y;
+        width: root.page-width;
+        height: root.page-height;
         viewbox-width: CanvasState.canvas-width;
         viewbox-height: CanvasState.canvas-height;
         commands: CanvasState.guides;
@@ -348,10 +365,10 @@ export component CanvasView inherits Rectangle {
         stroke-width: 2px;
     }
     if CanvasState.guides != "": Path {
-        x: picture.x;
-        y: picture.y;
-        width: picture.width;
-        height: picture.height;
+        x: root.page-x;
+        y: root.page-y;
+        width: root.page-width;
+        height: root.page-height;
         viewbox-width: CanvasState.canvas-width;
         viewbox-height: CanvasState.canvas-height;
         commands: CanvasState.guides;
@@ -362,17 +379,17 @@ export component CanvasView inherits Rectangle {
     // Mirror's axis: a faint hairline through the canvas's centre, dark
     // beside light so it shows on any picture, over the picture.
     if CanvasState.mirror-vertical: Rectangle {
-        x: picture.x + picture.width / 2 - 1px;
-        y: picture.y;
+        x: root.page-x + root.page-width / 2 - 1px;
+        y: root.page-y;
         width: 2px;
-        height: picture.height;
+        height: root.page-height;
         Rectangle { x: 0; width: 1px; background: #00000040; }
         Rectangle { x: 1px; width: 1px; background: #ffffff60; }
     }
     if CanvasState.mirror-horizontal: Rectangle {
-        x: picture.x;
-        y: picture.y + picture.height / 2 - 1px;
-        width: picture.width;
+        x: root.page-x;
+        y: root.page-y + root.page-height / 2 - 1px;
+        width: root.page-width;
         height: 2px;
         Rectangle { y: 0; height: 1px; background: #00000040; }
         Rectangle { y: 1px; height: 1px; background: #ffffff60; }
@@ -388,10 +405,10 @@ export component CanvasView inherits Rectangle {
         triggered => { root.ants-phase = !root.ants-phase; }
     }
     if CanvasState.ants-even != "": Path {
-        x: picture.x;
-        y: picture.y;
-        width: picture.width;
-        height: picture.height;
+        x: root.page-x;
+        y: root.page-y;
+        width: root.page-width;
+        height: root.page-height;
         viewbox-width: CanvasState.canvas-width;
         viewbox-height: CanvasState.canvas-height;
         commands: CanvasState.ants-even;
@@ -399,10 +416,10 @@ export component CanvasView inherits Rectangle {
         stroke-width: 1px;
     }
     if CanvasState.ants-odd != "": Path {
-        x: picture.x;
-        y: picture.y;
-        width: picture.width;
-        height: picture.height;
+        x: root.page-x;
+        y: root.page-y;
+        width: root.page-width;
+        height: root.page-height;
         viewbox-width: CanvasState.canvas-width;
         viewbox-height: CanvasState.canvas-height;
         commands: CanvasState.ants-odd;
@@ -412,10 +429,10 @@ export component CanvasView inherits Rectangle {
 
     // The outline being drawn, as the ants are, marching with them.
     if CanvasState.outline-even != "": Path {
-        x: picture.x;
-        y: picture.y;
-        width: picture.width;
-        height: picture.height;
+        x: root.page-x;
+        y: root.page-y;
+        width: root.page-width;
+        height: root.page-height;
         viewbox-width: CanvasState.canvas-width;
         viewbox-height: CanvasState.canvas-height;
         commands: CanvasState.outline-even;
@@ -423,10 +440,10 @@ export component CanvasView inherits Rectangle {
         stroke-width: 1px;
     }
     if CanvasState.outline-odd != "": Path {
-        x: picture.x;
-        y: picture.y;
-        width: picture.width;
-        height: picture.height;
+        x: root.page-x;
+        y: root.page-y;
+        width: root.page-width;
+        height: root.page-height;
         viewbox-width: CanvasState.canvas-width;
         viewbox-height: CanvasState.canvas-height;
         commands: CanvasState.outline-odd;
@@ -435,8 +452,8 @@ export component CanvasView inherits Rectangle {
     }
 
     for node in CanvasState.nodes: Rectangle {
-        x: picture.x + node.x * CanvasState.zoom * 1px - 5px;
-        y: picture.y + node.y * CanvasState.zoom * 1px - 5px;
+        x: root.page-x + node.x * CanvasState.zoom * 1px - 5px;
+        y: root.page-y + node.y * CanvasState.zoom * 1px - 5px;
         width: 10px;
         height: 10px;
         background: Theme.ground;

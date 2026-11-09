@@ -48,6 +48,9 @@
 //!   it on.
 //! - `clip`: Clip to canvas ([150]), one display state for every tool
 //!   (`Canvas::clip`), remembered in each app's own settings file.
+//! - `view`: the canvas on screen ([178]): only what the view shows, at its
+//!   own pixels, sampled from the flatten and its halvings, drawn 1:1.
+//! - `pace`: frame pacing, at most one frame per displayed frame.
 //! - `glue`: `canvas_glue!`, the window glue every app shares.
 //!
 //! No `.slint` here: the canvas on screen (the picture, the matte, the
@@ -68,6 +71,7 @@ pub(crate) mod magnetic;
 pub(crate) mod mask;
 pub(crate) mod mirror;
 pub(crate) mod outline;
+pub mod pace;
 pub mod perf;
 pub mod piece;
 pub mod rect;
@@ -79,6 +83,7 @@ pub mod shapes;
 pub(crate) mod smudge;
 pub(crate) mod tool;
 pub mod transform;
+pub mod view;
 pub(crate) mod warp;
 
 pub use brush::Settings;
@@ -94,3 +99,4 @@ pub use region::{Quick, Wand};
 pub use selection::{Combine, Selection};
 pub use shapes::{Placement, Primitive, Stencil};
 pub use tool::{Budget, Kind, Tool, Unlimited};
+pub use view::{Shown, Sight};

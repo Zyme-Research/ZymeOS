@@ -2032,7 +2032,7 @@ fn load(app: &App, studio: &Rc<RefCell<Studio>>, from: Drawn) {
         let Some(app) = app.upgrade() else { return };
         let mut s = studio.borrow_mut();
         if s.land(&from, read) {
-            show_camera(&app, &s.canvas);
+            show_camera(&app, &mut s.canvas);
         }
         redraw(&app, &mut s.canvas);
         show(&app, &mut s);
@@ -2053,7 +2053,7 @@ fn open_piece(app: &App, studio: &Rc<RefCell<Studio>>, from: Drawn) {
         let Some(app) = app.upgrade() else { return };
         let mut s = studio.borrow_mut();
         if s.open_piece(&from, read) {
-            show_camera(&app, &s.canvas);
+            show_camera(&app, &mut s.canvas);
         }
         redraw(&app, &mut s.canvas);
         show(&app, &mut s);
@@ -2089,7 +2089,7 @@ fn drop_files(app: &App, studio: &Rc<RefCell<Studio>>, x: f32, y: f32, paths: Ve
         s.dropped(pictures, skipped, at);
         redraw(&app, &mut s.canvas);
         show(&app, &mut s);
-        show_camera(&app, &s.canvas);
+        show_camera(&app, &mut s.canvas);
     });
 }
 
@@ -2394,7 +2394,7 @@ fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
                 // Whatever it did, or why it couldn't, shows.
                 redraw(&app, &mut s.canvas);
                 show(&app, &mut s);
-                show_camera(&app, &s.canvas);
+                show_camera(&app, &mut s.canvas);
                 show_size(&app, &s.canvas);
                 then
             };
@@ -2464,7 +2464,7 @@ fn main() -> Result<(), slint::PlatformError> {
         redraw(&app, &mut s.canvas);
         show(&app, &mut s);
         show_toolbar(&app, &s.toolbar);
-        show_camera(&app, &s.canvas);
+        show_camera(&app, &mut s.canvas);
     }
 
     wire_tools(&app, &studio);
@@ -2497,7 +2497,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     redraw(&app, &mut s.canvas);
                     show(&app, &mut s);
-                    show_camera(&app, &s.canvas);
+                    show_camera(&app, &mut s.canvas);
                     show_size(&app, &s.canvas);
                 }
                 then
@@ -2559,7 +2559,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             redraw(&app, &mut s.canvas);
             show(&app, &mut s);
-            show_camera(&app, &s.canvas);
+            show_camera(&app, &mut s.canvas);
             show_size(&app, &s.canvas);
             zyme_canvas::perf::frame(|| format!("press {}", s.canvas.doing()));
         });
@@ -2579,7 +2579,7 @@ fn main() -> Result<(), slint::PlatformError> {
             zyme_canvas::perf::add(zyme_canvas::perf::Phase::Stamp, started);
             redraw(&app, &mut s.canvas);
             show(&app, &mut s);
-            show_camera(&app, &s.canvas);
+            show_camera(&app, &mut s.canvas);
             show_size(&app, &s.canvas);
             zyme_canvas::perf::frame(|| format!("release {}", doing.unwrap_or_default()));
         });
@@ -2773,7 +2773,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             redraw(&app, &mut s.canvas);
             show(&app, &mut s);
-            show_camera(&app, &s.canvas);
+            show_camera(&app, &mut s.canvas);
             true
         });
     }

@@ -341,7 +341,7 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
                 // The first picture of a piece starts it from a fit.
                 if s.canvas.piece.doc.layers.len() == 1 {
                     s.canvas.camera.fit();
-                    show_camera(&app, &s.canvas);
+                    show_camera(&app, &mut s.canvas);
                 }
             }
             Ok(_) => {}
@@ -379,7 +379,7 @@ fn main() -> Result<(), slint::PlatformError> {
         recall_clip(&mut s);
         redraw(&app, &mut s.canvas);
         show(&app, &s);
-        show_camera(&app, &s.canvas);
+        show_camera(&app, &mut s.canvas);
     }
 
     {
@@ -414,7 +414,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     redraw(&app, &mut s.canvas);
                     show(&app, &s);
-                    show_camera(&app, &s.canvas);
+                    show_camera(&app, &mut s.canvas);
                     show_size(&app, &s.canvas);
                 }
                 then
@@ -449,7 +449,7 @@ fn main() -> Result<(), slint::PlatformError> {
             s.pointer_down(x, y, control);
             redraw(&app, &mut s.canvas);
             show(&app, &s);
-            show_camera(&app, &s.canvas);
+            show_camera(&app, &mut s.canvas);
             show_size(&app, &s.canvas);
         });
     }
@@ -461,7 +461,7 @@ fn main() -> Result<(), slint::PlatformError> {
             s.pointer_up();
             redraw(&app, &mut s.canvas);
             show(&app, &s);
-            show_camera(&app, &s.canvas);
+            show_camera(&app, &mut s.canvas);
             show_size(&app, &s.canvas);
         });
     }
@@ -527,7 +527,7 @@ fn main() -> Result<(), slint::PlatformError> {
             s.new_piece();
             redraw(&app, &mut s.canvas);
             show(&app, &s);
-            show_camera(&app, &s.canvas);
+            show_camera(&app, &mut s.canvas);
         });
     }
     {

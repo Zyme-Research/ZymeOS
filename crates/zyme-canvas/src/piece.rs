@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
-use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
+use slint::{Image, SharedPixelBuffer};
 use zyme_format::{Adjust, Area, Blend, Document, Effect, Layer, LayerProps, Mask};
 
 use crate::history::{Cap, Change, History, Snapshot, Step};
@@ -18,6 +18,7 @@ use crate::rect::Rect;
 use crate::reveal::{premultiply, unpremultiply};
 use crate::selection::{self, Selection};
 use crate::transform::Pose;
+use crate::view::{Shown, Sight, View};
 use crate::warp::{self, Bend};
 
 /// An import lands this large, at most, on each side of the canvas.
@@ -62,15 +63,11 @@ pub struct Piece {
     /// Changed since it was last saved.
     pub unsaved: bool,
     flat: RgbaImage,
-    /// The view, on white, twice: each redraw paints the one not shown last
-    /// and shows it. Slint holds the image it shows, so painting that one
-    /// would copy the whole view first; by the time a view comes round again,
-    /// its image has been let go.
-    views: [SharedPixelBuffer<Rgb8Pixel>; 2],
-    /// The view shown last.
-    shown: usize,
-    /// How far behind `flat` each view is, on the canvas.
-    behind: [Rect; 2],
+    /// The canvas on screen ([178], `view`): the flatten's halvings and the
+    /// two views, only what the screen shows, at its own pixels.
+    view: View,
+    /// Where the canvas is on screen (`look`); `None` shows it whole at 1:1.
+    sight: Option<Sight>,
     /// What's changed since the view was last drawn, on the canvas: a
     /// change to a layer under a blur adjustment layer ([133]) spreads by
     /// the blur's reach, so `redraw` grows it by every blur's.
@@ -373,9 +370,8 @@ impl Piece {
             saved_to: None,
             unsaved: false,
             flat: RgbaImage::new(width, height),
-            views: [SharedPixelBuffer::new(width, height), SharedPixelBuffer::new(width, height)],
-            shown: 0,
-            behind: [Rect::sized(0, 0, 0, 0); 2],
+            view: View::new(),
+            sight: None,
             dirty: Rect::sized(0, 0, width, height),
             exact: Rect::sized(0, 0, 0, 0),
             effected: None,
@@ -452,19 +448,17 @@ impl Piece {
         self.reframe();
     }
 
-    /// The flatten and the two views made again at the document's size, if
-    /// it changed, and all of it drawn again.
+    /// The flatten and the view made again at the document's size, if it
+    /// changed, and all of it drawn again.
     fn reframe(&mut self) {
         let (width, height) = self.size();
         if self.flat.dimensions() != (width, height) {
             self.flat = RgbaImage::new(width, height);
-            self.views = [SharedPixelBuffer::new(width, height), SharedPixelBuffer::new(width, height)];
+            self.view.reset();
             self.below = RgbaImage::new(0, 0);
             self.above.set_pixels(RgbaImage::new(0, 0));
         }
-        let all = self.bounds();
-        self.behind = [all; 2];
-        self.dirty = all;
+        self.dirty = self.bounds();
     }
 
     /// Works on layer `index`, if there is one, and on it alone: a plain
@@ -2555,29 +2549,38 @@ impl Piece {
         true
     }
 
-    /// The view, if anything has changed since it was last drawn.
-    pub fn redraw(&mut self) -> Option<Image> {
+    /// Where the canvas is on screen from now on, in the view's physical
+    /// pixels: the next `redraw` shows it there. `Canvas` sets it from its
+    /// camera before each.
+    pub fn look(&mut self, sight: Sight) {
+        self.sight = Some(sight);
+    }
+
+    /// Where the canvas is on screen: as `look` set it, or whole at 1:1.
+    pub fn sight(&self) -> Sight {
+        self.sight.unwrap_or_else(|| Sight::whole(self.size()))
+    }
+
+    /// The view, if anything changed since it was last drawn or it's seen
+    /// from elsewhere (`look`): what changed flattened, then the view
+    /// sampled again where that reaches, or whole for a new sight ([178]).
+    pub fn redraw(&mut self) -> Option<Shown> {
         // A change under a blur adjustment layer spreads as far as it
         // reaches ([133]); with none, nothing grows.
         let spread = reach(&self.doc.layers);
         let changed = self.dirty.grown(spread).union(self.exact).clip(self.doc.width, self.doc.height);
         self.dirty = Rect::sized(0, 0, 0, 0);
         self.exact = Rect::sized(0, 0, 0, 0);
-        if changed.is_empty() {
-            return None;
+        if !changed.is_empty() {
+            let started = perf::start();
+            self.flatten(changed);
+            self.view.changed(changed);
+            perf::add(perf::Phase::Flatten, started);
         }
         let started = perf::start();
-        self.flatten(changed);
-        perf::add(perf::Phase::Flatten, started);
-        let started = perf::start();
-        let next = 1 - self.shown;
-        self.behind = self.behind.map(|behind| behind.union(changed));
-        self.paint_view(next, self.behind[next]);
-        self.behind[next] = Rect::sized(0, 0, 0, 0);
-        self.shown = next;
-        let image = Image::from_rgb8(self.views[next].clone());
+        let shown = self.view.show(&self.flat, self.sight());
         perf::add(perf::Phase::Paint, started);
-        Some(image)
+        shown
     }
 
     /// Every shown layer with an HSL keeps its adjusted pixels ([122]), so
@@ -2662,39 +2665,6 @@ impl Piece {
         }
     }
 
-    /// Lays `changed` (inside the canvas) of `flat` onto white, into view
-    /// `which`.
-    /// Rows don't depend on each other, so a large area is laid down in bands
-    /// on threads of their own, as a flatten is.
-    fn paint_view(&mut self, which: usize, changed: Rect) {
-        let (width, columns) = (self.doc.width as usize, changed.x0 as usize..changed.x1 as usize);
-        let (y0, y1) = (changed.y0 as usize, changed.y1 as usize);
-        let view = &mut self.views[which].make_mut_slice()[y0 * width..y1 * width];
-        let flat = &self.flat.as_raw()[y0 * width * 4..y1 * width * 4];
-        let paint = |(view, flat): (&mut [Rgb8Pixel], &[u8])| {
-            for (view, flat) in view.chunks_exact_mut(width).zip(flat.chunks_exact(width * 4)) {
-                let pixels = flat[columns.start * 4..columns.end * 4].as_chunks::<4>().0;
-                for (out, pixel) in view[columns.clone()].iter_mut().zip(pixels) {
-                    let alpha = u32::from(pixel[3]);
-                    let over_white = |c: u8| ((u32::from(c) * alpha + 255 * (255 - alpha) + 127) / 255) as u8;
-                    *out = Rgb8Pixel::new(over_white(pixel[0]), over_white(pixel[1]), over_white(pixel[2]));
-                }
-            }
-        };
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(PAINT_THREADS));
-        let rows = (y1 - y0).div_ceil(threads).max(PAINT_PIXELS.div_ceil(columns.len().max(1)));
-        let bands = view.chunks_mut(rows * width).zip(flat.chunks(rows * width * 4));
-        if y1 - y0 <= rows {
-            bands.for_each(paint);
-        } else {
-            std::thread::scope(|scope| {
-                for band in bands {
-                    scope.spawn(move || paint(band));
-                }
-            });
-        }
-    }
-
     /// Saves in place, where it was saved before (`to` is `None`), or as a
     /// whole new `.zyme` at `to`, replacing what's there safely; the piece
     /// then belongs to `to`, so later saves go there. `.zyme` is added to a
@@ -2731,12 +2701,6 @@ impl Piece {
         })
     }
 }
-
-/// The most threads laying the view onto white splits into.
-const PAINT_THREADS: usize = 8;
-
-/// The fewest pixels a band of that gets, so a thread is worth starting.
-const PAINT_PIXELS: usize = 64 * 1024;
 
 /// `rect` (inside it) of `image`, its rows one after another.
 fn crop(image: &RgbaImage, rect: Rect) -> Vec<u8> {
@@ -3138,12 +3102,12 @@ mod tests {
                 (layer.props.x, layer.props.y) = (40 * step, 300 + 70 * step);
             }
             piece.touch(old.union(piece.layer_rect()));
-            let shown = piece.redraw().and_then(|image| image.to_rgb8()).expect("a frame");
+            let shown = piece.redraw().and_then(|shown| shown.image.to_rgb8()).expect("a frame");
             let flat = zyme_format::flatten(&piece.doc);
             let white = |c: u8, a: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a)) + 127) / 255) as u8;
-            let expected: Vec<Rgb8Pixel> = flat
+            let expected: Vec<slint::Rgb8Pixel> = flat
                 .pixels()
-                .map(|p| Rgb8Pixel::new(white(p[0], p[3]), white(p[1], p[3]), white(p[2], p[3])))
+                .map(|p| slint::Rgb8Pixel::new(white(p[0], p[3]), white(p[1], p[3]), white(p[2], p[3])))
                 .collect();
             assert!(shown.as_slice() == expected.as_slice(), "step {step}");
             // As Slint holds the image it shows.
@@ -3244,12 +3208,6 @@ mod tests {
                     );
                 }
                 piece.drop_below();
-                let changed = Rect::sized(279, 584, 1042, 832);
-                let start = std::time::Instant::now();
-                for _ in 0..runs {
-                    piece.paint_view(0, changed);
-                }
-                eprintln!("  onto white {:.2} ms", ms(start));
             }
         }
     }

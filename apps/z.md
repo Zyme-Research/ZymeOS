@@ -73,7 +73,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 ### Canvas and files
 
 - **The window:** the tools down the left, each showing its key and name, never fading. The canvas in the middle. An options bar along the top for the tool in hand. The right side is ADJUST, then blend and opacity, then LAYERS. A status strip along the bottom. Title, label and shell glyph: Z.
-- **Every tool, no limits:** Move (resize handles, turn, distort, flip), Blur, Noise, Erase, Smudge, Warp (its lattice kept between drags), the Select group and Shape, and the mask Brush while a mask is targeted (Masks). No budget, no fading, nothing spent. Blur and Smudge reach the whole canvas. Noise lays one ±90 grey offset per canvas pixel, at 0.15 by default. *The screen scales the canvas bilinearly (Qt and femtovg alike), so each screen pixel keeps its own grain at about two thirds of its 1:1 amplitude near fit.*
+- **Every tool, no limits:** Move (resize handles, turn, distort, flip), Blur, Noise, Erase, Smudge, Warp (its lattice kept between drags), the Select group and Shape, and the mask Brush while a mask is targeted (Masks). No budget, no fading, nothing spent. Blur and Smudge reach the whole canvas. Noise lays one ±90 grey offset per canvas pixel, at 0.15 by default. *Zoomed out the view averages the canvas ([178]), so the grain keeps about a third of its 1:1 amplitude near fit (a sixth at a 4096² canvas's 20%), and all of it from 100% up.*
 - **The keys, camera, brush sizes and feel are `zyme-canvas`'s**, identical to Promise's (`core/app-feel.md`): Mod + scroll zooms to the cursor, Space or Mod + drag pans, 0 fits, `[ ]` and Shift + drag size the brush, Esc backs out a press, `?` the Keys sheet. Z's table (`src/keys.rs`) is Promise's plus its own commands.
 - **Pictures in:** **Import** (I) draws one at random from the input folder (`zyme_io::Draw`); **Open image…** (Mod + O) asks Files' picker (PNG, JPEG, WebP, `.zyme`). Each is read on a thread, fitted within 65% of the canvas and lands as the top layer, named after its file, its path as `derived_from`. One at a time. A `.zyme` lands flattened (a Viz board's scale, turn and flip baked in, and the status line says so), except that **Open image… on a `.zyme` with an empty canvas opens it as the piece**, layers, masks and adjustment layers whole, and Save writes back to it.
 - **Any canvas size:** **New…** asks width × height (presets 4:5 1600 × 2000, Square 2048², 3:2, 2:3, 16:9; or typed, 64–8192 a side), remembered in `<config>/zyme/z.json`. **Canvas size…** (Mod + Shift + C) changes it around one of nine anchors; what falls off hangs off and is saved with the piece. One undo step.
@@ -128,7 +128,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 - **In:** image files dropped on the canvas from Files, the desktop or another program land as new layers above the current one, the first centred on the drop point and the rest cascading 36 px, selected, one undo step. Files Z can't open are skipped and counted. Always a copy.
 - **Out:** a layer row dragged out of Z, or a Mod + drag inside the selection with Move, lands on Files or the desktop as the PNG Export layer as PNG writes (`<layer name>.png`, a temporary file offered as `text/uri-list`). A selected row carries every selected layer.
-- On Slint's Qt backend, so drops reach it. At 4096² a Move paints about 10 frames a second there (`core/drag-and-drop.md` §6.10).
+- On Slint's Qt backend, so drops reach it. At 4096² a Move paints about 30 frames a second on the dev box offscreen, the brushes but Smudge and the pan 60 (`core/performance.md`).
 
 ### Built
 
@@ -172,6 +172,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - A greyscale mask Brush, black hides and white reveals, X swaps, D resets (#255, [153], 0.33.0).
 - New adjustment layers cover the whole canvas or the selection; Hide all by Alt + click or Mod + I (#257, [155], 0.34.0).
 - A timing log (`ZYME_PERF=1`) and `zyme-z --bench`, its gestures' frame times as a table (#302, [177], 0.41.0; `core/performance.md`).
+- The canvas on screen at its own pixels, sampled from the flatten's halvings, pixels as squares past 100%, and paced frames (#303, [178], 0.42.0).
 
 ### Gaps
 

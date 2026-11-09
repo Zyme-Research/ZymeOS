@@ -301,14 +301,14 @@ fn add(sum: &mut [f32; 4], value: &[f32; 4], sign: f32) {
 /// and blue, so the grain is grey. One offset per canvas pixel ([128]):
 /// white noise, so the grain is as fine as the picture.
 ///
-/// It survives the fit zoom because the screen doesn't average: both of
-/// Slint's renderers (Qt's `QPainter` with smooth pixmaps, and femtovg
-/// without mipmaps) scale the canvas down bilinearly, each screen pixel
-/// mixing the 2 × 2 canvas pixels around one point. So the grain is drawn
-/// at screen scale, a grain per screen pixel, keeping about two thirds of
-/// its 1:1 amplitude at fit (`grain_survives_the_screen_at_fit`). [59]'s
-/// 4 × 4 cells assumed a box average, Zyme Draw's browser canvas, which
-/// keeps only about 0.38 of pixel grain at 0.38.
+/// Zoomed out, the screen now averages ([178], `view`): the view is sampled
+/// from the canvas halved until it's at most twice the size on screen, so
+/// pixel grain keeps about a third of its 1:1 amplitude at 38–45% and a
+/// sixth at 20% (`grain_survives_the_screen_at_fit`). Before, Qt scaled the
+/// whole canvas bilinearly, each screen pixel mixing the 2 × 2 canvas
+/// pixels around one point, which aliased the grain through at about two
+/// thirds. [59]'s 4 × 4 cells assumed a box average, Zyme Draw's browser
+/// canvas, as the view now is; at 100% and past the grain shows whole.
 pub(crate) fn noise(image: &RgbaImage, seed: u64) -> RgbaImage {
     const STRENGTH: i32 = 90;
     let mut rng = fastrand::Rng::with_seed(seed);
@@ -412,32 +412,14 @@ mod tests {
         assert!(grained.pixels().any(|p| p[0] != 128));
     }
 
-    /// `values`, a `size` × `size` grid, scaled to `scale` as the screen
-    /// scales the canvas: each output pixel sampled bilinearly at its
-    /// centre mapped back, `(i + 0.5) / scale − 0.5`, from the 2 × 2 pixels
-    /// around it, with no averaging past them (Qt's `QPainter` with
-    /// `SmoothPixmapTransform`, and femtovg without mipmaps).
-    fn screen_down(values: &[f32], size: usize, scale: f32) -> Vec<f32> {
-        let out = (size as f32 * scale) as usize;
-        // Each output column's two (input index, weight) pairs; the same for rows.
-        let taps: Vec<[(usize, f32); 2]> = (0..out)
-            .map(|i| {
-                let at = ((i as f32 + 0.5) / scale - 0.5).clamp(0.0, (size - 1) as f32);
-                let (left, t) = (at.floor() as usize, at.fract());
-                [(left, 1.0 - t), ((left + 1).min(size - 1), t)]
-            })
-            .collect();
-        let mut result = Vec::with_capacity(out * out);
-        for rows in &taps {
-            for columns in &taps {
-                let sum: f32 = rows
-                    .iter()
-                    .flat_map(|&(y, wy)| columns.iter().map(move |&(x, wx)| values[y * size + x] * wy * wx))
-                    .sum();
-                result.push(sum);
-            }
-        }
-        result
+    /// `image` as the view shows it at `zoom` (`view`, [178]): its red,
+    /// each screen pixel's.
+    fn on_screen(image: &RgbaImage, zoom: f32) -> Vec<f32> {
+        let size = image.dimensions();
+        let sight = crate::view::Sight { origin: (0.0, 0.0), zoom, size };
+        let mut view = crate::view::View::new();
+        let shown = view.show(image, sight).expect("a view");
+        shown.image.to_rgb8().expect("rgb").as_slice().iter().map(|p| f32::from(p.r)).collect()
     }
 
     fn deviation(values: &[f32]) -> f32 {
@@ -460,14 +442,17 @@ mod tests {
         // Mid grey, so no offset clips and the grain is all there is.
         const SIZE: usize = 600;
         let image = RgbaImage::from_pixel(SIZE as u32, SIZE as u32, Rgba([128, 128, 128, 255]));
-        let grain: Vec<f32> = noise(&image, 7).pixels().map(|p| f32::from(p[0]) - 128.0).collect();
-        let full = deviation(&grain);
-        // The fit zooms of a small window, the opening one and a large one.
-        // 0.5 is the worst: every sample falls halfway between pixels.
-        for scale in [0.38, 0.45, 0.5] {
-            let seen = deviation(&screen_down(&grain, SIZE, scale));
-            let ratio = seen / full;
-            assert!(ratio > 0.45, "at {scale}× the grain keeps {ratio:.2} of its amplitude");
+        let grained = noise(&image, 7);
+        let full = deviation(&grained.pixels().map(|p| f32::from(p[0])).collect::<Vec<_>>());
+        // The fit zooms of a small window, the opening one and a large one,
+        // and a 4096² canvas's fit in Z's window.
+        // Each screen pixel averages the 2^L × 2^L canvas pixels of its
+        // level (0.5^L of white noise's amplitude), then mixes 2 × 2 of
+        // those (about ⅔ more, but none at exactly 50%). Measured: 0.17 at
+        // 20%, 0.33 at 38% and 45%, 0.5 at 50%.
+        for (scale, keeps) in [(0.2, 0.15), (0.38, 0.3), (0.45, 0.3), (0.5, 0.45)] {
+            let ratio = deviation(&on_screen(&grained, scale)) / full;
+            assert!(ratio > keeps, "at {scale}× the grain keeps {ratio:.2} of its amplitude");
         }
     }
 }

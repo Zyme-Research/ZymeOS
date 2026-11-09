@@ -15,7 +15,11 @@
 //! The functions:
 //! - `redraw(app, canvas)`: the changed part of the piece, and what hangs
 //!   off; it also keeps `CanvasState.canvas-width/height` on the piece's size.
-//! - `show_overhang`, `show_lattice`, `show_grips`, `show_camera`,
+//! - `show_view(app, canvas, shown)`: the view handed to the window ([178]),
+//!   only what it shows at its own pixels, with where it goes and the
+//!   camera it was made for, so the overlays move with it.
+//! - `show_overhang`, `show_lattice`, `show_grips`, `show_camera` (the
+//!   camera, and the view again when it moved),
 //!   `show_size`, `show_tool` (whether the tool has a ring, and its size,
 //!   and `show_clip`, Clip to canvas),
 //!   `show_selection` (the marching ants, remade only when the selection
@@ -23,9 +27,10 @@
 //!   frame call it, so Quick's selection follows its stroke),
 //!   `show_outline` (the outline Marquee or Lasso is drawing, as ants of its
 //!   own; `redraw` and every frame call it).
-//! - `ask_frame(weak, studio)`: the frame a drag asked for, on the next turn.
-//!   With the timings on (`perf`), each frame, and each pan move, closes a
-//!   row of the timing log.
+//! - `ask_frame(weak, studio)`: the frame a drag, a pan or a wheel's zoom
+//!   asked for, paced (`pace`): at most one per displayed frame, never
+//!   before Qt has painted the last. With the timings on (`perf`), each
+//!   frame closes a row of the timing log.
 //! - `key_press(press)`: the window's key-down, for the dispatcher.
 //! - `wire_canvas(app, studio)`: hooks up `moved`, `zoomed`, `view-resized`,
 //!   `nav-key`, `keys-lost`, `modifier-key`, `carries-files` and winit's modifiers. After a `moved` that changes only
@@ -56,18 +61,41 @@ macro_rules! canvas_glue {
         #[allow(dead_code)]
         fn redraw<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &mut $crate::Canvas<T, B>) {
             use ::slint::ComponentHandle as _;
-            let state = app.global::<CanvasState>();
-            if let Some(image) = canvas.piece.redraw() {
-                let started = $crate::perf::start();
-                let (width, height) = canvas.piece.size();
-                state.set_canvas_width(width as i32);
-                state.set_canvas_height(height as i32);
-                state.set_canvas(image);
-                $crate::perf::add($crate::perf::Phase::Hand, started);
+            canvas.set_scale(app.window().scale_factor());
+            if let Some(shown) = canvas.redraw() {
+                show_view(app, canvas, shown);
             }
             show_overhang(app, canvas);
             show_selection(app, canvas);
             show_outline(app, canvas);
+        }
+
+        /// The view handed to the window ([178]): only the part of the
+        /// canvas it shows, at its own pixels, drawn 1:1 where it goes
+        /// (`view-x`, `view-y`, physical pixels), with the canvas's size
+        /// and the camera it was made for, set together so the overlays
+        /// (the matte, the ants, the handles, the lattice) move with it.
+        #[allow(dead_code)]
+        fn show_view<T: $crate::Tool, B: $crate::Budget<T>>(
+            app: &$app,
+            canvas: &$crate::Canvas<T, B>,
+            shown: $crate::Shown,
+        ) {
+            use ::slint::ComponentHandle as _;
+            let started = $crate::perf::start();
+            let state = app.global::<CanvasState>();
+            let (width, height) = canvas.piece.size();
+            let (x, y) = canvas.camera.origin();
+            state.set_canvas_width(width as i32);
+            state.set_canvas_height(height as i32);
+            state.set_zoom(canvas.camera.zoom());
+            state.set_origin_x(x);
+            state.set_origin_y(y);
+            state.set_view_x(shown.at.0);
+            state.set_view_y(shown.at.1);
+            state.set_canvas(shown.image);
+            $crate::pace::handed();
+            $crate::perf::add($crate::perf::Phase::Hand, started);
         }
 
         /// The outline Marquee or Lasso is drawing, as ants of its own, and
@@ -159,15 +187,16 @@ macro_rules! canvas_glue {
             state.set_turning(canvas.turning());
         }
 
-        /// Where the camera has the canvas, and whether the hand is out.
+        /// Where the camera has the canvas (the view sampled again, if it
+        /// moved, `show_view`), and whether the hand is out.
         #[allow(dead_code)]
-        fn show_camera<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &$crate::Canvas<T, B>) {
+        fn show_camera<T: $crate::Tool, B: $crate::Budget<T>>(app: &$app, canvas: &mut $crate::Canvas<T, B>) {
             use ::slint::ComponentHandle as _;
             let state = app.global::<CanvasState>();
-            let (x, y) = canvas.camera.origin();
-            state.set_zoom(canvas.camera.zoom());
-            state.set_origin_x(x);
-            state.set_origin_y(y);
+            canvas.set_scale(app.window().scale_factor());
+            if let Some(shown) = canvas.redraw() {
+                show_view(app, canvas, shown);
+            }
             state.set_hand(canvas.hand_out());
             state.set_panning(canvas.panning());
             state.set_corner_mod(canvas.corner_mod());
@@ -213,21 +242,31 @@ macro_rules! canvas_glue {
             app.global::<CanvasState>().set_clipped(canvas.clip);
         }
 
-        /// Draws the frame a move asked for on the next turn of the event
-        /// loop, after the moves already waiting have been handled. The
-        /// borrow is taken only then; if a handler holds it, the frame waits
-        /// another turn.
+        /// Draws the frame a move, a pan or a wheel's zoom asked for, paced
+        /// ([178], `zyme_canvas::pace`): no sooner than a displayed frame
+        /// after the last began, nor before Qt has had the room to paint the
+        /// last image, and after the moves already waiting have been
+        /// handled. One frame is on its way at a time; it draws every
+        /// change since the last. The borrow is taken only then; if a
+        /// handler holds it, the frame is asked for again.
         #[allow(dead_code)]
         fn ask_frame(weak: ::slint::Weak<$app>, studio: ::std::rc::Rc<::std::cell::RefCell<$studio>>) {
             use ::slint::ComponentHandle as _;
-            ::slint::Timer::single_shot(::std::time::Duration::ZERO, move || {
-                let Some(app) = weak.upgrade() else { return };
-                let Ok(mut s) = studio.try_borrow_mut() else { return ask_frame(weak, ::std::rc::Rc::clone(&studio)) };
-                if let Some(image) = s.canvas.frame() {
-                    let started = $crate::perf::start();
-                    app.global::<CanvasState>().set_canvas(image);
-                    $crate::perf::add($crate::perf::Phase::Hand, started);
+            let Some(delay) = $crate::pace::ask() else { return };
+            ::slint::Timer::single_shot(delay, move || {
+                let Some(app) = weak.upgrade() else { return $crate::pace::cancel() };
+                let Ok(mut s) = studio.try_borrow_mut() else {
+                    $crate::pace::cancel();
+                    return ask_frame(weak, ::std::rc::Rc::clone(&studio));
+                };
+                $crate::pace::begin();
+                s.canvas.set_scale(app.window().scale_factor());
+                if let Some(shown) = s.canvas.frame() {
+                    show_view(&app, &s.canvas, shown);
                 }
+                // The hand, and a placed shape's knob, a screen distance
+                // off it, as the camera has them.
+                show_camera(&app, &mut s.canvas);
                 show_overhang(&app, &mut s.canvas);
                 show_outline(&app, &s.canvas);
                 // Quick's selection follows its stroke.
@@ -276,22 +315,14 @@ macro_rules! canvas_glue {
                     let moved = studio.borrow_mut().canvas.pointer_moved(x, y);
                     $crate::perf::add($crate::perf::Phase::Stamp, started);
                     match moved {
-                        $crate::Moved::Camera => {
-                            if let Some(app) = weak.upgrade() {
-                                // A pan draws no frame of Z's: the window
-                                // moves the image, so each move is a row.
-                                let started = $crate::perf::start();
-                                show_camera(&app, &studio.borrow().canvas);
-                                $crate::perf::add($crate::perf::Phase::Hand, started);
-                                $crate::perf::frame(|| "pan".to_owned());
-                            }
-                        }
+                        // A pan samples the view again from the levels
+                        // (`view`), in a paced frame like a drag's.
+                        $crate::Moved::Camera | $crate::Moved::Frame => ask_frame(weak.clone(), Rc::clone(&studio)),
                         $crate::Moved::Size => {
                             if let Some(app) = weak.upgrade() {
                                 show_size(&app, &studio.borrow().canvas);
                             }
                         }
-                        $crate::Moved::Frame => ask_frame(weak.clone(), Rc::clone(&studio)),
                         $crate::Moved::Nothing => {}
                     }
                 });
@@ -299,13 +330,13 @@ macro_rules! canvas_glue {
             {
                 let (weak, studio) = (app.as_weak(), Rc::clone(studio));
                 state.on_zoomed(move |x, y, delta| {
-                    let Some(app) = weak.upgrade() else { return };
+                    // The view follows in a paced frame: a burst of wheel
+                    // steps is one frame.
                     let mut s = studio.borrow_mut();
                     s.canvas.camera.wheel((x, y), delta);
-                    if s.canvas.view_moved() {
-                        ask_frame(weak.clone(), Rc::clone(&studio));
-                    }
-                    show_camera(&app, &s.canvas);
+                    s.canvas.view_moved();
+                    drop(s);
+                    ask_frame(weak.clone(), Rc::clone(&studio));
                 });
             }
             {
@@ -317,7 +348,7 @@ macro_rules! canvas_glue {
                         if s.canvas.view_moved() {
                             ask_frame(weak.clone(), Rc::clone(&studio));
                         }
-                        show_camera(&app, &s.canvas);
+                        show_camera(&app, &mut s.canvas);
                     }
                 });
             }
@@ -328,7 +359,7 @@ macro_rules! canvas_glue {
                     let mut s = studio.borrow_mut();
                     let key = if space { $crate::camera::NavKey::Space } else { $crate::camera::NavKey::Control };
                     s.canvas.hand.key(key, down);
-                    show_camera(&app, &s.canvas);
+                    show_camera(&app, &mut s.canvas);
                 });
             }
             {
@@ -339,7 +370,7 @@ macro_rules! canvas_glue {
                     s.canvas.hand.drop_keys();
                     s.canvas.shift.lost();
                     s.canvas.alt.lost();
-                    show_camera(&app, &s.canvas);
+                    show_camera(&app, &mut s.canvas);
                 });
             }
             {

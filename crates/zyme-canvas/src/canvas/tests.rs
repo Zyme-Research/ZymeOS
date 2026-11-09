@@ -1576,7 +1576,7 @@ fn sized(size: (u32, u32)) -> Studio {
 
 /// The view as shown: its size and its pixels, on white.
 fn shown(studio: &mut Studio) -> (u32, u32, bool) {
-    let image = studio.piece.redraw().and_then(|image| image.to_rgb8()).expect("a frame");
+    let image = studio.piece.redraw().and_then(|shown| shown.image.to_rgb8()).expect("a frame");
     let flat = zyme_format::flatten(&studio.piece.doc);
     let white = |c: u8, a: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a)) + 127) / 255) as u8;
     let same = image

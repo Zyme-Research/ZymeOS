@@ -2,16 +2,16 @@
 //! and `zyme-z --bench`, scripted gestures on generated documents with
 //! their frame times printed as a table and written beside the log.
 //!
-//! The log's rows are `zyme_canvas::perf`'s: one per drawn frame, per pan
-//! move, and (Z's own) per press and release, into
+//! The log's rows are `zyme_canvas::perf`'s: one per drawn frame (a pan's
+//! too) and (Z's own) per press and release, into
 //! `~/.cache/zyme/perf/z-<YYYYMMDD-HHMMSS>.tsv`, one file per launch.
 //!
 //! The benchmark opens Z's own window, wired as ever, and plays each
 //! gesture through `CanvasState`'s callbacks, the ones the view calls: a
 //! press, `MOVES` moves, a release. A 1 ms timer sends one move a tick, so
 //! moves come as fast as Z takes them: a tick's gap after a move is the
-//! move's whole cost (stamping, the frame Z draws on the next turn, the
-//! image set on the window, and the backend painting it), as
+//! move's whole cost (stamping, and for the move a paced frame falls on,
+//! the frame, the image set on the window and the backend painting it), as
 //! `frame_times_at_4096` measures. Beside it, Z's own work per move, from
 //! the timing rows. With no display it runs on Qt offscreen, and says so.
 
@@ -405,7 +405,7 @@ impl Run {
         }
         redraw(app, &mut s.canvas);
         show(app, &mut s);
-        show_camera(app, &s.canvas);
+        show_camera(app, &mut s.canvas);
         drop(timing::kept());
     }
 }
