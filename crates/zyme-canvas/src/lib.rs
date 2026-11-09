@@ -85,6 +85,7 @@ pub mod scale;
 pub mod selection;
 pub mod shapes;
 pub(crate) mod smudge;
+pub(crate) mod tiles;
 pub(crate) mod tool;
 pub mod transform;
 pub mod view;

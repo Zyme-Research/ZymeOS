@@ -2539,6 +2539,41 @@ fn a_stroke_bakes_the_adjustment_first() {
     }
 }
 
+/// A press's bake changes nothing on screen, so it redraws nothing
+/// ([180]): the flatten, made fresh, is the one before it, exactly, for
+/// each kind of adjustment, kept for the flatten or not.
+#[test]
+fn a_bake_shows_the_same() {
+    let adjusts = [
+        some_adjust(),
+        zyme_format::Adjust::hsl(-120.0, 60.0, -35.0),
+        zyme_format::Adjust { brightness: 25.0, contrast: -40.0, ..zyme_format::Adjust::default() },
+    ];
+    for adjust in adjusts {
+        for kept in [false, true] {
+            let mut studio = studio_with_a_layer();
+            if let Some(layer) = studio.piece.layer_mut() {
+                layer.props.adjust = adjust;
+                if kept {
+                    layer.keep_adjusted();
+                }
+            }
+            let flatten = |studio: &Studio| {
+                let (width, height) = (studio.piece.doc.width, studio.piece.doc.height);
+                let mut canvas = RgbaImage::new(width, height);
+                let area = zyme_format::Area { x: 0, y: 0, width, height };
+                zyme_format::composite_area(&studio.piece.doc.layers, &mut canvas, area);
+                canvas
+            };
+            let before = flatten(&studio);
+            brush(&mut studio, Kind::Erase, 40.0);
+            studio.piece.begin_stroke_step();
+            assert!(studio.piece.bake_adjust(), "{adjust:?}");
+            assert!(flatten(&studio) == before, "{adjust:?}, kept {kept}: the same picture");
+        }
+    }
+}
+
 /// A stroke on a targeted mask isn't one on the pixels: the layer's
 /// adjustment stays live ([172]).
 #[test]
@@ -4813,4 +4848,61 @@ fn an_overlay_looks_like_the_flatten() {
         let p99 = differences[differences.len() * 99 / 100];
         assert!(mean < 2.0 && p99 <= 12, "{kind:?}: mean {mean:.2}, 99% within {p99}");
     }
+}
+
+/// What a brush's press costs at 4096², piece by piece ([180]), and a
+/// move's dabs: Blur, Noise, Erase and Smudge on a canvas-sized layer
+/// with an HSL adjustment (the press bakes it), and, for the press's
+/// other work, a 2048² layer over four others (Smudge and Blur grow it to
+/// the canvas, and every brush flattens what's under it once). The brush
+/// is 476 canvas pixels across, a 100 px ring at fit. Run in release:
+/// `cargo test --release -p zyme-canvas -- --ignored --nocapture brush_timing`.
+#[test]
+#[ignore = "a timing, not a check"]
+fn brush_timing() {
+    let ms = |start: std::time::Instant| start.elapsed().as_secs_f64() * 1000.0;
+    let side = 4096;
+    let mut rng = fastrand::Rng::with_seed(180);
+    let noisy = RgbaImage::from_fn(side, side, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), 255]));
+    for kind in [Kind::Blur, Kind::Noise, Kind::Erase, Kind::Smudge] {
+        let mut studio = Canvas::new(&Kind::ALL, Counted::default(), (side, side)).with_undo(Cap::DEFAULT);
+        studio.camera.set_view(1600.0, 1000.0);
+        studio.camera.fit();
+        studio.piece.place("noise".to_owned(), noisy.clone(), String::new());
+        if let Some(layer) = studio.piece.layer_mut() {
+            layer.props.adjust = zyme_format::Adjust::hsl(40.0, -30.0, 10.0);
+            layer.keep_adjusted();
+        }
+        studio.piece.touch(studio.piece.bounds());
+        studio.piece.redraw();
+        brush(&mut studio, kind, 476.0);
+        let start = std::time::Instant::now();
+        studio.press(1000.0, 1000.0);
+        let press = ms(start);
+        let start = std::time::Instant::now();
+        let moves = 60;
+        for i in 1..=moves {
+            studio.drag(1000.0 + 48.0 * i as f32, 1000.0 + 20.0 * i as f32);
+        }
+        let dabs = ms(start) / f64::from(moves);
+        let start = std::time::Instant::now();
+        studio.release();
+        eprintln!("{kind:?}: press {press:.1} ms, dabs {dabs:.2} ms a move (48 px), release {:.1} ms", ms(start));
+    }
+    // The press's other work, on a stack: grow the layer, hold what's under it.
+    let mut studio = Canvas::new(&Kind::ALL, Counted::default(), (side, side)).with_undo(Cap::DEFAULT);
+    for shade in 0..4u8 {
+        let under =
+            RgbaImage::from_fn(side, side, |x, _| image::Rgba([shade * 40, 40, 90, if x % 2 == 0 { 0 } else { 160 }]));
+        studio.piece.place(format!("under {shade}"), under, String::new());
+    }
+    let half = RgbaImage::from_fn(side / 2, side / 2, |x, y| image::Rgba([(x % 256) as u8, (y % 256) as u8, 7, 255]));
+    studio.piece.place("half".to_owned(), half, String::new());
+    studio.piece.begin_stroke_step();
+    let start = std::time::Instant::now();
+    assert!(studio.piece.grow_to_canvas());
+    let grow = ms(start);
+    let start = std::time::Instant::now();
+    studio.piece.hold_below();
+    eprintln!("grow_to_canvas {grow:.1} ms (2048² to 4096²), hold_below {:.1} ms (four 4096² layers)", ms(start));
 }

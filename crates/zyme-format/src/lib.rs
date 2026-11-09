@@ -808,13 +808,29 @@ impl Layer {
     /// Bakes the adjustment into the pixels, and it's 0 after: the layer shows the
     /// same. True if it had one.
     pub fn apply_adjust(&mut self) -> bool {
+        self.bake_adjust().is_some()
+    }
+
+    /// [`Layer::apply_adjust`], giving back the pixels as they were. Pixels
+    /// [`Layer::keep_adjusted`] made for this adjustment become the layer's
+    /// own, not copied ([180]): a brush's press bakes a 4096² layer's HSL
+    /// without making it again or copying 64 MB.
+    pub fn bake_adjust(&mut self) -> Option<RgbaImage> {
         if self.props.adjust.is_none() {
-            return false;
+            return None;
         }
-        let pixels = self.adjusted().into_owned();
-        self.set_pixels(pixels);
+        let pixels = match std::mem::take(&mut self.adjusted) {
+            Adjusted::Kept(kept) if kept.0 == self.props.adjust => kept.1,
+            adjusted => {
+                self.adjusted = adjusted;
+                self.adjusted().into_owned()
+            }
+        };
+        let was = std::mem::replace(&mut self.pixels, pixels);
+        self.chunk = None;
+        self.adjusted = Adjusted::None;
         self.props.adjust = Adjust::default();
-        true
+        Some(was)
     }
 
     /// Apply mask: an enabled mask is baked into the pixels' alpha, and

@@ -18,6 +18,7 @@ use crate::perf;
 use crate::rect::Rect;
 use crate::reveal::{premultiply, unpremultiply};
 use crate::selection::{self, Selection};
+use crate::tiles::Grid;
 use crate::transform::Pose;
 use crate::view::{Shown, Sight, View};
 use crate::warp::{self, Bend};
@@ -95,6 +96,15 @@ pub struct Piece {
     /// The layer `below` lies under, while it's kept: the current one, or
     /// the lowest of a group's Move ([162]).
     below_of: Option<usize>,
+    /// The tiles of `below` flattened so far: it's made a tile at a time,
+    /// as frames reach them (`hold_area`, [180]).
+    below_held: Grid<()>,
+    /// Where the layers under `below_of` are: `below` is clear elsewhere.
+    below_covers: Rect,
+    /// Where anything was ever flattened into `below`'s buffer: it's clear
+    /// everywhere else already, as it was allocated, so a hold clears
+    /// only this.
+    below_written: Rect,
     /// The flatten of every layer over the ones a Move is moving, onto
     /// clear, the canvas's size, as a layer of its own, while that Move
     /// holds it (`hold_above`): a frame composites it over the moving
@@ -131,6 +141,10 @@ pub struct Piece {
     history: Option<History>,
     /// The current layer as the gesture under way found it, while undo is on.
     pending: Option<Snapshot>,
+    /// A brush stroke's `pending` hasn't its pixels yet: the layer's own
+    /// are still them, but where the stroke reaches, and the stroke keeps
+    /// those (`begin_stroke_step`, [180]).
+    deferred: bool,
     /// The layer whose mask the brushes paint, by index: while it's the
     /// current layer and has a mask, its mask is targeted, not its pixels.
     mask_target: Option<usize>,
@@ -387,6 +401,9 @@ impl Piece {
             adjusting_effect: None,
             below: RgbaImage::new(0, 0),
             below_of: None,
+            below_held: Grid::new((0, 0)),
+            below_covers: Rect::sized(0, 0, 0, 0),
+            below_written: Rect::sized(0, 0, 0, 0),
             above: Layer::new(String::new(), RgbaImage::new(0, 0)),
             above_of: None,
             above_covers: Rect::sized(0, 0, 0, 0),
@@ -398,6 +415,7 @@ impl Piece {
             kept: Vec::new(),
             history: None,
             pending: None,
+            deferred: false,
             mask_target: None,
             viewing_mask: false,
             mirror: Mirror::default(),
@@ -840,14 +858,18 @@ impl Piece {
     /// down, if it's a blur whose reach past `EXACT_REACH`, or a display
     /// `scale` under 1 (a live drag, `adjust_effect`), makes that worth
     /// it; `None` draws it exactly.
-    fn coarse_effect(&self, scale: f32) -> Option<Effected> {
+    fn coarse_effect(&mut self, scale: f32) -> Option<Effected> {
         let index = self.below_of.filter(|&index| Some(index) == self.current)?;
         let layer = self.doc.layers.get(index).filter(|layer| layer.props.visible && layer.props.opacity > 0.0)?;
         let effect = layer.effect.filter(|effect| !effect.is_none())?;
         let by_reach = effect.margin().div_ceil(EXACT_REACH);
         let by_scale = (1.0 / scale.clamp(1e-3, 1.0)).floor() as u32;
         let factor = by_reach.max(by_scale);
-        (factor > 1).then(|| Effected::of(&self.below, effect, factor)).flatten()
+        if factor <= 1 {
+            return None;
+        }
+        self.hold_all();
+        Effected::of(&self.below, effect, factor)
     }
 
     /// Flattens the layers under the lowest of a group's Move into
@@ -905,23 +927,66 @@ impl Piece {
         }
     }
 
-    /// Flattens the layers under layer `lowest` into `below`.
+    /// Holds the layers under layer `lowest` as `below`, made as frames
+    /// need it (`hold_area`): at the press nothing is flattened ([180]; four
+    /// 4096² layers under a brush's took 40 ms of its press).
     fn hold_under_at(&mut self, lowest: usize) {
         self.effected = None;
         let Some(current) = Some(lowest).filter(|&lowest| lowest < self.doc.layers.len()) else { return };
         let size = self.size();
-        if self.below.dimensions() == size {
-            self.below.fill(0);
-        } else {
+        if self.below.dimensions() != size {
             self.below = RgbaImage::new(size.0, size.1);
+            self.below_written = Rect::sized(0, 0, 0, 0);
         }
         self.keep_adjusted();
         // Only where those layers are: there the flatten splits into bands
         // that all have work, and everywhere else stays clear. An
         // adjustment layer among them covers the canvas.
-        let covered = (0..current).fold(Rect::sized(0, 0, 0, 0), |covered, index| covered.union(self.rect_of(index)));
-        zyme_format::composite_area(&self.doc.layers[..current], &mut self.below, area(covered, size));
+        self.below_covers = (0..current)
+            .fold(Rect::sized(0, 0, 0, 0), |covered, index| covered.union(self.rect_of(index)))
+            .clip(size.0, size.1);
+        self.below_held = Grid::new(size);
         self.below_of = Some(current);
+    }
+
+    /// Makes `below` whole where `rect` reaches: the tiles there not made
+    /// yet are cleared and the layers under `below_of` flattened into them,
+    /// together, as one area. A flatten of part of a stack is that part of
+    /// the whole one's (`zyme_format::flatten_area`), so `below` made by
+    /// pieces is the one made at once.
+    fn hold_area(&mut self, rect: Rect) {
+        let Some(current) = self.below_of.filter(|&index| index <= self.doc.layers.len()) else { return };
+        let missing = self.below_held.missing(rect);
+        if missing.is_empty() {
+            return;
+        }
+        let size = self.size();
+        let at = missing.iter().fold(Rect::sized(0, 0, 0, 0), |at, &(tx, ty)| at.union(self.below_held.rect(tx, ty)));
+        let clear = at.intersect(self.below_written);
+        if !clear.is_empty() {
+            let (stride, span) = (size.0 as usize * 4, clear.x0 as usize * 4..clear.x1 as usize * 4);
+            for row in self.below.chunks_exact_mut(stride).skip(clear.y0 as usize).take((clear.y1 - clear.y0) as usize)
+            {
+                row[span.clone()].fill(0);
+            }
+        }
+        let covered = at.intersect(self.below_covers);
+        if !covered.is_empty() {
+            zyme_format::composite_area(&self.doc.layers[..current], &mut self.below, area(covered, size));
+            self.below_written = self.below_written.union(covered);
+        }
+        let (columns, rows) = self.below_held.span(at);
+        for ty in rows {
+            for tx in columns.clone() {
+                self.below_held.set((tx, ty), ());
+            }
+        }
+    }
+
+    /// Makes all of `below`: for what reads it whole (a drag's overlay, a
+    /// blur adjustment's averaged-down effect).
+    fn hold_all(&mut self) {
+        self.hold_area(Rect::sized(0, 0, self.doc.width, self.doc.height));
     }
 
     /// Stops using `below`: at the end of a gesture, or when the stack changes
@@ -960,6 +1025,7 @@ impl Piece {
         // Anything left to flatten from before the press is flattened now,
         // so the drag's own changes are all the release has to.
         self.flush();
+        self.hold_all();
         let started = perf::start();
         self.overlay =
             Some(Overlay::new(&self.doc.layers, (lowest, &moving), &self.below, self.size(), self.sight(), eager));
@@ -1194,6 +1260,7 @@ impl Piece {
     pub(crate) fn set_undo(&mut self, cap: Option<Cap>) {
         self.history = cap.map(History::new);
         self.pending = None;
+        self.deferred = false;
     }
 
     /// Undo's cap, while it's on.
@@ -1221,7 +1288,51 @@ impl Piece {
     /// it is, for the release to compare with (`end_step`). Held for the
     /// gesture only.
     pub(crate) fn begin_step(&mut self) {
-        self.begin_steps(Vec::new());
+        self.begin_steps(Vec::new(), false);
+    }
+
+    /// A brush stroke starts on the current layer: as `begin_step`, but
+    /// its pixels aren't copied ([180]: 12 ms of a 4096² press). A bake
+    /// or a grow at the press gives the snapshot the buffer it replaces
+    /// (`keep_pixels`); otherwise the stroke's own tiles hand over what it
+    /// reached as the press found it, at the release (`recall`). Until
+    /// then the snapshot holds no pixels, so a step from it changes none.
+    pub(crate) fn begin_stroke_step(&mut self) {
+        self.begin_steps(Vec::new(), true);
+    }
+
+    /// The stroke's pixels aren't in the pending snapshot yet (and the
+    /// stroke under way should `recall` them).
+    pub(crate) fn deferred(&self) -> bool {
+        self.deferred
+    }
+
+    /// The pending snapshot takes `was`, the current layer's whole pixels as
+    /// the press found them, which something has just replaced: no copy.
+    fn keep_pixels(&mut self, was: RgbaImage) {
+        if let Some(snapshot) = self.pending.as_mut().filter(|_| self.deferred) {
+            snapshot.pixels = was;
+            snapshot.within = None;
+            self.deferred = false;
+        }
+    }
+
+    /// The pending snapshot takes a copy of the current layer's pixels as
+    /// they are, before something changes them other than the stroke.
+    fn copy_pixels(&mut self) {
+        if let Some(pixels) = self.layer().filter(|_| self.deferred).map(|layer| layer.pixels().clone()) {
+            self.keep_pixels(pixels);
+        }
+    }
+
+    /// A brush stroke's record of the pixels it reached as the press found
+    /// them, `within` the current layer: the pending snapshot's pixels.
+    pub(crate) fn recall(&mut self, (within, pixels): (Rect, RgbaImage)) {
+        if let Some(snapshot) = self.pending.as_mut().filter(|_| self.deferred) {
+            snapshot.pixels = pixels;
+            snapshot.within = Some(within);
+            self.deferred = false;
+        }
     }
 
     /// A gesture starts on the group (`sources`, [102]): the current layer
@@ -1229,12 +1340,15 @@ impl Piece {
     pub(crate) fn begin_group_step(&mut self) {
         let current = self.current;
         let others = self.sources().into_iter().filter(|&index| Some(index) != current).collect();
-        self.begin_steps(others);
+        self.begin_steps(others, false);
     }
 
-    fn begin_steps(&mut self, others: Vec<usize>) {
+    /// `deferred`: the current layer's pixels aren't copied
+    /// (`begin_stroke_step`).
+    fn begin_steps(&mut self, others: Vec<usize>, deferred: bool) {
         self.settle_props();
         self.gesture = true;
+        self.deferred = false;
         self.group = others;
         if self.history.is_none() {
             return;
@@ -1243,19 +1357,28 @@ impl Piece {
             self.gesture_layers().into_iter().flat_map(|index| self.twins_of(index)).map(|(twin, _)| twin).collect();
         self.twin_props =
             twins.into_iter().filter_map(|index| Some((index, self.doc.layers.get(index)?.props.clone()))).collect();
-        self.pending = self.current.and_then(|index| self.snapshot(index));
-        self.group_pending = self.group.iter().filter_map(|&index| self.snapshot(index)).collect();
+        self.pending = self.current.and_then(|index| self.snapshot(index, deferred));
+        self.deferred = deferred && self.pending.is_some();
+        self.group_pending = self.group.iter().filter_map(|&index| self.snapshot(index, false)).collect();
     }
 
-    /// Layer `index` as it is now, for a step to compare with.
-    fn snapshot(&self, index: usize) -> Option<Snapshot> {
+    /// Layer `index` as it is now, for a step to compare with. `deferred`:
+    /// without its pixels, which then change nowhere unless they're given
+    /// later (`keep_pixels`, `recall`).
+    fn snapshot(&self, index: usize, deferred: bool) -> Option<Snapshot> {
         let layer = self.doc.layers.get(index)?;
+        let (pixels, within) = if deferred {
+            (RgbaImage::new(0, 0), Some(Rect::sized(0, 0, 0, 0)))
+        } else {
+            (layer.pixels().clone(), None)
+        };
         Some(Snapshot {
             index,
             current: self.current,
             props: layer.props.clone(),
-            pixels: layer.pixels().clone(),
+            pixels,
             mask: layer.mask.clone(),
+            within,
         })
     }
 
@@ -1291,6 +1414,7 @@ impl Piece {
     /// The gesture under way is dropped without a step: it changed nothing.
     fn cancel_step(&mut self) {
         self.pending = None;
+        self.deferred = false;
         self.gesture = false;
         self.twin_props.clear();
         self.group.clear();
@@ -1302,6 +1426,7 @@ impl Piece {
     /// Its twins aren't mirrored: a cut or a copy to a new layer.
     fn take_step(&mut self) -> Option<Step> {
         self.gesture = false;
+        self.deferred = false;
         let snapshot = self.pending.take()?;
         let layer = self.doc.layers.get(snapshot.index)?;
         Change::between(snapshot, layer, self.current).map(Step::Layer)
@@ -1523,15 +1648,18 @@ impl Piece {
     /// make again for every dab. Part of the gesture's step, so one undo
     /// gives back the unpainted layer with its adjustment. Not on an
     /// adjustment layer. True if there was one to bake.
+    ///
+    /// Since [180] the pixels kept through the adjustment for the flatten
+    /// become the layer's (no copy), the ones they replace become the
+    /// step's (no copy), and nothing is redrawn: the flatten made the
+    /// adjustment the same way, so it shows the same
+    /// (`a_bake_shows_the_same`). It cost a 4096² press about 25 ms.
     pub(crate) fn bake_adjust(&mut self) -> bool {
         if !self.gesture || self.on_adjustment() {
             return false;
         }
-        let at = self.layer_rect();
-        if !self.layer_mut().is_some_and(Layer::apply_adjust) {
-            return false;
-        }
-        self.touch(at);
+        let Some(was) = self.layer_mut().and_then(Layer::bake_adjust) else { return false };
+        self.keep_pixels(was);
         self.repixeled();
         self.drop_below();
         self.unsaved = true;
@@ -1751,6 +1879,7 @@ impl Piece {
                     .unwrap_or_else(|| twin.props.clone()),
                 pixels: twin.pixels().clone(),
                 mask: twin.mask.clone(),
+                within: None,
             });
             let repixeled = flip.onto(layer, canvas, twin);
             if let Some(change) = snapshot.and_then(|snapshot| Change::between(snapshot, twin, self.current)) {
@@ -2132,7 +2261,7 @@ impl Piece {
         self.settle_props();
         self.view_mask(false);
         let current = self.current;
-        let Some(mut snapshot) = self.snapshot(into) else { return false };
+        let Some(mut snapshot) = self.snapshot(into, false) else { return false };
         let old = self.rect_of(into);
         let mut steps = vec![Step::Picked { picked: std::mem::take(&mut self.picked), forward: false }];
         for &index in layers.iter().rev().filter(|&&index| index != into) {
@@ -2442,6 +2571,11 @@ impl Piece {
     /// corner; the flatten doesn't change. The one place a layer grows, and
     /// `trim` the one place it shrinks back. True if it grew.
     pub(crate) fn grow_to_canvas(&mut self) -> bool {
+        // A layer still grown from a stroke before (one that was
+        // cancelled) is trimmed first: that changes it.
+        if self.grown.is_some() {
+            self.copy_pixels();
+        }
         self.trim();
         let (Some(index), at) = (self.current, self.layer_rect()) else { return false };
         let to = at.union(self.bounds());
@@ -2453,8 +2587,9 @@ impl Piece {
         for (row, old) in grown.chunks_exact_mut(into).skip(dy).zip(layer.pixels().chunks_exact(from)) {
             row[dx..dx + from].copy_from_slice(old);
         }
-        layer.set_pixels(grown);
+        let was = std::mem::replace(layer.pixels_mut(), grown);
         recorner(layer, (to.x0, to.y0));
+        self.keep_pixels(was);
         self.grown = Some(Grown { index, at });
         self.repixeled();
         true
@@ -2683,6 +2818,7 @@ impl Piece {
         } else {
             let lowest = old.moving().into_iter().min().unwrap_or(0);
             let moving = old.moving();
+            self.hold_all();
             let mut overlay = Overlay::new(&self.doc.layers, (lowest, &moving), &self.below, self.size(), sight, true);
             overlay.carry(old);
             overlay.due = true;
@@ -2747,6 +2883,7 @@ impl Piece {
         let to = self.above_of.unwrap_or(self.doc.layers.len()).max(from);
         let grown = changed.grown(reach(&self.doc.layers[from..to])).clip(size.0, size.1);
         let kept = (grown != changed).then(|| crop(&self.flat, grown));
+        self.hold_area(grown);
         let stride = size.0 as usize * 4;
         let span = grown.x0 as usize * 4..grown.x1 as usize * 4;
         let rows = self.flat.chunks_exact_mut(stride).zip(self.below.chunks_exact(stride));

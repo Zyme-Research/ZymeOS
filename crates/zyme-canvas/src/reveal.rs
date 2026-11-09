@@ -1,10 +1,15 @@
-//! Blur, noise and erase: brushes that reveal an effect. When a stroke
-//! starts, the whole layer's effect is made once (a blurred copy, a grained
-//! copy, or nothing at all for erase); each dab then mixes the layer towards
-//! it, as far as the stroke's strength. Within one stroke dabs pile up in a
-//! mask that saturates at full, so the stroke is smooth but going over the
-//! same place again never goes past its strength. Ported from
-//! Zyme Draw's reveal engine (`brushCore.js`, `blur.jsx`, `dust.jsx`).
+//! Blur, noise and erase: brushes that reveal an effect. Each dab mixes
+//! the layer towards the effect (a blurred copy, a grained copy, or
+//! nothing at all for erase), as far as the stroke's strength. Within one
+//! stroke dabs pile up in a mask that saturates at full, so the stroke is
+//! smooth but going over the same place again never goes past its
+//! strength. Ported from Zyme Draw's reveal engine (`brushCore.js`,
+//! `blur.jsx`, `dust.jsx`).
+//!
+//! Since [180] nothing is made for the whole layer at the press: the
+//! pixels as they were, the mask and the effect are made a tile at a time
+//! (`tiles`) as the brush first reaches each, and a dab's rows of tiles
+//! are worked on threads of their own (`brush::in_bands`).
 //!
 //! Mixing and blurring happen with premultiplied alpha, so colour doesn't
 //! bleed in from transparent pixels.
@@ -12,10 +17,12 @@
 use image::{Rgba, RgbaImage};
 
 use crate::brush::Settings;
-use crate::brush::{Spacing, dab_alpha};
+use crate::brush::{self, Falloff, Spacing};
 use crate::rect::Rect;
+use crate::tiles::{Grid, TILE, pixels_in};
 
 /// What a stroke reveals.
+#[derive(Clone, Copy)]
 pub(crate) enum Effect {
     /// Blur with this radius (its Gaussian sigma), in pixels.
     Blur(f32),
@@ -29,36 +36,42 @@ pub(crate) enum Effect {
     Flat(Rgba<u8>),
 }
 
-enum Target {
-    Pixels(RgbaImage),
-    Flat(Rgba<u8>),
-    Clear,
+/// A tile of the layer the stroke has reached.
+struct Tile {
+    /// Its pixels as the press found them.
+    before: Vec<[u8; 4]>,
+    /// How far each pixel has been revealed so far, 0–1.
+    mask: Vec<f32>,
+    /// The effect there (Blur and Noise; empty for the rest).
+    target: Vec<[u8; 4]>,
+}
+
+/// A row of tiles (row `ty`) with the layer's rows of pixels it covers: a
+/// dab's bands are made of them.
+struct TileRow<'a> {
+    ty: usize,
+    tiles: &'a mut [Option<Box<Tile>>],
+    pixels: &'a mut [u8],
 }
 
 /// A stroke in progress on one layer.
 pub(crate) struct Reveal {
-    before: RgbaImage,
-    target: Target,
-    /// How far each pixel has been revealed so far, 0–1.
-    mask: Vec<f32>,
+    effect: Effect,
+    tiles: Grid<Tile>,
     settings: Settings,
+    falloff: Falloff,
     spacing: Spacing,
 }
 
 impl Reveal {
+    /// A stroke on `layer`: nothing is copied or made yet.
     pub(crate) fn begin(layer: &RgbaImage, effect: Effect, settings: Settings) -> Reveal {
-        let target = match effect {
-            Effect::Blur(radius) => Target::Pixels(blur(layer, radius)),
-            Effect::Noise(seed) => Target::Pixels(noise(layer, seed)),
-            Effect::Erase => Target::Clear,
-            Effect::Flat(colour) => Target::Flat(colour),
-        };
         let radius = settings.size / 2.0;
         Reveal {
-            before: layer.clone(),
-            target,
-            mask: vec![0.0; layer.len() / 4],
+            effect,
+            tiles: Grid::new(layer.dimensions()),
             settings,
+            falloff: Falloff::new(radius, settings.softness),
             // Zyme Draw's spacing: a dab every 35% of the radius.
             spacing: Spacing::new(radius * 0.35),
         }
@@ -76,44 +89,151 @@ impl Reveal {
         changed
     }
 
+    /// The bounding box of what the stroke has reached, and `layer` (the
+    /// one it works) there as the press found it: for undo to compare
+    /// with at the release, instead of a copy of the whole layer made at
+    /// the press.
+    pub(crate) fn original(&self, layer: &RgbaImage) -> (Rect, RgbaImage) {
+        let covers = self.tiles.covers();
+        (covers, self.tiles.original(layer, covers, |tile| &tile.before))
+    }
+
+    /// Makes the tiles `area` reaches that aren't made yet: their pixels
+    /// as they are (the brush hasn't touched them), a clear mask, and the
+    /// effect there. A blur's tiles are blurred together, from the pixels
+    /// as the press found them reaching as far as the blur does around
+    /// them, so each is the whole layer's blur there, to rounding.
+    fn reach(&mut self, layer: &RgbaImage, area: Rect) {
+        let missing = self.tiles.missing(area);
+        if missing.is_empty() {
+            return;
+        }
+        let blurred = match self.effect {
+            Effect::Blur(sigma) => {
+                let cover =
+                    missing.iter().fold(Rect::sized(0, 0, 0, 0), |c, &(tx, ty)| c.union(self.tiles.rect(tx, ty)));
+                let reach = box_radii(sigma).iter().sum::<usize>() as i32;
+                let window = cover.grown(reach).clip(layer.width(), layer.height());
+                let keep = cover.offset(-window.x0, -window.y0);
+                // Read from the layer itself while the stroke hasn't
+                // changed any of the window (its first dab, at the press).
+                let blurred = if self.tiles.missing(window).len() == self.tiles.count(window) {
+                    blur_part(layer, window, sigma, keep)
+                } else {
+                    let source = self.tiles.original(layer, window, |tile| &tile.before);
+                    blur_part(&source, Rect::sized(0, 0, source.width(), source.height()), sigma, keep)
+                };
+                Some((cover, blurred))
+            }
+            _ => None,
+        };
+        let (effect, grid) = (self.effect, &self.tiles);
+        let mut made: Vec<((usize, usize), Option<Tile>)> = missing.into_iter().map(|at| (at, None)).collect();
+        let slots = made.iter_mut().collect();
+        brush::in_bands(slots, (TILE * TILE) as usize, |(at, tile): &mut ((usize, usize), Option<Tile>)| {
+            *tile = Some(make_tile(layer, grid.rect(at.0, at.1), effect, blurred.as_ref()));
+        });
+        for (at, tile) in made {
+            if let Some(tile) = tile {
+                self.tiles.set(at, tile);
+            }
+        }
+    }
+
     fn dab(&mut self, layer: &mut RgbaImage, cx: f32, cy: f32) -> Rect {
         let r = self.settings.size / 2.0;
         let area = Rect::around(cx, cy, r).clip(layer.width(), layer.height());
-        let width = layer.width() as usize;
-        for y in area.y0..area.y1 {
-            for x in area.x0..area.x1 {
-                let d = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
-                let alpha = dab_alpha(d, r, self.settings.softness);
-                if alpha <= 0.0 {
-                    continue;
-                }
-                // Source-over: overlapping dabs fill in towards 1.
-                let index = y as usize * width + x as usize;
-                let mask = &mut self.mask[index];
-                *mask += alpha * (1.0 - *mask);
-                let k = *mask * self.settings.strength;
-                let (px, py) = (x as u32, y as u32);
-                let before = *self.before.get_pixel(px, py);
-                let pixel = match &self.target {
-                    Target::Pixels(target) => mix(before, *target.get_pixel(px, py), k),
-                    Target::Flat(colour) => mix(before, *colour, k),
-                    Target::Clear => {
-                        let mut cleared = before;
-                        cleared[3] = (f32::from(before[3]) * (1.0 - k)).round() as u8;
-                        cleared
-                    }
-                };
-                layer.put_pixel(px, py, pixel);
-            }
+        if area.is_empty() {
+            return area;
         }
+        self.reach(layer, area);
+        let (width, height) = (layer.width() as usize, layer.height() as usize);
+        let (columns, rows) = self.tiles.span(area);
+        let across = self.tiles.across();
+        let tile = TILE as usize;
+        // Each row of tiles with its rows of pixels: bands of them go to
+        // threads, which then never share a pixel.
+        let lines: Vec<TileRow> = (self.tiles.tiles.chunks_mut(across).zip(layer.chunks_mut(tile * width * 4)))
+            .enumerate()
+            .skip(rows.start)
+            .take(rows.len())
+            .map(|(ty, (tiles, pixels))| TileRow { ty, tiles, pixels })
+            .collect();
+        let (effect, strength, falloff) = (self.effect, self.settings.strength, &self.falloff);
+        brush::in_bands(lines, (area.x1 - area.x0) as usize * tile, |TileRow { ty, tiles, pixels }| {
+            let pixels = pixels.as_chunks_mut::<4>().0;
+            let (y0, th) = (ty * tile, tile.min(height - ty * tile));
+            let ys = (area.y0 as usize).max(y0)..(area.y1 as usize).min(y0 + th);
+            for tx in columns.clone() {
+                let Some(tile_at) = tiles[tx].as_deref_mut() else { continue };
+                let (x0, tw) = (tx * tile, tile.min(width - tx * tile));
+                let xs = (area.x0 as usize).max(x0)..(area.x1 as usize).min(x0 + tw);
+                for y in ys.clone() {
+                    let dy = y as f32 + 0.5 - cy;
+                    let row = &mut pixels[(y - y0) * width..][..width];
+                    let at = (y - y0) * tw;
+                    for x in xs.clone() {
+                        let dx = x as f32 + 0.5 - cx;
+                        let alpha = falloff.at(dx * dx + dy * dy);
+                        if alpha <= 0.0 {
+                            continue;
+                        }
+                        // Source-over: overlapping dabs fill in towards 1.
+                        let i = at + x - x0;
+                        let mask = &mut tile_at.mask[i];
+                        *mask += alpha * (1.0 - *mask);
+                        let k = *mask * strength;
+                        let before = tile_at.before[i];
+                        row[x] = match effect {
+                            Effect::Blur(_) | Effect::Noise(_) => mix(before, tile_at.target[i], k),
+                            Effect::Flat(colour) => mix(before, colour.0, k),
+                            Effect::Erase => {
+                                let mut cleared = before;
+                                cleared[3] = byte(f32::from(before[3]) * (1.0 - k));
+                                cleared
+                            }
+                        };
+                    }
+                }
+            }
+        });
         area
     }
 }
 
-/// `a` towards `b` by `k`, in premultiplied alpha.
-fn mix(a: Rgba<u8>, b: Rgba<u8>, k: f32) -> Rgba<u8> {
-    let (a, b) = (premultiply(a), premultiply(b));
-    unpremultiply(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k))
+/// Tile `rect` of `layer` as a stroke first reaches it: its pixels as they
+/// are (no dab has touched it), a clear mask, and `effect` there, a blur's
+/// from `blurred` (the blur where it is, and that rectangle).
+fn make_tile(layer: &RgbaImage, rect: Rect, effect: Effect, blurred: Option<&(Rect, RgbaImage)>) -> Tile {
+    let before = pixels_in(layer, rect);
+    let width = layer.width() as usize;
+    let target = match (effect, blurred) {
+        (Effect::Blur(_), Some((at, blurred))) => pixels_in(blurred, rect.offset(-at.x0, -at.y0)),
+        (Effect::Noise(seed), _) => {
+            let side = (rect.x1 - rect.x0) as usize;
+            let corner = rect.y0 as usize * width + rect.x0 as usize;
+            (before.iter().enumerate())
+                .map(|(i, &pixel)| grained(pixel, seed, (corner + i / side * width + i % side) as u64))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    Tile { mask: vec![0.0; before.len()], before, target }
+}
+
+/// `a` towards `b` by `k`, in premultiplied alpha. Two opaque pixels
+/// (most of a painting) skip the multiplying and dividing by alpha, which
+/// changes nothing there.
+fn mix(a: [u8; 4], b: [u8; 4], k: f32) -> [u8; 4] {
+    if a[3] == 255 && b[3] == 255 {
+        let channel = |i: usize| {
+            let (a, b) = (f32::from(a[i]), f32::from(b[i]));
+            byte(a + (b - a) * k)
+        };
+        return [channel(0), channel(1), channel(2), 255];
+    }
+    let (a, b) = (premultiply(Rgba(a)), premultiply(Rgba(b)));
+    unpremultiply(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)).0
 }
 
 pub(crate) fn premultiply(pixel: Rgba<u8>) -> [f32; 4] {
@@ -127,12 +247,17 @@ pub(crate) fn unpremultiply(pixel: [f32; 4]) -> Rgba<u8> {
         return Rgba([0; 4]);
     }
     let scale = 255.0 / alpha;
-    Rgba([
-        (pixel[0] * scale).round().clamp(0.0, 255.0) as u8,
-        (pixel[1] * scale).round().clamp(0.0, 255.0) as u8,
-        (pixel[2] * scale).round().clamp(0.0, 255.0) as u8,
-        alpha.round() as u8,
-    ])
+    Rgba([byte(pixel[0] * scale), byte(pixel[1] * scale), byte(pixel[2] * scale), byte(alpha)])
+}
+
+/// `value` rounded to the nearest byte, clamped to 0–255: what
+/// `value.round().clamp(0.0, 255.0) as u8` gives, but for a value a hair
+/// under a half, which adding the half can carry up. Baseline x86-64 has
+/// no rounding instruction, so `round` is a call; this is an add and a
+/// saturating convert, and a dab makes several a pixel ([180]).
+#[inline]
+pub(crate) fn byte(value: f32) -> u8 {
+    (value + 0.5) as u8
 }
 
 /// A Gaussian blur of `sigma` pixels, approximated by three box blurs each
@@ -146,59 +271,108 @@ pub(crate) fn unpremultiply(pixel: [f32; 4]) -> Rgba<u8> {
 /// in the cache, and then each strip of columns is gathered into a buffer of
 /// its own and has its three, the rows in bands and the strips on threads.
 /// The image goes through memory about twice.
+#[cfg(test)]
 pub(crate) fn blur(image: &RgbaImage, sigma: f32) -> RgbaImage {
-    let (width, height) = (image.width() as usize, image.height() as usize);
-    let mut blurred = RgbaImage::new(image.width(), image.height());
-    if width == 0 || height == 0 {
+    let all = Rect::sized(0, 0, image.width(), image.height());
+    blur_part(image, all, sigma, all)
+}
+
+/// `keep` (inside `window`, at its corner) of the blur of `window` of
+/// `image` (nothing beyond it): what a stroke's tiles need of a window
+/// around them ([180]). The rows are blurred across all of the window, as
+/// they reach past `keep`, but the columns only within it.
+pub(crate) fn blur_part(image: &RgbaImage, window: Rect, sigma: f32, keep: Rect) -> RgbaImage {
+    let window = window.clip(image.width(), image.height());
+    let (width, height) = (window.size().0 as usize, window.size().1 as usize);
+    let keep = keep.clip(width as u32, height as u32);
+    let (kept_width, kept_height) = keep.size();
+    let mut blurred = RgbaImage::new(kept_width, kept_height);
+    if width == 0 || height == 0 || keep.is_empty() {
         return blurred;
     }
     let radii = box_radii(sigma);
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(BLUR_THREADS));
+    // A tile's worth ([180]) is too little to be worth many threads.
+    let enough = (width * height).div_ceil(BLUR_PIXELS);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(BLUR_THREADS).min(enough));
     let rows = height.div_ceil(threads);
+    let (stride, left, top) = (image.width() as usize * 4, window.x0.max(0) as usize * 4, window.y0.max(0) as usize);
     let raw = image.as_raw();
-    let mut pixels = vec![[0.0f32; 4]; width * height];
-    in_bands(&mut pixels, width, rows, |y0, band| {
-        let mut line = Vec::with_capacity(width);
-        for (y, row) in (y0..).zip(band.chunks_exact_mut(width)) {
-            let from = raw[y * width * 4..(y + 1) * width * 4].as_chunks::<4>().0;
-            for (pixel, from) in row.iter_mut().zip(from) {
-                *pixel = premultiply(Rgba(*from));
+    let row_of = |y: usize| &raw[(top + y) * stride + left..][..width * 4];
+    // Kept from the last blur on this thread: a stroke blurs tile after
+    // tile, and fresh memory costs a fault a page.
+    // Only the columns kept: the rows reach past them, the columns don't.
+    let (kept_width, kept_height) = (kept_width as usize, kept_height as usize);
+    let (columns, wanted) = (keep.x0 as usize..keep.x1 as usize, keep.y0 as usize..keep.y1 as usize);
+    let mut pixels = ROWS.take();
+    pixels.clear();
+    pixels.resize(kept_width * height, [0.0; 4]);
+    // Rows two at a time, side by side in one line ([180]): each pass's
+    // running sum waits on the last add, so two independent sums in the
+    // same instructions take about the time of one.
+    in_bands(&mut pixels, kept_width, rows, |y0, band| {
+        let (mut pair, mut line) = (vec![[0.0f32; 8]; width], Vec::with_capacity(width));
+        for (k, both_rows) in band.chunks_mut(2 * kept_width).enumerate() {
+            let y = y0 + 2 * k;
+            let (a, b) = both_rows.split_at_mut(kept_width);
+            let one = row_of(y).as_chunks::<4>().0;
+            let two = (!b.is_empty()).then(|| row_of(y + 1).as_chunks::<4>().0);
+            for (x, both) in pair.iter_mut().enumerate() {
+                let second = two.map_or([0.0; 4], |two| premultiply(Rgba(two[x])));
+                *both = join(premultiply(Rgba(one[x])), second);
             }
             for radius in radii {
                 line.clear();
-                line.extend_from_slice(row);
-                box_line(&line, radius, |x, value| row[x] = value);
+                line.extend_from_slice(&pair);
+                box_line(&line, radius, &mut pair);
+            }
+            for (x, both) in pair[columns.clone()].iter().enumerate() {
+                let (one, two) = split(*both);
+                a[x] = one;
+                if let Some(b) = b.get_mut(x) {
+                    *b = two;
+                }
             }
         }
     });
     // Each strip comes back as its own rows, `STRIP` pixels wide or less.
-    let strips: Vec<usize> = (0..width).step_by(STRIP).collect();
+    let strips: Vec<usize> = (0..kept_width).step_by(STRIP).collect();
     let mut blurred_strips: Vec<Vec<[u8; 4]>> = vec![Vec::new(); strips.len()];
     let per_thread = strips.len().div_ceil(threads);
     std::thread::scope(|scope| {
         for (starts, outs) in strips.chunks(per_thread).zip(blurred_strips.chunks_mut(per_thread)) {
-            let pixels = &pixels;
+            let (pixels, wanted) = (&pixels, wanted.clone());
             scope.spawn(move || {
+                let mut strip = Vec::new();
                 for (&x0, out) in starts.iter().zip(outs) {
-                    *out = blur_strip(pixels, width, height, x0..(x0 + STRIP).min(width), radii);
+                    let columns = x0..(x0 + STRIP).min(kept_width);
+                    *out = blur_strip(pixels, (kept_width, height), columns, wanted.clone(), radii, &mut strip);
                 }
             });
         }
     });
-    in_bands(blurred.as_mut(), width * 4, rows, |y0, band| {
-        for (y, row) in (y0..).zip(band.chunks_exact_mut(width * 4)) {
+    in_bands(blurred.as_mut(), kept_width * 4, kept_height.div_ceil(threads), |y0, band| {
+        for (y, row) in (y0..).zip(band.chunks_exact_mut(kept_width * 4)) {
             let row = row.as_chunks_mut::<4>().0;
             for (&x0, strip) in strips.iter().zip(&blurred_strips) {
-                let side = (x0 + STRIP).min(width) - x0;
+                let side = (x0 + STRIP).min(kept_width) - x0;
                 row[x0..x0 + side].copy_from_slice(&strip[y * side..(y + 1) * side]);
             }
         }
     });
+    ROWS.set(pixels);
     blurred
+}
+
+thread_local! {
+    /// A blur's rows, premultiplied, kept for the next blur on the thread.
+    static ROWS: std::cell::RefCell<Vec<[f32; 4]>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The most threads a blur splits into.
 const BLUR_THREADS: usize = 16;
+
+/// The fewest pixels a blur gives a thread: the flatten's bands' size.
+const BLUR_PIXELS: usize = 64 * 1024;
 
 /// How many columns a blur takes down the image at once: 2000 rows of 32 are
 /// 1 MB of premultiplied pixels, which stays in the cache for three passes.
@@ -222,20 +396,23 @@ fn in_bands<T: Send>(out: &mut [T], stride: usize, rows: usize, work: impl Fn(us
 
 /// The columns `columns` of `pixels` (`width` × `height`, premultiplied, their
 /// rows blurred), box blurred down by each of `radii` and unpremultiplied:
-/// their own rows, `columns.len()` wide.
+/// their `wanted` rows, `columns.len()` wide.
 fn blur_strip(
     pixels: &[[f32; 4]],
-    width: usize,
-    height: usize,
+    (width, height): (usize, usize),
     columns: std::ops::Range<usize>,
+    wanted: std::ops::Range<usize>,
     radii: [usize; 3],
+    strip: &mut Vec<[f32; 8]>,
 ) -> Vec<[u8; 4]> {
     let side = columns.len();
-    // Column by column, so each column is one run.
-    let mut strip = vec![[0.0f32; 4]; side * height];
+    // Two columns at a time, side by side (as the rows are), each pair
+    // one run; `strip` is reused from strip to strip.
+    strip.clear();
+    strip.resize(side.div_ceil(2) * height, [0.0; 8]);
     for (y, row) in pixels.chunks_exact(width).enumerate() {
         for (i, pixel) in row[columns.clone()].iter().enumerate() {
-            strip[i * height + y] = *pixel;
+            strip[i / 2 * height + y][i % 2 * 4..][..4].copy_from_slice(pixel);
         }
     }
     let mut line = Vec::with_capacity(height);
@@ -243,16 +420,29 @@ fn blur_strip(
         for radius in radii {
             line.clear();
             line.extend_from_slice(column);
-            box_line(&line, radius, |y, value| column[y] = value);
+            box_line(&line, radius, column);
         }
     }
-    let mut out = vec![[0u8; 4]; side * height];
+    let mut out = vec![[0u8; 4]; side * wanted.len()];
     for (i, column) in strip.chunks_exact(height).enumerate() {
-        for (y, value) in column.iter().enumerate() {
-            out[y * side + i] = unpremultiply(*value).0;
+        for (y, value) in column[wanted.clone()].iter().enumerate() {
+            let (one, two) = split(*value);
+            out[y * side + 2 * i] = unpremultiply(one).0;
+            if 2 * i + 1 < side {
+                out[y * side + 2 * i + 1] = unpremultiply(two).0;
+            }
         }
     }
     out
+}
+
+/// Two premultiplied pixels side by side, for two lines blurred at once.
+fn join(a: [f32; 4], b: [f32; 4]) -> [f32; 8] {
+    [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]]
+}
+
+fn split(both: [f32; 8]) -> ([f32; 4], [f32; 4]) {
+    ([both[0], both[1], both[2], both[3]], [both[4], both[5], both[6], both[7]])
 }
 
 /// The radii of three box blurs that together approximate a Gaussian of
@@ -273,27 +463,37 @@ pub(crate) fn box_radii(sigma: f32) -> [usize; 3] {
     })
 }
 
-/// One box blur along a line, with nothing beyond its ends.
-fn box_line(line: &[[f32; 4]], radius: usize, mut out: impl FnMut(usize, [f32; 4])) {
+/// One box blur along a line into `out` (as long), with nothing beyond
+/// its ends. The running sum takes each pixel in and out in the same
+/// order as ever, so it's the same blur to the bit; only the bounds
+/// checks and a closure a pixel are gone ([180]).
+fn box_line<const N: usize>(line: &[[f32; N]], radius: usize, out: &mut [[f32; N]]) {
     let size = (2 * radius + 1) as f32;
-    let mut sum = [0.0f32; 4];
-    for value in line.iter().take(radius) {
-        add(&mut sum, value, 1.0);
+    let n = line.len();
+    let mut sum = [0.0f32; N];
+    for value in &line[..radius.min(n)] {
+        add(&mut sum, value);
     }
-    for i in 0..line.len() {
-        if let Some(entering) = line.get(i + radius) {
-            add(&mut sum, entering, 1.0);
+    for i in 0..n {
+        if i + radius < n {
+            add(&mut sum, &line[i + radius]);
         }
-        out(i, sum.map(|channel| channel / size));
-        if let Some(leaving) = i.checked_sub(radius).and_then(|j| line.get(j)) {
-            add(&mut sum, leaving, -1.0);
+        out[i] = sum.map(|channel| channel / size);
+        if i >= radius {
+            take(&mut sum, &line[i - radius]);
         }
     }
 }
 
-fn add(sum: &mut [f32; 4], value: &[f32; 4], sign: f32) {
+fn add<const N: usize>(sum: &mut [f32; N], value: &[f32; N]) {
     for (total, channel) in sum.iter_mut().zip(value) {
-        *total += channel * sign;
+        *total += channel;
+    }
+}
+
+fn take<const N: usize>(sum: &mut [f32; N], value: &[f32; N]) {
+    for (total, channel) in sum.iter_mut().zip(value) {
+        *total -= channel;
     }
 }
 
@@ -309,21 +509,43 @@ fn add(sum: &mut [f32; 4], value: &[f32; 4], sign: f32) {
 /// pixels around one point, which aliased the grain through at about two
 /// thirds. [59]'s 4 × 4 cells assumed a box average, Zyme Draw's browser
 /// canvas, as the view now is; at 100% and past the grain shows whole.
+#[cfg(test)]
 pub(crate) fn noise(image: &RgbaImage, seed: u64) -> RgbaImage {
-    const STRENGTH: i32 = 90;
-    let mut rng = fastrand::Rng::with_seed(seed);
-    let mut grained = image.clone();
-    for pixel in grained.pixels_mut() {
-        let offset = rng.i32(-STRENGTH..=STRENGTH);
-        for channel in &mut pixel.0[..3] {
-            *channel = (i32::from(*channel) + offset).clamp(0, 255) as u8;
-        }
+    let mut out = image.clone();
+    for (i, pixel) in out.pixels_mut().enumerate() {
+        pixel.0 = grained(pixel.0, seed, i as u64);
     }
-    grained
+    out
+}
+
+/// `pixel` with the grain of pixel `index` (row by row) from `seed`.
+fn grained(mut pixel: [u8; 4], seed: u64, index: u64) -> [u8; 4] {
+    let offset = grain(seed, index);
+    for channel in &mut pixel[..3] {
+        *channel = (i32::from(*channel) + offset).clamp(0, 255) as u8;
+    }
+    pixel
+}
+
+/// The grain's offset at pixel `index` from `seed`, up to ±90: `fastrand`'s
+/// WyRand at its `index + 1`th step, taken into range the way its `i32`
+/// does, so the grain is the one a generator run across the layer made
+/// before [180] (a run stepped over a value about once in 10⁸ draws to
+/// keep the range even; this doesn't). Worked out per pixel, a tile's
+/// grain is made with no need for the pixels before it.
+fn grain(seed: u64, index: u64) -> i32 {
+    const STRENGTH: i32 = 90;
+    const STEP: u64 = 0x2d35_8dcc_aa6c_78a5;
+    const MIX: u64 = 0x8bb8_4b93_962e_acc9;
+    let s = seed.wrapping_add(STEP.wrapping_mul(index.wrapping_add(1)));
+    let t = u128::from(s) * u128::from(s ^ MIX);
+    let random = ((t as u64) ^ (t >> 64) as u64) as u32;
+    let span = (2 * STRENGTH + 1) as u64;
+    ((u64::from(random) * span) >> 32) as i32 - STRENGTH
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn settings(size: f32, strength: f32) -> Settings {
@@ -348,6 +570,26 @@ mod tests {
         assert_eq!(blurred.get_pixel(20, 10)[0], 0);
     }
 
+    /// `unpremultiply` as it was before [180], rounding through `round`.
+    pub(crate) fn unpremultiply_as_it_was(pixel: [f32; 4]) -> Rgba<u8> {
+        let alpha = pixel[3].clamp(0.0, 255.0);
+        if alpha < 0.5 {
+            return Rgba([0; 4]);
+        }
+        let scale = 255.0 / alpha;
+        let channel = |value: f32| (value * scale).round().clamp(0.0, 255.0) as u8;
+        Rgba([channel(pixel[0]), channel(pixel[1]), channel(pixel[2]), alpha.round() as u8])
+    }
+
+    #[test]
+    fn bytes_round_as_round_does() {
+        for i in -2000..300_000 {
+            let value = i as f32 / 1000.0 + 0.000_31;
+            assert_eq!(byte(value), value.round().clamp(0.0, 255.0) as u8, "{value}");
+        }
+        assert_eq!(byte(f32::NAN), 0);
+    }
+
     /// The blur as it was before [62], on one thread, column by column.
     fn blur_on_one_thread(image: &RgbaImage, sigma: f32) -> RgbaImage {
         let (width, height) = (image.width() as usize, image.height() as usize);
@@ -357,17 +599,25 @@ mod tests {
             for y in 0..height {
                 line.clear();
                 line.extend((0..width).map(|x| pixels[y * width + x]));
-                box_line(&line, radius, |x, value| pixels[y * width + x] = value);
+                let mut done = vec![[0.0; 4]; width];
+                box_line(&line, radius, &mut done);
+                for (x, value) in done.into_iter().enumerate() {
+                    pixels[y * width + x] = value;
+                }
             }
             for x in 0..width {
                 line.clear();
                 line.extend((0..height).map(|y| pixels[y * width + x]));
-                box_line(&line, radius, |y, value| pixels[y * width + x] = value);
+                let mut done = vec![[0.0; 4]; height];
+                box_line(&line, radius, &mut done);
+                for (y, value) in done.into_iter().enumerate() {
+                    pixels[y * width + x] = value;
+                }
             }
         }
         let mut blurred = RgbaImage::new(image.width(), image.height());
         for (pixel, value) in blurred.pixels_mut().zip(pixels) {
-            *pixel = unpremultiply(value);
+            *pixel = unpremultiply_as_it_was(value);
         }
         blurred
     }
@@ -385,6 +635,142 @@ mod tests {
         }
         let tiny = RgbaImage::from_pixel(1, 3, Rgba([9, 9, 9, 255]));
         assert_eq!(blur(&tiny, 4.0), blur_on_one_thread(&tiny, 4.0));
+    }
+
+    /// The stroke as it was before [180]: the whole layer copied and its
+    /// effect made at the press, a full-size mask, one thread, the
+    /// falloff worked out per pixel.
+    struct Whole {
+        before: RgbaImage,
+        target: Option<RgbaImage>,
+        effect: Effect,
+        mask: Vec<f32>,
+        settings: Settings,
+        spacing: Spacing,
+    }
+
+    impl Whole {
+        fn begin(
+            layer: &RgbaImage,
+            effect: Effect,
+            settings: Settings,
+            grain: impl Fn(&RgbaImage, u64) -> RgbaImage,
+        ) -> Whole {
+            let target = match effect {
+                Effect::Blur(radius) => Some(blur_on_one_thread(layer, radius)),
+                Effect::Noise(seed) => Some(grain(layer, seed)),
+                Effect::Erase | Effect::Flat(_) => None,
+            };
+            let spacing = Spacing::new(settings.size / 2.0 * 0.35);
+            Whole { before: layer.clone(), target, effect, mask: vec![0.0; layer.len() / 4], settings, spacing }
+        }
+
+        fn to(&mut self, layer: &mut RgbaImage, x: f32, y: f32) {
+            let mut dabs = Vec::new();
+            self.spacing.to(x, y, |x, y| dabs.push((x, y)));
+            for (cx, cy) in dabs {
+                let r = self.settings.size / 2.0;
+                let area = Rect::around(cx, cy, r).clip(layer.width(), layer.height());
+                for y in area.y0..area.y1 {
+                    for x in area.x0..area.x1 {
+                        let d = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
+                        let alpha = crate::brush::dab_alpha(d, r, self.settings.softness);
+                        if alpha <= 0.0 {
+                            continue;
+                        }
+                        let mask = &mut self.mask[y as usize * layer.width() as usize + x as usize];
+                        *mask += alpha * (1.0 - *mask);
+                        let k = *mask * self.settings.strength;
+                        let (px, py) = (x as u32, y as u32);
+                        let before = *self.before.get_pixel(px, py);
+                        let (a, b) = match (&self.target, self.effect) {
+                            (Some(target), _) => (before, *target.get_pixel(px, py)),
+                            (None, Effect::Flat(colour)) => (before, colour),
+                            _ => {
+                                let mut cleared = before;
+                                cleared[3] = (f32::from(before[3]) * (1.0 - k)).round() as u8;
+                                layer.put_pixel(px, py, cleared);
+                                continue;
+                            }
+                        };
+                        let (a, b) = (premultiply(a), premultiply(b));
+                        let laid = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k);
+                        layer.put_pixel(px, py, unpremultiply_as_it_was(laid));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The grain as a generator run across the layer made it before [180].
+    fn grain_run(image: &RgbaImage, seed: u64) -> RgbaImage {
+        let mut rng = fastrand::Rng::with_seed(seed);
+        let mut grained = image.clone();
+        for pixel in grained.pixels_mut() {
+            let offset = rng.i32(-90..=90);
+            for channel in &mut pixel.0[..3] {
+                *channel = (i32::from(*channel) + offset).clamp(0, 255) as u8;
+            }
+        }
+        grained
+    }
+
+    /// A painting with soft edges and holes, so alpha varies.
+    fn painting(width: u32, height: u32) -> RgbaImage {
+        let mut rng = fastrand::Rng::with_seed(180);
+        RgbaImage::from_fn(width, height, |x, y| {
+            let alpha = if (x / 37 + y / 23) % 5 == 0 { rng.u8(..) } else { 255 };
+            Rgba([(x * 3) as u8 ^ rng.u8(..32), (y * 5) as u8, rng.u8(..), alpha])
+        })
+    }
+
+    /// Tiled, banded and looked up, every brush that reveals lays down what
+    /// it did before [180], to within one step a channel.
+    #[test]
+    fn the_tiled_stroke_is_the_stroke_it_was() {
+        let path = [(20.0, 30.0), (60.0, 41.0), (130.0, 90.0), (190.0, 150.0), (150.0, 170.0), (40.0, 120.0)];
+        let effects = [
+            Effect::Blur(4.0),
+            Effect::Blur(15.0),
+            Effect::Noise(7),
+            Effect::Erase,
+            Effect::Flat(Rgba([90, 90, 90, 255])),
+        ];
+        for effect in effects {
+            // The last is big enough on a big enough layer that its rows
+            // of tiles go to threads.
+            let cases = [
+                (60.0, 0.5, 0.8, 1),
+                (130.0, 0.0, 1.0, 1),
+                (9.0, 1.0, 0.6, 1),
+                (300.0, 0.3, 0.5, 1),
+                (520.0, 0.5, 0.9, 3),
+            ];
+            for (size, softness, strength, scale) in cases {
+                let settings = Settings { size, softness, strength, radius: 0.0 };
+                let mut old = painting(230 * scale, 190 * scale);
+                let mut new = old.clone();
+                let mut whole = Whole::begin(&old, effect, settings, grain_run);
+                let mut tiled = Reveal::begin(&new, effect, settings);
+                for (x, y) in path {
+                    let (x, y) = (x * scale as f32, y * scale as f32);
+                    whole.to(&mut old, x, y);
+                    tiled.to(&mut new, x, y);
+                }
+                let most = old.as_raw().iter().zip(new.as_raw()).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(most <= Some(1), "size {size}, softness {softness}: off by {most:?}");
+                let (covers, original) = tiled.original(&new);
+                assert_eq!(original, crate::tiles::crop(&whole.before, covers), "what it kept is the layer as it was");
+            }
+        }
+    }
+
+    #[test]
+    fn the_grain_is_the_one_a_run_made() {
+        let image = painting(97, 61);
+        for seed in [0, 1, 0xdead_beef] {
+            assert_eq!(noise(&image, seed), grain_run(&image, seed));
+        }
     }
 
     #[test]

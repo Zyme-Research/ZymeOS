@@ -66,6 +66,10 @@ pub(crate) struct Snapshot {
     pub props: LayerProps,
     pub pixels: RgbaImage,
     pub mask: Option<Mask>,
+    /// `Some(rect)`: `pixels` are only `rect` of the layer, which is the
+    /// same size at the release and changed nowhere else (a brush stroke,
+    /// whose own tiles kept what it reached, [180]). `None`: the whole layer.
+    pub within: Option<Rect>,
 }
 
 /// One side of a layer's change: its props, its pixels' size, and the
@@ -186,9 +190,24 @@ impl Change {
     /// What changed between `snapshot` and `now`, the same layer at the
     /// release; `None` if nothing did.
     pub(crate) fn between(snapshot: Snapshot, now: &Layer, current: Option<usize>) -> Option<Change> {
-        let Snapshot { index, current: was, props, pixels: a, mask } = snapshot;
+        let Snapshot { index, current: was, props, pixels: a, mask, within } = snapshot;
         let mask = MaskChange::between(mask, now.mask.as_ref()).map(Box::new);
         let b = now.pixels();
+        if let Some(within) = within {
+            let size = a.dimensions();
+            // Never otherwise, but if the layer no longer holds `within`,
+            // what it held can't be compared, and no pixels are.
+            let holds = within.clip(b.width(), b.height()) == within && size == within.size();
+            let overlap = if holds { Rect::sized(0, 0, size.0, size.1) } else { Rect::sized(0, 0, 0, 0) };
+            let changed = differs(&a, b, (-within.x0, -within.y0), overlap);
+            if changed.is_empty() && props == now.props && mask.is_none() {
+                return None;
+            }
+            let at = changed.offset(within.x0, within.y0);
+            let before = Side { size: b.dimensions(), crop: crop(&a, changed), at, props };
+            let after = Side { size: b.dimensions(), crop: crop(b, at), at, props: now.props.clone() };
+            return Some(Change { index, current: [was, current], before, after, shift: (0, 0), mask });
+        }
         let shift =
             if a.dimensions() == b.dimensions() { (0, 0) } else { (now.props.x - props.x, now.props.y - props.y) };
         let a_box = Rect::sized(0, 0, a.width(), a.height());
@@ -530,6 +549,7 @@ mod tests {
             props: layer.props.clone(),
             pixels: layer.pixels().clone(),
             mask: layer.mask.clone(),
+            within: None,
         }
     }
 

@@ -24,6 +24,11 @@ impl Rect {
         }
     }
 
+    /// Width and height; 0 each way when empty.
+    pub(crate) fn size(self) -> (u32, u32) {
+        if self.is_empty() { (0, 0) } else { ((self.x1 - self.x0) as u32, (self.y1 - self.y0) as u32) }
+    }
+
     pub(crate) fn is_empty(self) -> bool {
         self.x0 >= self.x1 || self.y0 >= self.y1
     }

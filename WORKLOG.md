@@ -12,6 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [180] #305 — Z brushes: dabs across cores, cheaper falloff, no stall at the press (2026-11-09)
+What: Blur, Noise, Erase and the mask Brush keep the layer as it was, their mask and their effect a 64 px tile at a time as the brush first reaches it, Smudge its pixels likewise; dabs run in bands on threads with a falloff table and slices. The press copies nothing (undo's pixels come from the tiles at the release), bakes HSL without a copy or redraw, and `below` flattens by tile as frames need it.
+At 4096² (offscreen) every brush's p95 is 4–11 ms (Smudge was 27) and its press 4–13 ms (was 21–166), but Blur's as the first 4096² gesture: 12–17.
+Where: feature/180-brush-speed
+Choices:
+- Tiles 64 × 64 (`zyme_canvas::tiles`); a dab's rows of tiles (Smudge: rows of its square) go to threads spawned per dab with `std::thread::scope`, at most 8 and at least 64 K pixels a band, as `paint_area`'s; no rayon. A blur's new tiles are blurred together from a window reaching as far as the blur (`blur_part`), two lines at a time; the falloff table has 4096 entries across the radius, read between two (a hard edge stays worked out); a byte is rounded by an add and a convert, as `round` is a call on baseline x86-64. Smudge's spacing stays 8%.
+- Noise's grain is worked out per pixel (fastrand's WyRand at the pixel's step, ranged as `i32` does) so a tile needs nothing before it: the grain a run made, except that a run skipped a value about once in 10⁸ draws (`the_grain_is_the_one_a_run_made`).
+- Beyond the Spec, for its 16 ms press: a brush's undo snapshot isn't copied at the press (`Piece::begin_stroke_step`; 12 ms at 4096²) but made at the release from the stroke's tiles (`Snapshot::within`), or taken from the buffer a bake or grow replaces; `Layer::bake_adjust` (zyme-format) takes the kept adjusted pixels as the layer's, and the bake no longer redraws (`a_bake_shows_the_same`).
+- `hold_below` with four 4096² layers under took 40 ms, so `below` is held lazily by tile (`hold_area`, cleared only where something was ever written); a drag's overlay and a blur adjustment's averaged-down effect still make it whole. `grow_to_canvas` measured 4.6 ms and stays. A plain stroke's release now copies what it reached (8–18 ms at 4096², was 9–12).
+- Bumped zyme-canvas 0.33.0, zyme-format 0.11.0 (`bake_adjust`), zyme-z 0.44.0, zyme-promise 0.12.3 (its brushes); `core/performance.md`'s [178] table goes to history, the [179] one is now "Before [180]".
+Files: crates/zyme-canvas/{Cargo.toml,src/tiles.rs,src/brush.rs,src/reveal.rs,src/smudge.rs,src/piece.rs,src/history.rs,src/canvas.rs,src/rect.rs,src/lib.rs,src/canvas/tests.rs}, crates/zyme-format/{Cargo.toml,src/lib.rs}, crates/zyme-z/Cargo.toml, crates/zyme-promise/Cargo.toml, Cargo.lock, core/performance.md, core/canvas.md, apps/z.md, components.md
+
 ## [179] #304 — Z drags: move, resize, turn and distort as a view-sized overlay, full quality on release (2026-11-09)
 What: a Move, resize, turn, distort or warp now draws each frame at the view's pixels (`zyme_canvas::overlay`): the moving layers, or their preview, between pictures of what's below and above them sampled once at the press, with adjustment layers above applied; no full-resolution flatten and no `warp::enlarge` until the release, which flattens once, exactly as before. At 4096² (offscreen) Move's p95 is 4–5 ms (was 28–31), Resize's 7–8 (was 33–34).
 Where: feature/179-drag-overlays

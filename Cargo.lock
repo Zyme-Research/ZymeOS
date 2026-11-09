@@ -7052,7 +7052,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-canvas"
-version = "0.32.0"
+version = "0.33.0"
 dependencies = [
  "fastrand",
  "image",
@@ -7116,7 +7116,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-format"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "blake3",
  "image",
@@ -7181,7 +7181,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "futures-channel",
  "image",
@@ -7295,7 +7295,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-z"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "dirs",
  "fastrand",

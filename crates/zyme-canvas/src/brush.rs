@@ -20,6 +20,84 @@ pub(crate) fn dab_alpha(d: f32, r: f32, softness: f32) -> f32 {
     (1.0 - (t - core) / (1.0 - core)).powf(1.0 + 2.0 * softness)
 }
 
+/// A dab's falloff for one stroke, looked up instead of worked out per
+/// pixel ([180]): `dab_alpha` once per entry of a table over the
+/// distance, read between its two nearest entries. A hard dab's edge is
+/// a straight ramp and is worked out as it is.
+pub(crate) struct Falloff {
+    r: f32,
+    softness: f32,
+    /// `dab_alpha` at `i / STEPS` of the radius, one past the edge.
+    table: Vec<f32>,
+    /// Entries per pixel of distance.
+    scale: f32,
+    /// The squared distance past which a dab has no alpha.
+    reach: f32,
+}
+
+/// The table's entries across the radius. 4096 puts a soft dab's
+/// error from reading between them under 10⁻⁵ of full, far below
+/// one 8-bit step at any size.
+const STEPS: usize = 4096;
+
+impl Falloff {
+    pub(crate) fn new(r: f32, softness: f32) -> Falloff {
+        let r = r.max(f32::MIN_POSITIVE);
+        let (table, reach) = if softness <= 0.0 {
+            (Vec::new(), (r + 0.5) * (r + 0.5))
+        } else {
+            ((0..=STEPS + 1).map(|i| dab_alpha(i as f32 * r / STEPS as f32, r, softness)).collect(), r * r)
+        };
+        Falloff { r, softness, table, scale: STEPS as f32 / r, reach }
+    }
+
+    /// The alpha at squared distance `d2` from the dab's centre.
+    #[inline]
+    pub(crate) fn at(&self, d2: f32) -> f32 {
+        if d2 >= self.reach {
+            return 0.0;
+        }
+        let d = d2.sqrt();
+        if self.softness <= 0.0 {
+            return (self.r - d + 0.5).clamp(0.0, 1.0);
+        }
+        let at = d * self.scale;
+        let i = (at as usize).min(STEPS);
+        let (low, high) = (self.table[i], self.table[i + 1]);
+        low + (high - low) * (at - i as f32)
+    }
+}
+
+/// The most threads a dab's rows split into: `zyme_format`'s flatten's
+/// cap, so a dab and a flatten never ask for more of the machine than
+/// the other.
+const MAX_THREADS: usize = 8;
+
+/// The fewest pixels worth a thread of their own, as the flatten's bands:
+/// a smaller dab is drawn on the calling thread.
+const BAND_PIXELS: usize = 64 * 1024;
+
+/// Runs `work` on each of `rows` (anything a band is made of: a row of
+/// pixels, a row of tiles), split into bands on threads of their own,
+/// the way `zyme_format`'s flatten bands a canvas ([180]). `pixels` is
+/// how many pixels a row has, so each band has enough to be worth its
+/// thread; threads are spawned per call, as the flatten's are.
+pub(crate) fn in_bands<R: Send>(mut rows: Vec<R>, pixels: usize, work: impl Fn(R) + Sync) {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS));
+    let per_band = rows.len().div_ceil(threads).max(BAND_PIXELS.div_ceil(pixels.max(1)));
+    if rows.len() <= per_band {
+        rows.into_iter().for_each(work);
+        return;
+    }
+    let work = &work;
+    std::thread::scope(|scope| {
+        while !rows.is_empty() {
+            let band: Vec<R> = rows.drain(..per_band.min(rows.len())).collect();
+            scope.spawn(move || band.into_iter().for_each(work));
+        }
+    });
+}
+
 /// Places dabs every `interval` pixels along the pointer's path, carrying the
 /// distance over between pointer events so spacing doesn't depend on how
 /// fast they arrive.
@@ -90,6 +168,30 @@ mod tests {
         assert!(dab_alpha(6.0, 10.0, 0.5) < dab_alpha(3.0, 10.0, 0.5));
         assert_eq!(dab_alpha(5.0, 10.0, 0.0), 1.0);
         assert_eq!(dab_alpha(11.0, 10.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn the_falloff_table_is_the_falloff() {
+        for (r, softness) in [(3.0, 0.5), (12.5, 0.2), (238.0, 0.5), (238.0, 1.0), (40.0, 0.0), (0.7, 0.3)] {
+            let falloff = Falloff::new(r, softness);
+            let mut most = 0.0f32;
+            for i in 0..4000 {
+                let d = i as f32 * (r + 2.0) / 4000.0;
+                most = most.max((falloff.at(d * d) - dab_alpha(d, r, softness)).abs());
+            }
+            assert!(most < 2e-4, "radius {r}, softness {softness}: off by {most}");
+        }
+    }
+
+    #[test]
+    fn bands_cover_every_row_once() {
+        for rows in [1, 7, 300, 5000] {
+            let seen: Vec<std::sync::atomic::AtomicU32> = (0..rows).map(|_| 0.into()).collect();
+            in_bands((0..rows).collect(), 100, |row| {
+                seen[row].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            });
+            assert!(seen.iter().all(|count| count.load(std::sync::atomic::Ordering::Relaxed) == 1));
+        }
     }
 
     #[test]

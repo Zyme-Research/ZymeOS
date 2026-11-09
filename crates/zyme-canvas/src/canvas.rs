@@ -1038,6 +1038,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
         // The layers go back as they were, not as a preview showed them.
         self.piece.end_overlay();
+        self.recall();
         match self.stroke.take() {
             Some(Stroke::Move { starts, .. }) => {
                 for (index, start) in starts {
@@ -1154,6 +1155,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         // With undo on, the layer as the press finds it, before it grows.
         if group {
             self.piece.begin_group_step();
+        } else if kind.is_brush() {
+            // A brush keeps what it changes itself, as it reaches it ([180]).
+            self.piece.begin_stroke_step();
         } else {
             self.piece.begin_step();
         }
@@ -1195,7 +1199,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             Kind::Noise => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Noise(fastrand::u64(..)), settings))),
             Kind::Erase => Some(Stroke::Reveal(Reveal::begin(pixels, erase, settings))),
             Kind::Brush => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Flat(self.greys.paint()), settings))),
-            Kind::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, fastrand::u64(..)))),
+            Kind::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, pixels.dimensions(), fastrand::u64(..)))),
             Kind::Warp => self.grab(x, y),
             Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand | Kind::Shape => None,
         };
@@ -1230,6 +1234,23 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             self.drag(x, y);
         }
         Pressed::Started
+    }
+
+    /// A brush stroke's step gets the pixels it reached, as the press found
+    /// them, from the stroke's own tiles (`Piece::begin_stroke_step`). Not
+    /// a stroke on a mask: that works the mask's stand-in, and the pixels
+    /// never change.
+    fn recall(&mut self) {
+        if self.mask_stroke.is_some() || !self.piece.deferred() {
+            return;
+        }
+        let Some(layer) = self.piece.layer() else { return };
+        let original = match &self.stroke {
+            Some(Stroke::Reveal(reveal)) => reveal.original(layer.pixels()),
+            Some(Stroke::Smudge(smudge)) => smudge.original(layer.pixels()),
+            _ => return,
+        };
+        self.piece.recall(original);
     }
 
     /// The gesture goes on to (`x`, `y`) in canvas pixels, as `press` takes
@@ -1483,6 +1504,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
             return false;
         }
+        self.recall();
         self.piece.drop_below();
         // A layer grown for the stroke goes back to what it covers.
         self.piece.trim();
