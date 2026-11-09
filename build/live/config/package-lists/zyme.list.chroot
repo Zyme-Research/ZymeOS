@@ -24,6 +24,13 @@ network-manager
 # wireplumber, pipewire-pulse and pipewire-alsa; their user units are enabled
 # globally, so the live user's systemd --user starts them at login.
 pipewire-audio
+# The clock: systemd-timesyncd sets it from Debian's NTP pool (also in
+# zyme-desktop's depends, so an installed system keeps it), and hwclock
+# (util-linux-extra) lets Calamares' hwclock job write it to the hardware
+# clock, in UTC, during an install. A clock months off fails every HTTPS
+# certificate, Pull's included.
+systemd-timesyncd
+util-linux-extra
 # Installing to disk (core/distro.md "Installing to disk"). zyme-installer is
 # Calamares with Zyme's settings: live only, the install removes it. The rest
 # stay in the installed system, which is a copy of this one: GRUB for UEFI

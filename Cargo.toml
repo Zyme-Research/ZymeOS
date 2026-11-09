@@ -43,6 +43,9 @@ wgpu = "30"
 pollster = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 ureq = "3"
+# ureq's TLS, named only to read its certificate errors (zyme-io's `pull`);
+# no features of its own, so it adds nothing to the build.
+rustls = { version = "0.23", default-features = false }
 
 # The workspace's own crates.
 zyme-app = { path = "crates/zyme-app" }

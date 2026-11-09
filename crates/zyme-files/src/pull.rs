@@ -81,7 +81,7 @@ fn pull(server: &str, dir: &Path, count: usize, cancel: &AtomicBool, say: &mut i
     let listing = match list(&agent, &base) {
         Ok(listing) => listing,
         Err(err) => {
-            say(Event::Failed(format!("can't read the server: {err}")));
+            say(Event::Failed(err));
             return false;
         }
     };

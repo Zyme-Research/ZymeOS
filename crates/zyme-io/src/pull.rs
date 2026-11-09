@@ -31,22 +31,64 @@ pub fn base(server: &str) -> String {
 }
 
 /// The server's images: its `index.json` if it has one, else its listing.
-/// `base` ends in `/` ([`base`]).
+/// `base` ends in `/` ([`base`]). Why not, in plain words ([`plain`]).
 pub fn list(agent: &ureq::Agent, base: &str) -> Result<Vec<Entry>, String> {
     if let Some(entries) = get_text(agent, &format!("{base}index.json")).ok().as_deref().and_then(parse_index) {
         return Ok(entries);
     }
-    get_text(agent, base).map(|html| parse_listing(&html))
+    get_text(agent, base).map(|html| parse_listing(&html)).map_err(|err| plain(&err))
 }
 
-fn get_text(agent: &ureq::Agent, url: &str) -> Result<String, String> {
-    agent
-        .get(url)
-        .call()
-        .map_err(|e| format!("{url}: {e}"))?
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| format!("{url}: {e}"))
+fn get_text(agent: &ureq::Agent, url: &str) -> Result<String, ureq::Error> {
+    agent.get(url).call()?.body_mut().read_to_string()
+}
+
+/// ureq's error, as a line for a person: Files' Pull and Settings' Test say
+/// the same. A certificate that isn't valid yet or has expired is most
+/// likely this computer's clock, so that's what it says, with today's date.
+pub fn plain(err: &ureq::Error) -> String {
+    plain_on(err, &chrono::Local::now().format("%-d %B %Y").to_string())
+}
+
+/// [`plain`], with `today` the date the clock says.
+fn plain_on(err: &ureq::Error, today: &str) -> String {
+    if wrong_clock(err) {
+        return format!("This computer's clock looks wrong (it says {today}). Check Settings ▸ Date & Time.");
+    }
+    let lower = err.to_string().to_lowercase();
+    let why = if lower.contains("connection refused") {
+        "the server refused the connection"
+    } else if lower.contains("timeout") || lower.contains("timed out") {
+        "the server didn't answer in time"
+    } else if lower.contains("dns") || lower.contains("resolve") || lower.contains("lookup") {
+        "no server has that name"
+    } else if lower.contains("status code 404") || lower.contains("404") {
+        "nothing is at that address (404)"
+    } else if lower.contains("status code") {
+        "the server said no"
+    } else if lower.contains("certificate") || lower.contains("tls") {
+        "the server's certificate isn't trusted"
+    } else {
+        return format!("Couldn't read the server: {err}");
+    };
+    format!("Couldn't read the server: {why}.")
+}
+
+/// Whether rustls turned the server's certificate down for its dates. The
+/// handshake's error comes as ureq's own `Rustls` or inside an `Io`.
+fn wrong_clock(err: &ureq::Error) -> bool {
+    use rustls::CertificateError::{Expired, ExpiredContext, NotValidYet, NotValidYetContext};
+    let tls = match err {
+        ureq::Error::Rustls(tls) => Some(tls),
+        ureq::Error::Io(io) => io.get_ref().and_then(|inner| inner.downcast_ref::<rustls::Error>()),
+        _ => None,
+    };
+    matches!(
+        tls,
+        Some(rustls::Error::InvalidCertificate(
+            Expired | ExpiredContext { .. } | NotValidYet | NotValidYetContext { .. }
+        ))
+    )
 }
 
 /// Reads an `index.json`: `{"images": [...]}`, `{"files": [...]}` or a bare
@@ -134,6 +176,30 @@ pub fn percent_encode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_certificate_out_of_date_says_the_clock_is_wrong() {
+        use rustls::CertificateError;
+        let clock = "This computer's clock looks wrong (it says 8 May 2026). Check Settings ▸ Date & Time.";
+        let cert = |why: CertificateError| rustls::Error::InvalidCertificate(why);
+        for why in [CertificateError::NotValidYet, CertificateError::Expired] {
+            // As ureq has it straight, and as the handshake hands it up.
+            assert_eq!(plain_on(&ureq::Error::Rustls(cert(why.clone())), "8 May 2026"), clock);
+            let io = std::io::Error::new(std::io::ErrorKind::InvalidData, cert(why));
+            assert_eq!(plain_on(&ureq::Error::Io(io), "8 May 2026"), clock);
+        }
+        for why in [CertificateError::UnknownIssuer, CertificateError::NotValidForName, CertificateError::BadSignature]
+        {
+            assert_eq!(
+                plain_on(&ureq::Error::Rustls(cert(why)), "8 May 2026"),
+                "Couldn't read the server: the server's certificate isn't trusted."
+            );
+        }
+        assert_eq!(
+            plain_on(&ureq::Error::StatusCode(404), "8 May 2026"),
+            "Couldn't read the server: nothing is at that address (404)."
+        );
+    }
 
     #[test]
     fn reads_an_index_in_every_shape() {

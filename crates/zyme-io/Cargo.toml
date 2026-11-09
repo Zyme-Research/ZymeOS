@@ -1,6 +1,6 @@
 [package]
 name = "zyme-io"
-version = "0.8.0"
+version = "0.9.0"
 description = "Where Zyme apps take pictures from and save to: the central input/output config and the random draw"
 edition.workspace = true
 license.workspace = true
@@ -18,8 +18,12 @@ fastrand.workspace = true
 # A pull server's list of pictures (`pull`), for Files' Pull and Settings'
 # Test: an HTTP client, so only those two turn it on.
 ureq = { workspace = true, optional = true }
+# ureq's certificate errors, read as typed values (a wrong clock), and the
+# local date said with them.
+rustls = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
 
 [features]
-pull = ["dep:ureq"]
+pull = ["dep:ureq", "dep:rustls", "dep:chrono"]
 
 # A library, not a package: zbuild only packages crates with [package.metadata.deb].

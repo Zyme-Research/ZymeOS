@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [173] #296 — Time: systemd-timesyncd and hwclock in the image; a wrong clock named in Pull's errors (2026-11-09)
+What: `systemd-timesyncd` joins `zyme-desktop`'s depends and the live list, `util-linux-extra` (hwclock) the live list; a certificate rustls rejects as not yet valid or expired now reads "This computer's clock looks wrong (it says <date>). Check Settings ▸ Date & Time." in Files' Pull and Settings' Test.
+Where: fix/173-time-sync
+Choices:
+- The error table moved from Settings' `pull_page.rs` into `zyme_io::pull::plain(&ureq::Error)`, and `list` now returns its plain sentence, so Files' Pull says the same words (its bottom bar reads "pull: Couldn't read the server: …" instead of "pull: can't read the server: <ureq's line>"); the old fallback loses the URL prefix.
+- The wrong clock is recognised from the typed `rustls::CertificateError` (`Expired`, `NotValidYet` and their `…Context` forms), from ureq's `Error::Rustls` or an `Error::Io` wrapping a `rustls::Error` (the handshake's path through `complete_io`); rustls is a new workspace dependency with no features of its own, already in the tree through ureq. The other rows keep today's string matching.
+- The date is chrono's local date, `%-d %B %Y` ("8 May 2026"); chrono and rustls are optional, behind zyme-io's `pull` feature.
+- Bumped zyme-io 0.9.0 (new public `plain`, `list`'s error words) and zyme-desktop 0.7.0 (its depends change); Files and Settings not bumped (same pages, better words).
+- The message names Settings ▸ Date & Time, which doesn't exist yet: it's #297 ([174]).
+Files: crates/zyme-io/{Cargo.toml,src/pull.rs}, crates/zyme-settings/src/pull_page.rs, crates/zyme-files/src/pull.rs, Cargo.toml, Cargo.lock, build/meta/zyme-desktop/DEBIAN/control, build/live/config/package-lists/zyme.list.chroot, core/distro.md, apps/settings.md, components.md
+
 ## [172] #293 — Z: painting on an adjusted layer commits its adjustment first (fast strokes) (2026-11-08)
 What: a brush stroke on a layer's pixels (Erase, Blur, Smudge, Noise) first bakes the layer's own HSL, brightness and contrast into them (Rasterise's bake without the mask), inside the stroke's undo step, so no stroke runs on an adjusted layer; mask strokes leave the adjustment live.
 Where: fix/172-bake-adjust-on-stroke

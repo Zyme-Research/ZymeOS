@@ -115,28 +115,7 @@ impl Page {
 /// it couldn't be read, in plain words. Blocks: run it off the UI thread.
 pub fn count(url: &str, timeout: Duration) -> Result<usize, String> {
     let agent = zyme_io::pull::agent(timeout);
-    zyme_io::pull::list(&agent, &zyme_io::pull::base(url)).map(|entries| entries.len()).map_err(|err| plain(&err))
-}
-
-/// ureq's error, as a line for the page.
-fn plain(err: &str) -> String {
-    let lower = err.to_lowercase();
-    let why = if lower.contains("connection refused") {
-        "the server refused the connection"
-    } else if lower.contains("timeout") || lower.contains("timed out") {
-        "the server didn't answer in time"
-    } else if lower.contains("dns") || lower.contains("resolve") || lower.contains("lookup") {
-        "no server has that name"
-    } else if lower.contains("status code 404") || lower.contains("404") {
-        "nothing is at that address (404)"
-    } else if lower.contains("status code") {
-        "the server said no"
-    } else if lower.contains("certificate") || lower.contains("tls") {
-        "the server's certificate isn't trusted"
-    } else {
-        return format!("Couldn't read the server: {err}");
-    };
-    format!("Couldn't read the server: {why}.")
+    zyme_io::pull::list(&agent, &zyme_io::pull::base(url)).map(|entries| entries.len())
 }
 
 /// Puts the section's state into the window.
