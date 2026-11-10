@@ -10,6 +10,10 @@
 
 mod apps;
 mod arrange;
+#[cfg(target_os = "linux")]
+mod backlight;
+#[cfg(target_os = "linux")]
+mod battery;
 mod desktop;
 #[cfg(target_os = "linux")]
 mod panels;
@@ -352,11 +356,16 @@ impl Shell {
         }
     }
 
-    /// Power off or Restart, confirmed in the start menu: every window is
-    /// asked to close, and once none is left logind is asked (`power.rs`).
+    /// Sleep, at once, or Power off or Restart, confirmed in the start menu:
+    /// for those two every window is asked to close, and once none is left
+    /// logind is asked (`power.rs`). Sleep closes nothing and arms no wait.
     fn power(self: &Rc<Self>, id: &str) {
         self.set_start_open(false);
         let Some(power) = Power::from_id(id) else { return };
+        if !power.ends_session() {
+            power.run();
+            return;
+        }
         if self.ending.running() {
             return;
         }
@@ -664,6 +673,16 @@ impl Shell {
         });
     }
 
+    /// The battery read again ([200]): the cell beside the clock, or none.
+    fn battery_changed(&self, shown: bool, percent: i32, charging: bool, low: bool) {
+        self.surfaces.each(|state| {
+            state.set_battery_shown(shown);
+            state.set_battery_percent(percent);
+            state.set_battery_charging(charging);
+            state.set_battery_low(low);
+        });
+    }
+
     fn windows_changed(&self, cells: ModelRc<AppEntry>, focused: &SharedString) {
         self.running.set_vec(cells.iter().collect::<Vec<_>>());
         self.set_focused(focused);
@@ -839,6 +858,10 @@ impl Shell {
                 with(&shell, |shell| shell.windows_changed(cells, &focused));
             });
             let shell = Rc::downgrade(self);
+            state.on_battery_changed(move |shown, percent, charging, low| {
+                with(&shell, |shell| shell.battery_changed(shown, percent, charging, low));
+            });
+            let shell = Rc::downgrade(self);
             state.on_switch_workspace(move |number| with(&shell, |shell| shell.switch_workspace(number)));
             let shell = Rc::downgrade(self);
             state.on_workspaces_changed(move |current, occupied| {
@@ -888,8 +911,34 @@ fn toggle_start_on_signal(hop: Hop) {
     });
 }
 
+/// `zyme-shell --brightness up|down`, run by the session's brightness keys
+/// ([200], `backlight.rs`): one step, then out, before any surface is made.
+/// Anything else after `--brightness` is refused rather than opening a shell.
+#[cfg(target_os = "linux")]
+fn brightness_asked() -> Option<Result<backlight::Direction, String>> {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() != Some("--brightness") {
+        return None;
+    }
+    let named = args.next().unwrap_or_default();
+    Some(backlight::Direction::named(&named).ok_or_else(|| format!("--brightness takes up or down, not `{named}`")))
+}
+
 fn main() -> Result<(), PlatformError> {
-    let surfaces = if std::env::args().any(|arg| arg == "--panels") {
+    #[cfg(target_os = "linux")]
+    if let Some(asked) = brightness_asked() {
+        let code = match asked.and_then(backlight::run) {
+            Ok(()) => 0,
+            Err(err) => {
+                eprintln!("zyme-shell: {err}");
+                1
+            }
+        };
+        std::process::exit(code);
+    }
+
+    let panels = std::env::args().any(|arg| arg == "--panels");
+    let surfaces = if panels {
         #[cfg(target_os = "linux")]
         {
             Surfaces::panels()?
@@ -904,6 +953,17 @@ fn main() -> Result<(), PlatformError> {
     let hop = surfaces.hop();
     #[cfg(unix)]
     toggle_start_on_signal(hop.clone());
+
+    // The battery beside the clock, in the session only ([200]).
+    #[cfg(target_os = "linux")]
+    if panels {
+        let posting = hop.clone();
+        battery::watch(move |reading| {
+            let (shown, percent, charging, low) =
+                reading.map_or((false, 0, false, false), |r| (true, i32::from(r.percent), r.charging, r.low()));
+            posting.post(move |state| state.invoke_battery_changed(shown, percent, charging, low));
+        });
+    }
 
     // In the session the taskbar shows the current workspace's windows, from
     // Wayfire's IPC; elsewhere it follows the compositor's window list when

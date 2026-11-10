@@ -114,7 +114,7 @@ component PowerRow inherits Rectangle {
 export component StartMenu inherits Rectangle {
     in property <[AppEntry]> results;
     in-out property <int> selected;
-    // The Power section (Power off, Restart), and which one the confirm
+    // The Power section (Sleep, Power off, Restart), and which one the confirm
     // sheet in its place is asking about ("poweroff", "reboot"; "" none).
     in property <bool> power-shown;
     in-out property <string> asking;
@@ -245,6 +245,11 @@ export component StartMenu inherits Rectangle {
 
                 Rectangle { height: Theme.hairline; background: Theme.line; }
                 GroupLabel { text: "POWER"; }
+                // Sleep asks nothing: the session wakes as it was.
+                PowerRow {
+                    text: "Sleep";
+                    clicked => { root.power("suspend"); }
+                }
                 PowerRow {
                     text: "Power off";
                     clicked => { root.ask("poweroff"); }

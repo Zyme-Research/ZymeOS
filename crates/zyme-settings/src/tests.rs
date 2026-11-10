@@ -2009,6 +2009,11 @@ mod keys {
                 "Super+Shift+3",
                 "Super+Shift+4",
                 "Super+Shift+5",
+                "Brightness Up",
+                "Brightness Down",
+                "Volume Up",
+                "Volume Down",
+                "Mute",
             ],
             "the base's"
         );
@@ -2071,7 +2076,7 @@ mod keys {
         let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
         attach(&app, Rc::clone(&page));
         app.invoke_choose(area("keys"));
-        assert_eq!(app.get_binds().row_count(), 18);
+        assert_eq!(app.get_binds().row_count(), 23);
         assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Ctrl+Space".into()));
         assert!(!app.get_keys_changed(), "Restore defaults has nothing to do");
 

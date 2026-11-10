@@ -103,6 +103,7 @@ In the live session, Ctrl+Space, "Install Zyme OS", and go through Calamares (`c
 | `./zvm snapshot NAME` / `restore NAME` | save or roll back the disk (VM off) |
 | `ZVM_GL=0 ./zvm run` | if the GL display misbehaves on the NVIDIA host |
 | `./zvm screenshot [live\|bare\|bare-run]` | save the screen to `images/screen.png` |
+| `./zvm wake [live\|bare\|bare-run]` | wake a guest put to sleep by the start menu's Sleep (QEMU's `system_wakeup`; S3 is kept on, `core/distro.md`, "Laptop basics") |
 | `./zvm bare` / `bare-run` | install an ISO to a blank disk, then boot that disk |
 | `ZVM_USB=stick.img ./zvm live` | a raw image plugged in as a USB flash drive (`core/distro.md`, "udisks mounts drives") |
 | `./zvm reset` | throw it away and start over |

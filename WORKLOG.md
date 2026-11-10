@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [200] #333 — Laptop basics: battery in the top bar, brightness and volume keys, Sleep and lid suspend (2026-11-10)
+What: in the session the top bar shows the battery beside the clock (an arrow while charging, the alarm hue at 10% and below, nothing without one); the brightness, volume and mute keys work from the Wayfire base and are listed in Settings ▸ Windows & keys; the start menu gains Sleep, asked nothing, and the lid suspends by logind's defaults, with no lock screen. Closes #333.
+Where: feature/200-laptop-basics
+Choices:
+- Battery from sysfs (`/sys/class/power_supply`), not UPower, in a Linux-only `zyme-shell/src/battery.rs`, read on its own thread at once and every 5 s; system batteries only (`scope` `Device` and `present` 0 left out), two batteries by their energy together. The cell is mono text in the clock's colour, `↑` before it while charging, alarm hue at ≤10% whether charging or not. Tested against sample sysfs trees (the dev machine's mouse-only tree recorded; the laptop ones written from the kernel's ABI).
+- Backlight through logind's `SetBrightness` (via `busctl`), not `brightnessctl`: no package, group or udev rule (Debian's `brightnessctl` would need `brightness-udev`'s `video`/`input` rule). It is `zyme-shell --brightness up|down` (`src/backlight.rs`), so the backlight's reading stays in the shell's platform layer: firmware before platform before raw, 5% steps, never below 1% going down. No brightness slider in Settings ▸ Displays.
+- Keys in `[command]`: `repeatable_binding_` for brightness and volume (repeat while held), `binding_mute`; volume through `wpctl` with `-l 1` (never past 100%, as Sound's slider); `zyme-session` depends on `wireplumber` (trixie 0.5.8-2, confirmed; already in the image). Settings lists them as five more rows (23); a media key may be bound alone, but Slint gives no text for one, so it can't be captured on the page.
+- Lid: nothing shipped. trixie's logind defaults already suspend on the lid (on battery and on the charger; docked ignored), nothing in the session inhibits it, and `systemctl suspend` is `allow_active` yes. Sleep skips the windows' close and Power off's wait; the supervisor sees no exit. `zvm` keeps S3 on explicitly and gains `zvm wake`.
+- Bumped zyme-shell 0.13.0, zyme-session 0.11.0, zyme-settings 0.11.0; `zyme-desktop`'s list is unchanged. Checked by tests only; Sleep in the VM and everything on a laptop (listed in `core/distro.md`) are the author's.
+Files: crates/zyme-shell/{Cargo.toml,src/battery.rs,src/backlight.rs,src/power.rs,src/main.rs,src/ui_tests.rs,ui/bar.slint,ui/state.slint,ui/panels.slint,ui/desktop.slint,ui/start-menu.slint,fixtures/}, crates/zyme-session/{Cargo.toml,wayfire.ini}, crates/zyme-settings/{Cargo.toml,src/keys.rs,src/tests.rs}, Cargo.lock, vm/{zvm,README.md}, core/{shell,distro}.md, apps/settings.md, components.md
+
 ## [199] #332 — Image: SANE and CUPS in zyme-desktop, untested (2026-11-10)
 What: `zyme-desktop` 0.8.0 depends on `cups`, `ipp-usb`, `sane-utils` and `sane-airscan` (driverless printing and scanning), and `user` is in `lpadmin` and `scanner` on the live ISO and after an install; no Zyme interface. `core/distro.md`'s leaning is now [decided], with how to check by hand and a size estimate. Closes #332.
 Where: fix/199-sane-cups

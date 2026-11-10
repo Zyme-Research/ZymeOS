@@ -11,6 +11,13 @@ export global ShellState {
     in property <image> wallpaper;
     in property <color> wallpaper-colour: #1a1a1a;
     in property <string> clock;
+    // The battery beside the clock (the Linux session, a machine with a
+    // battery, [200]): its level from 0 to 100, whether it's charging, and
+    // whether it's at 10% or below (the alarm colour). Not shown without one.
+    in property <bool> battery-shown;
+    in property <int> battery-percent;
+    in property <bool> battery-charging;
+    in property <bool> battery-low;
     // Apps with open windows, in order of appearance. Nothing is pinned.
     in property <[AppEntry]> running;
     // The id of the app holding keyboard focus.
@@ -32,7 +39,8 @@ export global ShellState {
     callback activate(string);
     callback query-changed(string);
     // The start menu's Power section: the Linux session's alone (`--panels`).
-    // Its confirm sheet asks first; then `power("poweroff")` or
+    // Sleep asks nothing: `power("suspend")` asks logind at once. Power off
+    // and Restart's confirm sheet asks first; then `power("poweroff")` or
     // `power("reboot")` closes every window and asks logind.
     in property <bool> power-shown;
     callback power(string);
@@ -120,4 +128,6 @@ export global ShellState {
     callback windows-changed([AppEntry], string);
     // Likewise the workspaces: the current one (from 1) and which hold a window.
     callback workspaces-changed(int, [bool]);
+    // And the battery, read on its own thread: shown, percent, charging, low.
+    callback battery-changed(bool, int, bool, bool);
 }

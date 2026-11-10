@@ -28,10 +28,32 @@ component WorkspaceCell inherits Rectangle {
     }
 }
 
+// The battery beside the clock ([200]): its level in the clock's mono type
+// and colour, an arrow before it while charging, and the one alarm hue at
+// 10% and below.
+component BatteryCell inherits Text {
+    in property <int> percent;
+    in property <bool> charging;
+    in property <bool> low;
+
+    accessible-role: text;
+    accessible-label: "Battery " + root.percent + "%" + (root.charging ? ", charging" : "");
+    text: (root.charging ? "↑" : "") + root.percent + "%";
+    font-family: Theme.mono;
+    font-size: Theme.text-sm;
+    color: root.low ? Theme.alarm : Theme.muted;
+    vertical-alignment: center;
+}
+
 // 44px, ground, one bottom line. The start button lives on the taskbar, so
-// the bar carries workspaces and the clock only.
+// the bar carries workspaces, the battery and the clock only.
 export component TopBar inherits Rectangle {
     in property <string> clock;
+    // The battery cell, shown only where there is one (Rust reads it).
+    in property <bool> battery-shown;
+    in property <int> battery-percent;
+    in property <bool> battery-charging;
+    in property <bool> battery-low;
     // The current workspace, from 1, and which of the five hold a window
     // (index 0 is workspace 1), as the compositor reports them.
     in property <int> workspace: 1;
@@ -69,6 +91,12 @@ export component TopBar inherits Rectangle {
         }
 
         Rectangle { horizontal-stretch: 1; }
+
+        if root.battery-shown: BatteryCell {
+            percent: root.battery-percent;
+            charging: root.battery-charging;
+            low: root.battery-low;
+        }
 
         Text {
             text: root.clock;

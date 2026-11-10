@@ -15,7 +15,9 @@
 //! Alt+Tab as `[fast-switcher] activate`, snapping a window to the left or
 //! right half as `[grid] slot_l` and `slot_r` ([152]), and the five
 //! workspaces' as `[vswitch] binding_<n>` (go there) and `with_win_<n>` (take
-//! the focused window there) ([191]). A bind not in `binds`
+//! the focused window there) ([191]), and a laptop's brightness, volume and
+//! mute keys as `[command] repeatable_binding_<name>` and `binding_mute`
+//! ([200]). A bind not in `binds`
 //! is the base's, so Restore defaults is an empty `binds`. The start menu is the
 //! compositor's to bind (a layer-shell surface can't grab keys), so its bind
 //! lives in the base's `[command]` and signals the shell; the page changes
@@ -48,7 +50,7 @@ pub struct Bind {
 
 /// The session's binds, in the page's order. The defaults are the base's
 /// (a test holds them to it).
-pub const BINDS: [Bind; 18] = [
+pub const BINDS: [Bind; 23] = [
     Bind { id: "start", name: "Start menu", section: "command", key: "binding_start", default: "<ctrl> KEY_SPACE" },
     Bind { id: "close", name: "Close window", section: "core", key: "close_top_view", default: "<alt> KEY_F4" },
     Bind { id: "switch", name: "Switch windows", section: "fast-switcher", key: "activate", default: "<alt> KEY_TAB" },
@@ -73,6 +75,35 @@ pub const BINDS: [Bind; 18] = [
     Bind { id: "send_3", name: "Window to 3", section: "vswitch", key: "with_win_3", default: "<super> <shift> KEY_3" },
     Bind { id: "send_4", name: "Window to 4", section: "vswitch", key: "with_win_4", default: "<super> <shift> KEY_4" },
     Bind { id: "send_5", name: "Window to 5", section: "vswitch", key: "with_win_5", default: "<super> <shift> KEY_5" },
+    Bind {
+        id: "brightness_up",
+        name: "Brightness up",
+        section: "command",
+        key: "repeatable_binding_brightness_up",
+        default: "KEY_BRIGHTNESSUP",
+    },
+    Bind {
+        id: "brightness_down",
+        name: "Brightness down",
+        section: "command",
+        key: "repeatable_binding_brightness_down",
+        default: "KEY_BRIGHTNESSDOWN",
+    },
+    Bind {
+        id: "volume_up",
+        name: "Volume up",
+        section: "command",
+        key: "repeatable_binding_volume_up",
+        default: "KEY_VOLUMEUP",
+    },
+    Bind {
+        id: "volume_down",
+        name: "Volume down",
+        section: "command",
+        key: "repeatable_binding_volume_down",
+        default: "KEY_VOLUMEDOWN",
+    },
+    Bind { id: "mute", name: "Mute", section: "command", key: "binding_mute", default: "KEY_MUTE" },
 ];
 
 /// The bind with this id.
@@ -132,7 +163,12 @@ impl Keys {
         if let Some(other) = BINDS.iter().find(|other| other.id != id && self.combo(other) == *combo) {
             return Err(format!("{label} is already {}.", other.name));
         }
-        if !combo.mods.super_ && !combo.mods.ctrl && !combo.mods.alt && !combo.is_function_key() {
+        if !combo.mods.super_
+            && !combo.mods.ctrl
+            && !combo.mods.alt
+            && !combo.is_function_key()
+            && !combo.is_media_key()
+        {
             return Err(format!("{label} would be taken from typing: hold Super, Ctrl or Alt with it."));
         }
         Ok(combo.apps_use_it().then(|| {
@@ -245,6 +281,12 @@ impl Combo {
         self.key.strip_prefix("KEY_F").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
     }
 
+    /// A laptop's or keyboard's own brightness, volume or mute key, which
+    /// types nothing, so it may be bound alone.
+    fn is_media_key(&self) -> bool {
+        MEDIA_KEYS.iter().any(|(code, _)| *code == self.key)
+    }
+
     /// Ctrl (Cmd on a Mac keyboard) with no Super or Alt: the keys apps take
     /// for their own commands (Ctrl+C, Ctrl+Shift+Z). Ctrl+Space, the
     /// session's own start menu, is the exception the session already makes.
@@ -256,7 +298,11 @@ impl Combo {
 /// A key's name for people: `KEY_E` → `E`, `KEY_SPACE` → `Space`.
 fn key_label(key: &str) -> String {
     let name = key.strip_prefix("KEY_").unwrap_or(key);
-    let known = KEYS.iter().find(|(_, code, _)| *code == key).map(|(_, _, label)| *label);
+    let known = KEYS
+        .iter()
+        .find(|(_, code, _)| *code == key)
+        .map(|(_, _, label)| *label)
+        .or_else(|| MEDIA_KEYS.iter().find(|(code, _)| *code == key).map(|(_, label)| *label));
     match known {
         Some(label) => label.to_owned(),
         None => {
@@ -321,6 +367,18 @@ const KEYS: &[(&str, &str, &str)] = &[
     ("|", "KEY_BACKSLASH", "\\"),
     ("`", "KEY_GRAVE", "`"),
     ("~", "KEY_GRAVE", "`"),
+];
+
+/// The keys a laptop or keyboard has for brightness and sound ([200]), with
+/// their names for people. Slint reports no text for them, so a combo can't
+/// be captured with one; they're the base's defaults, and Restore defaults
+/// brings them back.
+const MEDIA_KEYS: &[(&str, &str)] = &[
+    ("KEY_BRIGHTNESSUP", "Brightness Up"),
+    ("KEY_BRIGHTNESSDOWN", "Brightness Down"),
+    ("KEY_VOLUMEUP", "Volume Up"),
+    ("KEY_VOLUMEDOWN", "Volume Down"),
+    ("KEY_MUTE", "Mute"),
 ];
 
 /// The digits as the US layout shifts them: `!` is Shift+1.
@@ -442,6 +500,38 @@ mod tests {
             assert_eq!(Combo::default_of(go).label(), format!("Super+{n}"));
             assert_eq!(Combo::default_of(take).label(), format!("Super+Shift+{n}"));
         }
+    }
+
+    #[test]
+    fn a_laptops_keys_are_bound_alone_and_run_from_the_base() {
+        let command = section(BASE, "command");
+        for (id, label) in [
+            ("brightness_up", "Brightness Up"),
+            ("brightness_down", "Brightness Down"),
+            ("volume_up", "Volume Up"),
+            ("volume_down", "Volume Down"),
+            ("mute", "Mute"),
+        ] {
+            let bind = bind(id).expect("a bind");
+            assert_eq!(Combo::default_of(bind).label(), label);
+            // Each binding has its command beside it, named alike.
+            let name = bind.key.rsplit_once("binding_").map(|(_, name)| name).expect("a binding key");
+            assert!(command.contains(&format!("\ncommand_{name} = ")), "[command] runs something for {id}");
+        }
+        assert!(command.contains("\ncommand_brightness_up = zyme-shell --brightness up\n"));
+        assert!(command.contains("\ncommand_volume_up = wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+\n"));
+        assert!(command.contains("\ncommand_mute = wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle\n"));
+        let keys = Keys::default();
+        assert_eq!(keys.check("volume_up", &combo("KEY_VOLUMEUP")), Ok(None), "a media key types nothing");
+        assert_eq!(keys.check("files", &combo("KEY_MUTE")), Err("Mute is already Mute.".to_owned()));
+        let mut moved = Keys::default();
+        moved.set("brightness_up", &combo("<super> KEY_F6"));
+        let mut settings = Settings::default();
+        settings.set_area(AREA, &moved).expect("an object");
+        let ini = apply(BASE, &crate::wayfire::Overlay::from_settings(&settings));
+        assert!(section(&ini, "command").contains(
+            "\nrepeatable_binding_brightness_up = <super> KEY_F6\ncommand_brightness_up = zyme-shell --brightness up\n"
+        ));
     }
 
     #[test]

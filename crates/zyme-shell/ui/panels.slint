@@ -62,6 +62,10 @@ export component BarPanel inherits Window {
     TopBar {
         width: parent.width;
         clock: ShellState.clock;
+        battery-shown: ShellState.battery-shown;
+        battery-percent: ShellState.battery-percent;
+        battery-charging: ShellState.battery-charging;
+        battery-low: ShellState.battery-low;
         workspace: ShellState.workspace;
         occupied: ShellState.occupied;
         pick(n) => { ShellState.switch-workspace(n); }

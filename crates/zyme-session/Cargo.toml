@@ -1,6 +1,6 @@
 [package]
 name = "zyme-session"
-version = "0.10.0"
+version = "0.11.0"
 description = "Zyme OS session: Wayfire manages the windows, zyme-shell draws the desktop"
 edition.workspace = true
 license.workspace = true
@@ -27,8 +27,10 @@ zyme-filing.workspace = true
 # kernel's own. polkitd reads the rule that lets the person mount an internal
 # disk without a password; sudo gives a fresh ext4 drive's top folder to the
 # person (`zyme_filing::drives`).
+# A laptop's keys ([200]): the volume and mute keys run wireplumber's wpctl
+# (trixie 0.5.8); brightness runs `zyme-shell --brightness`, through logind.
 [package.metadata.deb]
-depends = "$auto, wayfire, zyme-shell, procps, fonts-inter, udisks2, ntfs-3g, polkitd, sudo"
+depends = "$auto, wayfire, zyme-shell, procps, fonts-inter, udisks2, ntfs-3g, polkitd, sudo, wireplumber"
 section = "x11"
 assets = [
     ["target/release/zyme-session", "usr/bin/", "755"],

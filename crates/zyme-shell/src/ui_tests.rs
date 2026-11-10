@@ -289,11 +289,12 @@ fn the_trash_menu_empties_only_once_asked() {
     assert_eq!(*asked.borrow(), ["empty", "open"]);
 }
 
-/// The start menu's Power section: each item asks first, in a sheet in the
-/// list's place; Esc and Cancel back out, and only the sheet's own button
-/// (or Enter) asks Rust, with the item's id.
+/// The start menu's Power section: Sleep asks Rust at once; Power off and
+/// Restart ask first, in a sheet in the list's place; Esc and Cancel back
+/// out, and only the sheet's own button (or Enter) asks Rust, with the
+/// item's id.
 #[test]
-fn power_off_and_restart_ask_first() {
+fn sleep_goes_at_once_and_power_off_and_restart_ask_first() {
     use i_slint_backend_testing::ElementHandle;
 
     i_slint_backend_testing::init_no_event_loop();
@@ -325,7 +326,19 @@ fn power_off_and_restart_ask_first() {
     state.set_start_open(false);
     state.set_power_shown(true);
     state.set_start_open(true);
-    assert!(shown("Power off") && shown("Restart"), "at the menu's bottom");
+    assert!(shown("Sleep") && shown("Power off") && shown("Restart"), "at the menu's bottom");
+    let top = |label: &str| {
+        ElementHandle::find_by_accessible_label(&ui, label)
+            .find(|element| element.size().width > 0.0)
+            .map_or(f32::MAX, |element| element.absolute_position().y)
+    };
+    assert!(top("Sleep") < top("Power off") && top("Power off") < top("Restart"), "Sleep first");
+
+    // Sleep: no sheet, straight to Rust.
+    click("Sleep");
+    assert!(!shown("Sleep?") && shown("Power off"), "nothing asked");
+    assert_eq!(*asked.borrow(), ["suspend"]);
+    asked.borrow_mut().clear();
 
     // Power off asks; Esc backs out to the menu, which stays open.
     click("Power off");
@@ -376,4 +389,44 @@ fn a_workspace_cell_clicked_asks_for_that_workspace() {
     press(&ui, cell(6) + 4.0, 22.0);
     release(&ui, cell(6) + 4.0, 22.0);
     assert_eq!(asked.borrow().len(), 3);
+}
+
+/// The battery cell beside the clock ([200]): none without a battery; the
+/// level with no mark while discharging; an arrow while charging. The
+/// states themselves are read from sample sysfs trees in `battery.rs`.
+#[test]
+fn the_battery_shows_beside_the_clock_only_where_there_is_one() {
+    use i_slint_backend_testing::ElementHandle;
+
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    state.set_clock("Tue 10 Nov 16:20".into());
+    let found =
+        |label: &str| ElementHandle::find_by_accessible_label(&ui, label).find(|element| element.size().width > 0.0);
+
+    // None: a machine with no battery shows nothing.
+    assert!(found("Battery 0%").is_none());
+
+    // Discharging, at 57%.
+    state.set_battery_percent(57);
+    state.set_battery_shown(true);
+    let cell = found("Battery 57%").expect("the cell shows");
+    let clock_x = 1280.0 - 16.0;
+    assert!(cell.absolute_position().x + cell.size().width < clock_x, "left of the clock");
+
+    // Charging, at 81%: the mark.
+    state.set_battery_percent(81);
+    state.set_battery_charging(true);
+    assert!(found("Battery 81%, charging").is_some());
+
+    // Low at 7%, discharging: still the cell, in the alarm colour.
+    state.set_battery_percent(7);
+    state.set_battery_charging(false);
+    state.set_battery_low(true);
+    assert!(found("Battery 7%").is_some());
+
+    state.set_battery_shown(false);
+    assert!(found("Battery 7%").is_none(), "gone again");
 }
