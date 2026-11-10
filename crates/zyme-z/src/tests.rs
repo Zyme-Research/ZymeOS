@@ -3450,7 +3450,13 @@ fn the_brushes_menu_gives_the_revealing_brushes_a_mask_tip() {
         assert!(s.canvas.release());
         let after = flat(&mut s);
         let (cx, cy) = (x as u32, y as u32);
-        assert!(after.get_pixel(cx - 8, cy) != before.get_pixel(cx - 8, cy), "{tool:?}: the white half works");
+        // An area, not one pixel: Noise takes a fresh seed each stroke, and
+        // its grain at any one pixel can round to no change (#346).
+        let mut white = (cx - 16..=cx - 4).flat_map(|px| (cy - 16..=cy + 16).map(move |py| (px, py)));
+        assert!(
+            white.any(|(px, py)| after.get_pixel(px, py) != before.get_pixel(px, py)),
+            "{tool:?}: the white half works"
+        );
         assert_eq!(after.get_pixel(cx + 8, cy), before.get_pixel(cx + 8, cy), "{tool:?}: the black half doesn't");
     }
     let _ = std::fs::remove_dir_all(&dir);

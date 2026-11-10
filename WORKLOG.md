@@ -12,6 +12,15 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [210] #346 — Z tests: the Noise mask-tip check fails by chance (2026-11-10)
+What: `the_brushes_menu_gives_the_revealing_brushes_a_mask_tip` checks the white half of each tool's dab as an area (some pixel changed) instead of one pixel, so Noise's random seed can't fail it; the black half's single-pixel check stays. Noise itself is unchanged. Closes #346.
+Where: fix/210-noise-tip-test
+Choices:
+- The area is x 4–16 px left of the dab's centre by y ±16 px (13 × 33 pixels), inside the 40 px Half tip's white half and clear of its edges.
+- No other test from [185]–[187] asserts on a single Noise pixel (the canvas's `a_mask_tip_shapes_the_dab` doesn't stroke Noise), so only this one changed.
+- The loop ran the built test binary filtered to `the_brushes_menu` 200 times: before the fix it failed 7 of 200, always at the white-half check; after it, 0 of 200.
+Files: crates/zyme-z/src/tests.rs
+
 ## [188] #320 — .zyme files open in Z on double-click, from the desktop and Files (2026-11-10)
 What: a `.zyme` double-clicked or Entered on the desktop or in Files opens in Z with its layers whole (a Viz board in Viz), each in its own window: `zyme_filing::opener` types a bundle from its manifest, the session's `zyme-mimeapps.list` names Z and Viz for those types, and `zyme-z PICTURE` loads what it's given. Closes #320.
 Where: fix/188-zyme-opens-in-z
