@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [201] #335 — Promise: no stroke budgets, no fading buttons (2026-11-10)
+What: Promise's stroke and import budgets are gone: every tool and Import work without limit, the tool bar shows each tool's key and name as Z's does, never fading or disabled, and New clears only the piece. Closes #335.
+Where: fix/201-promise-no-budgets
+Choices:
+- `tools.rs` survives, down to the tools' names, keys and canvas kinds; the canvas runs on `zyme-canvas`'s own `Unlimited` budget, so `zyme-canvas`'s `Budget` trait and `Pressed::Spent` stay untouched (out of scope).
+- The tool tile is Z's: key large, name small, the same hover and active borders, plus Z's accessible role and label; `ToolButton` keeps only name, key and active.
+- Import reads "Import" and is held back only while a picture is being read; a finished stroke still clears the status line, as the old "spent" path did.
+- The two budget tests go; `every_tool_works_without_limit` drives 40 strokes with each brush and a 41st press, and `no_key_spends_a_use` becomes `no_key_marks` (pixels unchanged). New's reset stays covered by `every_piece_is_1600_by_2000`.
+- Bumped zyme-promise 0.12.3 → 0.13.0 and dropped "where every tool runs out" from its package description.
+Files: crates/zyme-promise/{Cargo.toml,src/main.rs,src/tools.rs,ui/app.slint}, Cargo.lock, apps/promise.md, components.md
+
 ## [222] #376 — Docs: Promise's eight rulings on what Z has that the rebuild hadn't covered (2026-11-10)
 What: the author's eight rulings on the parts of Z the rebuild's issues didn't reach are written into `apps/promise.md` §2: Enter commits, Delete throws the picture in hand away, Save commits and flattens, no Copy or Paste, any canvas size chosen once, no Mirror for now, Shape and Z's small carry-overs come across. Docs only. Closes #376.
 Where: docs/promise-rulings

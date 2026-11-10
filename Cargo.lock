@@ -7185,7 +7185,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.12.3"
+version = "0.13.0"
 dependencies = [
  "futures-channel",
  "image",

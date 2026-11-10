@@ -12,7 +12,7 @@ updated: 2026-11-10
 
 *Working title.*
 
-> **Unparked, 9 November 2026** (`decisions-log.md`). Promise is rebuilt as Z's companion: Z's identity with every non-destructive option taken out. §2–§5 are the new direction; §7 still describes the app as shipped (0.12.3, budgets and a layer stack) until the issues that change it land.
+> **Unparked, 9 November 2026** (`decisions-log.md`). Promise is rebuilt as Z's companion: Z's identity with every non-destructive option taken out. §2–§5 are the new direction; §7 describes the app as shipped (0.13.0: no budgets since [201], still a layer stack) until the issues that change it land.
 
 ## 1. Purpose
 
@@ -85,26 +85,27 @@ Z is the non-destructive workstation and Promise the destructive one; the two ar
 
 ## 7. MVP
 
-*The app as shipped (Promise 0.12.3, in `zyme-desktop`), before the rebuild of §2–§3: it still has stroke budgets (blur 12, noise 6, erase 16, smudge 10, warp 5, imports 8; `crates/zyme-promise/src/tools.rs`) and a layer stack. Its canvas is `zyme-canvas` (`core/canvas.md`).*
+*The app as shipped (Promise 0.13.0, in `zyme-desktop`), partway through the rebuild of §2–§3: the stroke budgets are gone ([201]), the layer stack is still there. Its canvas is `zyme-canvas` (`core/canvas.md`), on its `Unlimited` budget.*
 
-A canvas and a layer list. Import drops a random image from the input folder as a new layer. The six tools sit down the left, each with a stroke counter that runs down and a button that fades as it does; at zero the tool is disabled for the rest of the piece. Layers can be moved, resized and given a blend mode freely. Save writes a `.zyme` with each imported layer's `derived_from` set.
+A canvas and a layer list. Import drops a random image from the input folder as a new layer. The six tools sit down the left and never run out. Layers can be moved, resized and given a blend mode. Save writes a `.zyme` with each imported layer's `derived_from` set.
 
-- **The window:** tools down the left (V, B, N, E, S, W, named on hover with their keys), each showing its strokes left. The canvas in the middle. On the right, the tool's settings (size, softness, strength, blur's radius) and the layers, top first, with the current layer's five blend modes. Along the top: Import, Settings, Keys, New, Save, Save As.
+- **The window:** tools down the left as Z's tool bar has them, each tile its key large and its name small (V Move, B Blur, N Noise, E Erase, S Smudge, W Warp), never fading or disabled. The canvas in the middle. On the right, the tool's settings (size, softness, strength, blur's radius) and the layers, top first, with the current layer's five blend modes. Along the top: Import, Settings, Keys, New, Save, Save As.
 - **The camera** (`core/app-feel.md` §3.1): the 1600 × 2000 canvas is a page on a dark pasteboard, and the camera moves the view, never the piece. Mod + scroll zooms toward the cursor (0.1× to 8×), Space or Mod + drag pans, 0 fits at 0.9 of the view. A soft clamp keeps 96 screen px of the canvas in view. A crop matte dims what hangs off. **Clip to canvas** (C, or the Clip button at the right end of the tool's settings row, with any tool) hides layer pixels past the edge while on, the default; off, they show under the matte, at their opacity, in `Normal`. Move no longer shows them by itself (#252, [150]). Display only; remembered under `clip` in `<config>/zyme/promise.json`, never in `.zyme`.
 - **Brush size** in screen pixels, 6–300: the slider, `[ ]` (Shift ±10) and Shift + drag. The stroke keeps the settings of its press.
-- **Keys:** one dispatcher (`src/keys.rs` over `zyme_canvas::keys`), scoped panel → tool → window. Mod is Cmd on macOS, Ctrl elsewhere. Esc backs out one level and never marks. No key spends a use; New is click only. Hovers name each key; `?` opens the Keys sheet. Shift and Alt come from winit's modifiers or, on Qt, the window's key events, never Slint's `modifiers.shift`. *Under xkb's `shift:both_capslock_cancel` Shift's release never reaches Slint, so Slint's Shift stuck and every plain drag resized.*
+- **Keys:** one dispatcher (`src/keys.rs` over `zyme_canvas::keys`), scoped panel → tool → window. Mod is Cmd on macOS, Ctrl elsewhere. Esc backs out one level and never marks. No key marks; New is click only. Hovers name each key; `?` opens the Keys sheet. Shift and Alt come from winit's modifiers or, on Qt, the window's key events, never Slint's `modifiers.shift`. *Under xkb's `shift:both_capslock_cancel` Shift's release never reaches Slint, so Slint's Shift stuck and every plain drag resized.*
 - **Brushes:** Blur, Noise and Erase reveal an effect made once at the press. Blur is three box blurs approximating a Gaussian, premultiplied. Noise lays one ±90 grey offset per canvas pixel, opening at 0.15. Smudge is Zyme Draw's pickup brush. Smudge and Blur grow the layer to the canvas at the press and trim it back at the release, so they reach past a picture's edge.
 - **Warp:** a 3 × 3 Catmull-Rom lattice, previewed at display scale and committed once at full resolution. The layer keeps its lattice between drags, in memory only, and every drag renders from the source, so drags never resample a resample. Anything else that changes the pixels ends it.
 - **Move** moves and resizes, free: eight handles (a corner free, Shift keeps the aspect, an edge one axis), previewed at display scale and resampled once at the release. Esc puts the layer back.
-- **Import** (I) draws blind from the input folder through `zyme-io`: no repeats until every picture has come once, `.zyme` pieces flattened, `.zb` skipped, lineage the file's path. It lands fitted within 65% of the canvas, cascading 36 px from an untouched previous import. Spent only once it lands.
+- **Import** (I) draws blind from the input folder through `zyme-io`: no repeats until every picture has come once, `.zyme` pieces flattened, `.zb` skipped, lineage the file's path. It lands fitted within 65% of the canvas, cascading 36 px from an untouched previous import. As many as you like; only a picture still being read holds the next one back.
 - **Settings:** Input and Output folder, each with Choose…, writing `io.json` at once and following it within a second. A missing input draws from `~/Zyme` and says so.
-- **Saving:** Save (Mod + S) asks once, offering `untitled.zyme` in the output folder, then saves in place; Save As (Mod + Shift + S) always asks, and the new piece's `derived_from` names the bundle it was saved from. Saving over a bundle writes beside it and swaps it in. New asks twice on an unsaved piece.
+- **Saving:** Save (Mod + S) asks once, offering `untitled.zyme` in the output folder, then saves in place; Save As (Mod + Shift + S) always asks, and the new piece's `derived_from` names the bundle it was saved from. Saving over a bundle writes beside it and swaps it in. New asks twice on an unsaved piece, and clears only the piece.
 - **Redraws:** only the area a gesture changed is flattened again. The layers under the current one are flattened once at the press and held, so moving the top layer composites one layer per frame however many lie under it.
 - **Measured** (release, 24 threads, 1000 × 860 view): a warp drag step 4 ms at fit and 8 ms at 1× for a 1000 px layer (63 and 64 ms before #95), 10 and 12 ms for 2000 px (230 and 225 ms); the release 8–10 ms and about 30 ms. A resize step the same; its release 8–9 and 25–26 ms. Blur's effect on 1600 × 2000 19 ms (117 before #102's restructure); a Blur press about 27 ms, a Smudge press 6–9 ms.
 
 ### Built
 
 - The MVP: six tools with budgets, blind import, layers, blend modes, `.zyme` save (14 October 2026).
+- No stroke budgets, no fading buttons: every tool and Import without limit, the tool bar as Z's (#335, [201], 0.13.0).
 - Settings for its input and output folders (#53, 0.4.0).
 - The camera: pasteboard, zoom, pan, crop matte (#92, [55], 0.5.0).
 - Brush size in screen pixels (#93, [56], 0.5.1).
@@ -132,7 +133,7 @@ A canvas and a layer list. Import drops a random image from the input folder as 
 - Off the canvas a layer is drawn in `Normal`, and a stroke on a layer that hangs off copies it into its own image each frame.
 - Blur's radius is still in canvas pixels. (Past 1× the canvas shows its pixels as squares since [178].)
 - While a Smudge or Blur stroke is held the layer is canvas-sized, so a save then writes the margin. A stroke started off the canvas can't reach past its edge.
-- No reordering, hiding or deleting layers. No reopening a saved piece: budgets belong to a composition.
+- No reordering, hiding or deleting layers (the rebuild replaces the stack with a picture in hand over a ground, §2). No reopening a saved piece.
 - The winit Shift fix is an unstable Slint hook, so a Slint upgrade may need it adjusted.
 - Debug builds are slow: use `cargo run --release -p zyme-promise`.
 - Not clicked through by hand: the gestures were driven in tests and checked by eye.

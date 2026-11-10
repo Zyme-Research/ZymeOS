@@ -1,5 +1,5 @@
 // Promise: a collage tool with no undo. The tools run down the left, each
-// fading as its strokes are spent; the canvas is in the middle, a page on a
+// its key and name, as Z's; the canvas is in the middle, a page on a
 // pasteboard under the camera; the tool's
 // settings and the layers are on the right. Import, Settings, New, Save and Save As
 // are along the top; Settings opens a panel under it with the input and output
@@ -18,11 +18,6 @@ export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
 export struct ToolButton {
     name: string,
     key: string,
-    // Strokes left, or "" for a free tool.
-    left: string,
-    // 1 untouched, down to 0 spent.
-    wear: float,
-    spent: bool,
     active: bool,
 }
 
@@ -50,19 +45,19 @@ component VRule inherits Rectangle {
     background: Theme.line;
 }
 
-// A tool: its key large, its strokes left small. It fades as it's used and
-// can't be chosen once it's spent.
+// A tool: its key large, its name small, as Z's tool bar has it.
 component ToolTile inherits Rectangle {
     in property <ToolButton> tool;
     out property <bool> hovered: touch.has-hover;
     callback clicked();
 
     height: 56px;
-    opacity: root.tool.spent ? 0.12 : 0.3 + 0.7 * root.tool.wear;
     border-width: Theme.hairline;
-    border-color: root.tool.active ? Theme.ink : touch.has-hover && !root.tool.spent ? Theme.line : transparent;
+    border-color: root.tool.active ? Theme.ink : touch.has-hover ? Theme.line : transparent;
     background: root.tool.active ? Theme.wash : transparent;
-    animate opacity { duration: 400ms; }
+    accessible-role: button;
+    accessible-label: root.tool.name;
+    accessible-action-default => { root.clicked(); }
 
     VerticalLayout {
         padding: 6px;
@@ -74,7 +69,7 @@ component ToolTile inherits Rectangle {
             horizontal-alignment: center;
         }
         Text {
-            text: root.tool.left == "" ? root.tool.name : root.tool.left;
+            text: root.tool.name;
             font-family: Theme.mono;
             font-size: Theme.text-xs;
             color: Theme.muted;
@@ -83,7 +78,6 @@ component ToolTile inherits Rectangle {
     }
 
     touch := TouchArea {
-        enabled: !root.tool.spent;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -135,8 +129,8 @@ export component App inherits AppWindow {
 
     in property <[ToolButton]> tools;
     in property <string> tool-name;
-    in property <string> imports-left;
-    in property <bool> can-import;
+    // No picture is being read, so Import can start one.
+    in property <bool> can-import: true;
     // Which settings the current tool has (whether it's a brush is
     // `CanvasState.brush`, and its size `CanvasState.size`).
     in property <bool> blur;
@@ -241,7 +235,7 @@ export component App inherits AppWindow {
                 VerticalLayout {
                     alignment: center;
                     ZButton {
-                        text: "Import · " + root.imports-left;
+                        text: "Import";
                         enabled: root.can-import;
                         clicked => { root.import(); keys.focus(); }
                         changed hovered => { root.hover(self.hovered, "Import — I", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }

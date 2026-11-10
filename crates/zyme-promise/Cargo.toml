@@ -1,7 +1,7 @@
 [package]
 name = "zyme-promise"
-version = "0.12.3"
-description = "Zyme OS Promise: a collage tool with no undo, where every tool runs out"
+version = "0.13.0"
+description = "Zyme OS Promise: a collage tool with no undo"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -10,7 +10,7 @@ authors.workspace = true
 slint.workspace = true
 zyme-app.workspace = true
 # The canvas: camera, layers, brushes, warp, resizing, keys and gestures
-# (Shift from winit comes with it). Promise is its tools and budgets on top.
+# (Shift from winit comes with it). Promise is its tools on top.
 zyme-canvas.workspace = true
 zyme-format.workspace = true
 # Its folders (the central io.json) and pictures drawn at random from its input.

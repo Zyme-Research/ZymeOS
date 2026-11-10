@@ -1,14 +1,11 @@
 //! Promise: a collage tool with no undo (`apps/promise.md`). Pictures drop in
 //! blind from its input folder (`~/Zyme` unless it's set elsewhere in
 //! its settings, which are its entry in the central `io.json`) as layers; blur, noise, erase, smudge and warp work
-//! them, each with a number of strokes per composition that runs down as
-//! its button fades. Nothing can be taken back. Moving a layer, resizing it
-//! with Move's handles and changing its blend mode are free.
+//! them, as often as you like. Nothing can be taken back.
 //!
 //! The canvas is `zyme-canvas`: the camera, the layers and their flatten,
 //! the brushes, warp, resizing and the gestures. Promise adds its opinion on
-//! top: its tools and their letters (`tools`), the budgets, the blind
-//! import, its key table (`keys`) and its window (`ui/app.slint`).
+//! top: its tools and their letters (`tools`), the blind import, its key table (`keys`) and its window (`ui/app.slint`).
 
 mod keys;
 mod tools;
@@ -19,14 +16,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use futures_channel::oneshot;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use zyme_canvas::piece;
-use zyme_canvas::{Canvas, Pressed};
+use zyme_canvas::{Canvas, Pressed, Unlimited};
 use zyme_format::Blend;
 use zyme_io::{AppIo, Config, Draw};
 
 use keys::{Action, Context};
-use tools::{Budgets, Tool};
+use tools::Tool;
 
 slint::include_modules!();
 
@@ -50,9 +47,8 @@ const SLUG: &str = "promise";
 const TICK: Duration = Duration::from_secs(1);
 
 struct Studio {
-    /// The piece, the camera, the tool in hand and the gesture, with
-    /// Promise's budgets on its tools.
-    canvas: Canvas<Tool, Budgets>,
+    /// The piece, the camera, the tool in hand and the gesture.
+    canvas: Canvas<Tool>,
     /// Its entry in `io.json`: where it draws from and where Save opens.
     /// `None` without a home folder.
     io: Option<AppIo>,
@@ -82,7 +78,7 @@ enum Then {
 impl Studio {
     fn new(io: Option<AppIo>) -> Studio {
         Studio {
-            canvas: Canvas::new(&Tool::ALL, Budgets::full(), SIZE),
+            canvas: Canvas::new(&Tool::ALL, Unlimited, SIZE),
             io,
             draw: Draw::new(),
             importing: false,
@@ -92,8 +88,8 @@ impl Studio {
         }
     }
 
-    /// A press in the view at the screen point (`x`, `y`): a pan or a brush
-    /// resize, which spend nothing, or the tool's (`Canvas::pointer_down`).
+    /// A press in the view at the screen point (`x`, `y`): a pan, a brush
+    /// resize, or the tool's (`Canvas::pointer_down`).
     fn pointer_down(&mut self, x: f32, y: f32, control: bool) {
         if let Some(pressed) = self.canvas.pointer_down(x, y, control) {
             self.pressed(pressed);
@@ -107,39 +103,34 @@ impl Studio {
         self.pressed(pressed);
     }
 
-    /// A press reached the tool: it says why nothing started.
+    /// A press reached the tool: it says why nothing started. Only a missing
+    /// layer stops one; a miss says nothing, and Promise's tools never run out.
     fn pressed(&mut self, pressed: Pressed) {
         self.confirm_new = false;
-        match pressed {
-            Pressed::NoLayer => self.status = "Import a picture first.".to_owned(),
-            Pressed::Spent => self.status = format!("{} is spent.", self.canvas.tool().name()),
-            Pressed::Started | Pressed::Missed => {}
+        if pressed == Pressed::NoLayer {
+            self.status = "Import a picture first.".to_owned();
         }
     }
 
     fn pointer_up(&mut self) {
         if self.canvas.pointer_up() {
-            self.spent();
+            self.marked();
         }
     }
 
     #[cfg(test)]
     fn release(&mut self) {
         if self.canvas.release() {
-            self.spent();
+            self.marked();
         }
     }
 
-    /// A stroke spent one of its tool's: the status says when it's the last.
-    fn spent(&mut self) {
-        let tool = self.canvas.tool();
-        self.status = match self.canvas.budget.left(tool) {
-            Some(0) => format!("{} is spent.", tool.name()),
-            _ => String::new(),
-        };
+    /// A gesture marked the pixels: whatever the status said is past.
+    fn marked(&mut self) {
+        self.status.clear();
     }
 
-    /// Takes `tool` in hand, unless a gesture is under way or it's spent.
+    /// Takes `tool` in hand, unless a gesture is under way.
     fn choose_tool(&mut self, tool: Tool) -> bool {
         let chosen = self.canvas.choose_tool(tool);
         if chosen {
@@ -154,7 +145,7 @@ impl Studio {
     }
 
     /// Does what a key asks, as far as the studio can, and says what's left
-    /// for the window. No key spends a use: the ones that reach a tool only
+    /// for the window. No key marks: the ones that reach a tool only
     /// choose it, size it or back out of it.
     fn key(&mut self, action: Action) -> Then {
         match action {
@@ -221,7 +212,6 @@ impl Studio {
             return;
         }
         self.canvas.clear(SIZE);
-        self.canvas.budget = Budgets::full();
         self.confirm_new = false;
         self.status = String::new();
     }
@@ -231,19 +221,10 @@ impl Studio {
 fn show(app: &App, studio: &Studio) {
     let tools: Vec<ToolButton> = Tool::ALL
         .iter()
-        .map(|&tool| {
-            let left = studio.canvas.budget.left(tool);
-            ToolButton {
-                name: tool.name().into(),
-                key: tool.key().into(),
-                left: left.map_or_else(SharedString::new, |left| left.to_string().into()),
-                wear: match (left, tool.budget()) {
-                    (Some(left), Some(budget)) if budget > 0 => left as f32 / budget as f32,
-                    _ => 1.0,
-                },
-                spent: left == Some(0),
-                active: tool == studio.canvas.tool(),
-            }
+        .map(|&tool| ToolButton {
+            name: tool.name().into(),
+            key: tool.key().into(),
+            active: tool == studio.canvas.tool(),
         })
         .collect();
     app.set_tools(ModelRc::new(VecModel::from(tools)));
@@ -255,8 +236,7 @@ fn show(app: &App, studio: &Studio) {
     app.set_strength(settings.strength);
     app.set_radius(settings.radius);
 
-    app.set_imports_left(studio.canvas.budget.imports().to_string().into());
-    app.set_can_import(studio.canvas.budget.imports() > 0 && !studio.importing);
+    app.set_can_import(!studio.importing);
 
     let layers = &studio.canvas.piece.doc.layers;
     let rows: Vec<LayerRow> = layers
@@ -295,12 +275,11 @@ fn blend_name(blend: Blend) -> &'static str {
 }
 
 /// Draws a picture from the input folder blind, reads and scales it on a thread of
-/// its own (a `.zyme` piece flattened), and drops it in as the top layer. An
-/// import is spent only when the picture lands.
+/// its own (a `.zyme` piece flattened), and drops it in as the top layer.
 fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
     let drawn = {
         let mut s = studio.borrow_mut();
-        if s.importing || s.canvas.budget.imports() == 0 {
+        if s.importing {
             return;
         }
         match s.draw() {
@@ -335,7 +314,7 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
         s.importing = false;
         let name = drawn.path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
         match read {
-            Ok(pixels) if s.canvas.budget.spend_import() => {
+            Ok(pixels) => {
                 // A fallback note from the draw stays; anything else clears.
                 s.canvas.piece.place(name, pixels, drawn.derived_from);
                 // The first picture of a piece starts it from a fit.
@@ -344,7 +323,6 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
                     show_camera(&app, &mut s.canvas);
                 }
             }
-            Ok(_) => {}
             Err(e) => s.status = format!("Couldn't read {name}: {e}"),
         }
         redraw(&app, &mut s.canvas);
@@ -710,24 +688,28 @@ mod tests {
         assert_eq!(fitted.dimensions(), (1040, 1040), "65% of the narrower side");
     }
 
+    /// No tool runs out (`apps/promise.md` §2): every brush strokes again
+    /// and again, each stroke marking and the next press starting.
     #[test]
-    fn a_stroke_spends_one_and_a_spent_tool_does_nothing() {
-        let mut studio = studio_with_a_layer();
-        studio.choose_tool(Tool::Erase);
-        let budget = Tool::Erase.budget().unwrap_or_default();
-        for _ in 0..budget {
-            stroke(&mut studio, (800.0, 1000.0), (820.0, 1000.0));
+    fn every_tool_works_without_limit() {
+        for tool in Tool::ALL.into_iter().filter(|tool| tool.is_brush()) {
+            let mut studio = studio_with_a_layer();
+            assert!(studio.choose_tool(tool));
+            for _ in 0..40 {
+                stroke(&mut studio, (800.0, 1000.0), (820.0, 1000.0));
+            }
+            assert!(studio.choose_tool(tool), "{} is still to hand", tool.name());
+            studio.press(800.0, 1000.0);
+            assert!(studio.canvas.stroking(), "{} starts a 41st stroke", tool.name());
+            studio.release();
+            assert_eq!(studio.status, "");
         }
-        assert_eq!(studio.canvas.budget.left(Tool::Erase), Some(0));
-        studio.press(800.0, 1000.0);
-        assert!(!studio.canvas.stroking());
     }
 
-    /// No key spends a use by itself: every key the dispatcher takes, with
-    /// every tool in hand, mid-press or not, leaves every budget and the
-    /// pixels as they were.
+    /// No key marks by itself: every key the dispatcher takes, with every
+    /// tool in hand, mid-press or not, leaves the pixels as they were.
     #[test]
-    fn no_key_spends_a_use() {
+    fn no_key_marks() {
         let texts = ["v", "b", "n", "e", "s", "w", "i", "0", "?", "[", "]", "{", "}", " ", "\u{1b}", "\u{11}"];
         for tool in Tool::ALL {
             for pressing in [false, true] {
@@ -742,8 +724,6 @@ mod tests {
                         .map_or((0.0, 0.0), |layer| (layer.props.x as f32, layer.props.y as f32));
                     studio.press(x, y);
                 }
-                let left = Tool::ALL.map(|tool| studio.canvas.budget.left(tool));
-                let imports = studio.canvas.budget.imports();
                 studio.canvas.piece.redraw();
                 let before = studio.canvas.piece.flat().clone();
                 for text in texts {
@@ -758,8 +738,6 @@ mod tests {
                 }
                 studio.canvas.hand.drop_keys();
                 studio.canvas.piece.redraw();
-                assert_eq!(Tool::ALL.map(|tool| studio.canvas.budget.left(tool)), left, "{}", tool.name());
-                assert_eq!(studio.canvas.budget.imports(), imports);
                 assert!(*studio.canvas.piece.flat() == before, "{}: nothing marked", tool.name());
             }
         }
