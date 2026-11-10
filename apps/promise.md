@@ -1,10 +1,10 @@
 ---
 type: app
-status: parked
+status: building
 priority: P1
 constraint: other
 platforms: linux, mac, windows
-connects: [file-format, file-browser, brush-format, app-template]
+connects: [z, canvas, file-format, file-browser, brush-format, app-template]
 updated: 2026-11-09
 ---
 
@@ -12,58 +12,60 @@ updated: 2026-11-09
 
 *Working title.*
 
-> **Parked, 24 October 2026.** Promise stays as it is and keeps working. Its canvas becomes `zyme-canvas`, the base of the master canvas app (`apps/z.md`); once that's stable, Promise is rebuilt as a thin layer on it: stroke budgets, no undo, its own tool set.
+> **Unparked, 9 November 2026** (`decisions-log.md`). Promise is rebuilt as Z's companion: Z's identity with every non-destructive option taken out. §2–§5 are the new direction; §7 still describes the app as shipped (0.12.3, budgets and a layer stack) until the issues that change it land.
 
 ## 1. Purpose
 
-A simple collage tool with no undo. Images drop in as layers, from the server or a folder you choose, and you work them with a small set of gestures: blur, noise, erase, smudge, warp and the blend modes. Every gesture is final, and each tool has a limited number of uses per composition. Its button wears away as you use it, until the tool is gone. You're making a promise with each mark. It's also the first app that makes `.zyme` pieces, so the lineage Files shows (the library's, until #74) gets real chains.
+**Promise is the companion to Z, and its mirror.** It has Z's canvas, Z's tools and Z's feel, and wherever Z lets you keep a choice open, Promise takes the commitment instead: no undo, no masks, no adjustment layers, no stack of layers to rearrange. Every gesture writes into the pixels for good. It's for sketching: a headspace where the work is fluid and nothing is precious, and pieces come out fast because nothing can be fussed over. You're making a promise with each mark.
+
+Z is the non-destructive workstation and Promise the destructive one; the two are meant to be used side by side.
 
 ## 2. Decided
 
-*14 October 2026.*
+*The author's rulings of 9 November 2026 first, then what stands from 14–25 October.*
 
-- **No undo.** Every gesture writes into the pixels for good. *"Painting has no undo" (`CONTEXT.md` §2), and here it's the point of the tool, not a setting.*
-- **Each tool has a limited number of strokes per composition, and its button fades as they're used** until the tool is no longer available. *The second constraint, alongside no undo: a composition is a fixed number of gestures.*
-- **A use is a stroke.** One press-drag-release of a brush, one warp gesture, one import. *The simplest count, and one you can feel while working.*
-- **Budgets reset with each new composition.** *The tools don't age across pieces. This is Promise's own rule, not a pattern for other tools.*
-- **Running out disables that tool for the rest of the piece, and nothing more.** The piece isn't ended; you keep working with what's left and save when you choose.
-- **Changing a blend mode and moving a layer are free.** Only marks on pixels and imports use up a budget.
-- **Move resizes, free, and the resize resamples for good** (#101, author's call 24 October 2026). While Move is the tool the current layer shows eight handles, Zyme Draw's (Fabric.js's defaults, `uniformScaling: false`): a corner scales width and height freely, **Shift keeps the aspect**, an edge scales one axis, and the opposite corner or edge stays put; no rotation. A resize spends nothing. *`.zyme` layers have no scale, only `x` and `y`, so the cost is in the pixels: a resize resamples the layer once, at the release, and resizing up and back down leaves it softer. That's the ethos, not a bug.*
-- **Import is a blind random drop** from its input folder: one image, no choosing, landing as a new layer. The input folder is Promise's entry in the central `io.json` (#53), `~/Zyme` by default, set in its settings. *Revised 22 October 2026: it was the Pool, now retired (`decisions-log.md`).*
-- **Promise has an input folder and an output folder, set in its settings** (#53, `decisions-log.md` 22 October 2026). Both are its entry in `<config>/zyme/io.json`, the only truth, which Files (the library until #74), Connections and a future node graph also edit; a change made elsewhere shows in the panel within a second. Save opens in the output folder (`~/Zyme/Promise`); Promise never writes there on its own. A `.zyme` piece in the input folder is drawn like any picture and lands **flattened**, as one layer whose `derived_from` is the piece's path: Promise works one layer at a time.
-- **Tools are menu items, all on screen, as in Photoshop.** *They aren't dealt or drawn as in Zyme Draw; the scarcity comes from the budgets, not from chance.*
-- **The tools, ported from Zyme Draw** (its algorithms and defaults; see §6):
-  - **Blur:** one brush, a Gaussian blur painted in through a soft dab, with a radius setting.
-  - **Noise:** monochrome grain painted in the same way.
-  - **Erase:** erases the current layer to transparency.
-  - **Smudge:** a pickup brush that carries colour along the stroke.
-  - **Warp:** a grid warp on the current layer, not liquify.
-  - **Blend modes:** set per layer.
-  - **Import:** a random image from the input folder, dropped in as a new layer.
-- **Blend modes are the format's five:** `normal`, `multiply`, `screen`, `darken`, `lighten`. *Zyme Draw also uses overlay, color and soft-light, but adding them would change `core/file-format.md`'s fixed set. Not now.*
-- **The work is a layered `.zyme`.** Each imported image is a layer with `derived_from` set to its source. *That keeps where every layer came from, which is what Files' inspector shows. Zyme Draw flattened everything into one canvas after each tool.*
-- **Brushes, smudge and warp act on the current layer.**
+- **Promise is Z minus non-destructive optionality** (9 November). The test for anything Z has: where it offers a chance to commit, Promise commits. *It replaces "collage with stroke budgets" as the app's opinion.*
+- **No stroke budgets, no fading buttons** (9 November; revises 14 October). The tools never run out. *A counter makes each stroke precious, which is the opposite of the looseness Promise is for. Budgets are an idea again (§5).*
+- **A picture in hand and a ground** (9 November; revises the layered `.zyme` of 14 October). There is one picture you're working and, under it, everything already committed, as one layer of pixels. The next picture in merges the last one down. No layer list, no reordering.
+- **Pictures come in by the blind draw and by drops** (9 November; revises "no choosing"). Import (I) is still one random picture from the input folder; pictures dropped on the canvas from Files or the desktop land too. No Open image dialog.
+- **No undo.** *"Destruction is a value" (`CONTEXT.md` §2), and here it's the point of the tool, not a setting.* `zyme-canvas`'s undo switch stays off.
+- **Move resizes, free, and the resize resamples for good** (#101, 24 October): eight handles, Shift keeps the aspect, resampled once at the release, so resizing up and back down leaves the picture softer.
+- **An input folder and an output folder, set in its settings** (#53): its entry in `<config>/zyme/io.json`, `~/Zyme` in and `~/Zyme/Promise` out. A `.zyme` piece drawn or dropped lands flattened.
+- **Blend modes are the format's five:** `normal`, `multiply`, `screen`, `darken`, `lighten`.
+- **The canvas is 1600 × 2000** (25 October), one of Promise's limits.
 
 ## 3. Leaning
 
-- **No-undo is tool behaviour, not a format flag** (`CONTEXT.md` §4.1). The later idea still applies: the manifest could record that a piece was made without undo, and with what budgets, so the constraint becomes a property of the work.
-- **Brush engine as in Zyme Draw:** a softness setting (0 is a hard edge), a dab every 35% of the radius, settings fixed for the length of a stroke, dabs piling up within a stroke but never past its strength. Sizes are in screen pixels, 6–300, so zooming in is the precision control and the slider the coarse one (`core/app-feel.md` §3.3, decided 24 October 2026; built in #93). No pen pressure in the MVP.
-- **First budgets, to be tuned by using it:** blur 12, noise 6, erase 16, smudge 10, warp 5, imports 8 (`crates/zyme-promise/src/tools.rs`).
-- **The canvas is 1600 × 2000**, 4:5 as Zyme Draw's, shown on white paper: one of Promise's limits, since Z takes any size (`decisions-log.md`, 25 October 2026). The size is the piece's own in `zyme-canvas`, and Promise passes 1600 × 2000 for every piece (`SIZE`): no size sheet, no Canvas size. The saved `.zyme` keeps its transparency.
+*How each thing Z has gained reads once it's committed. Proposed 9 November 2026 from the ethos; each is settled by its own issue and by using it.*
+
+- **Committing the picture in hand:** Enter merges it into the ground, and so does the next Import or drop. With nothing in hand the brushes work the ground, so pictures can be smudged and blurred into each other across their seams. The blend mode and opacity belong to the picture in hand and are baked at the commit. *`core/app-feel.md` keeps weighty, irreversible choices click-only, never Enter; here every gesture is irreversible, so the commit's key is settled with its issue.*
+- **Adjust commits on release.** Hue, Saturation, Lightness, Brightness and Contrast are the same sliders as Z's, live while dragged; letting go bakes the change into the pixels and the slider springs back to 0.
+- **Whole-canvas Blur, Noise and Hue/Saturation are applied, not layered:** Z's three adjustment kinds as commands that bake into everything on the canvas, once.
+- **No masks.** Erase is the mask. Cut out subject deletes the background outright.
+- **Every transform resamples what's there.** Turn, distort, skew and flip come across from Z without the kept pose, so repeated transforms soften the picture, as resize already does.
+- **Warp is one release.** The kept lattice goes: a second warp starts from the warped pixels.
+- **The edge crops.** What hangs off the canvas is gone at the commit; Clip to canvas has nothing left to toggle.
+- **Select is a cutting tool:** Z's Select kinds with Delete and Cut only. A selection is never saved, as in Z.
+- **Brush tips** from the Brush Designer, as Z's Brushes menu ([185]).
+- **Z's window:** the menu bar, options bar and close sheet, with the right side down to Adjust and the blend of the picture in hand.
+- **Save writes once to a new name, Export as PNG as Z's.** No Save As, no reopening a piece.
+- **Esc still backs out of a press.** *A gesture isn't made until it's let go; the commitment starts at the release.*
 
 ## 4. Open questions
 
-- **The budgets themselves:** the first numbers (§3) are guesses. Should they differ per piece, or be set when a piece starts?
-- **The constraint tag.** None of chance, time, social or depth fits a budget. It's `other` for now. Is it a new tag (`scarcity`, `wear`)?
+- **Lineage after a merge.** A ground made of six pictures has one `derived_from`. Does the piece carry a list of its sources, and where (`core/file-format.md` §4, "Lineage target")? Until that's settled the saved piece names only the picture in hand.
+- **What a saved piece is:** the ground and the picture in hand as two layers, or flattened to one.
+- **Can the picture in hand be thrown away?** Deleting it is destructive, but it's also a way out of a blind draw.
+- **Mirror:** Z's twins need linked layers; is there a Promise form of it (a mirrored stroke on the ground)?
+- **The constraint tag.** With budgets gone it's the absence of recovery: still `other`, or a new tag (`commitment`)?
 - **The name.** "Promise" is the working title.
-- **Rotating a layer:** can a layer be rotated after it drops in? *Moving was always free; scaling is settled (§2, #101: Move's handles, free, resampling for good). Rotation stays open: it would resample too, and it needs a handle Move doesn't have.*
 
 ## 5. Ideas
 
-- **The tool gets worse as it wears**, not just its button: a blur that starts to smear, an eraser that only half works, a warp that drifts. *Liked, 14 October 2026; noted, not for the MVP.*
-- Zyme Draw's "Bruise" (hue, saturation and brightness painted in) runs on the same engine as blur and noise, so it would cost almost nothing to add later.
-- The manifest records how many uses were left, so Files' inspector can show how a piece was spent.
-- Budgets as a parameter of the piece: a 20-gesture composition, a 200-gesture one.
+- **Stroke budgets**, Promise's first opinion (14 October – 9 November 2026): a fixed number of strokes per tool per composition, the button fading as they're spent. A setting, or a derivation of its own.
+- **The tool gets worse as it wears:** a blur that starts to smear, an eraser that only half works. Belongs with budgets.
+- Zyme Draw's "Bruise" (hue, saturation and brightness painted in), once Z has it.
+- The manifest records that a piece was made without undo, so the constraint is a property of the work (`CONTEXT.md` §4.1).
 
 ## 6. Research
 
@@ -79,7 +81,7 @@ A simple collage tool with no undo. Images drop in as layers, from the server or
 
 ## 7. MVP
 
-*The MVP as shipped (Promise 0.11.3, in `zyme-desktop`). Its canvas is `zyme-canvas` (`core/canvas.md`); Promise is its opinion on top.*
+*The app as shipped (Promise 0.12.3, in `zyme-desktop`), before the rebuild of §2–§3: it still has stroke budgets (blur 12, noise 6, erase 16, smudge 10, warp 5, imports 8; `crates/zyme-promise/src/tools.rs`) and a layer stack. Its canvas is `zyme-canvas` (`core/canvas.md`).*
 
 A canvas and a layer list. Import drops a random image from the input folder as a new layer. The six tools sit down the left, each with a stroke counter that runs down and a button that fades as it does; at zero the tool is disabled for the rest of the piece. Layers can be moved, resized and given a blend mode freely. Save writes a `.zyme` with each imported layer's `derived_from` set.
 
@@ -133,6 +135,7 @@ A canvas and a layer list. Import drops a random image from the input folder as 
 
 ## 8. Connects to
 
+- **z:** `apps/z.md`, the master canvas it mirrors; a feature's feel is settled there first.
 - **file-format:** writes `.zyme`, with layers, blend modes and `derived_from`.
 - **file-browser:** its pieces land in a folder of `~/Zyme` and give Files' inspector real lineage chains (the library's, until #74).
 - **brush-format:** brushes could take a `.zb` mask as their dab shape later.

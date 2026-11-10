@@ -26,6 +26,19 @@
 
 ---
 
+## 2026-11-09 — Promise unparked: Z's companion, every commitment taken
+
+*The author, after weeks on Z: "take every part of the identity of Z and remove anything that allows for any kind of non-destructive optionality… when there's an opportunity to create a commitment, then you take it." For sketching, fluid, nothing precious; the destructive app beside the non-destructive one.*
+
+- **Revised [decided]: "Promise is parked"** (24 October). It's rebuilt now as Z's mirror on `zyme-canvas`.
+- **Revised [decided]: stroke budgets and fading buttons** (14 October). Dropped; budgets are an idea again. *A counter makes each stroke precious, against the looseness Promise is for.*
+- **Revised [decided]: "the work is a layered `.zyme`"** (14 October). **A picture in hand and a ground:** the next picture in merges the last one down; no layer stack. *Lineage across a merge is open (`core/file-format.md` §4).*
+- **Revised [decided]: "import is a blind random drop, no choosing"** (14 October). The blind draw stays, and drops onto the canvas land too; no Open image dialog.
+- **[leaning]** How each of Z's features reads once committed (Adjust baking on release, applied whole-canvas effects, no masks, compounding transforms, the edge cropping) is `apps/promise.md` §3, settled an issue at a time.
+- Routed to `apps/promise.md`, `apps/z.md`, `components.md`.
+
+---
+
 ## 2026-11-09 — The smoothness rules: 60 fps on the Surface Laptop 3
 
 *[177] (#302). Z's brushes and drags were choppy on the bare-metal Surface; the author set one bar and seven rules before any rendering path changes.*

@@ -16,7 +16,7 @@ updated: 2026-11-09
 
 **Z is meant to be Zyme's Photoshop, for collage** (the north stars are §2a). The main workstation for making collages, used in production every day: it takes in images and lets you blur, smudge and meld them together in layers, push their colour around, and finish the whole composition with adjustments over everything. It does that one thing very well, and only that: it's built for collage, not for drawing.
 
-It's also the **master** canvas. Every other canvas app is a derivation of it: a separate app on the same canvas (`zyme-canvas`) with a different flavour of limit that compels the work (Promise's budgets and no undo; a Rust Zyme Draw's cards). Z itself carries Zyme's sensibility, not a limit. Building Promise kept surfacing the same atoms (the camera, how a brush behaves, warp, resizing, keys) that had nothing to do with Promise's opinion; Z is where they're settled once.
+It's also the **master** canvas. Every other canvas app is a derivation of it: a separate app on the same canvas (`zyme-canvas`) with a different flavour of limit that compels the work (Promise's commitment, with no undo and nothing non-destructive; a Rust Zyme Draw's cards). Z itself carries Zyme's sensibility, not a limit. Building Promise kept surfacing the same atoms (the camera, how a brush behaves, warp, resizing, keys) that had nothing to do with Promise's opinion; Z is where they're settled once.
 
 ## 2. Decided
 
@@ -26,7 +26,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **Undo is a switch.** `zyme-canvas` implements undo, and each app turns it on or off: on in Z, off in Promise. *Revises `CONTEXT.md` §4.1's "recoverability is not a design goal" for canvas apps: it's available, never a default the format promises.*
 - **Any canvas size** *(25 October 2026)*. New asks for width × height, with presets (4:5 1600 × 2000 among them) and the last choice remembered; **Canvas size** changes it at any point, around an anchor, with what falls off overhanging. *The fixed 4:5 came from Zyme Draw and the server's 1024 squares, and was never a principle; a fixed size is a derivation's limit (Promise keeps it).*
 - **The feel rules are `core/app-feel.md`**, and Z is where new ones are found and tested first.
-- **Promise is parked** and keeps working as it is, now on `zyme-canvas`.
+- **Promise is Z's companion** *(9 November 2026; it was parked from 24 October)*: Z with every non-destructive option taken out, rebuilt on `zyme-canvas` (`apps/promise.md`).
 
 ## 2a. North stars
 
@@ -42,7 +42,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 - **Grows one feature at a time.** Each new feature's feel is settled here and written into `core/app-feel.md` before a derivation adopts it.
 - **Colour brushes as well as adjustment layers:** Zyme Draw's Bruise (hue, saturation and brightness painted in through the same reveal engine as blur and noise) is the obvious first colour brush.
-- **Derivations, as they're known now:** Promise (budgets, no undo), a Rust Zyme Draw (cards and decks), later constraint packs.
+- **Derivations, as they're known now:** Promise (every gesture committed, no undo), a Rust Zyme Draw (cards and decks), later constraint packs.
 
 ## 4. Open questions
 
@@ -203,7 +203,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 - **app-feel:** the rules it settles and tests.
 - **file-format:** writes `.zyme` like Promise, with masks, HSL, brightness/contrast and adjustment layers.
-- **promise:** its first derivation, on `zyme-canvas` (parked).
+- **promise:** its first derivation and destructive companion, on `zyme-canvas`.
 - **canvas:** `core/canvas.md`, the engine underneath.
 - **brush-format:** its mask shapes ([88]) and its brush tips ([185]) are `.zb` masks.
 - **io:** its input and output folders, as every app.

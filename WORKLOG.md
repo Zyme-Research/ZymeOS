@@ -12,6 +12,14 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [213] #359 — Docs: Promise unparked as Z's destructive companion (2026-11-10)
+What: Promise is unparked and redefined as Z with every non-destructive option taken out (the author, 9 November). Docs only; the rebuild is proposed as [201]–[209] (#335–#343).
+Where: docs/promise-unparked
+Choices:
+- `apps/promise.md` is rewritten in place; its §7 still describes the app as shipped (0.12.3), stroke budgets and layer stack included, until the rebuild lands.
+- `decisions-log.md` names the four [decided] items the ruling revises; how each of Z's features reads once committed stays a leaning (`apps/promise.md` §3).
+Files: apps/promise.md, apps/z.md, components.md, decisions-log.md
+
 ## [212] #358 — components.md: an Extras shelf idea row (2026-11-10)
 What: a registry row for the idea in #314, a shelf of the heavier apps with what each needs from the machine. Docs only: status `idea`, unranked, no folder or files.
 Where: fix/184-extras-row
