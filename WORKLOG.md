@@ -12,6 +12,15 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [222] #376 — Docs: Promise's eight rulings on what Z has that the rebuild hadn't covered (2026-11-10)
+What: the author's eight rulings on the parts of Z the rebuild's issues didn't reach are written into `apps/promise.md` §2: Enter commits, Delete throws the picture in hand away, Save commits and flattens, no Copy or Paste, any canvas size chosen once, no Mirror for now, Shape and Z's small carry-overs come across. Docs only. Closes #376.
+Where: docs/promise-rulings
+Choices:
+- The commit, the throw-away and the save move from §3 and §4 to §2; Mirror's Promise form moves from §4 to §5 as an idea; §7 still describes the app as shipped.
+- [202] (#336), [204] (#338), [208] (#342) and [209] (#343) are amended with a dated note rather than rewritten, so what the author's ruling changed is visible in each.
+- New work proposed, not approved: [223] New asks for a canvas size, [224] the carry-overs, [225] Shape as a cutter.
+Files: apps/promise.md, apps/z.md, decisions-log.md
+
 ## [221] #374 — Settings: any colour as the theme, the Background controls back in reach, a smaller logo (2026-11-10)
 What: the Background page fills Settings' column again ([219] left it out of the list of pages that stretch, so it kept its preferred 120px, the THEME row and no more) and every long page gets a scroll bar; the theme can be any colour from a hex field, `Theme.ink`/`muted` follow the ground's lightness (muted ≥ 4.5:1); the logo is Small, Medium (default) or Large, drawn from pre-scaled copies. Closes #374.
 Where: feature/221-theme-any-colour

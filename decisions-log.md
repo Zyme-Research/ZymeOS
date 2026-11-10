@@ -6,6 +6,21 @@
 
 ---
 
+## 2026-11-10 — Promise: eight rulings on what Z has that the rebuild hadn't covered
+
+*[222] (#376). Every feature of Z was checked against the rebuild's issues ([201]–[209]); the author took all eight recommendations for what was left ("Yes, all eight"). The test is 9 November's: where Z offers a chance to commit, Promise commits.*
+
+- **[decided]** **Enter commits the picture in hand.** *The commit is the routine end of every unit of work; click-only stays for New.*
+- **[decided]** **The picture in hand can be thrown away** with Delete. *It destroys and recovers nothing, and it's the way out of a blind draw.*
+- **[decided]** **Save commits the picture in hand and writes one flattened layer.** *Saving is a chance to commit, and a piece is never reopened.* Revises [202]'s two-layer save; [209] no longer asks what a saved piece is.
+- **[decided]** **No Copy, no Paste;** Cut stays. *A copy made before a risky gesture and pasted after is undo by another name.*
+- **Revised [decided]: "Promise keeps 1600 × 2000 as one of its limits"** (25 October). **Any size, chosen once at New;** no Canvas size afterwards. *A size isn't a non-destructive option; the fixed page was a limit from the budgets' time.*
+- **[decided]** **No Mirror for now.** *Z's twins are linked layers; a Promise form is an idea until the ground is in use.*
+- **[decided]** **What keeps no choice open comes across as Z has it:** Shape as a cutter, Export layer as PNG and the drag out, the tool bar list in Settings, `zyme-promise PICTURE`.
+- Routed to `apps/promise.md` §2–§5, `apps/z.md` §2; issues [202], [204], [208], [209] amended, [223]–[225] proposed.
+
+---
+
 ## 2026-11-10 — Themes: the ground may take a hue, one of a short curated list
 
 *[219] (#366), the author's ruling of 10 November 2026, settling the main question of #311 ([183]). It bends Desktop language v0's "colour only where it carries meaning" (13 October 2026, below).*

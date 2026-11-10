@@ -5,7 +5,7 @@ priority: P1
 constraint: other
 platforms: linux, mac, windows
 connects: [z, canvas, file-format, file-browser, brush-format, app-template]
-updated: 2026-11-09
+updated: 2026-11-10
 ---
 
 # Promise
@@ -22,23 +22,29 @@ Z is the non-destructive workstation and Promise the destructive one; the two ar
 
 ## 2. Decided
 
-*The author's rulings of 9 November 2026 first, then what stands from 14–25 October.*
+*The author's rulings of 9 and 10 November 2026 first, then what stands from 14–25 October.*
 
 - **Promise is Z minus non-destructive optionality** (9 November). The test for anything Z has: where it offers a chance to commit, Promise commits. *It replaces "collage with stroke budgets" as the app's opinion.*
 - **No stroke budgets, no fading buttons** (9 November; revises 14 October). The tools never run out. *A counter makes each stroke precious, which is the opposite of the looseness Promise is for. Budgets are an idea again (§5).*
 - **A picture in hand and a ground** (9 November; revises the layered `.zyme` of 14 October). There is one picture you're working and, under it, everything already committed, as one layer of pixels. The next picture in merges the last one down. No layer list, no reordering.
 - **Pictures come in by the blind draw and by drops** (9 November; revises "no choosing"). Import (I) is still one random picture from the input folder; pictures dropped on the canvas from Files or the desktop land too. No Open image dialog.
+- **Enter commits the picture in hand** (10 November): it merges into the ground, its blend mode and opacity baked, and so does the next Import or drop. *The commit is the routine end of every unit of work, not a weighty choice; click-only (`core/app-feel.md`) stays for New.*
+- **The picture in hand can be thrown away** (10 November): Delete discards it. *It destroys and recovers nothing, and it's the way out of a blind draw.*
+- **Save commits, and writes one layer** (10 November). Saving merges the picture in hand into the ground and writes the piece flattened. *Saving is a chance to commit, and a piece is never reopened.*
+- **No Copy, no Paste** (10 November). Cut stays, lifting a selection into hand. *A copy made before a risky gesture and pasted after is undo by another name.*
+- **Any canvas size, chosen once** (10 November; revises 25 October's fixed 1600 × 2000). New asks for width × height as Z's does; there is no Canvas size afterwards. *A size isn't a non-destructive option, so the test doesn't remove it; the fixed page was a limit from the budgets' time.*
+- **No Mirror for now** (10 November). *Z's twins are linked layers, and Promise has none; a Promise form waits until the ground exists and is used.*
+- **What keeps no choice open comes across as Z has it** (10 November): Shape as a cutter for Select, Export layer as PNG and the drag out for the picture in hand, the tool bar arranged in Settings, and `zyme-promise PICTURE` landing a picture in hand.
 - **No undo.** *"Destruction is a value" (`CONTEXT.md` §2), and here it's the point of the tool, not a setting.* `zyme-canvas`'s undo switch stays off.
 - **Move resizes, free, and the resize resamples for good** (#101, 24 October): eight handles, Shift keeps the aspect, resampled once at the release, so resizing up and back down leaves the picture softer.
 - **An input folder and an output folder, set in its settings** (#53): its entry in `<config>/zyme/io.json`, `~/Zyme` in and `~/Zyme/Promise` out. A `.zyme` piece drawn or dropped lands flattened.
 - **Blend modes are the format's five:** `normal`, `multiply`, `screen`, `darken`, `lighten`.
-- **The canvas is 1600 × 2000** (25 October), one of Promise's limits.
 
 ## 3. Leaning
 
 *How each thing Z has gained reads once it's committed. Proposed 9 November 2026 from the ethos; each is settled by its own issue and by using it.*
 
-- **Committing the picture in hand:** Enter merges it into the ground, and so does the next Import or drop. With nothing in hand the brushes work the ground, so pictures can be smudged and blurred into each other across their seams. The blend mode and opacity belong to the picture in hand and are baked at the commit. *`core/app-feel.md` keeps weighty, irreversible choices click-only, never Enter; here every gesture is irreversible, so the commit's key is settled with its issue.*
+- **With nothing in hand the brushes work the ground,** so pictures can be smudged and blurred into each other across their seams.
 - **Adjust commits on release.** Hue, Saturation, Lightness, Brightness and Contrast are the same sliders as Z's, live while dragged; letting go bakes the change into the pixels and the slider springs back to 0.
 - **Whole-canvas Blur, Noise and Hue/Saturation are applied, not layered:** Z's three adjustment kinds as commands that bake into everything on the canvas, once.
 - **No masks.** Erase is the mask. Cut out subject deletes the background outright.
@@ -48,15 +54,12 @@ Z is the non-destructive workstation and Promise the destructive one; the two ar
 - **Select is a cutting tool:** Z's Select kinds with Delete and Cut only. A selection is never saved, as in Z.
 - **Brush tips** from the Brush Designer, as Z's Brushes menu ([185]).
 - **Z's window:** the menu bar, options bar and close sheet, with the right side down to Adjust and the blend of the picture in hand.
-- **Save writes once to a new name, Export as PNG as Z's.** No Save As, no reopening a piece.
+- **Save asks once for a name, Export as PNG as Z's.** No Save As, no reopening a piece.
 - **Esc still backs out of a press.** *A gesture isn't made until it's let go; the commitment starts at the release.*
 
 ## 4. Open questions
 
-- **Lineage after a merge.** A ground made of six pictures has one `derived_from`. Does the piece carry a list of its sources, and where (`core/file-format.md` §4, "Lineage target")? Until that's settled the saved piece names only the picture in hand.
-- **What a saved piece is:** the ground and the picture in hand as two layers, or flattened to one.
-- **Can the picture in hand be thrown away?** Deleting it is destructive, but it's also a way out of a blind draw.
-- **Mirror:** Z's twins need linked layers; is there a Promise form of it (a mirrored stroke on the ground)?
+- **Lineage after a merge.** A ground made of six pictures has one `derived_from`. Does the piece carry a list of its sources, and where (`core/file-format.md` §4, "Lineage target")? A saved piece is one flattened layer (§2), so until that's settled it names no source.
 - **The constraint tag.** With budgets gone it's the absence of recovery: still `other`, or a new tag (`commitment`)?
 - **The name.** "Promise" is the working title.
 
@@ -65,6 +68,7 @@ Z is the non-destructive workstation and Promise the destructive one; the two ar
 - **Stroke budgets**, Promise's first opinion (14 October – 9 November 2026): a fixed number of strokes per tool per composition, the button fading as they're spent. A setting, or a derivation of its own.
 - **The tool gets worse as it wears:** a blur that starts to smear, an eraser that only half works. Belongs with budgets.
 - Zyme Draw's "Bruise" (hue, saturation and brightness painted in), once Z has it.
+- **A Promise form of Mirror:** a mirrored stroke on the ground, or a picture committed with its flipped twin.
 - The manifest records that a piece was made without undo, so the constraint is a property of the work (`CONTEXT.md` §4.1).
 
 ## 6. Research

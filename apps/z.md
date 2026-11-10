@@ -24,7 +24,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 - **Z is the master canvas, and derivations are separate apps on `zyme-canvas`.** *That keeps `CONTEXT.md` §4's [decided] "separate applications sharing a file layer, rather than one shared-canvas process with plugins".* Limits (budgets, chance, time) belong to derivations, not to Z.
 - **Undo is a switch.** `zyme-canvas` implements undo, and each app turns it on or off: on in Z, off in Promise. *Revises `CONTEXT.md` §4.1's "recoverability is not a design goal" for canvas apps: it's available, never a default the format promises.*
-- **Any canvas size** *(25 October 2026)*. New asks for width × height, with presets (4:5 1600 × 2000 among them) and the last choice remembered; **Canvas size** changes it at any point, around an anchor, with what falls off overhanging. *The fixed 4:5 came from Zyme Draw and the server's 1024 squares, and was never a principle; a fixed size is a derivation's limit (Promise keeps it).*
+- **Any canvas size** *(25 October 2026)*. New asks for width × height, with presets (4:5 1600 × 2000 among them) and the last choice remembered; **Canvas size** changes it at any point, around an anchor, with what falls off overhanging. *The fixed 4:5 came from Zyme Draw and the server's 1024 squares, and was never a principle; a fixed size is a derivation's limit (Promise takes any size too, chosen once at New, since 10 November).*
 - **The feel rules are `core/app-feel.md`**, and Z is where new ones are found and tested first.
 - **Promise is Z's companion** *(9 November 2026; it was parked from 24 October)*: Z with every non-destructive option taken out, rebuilt on `zyme-canvas` (`apps/promise.md`).
 
