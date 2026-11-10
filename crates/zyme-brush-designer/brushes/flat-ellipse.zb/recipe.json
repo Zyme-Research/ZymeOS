@@ -1,0 +1,12 @@
+{
+  "recipe": 1,
+  "width": 512,
+  "height": 512,
+  "source": {
+    "kind": "shape",
+    "size": 0.34,
+    "aspect": 2.6,
+    "falloff": 0.2
+  },
+  "steps": []
+}

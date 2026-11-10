@@ -1,6 +1,6 @@
 [package]
 name = "zyme-brush-designer"
-version = "0.1.1"
+version = "0.2.0"
 description = "Zyme OS brush designer: builds greyscale brush masks from noise, images and shapes"
 edition.workspace = true
 license.workspace = true
@@ -23,11 +23,14 @@ slint-build.workspace = true
 
 # Qt loads its Wayland plugin (qt6-wayland), and the winit fallback EGL,
 # Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
-# The .desktop file is how the shell's start menu finds it.
+# The .desktop file is how the shell's start menu finds it. The starter
+# brushes go where zyme_brush::list() reads shipped ones; a glob keeps each
+# bundle's directory (cargo-deb keeps the path below the glob's base).
 [package.metadata.deb]
 depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
 section = "graphics"
 assets = [
     ["target/release/zyme-brush-designer", "usr/bin/", "755"],
     ["zyme-brush-designer.desktop", "usr/share/applications/", "644"],
+    ["brushes/**/*", "usr/share/zyme/brushes/", "644"],
 ]

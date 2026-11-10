@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [186] #317 — Brushes: a starter set shipped in /usr/share/zyme/brushes (2026-11-09)
+What: eight starter `.zb` bundles (manifest, 16-bit mask, recipe) rendered by the designer's own renderer through a new headless `zyme-brush-designer --render <recipe.json> <out.zb>`, installed by the designer's package to `/usr/share/zyme/brushes/`, so Z's Brushes menu and the designer's library aren't empty on a fresh ISO. Closes #317.
+Where: fix/186-starter-brushes
+Choices:
+- The bundles live in `crates/zyme-brush-designer/brushes/<name>.zb/`, each bundle's own `recipe.json` being the source: `--render brushes/x.zb/recipe.json brushes/x.zb` re-renders it in place. Installed by a cargo-deb glob asset (`brushes/**/*` → `usr/share/zyme/brushes/`, which keeps each bundle's directory).
+- The set: Soft round, Hard round, Flat ellipse, Fine grain, Coarse speckle, Soft cloud, Torn edge (a hard round warped coarse then fine), Streak (a 7.5:1 ellipse warped and multiplied by Perlin noise); all 512 × 512, fixed seeds, `shape`/`noise` sources and levels, threshold, warp and combine only.
+- The headless render names the brush after the bundle's file (`torn-edge.zb` → "Torn edge") unless the bundle there already has a manifest, whose name and `derived_from` it keeps; it needs no window or `zyme_app::init`, only a wgpu adapter, and fails on any render warning. `Designer::save` now goes through `save_to(name, target)`, which the CLI shares.
+- Tests: `shipped_brushes_load` (each bundle through `zyme_brush::load`, manifest against mask, recipe at the same size, exactly eight); `shipped_masks_are_what_their_recipes_give` re-renders every recipe headlessly and allows a mean difference under 0.2% for another GPU's rounding (skipped with no adapter, as the designer's other GPU tests); `a_shipped_brush_saves_as_your_own` opens Torn edge, adds a blur and saves it under a new name into a scratch "your folder".
+- Bumped zyme-brush-designer 0.2.0 (a new `--render` and shipped files).
+Files: crates/zyme-brush-designer/{Cargo.toml,src/main.rs,brushes/*.zb/}, Cargo.lock, core/brush-format.md, components.md
+
 ## [185] #316 — Z: brush tips from the designer's masks, picked from a Brushes menu (2026-11-09)
 What: Blur, Noise, Erase and the mask Brush take a tip: Round or any `.zb` from `zyme_brush::list()`, picked from a Brushes menu beside Size (thumbnails, re-read off the UI thread each time it opens, Open Brush Designer last), scaled once per stroke and read per pixel where the falloff was; a mask tip greys Softness and shows Spacing. Each tool's tip and spacing are kept in `z.json`; `--bench` gains Blur tip and Erase tip rows (4096² p95 4–8 ms, as round).
 Where: feature/185-brush-tips

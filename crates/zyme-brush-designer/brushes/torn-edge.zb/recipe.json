@@ -1,0 +1,25 @@
+{
+  "recipe": 1,
+  "width": 512,
+  "height": 512,
+  "source": {
+    "kind": "shape",
+    "size": 0.7,
+    "aspect": 1.0,
+    "falloff": 0.02
+  },
+  "steps": [
+    {
+      "op": "warp",
+      "amount": 44.0,
+      "scale": 56.0,
+      "seed": 5381
+    },
+    {
+      "op": "warp",
+      "amount": 7.0,
+      "scale": 5.0,
+      "seed": 7919
+    }
+  ]
+}

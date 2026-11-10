@@ -1,0 +1,21 @@
+{
+  "recipe": 1,
+  "width": 512,
+  "height": 512,
+  "source": {
+    "kind": "noise",
+    "noise": "perlin",
+    "scale": 110.0,
+    "octaves": 5,
+    "seed": 4177,
+    "vignette": 0.7
+  },
+  "steps": [
+    {
+      "op": "levels",
+      "black": 0.28,
+      "white": 0.68,
+      "gamma": 1.0
+    }
+  ]
+}

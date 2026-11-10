@@ -1,0 +1,37 @@
+{
+  "recipe": 1,
+  "width": 512,
+  "height": 512,
+  "source": {
+    "kind": "shape",
+    "size": 0.12,
+    "aspect": 7.5,
+    "falloff": 0.5
+  },
+  "steps": [
+    {
+      "op": "warp",
+      "amount": 10.0,
+      "scale": 90.0,
+      "seed": 6271
+    },
+    {
+      "op": "combine",
+      "mode": "multiply",
+      "source": {
+        "kind": "noise",
+        "noise": "perlin",
+        "scale": 6.0,
+        "octaves": 3,
+        "seed": 8191,
+        "vignette": 0.0
+      }
+    },
+    {
+      "op": "levels",
+      "black": 0.0,
+      "white": 0.6,
+      "gamma": 1.0
+    }
+  ]
+}

@@ -67,7 +67,11 @@ impl Designer {
         if name.is_empty() {
             return Err("name the brush first".to_owned());
         }
-        let target = brushes.join(format!("{}.{}", file_stem(name), zyme_brush::EXTENSION));
+        self.save_to(name, &brushes.join(format!("{}.{}", file_stem(name), zyme_brush::EXTENSION)))
+    }
+
+    /// Writes the bundle as `target`, built beside it and swapped in.
+    fn save_to(&mut self, name: &str, target: &Path) -> Result<PathBuf, String> {
         let staging = target.with_extension("zb-saving");
         if staging.exists() {
             fs::remove_dir_all(&staging).map_err(|e| e.to_string())?;
@@ -115,18 +119,18 @@ impl Designer {
 
         let old = target.with_extension("zb-old");
         if target.exists() {
-            fs::rename(&target, &old).map_err(|e| e.to_string())?;
+            fs::rename(target, &old).map_err(|e| e.to_string())?;
         }
-        fs::rename(&staging, &target).map_err(|e| e.to_string())?;
+        fs::rename(&staging, target).map_err(|e| e.to_string())?;
         if old.exists() {
             fs::remove_dir_all(&old).map_err(|e| e.to_string())?;
         }
 
         self.recipe = recipe;
-        self.bundle = Some(target.clone());
+        self.bundle = Some(target.to_owned());
         self.opened_as = Some(name.to_owned());
         self.derived_from = derived_from;
-        Ok(target)
+        Ok(target.to_owned())
     }
 }
 
@@ -207,7 +211,55 @@ fn at(index: i32) -> usize {
     usize::try_from(index).unwrap_or(usize::MAX)
 }
 
+/// `--render <recipe.json> <out.zb>`: renders a recipe with the designer's
+/// own renderer and writes the bundle, with no window. It's how the shipped
+/// brushes (`brushes/`) are made, so each checked-in mask is what its recipe
+/// gives. The brush is named after the bundle's file ("soft-round.zb" →
+/// "Soft round"), or keeps the name an existing bundle there already has.
+fn render_headless(recipe: &Path, out: &Path) -> Result<PathBuf, String> {
+    let json = fs::read_to_string(recipe).map_err(|e| format!("{}: {e}", recipe.display()))?;
+    let recipe_read: Recipe = serde_json::from_str(&json).map_err(|e| format!("recipe: {e}"))?;
+    let existing = zyme_brush::load(out).ok().map(|brush| brush.manifest);
+    let name = match &existing {
+        Some(manifest) => manifest.name.clone(),
+        None => display_name(out),
+    };
+    let mut designer = Designer {
+        recipe: recipe_read,
+        renderer: Renderer::new()?,
+        mask: Vec::new(),
+        // Relative image files are found beside the recipe, as in a bundle.
+        bundle: recipe.parent().map(Path::to_owned),
+        opened_as: Some(name.clone()),
+        derived_from: existing.and_then(|manifest| manifest.derived_from),
+        library: Vec::new(),
+    };
+    if let Some(warning) = designer.render().into_iter().next() {
+        return Err(warning);
+    }
+    designer.save_to(&name, out)
+}
+
+/// "torn-edge.zb" → "Torn edge".
+fn display_name(bundle: &Path) -> String {
+    let stem = bundle.file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default();
+    let mut letters = stem.trim().chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => "Brush".to_owned(),
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--render") {
+        let [_, recipe, out] = args.as_slice() else {
+            return Err("usage: zyme-brush-designer --render <recipe.json> <out.zb>".into());
+        };
+        let saved = render_headless(Path::new(recipe), Path::new(out))?;
+        println!("{}", saved.display());
+        return Ok(());
+    }
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let renderer = Renderer::new()?;
     let app = App::new()?;
@@ -376,6 +428,96 @@ mod tests {
             assert_eq!(designer.mask[y * w + x], 0.0, "edge at {x},{y}");
         }
         assert!(designer.mask[(h / 2) * w + w / 2] > 0.0, "the centre keeps the noise");
+    }
+
+    /// The starter set `brushes/`, which the package installs to
+    /// `/usr/share/zyme/brushes`.
+    fn shipped() -> Vec<PathBuf> {
+        zyme_brush::bundles(&Path::new(env!("CARGO_MANIFEST_DIR")).join("brushes"))
+    }
+
+    /// Every shipped bundle loads, its manifest matches its mask, and its
+    /// recipe reads back at the same size, so it can be reopened here.
+    #[test]
+    fn shipped_brushes_load() {
+        let bundles = shipped();
+        assert_eq!(bundles.len(), 8, "the starter set");
+        for bundle in bundles {
+            let brush = zyme_brush::load(&bundle).unwrap_or_else(|e| panic!("{}: {e}", bundle.display()));
+            let (manifest, mask) = (&brush.manifest, &brush.mask);
+            assert_eq!((manifest.width, manifest.height), (mask.width, mask.height), "{}", bundle.display());
+            assert_eq!(mask.data.len(), (mask.width * mask.height) as usize);
+            assert!(mask.data.iter().any(|&v| v > 0), "{} isn't blank", manifest.name);
+            let recipe: Recipe =
+                serde_json::from_str(&fs::read_to_string(bundle.join(RECIPE)).expect("recipe")).expect("parses");
+            assert_eq!((recipe.width, recipe.height), (manifest.width, manifest.height));
+        }
+    }
+
+    /// Re-rendering each shipped recipe headlessly gives its checked-in mask,
+    /// within what another GPU's float rounding moves. Skipped with no adapter.
+    #[test]
+    fn shipped_masks_are_what_their_recipes_give() {
+        if Renderer::new().is_err() {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        }
+        let dir = scratch("shipped");
+        for bundle in shipped() {
+            let shipped = zyme_brush::load(&bundle).expect("load");
+            let out = dir.join(bundle.file_name().expect("a name"));
+            render_headless(&bundle.join(RECIPE), &out).expect("render");
+            let rendered = zyme_brush::load(&out).expect("reload");
+            assert_eq!(rendered.manifest.name, display_name(&bundle));
+            assert_eq!(rendered.manifest, shipped.manifest);
+            let off: f64 = shipped
+                .mask
+                .data
+                .iter()
+                .zip(&rendered.mask.data)
+                .map(|(&a, &b)| f64::from(a.abs_diff(b)) / f64::from(u16::MAX))
+                .sum::<f64>()
+                / shipped.mask.data.len() as f64;
+            assert!(off < 0.002, "{} is {off} off its recipe", shipped.manifest.name);
+        }
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// A shipped brush opens with its recipe, and changed and saved under a
+    /// new name it lands in your folder as a brush of its own, derived from it.
+    #[test]
+    fn a_shipped_brush_saves_as_your_own() {
+        let Ok(renderer) = Renderer::new() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let torn = Path::new(env!("CARGO_MANIFEST_DIR")).join("brushes/torn-edge.zb");
+        let before = fs::read(torn.join("mask.png")).expect("shipped mask");
+        let mut designer = Designer {
+            recipe: Recipe::new(),
+            renderer,
+            mask: Vec::new(),
+            bundle: None,
+            opened_as: None,
+            derived_from: None,
+            library: Vec::new(),
+        };
+        assert_eq!(designer.open(&torn).expect("open"), "Torn edge");
+        designer.recipe.steps.extend(Op::new("blur"));
+        assert!(designer.render().is_empty());
+        let yours = scratch("yours");
+        let saved = designer.save("Torn Soft", &yours).expect("save");
+        assert_eq!(saved, yours.join("torn-soft.zb"));
+        let brush = zyme_brush::load(&saved).expect("load");
+        assert_eq!(brush.manifest.derived_from.as_deref(), Some("Torn edge"));
+        assert_eq!(fs::read(torn.join("mask.png")).expect("shipped mask"), before, "the shipped one is untouched");
+        fs::remove_dir_all(&yours).expect("cleanup");
+    }
+
+    #[test]
+    fn display_names() {
+        assert_eq!(display_name(Path::new("brushes/torn-edge.zb")), "Torn edge");
+        assert_eq!(display_name(Path::new("streak.zb")), "Streak");
     }
 
     #[test]
