@@ -1,8 +1,9 @@
-//! The Background page ([147], on every platform): Zyme's own wallpaper,
-//! a picture chosen through Zyme's file browser (`zyme_app::pick_file`,
-//! which starts in `~/Zyme`) and fitted as Fill, Fit, Centre or Tile, or a
-//! plain colour from the hex field or a swatch. The recent pictures show as
-//! thumbnails to pick again.
+//! The Background page ([147], on every platform): a plain colour from the
+//! hex field or a swatch (the theme's ground until one is chosen), or a
+//! picture chosen through Zyme's file browser (`zyme_app::pick_file`,
+//! which starts in `~/Zyme`) and fitted as Fill, Fit, Centre or Tile; and
+//! the Logo switch, Zyme OS's logo centred over either ([217]). The recent
+//! pictures show as thumbnails to pick again.
 //!
 //! Each change is written to `settings.json`'s `"background"` area at once
 //! (`zyme_settings::background`), read afresh so a hand edit isn't lost;
@@ -77,8 +78,9 @@ impl Page {
         self.edit(|background| background.choose_picture(path))
     }
 
-    pub fn zyme(&mut self) -> io::Result<()> {
-        self.edit(Background::choose_zyme)
+    /// The logo on or off, over whatever the background is.
+    pub fn logo(&mut self, on: bool) -> io::Result<()> {
+        self.edit(|background| background.logo = on)
     }
 
     /// A picture again, by its place among the recent ones.
@@ -106,13 +108,9 @@ impl Page {
         })
     }
 
-    /// "zyme", "picture" or "colour": which choice is lit.
+    /// "picture" or "colour": which choice is lit.
     pub fn mode(&self) -> &'static str {
-        match (self.background.kind, &self.background.picture) {
-            (Kind::Colour, _) => "colour",
-            (Kind::Picture, None) => "zyme",
-            (Kind::Picture, Some(_)) => "picture",
-        }
+        if self.background.shown_picture().is_some() { "picture" } else { "colour" }
     }
 }
 
@@ -155,7 +153,7 @@ pub fn recent_rows(page: &Page, thumbs: &Thumbs) -> Vec<RecentPicture> {
                     _ => Image::default(),
                 },
                 missing: matches!(thumb, Some(Thumb::Missing)),
-                current: page.background.kind == Kind::Picture && page.background.picture.as_ref() == Some(path),
+                current: page.background.shown_picture() == Some(path.as_path()),
             }
         })
         .collect()
@@ -166,6 +164,7 @@ pub fn show(app: &App, page: &Page, thumbs: &Thumbs) {
     let [r, g, b] = page.background.rgb();
     app.set_background_mode(page.mode().into());
     app.set_background_fit(page.background.fit.name().into());
+    app.set_background_logo(page.background.logo);
     app.set_background_hex(page.background.hex().into());
     app.set_background_colour(slint::Color::from_rgb_u8(r, g, b));
     app.set_background_picture(
@@ -239,9 +238,9 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>) {
     };
     let change = Rc::new(change);
 
-    app.on_background_zyme({
+    app.on_background_logo_set({
         let change = Rc::clone(&change);
-        move || change(&Page::zyme)
+        move |on| change(&|page| page.logo(on))
     });
     app.on_background_recent({
         let change = Rc::clone(&change);

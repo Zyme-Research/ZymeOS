@@ -1170,7 +1170,7 @@ mod background {
 
     use slint::Model;
     use zyme_settings::Store;
-    use zyme_settings::background::{AREA, Background, Drawn, Fit};
+    use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground};
 
     use super::*;
     use crate::background_page::{Page, attach};
@@ -1205,7 +1205,8 @@ mod background {
     fn each_choice_is_written_at_once() {
         let scratch = Scratch::new("page");
         let mut page = Page::new(Some(scratch.store()));
-        assert_eq!(page.mode(), "zyme", "nothing saved: Zyme's own");
+        assert_eq!(page.mode(), "colour", "nothing saved: the ground");
+        assert!(page.background.logo, "with the logo");
         assert!(!scratch.store().file().exists(), "opening the page writes nothing");
 
         page.pick(Path::new("/pictures/sea.png")).expect("pick");
@@ -1213,26 +1214,27 @@ mod background {
         assert_eq!(page.mode(), "picture");
         page.fit("tile").expect("fit");
         assert_eq!(
-            scratch.stored().drawn(),
-            Drawn::Picture { path: "/pictures/dunes.jpg".into(), fit: Fit::Tile, colour: [0x1a, 0x1a, 0x1a] }
+            scratch.stored().drawn().ground,
+            Ground::Picture { path: "/pictures/dunes.jpg".into(), fit: Fit::Tile, colour: [0x1a, 0x1a, 0x1a] }
         );
 
         assert!(page.colour("#2A2A28").expect("colour"));
         assert_eq!(page.mode(), "colour");
-        assert_eq!(scratch.stored().drawn(), Drawn::Colour([0x2a, 0x2a, 0x28]));
+        assert_eq!(scratch.stored().drawn().ground, Ground::Colour([0x2a, 0x2a, 0x28]));
         assert!(!page.colour("teal").expect("not a colour"), "not a colour: nothing changes");
         assert_eq!(scratch.stored().hex(), "#2a2a28");
 
         // A recent picture again: the colour stays as its ground.
         page.recent(1).expect("recent");
         assert_eq!(
-            scratch.stored().drawn(),
-            Drawn::Picture { path: "/pictures/sea.png".into(), fit: Fit::Tile, colour: [0x2a, 0x2a, 0x28] }
+            scratch.stored().drawn().ground,
+            Ground::Picture { path: "/pictures/sea.png".into(), fit: Fit::Tile, colour: [0x2a, 0x2a, 0x28] }
         );
         assert_eq!(scratch.stored().recent, [PathBuf::from("/pictures/sea.png"), PathBuf::from("/pictures/dunes.jpg")]);
 
-        page.zyme().expect("zyme");
-        assert_eq!(scratch.stored().drawn(), Drawn::Zyme);
+        page.logo(false).expect("logo");
+        assert!(!scratch.stored().drawn().logo, "the logo off over the picture");
+        assert_eq!(page.mode(), "picture");
         assert_eq!(Page::new(Some(scratch.store())).background, page.background, "it reads back as written");
     }
 
@@ -1268,12 +1270,20 @@ mod background {
         app.invoke_background_colour_chosen("#3d3f3b".into());
         assert_eq!(app.get_background_mode(), "colour");
         assert_eq!(app.get_background_hex(), "#3d3f3b");
-        assert_eq!(scratch.stored().drawn(), Drawn::Colour([0x3d, 0x3f, 0x3b]));
+        assert_eq!(scratch.stored().drawn().ground, Ground::Colour([0x3d, 0x3f, 0x3b]));
         app.invoke_background_recent(0);
         assert_eq!(app.get_background_mode(), "picture");
-        app.invoke_background_zyme();
-        assert_eq!(app.get_background_mode(), "zyme");
-        assert_eq!(scratch.stored().drawn(), Drawn::Zyme);
+
+        // The Logo switch, over the picture and over the colour.
+        assert!(app.get_background_logo(), "on until switched off");
+        app.invoke_background_logo_set(false);
+        assert!(!app.get_background_logo());
+        assert!(!scratch.stored().logo);
+        assert_eq!(app.get_background_mode(), "picture", "the picture stays");
+        app.invoke_background_colour_chosen("#3d3f3b".into());
+        assert_eq!(scratch.stored().drawn(), Drawn { ground: Ground::Colour([0x3d, 0x3f, 0x3b]), logo: false });
+        app.invoke_background_logo_set(true);
+        assert_eq!(scratch.stored().drawn(), Drawn { ground: Ground::Colour([0x3d, 0x3f, 0x3b]), logo: true });
     }
 }
 

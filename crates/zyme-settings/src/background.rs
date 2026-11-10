@@ -1,6 +1,6 @@
 //! The `"background"` area ([147]): what the shell draws under everything,
-//! a picture or a plain colour, as Settings ▸ Background writes it and
-//! `zyme-shell` follows it.
+//! a picture or a plain colour, with Zyme OS's logo centred over it or not
+//! ([217]), as Settings ▸ Background writes it and `zyme-shell` follows it.
 //!
 //! ```json
 //! "background": {
@@ -8,14 +8,18 @@
 //!   "picture": "/home/me/Zyme/dunes.jpg",
 //!   "fit": "fill",
 //!   "colour": "#1a1a1a",
+//!   "logo": true,
 //!   "recent": ["/home/me/Zyme/dunes.jpg", "/home/me/Zyme/sea.png"]
 //! }
 //! ```
 //!
-//! Nothing saved is Zyme's own wallpaper (a picture with no path), filled
-//! to the screen. The colour is the ground under a picture that doesn't
-//! cover the screen (Fit, Centre, a Tile's last row) and the whole
-//! background in `"colour"`; until one is chosen it is the theme's ground.
+//! Nothing saved is the plain colour, the theme's ground, with the logo.
+//! The colour is the ground under a picture that doesn't cover the screen
+//! (Fit, Centre, a Tile's last row) and the whole background in
+//! `"colour"`; until one is chosen it is the theme's ground. A `"picture"`
+//! kind with no path (Zyme's own wallpaper until [217]) reads as the
+//! colour. The logo is on unless `"logo"` is `false`, so a file from before
+//! the field has it.
 //! The library half: the shell reads this with no UI toolkit.
 
 use std::path::{Path, PathBuf};
@@ -41,12 +45,12 @@ pub const GROUND: Rgb = [0x1a, 0x1a, 0x1a];
 pub const SWATCHES: [Rgb; 6] =
     [GROUND, [0x0e, 0x0e, 0x0f], [0x2a, 0x2a, 0x28], [0x3d, 0x3f, 0x3b], [0x6b, 0x6b, 0x66], [0xe9, 0xe9, 0xe3]];
 
-/// A picture, or the colour alone.
+/// A picture, or the colour alone (the default).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-    #[default]
     Picture,
+    #[default]
     Colour,
 }
 
@@ -85,18 +89,34 @@ impl Fit {
 
 /// The area as stored. Every field falls back to its default, so a hand
 /// edit that drops one still reads.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Background {
     pub kind: Kind,
-    /// `None`: Zyme's own wallpaper. Written as `null`, so choosing Zyme's
-    /// again clears a stored path.
+    /// The picture last chosen, kept while the colour is shown; `None`
+    /// until one is (and then the `"picture"` kind is the colour).
     pub picture: Option<PathBuf>,
     pub fit: Fit,
     /// `#rrggbb`; `None` (or one that isn't a colour) is the ground.
     pub colour: Option<String>,
+    /// Zyme OS's logo, centred over the colour or the picture; on until
+    /// switched off.
+    pub logo: bool,
     /// Pictures chosen before, newest first, at most [`RECENT`].
     pub recent: Vec<PathBuf>,
+}
+
+impl Default for Background {
+    fn default() -> Background {
+        Background {
+            kind: Kind::default(),
+            picture: None,
+            fit: Fit::default(),
+            colour: None,
+            logo: true,
+            recent: Vec::new(),
+        }
+    }
 }
 
 impl Background {
@@ -120,12 +140,6 @@ impl Background {
         self.recent.truncate(RECENT);
     }
 
-    /// Zyme's own wallpaper again.
-    pub fn choose_zyme(&mut self) {
-        self.kind = Kind::Picture;
-        self.picture = None;
-    }
-
     /// The colour alone, as typed or picked. Text that isn't a colour
     /// changes nothing and says so.
     pub fn choose_colour(&mut self, text: &str) -> bool {
@@ -135,22 +149,37 @@ impl Background {
         true
     }
 
+    /// The picture that's the background, if one is: the `"picture"` kind
+    /// with a path.
+    pub fn shown_picture(&self) -> Option<&Path> {
+        match self.kind {
+            Kind::Picture => self.picture.as_deref(),
+            Kind::Colour => None,
+        }
+    }
+
     /// What the shell draws, leaving out what only the page keeps (the
     /// recent pictures): a change here is a new wallpaper.
     pub fn drawn(&self) -> Drawn {
-        match (self.kind, &self.picture) {
-            (Kind::Colour, _) => Drawn::Colour(self.rgb()),
-            (Kind::Picture, None) => Drawn::Zyme,
-            (Kind::Picture, Some(path)) => Drawn::Picture { path: path.clone(), fit: self.fit, colour: self.rgb() },
-        }
+        let ground = match self.shown_picture() {
+            None => Ground::Colour(self.rgb()),
+            Some(path) => Ground::Picture { path: path.to_owned(), fit: self.fit, colour: self.rgb() },
+        };
+        Drawn { ground, logo: self.logo }
     }
 }
 
 /// What's on the screen under everything.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Drawn {
-    /// Zyme's own wallpaper, built into the shell, filling the screen.
-    Zyme,
+pub struct Drawn {
+    pub ground: Ground,
+    /// The logo, centred over the ground.
+    pub logo: bool,
+}
+
+/// The colour, or a picture over it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ground {
     Colour(Rgb),
     /// A picture fitted to the screen, the colour round it.
     Picture {
@@ -191,13 +220,49 @@ mod tests {
     use crate::{Follow, Store};
     use serde_json::json;
 
+    fn colour(rgb: Rgb) -> Drawn {
+        Drawn { ground: Ground::Colour(rgb), logo: true }
+    }
+
     #[test]
-    fn nothing_saved_is_zymes_wallpaper_filled() {
+    fn nothing_saved_is_the_ground_with_the_logo() {
         let background = Settings::default().area::<Background>(AREA);
         assert_eq!(background, Background::default());
-        assert_eq!(background.drawn(), Drawn::Zyme);
+        assert_eq!(background.drawn(), colour(GROUND));
         assert_eq!(background.fit, Fit::Fill);
         assert_eq!(background.hex(), "#1a1a1a", "the theme's ground");
+    }
+
+    #[test]
+    fn the_logo_reads_as_on_unless_switched_off() {
+        // A file from before the field, with a picture chosen: it's kept,
+        // with the logo over it.
+        let settings = Settings::from_json(
+            br#"{"background": {"kind": "picture", "picture": "/home/me/Zyme/sea.png", "fit": "centre"}}"#,
+        )
+        .expect("parse");
+        let background = settings.area::<Background>(AREA);
+        assert!(background.logo, "absent reads as on");
+        assert_eq!(
+            background.drawn(),
+            Drawn {
+                ground: Ground::Picture { path: "/home/me/Zyme/sea.png".into(), fit: Fit::Centre, colour: GROUND },
+                logo: true
+            }
+        );
+        // Zyme's own wallpaper as it was stored: the colour now.
+        let settings =
+            Settings::from_json(br##"{"background": {"kind": "picture", "picture": null, "colour": "#3d3f3b"}}"##)
+                .expect("parse");
+        assert_eq!(settings.area::<Background>(AREA).drawn(), colour([0x3d, 0x3f, 0x3b]));
+
+        let scratch = Scratch::new("background-logo");
+        let store = Store::at(scratch.0.join("zyme").join(crate::store::FILE));
+        let background = Background { logo: false, ..Background::default() };
+        store.change(|s| s.set_area(AREA, &background).expect("serialise")).expect("write");
+        let stored = store.read().expect("read");
+        assert_eq!(stored.get(AREA, "logo"), Some(&json!(false)));
+        assert_eq!(stored.area::<Background>(AREA).drawn(), Drawn { ground: Ground::Colour(GROUND), logo: false });
     }
 
     #[test]
@@ -216,29 +281,23 @@ mod tests {
         assert_eq!(read, background);
         assert_eq!(read.recent, [PathBuf::from("/home/me/Zyme/dunes.jpg"), PathBuf::from("/home/me/Zyme/sea.png")]);
         assert_eq!(
-            read.drawn(),
-            Drawn::Picture { path: "/home/me/Zyme/dunes.jpg".into(), fit: Fit::Centre, colour: [0x2a, 0x2a, 0x28] }
+            read.drawn().ground,
+            Ground::Picture { path: "/home/me/Zyme/dunes.jpg".into(), fit: Fit::Centre, colour: [0x2a, 0x2a, 0x28] }
         );
         let stored = store.read().expect("read");
         assert_eq!(stored.get(AREA, "fit"), Some(&json!("centre")));
         assert_eq!(stored.get(AREA, "colour"), Some(&json!("#2a2a28")));
+        assert_eq!(stored.get(AREA, "logo"), Some(&json!(true)));
 
-        // Back to Zyme's own: the stored path is cleared, the recent kept.
-        let mut zyme = read;
-        zyme.choose_zyme();
-        store.change(|s| s.set_area(AREA, &zyme).expect("serialise")).expect("write");
-        let stored = store.read().expect("read");
-        assert_eq!(stored.get(AREA, "picture"), Some(&json!(null)));
-        assert_eq!(stored.area::<Background>(AREA).drawn(), Drawn::Zyme);
-        assert_eq!(stored.area::<Background>(AREA).recent.len(), 2);
-
-        // The colour alone.
-        let mut colour = zyme;
-        assert!(!colour.choose_colour("teal"), "not a colour: nothing changes");
-        assert_eq!(colour.kind, Kind::Picture);
-        assert!(colour.choose_colour("e9e9e3"));
-        store.change(|s| s.set_area(AREA, &colour).expect("serialise")).expect("write");
-        assert_eq!(store.read().expect("read").area::<Background>(AREA).drawn(), Drawn::Colour([0xe9, 0xe9, 0xe3]));
+        // The colour alone: the picture is kept to go back to.
+        let mut plain = read;
+        assert!(!plain.choose_colour("teal"), "not a colour: nothing changes");
+        assert_eq!(plain.kind, Kind::Picture);
+        assert!(plain.choose_colour("e9e9e3"));
+        store.change(|s| s.set_area(AREA, &plain).expect("serialise")).expect("write");
+        let stored: Background = store.read().expect("read").area(AREA);
+        assert_eq!(stored.drawn(), colour([0xe9, 0xe9, 0xe3]));
+        assert_eq!(stored.picture, Some(PathBuf::from("/home/me/Zyme/dunes.jpg")));
     }
 
     #[test]
@@ -260,7 +319,7 @@ mod tests {
         // An unknown fit can't be read as the type: the whole area is the defaults.
         assert_eq!(settings.area::<Background>(AREA), Background::default());
         let settings = Settings::from_json(br#"{"background": {"kind": "colour", "colour": "nope"}}"#).expect("parse");
-        assert_eq!(settings.area::<Background>(AREA).drawn(), Drawn::Colour(GROUND), "a bad colour is the ground");
+        assert_eq!(settings.area::<Background>(AREA).drawn(), colour(GROUND), "a bad colour is the ground");
     }
 
     #[test]
@@ -268,12 +327,12 @@ mod tests {
         let scratch = Scratch::new("background-follow");
         let store = Store::at(scratch.0.join("zyme").join(crate::store::FILE));
         let mut follow = Follow::new(store.clone());
-        assert_eq!(follow.settings().area::<Background>(AREA).drawn(), Drawn::Zyme);
+        assert_eq!(follow.settings().area::<Background>(AREA).drawn(), colour(GROUND));
         let mut background = Background::default();
         background.choose_colour("#3d3f3b");
         store.change(|s| s.set_area(AREA, &background).expect("serialise")).expect("write");
         assert!(follow.refresh());
-        assert_eq!(follow.settings().area::<Background>(AREA).drawn(), Drawn::Colour([0x3d, 0x3f, 0x3b]));
+        assert_eq!(follow.settings().area::<Background>(AREA).drawn(), colour([0x3d, 0x3f, 0x3b]));
     }
 
     #[test]

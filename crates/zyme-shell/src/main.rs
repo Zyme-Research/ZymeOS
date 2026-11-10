@@ -709,19 +709,21 @@ impl Shell {
     }
 
     /// On a short tick: a changed background (or, for a picture, screen
-    /// size) is drawn at once when it's a colour or Zyme's own, and sent to
+    /// size, or the logo) is drawn at once when it's a colour, and sent to
     /// the worker when it's a picture to decode.
     fn follow_wallpaper(&self) {
         let size = self.surfaces.screen_size();
         let Some(request) = self.wallpaper.borrow_mut().poll(size) else { return };
         self.wallpaper_wanted.set(request.generation);
-        match &request.drawn {
-            zyme_settings::background::Drawn::Picture { .. } => {
+        match &request.drawn.ground {
+            zyme_settings::background::Ground::Picture { .. } => {
                 if self.wallpaper_worker.send(request).is_err() {
                     eprintln!("zyme-shell: the wallpaper's worker has gone");
                 }
             }
-            _ => self.show_wallpaper(request.generation, wallpaper::render(&request)),
+            zyme_settings::background::Ground::Colour(_) => {
+                self.show_wallpaper(request.generation, wallpaper::render(&request));
+            }
         }
     }
 
@@ -731,19 +733,18 @@ impl Shell {
             return;
         }
         let colour = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
-        let (zyme, picture, ground) = match shown {
-            wallpaper::Shown::Zyme => (true, Image::default(), colour(zyme_settings::background::GROUND)),
-            wallpaper::Shown::Colour(rgb) => (false, Image::default(), colour(rgb)),
-            wallpaper::Shown::Picture { pixels, colour: rgb } => {
+        let (picture, ground) = match shown.painted {
+            wallpaper::Painted::Colour(rgb) => (Image::default(), colour(rgb)),
+            wallpaper::Painted::Picture { pixels, colour: rgb } => {
                 let (width, height) = pixels.dimensions();
                 let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(pixels.as_raw(), width, height);
-                (false, Image::from_rgba8(buffer), colour(rgb))
+                (Image::from_rgba8(buffer), colour(rgb))
             }
         };
         self.surfaces.each(|state| {
-            state.set_wallpaper_zyme(zyme);
             state.set_wallpaper(picture.clone());
             state.set_wallpaper_colour(ground);
+            state.set_wallpaper_logo(shown.logo);
         });
     }
 

@@ -1,19 +1,21 @@
-//! The wallpaper, as Settings ▸ Background sets it ([147]): Zyme's own
-//! picture, a plain colour, or a picture of the person's fitted to the
-//! screen, read from `settings.json`'s `"background"` area
+//! The wallpaper, as Settings ▸ Background sets it ([147]): a plain colour
+//! (the theme's ground until one is chosen) or a picture of the person's
+//! fitted to the screen, with Zyme OS's logo centred over it unless it's
+//! switched off ([217]), read from `settings.json`'s `"background"` area
 //! (`zyme_settings::background`).
 //!
 //! [`Follower`] follows the file the way `zyme-session` does (a `stat` on
 //! each poll, re-read when its mtime, size or inode moves) and says when
-//! what's drawn has changed: the background itself, or, for a picture, the
-//! screen's size. A picture is decoded and fitted at the screen's size in
-//! physical pixels off the UI thread ([`render`]); the UI then draws it 1:1
-//! over the colour, which shows wherever the picture doesn't reach.
+//! what's drawn has changed: the background itself, the logo, or, for a
+//! picture, the screen's size. A picture is decoded and fitted at the
+//! screen's size in physical pixels off the UI thread ([`render`]); the UI
+//! then draws it 1:1 over the colour, which shows wherever the picture
+//! doesn't reach, and the logo (embedded in the shell) over both.
 
 use std::path::Path;
 
 use image::imageops::{self, FilterType};
-use zyme_settings::background::{AREA, Background, Drawn, Fit, Rgb};
+use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground, Rgb};
 use zyme_settings::{Follow, Store};
 use zyme_thumbs::RgbaImage;
 
@@ -36,7 +38,7 @@ pub struct Follower {
 }
 
 impl Follower {
-    /// Follows `store`; with none (no config folder) it's Zyme's own.
+    /// Follows `store`; with none (no config folder) it's the defaults.
     pub fn new(store: Option<Store>) -> Follower {
         Follower { follow: store.map(Follow::new), last: None, generation: 0 }
     }
@@ -54,7 +56,7 @@ impl Follower {
             follow.refresh();
         }
         let drawn = self.background().drawn();
-        let sized = matches!(drawn, Drawn::Picture { .. });
+        let sized = matches!(drawn.ground, Ground::Picture { .. });
         if sized && (size.0 == 0 || size.1 == 0) {
             return None;
         }
@@ -71,8 +73,15 @@ impl Follower {
 
 /// What the UI shows.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Shown {
-    Zyme,
+pub struct Shown {
+    pub painted: Painted,
+    /// The logo, centred over what's painted.
+    pub logo: bool,
+}
+
+/// The colour, or a picture rendered over it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Painted {
     Colour(Rgb),
     /// At the screen's size, clear where the picture doesn't reach, over
     /// the colour.
@@ -85,17 +94,17 @@ pub enum Shown {
 /// Decodes and fits a request's picture (heavy: run it off the UI
 /// thread). A picture that can't be read leaves the colour alone.
 pub fn render(request: &Request) -> Shown {
-    match &request.drawn {
-        Drawn::Zyme => Shown::Zyme,
-        Drawn::Colour(rgb) => Shown::Colour(*rgb),
-        Drawn::Picture { path, fit, colour } => match decode(path) {
-            Some(picture) => Shown::Picture { pixels: compose(&picture, *fit, request.size), colour: *colour },
+    let painted = match &request.drawn.ground {
+        Ground::Colour(rgb) => Painted::Colour(*rgb),
+        Ground::Picture { path, fit, colour } => match decode(path) {
+            Some(picture) => Painted::Picture { pixels: compose(&picture, *fit, request.size), colour: *colour },
             None => {
                 eprintln!("zyme-shell: can't read the background {}: showing its colour", path.display());
-                Shown::Colour(*colour)
+                Painted::Colour(*colour)
             }
         },
-    }
+    };
+    Shown { painted, logo: request.drawn.logo }
 }
 
 /// The rasters Files and Look read, and a `.zyme` flattened: the
@@ -216,24 +225,50 @@ mod tests {
         let scratch = Scratch::new("follow");
         let mut follower = Follower::new(Some(scratch.store()));
         let first = follower.poll((1920, 1080)).expect("the first poll asks");
-        assert_eq!(first.drawn, Drawn::Zyme, "nothing saved: Zyme's own");
+        assert_eq!(
+            first.drawn,
+            Drawn { ground: Ground::Colour(zyme_settings::background::GROUND), logo: true },
+            "nothing saved: the ground with the logo"
+        );
+        assert_eq!(render(&first), Shown { painted: Painted::Colour([0x1a, 0x1a, 0x1a]), logo: true });
         assert_eq!(follower.poll((1920, 1080)), None, "nothing changed");
-        assert_eq!(follower.poll((1280, 800)), None, "Zyme's own doesn't depend on the size");
+        assert_eq!(follower.poll((1280, 800)), None, "a colour doesn't depend on the size");
 
         scratch.set(|b| {
             b.choose_colour("#3d3f3b");
         });
         let colour = follower.poll((1920, 1080)).expect("a new colour");
-        assert_eq!(colour.drawn, Drawn::Colour([0x3d, 0x3f, 0x3b]));
+        assert_eq!(colour.drawn.ground, Ground::Colour([0x3d, 0x3f, 0x3b]));
         assert!(colour.generation > first.generation);
+
+        scratch.set(|b| b.logo = false);
+        let plain = follower.poll((1920, 1080)).expect("the logo switched off");
+        assert_eq!(render(&plain), Shown { painted: Painted::Colour([0x3d, 0x3f, 0x3b]), logo: false });
+        scratch.set(|b| b.logo = true);
+        assert!(render(&follower.poll((1920, 1080)).expect("and on again")).logo);
 
         let path = scratch.0.join("dunes.png");
         picture(40, 20).save(&path).expect("png");
         scratch.set(|b| b.choose_picture(&path));
         assert_eq!(follower.poll((0, 0)), None, "a picture waits for the screen's size");
         let request = follower.poll((200, 100)).expect("the picture");
-        assert_eq!(request.drawn, Drawn::Picture { path: path.clone(), fit: Fit::Fill, colour: [0x3d, 0x3f, 0x3b] });
+        assert_eq!(
+            request.drawn,
+            Drawn {
+                ground: Ground::Picture { path: path.clone(), fit: Fit::Fill, colour: [0x3d, 0x3f, 0x3b] },
+                logo: true
+            }
+        );
         assert_eq!(request.size, (200, 100));
+
+        // The logo over a picture, off and on.
+        scratch.set(|b| b.logo = false);
+        let bare = follower.poll((200, 100)).expect("the logo switched off");
+        let shown = render(&bare);
+        assert!(!shown.logo);
+        assert!(matches!(shown.painted, Painted::Picture { .. }), "the picture stays");
+        scratch.set(|b| b.logo = true);
+        assert!(render(&follower.poll((200, 100)).expect("and on again")).logo);
         assert!(follower.poll((300, 100)).is_some(), "a picture is fitted again at a new size");
 
         // Only the page's recent list moving: nothing new to draw.
@@ -242,7 +277,7 @@ mod tests {
 
         scratch.set(|b| b.fit = Fit::Tile);
         let tiled = follower.poll((300, 100)).expect("a new fit");
-        let Shown::Picture { pixels, colour } = render(&tiled) else { panic!("a picture") };
+        let Painted::Picture { pixels, colour } = render(&tiled).painted else { panic!("a picture") };
         assert_eq!(pixels.dimensions(), (300, 100));
         assert_eq!(colour, [0x3d, 0x3f, 0x3b]);
         assert_eq!(*pixels.get_pixel(40, 20), Rgba([0, 0, 255, 255]), "the second tile's first column");
@@ -252,13 +287,16 @@ mod tests {
     fn a_picture_that_cannot_be_read_shows_the_colour() {
         let request = Request {
             generation: 1,
-            drawn: Drawn::Picture { path: "/nonexistent/x.png".into(), fit: Fit::Fill, colour: [1, 2, 3] },
+            drawn: Drawn {
+                ground: Ground::Picture { path: "/nonexistent/x.png".into(), fit: Fit::Fill, colour: [1, 2, 3] },
+                logo: true,
+            },
             size: (10, 10),
         };
-        assert_eq!(render(&request), Shown::Colour([1, 2, 3]));
+        assert_eq!(render(&request), Shown { painted: Painted::Colour([1, 2, 3]), logo: true });
         let mut background = Background { kind: Kind::Colour, ..Background::default() };
         background.colour = Some("#010203".into());
-        assert_eq!(render(&Request { drawn: background.drawn(), ..request }), Shown::Colour([1, 2, 3]));
+        assert_eq!(render(&Request { drawn: background.drawn(), ..request }).painted, Painted::Colour([1, 2, 3]));
     }
 
     #[test]

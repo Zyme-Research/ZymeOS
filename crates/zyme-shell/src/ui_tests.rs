@@ -430,3 +430,30 @@ fn the_battery_shows_beside_the_clock_only_where_there_is_one() {
     state.set_battery_shown(false);
     assert!(found("Battery 7%").is_none(), "gone again");
 }
+
+/// The logo ([217]): centred on the background at a quarter of the
+/// screen's width, never past its own 2000 pixels, gone when switched off.
+#[test]
+fn the_logo_is_centred_and_switched_on_and_off() {
+    use i_slint_backend_testing::ElementHandle;
+
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    let state = ui.global::<ShellState>();
+    let logo = || ElementHandle::find_by_accessible_label(&ui, "Zyme OS").find(|element| element.size().width > 0.0);
+
+    ui.window().set_size(LogicalSize::new(1920.0, 1080.0));
+    let shown = logo().expect("on by default");
+    let (at, size) = (shown.absolute_position(), shown.size());
+    assert_eq!(size.width, 480.0, "a quarter of the width");
+    assert_eq!(size.height, 132.0, "its proportions kept (2000 by 550)");
+    assert_eq!((at.x, at.y), (720.0, 474.0), "centred");
+
+    ui.window().set_size(LogicalSize::new(10000.0, 4000.0));
+    assert_eq!(logo().expect("shown").size().width, 2000.0, "never past its pixels");
+
+    state.set_wallpaper_logo(false);
+    assert!(logo().is_none(), "switched off");
+    state.set_wallpaper_logo(true);
+    assert!(logo().is_some(), "and on again");
+}

@@ -763,11 +763,12 @@ export component App inherits AppWindow {
     callback datetime-search(query: string);
     callback datetime-zone-chosen(id: string);
 
-    // Background: Zyme's own ("zyme"), a picture ("picture") or the colour
-    // alone ("colour"); the fit; the colour, as hex and as a colour; the
-    // picture's path; a change that couldn't be saved; the swatches; and
-    // the recent pictures.
-    in property <string> background-mode: "zyme";
+    // Background: a picture ("picture") or the colour alone ("colour");
+    // the fit; the colour, as hex and as a colour; the picture's path; the
+    // logo over it, on or off; a change that couldn't be saved; the
+    // swatches; and the recent pictures.
+    in property <string> background-mode: "colour";
+    in property <bool> background-logo: true;
     in property <string> background-fit: "fill";
     in property <string> background-hex: "#1a1a1a";  // text, not a colour: the ground as the hex field writes it
     in property <color> background-colour: Theme.ground;
@@ -778,8 +779,9 @@ export component App inherits AppWindow {
 
     // Opens Zyme's file browser on ~/Zyme to choose a picture.
     callback background-choose();
-    callback background-zyme();
     callback background-recent(index: int);
+    // Zyme OS's logo, centred over the background, on or off.
+    callback background-logo-set(on: bool);
     // "fill", "fit", "centre" or "tile".
     callback background-fit-chosen(name: string);
     // A colour typed or picked (Rust takes it if it's one).
@@ -1489,7 +1491,6 @@ export component App inherits AppWindow {
                         label: "SHOW";
                         HorizontalLayout {
                             spacing: 4px;
-                            ZButton { text: "Zyme"; active: root.background-mode == "zyme"; clicked => { root.background-zyme(); } }
                             ZButton { text: "Picture…"; active: root.background-mode == "picture"; clicked => { root.background-choose(); } }
                             ZButton { text: "Colour"; active: root.background-mode == "colour"; clicked => { root.background-colour-chosen(root.background-hex); } }
                         }
@@ -1506,7 +1507,7 @@ export component App inherits AppWindow {
                             overflow: elide;
                         }
                     }
-                    if root.background-mode != "colour": ControlRow {
+                    if root.background-mode == "picture": ControlRow {
                         label: "FIT";
                         HorizontalLayout {
                             spacing: 4px;
@@ -1541,6 +1542,11 @@ export component App inherits AppWindow {
                                 accepted(text) => { root.background-colour-chosen(text); }
                             }
                         }
+                    }
+                    // Centred over the colour or the picture.
+                    ControlRow {
+                        label: "LOGO";
+                        OnOff { on: root.background-logo; toggled(on) => { root.background-logo-set(on); } }
                     }
                 }
 

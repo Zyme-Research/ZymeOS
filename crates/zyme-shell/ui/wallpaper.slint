@@ -1,0 +1,31 @@
+// The background under everything (Settings ▸ Background), the same in the
+// one window and on the panels' background layer: the colour, then the
+// person's picture, which Rust fitted at the screen's size in physical
+// pixels (clear where it doesn't reach), then Zyme OS's logo centred over
+// both unless it's switched off ([217]). The desktop's icons go above it.
+import { ShellState } from "state.slint";
+
+export component Wallpaper inherits Rectangle {
+    background: ShellState.wallpaper-colour;
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: ShellState.wallpaper;
+        image-fit: fill;
+    }
+
+    // A quarter of the screen's width, keeping its proportions, never wider
+    // than its own pixels. Light grey with its lightness as alpha, made
+    // from the author's zymeOS_logo_only.png.
+    if ShellState.wallpaper-logo: Image {
+        source: @image-url("assets/desktop-logo.png");
+        width: min(parent.width / 4, self.source.width * 1phx);
+        height: self.width * self.source.height / max(self.source.width, 1);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        image-fit: contain;
+        accessible-role: image;
+        accessible-label: "Zyme OS";
+    }
+}

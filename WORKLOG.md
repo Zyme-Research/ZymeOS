@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [217] #364 — Desktop: a plain colour with the centred logo as the default background, the logo on or off (2026-11-10)
+What: the shell's default background is the theme's ground with Zyme OS's logo centred; `wallpaper.png` and the page's Zyme button are gone. Settings ▸ Background gains a LOGO On/Off switch (`"logo"` in the `background` area, absent reads as on) that shows or hides the logo over a colour or a picture. Closes #364.
+Where: fix/217-desktop-logo-background
+Choices:
+- Asset `crates/zyme-shell/ui/assets/desktop-logo.png`, 2000 × 550 RGBA at full size: every pixel the logo's grey `#e0e0e0`, alpha its lightness scaled so that grey is opaque (`min(255, L·255/224)`), made with Pillow from the untracked original, which is untouched.
+- Size: a quarter of the screen's width, proportions kept, capped at its own 2000 physical pixels (`1phx`), centred on the whole screen, icons above it; drawn by one shared `ui/wallpaper.slint` used by both shapes.
+- With Zyme's own picture gone, the default `kind` is `"colour"`, and a stored `"picture"` kind with no path (Zyme's own, as it was saved) reads as the colour; the `Drawn` the shell follows is now a struct (`ground` plus `logo`), so switching the logo over a picture re-decodes it, kept simple.
+- The switch is a LOGO row with the page's existing On/Off pair, after COLOUR; FIT and the picture's path show only while a picture does.
+- Bumped zyme-shell 0.14.0 and zyme-settings 0.12.0 (and components.md). Not seen in a live session or the VM; the logo all but vanishes on the lightest swatch, as the Spec's grey asks.
+Files: crates/zyme-shell/{Cargo.toml,src/wallpaper.rs,src/main.rs,src/ui_tests.rs,ui/wallpaper.slint,ui/panels.slint,ui/desktop.slint,ui/state.slint,ui/assets/}, crates/zyme-settings/{Cargo.toml,src/background.rs,src/background_page.rs,src/tests.rs,ui/app.slint}, Cargo.lock, core/shell.md, apps/settings.md, components.md
+
 ## [215] #362 — Session: Ctrl+Q closes the focused window (2026-11-10)
 What: the Wayfire base closes the focused window on Ctrl+Q as well as Alt+F4 (`close_top_view = <alt> KEY_F4 | <ctrl> KEY_Q`), and Settings ▸ Windows & keys lists it as its own row under the same clash check, changeable. Linux session only. Closes #362.
 Where: fix/215-ctrl-q-closes
