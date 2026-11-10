@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [198] #331 — Docs: a hardware-tried table, the server's levels as a leaning, scan and print moved to Later (2026-11-10)
+What: the author's 9 November rulings written in: a "Hardware tried" table in `core/distro.md`, the server's levels as a [leaning] (§4.7) and RunPod as an [idea] (§4.10), scan and print moved to Later in §8. Ruminations closed: #326 ([194]; spawned #330, #331, #333), #327 ([195]; #331), #328 ([196]; #331, #332). Closes #331.
+Where: fix/198-docs-hardware-server
+Choices:
+- The table sits in `core/distro.md` §6 Research, under its own heading, with a Notes column beside machine, date, worked and didn't.
+- Dates are "by 9 November 2026" (the ruminations' date); the laptop's, Razer's and Logitech's models and the laptop's failures are "to fill in".
+- §4.7's leaning keeps #327's open questions (level 2 on a CUDA-free machine, easy pairing) as one [open] line; §8's moved item gains "which scanner and printer" as [open].
+- `core/distro.md` §3's SANE and CUPS leaning notes the ruling, with [199] as the issue that will add the packages.
+Files: core/distro.md, CONTEXT.md, decisions-log.md, WORKLOG.md
+
 ## [197] #330 — Shell: zyme-shell restarts if it crashes (2026-11-10)
 What: Wayfire's autostart now runs `zyme-session --shell`, which runs `zyme-shell --panels` and starts it again 1 s after a crash, while the compositor is there; the fifth crash within a minute stops it, said in `session.log`. A clean exit (Power off, Restart, the session ending) isn't restarted. Closes #330.
 Where: fix/197-shell-restarts

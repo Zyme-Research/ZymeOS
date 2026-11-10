@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-11-10 — The 9 November ruminations: hardware tried, the server's levels, scan and print later
+
+*[198] (#331), writing up the author's rulings on ruminations #326 ([194]), #327 ([195]) and #328 ([196]), talked through on 9 November 2026. A change of order: scan and print leaves "Next".*
+
+- **Bare metal (#326).** The corded Logitech G-series mouse worked on a second try, so no fault was found and no general fix is built. Findings on real machines go in one standing table, `core/distro.md` §6 "Hardware tried".
+- **[leaning]** **The server's levels of engagement (#327)**, each optional, cascading gracefully: a public pile of pictures on the author's VPS; making more of your own; running your own server from its public repository, paired easily. **Nothing is built now:** the author is settling the user experience before the server. **[open]** Pairing, and what level 2 means. **[idea]** The server as a Docker image on RunPod, people paying for credits to run a live instance.
+- **Scan and print (#328).** The SANE and CUPS packages go into the image now, untested ([199], #332); the smoke test on a real scanner and printer waits for hardware time, so `CONTEXT.md` §8 moves it from Next to Later.
+- Routed to `core/distro.md` §3 and §6, `CONTEXT.md` §4.7, §4.10, §8.
+
+---
+
 ## 2026-11-10 — Five workspaces, not one
 
 *[191] (#323), the author's approved issue. Supersedes "one workspace" in the session's config (2026-10-13, below): the top bar's cells were static and Wayfire ran one workspace.*

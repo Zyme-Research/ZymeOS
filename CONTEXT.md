@@ -178,6 +178,7 @@ These are the tests every new idea is measured against. If an idea conflicts wit
 - **[decided]** Standing caution 1: **recursion converges.** Enough passes and everything drifts toward the same palette, mush and texture. The useful question is what injects fresh entropy. *Scans are the obvious answer, which ties back into physical input.*
 - **[decided]** **Each app draws from its own input folder and saves to its own output folder**, named in the central `<config>/zyme/io.json` (`zyme-io`). `~/Zyme` itself is every app's default input and `~/Zyme/<App>`, named after the app, its default output; a walk of an input skips every app's output and `~/Zyme/shapes`. Files pulls from the server by hand. The live user is `user`. *Revised 22 October 2026: this retired the Pool, a size-capped folder every random pull came from, filled from servers by a manager (`archive/pool.md`, removed in #50); defaults revised 3 November ([118], #178).*
 - **[decided]** Standing caution 2: **a firehose is its own distraction.** The scarcity of a limited deck is what makes the card tool work. The server needs curation built in, not just volume.
+- **[leaning]** *9 November 2026 (#327):* **engagement with the server cascades gracefully through levels, each one optional.** (1) **Don't care about servers:** you get a large pile of pictures to collage with, from a public server on the author's VPS. (2) **Make more of your own:** generating your own images into it should be easy. (3) **Run your own server:** the server's repository is public; set it up on another machine, and pairing the two should be easy. *Levels 1 and 3 restate the public repository server and private pairing above; the cascade is the new part.* **Nothing is built for this now:** the author is settling the user experience before the server. **[open]** What level 2 means on a CUDA-free machine, and what easy pairing looks like in Settings.
 
 ### 4.8 Social layer
 
@@ -267,7 +268,6 @@ Blender isn't a Zyme app. *It's a known quantity and integrates in interesting w
 
 ### Next
 
-- **Scan and print smoke test.** **[open]** §7 says to test SANE and CUPS early. It costs an afternoon: a Debian stable live USB with the actual scanner and printer, on real hardware (`core/distro.md`). If it fails badly, it changes the pass-through story before more depends on it. Not yet run.
 - **Lineage reference target.** **[open]** Does a reference point at a chunk hash, a composition ID or a server image ID, and how does it meet the recursion server's genealogy? *Partly answered:* a pulled picture records its server URL in `fetched`, and a flat picture's sources are in `derived` (`apps/files.md`).
 - **Flatten.** **[open]** for the format and other apps: does it keep a lineage summary, or is it a deliberate severing? *Answered for Z (#164): a severing. Merge selected, Merge visible and Flatten image leave the merged layer no lineage; Merge down keeps the lower layer's.*
 - **Garbage collection** of unreferenced chunks. **[open]** Who deletes them, and when? *This interacts with the Composter, which wants orphaned material to stay around.*
@@ -278,6 +278,7 @@ Blender isn't a Zyme app. *It's a known quantity and integrates in interesting w
 
 ### Later
 
+- **Scan and print smoke test.** **[open]** §7 says to test SANE and CUPS early; an afternoon with the actual scanner and printer on real hardware (`core/distro.md`). *Moved from Next on 9 November 2026 (#328): the author ruled it comes later, as it's hard to test and a lot of software comes first. The packages go into the image untested ([199], #332); the test waits for hardware time.* Not yet run. **[open]** Which scanner and printer are the test hardware.
 - **Core and extras (§4.2).** **[open]** How extras are offered at first install: a choice in the installer, a `zyme-extras` metapackage, or both? **[open]** A resource budget for the core (idle RAM, disk, GPU features), measured on a Pi. *First data point: the shell uses ~340 MB in panels mode (debug build); a release build on a Pi is the real number.* **[open]** Which tier desktop Zyme (Electron, later Tauri) belongs to. **[leaning]** SANE and CUPS stay in the core: they're drivers, not apps, and the pass-through principle depends on them.
 - **The Raspberry Pi image.** **[open]** A Pi boots from an SD-card image, not the live ISO. arm64 packages and a UEFI-only arm64 ISO are built (#90). *Needed before the Pi 4B tests.*
 - **Contained-world host.** **[open]** How do sub-apps run inside it on macOS and Windows: separate processes behind one full-screen surface, or embedded? How does desktop Zyme (Electron, later Tauri) live inside it? *Settled: it's Zyme's own shell, in Slint, shared with the Linux session (§4.2).*

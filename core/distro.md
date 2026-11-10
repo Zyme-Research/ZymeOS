@@ -95,7 +95,7 @@ Zyme OS on Linux is a **Debian derivative**: stock Debian stable, plus a Zyme ap
 ## 3. Leaning
 
 - **Rootless Podman + `cargo-deb`** for builds, rather than `sbuild`/`pbuilder`. *Pure Rust crates don't need Debian source packages, and Podman needs no daemon.* Revisit if packages ever go to Debian proper.
-- **SANE and CUPS in `zyme-desktop`.** They're drivers, not apps, and the pass-through principle (scan in, print out) depends on them.
+- **SANE and CUPS in `zyme-desktop`.** They're drivers, not apps, and the pass-through principle (scan in, print out) depends on them. *Ruled 9 November 2026: the packages go into the image untested ([199], #332, not yet done); the smoke test on a real scanner and printer waits for hardware time (`CONTEXT.md` §8, "Later").*
 
 ## 4. Open questions
 
@@ -127,6 +127,16 @@ Measured on 13 October 2026 (RTX 3090 Ti host, nvidia-open 610.57, QEMU 11.1, gu
   - `ZARCH=arm64 zbuild iso` with the packages already built: **48 min**, mostly debootstrap and package installs under emulation (amd64: ~7 min). The ISO is 1.1 GB, 465 packages; it differs from amd64's 467 only in microcode and firmware.
   - **Booted under `qemu-system-aarch64 -machine virt`, TCG** (`-cpu max -smp 8 -m 6G`, AAVMF firmware, the ISO on `virtio-scsi`/`scsi-cd`, `-device virtio-gpu-pci`, `usb-kbd` and `usb-tablet`): GRUB, kernel at ~22 s, and the Zyme session about 2.5 min after power-on, the serial console reaching `zyme login:` on `ttyAMA0`. A screendump shows the shell's panels and desktop; Hello and Files (Qt) open from the start menu and draw. Hello sees llvmpipe for both Vulkan (lavapipe) and GL: with no virgl there's no GPU.
   - **With virgl** (`-device virtio-gpu-gl-pci -display egl-headless`, what UTM gives a Linux guest): the guest gets OpenGL 4.2 / GLES 3.2 through virgl (`eglinfo`), and no Vulkan. Wayfire and the shell's panels run on it; Hello and Files open and draw (captured in the guest with `grim`, since screendump has no surface under virgl, as on amd64). Hello lists `Vulkan · llvmpipe` and `Gl · virgl`, so the setup is the amd64 VM's exactly: the panels draw on the GL backend, Slint's windows on lavapipe (`SLINT_WGPU_CPU=1`, §2). **No change to `zyme-app`'s renderer choice was needed.**
+
+### Hardware tried
+
+The standing place for bare-metal findings ([198], #331): one row per machine or device tried on real hardware, updated in place as it's tried again. *QEMU proves the image; only real machines prove the drivers.* A model or date not yet given is "to fill in", never guessed.
+
+| Machine or device | Tried | Worked | Didn't | Notes |
+|---|---|---|---|---|
+| The author's installed laptop (model to fill in) | by 9 November 2026 | Zyme OS installed to disk and in use; the mice below were tried on it | to fill in | |
+| Razer mouse (model to fill in) | by 9 November 2026 | Recognised on plug-in | Nothing seen | |
+| Logitech G-series mouse, corded (model to fill in) | by 9 November 2026 | Recognised on a second try | Not seen on the first plug-in | No fault found: Debian's kernel and libinput cover ordinary mice, so there was no general fix to build (#326). |
 
 ## 7. MVP
 
