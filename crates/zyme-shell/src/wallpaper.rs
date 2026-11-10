@@ -2,7 +2,9 @@
 //! (the theme's ground until one is chosen) or a picture of the person's
 //! fitted to the screen, with Zyme OS's logo centred over it unless it's
 //! switched off ([217]), read from `settings.json`'s `"background"` area
-//! (`zyme_settings::background`).
+//! (`zyme_settings::background`). The theme's ground ([219], the
+//! `"theme"` area) is followed from the same file: the shell's windows take
+//! it, and so does the plain colour until one is chosen.
 //!
 //! [`Follower`] follows the file the way `zyme-session` does (a `stat` on
 //! each poll, re-read when its mtime, size or inode moves) and says when
@@ -16,6 +18,7 @@ use std::path::Path;
 
 use image::imageops::{self, FilterType};
 use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground, Rgb};
+use zyme_settings::theme::{GREY, Theme};
 use zyme_settings::{Follow, Store};
 use zyme_thumbs::RgbaImage;
 
@@ -48,6 +51,11 @@ impl Follower {
         self.follow.as_ref().map(|follow| follow.settings().area::<Background>(AREA)).unwrap_or_default()
     }
 
+    /// The theme's ground as stored now: Grey's with none.
+    pub fn ground(&self) -> Rgb {
+        self.follow.as_ref().map_or(GREY.ground, |follow| Theme::read(follow.settings()).ground())
+    }
+
     /// Called on a short tick with the screen's size: a request when what's
     /// drawn should change (the first poll always asks). A picture waits
     /// for a screen with a size; the rest don't depend on it.
@@ -55,7 +63,7 @@ impl Follower {
         if let Some(follow) = &mut self.follow {
             follow.refresh();
         }
-        let drawn = self.background().drawn();
+        let drawn = self.background().drawn(self.ground());
         let sized = matches!(drawn.ground, Ground::Picture { .. });
         if sized && (size.0 == 0 || size.1 == 0) {
             return None;
@@ -284,6 +292,39 @@ mod tests {
     }
 
     #[test]
+    fn the_plain_background_follows_the_theme_and_a_chosen_colour_stays() {
+        use zyme_settings::theme::{AREA as THEME, RESEARCH_BLUE};
+        let scratch = Scratch::new("theme");
+        let mut follower = Follower::new(Some(scratch.store()));
+        assert_eq!(follower.poll((1920, 1080)).expect("first").drawn.ground, Ground::Colour(GREY.ground));
+        assert_eq!(follower.ground(), GREY.ground);
+
+        let choose = |scheme| {
+            scratch
+                .store()
+                .change(|settings| {
+                    let mut theme = Theme::read(settings);
+                    theme.choose(scheme);
+                    settings.set_area(THEME, &theme).expect("serialise");
+                })
+                .expect("write");
+        };
+        choose(&RESEARCH_BLUE);
+        let blue = follower.poll((1920, 1080)).expect("the theme moved the ground");
+        assert_eq!(blue.drawn.ground, Ground::Colour(RESEARCH_BLUE.ground));
+        assert_eq!(follower.ground(), RESEARCH_BLUE.ground, "the shell's windows take it");
+
+        // A colour chosen is the person's, whatever the theme.
+        scratch.set(|b| {
+            b.choose_colour("#3d3f3b");
+        });
+        assert_eq!(follower.poll((1920, 1080)).expect("a colour").drawn.ground, Ground::Colour([0x3d, 0x3f, 0x3b]));
+        choose(&GREY);
+        assert_eq!(follower.poll((1920, 1080)), None, "the chosen colour stays");
+        assert_eq!(follower.ground(), GREY.ground, "while the windows go back");
+    }
+
+    #[test]
     fn a_picture_that_cannot_be_read_shows_the_colour() {
         let request = Request {
             generation: 1,
@@ -296,7 +337,10 @@ mod tests {
         assert_eq!(render(&request), Shown { painted: Painted::Colour([1, 2, 3]), logo: true });
         let mut background = Background { kind: Kind::Colour, ..Background::default() };
         background.colour = Some("#010203".into());
-        assert_eq!(render(&Request { drawn: background.drawn(), ..request }).painted, Painted::Colour([1, 2, 3]));
+        assert_eq!(
+            render(&Request { drawn: background.drawn(zyme_settings::background::GROUND), ..request }).painted,
+            Painted::Colour([1, 2, 3])
+        );
     }
 
     #[test]

@@ -9,6 +9,8 @@
 // output folders, Shotgun's entry in the central io.json. Every key-down
 // goes to Rust (`key` in src/main.rs).
 import { Theme, AppWindow } from "@zyme/theme.slint";
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
 import { ZButton, ZSlider } from "@zyme/controls.slint";
 
 // A hole, in image pixels, and its number.

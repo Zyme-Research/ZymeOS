@@ -1,6 +1,8 @@
 // Brush Designer: your brushes on the left, the mask in the middle, the
 // recipe's stack of steps on the right.
 import { Theme, AppWindow } from "@zyme/theme.slint";
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
 import { ZButton, ZSlider, ZField, ZMenu } from "@zyme/controls.slint";
 
 // One step of the stack, as the Rust side describes it. Every card is the

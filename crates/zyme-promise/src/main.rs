@@ -355,6 +355,8 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
 fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
+    // The theme init read, before the window shows (`zyme_app::theme`).
+    app.global::<Theme>().set_ground(zyme_app::ground());
     app.set_mod_name(zyme_canvas::keys::MOD.into());
     let rows: Vec<KeyRow> =
         keys::sheet().into_iter().map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() }).collect();

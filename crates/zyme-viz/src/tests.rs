@@ -225,12 +225,22 @@ fn board_settings_are_saved_with_the_board_and_other_boards_keep_theirs() {
     let scratch = Scratch::new("look");
     let red = scratch.picture("red.png", 40, 40, [200, 0, 0, 255]);
     let manifest = |path: &Path| fs::read_to_string(path.join("manifest.json")).expect("manifest");
-    let ground = slint::Color::from_rgb_u8(0x0e, 0x0e, 0x0f);
+    // The theme's pasteboard (Grey's, #0e0e0e), which a board without a
+    // background of its own follows.
+    let ground = slint::Color::from_rgb_u8(0x0e, 0x0e, 0x0e);
 
     // A board as every board was: today's look, no field for it.
     let (app, viz) = window(&scratch);
     app.invoke_files_dropped(500.0, 400.0, carrying(vec![red.clone()]));
     assert_eq!((app.get_board_colour(), app.get_grid()), (ground, 0));
+    // Under Research blue it's that theme's pasteboard, and back again.
+    app.global::<Theme>().set_ground(slint::Color::from_rgb_u8(0x00, 0x47, 0xab));
+    present(&app, &viz.borrow());
+    assert_eq!(app.get_board_colour(), slint::Color::from_rgb_u8(0x00, 0x36, 0x99));
+    assert_eq!(app.get_background_hex(), "#003699");
+    app.global::<Theme>().set_ground(zyme_app::theme::GREY);
+    present(&app, &viz.borrow());
+    assert_eq!(app.get_board_colour(), ground);
     assert!(viz.borrow_mut().save(Some(scratch.0.join("plain"))));
     let plain = scratch.0.join("plain.zyme");
     let plain_manifest = manifest(&plain);

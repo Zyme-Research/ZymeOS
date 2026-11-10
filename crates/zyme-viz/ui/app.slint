@@ -9,6 +9,8 @@
 // over the board goes to Rust, which says what it takes (the cursor).
 // Pictures dropped on the board land where they're let go.
 import { Theme, AppWindow } from "@zyme/theme.slint";
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
 import { ZButton, ZField, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem } from "@zyme/controls.slint";
 import { KeyPress, KeyRow, Node, TurnCursor, Grip } from "@zyme/canvas.slint";
 
@@ -206,7 +208,7 @@ export component App inherits AppWindow {
     // board view's pixels in its colour. The Board settings panel is open,
     // and the swatches it offers.
     in property <color> board-colour: Theme.pasteboard;
-    in property <string> background-hex: "#0e0e0f";  // text, not a colour: the default board as the hex field writes it
+    in property <string> background-hex: "#0e0e0e";  // text, not a colour: the default board (Grey's pasteboard) as the hex field writes it
     in property <int> grid;
     in property <color> grid-colour;
     in property <string> grid-commands;

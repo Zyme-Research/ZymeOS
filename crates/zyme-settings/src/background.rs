@@ -16,7 +16,9 @@
 //! Nothing saved is the plain colour, the theme's ground, with the logo.
 //! The colour is the ground under a picture that doesn't cover the screen
 //! (Fit, Centre, a Tile's last row) and the whole background in
-//! `"colour"`; until one is chosen it is the theme's ground. A `"picture"`
+//! `"colour"`; until one is chosen it is the theme's ground, and follows
+//! the theme ([219]): `rgb`, `hex` and `drawn` are given the theme's ground
+//! (`crate::theme`). A colour chosen stays the person's. A `"picture"`
 //! kind with no path (Zyme's own wallpaper until [217]) reads as the
 //! colour. The logo is on unless `"logo"` is `false`, so a file from before
 //! the field has it.
@@ -35,15 +37,21 @@ pub const RECENT: usize = 6;
 /// A colour, red, green and blue.
 pub type Rgb = [u8; 3];
 
-/// The desktop language's ground (`Theme.ground`): the colour until one
-/// is chosen.
-pub const GROUND: Rgb = [0x1a, 0x1a, 0x1a];
+/// Grey's ground (`crate::theme::GREY`, `Theme.ground`'s own): the colour
+/// until one is chosen, under the default theme.
+pub const GROUND: Rgb = crate::theme::GREY.ground;
 
-/// The colours offered beside the hex field, the ground first: neutral
-/// darks to the ink, so the bars and windows (ground and ink themselves)
-/// read on any of them as they do on the ground.
-pub const SWATCHES: [Rgb; 6] =
-    [GROUND, [0x0e, 0x0e, 0x0f], [0x2a, 0x2a, 0x28], [0x3d, 0x3f, 0x3b], [0x6b, 0x6b, 0x66], [0xe9, 0xe9, 0xe3]];
+/// The colours offered beside the hex field, after the theme's ground
+/// ([`swatches`]): neutral darks to the ink, so the bars and windows (ground
+/// and ink themselves) read on any of them as they do on the ground.
+pub const SWATCHES: [Rgb; 5] =
+    [[0x0e, 0x0e, 0x0f], [0x2a, 0x2a, 0x28], [0x3d, 0x3f, 0x3b], [0x6b, 0x6b, 0x66], [0xe9, 0xe9, 0xe3]];
+
+/// The swatches the page offers: the theme's `ground` first, then
+/// [`SWATCHES`].
+pub fn swatches(ground: Rgb) -> Vec<Rgb> {
+    std::iter::once(ground).chain(SWATCHES).collect()
+}
 
 /// A picture, or the colour alone (the default).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,14 +128,21 @@ impl Default for Background {
 }
 
 impl Background {
-    /// The colour, the ground until one is chosen.
-    pub fn rgb(&self) -> Rgb {
-        self.colour.as_deref().and_then(parse_hex).unwrap_or(GROUND)
+    /// The colour: the theme's `ground` until one is chosen.
+    pub fn rgb(&self, ground: Rgb) -> Rgb {
+        self.colour.as_deref().and_then(parse_hex).unwrap_or(ground)
     }
 
     /// The colour as the hex field shows it.
-    pub fn hex(&self) -> String {
-        hex(self.rgb())
+    pub fn hex(&self, ground: Rgb) -> String {
+        hex(self.rgb(ground))
+    }
+
+    /// The colour alone, and the theme's: none chosen, so it follows the
+    /// theme.
+    pub fn follow_theme(&mut self) {
+        self.kind = Kind::Colour;
+        self.colour = None;
     }
 
     /// A picture chosen (through the picker, or a recent one): it's the
@@ -158,12 +173,14 @@ impl Background {
         }
     }
 
-    /// What the shell draws, leaving out what only the page keeps (the
-    /// recent pictures): a change here is a new wallpaper.
-    pub fn drawn(&self) -> Drawn {
+    /// What the shell draws over the theme's `ground`, leaving out what
+    /// only the page keeps (the recent pictures): a change here is a new
+    /// wallpaper.
+    pub fn drawn(&self, ground: Rgb) -> Drawn {
+        let colour = self.rgb(ground);
         let ground = match self.shown_picture() {
-            None => Ground::Colour(self.rgb()),
-            Some(path) => Ground::Picture { path: path.to_owned(), fit: self.fit, colour: self.rgb() },
+            None => Ground::Colour(colour),
+            Some(path) => Ground::Picture { path: path.to_owned(), fit: self.fit, colour },
         };
         Drawn { ground, logo: self.logo }
     }
@@ -228,9 +245,11 @@ mod tests {
     fn nothing_saved_is_the_ground_with_the_logo() {
         let background = Settings::default().area::<Background>(AREA);
         assert_eq!(background, Background::default());
-        assert_eq!(background.drawn(), colour(GROUND));
+        assert_eq!(background.drawn(GROUND), colour(GROUND));
         assert_eq!(background.fit, Fit::Fill);
-        assert_eq!(background.hex(), "#1a1a1a", "the theme's ground");
+        assert_eq!(background.hex(GROUND), "#1a1a1a", "the theme's ground");
+        let blue = [0x00, 0x47, 0xab];
+        assert_eq!(background.drawn(blue), colour(blue), "and Research blue's under it");
     }
 
     #[test]
@@ -244,7 +263,7 @@ mod tests {
         let background = settings.area::<Background>(AREA);
         assert!(background.logo, "absent reads as on");
         assert_eq!(
-            background.drawn(),
+            background.drawn(GROUND),
             Drawn {
                 ground: Ground::Picture { path: "/home/me/Zyme/sea.png".into(), fit: Fit::Centre, colour: GROUND },
                 logo: true
@@ -254,7 +273,7 @@ mod tests {
         let settings =
             Settings::from_json(br##"{"background": {"kind": "picture", "picture": null, "colour": "#3d3f3b"}}"##)
                 .expect("parse");
-        assert_eq!(settings.area::<Background>(AREA).drawn(), colour([0x3d, 0x3f, 0x3b]));
+        assert_eq!(settings.area::<Background>(AREA).drawn(GROUND), colour([0x3d, 0x3f, 0x3b]));
 
         let scratch = Scratch::new("background-logo");
         let store = Store::at(scratch.0.join("zyme").join(crate::store::FILE));
@@ -262,7 +281,10 @@ mod tests {
         store.change(|s| s.set_area(AREA, &background).expect("serialise")).expect("write");
         let stored = store.read().expect("read");
         assert_eq!(stored.get(AREA, "logo"), Some(&json!(false)));
-        assert_eq!(stored.area::<Background>(AREA).drawn(), Drawn { ground: Ground::Colour(GROUND), logo: false });
+        assert_eq!(
+            stored.area::<Background>(AREA).drawn(GROUND),
+            Drawn { ground: Ground::Colour(GROUND), logo: false }
+        );
     }
 
     #[test]
@@ -281,7 +303,7 @@ mod tests {
         assert_eq!(read, background);
         assert_eq!(read.recent, [PathBuf::from("/home/me/Zyme/dunes.jpg"), PathBuf::from("/home/me/Zyme/sea.png")]);
         assert_eq!(
-            read.drawn().ground,
+            read.drawn(GROUND).ground,
             Ground::Picture { path: "/home/me/Zyme/dunes.jpg".into(), fit: Fit::Centre, colour: [0x2a, 0x2a, 0x28] }
         );
         let stored = store.read().expect("read");
@@ -296,7 +318,7 @@ mod tests {
         assert!(plain.choose_colour("e9e9e3"));
         store.change(|s| s.set_area(AREA, &plain).expect("serialise")).expect("write");
         let stored: Background = store.read().expect("read").area(AREA);
-        assert_eq!(stored.drawn(), colour([0xe9, 0xe9, 0xe3]));
+        assert_eq!(stored.drawn(GROUND), colour([0xe9, 0xe9, 0xe3]));
         assert_eq!(stored.picture, Some(PathBuf::from("/home/me/Zyme/dunes.jpg")));
     }
 
@@ -319,7 +341,7 @@ mod tests {
         // An unknown fit can't be read as the type: the whole area is the defaults.
         assert_eq!(settings.area::<Background>(AREA), Background::default());
         let settings = Settings::from_json(br#"{"background": {"kind": "colour", "colour": "nope"}}"#).expect("parse");
-        assert_eq!(settings.area::<Background>(AREA).drawn(), colour(GROUND), "a bad colour is the ground");
+        assert_eq!(settings.area::<Background>(AREA).drawn(GROUND), colour(GROUND), "a bad colour is the ground");
     }
 
     #[test]
@@ -327,12 +349,12 @@ mod tests {
         let scratch = Scratch::new("background-follow");
         let store = Store::at(scratch.0.join("zyme").join(crate::store::FILE));
         let mut follow = Follow::new(store.clone());
-        assert_eq!(follow.settings().area::<Background>(AREA).drawn(), colour(GROUND));
+        assert_eq!(follow.settings().area::<Background>(AREA).drawn(GROUND), colour(GROUND));
         let mut background = Background::default();
         background.choose_colour("#3d3f3b");
         store.change(|s| s.set_area(AREA, &background).expect("serialise")).expect("write");
         assert!(follow.refresh());
-        assert_eq!(follow.settings().area::<Background>(AREA).drawn(), colour([0x3d, 0x3f, 0x3b]));
+        assert_eq!(follow.settings().area::<Background>(AREA).drawn(GROUND), colour([0x3d, 0x3f, 0x3b]));
     }
 
     #[test]
@@ -344,7 +366,8 @@ mod tests {
             assert_eq!(parse_hex(bad), None, "{bad}");
         }
         assert_eq!(hex([0xe9, 0xe9, 0xe3]), "#e9e9e3");
-        assert_eq!(SWATCHES[0], GROUND, "the ground first");
+        assert_eq!(swatches(GROUND)[0], GROUND, "the ground first");
+        assert_eq!(swatches([0, 0x47, 0xab])[1..], SWATCHES, "the theme's ground, then the rest");
         assert_eq!(Fit::named("centre"), Some(Fit::Centre));
     }
 }

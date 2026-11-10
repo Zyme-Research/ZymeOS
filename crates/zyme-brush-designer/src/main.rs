@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 
-use slint::{ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 use recipe::{Op, Recipe, Source};
 use render::Renderer;
@@ -330,6 +330,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let renderer = Renderer::new()?;
     let app = App::new()?;
+    // The theme init read, before the window shows (`zyme_app::theme`).
+    app.global::<Theme>().set_ground(zyme_app::ground());
     let designer = Rc::new(RefCell::new(Designer {
         recipe: Recipe::new(),
         renderer,

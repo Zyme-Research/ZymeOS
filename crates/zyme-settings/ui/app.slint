@@ -5,6 +5,8 @@
 // Background and About.
 
 import { Theme, AppWindow } from "@zyme/theme.slint";
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
 import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 
 export struct Area {
@@ -81,6 +83,14 @@ export struct Swatch {
     colour: color,
     // "#1a1a1a", as the hex field writes it.
     hex: string,
+}
+
+// One of the themes at the top of the Background page: its name, its
+// ground, and whether it's the theme now.
+export struct ThemeChoice {
+    name: string,
+    colour: color,
+    current: bool,
 }
 
 // A picture chosen before, to pick again: its name, its thumbnail (empty
@@ -500,6 +510,27 @@ component HexField inherits ZField {
     placeholder: "#1a1a1a";  // text, not a colour: the ground as the hex field writes it
 }
 
+// A theme to choose: its ground as a swatch, then its name, the current one
+// lit (ringed in ink, its button active).
+component ThemeTile inherits HorizontalLayout {
+    in property <ThemeChoice> theme;
+    callback clicked();
+    spacing: 8px;
+    Rectangle {
+        width: 26px;
+        height: 26px;
+        y: 2px;
+        background: root.theme.colour;
+        border-width: root.theme.current ? 2px : Theme.hairline;
+        border-color: root.theme.current || swatch-touch.has-hover ? Theme.ink : Theme.line;
+        swatch-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+    ZButton { text: root.theme.name; active: root.theme.current; clicked => { root.clicked(); } }
+}
+
 // The Pull server field: it follows the server Rust has saved and hands
 // what's typed back on Enter and when it's left.
 component ServerField inherits ZField {
@@ -767,6 +798,11 @@ export component App inherits AppWindow {
     // the fit; the colour, as hex and as a colour; the picture's path; the
     // logo over it, on or off; a change that couldn't be saved; the
     // swatches; and the recent pictures.
+    // Theme: the themes to choose from, the current one lit; a choice, by
+    // its place in the list.
+    in property <[ThemeChoice]> themes;
+    callback theme-chosen(index: int);
+
     in property <string> background-mode: "colour";
     in property <bool> background-logo: true;
     in property <string> background-fit: "fill";
@@ -1473,92 +1509,116 @@ export component App inherits AppWindow {
                 }
             }
 
-            if root.areas[root.current].id == "background": VerticalLayout {
-                spacing: 12px;
-                Label { text: "BACKGROUND"; }
-                Rectangle { height: Theme.hairline; background: Theme.line; }
+            if root.areas[root.current].id == "background": background-scroll := Flickable {
+                // The theme and the background together are taller than the
+                // window: the page takes what's left of the column and scrolls.
+                vertical-stretch: 1;
+                min-height: 120px;
+                preferred-height: 120px;
+                content-height: background-page.preferred-height;
+                background-page := VerticalLayout {
+                    width: parent.width;
+                    spacing: 12px;
+                    alignment: start;
+                    // The theme ([219]): the ground of every Zyme window, the
+                    // shell and the title bars.
+                    Label { text: "THEME"; }
+                    Rectangle { height: Theme.hairline; background: Theme.line; }
+                    HorizontalLayout {
+                        height: Theme.control;
+                        spacing: 16px;
+                        alignment: start;
+                        for theme[index] in root.themes: ThemeTile {
+                            theme: theme;
+                            clicked => { root.theme-chosen(index); }
+                        }
+                    }
 
-                if root.background-notice != "": Text {
-                    text: root.background-notice;
-                    font-size: Theme.text-base;
-                    color: Theme.ink;
-                    wrap: word-wrap;
-                }
+                    Label { text: "BACKGROUND"; }
+                    Rectangle { height: Theme.hairline; background: Theme.line; }
 
-                VerticalLayout {
-                    spacing: 4px;
-                    ControlRow {
-                        label: "SHOW";
-                        HorizontalLayout {
-                            spacing: 4px;
-                            ZButton { text: "Picture…"; active: root.background-mode == "picture"; clicked => { root.background-choose(); } }
-                            ZButton { text: "Colour"; active: root.background-mode == "colour"; clicked => { root.background-colour-chosen(root.background-hex); } }
-                        }
+                    if root.background-notice != "": Text {
+                        text: root.background-notice;
+                        font-size: Theme.text-base;
+                        color: Theme.ink;
+                        wrap: word-wrap;
                     }
-                    if root.background-mode == "picture": ControlRow {
-                        label: "PICTURE";
-                        Text {
-                            width: 360px;
-                            text: root.background-picture;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-sm;
-                            color: Theme.muted;
-                            vertical-alignment: center;
-                            overflow: elide;
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        ControlRow {
+                            label: "SHOW";
+                            HorizontalLayout {
+                                spacing: 4px;
+                                ZButton { text: "Picture…"; active: root.background-mode == "picture"; clicked => { root.background-choose(); } }
+                                ZButton { text: "Colour"; active: root.background-mode == "colour"; clicked => { root.background-colour-chosen(root.background-hex); } }
+                            }
                         }
-                    }
-                    if root.background-mode == "picture": ControlRow {
-                        label: "FIT";
-                        HorizontalLayout {
-                            spacing: 4px;
-                            ZButton { text: "Fill"; active: root.background-fit == "fill"; clicked => { root.background-fit-chosen("fill"); } }
-                            ZButton { text: "Fit"; active: root.background-fit == "fit"; clicked => { root.background-fit-chosen("fit"); } }
-                            ZButton { text: "Centre"; active: root.background-fit == "centre"; clicked => { root.background-fit-chosen("centre"); } }
-                            ZButton { text: "Tile"; active: root.background-fit == "tile"; clicked => { root.background-fit-chosen("tile"); } }
+                        if root.background-mode == "picture": ControlRow {
+                            label: "PICTURE";
+                            Text {
+                                width: 360px;
+                                text: root.background-picture;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
                         }
-                    }
-                    // Alone, or round a picture that doesn't reach the edges.
-                    ControlRow {
-                        label: "COLOUR";
-                        HorizontalLayout {
-                            spacing: 6px;
-                            for swatch in root.swatches: Rectangle {
-                                width: 26px;
-                                height: 26px;
-                                y: 2px;
-                                background: swatch.colour;
-                                border-width: swatch.hex == root.background-hex ? 2px : Theme.hairline;
-                                border-color: swatch.hex == root.background-hex || swatch-touch.has-hover ? Theme.ink : Theme.line;
-                                accessible-role: button;
-                                accessible-label: swatch.hex;
-                                accessible-action-default => { root.background-colour-chosen(swatch.hex); }
-                                swatch-touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.background-colour-chosen(swatch.hex); }
+                        if root.background-mode == "picture": ControlRow {
+                            label: "FIT";
+                            HorizontalLayout {
+                                spacing: 4px;
+                                ZButton { text: "Fill"; active: root.background-fit == "fill"; clicked => { root.background-fit-chosen("fill"); } }
+                                ZButton { text: "Fit"; active: root.background-fit == "fit"; clicked => { root.background-fit-chosen("fit"); } }
+                                ZButton { text: "Centre"; active: root.background-fit == "centre"; clicked => { root.background-fit-chosen("centre"); } }
+                                ZButton { text: "Tile"; active: root.background-fit == "tile"; clicked => { root.background-fit-chosen("tile"); } }
+                            }
+                        }
+                        // Alone, or round a picture that doesn't reach the edges.
+                        ControlRow {
+                            label: "COLOUR";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                for swatch in root.swatches: Rectangle {
+                                    width: 26px;
+                                    height: 26px;
+                                    y: 2px;
+                                    background: swatch.colour;
+                                    border-width: swatch.hex == root.background-hex ? 2px : Theme.hairline;
+                                    border-color: swatch.hex == root.background-hex || swatch-touch.has-hover ? Theme.ink : Theme.line;
+                                    accessible-role: button;
+                                    accessible-label: swatch.hex;
+                                    accessible-action-default => { root.background-colour-chosen(swatch.hex); }
+                                    swatch-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.background-colour-chosen(swatch.hex); }
+                                    }
+                                }
+                                HexField {
+                                    hex: root.background-hex;
+                                    accepted(text) => { root.background-colour-chosen(text); }
                                 }
                             }
-                            HexField {
-                                hex: root.background-hex;
-                                accepted(text) => { root.background-colour-chosen(text); }
-                            }
+                        }
+                        // Centred over the colour or the picture.
+                        ControlRow {
+                            label: "LOGO";
+                            OnOff { on: root.background-logo; toggled(on) => { root.background-logo-set(on); } }
                         }
                     }
-                    // Centred over the colour or the picture.
-                    ControlRow {
-                        label: "LOGO";
-                        OnOff { on: root.background-logo; toggled(on) => { root.background-logo-set(on); } }
-                    }
-                }
 
-                if root.recent-pictures.length > 0: VerticalLayout {
-                    spacing: 6px;
-                    Label { text: "RECENT"; height: 22px; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        for picture[index] in root.recent-pictures: RecentTile {
-                            picture: picture;
-                            clicked => { root.background-recent(index); }
+                    if root.recent-pictures.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        Label { text: "RECENT"; height: 22px; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            for picture[index] in root.recent-pictures: RecentTile {
+                                picture: picture;
+                                clicked => { root.background-recent(index); }
+                            }
                         }
                     }
                 }

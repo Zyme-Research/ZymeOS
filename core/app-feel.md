@@ -26,8 +26,21 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **The look is Desktop language v0** (`decisions-log.md`, 13 October 2026): ground `#1A1A1A`, ink `#E9E9E3`, one 1px line, zero radius, interaction on the border, one alarm hue `#A9FF00`, Inter and JetBrains Mono, in `crates/zyme-app/ui/theme.slint`. *Zyme Draw's own values (`#252527`, Work Sans, DM Mono, a paper texture under translucent panels) are not imported. Its methods are: every value a named token, colour only where it carries meaning.*
 - **Every theme colour comes from `Theme`** ([218]). Its only literals are `ground`, `ink` and `alarm`; `line`, `wash` and `scrim` are the roots at 22%, 8% and 72%, and the shades are the roots moved in Oklch lightness, keeping their hue and chroma: `muted` is ink −0.284 (`#8F8F8A`), `pasteboard` (Z's canvas void, Shotgun's void, Viz's default board, and the crop's dimming at 62%) is ground −0.054 (`#0E0E0E`). *A ground with a hue ([219]) then gives shades of that hue.* The literals that stay outside `Theme`, each marked where it stands:
   - **Black and white drawn over pictures:** the marching ants and the outline being drawn, guides, Mirror's axis, the grips' frame and the `Grip` handle, the brush ring, the drop frame, `TurnCursor` (`zyme-app/ui/canvas.slint`); Viz's selection edges and drop frame; Shotgun's holes and their numbers. *They must show on any picture, whatever the theme.*
-  - **Hex as text, not a colour:** Settings' hex field placeholder and Background's default hex (`"#1a1a1a"`), Viz's default board hex (`"#0e0e0f"`). *The field writes strings; Rust (`zyme_settings::background`, Viz's board) owns the defaults they mirror.*
-  - **Colours a person chooses or a picture holds:** Settings' and Viz's swatches, Viz's board colour once set, and Z's mask greys come from Rust, not from `Theme`.
+  - **Hex as text, not a colour:** Settings' hex field placeholder and Background's default hex (`"#1a1a1a"`), Viz's default board hex (`"#0e0e0e"`). *The field writes strings; Rust (`zyme_settings::background`, Viz's board) sets them from the theme before the window shows, so these are only Grey's.*
+  - **Colours a person chooses or a picture holds:** Settings' and Viz's swatches (Settings' first is the theme's ground), Viz's board colour once set, and Z's mask greys come from Rust, not from `Theme`.
+- **Themes** ([219], the author's ruling, 10 November 2026; `decisions-log.md`): `Theme.ground` is set at run time from `settings.json`'s `theme` area (`{"ground": "#rrggbb"}`, absent is Grey), one of two curated masters; ink, muted and the alarm never move. `zyme_app::init` reads it once and each app sets its window's `Theme` before it shows (`app.global::<Theme>().set_ground(zyme_app::ground())`, its main `.slint` exporting `Theme`; Slint gives each window its own global and reaches only exported ones); the shell and Settings follow at once, other apps when next opened. Rust's own defaults follow too: the desktop's plain colour (the ground) and Viz's default board (`Theme.pasteboard`, read from the window). The resolved tokens (Slint's Oklch, checked against an independent Oklab conversion):
+
+  | Token | Grey | Research blue |
+  |---|---|---|
+  | `ground` | `#1A1A1A` | `#0047AB` |
+  | `muted` | `#8F8F8A` | `#8F8F8A` |
+  | `pasteboard` | `#0E0E0E` | `#003699` |
+  | `line` | `#E9E9E3` at 22% | the same |
+  | `wash` | `#E9E9E3` at 8% | the same |
+  | `scrim` | `#1A1A1A` at 72% | `#0047AB` at 72% |
+  | title bar, focused / not | `#1A1A1A` / `#2B2B2A` | `#0047AB` / `#1354AF` |
+
+  Contrast on Research blue (WCAG): ink 6.9:1, the alarm 6.8:1, but **muted only 2.6:1** (5.4:1 on Grey), under AA for its secondary text.
 - **The portability rule** (`CONTEXT.md` §4.5): everything below is written for wgpu/Slint on three platforms. Where Zyme Draw's answer was a browser workaround, the port note says what replaces it.
 - **Undo is each app's own call, and there's no house rule.** Promise has none, as its point (`apps/promise.md` §2). Zyme Draw had undo inside a tool and none across a commit. Rules here never assume an undo exists.
 

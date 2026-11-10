@@ -1,13 +1,18 @@
-//! The Background page ([147], on every platform): a plain colour from the
+//! The Background page ([147], on every platform): the theme first ([219]),
+//! Grey or Research blue, the ground every Zyme window, the shell and the
+//! title bars take; then a plain colour from the
 //! hex field or a swatch (the theme's ground until one is chosen), or a
 //! picture chosen through Zyme's file browser (`zyme_app::pick_file`,
 //! which starts in `~/Zyme`) and fitted as Fill, Fit, Centre or Tile; and
 //! the Logo switch, Zyme OS's logo centred over either ([217]). The recent
 //! pictures show as thumbnails to pick again.
 //!
-//! Each change is written to `settings.json`'s `"background"` area at once
-//! (`zyme_settings::background`), read afresh so a hand edit isn't lost;
-//! `zyme-shell` follows the file and redraws. The thumbnails are made off
+//! Each change is written to `settings.json`'s `"background"` or `"theme"`
+//! area at once (`zyme_settings::background`, `zyme_settings::theme`), read
+//! afresh so a hand edit isn't lost; `zyme-shell` follows the file and
+//! redraws, and Settings' own window takes a new theme at once. Choosing
+//! the theme's own ground as the colour leaves the colour unchosen, so it
+//! keeps following the theme. The thumbnails are made off
 //! the UI thread by `zyme-thumbs`, the cache Files and the desktop share.
 
 use std::cell::RefCell;
@@ -19,9 +24,10 @@ use std::sync::mpsc;
 
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use zyme_settings::Store;
-use zyme_settings::background::{AREA, Background, Fit, Kind, SWATCHES, hex};
+use zyme_settings::background::{AREA, Background, Fit, Kind, Rgb, hex, parse_hex};
+use zyme_settings::theme::{self, THEMES, Theme};
 
-use crate::{App, RecentPicture, Swatch};
+use crate::{App, RecentPicture, Swatch, ThemeChoice};
 
 /// What the picker offers: the rasters the thumbnailer (and so the shell)
 /// decodes, and Zyme's own `.zyme`, flattened.
@@ -32,6 +38,7 @@ pub const PICTURES: [&str; 9] = ["png", "jpg", "jpeg", "webp", "gif", "tif", "ti
 pub struct Page {
     store: Option<Store>,
     pub background: Background,
+    pub theme: Theme,
     /// A change that couldn't be written; "" for none.
     pub notice: String,
 }
@@ -40,38 +47,65 @@ impl Page {
     /// The background as stored (the defaults with no store, or one that
     /// can't be read).
     pub fn new(store: Option<Store>) -> Page {
-        let background = store.as_ref().and_then(|store| store.read().ok()).map(|s| s.area(AREA)).unwrap_or_default();
-        Page { store, background, notice: String::new() }
+        let settings = store.as_ref().and_then(|store| store.read().ok()).unwrap_or_default();
+        Page { store, background: settings.area(AREA), theme: Theme::read(&settings), notice: String::new() }
+    }
+
+    /// The theme's ground: the colour until one is chosen.
+    pub fn ground(&self) -> Rgb {
+        self.theme.ground()
     }
 
     /// Changes the stored background: read afresh, `change` applied, written
     /// back. Without a store only the page changes.
     fn edit(&mut self, change: impl Fn(&mut Background)) -> io::Result<()> {
-        let Some(store) = &self.store else {
+        if self.store.is_none() {
             change(&mut self.background);
-            return Ok(());
+        } else if let Some(background) = self.write(AREA, "background", change)? {
+            self.background = background;
+        }
+        Ok(())
+    }
+
+    /// Changes an area of the store, read afresh: `change` applied to it,
+    /// written back, and the area as written returned (`None` without a
+    /// store).
+    fn write<T>(&mut self, area: &str, what: &str, change: impl Fn(&mut T)) -> io::Result<Option<T>>
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned + Default,
+    {
+        let Some(store) = &self.store else {
+            return Ok(None);
         };
         let mut written = None;
         let result = store.change(|settings| {
-            let mut background: Background = settings.area(AREA);
-            change(&mut background);
-            if settings.set_area(AREA, &background).is_ok() {
-                written = Some(background);
+            let mut value: T = settings.area(area);
+            change(&mut value);
+            if settings.set_area(area, &value).is_ok() {
+                written = Some(value);
             }
         });
         match result {
             Ok(_) => {
-                if let Some(background) = written {
-                    self.background = background;
-                }
                 self.notice.clear();
-                Ok(())
+                Ok(written)
             }
             Err(err) => {
-                self.notice = format!("Couldn't save the background: {err}");
+                self.notice = format!("Couldn't save the {what}: {err}");
                 Err(err)
             }
         }
+    }
+
+    /// One of the themes ([`THEMES`]), by its place in the list.
+    pub fn theme(&mut self, index: usize) -> io::Result<()> {
+        let Some(scheme) = THEMES.get(index) else { return Ok(()) };
+        if self.store.is_none() {
+            self.theme.choose(scheme);
+        } else if let Some(theme) = self.write(theme::AREA, "theme", |theme: &mut Theme| theme.choose(scheme))? {
+            self.theme = theme;
+        }
+        Ok(())
     }
 
     pub fn pick(&mut self, path: &Path) -> io::Result<()> {
@@ -91,11 +125,14 @@ impl Page {
 
     /// The colour typed or picked; text that isn't a colour changes nothing.
     pub fn colour(&mut self, text: &str) -> io::Result<bool> {
-        if zyme_settings::background::parse_hex(text).is_none() {
-            return Ok(false);
-        }
+        let Some(rgb) = parse_hex(text) else { return Ok(false) };
+        let ground = self.ground();
         self.edit(|background| {
-            background.choose_colour(text);
+            if rgb == ground {
+                background.follow_theme();
+            } else {
+                background.choose_colour(text);
+            }
         })?;
         Ok(true)
     }
@@ -114,11 +151,29 @@ impl Page {
     }
 }
 
-/// The swatches as the page draws them.
-pub fn swatches() -> Vec<Swatch> {
-    SWATCHES
+fn colour([r, g, b]: Rgb) -> slint::Color {
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
+/// The swatches as the page draws them, the theme's ground first.
+pub fn swatches(ground: Rgb) -> Vec<Swatch> {
+    zyme_settings::background::swatches(ground)
+        .into_iter()
+        .map(|rgb| Swatch { colour: colour(rgb), hex: hex(rgb).into() })
+        .collect()
+}
+
+/// The themes as the page draws them, the current one lit.
+pub fn themes(page: &Page) -> Vec<ThemeChoice> {
+    let current = page.theme.current();
+    THEMES
         .iter()
-        .map(|&[r, g, b]| Swatch { colour: slint::Color::from_rgb_u8(r, g, b), hex: hex([r, g, b]).into() })
+        .enumerate()
+        .map(|(index, scheme)| ThemeChoice {
+            name: scheme.name.into(),
+            colour: colour(scheme.ground),
+            current: current == Some(index),
+        })
         .collect()
 }
 
@@ -161,12 +216,16 @@ pub fn recent_rows(page: &Page, thumbs: &Thumbs) -> Vec<RecentPicture> {
 
 /// Puts the page's state into the window.
 pub fn show(app: &App, page: &Page, thumbs: &Thumbs) {
-    let [r, g, b] = page.background.rgb();
+    let ground = page.ground();
+    // Settings' own window takes the theme at once.
+    app.global::<crate::Theme>().set_ground(colour(ground));
+    app.set_themes(ModelRc::new(VecModel::from(themes(page))));
+    app.set_swatches(ModelRc::new(VecModel::from(swatches(ground))));
     app.set_background_mode(page.mode().into());
     app.set_background_fit(page.background.fit.name().into());
     app.set_background_logo(page.background.logo);
-    app.set_background_hex(page.background.hex().into());
-    app.set_background_colour(slint::Color::from_rgb_u8(r, g, b));
+    app.set_background_hex(page.background.hex(ground).into());
+    app.set_background_colour(colour(page.background.rgb(ground)));
     app.set_background_picture(
         page.background.picture.as_ref().map(|path| path.display().to_string()).unwrap_or_default().into(),
     );
@@ -217,7 +276,6 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>) {
             show(&app, &page.borrow(), &thumbs);
         }
     });
-    app.set_swatches(ModelRc::new(VecModel::from(swatches())));
     show(app, &page.borrow(), &thumbs);
     thumbnail_recent(app, &page.borrow(), &thumbs, &made);
 
@@ -238,6 +296,10 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>) {
     };
     let change = Rc::new(change);
 
+    app.on_theme_chosen({
+        let change = Rc::clone(&change);
+        move |index| change(&|page| page.theme(usize::try_from(index).unwrap_or(usize::MAX)))
+    });
     app.on_background_logo_set({
         let change = Rc::clone(&change);
         move |on| change(&|page| page.logo(on))

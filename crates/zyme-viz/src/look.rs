@@ -3,7 +3,8 @@
 //! saved in the board's `.zyme` (`zyme_format::BoardLook`).
 //!
 //! Each is `None` until it's set, so a board that never had one opens as
-//! boards always have (the canvas apps' dark pasteboard, no grid) and,
+//! boards always have (the theme's pasteboard, `Theme.pasteboard`, which
+//! follows the theme's ground, [219]; no grid) and,
 //! saved unchanged, writes no new fields. The grid follows the camera: it's
 //! board points, drawn under the pictures, and its spacing doubles as the
 //! view zooms out, so lines or dots never come closer than [`LEAST_GAP`]
@@ -20,8 +21,9 @@ use crate::camera::Camera;
 /// A board's colour, red, green and blue.
 pub type Rgb = [u8; 3];
 
-/// The canvas apps' pasteboard: every board before [141], and a board's
-/// background until one is chosen.
+/// The canvas apps' pasteboard grey: every board before [141], and the
+/// first swatch. A board's background until one is chosen is the theme's
+/// pasteboard, which the window has (`Look::background`).
 pub const GROUND: Rgb = [0x0e, 0x0e, 0x0f];
 
 /// The swatches offered, dark ground first: neutral greys from the
@@ -86,8 +88,9 @@ pub struct Look {
 }
 
 impl Look {
-    pub fn background(&self) -> Rgb {
-        self.background.unwrap_or(GROUND)
+    /// The background: `pasteboard` (the theme's) until one is chosen.
+    pub fn background(&self, pasteboard: Rgb) -> Rgb {
+        self.background.unwrap_or(pasteboard)
     }
 
     pub fn grid(&self) -> Grid {

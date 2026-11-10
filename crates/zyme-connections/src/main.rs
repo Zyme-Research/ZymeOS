@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use slint::{Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use zyme_io::{Config, Watch};
 
 use graph::{Graph, Node, Wire};
@@ -155,6 +155,8 @@ fn wire_view(points: &[Point], wire: &Wire) -> WireView {
 fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
+    // The theme init read, before the window shows (`zyme_app::theme`).
+    app.global::<Theme>().set_ground(zyme_app::ground());
     let connections = Connections::new(Config::open().map(Watch::new), Positions::path(), std::env::home_dir());
     app.set_node_width(layout::NODE_WIDTH);
     app.set_node_height(layout::NODE_HEIGHT);

@@ -147,3 +147,49 @@ fn the_keys_move_through_the_menus_and_hand_the_keyboard_back() {
     key(&hello, Key::Return);
     assert_eq!(hello.get_said(), "Chose reset.", "closed, Enter chooses nothing");
 }
+
+/// A colour as `#rrggbbaa`, to compare.
+fn hex(colour: slint::Color) -> String {
+    format!("#{:02x}{:02x}{:02x}{:02x}", colour.red(), colour.green(), colour.blue(), colour.alpha())
+}
+
+/// The theme's tokens on a window: ground, muted, pasteboard, line, wash,
+/// scrim.
+fn shades(hello: &Hello) -> [String; 6] {
+    let theme = hello.global::<super::Theme>();
+    [
+        theme.get_ground(),
+        theme.get_muted(),
+        theme.get_pasteboard(),
+        theme.get_line(),
+        theme.get_wash(),
+        theme.get_scrim(),
+    ]
+    .map(hex)
+}
+
+#[test]
+fn the_theme_init_read_paints_the_window_and_moves_every_shade() {
+    let hello = window();
+    // Grey, the default: the values from before themes ([218]).
+    let grey = ["#1a1a1aff", "#8f8f8aff", "#0e0e0eff", "#e9e9e338", "#e9e9e314", "#1a1a1ab8"];
+    assert_eq!(shades(&hello), grey);
+    assert_eq!(hello.global::<super::Theme>().get_ground(), zyme_app::theme::GREY);
+
+    // Research blue, read from a settings file as init reads the user's,
+    // and set on the window as main does.
+    let dir = std::env::temp_dir().join(format!("zyme-hello-theme-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch");
+    let file = dir.join("settings.json");
+    std::fs::write(&file, r##"{"theme": {"ground": "#0047ab"}}"##).expect("write");
+    zyme_app::theme::load_from(&file);
+    let _ = std::fs::remove_dir_all(&dir);
+    hello.global::<super::Theme>().set_ground(zyme_app::ground());
+    // The ground and its shades take the master's hue; the ink's don't move.
+    let blue = ["#0047abff", "#8f8f8aff", "#003699ff", "#e9e9e338", "#e9e9e314", "#0047abb8"];
+    assert_eq!(shades(&hello), blue);
+
+    // Grey again puts everything back.
+    hello.global::<super::Theme>().set_ground(zyme_app::theme::GREY);
+    assert_eq!(shades(&hello), grey);
+}

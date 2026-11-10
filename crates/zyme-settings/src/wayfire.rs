@@ -11,11 +11,12 @@
 //!
 //! Each area contributes to an [`Overlay`]: **single keys** merged into a
 //! section (`[core] close_top_view`), or **whole sections** that replace the
-//! base's or are added (`[output:HDMI-A-1]`). Four areas do: `"displays"`,
+//! base's or are added (`[output:HDMI-A-1]`). Five areas do: `"displays"`,
 //! one whole `[output:NAME]` section per output (`crate::displays`);
 //! `"input"`, single `[input]` keys (`crate::input`); `"keys"`, the binds as
 //! single keys where Wayfire reads each (`[command] binding_start`,
-//! `[core] close_top_view`…) and `[place] mode` (`crate::keys`); and
+//! `[core] close_top_view`…) and `[place] mode` (`crate::keys`); `"theme"`,
+//! the title bars' colours and `[core] background_color` (`crate::theme`); and
 //! `"wayfire"`, the raw passthrough, `{"<section>": {"<key>": value}}`, key
 //! by key. A new area adds its own in [`Overlay::from_settings`].
 //!
@@ -34,6 +35,7 @@ use crate::displays::Displays;
 use crate::input::Input;
 use crate::keys::Keys;
 use crate::store::{Follow, Settings, Stamp, Store};
+use crate::theme::Theme;
 
 /// The area whose section is laid over the ini as it stands.
 pub const PASSTHROUGH: &str = "wayfire";
@@ -78,6 +80,7 @@ impl Overlay {
         Displays::read(settings).contribute(&mut overlay);
         Input::read(settings).contribute(&mut overlay);
         Keys::read(settings).contribute(&mut overlay);
+        Theme::read(settings).contribute(&mut overlay);
         overlay.passthrough(settings);
         overlay
     }
@@ -415,6 +418,24 @@ mod tests {
         for untouched in ["workarounds", "decoration", "autostart", "command", "fast-switcher", "place"] {
             assert_eq!(section(&ini, untouched), section(BASE, untouched), "[{untouched}] is the base's");
         }
+    }
+
+    #[test]
+    fn the_theme_colours_the_title_bars_and_grey_is_the_base() {
+        use crate::theme::{AREA, GREY, RESEARCH_BLUE};
+        let themed = |scheme| {
+            let mut theme = Theme::default();
+            theme.choose(scheme);
+            let mut settings = Settings::default();
+            settings.set_area(AREA, &theme).expect("serialise");
+            generate(BASE, &settings)
+        };
+        assert_eq!(themed(&GREY), format!("{HEADER}{BASE}"), "Grey's colours are the base's own");
+        let blue = themed(&RESEARCH_BLUE);
+        let decoration = section(&blue, "decoration");
+        assert!(decoration.contains("\nactive_color = #0047abff\ninactive_color = #1354afff\n"), "{decoration}");
+        assert!(section(&blue, "core").contains("\nbackground_color = 0.000 0.278 0.671 1.0\n"));
+        assert_eq!(section(&blue, "autostart"), section(BASE, "autostart"));
     }
 
     #[test]

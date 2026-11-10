@@ -393,11 +393,13 @@ fn present(app: &App, viz: &Viz) {
     app.set_has_selection(board.has_selection());
     app.set_keys_open(viz.sheet);
     let look = board.look();
-    let [r, g, b] = look.background();
+    let pasteboard = app.global::<Theme>().get_pasteboard();
+    let background = look.background([pasteboard.red(), pasteboard.green(), pasteboard.blue()]);
+    let [r, g, b] = background;
     app.set_board_colour(slint::Color::from_rgb_u8(r, g, b));
-    app.set_background_hex(look::hex(look.background()).into());
+    app.set_background_hex(look::hex(background).into());
     app.set_grid(look.grid().index());
-    let [r, g, b, a] = look::grid_colour(look.background(), look.grid());
+    let [r, g, b, a] = look::grid_colour(background, look.grid());
     app.set_grid_colour(slint::Color::from_argb_u8(a, r, g, b));
     let drawn = (camera.clone(), look.grid());
     if viz.grid_drawn.borrow().as_ref() != Some(&drawn) {
@@ -753,6 +755,8 @@ fn main() -> ExitCode {
 fn run(board: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
+    // The theme init read, before the window shows (`zyme_app::theme`).
+    app.global::<Theme>().set_ground(zyme_app::ground());
     // Joining adds Viz's entry at the defaults the first time, and makes
     // its output folder.
     let (io, error) = match Config::open() {

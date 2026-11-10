@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-10 — Themes: the ground may take a hue, one of a short curated list
+
+*[219] (#366), the author's ruling of 10 November 2026, settling the main question of #311 ([183]). It bends Desktop language v0's "colour only where it carries meaning" (13 October 2026, below).*
+
+- **[decided]** **A theme is a master colour for the ground,** chosen in Settings from **a short list the author curates**, not freely: **Grey** (`#1a1a1a`, the default) and **Research blue** (`#0047AB`). Ink, muted and the alarm are the same in every theme; every shade of the ground keeps its lightness offset from the master and takes its hue. *The ground itself now carries a hue in Research blue: an exception the author chose, not a meaning.*
+- **[decided]** Every Zyme app, the shell and the title bars follow it; GTK apps, the terminal's palette and the installer don't. #311 stays open for a light scheme, type size and per-app overrides.
+- Routed to `core/app-feel.md` §2, `apps/settings.md` §2, `core/shell.md`, `components.md`.
+
+---
+
 ## 2026-11-10 — The 9 November ruminations: hardware tried, the server's levels, scan and print later
 
 *[198] (#331), writing up the author's rulings on ruminations #326 ([194]), #327 ([195]) and #328 ([196]), talked through on 9 November 2026. A change of order: scan and print leaves "Next".*

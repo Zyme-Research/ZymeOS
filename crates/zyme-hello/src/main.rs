@@ -5,7 +5,7 @@
 //! boot test). `zyme-hello --window` also opens a window with the same list,
 //! which is how the shell's start menu launches it.
 
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
 
@@ -39,6 +39,8 @@ fn main() -> Result<(), slint::PlatformError> {
 
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let hello = Hello::new()?;
+    // The theme init read, before the window shows.
+    hello.global::<Theme>().set_ground(zyme_app::ground());
     hello.set_version(version.into());
     let lines: Vec<SharedString> = lines.into_iter().map(SharedString::from).collect();
     hello.set_adapters(ModelRc::new(VecModel::from(lines)));

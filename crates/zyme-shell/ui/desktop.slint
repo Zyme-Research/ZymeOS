@@ -9,7 +9,8 @@ import { StartMenu } from "start-menu.slint";
 import { DesktopIcons } from "desktop-icons.slint";
 import { Wallpaper } from "wallpaper.slint";
 
-export { AppEntry, DesktopItem, ShellState }
+// Theme too, so Rust can set the theme's ground ([219]).
+export { AppEntry, DesktopItem, ShellState, Theme }
 export { WallpaperPanel, BarPanel, TaskbarPanel, MenuPanel } from "panels.slint";
 
 export component Desktop inherits Window {

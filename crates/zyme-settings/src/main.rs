@@ -112,6 +112,8 @@ fn rows(facts: Vec<about::Fact>) -> ModelRc<AboutRow> {
 /// read.
 fn window() -> Result<App, slint::PlatformError> {
     let app = App::new()?;
+    // The theme init read, before the window shows (`zyme_app::theme`).
+    app.global::<Theme>().set_ground(zyme_app::ground());
     let areas: Vec<Area> = AREAS.iter().map(|(id, name)| Area { id: (*id).into(), name: (*name).into() }).collect();
     app.set_areas(ModelRc::new(VecModel::from(areas)));
     app.set_about(rows(about::placeholders()));

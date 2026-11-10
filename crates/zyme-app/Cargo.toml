@@ -1,6 +1,6 @@
 [package]
 name = "zyme-app"
-version = "0.16.0"
+version = "0.17.0"
 description = "What every Zyme app shares: the desktop language as a Slint library, the fonts, and window setup"
 edition.workspace = true
 license.workspace = true
@@ -18,6 +18,11 @@ futures-channel.workspace = true
 # pick_file's fallback where zyme-files isn't installed: the XDG portal on
 # Linux, the native dialog on macOS and Windows.
 rfd = "0.17"
+# init reads the theme from <config>/zyme/settings.json's "theme" area, as
+# zyme_settings::Store finds it (zyme-settings links this crate, so it can't
+# be linked back).
+serde_json.workspace = true
+dirs.workspace = true
 # Only for its build-script metadata: Slint's Qt backend finds Qt through
 # qttypes (`links = "qt"`), and qttypes tells the crates that depend on it
 # whether it found Qt (DEP_QT_FOUND). build.rs reads that, so `init` knows

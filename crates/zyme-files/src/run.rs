@@ -6,6 +6,8 @@ use crate::*;
 pub(crate) fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
+    // The theme init read, before the window shows (`zyme_app::theme`).
+    app.global::<Theme>().set_ground(zyme_app::ground());
 
     let choosing = options.picking || options.saving;
     let picking = if options.saving {

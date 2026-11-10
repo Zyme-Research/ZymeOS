@@ -4,6 +4,8 @@
 // where nodes were put; this file only draws it and reports the pointer:
 // a node dragged, a node let go, empty space dragged to pan.
 import { Theme, AppWindow } from "@zyme/theme.slint";
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
 import { ZButton } from "@zyme/controls.slint";
 
 // A node, at its place in the graph (before the pan).

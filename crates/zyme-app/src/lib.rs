@@ -10,7 +10,7 @@
 //! `@zyme/canvas.slint` the canvas on screen for the apps on `zyme-canvas`
 //! (`CanvasView`, filled through its `CanvasState` by
 //! `zyme_canvas::canvas_glue!`). The Rust side is
-//! [`init`], and [`pick_file`],
+//! [`init`] and the theme it reads ([`ground`], [`theme`]), and [`pick_file`],
 //! [`pick_folder`] and [`save_file`], which open Zyme's file browser
 //! (`zyme-files`) to choose.
 //!
@@ -124,6 +124,9 @@ use slint::PlatformError;
 
 #[cfg(feature = "qt")]
 mod qt;
+pub mod theme;
+
+pub use theme::ground;
 
 /// Prepares the windowing platform for a Zyme app. Call it first in `main`,
 /// before any window exists.
@@ -139,7 +142,11 @@ mod qt;
 /// `app_id` is the app's package name, which is also its binary and its
 /// `.desktop` file name: pass `env!("CARGO_PKG_NAME")`. The shell's taskbar
 /// matches windows to start-menu entries by it.
+///
+/// It also reads the theme Settings keeps ([`theme`]), which the app gives
+/// its window before it shows: `app.global::<Theme>().set_ground(zyme_app::ground())`.
 pub fn init(app_id: &str) -> Result<(), PlatformError> {
+    theme::load();
     #[cfg(feature = "qt")]
     let init = qt::init;
     #[cfg(not(feature = "qt"))]

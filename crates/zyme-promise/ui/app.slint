@@ -7,6 +7,8 @@
 // opens the Keys sheet. Every key-down goes to Rust's one dispatcher
 // (src/keys.rs); a control with a key names it on hover.
 import { Theme, AppWindow } from "@zyme/theme.slint";
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
 import { ZButton, ZKeysSheet, ZSlider } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 

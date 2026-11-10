@@ -236,6 +236,23 @@ impl Surfaces {
         }
     }
 
+    /// Every component's own copy of the `Theme` global, as [`each`] does
+    /// the state.
+    ///
+    /// [`each`]: Surfaces::each
+    fn each_theme(&self, apply: impl Fn(Theme<'_>)) {
+        match self {
+            Self::Window(desktop) => apply(desktop.global()),
+            #[cfg(target_os = "linux")]
+            Self::Panels { wallpaper, bar, taskbar, menu, .. } => {
+                apply(wallpaper.global());
+                apply(bar.global());
+                apply(taskbar.global());
+                apply(menu.global());
+            }
+        }
+    }
+
     fn each(&self, apply: impl Fn(ShellState<'_>)) {
         match self {
             Self::Window(desktop) => apply(desktop.global()),
@@ -338,6 +355,8 @@ struct Shell {
     /// and where pictures go to be decoded and fitted.
     wallpaper: RefCell<wallpaper::Follower>,
     wallpaper_wanted: Cell<u64>,
+    /// The theme's ground the windows were last given ([219]).
+    ground: Cell<Option<[u8; 3]>>,
     wallpaper_worker: mpsc::Sender<wallpaper::Request>,
     /// Power off or Restart, confirmed: running while the windows close.
     ending: Timer,
@@ -708,12 +727,19 @@ impl Shell {
         }
     }
 
-    /// On a short tick: a changed background (or, for a picture, screen
-    /// size, or the logo) is drawn at once when it's a colour, and sent to
-    /// the worker when it's a picture to decode.
+    /// On a short tick: a changed theme repaints every surface at once,
+    /// and a changed background (or, for a picture, screen size, or the
+    /// logo) is drawn at once when it's a colour, and sent to the worker
+    /// when it's a picture to decode.
     fn follow_wallpaper(&self) {
         let size = self.surfaces.screen_size();
-        let Some(request) = self.wallpaper.borrow_mut().poll(size) else { return };
+        let polled = self.wallpaper.borrow_mut().poll(size);
+        let ground = self.wallpaper.borrow().ground();
+        if self.ground.replace(Some(ground)) != Some(ground) {
+            let [r, g, b] = ground;
+            self.surfaces.each_theme(|theme| theme.set_ground(slint::Color::from_rgb_u8(r, g, b)));
+        }
+        let Some(request) = polled else { return };
         self.wallpaper_wanted.set(request.generation);
         match &request.drawn.ground {
             zyme_settings::background::Ground::Picture { .. } => {
@@ -1023,6 +1049,7 @@ fn main() -> Result<(), PlatformError> {
         desktop: RefCell::new(icons),
         wallpaper: RefCell::new(wallpaper::Follower::new(zyme_settings::Store::open())),
         wallpaper_wanted: Cell::new(0),
+        ground: Cell::new(None),
         wallpaper_worker,
         ending: Timer::default(),
     });

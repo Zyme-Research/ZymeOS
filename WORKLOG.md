@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [219] #366 — Settings: two themes, Grey and Research blue, every shade shifted from the master colour (2026-11-10)
+What: a theme is the ground's master colour, Grey `#1a1a1a` or Research blue `#0047ab`, chosen at the top of Settings ▸ Background and kept as `settings.json`'s `theme` area; `zyme_app::init` reads it and every Zyme app sets it on its window before showing, the shell and Settings follow at once, the title bars through the Wayfire config, the plain background and Viz's default board follow the theme. Closes #366.
+Where: feature/219-two-themes
+Choices:
+- The area stores the master itself, `{"ground": "#0047ab"}`, not a name: readers (`zyme_app`, the shell, the session) just parse a colour and only Settings holds the list (`zyme_settings::theme::THEMES`); zyme-app has its own small reader (serde_json, dirs), since zyme-settings links zyme-app. Offsets stay [218]'s Oklch bindings in `Theme`, which keep Grey's values exactly.
+- Not "no code of its own": Slint gives each window its own copy of a global and exposes to Rust only globals the main `.slint` exports (an `AppWindow` property isn't generated for the app), so every app's main file gained `export { Theme }` and `main` one line, `app.global::<Theme>().set_ground(zyme_app::ground())`; the template has both. Apps follow on next open.
+- Settings: a THEME section (swatch and name for each, current lit) at the top of the Background page, which now scrolls like Input's; picking the theme's own ground as the background colour leaves the colour unchosen so it keeps following the theme. The session's generator sets `[decoration] active_color`/`inactive_color` (the ground, and ink at 8% over it) and `[core] background_color` only when a theme is stored; Grey's equal the base's line for line.
+- Viz's unset board is the window's `Theme.pasteboard`, so under Grey it is `#0e0e0e`, one step from the old `#0e0e0f` (as Z's moved in [218]).
+- Bumped zyme-app 0.17.0, zyme-settings 0.13.0, zyme-shell 0.15.0, zyme-viz 0.3.0; zyme-session's own code is unchanged (its generator is zyme-settings'), and the other apps' one line isn't bumped. Not seen in a live session or the VM; muted on Research blue is 2.6:1.
+Files: crates/zyme-app/{Cargo.toml,src/lib.rs,src/theme.rs,ui/theme.slint}, crates/zyme-settings/{src/theme.rs,src/background.rs,src/background_page.rs,src/wayfire.rs,src/tests.rs,ui/app.slint}, crates/zyme-shell/{src/main.rs,src/wallpaper.rs,ui/desktop.slint}, crates/zyme-viz/{src/look.rs,src/main.rs,ui/app.slint}, every app's main and app.slint, build/template/, crates/zyme-session/wayfire.ini, core/app-feel.md, apps/settings.md, core/shell.md, components.md, decisions-log.md
+
 ## [216] #363 — Session: Super opens the start menu (2026-11-10)
 What: tapping Super alone opens and closes the start menu (`binding_start = <ctrl> KEY_SPACE | <super>`); Ctrl+Space still does, and every Super+key combo is unchanged. Settings ▸ Windows & keys lists it as "Start menu (second key)", "Super", under the same clash check. Closes #363.
 Where: fix/216-super-start-menu

@@ -4,6 +4,9 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZMenuBar } from "@zyme/controls.slint";
 
+// So Rust can set the theme's ground (`zyme_app::theme`).
+export { Theme }
+
 export component Hello inherits AppWindow {
     in property <string> version;
     in property <[string]> adapters;

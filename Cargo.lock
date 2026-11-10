@@ -7010,10 +7010,11 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "arboard",
  "crossbeam-utils",
+ "dirs",
  "futures-channel",
  "half",
  "image",
@@ -7022,6 +7023,7 @@ dependencies = [
  "rfd",
  "scopeguard",
  "serde",
+ "serde_json",
  "slint",
  "smithay-client-toolkit",
 ]
@@ -7224,7 +7226,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-shell"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7280,7 +7282,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-viz"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "futures-channel",

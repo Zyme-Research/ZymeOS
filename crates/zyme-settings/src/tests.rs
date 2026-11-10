@@ -1170,7 +1170,7 @@ mod background {
 
     use slint::Model;
     use zyme_settings::Store;
-    use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground};
+    use zyme_settings::background::{AREA, Background, Drawn, Fit, GROUND, Ground};
 
     use super::*;
     use crate::background_page::{Page, attach};
@@ -1214,26 +1214,26 @@ mod background {
         assert_eq!(page.mode(), "picture");
         page.fit("tile").expect("fit");
         assert_eq!(
-            scratch.stored().drawn().ground,
+            scratch.stored().drawn(GROUND).ground,
             Ground::Picture { path: "/pictures/dunes.jpg".into(), fit: Fit::Tile, colour: [0x1a, 0x1a, 0x1a] }
         );
 
         assert!(page.colour("#2A2A28").expect("colour"));
         assert_eq!(page.mode(), "colour");
-        assert_eq!(scratch.stored().drawn().ground, Ground::Colour([0x2a, 0x2a, 0x28]));
+        assert_eq!(scratch.stored().drawn(GROUND).ground, Ground::Colour([0x2a, 0x2a, 0x28]));
         assert!(!page.colour("teal").expect("not a colour"), "not a colour: nothing changes");
-        assert_eq!(scratch.stored().hex(), "#2a2a28");
+        assert_eq!(scratch.stored().hex(GROUND), "#2a2a28");
 
         // A recent picture again: the colour stays as its ground.
         page.recent(1).expect("recent");
         assert_eq!(
-            scratch.stored().drawn().ground,
+            scratch.stored().drawn(GROUND).ground,
             Ground::Picture { path: "/pictures/sea.png".into(), fit: Fit::Tile, colour: [0x2a, 0x2a, 0x28] }
         );
         assert_eq!(scratch.stored().recent, [PathBuf::from("/pictures/sea.png"), PathBuf::from("/pictures/dunes.jpg")]);
 
         page.logo(false).expect("logo");
-        assert!(!scratch.stored().drawn().logo, "the logo off over the picture");
+        assert!(!scratch.stored().drawn(GROUND).logo, "the logo off over the picture");
         assert_eq!(page.mode(), "picture");
         assert_eq!(Page::new(Some(scratch.store())).background, page.background, "it reads back as written");
     }
@@ -1270,7 +1270,7 @@ mod background {
         app.invoke_background_colour_chosen("#3d3f3b".into());
         assert_eq!(app.get_background_mode(), "colour");
         assert_eq!(app.get_background_hex(), "#3d3f3b");
-        assert_eq!(scratch.stored().drawn().ground, Ground::Colour([0x3d, 0x3f, 0x3b]));
+        assert_eq!(scratch.stored().drawn(GROUND).ground, Ground::Colour([0x3d, 0x3f, 0x3b]));
         app.invoke_background_recent(0);
         assert_eq!(app.get_background_mode(), "picture");
 
@@ -1281,9 +1281,40 @@ mod background {
         assert!(!scratch.stored().logo);
         assert_eq!(app.get_background_mode(), "picture", "the picture stays");
         app.invoke_background_colour_chosen("#3d3f3b".into());
-        assert_eq!(scratch.stored().drawn(), Drawn { ground: Ground::Colour([0x3d, 0x3f, 0x3b]), logo: false });
+        assert_eq!(scratch.stored().drawn(GROUND), Drawn { ground: Ground::Colour([0x3d, 0x3f, 0x3b]), logo: false });
         app.invoke_background_logo_set(true);
-        assert_eq!(scratch.stored().drawn(), Drawn { ground: Ground::Colour([0x3d, 0x3f, 0x3b]), logo: true });
+        assert_eq!(scratch.stored().drawn(GROUND), Drawn { ground: Ground::Colour([0x3d, 0x3f, 0x3b]), logo: true });
+    }
+
+    #[test]
+    fn a_theme_chosen_paints_settings_at_once_and_the_plain_background_follows() {
+        use zyme_settings::theme::{self, RESEARCH_BLUE, Theme};
+        let scratch = Scratch::new("theme");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        let blue = slint::Color::from_rgb_u8(0x00, 0x47, 0xab);
+        let names: Vec<_> = app.get_themes().iter().map(|t| (t.name.to_string(), t.current)).collect();
+        assert_eq!(names, [("Grey".to_owned(), true), ("Research blue".to_owned(), false)], "absent is Grey");
+        assert_eq!(app.global::<crate::Theme>().get_ground(), slint::Color::from_rgb_u8(0x1a, 0x1a, 0x1a));
+
+        app.invoke_theme_chosen(1);
+        let stored: Theme = scratch.store().read().expect("read").area(theme::AREA);
+        assert_eq!(stored.ground(), RESEARCH_BLUE.ground, "written at once");
+        assert!(app.get_themes().row_data(1).is_some_and(|t| t.current), "and lit");
+        assert_eq!(app.global::<crate::Theme>().get_ground(), blue, "Settings itself is blue now");
+        assert_eq!(app.get_background_hex(), "#0047ab", "the plain background is the theme's ground");
+        assert_eq!(app.get_swatches().row_data(0).map(|s| s.hex), Some("#0047ab".into()));
+        assert!(!scratch.store().read().expect("read").areas().contains_key(AREA), "no colour was chosen");
+
+        // The theme's own ground, picked as the colour, stays the theme's.
+        app.invoke_background_colour_chosen("#0047ab".into());
+        assert_eq!(scratch.stored().colour, None);
+        // A colour of one's own stays, through a change of theme.
+        app.invoke_background_colour_chosen("#3d3f3b".into());
+        app.invoke_theme_chosen(0);
+        assert_eq!(app.global::<crate::Theme>().get_ground(), slint::Color::from_rgb_u8(0x1a, 0x1a, 0x1a));
+        assert_eq!(app.get_background_hex(), "#3d3f3b");
     }
 }
 
