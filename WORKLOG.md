@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [199] #332 — Image: SANE and CUPS in zyme-desktop, untested (2026-11-10)
+What: `zyme-desktop` 0.8.0 depends on `cups`, `ipp-usb`, `sane-utils` and `sane-airscan` (driverless printing and scanning), and `user` is in `lpadmin` and `scanner` on the live ISO and after an install; no Zyme interface. `core/distro.md`'s leaning is now [decided], with how to check by hand and a size estimate. Closes #332.
+Where: fix/199-sane-cups
+Choices:
+- Package set: the four the Spec names, all confirmed in a `debian:trixie` container (cups 2.4.10, ipp-usb 0.9.23, sane-utils 1.3.1, sane-airscan 0.99.35); no `printer-driver-*`. `libsane1`'s full backend set comes as a hard dependency. About 90 MiB installed (62 packages, simulated against an approximation of the image), an estimate, not a measured ISO.
+- Live groups: `build/live/config/includes.chroot_after_packages/etc/live/config.conf.d/zyme.conf` appends `lpadmin` to live-config's `LIVE_USER_DEFAULT_GROUPS` (sourced after its defaults in 11.0.5's `init-config.sh`), rather than a `user-default-groups=` boot option that would restate the whole list. `scanner` is already in live-config's list.
+- Installed groups: `setup-target` adds `lpadmin` to its list (`scanner` was there, but the group didn't exist until now) and deletes that live-config file from the target. No `zyme-installer` version bump: one group and a cleanup.
+- CUPS's web interface stays as Debian ships it, on `localhost:631` only; its admin pages ask for a password `user` hasn't got, while a terminal's `/usr/sbin/lpadmin` doesn't.
+- Checked on paper only: maintainer scripts and live-config read from trixie's packages, `setup-target` syntax-checked. No ISO built; the VM's Done-when (`lpstat -t`, `scanimage -L` as `user`) and real hardware are the author's.
+Files: build/meta/zyme-desktop/DEBIAN/control, build/meta/zyme-installer/usr/lib/zyme-installer/setup-target, build/live/config/includes.chroot_after_packages/etc/live/config.conf.d/zyme.conf, core/distro.md, CONTEXT.md, components.md, WORKLOG.md
+
 ## [198] #331 — Docs: a hardware-tried table, the server's levels as a leaning, scan and print moved to Later (2026-11-10)
 What: the author's 9 November rulings written in: a "Hardware tried" table in `core/distro.md`, the server's levels as a [leaning] (§4.7) and RunPod as an [idea] (§4.10), scan and print moved to Later in §8. Ruminations closed: #326 ([194]; spawned #330, #331, #333), #327 ([195]; #331), #328 ([196]; #331, #332). Closes #331.
 Where: fix/198-docs-hardware-server

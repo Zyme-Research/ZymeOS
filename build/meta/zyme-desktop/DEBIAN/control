@@ -1,15 +1,16 @@
 Package: zyme-desktop
-Version: 0.7.0
+Version: 0.8.0
 Architecture: all
 Section: metapackages
 Priority: optional
 Maintainer: stewrat
-Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-look, zyme-viz, zyme-hello, zyme-brush-designer, zyme-promise, zyme-z, zyme-shotgun, zyme-matte, zyme-connections, zyme-settings, mousepad, systemd-timesyncd
+Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-look, zyme-viz, zyme-hello, zyme-brush-designer, zyme-promise, zyme-z, zyme-shotgun, zyme-matte, zyme-connections, zyme-settings, mousepad, systemd-timesyncd, cups, ipp-usb, sane-utils, sane-airscan
 Description: Zyme OS desktop (metapackage)
  Installs the Zyme session (Wayfire with the Zyme shell), the Zyme apps,
  Settings, the terminal (foot, themed) and the text editor (mousepad, listed
  in the start menu as Text Editor), with mousepad dark in Zyme's fonts: a
  GTK theme (Adwaita-dark in Zyme's ground and ink), GTK settings and
- gsettings defaults, and systemd-timesyncd, which sets the clock from the
- network.
+ gsettings defaults, systemd-timesyncd, which sets the clock from the
+ network, and printing and scanning: CUPS and SANE with driverless support
+ for modern USB and network printers and scanners (ipp-usb, sane-airscan).
  The ISO recipe names only this package.

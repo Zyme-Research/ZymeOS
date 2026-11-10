@@ -8,16 +8,21 @@ set -eu
 USER_NAME=user
 
 # The fixed user, in sudo and the groups live-config gives the live user
-# (those that exist here). No password: it logs in by itself on tty1, and
-# sudo doesn't ask (below). `sudo passwd user` sets one for SSH or tty2.
+# (those that exist here), plus lpadmin, as the live ISO adds it
+# (/etc/live/config.conf.d/zyme.conf), so printers are set up without a
+# password. No password: it logs in by itself on tty1, and sudo doesn't ask
+# (below). `sudo passwd user` sets one for SSH or tty2.
 if ! id "$USER_NAME" >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash --comment "Zyme" "$USER_NAME"
 fi
 groups=""
-for group in sudo audio cdrom dip floppy video plugdev netdev powerdev scanner bluetooth debian-tor; do
+for group in sudo audio cdrom dip floppy video plugdev netdev powerdev scanner bluetooth debian-tor lpadmin; do
   getent group "$group" >/dev/null && groups="${groups:+$groups,}$group"
 done
 usermod -a -G "$groups" "$USER_NAME"
+# live-config is gone from the target; so is the file it read the groups from.
+rm -f /etc/live/config.conf.d/zyme.conf
+rmdir --ignore-fail-on-non-empty /etc/live/config.conf.d /etc/live 2>/dev/null || true
 printf '%s ALL=(ALL:ALL) NOPASSWD: ALL\n' "$USER_NAME" > /etc/sudoers.d/zyme
 chmod 0440 /etc/sudoers.d/zyme
 
