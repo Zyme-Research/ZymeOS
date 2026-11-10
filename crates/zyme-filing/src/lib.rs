@@ -18,8 +18,13 @@
 //! its own ([149]), so the desktop, Look, Viz and Z link no app. Pull,
 //! fetching pictures from the server, stays in the app: Files is the one
 //! program that links an HTTP client.
+//!
+//! And the drives plugged in (`drives`, [192]): listed, mounted and ejected
+//! through udisks on Linux, the platform's thin layer, so Files and the
+//! session's automounter (`zyme-session --follow`) share it.
 
 pub mod clipboard;
+pub mod drives;
 pub mod lineage;
 pub mod listing;
 pub mod look;

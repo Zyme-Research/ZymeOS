@@ -34,6 +34,12 @@ pub(crate) struct Panes {
     pub(crate) places: Places,
     /// The sidebar's sections folded away.
     pub(crate) folded: Folded,
+    /// The drives plugged in, for DRIVES (browsing and picking alike), and
+    /// whether the tick follows them (the window, not the tests); the same
+    /// model every time.
+    pub(crate) drives: drives::Watch,
+    pub(crate) follow_drives: bool,
+    pub(crate) drive_rows: Rc<VecModel<DriveRow>>,
 }
 
 impl Panes {
@@ -64,6 +70,9 @@ impl Panes {
             elsewhere_rows: Rc::new(VecModel::default()),
             places,
             folded: Folded::default(),
+            drives: drives::Watch::new(),
+            follow_drives: false,
+            drive_rows: Rc::new(VecModel::default()),
         }
     }
 
@@ -143,6 +152,7 @@ impl Panes {
             places_folded: self.folded.places,
             elsewhere_folded: self.folded.elsewhere,
             tags_folded: self.folded.tags,
+            drives_folded: self.folded.drives,
             other: self.saved.as_ref().map(|saved| saved.other.clone()).unwrap_or_default(),
             ..Settings::default()
         };
@@ -170,6 +180,7 @@ impl Panes {
                 places: settings.places_folded,
                 elsewhere: settings.elsewhere_folded,
                 tags: settings.tags_folded,
+                drives: settings.drives_folded,
             };
         }
         self.keep_places(remembered.and_then(|settings| settings.places.clone()));
@@ -271,6 +282,7 @@ impl Panes {
             "places" => &mut self.folded.places,
             "elsewhere" => &mut self.folded.elsewhere,
             "tags" => &mut self.folded.tags,
+            "drives" => &mut self.folded.drives,
             _ => return,
         };
         *folded = !*folded;
@@ -310,11 +322,92 @@ impl Panes {
         if assigned {
             self.restyle();
         }
+        let plugged = self.follow_drives && self.drives.poll().is_some();
         let changed = self.panes.iter_mut().fold(false, |any, pane| pane.follow_disk() | any);
         if changed {
             self.inspector.forget();
         }
-        changed || listed || assigned
+        changed || listed || assigned || plugged
+    }
+
+    /// A drive in DRIVES clicked: opened in the active pane when it's
+    /// mounted; else it's to be mounted, which takes a moment, and is
+    /// returned for that.
+    pub(crate) fn go_drive(&mut self, index: usize) -> Option<Drive> {
+        let drive = self.drives.drives().get(index).cloned()?;
+        let pane = self.active_mut();
+        match &drive.mount {
+            Some(mount) => {
+                pane.open_dir(mount, true);
+                None
+            }
+            None => {
+                pane.note = format!("mounting {}…", drive.name);
+                Some(drive)
+            }
+        }
+    }
+
+    /// A mount finished: the drives listed again, and the drive opened in
+    /// the active pane, or why it couldn't be mounted.
+    pub(crate) fn mounted(&mut self, result: Result<PathBuf, String>) {
+        self.drives.rescan();
+        let pane = self.active_mut();
+        match result {
+            Ok(mount) => {
+                pane.open_dir(&mount, true);
+            }
+            Err(err) => pane.error = err,
+        }
+    }
+
+    /// Eject beside drive `index`: it and every drive listed now, for the
+    /// work off the UI thread. A pane showing anything on its disk leaves
+    /// first (for where it starts), so Files holds nothing open there.
+    pub(crate) fn eject_target(&mut self, index: usize) -> Option<(Drive, Vec<Drive>)> {
+        let all = self.drives.drives().to_vec();
+        let drive = all.get(index).filter(|drive| drive.mounted()).cloned()?;
+        let on_disk: Vec<&Drive> = all.iter().filter(|other| other.disk == drive.disk).collect();
+        for pane in &mut self.panes {
+            if pane.in_folder() && on_disk.iter().any(|other| other.holds(&pane.dir)) {
+                let choosing = pane.picking.is_some();
+                pane.start_at(None, choosing);
+            }
+        }
+        self.active_mut().note = format!("ejecting {}…", drive.name);
+        Some((drive, all))
+    }
+
+    /// An eject finished: the drives listed again, and whether it can be
+    /// pulled out.
+    pub(crate) fn ejected(&mut self, drive: &Drive, result: Result<(), String>) {
+        self.drives.rescan();
+        let pane = self.active_mut();
+        match result {
+            Ok(()) if drive.removable => pane.note = format!("{} can be unplugged", drive.name),
+            Ok(()) => pane.note = format!("{} is unmounted", drive.name),
+            Err(err) => pane.error = err,
+        }
+    }
+
+    /// DRIVES' rows, the active pane's drive marked.
+    pub(crate) fn present_drives(&mut self, app: &App) {
+        let pane = self.active();
+        let rows: Vec<DriveRow> = self
+            .drives
+            .drives()
+            .iter()
+            .map(|drive| DriveRow {
+                name: drive.name.as_str().into(),
+                current: pane.in_folder() && drive.mount.as_deref() == Some(pane.dir.as_path()),
+                mounted: drive.mounted(),
+            })
+            .collect();
+        if !self.drive_rows.iter().eq(rows.iter().cloned()) {
+            self.drive_rows.set_vec(rows);
+        }
+        app.set_drives(ModelRc::from(Rc::clone(&self.drive_rows)));
+        app.set_drives_open(!self.folded.drives);
     }
 
     /// `io.json` changed: every pane's rows and places are made again, with
@@ -527,6 +620,7 @@ impl Panes {
         }
         app.set_tags(ModelRc::from(Rc::clone(&self.tag_rows)));
         self.present_roles(app);
+        self.present_drives(app);
         app.set_places_open(!self.folded.places);
         app.set_elsewhere_open(!self.folded.elsewhere);
         app.set_tags_open(!self.folded.tags);

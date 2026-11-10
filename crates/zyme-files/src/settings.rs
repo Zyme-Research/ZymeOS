@@ -49,6 +49,8 @@ pub(crate) struct Settings {
     pub(crate) elsewhere_folded: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) tags_folded: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) drives_folded: bool,
     #[serde(flatten)]
     pub(crate) other: serde_json::Map<String, serde_json::Value>,
 }
@@ -59,6 +61,7 @@ pub(crate) struct Folded {
     pub(crate) places: bool,
     pub(crate) elsewhere: bool,
     pub(crate) tags: bool,
+    pub(crate) drives: bool,
 }
 
 pub(crate) fn default_size() -> u32 {
@@ -78,6 +81,7 @@ impl Default for Settings {
             places_folded: false,
             elsewhere_folded: false,
             tags_folded: false,
+            drives_folded: false,
             other: serde_json::Map::new(),
         }
     }

@@ -723,16 +723,16 @@ fn every_sidebar_heading_folds_its_section_and_it_is_remembered() {
     let (send, _receive) = futures_channel::mpsc::unbounded();
     let mut panes = Panes::new(browser_at(&scratch.0.join("here"), Vec::new()), send);
     panes.settings = Some(path.clone());
-    for section in ["places", "elsewhere", "tags", "nothing"] {
+    for section in ["places", "elsewhere", "tags", "drives", "nothing"] {
         panes.toggle_section(section);
     }
     panes.remember();
     let saved = Settings::load(&path).expect("saved");
-    assert!(saved.places_folded && saved.elsewhere_folded && saved.tags_folded);
+    assert!(saved.places_folded && saved.elsewhere_folded && saved.tags_folded && saved.drives_folded);
     let (send, _receive) = futures_channel::mpsc::unbounded();
     let mut next = Panes::new(browser_at(&scratch.0.join("here"), Vec::new()), send);
     next.recall(Some(&saved));
-    assert_eq!(next.folded, Folded { places: true, elsewhere: true, tags: true });
+    assert_eq!(next.folded, Folded { places: true, elsewhere: true, tags: true, drives: true });
     next.toggle_section("tags");
     assert!(!next.snapshot().tags_folded);
 }
@@ -2469,4 +2469,63 @@ fn roles_are_only_in_your_own_folders_and_never_in_the_pickers() {
     assert_eq!(badges_of(&ui, "Promise"), Default::default());
     assert!(!ui.app.get_io_menu());
     assert!(!ui.app.get_info_io());
+}
+
+/// DRIVES ([192]), here in a picker, since the pickers show the drives too:
+/// a mounted drive under its label with "eject" beside it, an internal
+/// disk not mounted muted; a click opens the one and asks for the other to
+/// be mounted; Eject takes a pane off the drive before it's unmounted.
+/// Nothing is mounted or ejected: the drives are given, not listed.
+#[test]
+fn drives_show_in_the_sidebar_open_and_leave_before_ejecting() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("drives", &["SCANS/scan.png"], &["Zyme", "SCANS/inner"]);
+    let (zyme, mount) = (scratch.0.join("Zyme"), scratch.0.join("SCANS"));
+    let drive = |device: &str, name: &str, at: Option<&Path>, removable: bool| Drive {
+        device: PathBuf::from(device),
+        disk: PathBuf::from(device.trim_end_matches(|c: char| c.is_ascii_digit())),
+        name: name.to_owned(),
+        fs: "vfat".to_owned(),
+        mount: at.map(Path::to_owned),
+        removable,
+    };
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut picker = Browser::new(Some(Pick::File(Vec::new())), Thumbnailer::new(send));
+    picker.zyme = Some(zyme.clone());
+    assert!(picker.open_dir(&zyme, false));
+    let ui = Window::new(picker);
+    ui.app.set_picking(true);
+    let stick = drive("/dev/sdb1", "SCANS", Some(&mount), true);
+    let windows = drive("/dev/nvme0n1p4", "4.0 TB drive", None, false);
+    ui.ctx.with(|panes| _ = panes.drives.update(vec![stick.clone(), windows.clone()]));
+
+    let rows: Vec<DriveRow> = ui.app.get_drives().iter().collect();
+    let shown: Vec<(&str, bool)> = rows.iter().map(|row| (row.name.as_str(), row.mounted)).collect();
+    assert_eq!(shown, [("SCANS", true), ("4.0 TB drive", false)]);
+    assert!(ElementHandle::find_by_accessible_label(&ui.app, "eject SCANS").next().is_some());
+    assert!(ElementHandle::find_by_accessible_label(&ui.app, "eject 4.0 TB drive").next().is_none());
+
+    // The mounted drive opens in the pane, marked; the other is to be
+    // mounted, said in the bottom bar while it is.
+    ui.ctx.with(|panes| assert!(panes.go_drive(0).is_none()));
+    assert_eq!(ui.ctx.panes.borrow().active().dir, mount);
+    assert!(ui.app.get_drives().row_data(0).is_some_and(|row| row.current));
+    let mut asked = None;
+    ui.ctx.with(|panes| asked = panes.go_drive(1));
+    assert_eq!(asked, Some(windows));
+    assert_eq!(ui.ctx.panes.borrow().active().note, "mounting 4.0 TB drive…");
+
+    // Eject from inside a folder on the drive: the pane goes back to where
+    // it starts first, and the drive is handed over to be ejected.
+    ui.ctx.act(|b| _ = b.open_dir(&mount.join("inner"), true));
+    let mut ejecting = None;
+    ui.ctx.with(|panes| ejecting = panes.eject_target(0));
+    let (target, all) = ejecting.expect("a mounted drive ejects");
+    assert_eq!((target, all.len()), (stick, 2));
+    let panes = ui.ctx.panes.borrow();
+    assert!(!panes.active().dir.starts_with(&mount), "off the drive before it goes");
+    assert_eq!(panes.active().note, "ejecting SCANS…");
+    drop(panes);
+    // An unmounted drive has nothing to eject.
+    ui.ctx.with(|panes| assert!(panes.eject_target(1).is_none()));
 }

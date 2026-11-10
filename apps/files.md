@@ -5,7 +5,7 @@ priority: unranked
 constraint: other
 platforms: linux, mac, windows
 connects: [file-format, io-config, thumbnails, app-template, shell, look, drag-and-drop]
-updated: 2026-11-07
+updated: 2026-11-10
 ---
 
 # Files
@@ -43,6 +43,19 @@ updated: 2026-11-07
 - **Settings in `<config>/zyme/files.json`**: views, the grid size, the split and its folders, folded sections, kept places. Fields Files doesn't know are kept.
 - **The library half is a crate of its own,** `zyme-filing` ([149]): `zyme_filing::{listing, ops, clipboard, tags, provenance, lineage, look, opener, metadata}`, used by the shell's desktop, Look, Viz and Z, which link no app. `pull` stays in the app (`src/pull.rs`); the server's list is read through `zyme_io::pull` (zyme-io's `pull` feature), which Settings' Pull server Test reads it with too, so Files and Settings are the programs that link an HTTP client (#288).
 - **Writability is asked of the system** (a hidden probe file), not read from mode bits.
+- **Drives through a thin layer** ([192], #324): `zyme_filing::drives` lists them from `lsblk --json` and mounts, unmounts and powers them off through udisks' `udisksctl` (a subprocess, as Settings drives `nmcli` and `wpctl`, so no D-Bus in the crate); udisks' own mount options (the person's uid on FAT, exFAT and NTFS; NTFS on the kernel's ntfs3, ntfs-3g after). The session, not Files, mounts a removable drive as it arrives, so it's there for a terminal and a picker as much as for Files (`core/distro.md`). Files and the session follow the drives by reading `/proc/partitions` and the mount table each tick, asking `lsblk` only when either changed and for 5 s after, while udev reads a new disk.
+
+## 3b. Drives
+
+*[192], #324: a flash drive or hard drive plugged in should just work.*
+
+- **DRIVES**, under PLACES, in the pickers too: each filesystem on a disk that isn't the system's, under its label (or its size, `16 GB drive`), a mounted one with **eject** at its right. The section goes when there are none and folds like the others (`drives_folded` in `files.json`).
+- **What's a drive:** a filesystem Zyme reads and writes (FAT32, exFAT, NTFS, ext4, and ext2/3, btrfs, xfs, f2fs, HFS+; ISO 9660 and UDF read-only) on a disk with nothing mounted outside `/media` and `/run/media`; the system disk, swap, the live medium and EFI system, Microsoft reserved, Windows recovery and BIOS boot partitions are never listed.
+- **Removable drives mount by themselves** (USB, SD cards: lsblk's `RM` or `HOTPLUG`), when they arrive and those there at login, at `/media/user/<label>`; quietly, with no desktop icon and no pop-up. One unmounted by hand and left in stays unmounted until it's plugged in again.
+- **Internal disks** other than the system's are listed, muted, and mount on a click, which then opens them. A polkit rule (`zyme-session`'s `50-zyme-drives.rules`) lets the person do it without a password.
+- **Eject** takes any pane off the drive, unmounts every filesystem on its disk, then powers a removable disk off: "SCANS can be unplugged". A drive in use says so in the bottom bar ("SCANS is in use: close what's open on it, then eject it again"). An internal disk is only unmounted.
+- **A fresh ext4 drive** (its top folder root's, as `mkfs.ext4` leaves it) is given to the person on mounting, through `sudo -n chown` on that one folder, so it can be written; a drive from another machine keeps its owners.
+- **macOS and Windows** list nothing yet: their volumes come later behind the same calls (`drives::list`, `mount`, `eject`).
 
 ## 4. Open questions
 
@@ -64,7 +77,7 @@ updated: 2026-11-07
 
 ## 7. MVP
 
-**As shipped: `zyme-files` 0.20.2, in `zyme-desktop`.**
+**As shipped: `zyme-files` 0.24.0, in `zyme-desktop`.**
 
 - **Browsing.** Places (`Zyme`, Home, Desktop…, the trash), breadcrumbs, back/forward/up, list and grid, sorting, filter, multi-select, keyboard navigation, hidden files (Ctrl+H). `.zyme` and `.zb` bundles are single files, never gone into. Right-click opens the shared `ZMenu` (new folder, rename, copy, cut, paste, move to trash), on an item or empty space; with the keys it's the one place the actions live.
 - **Pickers.** `--pick` and `--folder` choose; `--save` shows folders and files of the suggested name's extension with a name field along the bottom (selected up to its extension, the extension added if missing, "Replace <name>?" asked in the bar, a clicked file lending its name).
@@ -81,6 +94,7 @@ updated: 2026-11-07
 - **Input and output.** `in`/`out` badges on folders that are some app's input or output in `io.json`; **Use as input/output for ▸** in the menu and as inspector buttons, writing one field through `zyme_io::Watch::set`; ELSEWHERE lists `io.json` folders outside `~/Zyme`.
 - **Editable places.** PLACES, ELSEWHERE and TAGS fold; Add to Places, Remove from Places, Restore default places; places drag into order; a gone place shows muted.
 - **Split view** (F3): two panes, each with its own folder, history, selection, sort and view; Tab switches; a drag into the other pane moves there.
+- **Drives** (§3b): DRIVES lists the drives plugged in, mounted by the session as they arrive (internal disks on a click), with Eject; in the pickers too. Linux only for now.
 
 **Built** (one line each; the detail is in the WORKLOG entry):
 
@@ -96,6 +110,7 @@ updated: 2026-11-07
 - Editable places (#108, 0.17.0); bottom-right buttons removed, the size slider alone ([109], 0.17.1); one column (#110, 0.17.2).
 - Open in Look (#111, 0.18.0); flat-picture lineage through `derived` (#175, 0.19.0); open in the default app (#184, 0.20.0); Look opened in a window ([126], 0.20.1).
 - The hidden-files button removed; Ctrl+H alone ([161], #268).
+- Drives: DRIVES, Eject, mounting on arrival in the session ([192], #324, 0.24.0). Checked by tests; not yet in the VM with a `usb-storage` disk.
 - Measured: 5000 pictures on Qt offscreen, release, no frame over 33 ms scrolling top to bottom (median tick 0.36 ms at size 120, 1.9 ms at size 64).
 
 ## 8. Connects to

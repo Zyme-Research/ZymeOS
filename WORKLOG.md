@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [192] #324 — USB drives: flash drives and hard drives mount when plugged in and show in Files (2026-11-10)
+What: a removable drive is mounted by udisks when it arrives (or is there at login) and shows in Files' new DRIVES section, in the pickers too, under its label with Eject (unmount, then power off); internal disks other than the system's are listed and mount on a click. Closes #324.
+Where: feature/192-usb-drives
+Choices:
+- `udisksctl` as a subprocess (as Settings runs `nmcli` and `wpctl`), with `lsblk --json` to list, all in `zyme_filing::drives`; the mount options are udisks' own (uid on FAT/exFAT/NTFS, ntfs3 then ntfs-3g). `udisksctl`'s "Error mounting %s: %s" lines were read from trixie's binary; the parsing is tested against recorded `lsblk` output from this machine, and the D-Bus error names are udisks' documented ones, not seen live.
+- Auto-mount lives in `zyme-session --follow`, already polling every 500 ms: it reads `/proc/partitions` and the mount table and runs `lsblk` only when they change (and for 5 s after). A drive unmounted by hand stays so until re-plugged. No icon, no pop-up.
+- A disk is the system's when anything on it is mounted outside `/media`, `/run/media`; ESP, MSR, Windows recovery and BIOS boot partitions are hidden. A fresh ext4 drive's root-owned top folder is given to the person with `sudo -n chown`, so ext4 can be written.
+- `zyme-session` depends on `udisks2`, `ntfs-3g`, `polkitd`, `sudo` (the first three confirmed in a trixie container: 2.10.1, 2022.10.3, 126; `sudo` is in the live list already) and ships `50-zyme-drives.rules` (internal disks mount without a password for an active local `sudo` session); `zyme-files` depends on `udisks2`. `zyme-desktop`'s list is unchanged, so no bump there. `ZVM_USB=img` plugs a raw image in as a USB stick in `zvm`.
+- Bumped zyme-filing 0.3.0, zyme-files 0.24.0, zyme-session 0.9.0. Checked by tests only; the VM's Done-when (copy a picture onto a `usb-storage` drive, Eject) is the author's, and nothing was mounted on the dev machine.
+Files: crates/zyme-filing/src/{drives.rs,lib.rs}, crates/zyme-session/{Cargo.toml,src/main.rs,50-zyme-drives.rules}, crates/zyme-files/{Cargo.toml,src/panes.rs,src/wire.rs,src/run.rs,src/settings.rs,src/main.rs,src/tests.rs,ui/app.slint}, crates/zyme-filing/Cargo.toml, Cargo.lock, vm/{zvm,README.md}, apps/files.md, core/distro.md, components.md
+
 ## [191] #323 — Session: five workspaces, switched from the top bar and Super+1–5, windows sent with Shift+Super+1–5 (2026-11-10)
 What: Wayfire runs five workspaces in a row (`vswitch`, no slide): Super+1–5 goes there, Shift+Super+1–5 takes the focused window along; the top bar's five cells show the current one and those with windows and switch on a click, and the taskbar shows the current workspace's windows. The ten binds are in the base and in Settings ▸ Windows & keys, with the clash check. Closes #323.
 Where: feature/191-workspaces

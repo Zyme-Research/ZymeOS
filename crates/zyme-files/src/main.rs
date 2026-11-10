@@ -133,6 +133,13 @@
 //! `files.json`, and the pickers show it too (but don't change it). Each
 //! sidebar heading (PLACES, ELSEWHERE, TAGS) folds what's under it with a
 //! click, remembered there as well.
+//!
+//! DRIVES ([192]) lists the drives plugged in (`zyme_filing::drives`),
+//! browsing and picking alike, followed on the same tick: a mounted one
+//! opens on a click and has "eject" beside it; an internal disk not
+//! mounted is muted and mounts on a click, off the UI thread, then opens.
+//! Eject takes any pane off the drive first. The session mounts removable
+//! drives as they arrive, so Files never does that by itself.
 
 mod browser;
 mod inspector;
@@ -163,6 +170,7 @@ use slint::{
 };
 
 use zyme_filing::clipboard::{self, Clip, Clipboard, Pasted};
+use zyme_filing::drives::{self, Drive};
 use zyme_filing::listing::{self, Column, Entry, Stamp};
 use zyme_filing::look;
 use zyme_filing::ops::{self, Paste, TrashItem};

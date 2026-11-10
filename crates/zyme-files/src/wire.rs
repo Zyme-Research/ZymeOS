@@ -139,6 +139,52 @@ impl Ctx {
         self.off_thread(source, move || transfer.run(), move |b, result| b.transferred(result, how, &dest));
     }
 
+    /// Drive `index` in DRIVES clicked: opened, or mounted first (udisks
+    /// can take a second, so off the UI thread) and then opened.
+    pub(crate) fn go_drive(&self, index: usize) {
+        let mut job = None;
+        self.with(|panes| job = panes.go_drive(index));
+        let Some(drive) = job else { return };
+        self.drive_job(move || drives::mount(&drive), Panes::mounted);
+    }
+
+    /// Eject beside drive `index`: unmounted and powered off off the UI
+    /// thread, then said.
+    pub(crate) fn eject_drive(&self, index: usize) {
+        let mut job = None;
+        self.with(|panes| job = panes.eject_target(index));
+        let Some((drive, all)) = job else { return };
+        self.drive_job(
+            move || {
+                let result = drives::eject(&drive, &all);
+                (drive, result)
+            },
+            |panes, (drive, result)| panes.ejected(&drive, result),
+        );
+    }
+
+    /// `work` on a thread of its own, then `done` with what it gave, as an
+    /// action. A drive that never answers leaves the note as it was.
+    fn drive_job<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+        done: impl FnOnce(&mut Panes, T) + 'static,
+    ) {
+        let (send, receive) = futures_channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(work());
+        });
+        let ctx = self.clone();
+        let waiting = slint::spawn_local(async move {
+            if let Ok(result) = receive.await {
+                ctx.with(|panes| done(panes, result));
+            }
+        });
+        if let Err(err) = waiting {
+            self.act(|b| b.error = err.to_string());
+        }
+    }
+
     /// Copying can take a while, so it runs on its own thread and reports
     /// back to this one, as an action, to the pane it started in.
     pub(crate) fn off_thread(
@@ -360,6 +406,18 @@ pub(crate) fn wire(app: &App, ctx: &Ctx) {
     app.on_go_elsewhere(move |index| {
         if let Ok(index) = usize::try_from(index) {
             c.with(|panes| panes.go_elsewhere(index));
+        }
+    });
+    let c = ctx.clone();
+    app.on_go_drive(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            c.go_drive(index);
+        }
+    });
+    let c = ctx.clone();
+    app.on_eject_drive(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            c.eject_drive(index);
         }
     });
     let c = ctx.clone();

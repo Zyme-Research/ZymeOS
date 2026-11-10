@@ -65,6 +65,15 @@ export struct Place {
     outputs: string,
 }
 
+// A drive in the sidebar's DRIVES ([192]): a flash drive, a hard drive, an
+// internal disk that isn't the system's. One not mounted (an internal disk,
+// waiting for a click) is muted; a mounted one has Eject beside it.
+export struct DriveRow {
+    name: string,
+    current: bool,
+    mounted: bool,
+}
+
 // A tag in the sidebar: how many pictures have it, and whether the active
 // pane is its tag view.
 export struct TagRow {
@@ -450,12 +459,18 @@ component PlaceRow inherits Selectable {
     in property <string> outputs;
     // A place whose folder is gone: muted, and saying so.
     in property <bool> gone;
+    // A drive not mounted: muted, saying nothing.
+    in property <bool> dim;
+    // A mounted drive: "eject" at the right, which takes its own presses.
+    in property <bool> ejectable;
+    callback eject();
     // Where a place being dragged would land: an ink rule above (-1) or
     // below (1) this one, as Z's layer list draws it.
     in property <int> rule;
     callback hint(string, length, length);
     callback unhint();
     height: Theme.control;
+    grip: root.ejectable ? root.width - 48px : 0;
     accessible-role: list-item;
     accessible-label: root.name;
 
@@ -475,9 +490,25 @@ component PlaceRow inherits Selectable {
             horizontal-stretch: 1;
             text: root.name;
             font-size: Theme.text-sm;
-            color: root.gone ? Theme.muted : Theme.ink;
+            color: root.gone || root.dim ? Theme.muted : Theme.ink;
             vertical-alignment: center;
             overflow: elide;
+        }
+        if root.ejectable: Text {
+            width: 40px;
+            text: "eject";
+            font-family: Theme.mono;
+            font-size: Theme.text-xs;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            color: ejecting.has-hover ? Theme.ink : Theme.muted;
+            accessible-role: button;
+            accessible-label: "eject " + root.name;
+            accessible-action-default => { root.eject(); }
+            ejecting := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.eject(); }
+            }
         }
         if root.count != "" || root.gone: Text {
             text: root.gone ? "gone" : root.count;
@@ -1928,6 +1959,13 @@ export component App inherits AppWindow {
     in property <[Place]> elsewhere;
     callback go-elsewhere(int);
 
+    // The drives plugged in (DRIVES, picking too): a click opens one,
+    // mounting it first when it isn't; "eject" beside a mounted one.
+    in property <[DriveRow]> drives;
+    in property <bool> drives-open: true;
+    callback go-drive(int);
+    callback eject-drive(int);
+
     // The sidebar's sections, open or folded away (a click on a heading:
     // "places", "elsewhere" or "tags"; remembered in files.json).
     in property <bool> places-open: true;
@@ -2349,6 +2387,36 @@ export component App inherits AppWindow {
                                     }
                                     hint(text, x, y) => { root.show-tip(text, x, y); }
                                     unhint => { root.tip-text = ""; }
+                                }
+                            }
+
+                            // The drives plugged in, under their labels; the
+                            // section goes when there are none.
+                            if root.drives.length > 0: VerticalLayout {
+                                padding-top: 16px;
+                                padding-bottom: 2px;
+                                SectionHead {
+                                    text: "DRIVES";
+                                    section: "drives";
+                                    open: root.drives-open;
+                                    toggled => { root.toggle-section("drives"); keys.focus(); }
+                                }
+                            }
+                            if root.drives-open: VerticalLayout {
+                                spacing: 2px;
+                                for drive[index] in root.drives: PlaceRow {
+                                    name: drive.name;
+                                    dim: !drive.mounted;
+                                    ejectable: drive.mounted;
+                                    selected: drive.current;
+                                    pressed => {
+                                        root.go-drive(index);
+                                        keys.focus();
+                                    }
+                                    eject => {
+                                        root.eject-drive(index);
+                                        keys.focus();
+                                    }
                                 }
                             }
 

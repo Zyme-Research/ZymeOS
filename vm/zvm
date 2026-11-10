@@ -18,7 +18,9 @@
 # Env: ZVM_MEM (default 8G), ZVM_CPUS (default 4), ZVM_DISK_SIZE (default 32G),
 #      ZVM_GL=0 to fall back to plain virtio-vga if host GL misbehaves,
 #      ZVM_HEADLESS=1 for no window (drive it with screenshot and the monitor socket),
-#      ZVM_VENUS=1 to try Vulkan passthrough (experimental on NVIDIA).
+#      ZVM_VENUS=1 to try Vulkan passthrough (experimental on NVIDIA),
+#      ZVM_USB=FILE to plug a raw disk image in as a USB flash drive at boot
+#      (make one: truncate -s 1G stick.img; mkfs.vfat -n STICK stick.img).
 
 set -euo pipefail
 
@@ -57,6 +59,12 @@ boot() {
     -object memory-backend-memfd,id=mem0,size="$MEM",share=on -machine memory-backend=mem0
     -device virtio-vga-gl,blob=true,venus=true,hostmem=4G -display gtk,gl=on,show-cursor=on)
 
+  # A USB flash drive ([192]): a raw image on the xHCI bus, removable.
+  local usb=()
+  [[ -n "${ZVM_USB:-}" ]] && usb=(
+    -drive if=none,id=stick,format=raw,file="$ZVM_USB"
+    -device usb-storage,drive=stick,id=stick,removable=on)
+
   exec qemu-system-x86_64 \
     -name zyme-os \
     -machine q35,accel=kvm -cpu host -smp "$CPUS" -m "$MEM" \
@@ -64,7 +72,7 @@ boot() {
     -drive if=pflash,format=raw,file="$VARS" \
     "${DRIVES[@]}" \
     "${gpu[@]}" \
-    -device qemu-xhci -device usb-tablet \
+    -device qemu-xhci -device usb-tablet "${usb[@]}" \
     -audiodev pipewire,id=snd -device intel-hda -device hda-duplex,audiodev=snd \
     -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22 \
     -virtfs local,path="$REPO",mount_tag=zyme,security_model=none,id=zyme \

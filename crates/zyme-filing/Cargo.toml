@@ -1,6 +1,6 @@
 [package]
 name = "zyme-filing"
-version = "0.2.0"
+version = "0.3.0"
 description = "The shared half of Zyme's file browser: listing, file operations, the shared clipboard, tags, metadata and lineage"
 edition.workspace = true
 license.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "zyme-files"
-version = "0.23.0"
+version = "0.24.0"
 description = "Zyme OS file browser: browse, open and choose files, in the desktop language"
 edition.workspace = true
 license.workspace = true
@@ -53,9 +53,11 @@ slint-build.workspace = true
 # $auto can't see them; they stay for the winit fallback. $auto finds Qt's
 # libraries but not its Wayland platform plugin, which Qt also loads with
 # dlopen: without qt6-wayland it won't start under Wayland. The .desktop file
-# is how the shell's start menu finds it.
+# is how the shell's start menu finds it. DRIVES mounts an internal disk on a
+# click and ejects through udisks2's udisksctl (`zyme_filing::drives`; the
+# session mounts removable ones and carries the polkit rule).
 [package.metadata.deb]
-depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0, udisks2"
 section = "utils"
 assets = [
     ["target/release/zyme-files", "usr/bin/", "755"],

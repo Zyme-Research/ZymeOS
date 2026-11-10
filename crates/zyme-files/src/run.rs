@@ -69,6 +69,10 @@ pub(crate) fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
         // folders outside ~/Zyme.
         panes.roles.borrow_mut().watch = zyme_io::Config::open().map(Watch::new);
     }
+    // The drives plugged in, browsing and picking alike, followed on the
+    // tick: a picture can be chosen from a flash drive or saved onto one.
+    panes.follow_drives = true;
+    panes.drives.poll();
     let remembered = panes.settings.as_deref().and_then(Settings::load);
     if choosing {
         // The pickers show the person's places, but change nothing.

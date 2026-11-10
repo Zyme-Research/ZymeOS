@@ -14,13 +14,15 @@
 //! `<config>/zyme/settings.json` (`zyme_settings::wayfire`). Wayfire starts
 //! `zyme-session --follow`, which makes that file again whenever either
 //! changes; Wayfire sees the new file and reloads it, so a setting applies
-//! without a restart.
+//! without a restart. The follower also mounts flash drives and other
+//! removable drives as they arrive, quietly ([192]): Files lists them.
 
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
+use zyme_filing::drives::{Arrivals, Watch};
 use zyme_settings::Store;
 use zyme_settings::wayfire::{self, Regenerate};
 
@@ -99,23 +101,49 @@ fn wayland_socket() -> Option<PathBuf> {
 /// `zyme-session --follow`, started by Wayfire (`[autostart]`): makes the
 /// user's config again whenever `settings.json` or the base changes, until
 /// the session ends.
+///
+/// It also mounts drives as they're plugged in ([`automount`]), those
+/// there at the start included.
 fn follow() -> ExitCode {
-    let (Some(store), Some(out)) = (Store::open(), wayfire::user_config()) else {
-        eprintln!("zyme-session: no config folder, nothing to follow");
-        return ExitCode::FAILURE;
+    let mut follower = match (Store::open(), wayfire::user_config()) {
+        (Some(store), Some(out)) => Some(Regenerate::new(PathBuf::from(BASE), store, out)),
+        _ => {
+            eprintln!("zyme-session: no config folder, nothing to follow but the drives");
+            None
+        }
     };
     let socket = wayland_socket();
-    let mut follower = Regenerate::new(PathBuf::from(BASE), store, out);
-    if let Err(err) = follower.now() {
+    if let Some(Err(err)) = follower.as_mut().map(Regenerate::now) {
         eprintln!("zyme-session: {err}");
     }
+    let mut drives = Watch::new();
+    let mut arrivals = Arrivals::new();
+    automount(&mut drives, &mut arrivals);
     while socket.as_ref().is_none_or(|socket| socket.exists()) {
         std::thread::sleep(FOLLOW_EVERY);
-        if let Err(err) = follower.tick() {
+        if let Some(Err(err)) = follower.as_mut().map(Regenerate::tick) {
             eprintln!("zyme-session: {err}");
         }
+        automount(&mut drives, &mut arrivals);
     }
     ExitCode::SUCCESS
+}
+
+/// A removable drive that arrived (a flash drive, a USB hard drive, an SD
+/// card; one there at login too) mounted through udisks, under
+/// `/media/<user>/`, where Files lists it. Quietly: no window and no
+/// notice, only the log when it fails. Each mount runs on a thread of its
+/// own, so the config is still followed while a slow disk spins up.
+/// Internal disks wait for a click in Files ([192], `zyme_filing::drives`).
+fn automount(drives: &mut Watch, arrivals: &mut Arrivals) {
+    let Some(now) = drives.poll() else { return };
+    for drive in arrivals.arrived(now) {
+        std::thread::spawn(move || {
+            if let Err(err) = zyme_filing::drives::mount(&drive) {
+                eprintln!("zyme-session: {err}");
+            }
+        });
+    }
 }
 
 fn main() -> ExitCode {
