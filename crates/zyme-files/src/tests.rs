@@ -2488,6 +2488,7 @@ fn drives_show_in_the_sidebar_open_and_leave_before_ejecting() {
         fs: "vfat".to_owned(),
         mount: at.map(Path::to_owned),
         removable,
+        read_only: false,
     };
     let (send, _receive) = futures_channel::mpsc::unbounded();
     let mut picker = Browser::new(Some(Pick::File(Vec::new())), Thumbnailer::new(send));
@@ -2528,4 +2529,51 @@ fn drives_show_in_the_sidebar_open_and_leave_before_ejecting() {
     drop(panes);
     // An unmounted drive has nothing to eject.
     ui.ctx.with(|panes| assert!(panes.eject_target(1).is_none()));
+}
+
+/// A read-only drive ([211], #352: a Unix filesystem whose top folder isn't
+/// the person's) says so on its row and in the bottom bar when opened, and
+/// only it is offered Make writable. Nothing is run: the drives are given.
+#[test]
+fn a_read_only_drive_says_so_and_offers_make_writable() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("read-only-drive", &[], &["Zyme", "DISK/home", "SCANS"]);
+    let zyme = scratch.0.join("Zyme");
+    let drive = |device: &str, name: &str, fs: &str, read_only: bool| Drive {
+        device: PathBuf::from(device),
+        disk: PathBuf::from(device.trim_end_matches(|c: char| c.is_ascii_digit())),
+        name: name.to_owned(),
+        fs: fs.to_owned(),
+        mount: Some(scratch.0.join(name)),
+        removable: true,
+        read_only,
+    };
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(None, Thumbnailer::new(send));
+    browser.zyme = Some(zyme.clone());
+    assert!(browser.open_dir(&zyme, false));
+    let ui = Window::new(browser);
+    let disk = drive("/dev/sdb1", "DISK", "ext4", true);
+    let stick = drive("/dev/sdc1", "SCANS", "vfat", false);
+    ui.ctx.with(|panes| _ = panes.drives.update(vec![disk.clone(), stick]));
+
+    let flags: Vec<(String, bool)> =
+        ui.app.get_drives().iter().map(|row| (row.name.to_string(), row.read_only)).collect();
+    assert_eq!(flags, [("DISK".to_owned(), true), ("SCANS".to_owned(), false)]);
+
+    // Opened all the same, and said so.
+    ui.ctx.with(|panes| assert!(panes.go_drive(0).is_none()));
+    let panes = ui.ctx.panes.borrow();
+    assert_eq!(panes.active().dir, scratch.0.join("DISK"));
+    assert_eq!(panes.active().note, "DISK is read-only: right-click it in DRIVES to make it writable");
+    drop(panes);
+    ui.ctx.with(|panes| assert!(panes.go_drive(1).is_none()));
+    assert_eq!(ui.ctx.panes.borrow().active().note, "");
+
+    // Make writable is for the read-only one only.
+    let mut asked = None;
+    ui.ctx.with(|panes| asked = panes.writable_target(0));
+    assert_eq!(asked, Some(disk));
+    assert_eq!(ui.ctx.panes.borrow().active().note, "making DISK writable…");
+    ui.ctx.with(|panes| assert!(panes.writable_target(1).is_none()));
 }

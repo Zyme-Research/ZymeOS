@@ -7078,7 +7078,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "dirs",
  "fastrand",
@@ -7101,7 +7101,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-filing"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "dirs",

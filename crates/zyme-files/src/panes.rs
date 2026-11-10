@@ -339,6 +339,7 @@ impl Panes {
         match &drive.mount {
             Some(mount) => {
                 pane.open_dir(mount, true);
+                self.say_read_only(mount);
                 None
             }
             None => {
@@ -356,7 +357,40 @@ impl Panes {
         match result {
             Ok(mount) => {
                 pane.open_dir(&mount, true);
+                self.say_read_only(&mount);
             }
+            Err(err) => pane.error = err,
+        }
+    }
+
+    /// A drive opened at `mount`: when it's read-only (a Unix filesystem
+    /// whose top folder isn't the person's), the bottom bar says so, and
+    /// where to change it.
+    fn say_read_only(&mut self, mount: &Path) {
+        let Some(drive) = self.drives.drives().iter().find(|drive| drive.mount.as_deref() == Some(mount)) else {
+            return;
+        };
+        if drive.read_only {
+            let note = format!("{} is read-only: right-click it in DRIVES to make it writable", drive.name);
+            self.active_mut().note = note;
+        }
+    }
+
+    /// "Make writable" in drive `index`'s menu: a mounted read-only drive,
+    /// for the work off the UI thread (`sudo` may take a moment).
+    pub(crate) fn writable_target(&mut self, index: usize) -> Option<Drive> {
+        let drive = self.drives.drives().get(index).filter(|drive| drive.mounted() && drive.read_only).cloned()?;
+        self.active_mut().note = format!("making {} writable…", drive.name);
+        Some(drive)
+    }
+
+    /// Making a drive writable finished: the drives listed again, and
+    /// whether it is, or why it was left as it is.
+    pub(crate) fn made_writable(&mut self, drive: &Drive, result: Result<(), String>) {
+        self.drives.rescan();
+        let pane = self.active_mut();
+        match result {
+            Ok(()) => pane.note = format!("{} is writable", drive.name),
             Err(err) => pane.error = err,
         }
     }
@@ -401,6 +435,7 @@ impl Panes {
                 name: drive.name.as_str().into(),
                 current: pane.in_folder() && drive.mount.as_deref() == Some(pane.dir.as_path()),
                 mounted: drive.mounted(),
+                read_only: drive.read_only,
             })
             .collect();
         if !self.drive_rows.iter().eq(rows.iter().cloned()) {

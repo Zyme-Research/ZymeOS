@@ -67,11 +67,14 @@ export struct Place {
 
 // A drive in the sidebar's DRIVES ([192]): a flash drive, a hard drive, an
 // internal disk that isn't the system's. One not mounted (an internal disk,
-// waiting for a click) is muted; a mounted one has Eject beside it.
+// waiting for a click) is muted; a mounted one has Eject beside it. A
+// read-only one (a Unix filesystem whose top folder isn't the person's,
+// [211]) says "read-only", and its menu offers Make writable.
 export struct DriveRow {
     name: string,
     current: bool,
     mounted: bool,
+    read-only: bool,
 }
 
 // A tag in the sidebar: how many pictures have it, and whether the active
@@ -494,6 +497,13 @@ component PlaceRow inherits Selectable {
             vertical-alignment: center;
             overflow: elide;
         }
+        if root.count != "" || root.gone: Text {
+            text: root.gone ? "gone" : root.count;
+            font-family: Theme.mono;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
         if root.ejectable: Text {
             width: 40px;
             text: "eject";
@@ -509,13 +519,6 @@ component PlaceRow inherits Selectable {
                 mouse-cursor: pointer;
                 clicked => { root.eject(); }
             }
-        }
-        if root.count != "" || root.gone: Text {
-            text: root.gone ? "gone" : root.count;
-            font-family: Theme.mono;
-            font-size: Theme.text-xs;
-            color: Theme.muted;
-            vertical-alignment: center;
         }
         if root.inputs != "" || root.outputs != "": Badges {
             inputs: root.inputs;
@@ -1960,11 +1963,15 @@ export component App inherits AppWindow {
     callback go-elsewhere(int);
 
     // The drives plugged in (DRIVES, picking too): a click opens one,
-    // mounting it first when it isn't; "eject" beside a mounted one.
+    // mounting it first when it isn't; "eject" beside a mounted one. Its
+    // menu: Make writable (a read-only one, [211]) and Eject.
     in property <[DriveRow]> drives;
     in property <bool> drives-open: true;
     callback go-drive(int);
     callback eject-drive(int);
+    callback make-writable(int);
+    // The drive a menu opened on.
+    property <int> drive-menu-index;
 
     // The sidebar's sections, open or folded away (a click on a heading:
     // "places", "elsewhere" or "tags"; remembered in files.json).
@@ -2408,6 +2415,7 @@ export component App inherits AppWindow {
                                     name: drive.name;
                                     dim: !drive.mounted;
                                     ejectable: drive.mounted;
+                                    count: drive.read-only ? "read-only" : "";
                                     selected: drive.current;
                                     pressed => {
                                         root.go-drive(index);
@@ -2416,6 +2424,11 @@ export component App inherits AppWindow {
                                     eject => {
                                         root.eject-drive(index);
                                         keys.focus();
+                                    }
+                                    context(x, y) => {
+                                        root.tip-text = "";
+                                        root.drive-menu-index = index;
+                                        drive-menu.open(x, y);
                                     }
                                 }
                             }
@@ -2764,6 +2777,29 @@ export component App inherits AppWindow {
                 root.remove-place(root.place-menu-index);
             } else if id == "restore-places" {
                 root.restore-places();
+            }
+        }
+    }
+
+    // A drive's menu: Make writable for a read-only one ([211]: only a
+    // freshly made filesystem is changed; one with files of its own is
+    // left, said in the bottom bar), and Eject.
+    drive-menu := ZMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: [
+            { id: "make-writable", label: "Make writable", enabled: root.drives[root.drive-menu-index].read-only },
+            { separator: true },
+            { id: "eject", label: "Eject", enabled: root.drives[root.drive-menu-index].mounted },
+        ];
+        closed => { keys.focus(); }
+        chosen(id) => {
+            if id == "make-writable" {
+                root.make-writable(root.drive-menu-index);
+            } else if id == "eject" {
+                root.eject-drive(root.drive-menu-index);
             }
         }
     }

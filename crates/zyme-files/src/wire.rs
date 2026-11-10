@@ -163,6 +163,21 @@ impl Ctx {
         );
     }
 
+    /// "Make writable" in drive `index`'s menu: its top folder given to the
+    /// person off the UI thread when it looks freshly made, else why not.
+    pub(crate) fn make_writable(&self, index: usize) {
+        let mut job = None;
+        self.with(|panes| job = panes.writable_target(index));
+        let Some(drive) = job else { return };
+        self.drive_job(
+            move || {
+                let result = drives::make_writable(&drive);
+                (drive, result)
+            },
+            |panes, (drive, result)| panes.made_writable(&drive, result),
+        );
+    }
+
     /// `work` on a thread of its own, then `done` with what it gave, as an
     /// action. A drive that never answers leaves the note as it was.
     fn drive_job<T: Send + 'static>(
@@ -418,6 +433,12 @@ pub(crate) fn wire(app: &App, ctx: &Ctx) {
     app.on_eject_drive(move |index| {
         if let Ok(index) = usize::try_from(index) {
             c.eject_drive(index);
+        }
+    });
+    let c = ctx.clone();
+    app.on_make_writable(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            c.make_writable(index);
         }
     });
     let c = ctx.clone();

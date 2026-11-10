@@ -54,7 +54,9 @@ updated: 2026-11-10
 - **Removable drives mount by themselves** (USB, SD cards: lsblk's `RM` or `HOTPLUG`), when they arrive and those there at login, at `/media/user/<label>`; quietly, with no desktop icon and no pop-up. One unmounted by hand and left in stays unmounted until it's plugged in again.
 - **Internal disks** other than the system's are listed, muted, and mount on a click, which then opens them. A polkit rule (`zyme-session`'s `50-zyme-drives.rules`) lets the person do it without a password.
 - **Eject** takes any pane off the drive, unmounts every filesystem on its disk, then powers a removable disk off: "SCANS can be unplugged". A drive in use says so in the bottom bar ("SCANS is in use: close what's open on it, then eject it again"). An internal disk is only unmounted.
-- **A fresh ext4 drive** (its top folder root's, as `mkfs.ext4` leaves it) is given to the person on mounting, through `sudo -n chown` on that one folder, so it can be written; a drive from another machine keeps its owners.
+- **Plugging a drive in never changes anything on it** ([211], #352). Mounting, the session's or Files', asks udisks and nothing else: no `sudo`, no `chown`. *A root-owned top folder is also the `/` of a Linux system on an external disk and of most data disks from another Linux machine, so changing it on arrival would silently rewrite someone else's disk.*
+- **A read-only drive** is a Unix filesystem (ext2/3/4, btrfs, xfs, f2fs) whose top folder the person can't write, by its owner and mode bits: a fresh `mkfs.ext4` (root's) or a disk from another system. It's listed and opens as any other, with **read-only** (mono, muted) on its row, and opening it says "DISK is read-only: right-click it in DRIVES to make it writable" in the bottom bar. FAT, exFAT and NTFS are never read-only this way: udisks mounts them with the person's uid.
+- **Make writable**, in a drive's right-click menu (with **Eject**), offered for a read-only one: when the filesystem looks freshly made (nothing at its top but `lost+found`, which ext4's `mkfs` makes; btrfs, xfs and f2fs make nothing), its top folder alone is given to the person through `sudo -n chown`, and the bottom bar says "DISK is writable". Anything else at its top means it belongs to another system, and it's left as it is: "DISK belongs to another system: it has files of its own, so it's left as it is".
 - **macOS and Windows** list nothing yet: their volumes come later behind the same calls (`drives::list`, `mount`, `eject`).
 
 ## 4. Open questions
@@ -94,7 +96,7 @@ updated: 2026-11-10
 - **Input and output.** `in`/`out` badges on folders that are some app's input or output in `io.json`; **Use as input/output for ▸** in the menu and as inspector buttons, writing one field through `zyme_io::Watch::set`; ELSEWHERE lists `io.json` folders outside `~/Zyme`.
 - **Editable places.** PLACES, ELSEWHERE and TAGS fold; Add to Places, Remove from Places, Restore default places; places drag into order; a gone place shows muted.
 - **Split view** (F3): two panes, each with its own folder, history, selection, sort and view; Tab switches; a drag into the other pane moves there.
-- **Drives** (§3b): DRIVES lists the drives plugged in, mounted by the session as they arrive (internal disks on a click), with Eject; in the pickers too. Linux only for now.
+- **Drives** (§3b): DRIVES lists the drives plugged in, mounted by the session as they arrive (internal disks on a click), with Eject; a read-only one marked, with Make writable for a freshly made one; in the pickers too. Linux only for now.
 
 **Built** (one line each; the detail is in the WORKLOG entry):
 
@@ -111,6 +113,7 @@ updated: 2026-11-10
 - Open in Look (#111, 0.18.0); flat-picture lineage through `derived` (#175, 0.19.0); open in the default app (#184, 0.20.0); Look opened in a window ([126], 0.20.1).
 - The hidden-files button removed; Ctrl+H alone ([161], #268).
 - Drives: DRIVES, Eject, mounting on arrival in the session ([192], #324, 0.24.0). Checked by tests; not yet in the VM with a `usb-storage` disk.
+- Drives: nothing changed by plugging one in; read-only marked, Make writable in its menu ([211], #352, 0.25.0). Checked by tests with a stand-in for udisks and `sudo`; not yet with a real ext4 drive.
 - Measured: 5000 pictures on Qt offscreen, release, no frame over 33 ms scrolling top to bottom (median tick 0.36 ms at size 120, 1.9 ms at size 64).
 
 ## 8. Connects to

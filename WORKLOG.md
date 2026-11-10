@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [211] #352 — Drives: plugging a drive in must not change who owns its top folder (10 November 2026)
+What: mounting a drive (the session's auto-mount and Files' click) now only asks udisks; no `sudo`, no `chown`. A Unix filesystem whose top folder the person can't write is marked **read-only** in DRIVES and said in the bottom bar when opened; **Make writable** in the drive's right-click menu chowns the top folder only when it looks freshly made, else says it belongs to another system. Closes #352.
+Where: fix/211-drives-no-chown
+Choices:
+- "Freshly made": nothing at the top but `lost+found` (an empty top counts, for btrfs, xfs and f2fs); a top folder that can't be read isn't. Owner isn't checked: any top the person can't write qualifies when it's fresh.
+- "Can't write": the top folder's owner, group and mode bits against the home folder's uid and gid (owner `w`, group `w`, or other `w`), set on `Drive::read_only` by `list()`, not `parse()`; other groups and ACLs aren't read. Only ext2/3/4, btrfs, xfs and f2fs are ever read-only this way.
+- The action: a right-click menu on a drive row, "Make writable" (enabled only for a read-only drive) and "Eject"; in the pickers too. The row shows "read-only" in the mono, muted count slot, moved before "eject". Bottom-bar wording: "DISK is read-only: right-click it in DRIVES to make it writable", "DISK is writable", and "DISK belongs to another system: it has files of its own, so it's left as it is".
+- Tests stand in for the machine through a private `Host` trait (udisks, the listing, the person, `sudo -n chown`) over temporary top folders owned by the test with a different "person", in place of root-owned ones; the real `sudo` is never run.
+- Bumped zyme-filing 0.4.0 and zyme-files 0.25.0; zyme-session only gains a comment, so it isn't bumped. Not checked with a real ext4 drive or in the VM.
+Files: crates/zyme-filing/{Cargo.toml,src/drives.rs}, crates/zyme-files/{Cargo.toml,src/panes.rs,src/wire.rs,src/tests.rs,ui/app.slint}, crates/zyme-session/src/main.rs, Cargo.lock, apps/files.md, core/distro.md, components.md
+
 ## [213] #359 — Docs: Promise unparked as Z's destructive companion (2026-11-10)
 What: Promise is unparked and redefined as Z with every non-destructive option taken out (the author, 9 November). Docs only; the rebuild is proposed as [201]–[209] (#335–#343).
 Where: docs/promise-unparked

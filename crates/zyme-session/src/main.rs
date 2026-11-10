@@ -137,7 +137,8 @@ fn follow() -> ExitCode {
 /// A removable drive that arrived (a flash drive, a USB hard drive, an SD
 /// card; one there at login too) mounted through udisks, under
 /// `/media/<user>/`, where Files lists it. Quietly: no window and no
-/// notice, only the log when it fails. Each mount runs on a thread of its
+/// notice, only the log when it fails. Nothing on the drive is changed: no
+/// `sudo`, no owner given ([211]). Each mount runs on a thread of its
 /// own, so the config is still followed while a slow disk spins up.
 /// Internal disks wait for a click in Files ([192], `zyme_filing::drives`).
 fn automount(drives: &mut Watch, arrivals: &mut Arrivals) {

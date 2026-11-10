@@ -22,6 +22,14 @@
 //! ([`Arrivals`], in `zyme-session --follow`); an internal one waits for a
 //! click in Files.
 //!
+//! **Plugging a drive in never changes anything on it** ([211], #352).
+//! Mounting asks udisks and nothing else. A Unix filesystem whose top
+//! folder the person can't write (a Linux system's `/`, a data disk from
+//! another machine, a freshly made ext4, all root's) is listed and opened,
+//! read-only in practice ([`Drive::read_only`]). Only [`make_writable`],
+//! which the person asks for, changes an owner, and only the top folder of
+//! one that looks freshly made.
+//!
 //! [`Watch`] follows them cheaply: it reads `/proc/partitions` and the
 //! mount table each tick and runs `lsblk` only when either changed, and
 //! for a few seconds after, while udev is still reading a new disk's label
@@ -53,6 +61,11 @@ pub struct Drive {
     /// On a removable or hot-plugged disk: mounted when it arrives, and
     /// powered off on eject.
     pub removable: bool,
+    /// Mounted, a Unix filesystem (ext4, btrfs…), and its top folder isn't
+    /// one the person can write: a disk from another Linux system, or one
+    /// freshly made by root. It's opened all the same, read-only in
+    /// practice, until [`make_writable`]. Set by [`list`], not [`parse`].
+    pub read_only: bool,
 }
 
 /// The filesystems offered: what the kernel and udisks read and write (FAT32
@@ -197,6 +210,7 @@ pub fn parse(json: &str) -> Vec<Drive> {
                 fs: fs.to_owned(),
                 mount: block.mountpoints.iter().flatten().next().map(PathBuf::from),
                 removable: disk.rm.on() || disk.hotplug.on() || block.rm.on() || block.hotplug.on(),
+                read_only: false,
             })
         })
         .collect()
@@ -215,10 +229,15 @@ pub fn list() -> Vec<Drive> {
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output();
-        match output {
+        let mut drives = match output {
             Ok(output) if output.status.success() => parse(&String::from_utf8_lossy(&output.stdout)),
-            _ => Vec::new(),
+            _ => return Vec::new(),
+        };
+        let person = person();
+        for drive in &mut drives {
+            drive.read_only = locked(drive, person);
         }
+        drives
     }
     #[cfg(not(target_os = "linux"))]
     Vec::new()
@@ -262,57 +281,158 @@ fn udisksctl(args: &[&str], device: &Path, doing: &str, name: &str) -> Result<()
 }
 
 /// Mounts `drive` through udisks, with udisks' own options (the person's
-/// uid on FAT, exFAT and NTFS), and says where. A drive of a Unix
-/// filesystem whose top folder belongs to root (a freshly made ext4) is
-/// given to the person, so it can be written.
+/// uid on FAT, exFAT and NTFS), and says where. Nothing on the drive is
+/// changed: a Unix filesystem whose top folder the person can't write
+/// stays so ([`Drive::read_only`]) until they ask for [`make_writable`].
 pub fn mount(drive: &Drive) -> Result<PathBuf, String> {
     #[cfg(target_os = "linux")]
     {
-        let asked = udisksctl(&["mount"], &drive.device, "mount", &drive.name);
-        // Already mounted (by the session, a moment before) is mounted.
-        let found = list().into_iter().find(|now| now.device == drive.device).and_then(|now| now.mount);
-        match (asked, found) {
-            (_, Some(mount)) => {
-                own_top(&mount, &drive.fs);
-                Ok(mount)
-            }
-            (Err(err), None) => Err(err),
-            (Ok(()), None) => Err(format!("{} was mounted but can't be found", drive.name)),
-        }
+        mount_on(&System, drive)
     }
     #[cfg(not(target_os = "linux"))]
     Err(format!("can't mount {}: drives are Linux-only for now", drive.name))
 }
 
-/// The filesystems with Unix owners, whose top folder may belong to root.
+/// Makes a mounted `drive` writable, asked for by the person ("Make
+/// writable" in Files): the top folder of a Unix filesystem that looks
+/// freshly made ([`fresh`]: nothing in it but `lost+found`) is given to
+/// them through `sudo -n chown`, that one folder only. A drive with
+/// anything else at its top belongs to another system (a Linux disk's `/`,
+/// a data disk from another machine) and is left as it is, said in plain
+/// words. A drive they can write already is left too.
+pub fn make_writable(drive: &Drive) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        make_writable_on(&System, drive)
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err(format!("can't change {}: drives are Linux-only for now", drive.name))
+}
+
+/// The filesystems with Unix owners, whose top folder may not be the
+/// person's. FAT, exFAT and NTFS are mounted with their uid by udisks.
 #[cfg(target_os = "linux")]
 const UNIX_FILESYSTEMS: [&str; 6] = ["ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs"];
 
-/// The top folder of a Unix filesystem made by root, given to the person
-/// (the owner of the home folder) through `sudo -n`, which the one user of
-/// Zyme OS has without a password. Anything else is left as it is: a drive
-/// from another machine keeps its owners.
+/// What mounting and making a drive writable ask of the machine, so the
+/// tests can stand in for udisks and `sudo`.
 #[cfg(target_os = "linux")]
-fn own_top(mount: &Path, fs: &str) {
+trait Host {
+    /// `udisksctl <args> -b <device>`.
+    fn udisks(&self, args: &[&str], device: &Path, doing: &str, name: &str) -> Result<(), String>;
+    /// The drives plugged in now.
+    fn list(&self) -> Vec<Drive>;
+    /// The person's uid and gid.
+    fn person(&self) -> Option<(u32, u32)>;
+    /// `sudo -n chown <owner> -- <path>`, which the one user of Zyme OS
+    /// has without a password.
+    fn chown(&self, owner: &str, path: &Path) -> Result<(), String>;
+}
+
+/// The machine itself.
+#[cfg(target_os = "linux")]
+struct System;
+
+#[cfg(target_os = "linux")]
+impl Host for System {
+    fn udisks(&self, args: &[&str], device: &Path, doing: &str, name: &str) -> Result<(), String> {
+        udisksctl(args, device, doing, name)
+    }
+
+    fn list(&self) -> Vec<Drive> {
+        list()
+    }
+
+    fn person(&self) -> Option<(u32, u32)> {
+        person()
+    }
+
+    fn chown(&self, owner: &str, path: &Path) -> Result<(), String> {
+        let output = Command::new("sudo")
+            .args(["-n", "chown", owner, "--"])
+            .arg(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .output()
+            .map_err(|err| err.to_string())?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&output.stderr);
+        Err(said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("not allowed").to_owned())
+    }
+}
+
+/// The person's uid and gid: the owner of the home folder.
+#[cfg(target_os = "linux")]
+fn person() -> Option<(u32, u32)> {
     use std::os::unix::fs::MetadataExt;
-    if !UNIX_FILESYSTEMS.contains(&fs) {
-        return;
+    let home = std::fs::metadata(dirs::home_dir()?).ok()?;
+    Some((home.uid(), home.gid()))
+}
+
+/// [`mount`], on `host`: udisks, then the listing for where. It never
+/// changes anything on the drive (no `sudo`, no `chown`): the session runs
+/// it on every drive that's plugged in.
+#[cfg(target_os = "linux")]
+fn mount_on(host: &impl Host, drive: &Drive) -> Result<PathBuf, String> {
+    let asked = host.udisks(&["mount"], &drive.device, "mount", &drive.name);
+    // Already mounted (by the session, a moment before) is mounted.
+    let found = host.list().into_iter().find(|now| now.device == drive.device).and_then(|now| now.mount);
+    match (asked, found) {
+        (_, Some(mount)) => Ok(mount),
+        (Err(err), None) => Err(err),
+        (Ok(()), None) => Err(format!("{} was mounted but can't be found", drive.name)),
     }
-    let home = dirs::home_dir().and_then(|home| std::fs::metadata(home).ok());
-    let (Ok(top), Some(home)) = (std::fs::metadata(mount), home) else { return };
-    if top.uid() != 0 || home.uid() == 0 {
-        return;
+}
+
+/// [`make_writable`], on `host`.
+#[cfg(target_os = "linux")]
+fn make_writable_on(host: &impl Host, drive: &Drive) -> Result<(), String> {
+    let name = &drive.name;
+    let Some(mount) = drive.mount.as_deref() else { return Err(format!("{name} isn't mounted")) };
+    if !UNIX_FILESYSTEMS.contains(&drive.fs.as_str()) {
+        return Ok(());
     }
-    let owner = format!("{}:{}", home.uid(), home.gid());
-    let given = Command::new("sudo")
-        .args(["-n", "chown", owner.as_str(), "--"])
-        .arg(mount)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    if !given.is_ok_and(|status| status.success()) {
-        eprintln!("zyme-filing: {} stays root's; it can be read, not written", mount.display());
+    let person = host.person().ok_or_else(|| format!("can't make {name} writable: no home folder to say whose"))?;
+    if top_writable(mount, person) {
+        return Ok(());
+    }
+    if !fresh(mount) {
+        return Err(format!("{name} belongs to another system: it has files of its own, so it's left as it is"));
+    }
+    let owner = format!("{}:{}", person.0, person.1);
+    host.chown(&owner, mount).map_err(|why| format!("can't make {name} writable: {why}"))
+}
+
+/// Whether the person (`uid`, `gid`) can write the folder at `top`, by its
+/// owner and mode bits: what the kernel checks, short of the person's other
+/// groups and ACLs. One that can't be read is taken as writable, so it's
+/// never flagged on a guess.
+#[cfg(target_os = "linux")]
+fn top_writable(top: &Path, (uid, gid): (u32, u32)) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = std::fs::metadata(top) else { return true };
+    let mode = meta.mode();
+    (meta.uid() == uid && mode & 0o200 != 0) || (meta.gid() == gid && mode & 0o020 != 0) || mode & 0o002 != 0
+}
+
+/// A filesystem that looks freshly made: nothing at its top but
+/// `lost+found` (ext2/3/4's `mkfs` makes it; btrfs, xfs and f2fs make
+/// nothing). One whose top folder can't be read isn't.
+#[cfg(target_os = "linux")]
+fn fresh(top: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(top) else { return false };
+    entries.into_iter().all(|entry| entry.is_ok_and(|entry| entry.file_name() == "lost+found"))
+}
+
+/// Whether a mounted Unix filesystem's top folder is one `person` can't
+/// write: [`Drive::read_only`].
+#[cfg(target_os = "linux")]
+fn locked(drive: &Drive, person: Option<(u32, u32)>) -> bool {
+    match (drive.mount.as_deref(), person) {
+        (Some(mount), Some(person)) => UNIX_FILESYSTEMS.contains(&drive.fs.as_str()) && !top_writable(mount, person),
+        _ => false,
     }
 }
 
@@ -568,6 +688,7 @@ mod tests {
             fs: "vfat".to_owned(),
             mount: mount.map(PathBuf::from),
             removable,
+            read_only: false,
         }
     }
 
@@ -609,6 +730,150 @@ mod tests {
             "can't mount X: Error mounting /dev/sdb1 at /media/user/X: wrong fs type, bad option, bad superblock on /dev/sdb1"
         );
         assert_eq!(plain_error("", "eject", "X"), "can't eject X");
+    }
+
+    /// A stand-in machine ([211], #352): udisks says yes, the listing has an ext4
+    /// drive mounted at `at`, the person is `person`, and every command
+    /// asked for is written down instead of run.
+    #[cfg(target_os = "linux")]
+    struct Fake {
+        at: PathBuf,
+        person: (u32, u32),
+        asked: std::cell::RefCell<Vec<String>>,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Fake {
+        /// A top folder at a temporary `name` holding `entries`, owned by
+        /// this test and `rwxr-xr-x`, as `mkfs` leaves root's; the person
+        /// someone else, as root's top folder is to them.
+        fn new(name: &str, entries: &[&str]) -> Self {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let at = std::env::temp_dir().join(format!("zyme-drives-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&at);
+            for entry in entries {
+                std::fs::create_dir_all(at.join(entry)).expect("an entry");
+            }
+            std::fs::create_dir_all(&at).expect("a top folder");
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).expect("its mode");
+            let meta = std::fs::metadata(&at).expect("its owner");
+            Fake { at, person: (meta.uid() + 1, meta.gid() + 1), asked: Default::default() }
+        }
+
+        fn drive(&self, mounted: bool) -> Drive {
+            Drive {
+                device: PathBuf::from("/dev/sdb1"),
+                disk: PathBuf::from("/dev/sdb"),
+                name: "DISK".to_owned(),
+                fs: "ext4".to_owned(),
+                mount: mounted.then(|| self.at.clone()),
+                removable: true,
+                read_only: false,
+            }
+        }
+
+        /// The top folder as it is: owner, mode and what's in it.
+        fn state(&self) -> (u32, u32, u32, Vec<std::ffi::OsString>) {
+            use std::os::unix::fs::MetadataExt;
+            let meta = std::fs::metadata(&self.at).expect("the top folder");
+            let mut names: Vec<_> = std::fs::read_dir(&self.at)
+                .expect("its entries")
+                .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
+                .collect();
+            names.sort();
+            (meta.uid(), meta.gid(), meta.mode(), names)
+        }
+
+        fn sudo_asked(&self) -> bool {
+            self.asked.borrow().iter().any(|line| line.starts_with("sudo"))
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.at);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Host for Fake {
+        fn udisks(&self, args: &[&str], device: &Path, _: &str, _: &str) -> Result<(), String> {
+            self.asked.borrow_mut().push(format!("udisksctl {} {}", args.join(" "), device.display()));
+            Ok(())
+        }
+
+        fn list(&self) -> Vec<Drive> {
+            vec![self.drive(true)]
+        }
+
+        fn person(&self) -> Option<(u32, u32)> {
+            Some(self.person)
+        }
+
+        fn chown(&self, owner: &str, path: &Path) -> Result<(), String> {
+            self.asked.borrow_mut().push(format!("sudo -n chown {owner} -- {}", path.display()));
+            Ok(())
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_drive_from_another_system_is_left_alone_on_mount_and_by_make_writable() {
+        // A Linux system's `/` on an external disk: its top folder not the
+        // person's, with more than `lost+found` in it.
+        let fake = Fake::new("foreign", &["lost+found", "home", "etc"]);
+        let before = fake.state();
+        assert_eq!(mount_on(&fake, &fake.drive(false)), Ok(fake.at.clone()));
+        assert_eq!(*fake.asked.borrow(), ["udisksctl mount /dev/sdb1"], "mounting asks udisks, nothing else");
+        assert!(locked(&fake.drive(true), Some(fake.person)), "listed read-only");
+
+        let refused = make_writable_on(&fake, &fake.drive(true));
+        assert_eq!(
+            refused,
+            Err("DISK belongs to another system: it has files of its own, so it's left as it is".into())
+        );
+        assert!(!fake.sudo_asked());
+        assert_eq!(fake.state(), before);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_fresh_drive_is_left_alone_on_mount_and_given_to_the_person_when_asked() {
+        // `mkfs.ext4`'s top folder: root's, with `lost+found` alone in it.
+        let fake = Fake::new("fresh", &["lost+found"]);
+        let before = fake.state();
+        assert_eq!(mount_on(&fake, &fake.drive(false)), Ok(fake.at.clone()));
+        assert!(!fake.sudo_asked(), "the session's auto-mount never asks sudo");
+        assert_eq!(fake.state(), before);
+        assert!(locked(&fake.drive(true), Some(fake.person)));
+
+        assert_eq!(make_writable_on(&fake, &fake.drive(true)), Ok(()));
+        let owner = format!("{}:{}", fake.person.0, fake.person.1);
+        assert_eq!(fake.asked.borrow().last(), Some(&format!("sudo -n chown {owner} -- {}", fake.at.display())));
+
+        // An empty top folder (btrfs, xfs, f2fs make nothing) is fresh too;
+        // an unmounted drive has nothing to change.
+        let empty = Fake::new("empty", &[]);
+        assert_eq!(make_writable_on(&empty, &empty.drive(true)), Ok(()));
+        assert!(empty.sudo_asked());
+        assert_eq!(make_writable_on(&empty, &empty.drive(false)), Err("DISK isn't mounted".into()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_drive_the_person_can_write_or_owns_by_mount_options_is_never_changed() {
+        let mut fake = Fake::new("own", &["pictures"]);
+        let (uid, gid, ..) = fake.state();
+        fake.person = (uid, gid);
+        assert!(!locked(&fake.drive(true), Some(fake.person)));
+        assert_eq!(make_writable_on(&fake, &fake.drive(true)), Ok(()));
+        // FAT, exFAT and NTFS get the person's uid from udisks.
+        let fat = Fake::new("fat", &[]);
+        let stick = Drive { fs: "vfat".to_owned(), ..fat.drive(true) };
+        assert!(!locked(&stick, Some(fat.person)));
+        assert_eq!(make_writable_on(&fat, &stick), Ok(()));
+        assert!(!fake.sudo_asked() && !fat.sudo_asked());
     }
 
     #[test]
