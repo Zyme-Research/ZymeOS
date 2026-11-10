@@ -4012,6 +4012,50 @@ fn flatten_image_leaves_one_layer_the_canvas_size() {
     assert!(!studio.merge(Merge::Flatten), "no layer");
 }
 
+/// Flatten image and Merge visible trim to the canvas ([190]): a layer
+/// hanging off the left edge, merged and moved back in, shows nothing
+/// where the overhang was. Merge down keeps the overhang, and Merge
+/// visible's trim is part of its one undo step.
+#[test]
+fn flatten_and_merge_visible_trim_to_the_canvas() {
+    // Layer c hangs 50 pixels off the left edge; a and b stay on.
+    let hanging = || {
+        let mut studio = stacked();
+        studio.piece.doc.layers[2].props.x = -50;
+        studio.piece.choose(2);
+        studio
+    };
+    // The merged layer, moved 50 pixels right: is the column it brought
+    // in from past the edge clear?
+    let overhang_after = |merge: Merge| {
+        let mut studio = hanging();
+        let row = studio.piece.doc.layers[2].props.y + 1;
+        let before = whole(&studio);
+        assert!(studio.merge(merge), "{merge:?} merges");
+        let current = studio.piece.current().expect("a merged layer");
+        let layer = &studio.piece.doc.layers[current];
+        let (x, y) = (layer.props.x, layer.props.y);
+        let bounds = Rect::sized(x, y, layer.pixels().width(), layer.pixels().height());
+        let inside = Rect::sized(0, 0, SIZE.0, SIZE.1);
+        if merge != Merge::Down {
+            assert_eq!(bounds.intersect(inside), bounds, "{merge:?}: within the canvas");
+            one_step(&mut studio, &before, &format!("{merge:?}"));
+            assert!(studio.redo());
+        }
+        // What lands at canvas (10, row) after the move came from (-40, row).
+        let layer = &studio.piece.doc.layers[studio.piece.current().expect("a merged layer")];
+        let (from_x, from_y) = (u32::try_from(-40 - layer.props.x), u32::try_from(row - layer.props.y));
+        from_x
+            .ok()
+            .zip(from_y.ok())
+            .and_then(|(fx, fy)| layer.pixels().get_pixel_checked(fx, fy))
+            .map_or(0, |pixel| pixel[3])
+    };
+    assert_eq!(overhang_after(Merge::Flatten), 0, "flatten: the overhang is gone");
+    assert_eq!(overhang_after(Merge::Visible), 0, "merge visible: the overhang is gone");
+    assert_eq!(overhang_after(Merge::Down), 255, "merge down: the overhang is kept");
+}
+
 /// A merge ends the twins' link and the kept pose of the layers it
 /// merges ([103]): the merged layer follows nothing.
 #[test]

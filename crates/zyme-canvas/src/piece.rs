@@ -2213,7 +2213,8 @@ impl Piece {
     /// compositing as the flatten, `zyme_format::composite_area`); a hidden
     /// layer merged is dropped. The merged layer is the current one, alone,
     /// its kept warp or pose and its twins' link ended. One undo step.
-    /// Nothing happens during a gesture, with no layer, or with nothing to
+    /// Flatten image and Merge visible trim it to the canvas ([190]);
+    /// Merge down and Merge selected keep what hangs off. Nothing happens during a gesture, with no layer, or with nothing to
     /// merge (the bottom layer merging down, fewer than two visible). True
     /// if it merged.
     pub fn merge(&mut self, merge: Merge) -> bool {
@@ -2225,10 +2226,10 @@ impl Piece {
         match merge {
             Merge::Flatten => self.flatten_image(),
             Merge::Down if selected.len() < 2 => self.merge_down(),
-            Merge::Down | Merge::Selected => self.merge_layers(&selected),
+            Merge::Down | Merge::Selected => self.merge_layers(&selected, false),
             Merge::Visible => {
                 let visible: Vec<usize> = (0..count).filter(|&index| self.doc.layers[index].props.visible).collect();
-                self.merge_layers(&visible)
+                self.merge_layers(&visible, true)
             }
         }
     }
@@ -2274,18 +2275,33 @@ impl Piece {
     /// Adjustment layers among them ([133]) are baked into what's merged
     /// under them, which grows by as far as their blurs reach; with only
     /// adjustment layers, nothing merges.
-    fn merge_layers(&mut self, layers: &[usize]) -> bool {
+    ///
+    /// `to_canvas` (Merge visible, [190]) trims the result to the canvas,
+    /// as Flatten image does: what hung off it is gone, not kept for later
+    /// (Clip to canvas only hides it). Merge selected keeps it, a working
+    /// merge mid-collage. With nothing on the canvas, the merged layer is
+    /// one clear pixel at its corner.
+    fn merge_layers(&mut self, layers: &[usize], to_canvas: bool) -> bool {
         let (Some(&top), true) = (layers.last(), layers.len() > 1) else { return false };
         let (adjustments, pictures): (Vec<usize>, Vec<usize>) =
             layers.iter().partition(|&&index| self.is_adjustment(index));
         if pictures.is_empty() {
             return false;
         }
-        let keep = pictures.iter().fold(Rect::sized(0, 0, 0, 0), |rect, &index| rect.union(self.rect_of(index)));
+        let mut keep = pictures.iter().fold(Rect::sized(0, 0, 0, 0), |rect, &index| rect.union(self.rect_of(index)));
         let spread = adjustments
             .iter()
             .fold(0i32, |spread, &index| spread.saturating_add(reach(&self.doc.layers[index..=index])));
-        let rect = keep.grown(spread);
+        let mut rect = keep.grown(spread);
+        if to_canvas {
+            let canvas = Rect::sized(0, 0, self.doc.width, self.doc.height);
+            (keep, rect) = (keep.intersect(canvas), rect.intersect(canvas));
+            if rect.is_empty() {
+                (keep, rect) = (Rect::sized(0, 0, 1, 1), Rect::sized(0, 0, 1, 1));
+            } else if keep.is_empty() {
+                keep = Rect::sized(rect.x0, rect.y0, 1, 1);
+            }
+        }
         let mut pixels = RgbaImage::new((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
         for &index in layers {
             self.composite_into(index, &mut pixels, (rect.x0, rect.y0));

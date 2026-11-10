@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [190] #322 — Z: Flatten image and Merge visible trim the result to the canvas (2026-11-10)
+What: Merge visible now trims the merged layer to the canvas, so what hung off it is gone, as Flatten image's canvas-sized result already was; Merge down and Merge selected keep their overhang. The trim happens inside the merge, so it is one undo step. Closes #322.
+Where: fix/190-flatten-trims
+Choices:
+- Flatten image needed no code change: it already produced one canvas-sized layer (`zyme_format::flatten`). The work is in Merge visible: `merge_layers` gains a `to_canvas` flag, which intersects the merged rectangle (and the area kept for a blur's spread) with the canvas before compositing. I didn't reuse Clip to canvas's code because it only hides the overhang at draw time and has nothing that crops.
+- If nothing visible lies on the canvas, Merge visible's result is one clear pixel at the canvas corner (or at the edge a blur's spread reaches), never a 0 × 0 layer.
+- No version bump: the parallel session reworking `zyme-canvas` makes a `Cargo.toml` bump likely to conflict, and the previous issue made the same call; `components.md` is unchanged.
+- Checked by tests only (`flatten_and_merge_visible_trim_to_the_canvas`), not run by hand.
+Files: crates/zyme-canvas/src/piece.rs, crates/zyme-canvas/src/canvas/tests.rs, apps/z.md
+
 ## [189] #321 — Z: Ctrl+C copies the selected layers or selection, Ctrl+V pastes them as new layers (2026-11-10)
 What: Mod + C copies the selected layers whole (or, with a selection, only its pixels of the current layer), Mod + X copies then deletes or clears, and Mod + V pastes them as new layers above the current one, in place, selected, one undo step; Edit ▸ Cut, Copy and Paste carry the keys (Paste greyed with nothing copied) and the keys sheet lists them. Closes #321.
 Where: feature/189-z-copy-paste
