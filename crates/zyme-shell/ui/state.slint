@@ -1,7 +1,7 @@
 // The shell's state, owned by Rust. Every surface (the one window, or each
 // layer-shell panel) holds its own copy of this global; Rust keeps them all
 // in step, so the start menu can live on one surface and its button on another.
-import { AppEntry, DesktopItem } from "theme.slint";
+import { AppEntry, DesktopItem, Theme } from "theme.slint";
 
 export global ShellState {
     // The wallpaper (Settings ▸ Background): Zyme's own picture while
@@ -9,7 +9,7 @@ export global ShellState {
     // screen, clear where it doesn't reach, or none) over `wallpaper-colour`.
     in property <bool> wallpaper-zyme: true;
     in property <image> wallpaper;
-    in property <color> wallpaper-colour: #1a1a1a;
+    in property <color> wallpaper-colour: Theme.ground;
     in property <string> clock;
     // The battery beside the clock (the Linux session, a machine with a
     // battery, [200]): its level from 0 to 100, whether it's charging, and

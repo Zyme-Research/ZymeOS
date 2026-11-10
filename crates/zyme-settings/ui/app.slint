@@ -497,7 +497,7 @@ component HexField inherits ZField {
     changed hex => { self.text = root.hex; }
     width: 96px;
     mono: true;
-    placeholder: "#1a1a1a";
+    placeholder: "#1a1a1a";  // text, not a colour: the ground as the hex field writes it
 }
 
 // The Pull server field: it follows the server Rust has saved and hands
@@ -769,8 +769,8 @@ export component App inherits AppWindow {
     // the recent pictures.
     in property <string> background-mode: "zyme";
     in property <string> background-fit: "fill";
-    in property <string> background-hex: "#1a1a1a";
-    in property <color> background-colour: #1a1a1a;
+    in property <string> background-hex: "#1a1a1a";  // text, not a colour: the ground as the hex field writes it
+    in property <color> background-colour: Theme.ground;
     in property <string> background-picture;
     in property <string> background-notice;
     in property <[Swatch]> swatches;

@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [218] #365 — Theme: sweep the stray colours into Theme, shades derived from its roots (2026-11-10)
+What: `Theme`'s only literals are `ground`, `ink` and `alarm`; `muted`, `line`, `wash`, `scrim` and a new `pasteboard` are bindings on them, and the stray ground shades in the canvas, Shotgun, Viz, Settings and the shell's wallpaper default now use the tokens. Black and white over pictures stay literals, each commented. Closes #365.
+Where: fix/218-theme-sweep
+Choices:
+- Shades are Oklch lightness offsets that keep the root's hue and chroma (`Colors.oklch(root.to-oklch().lightness − d, …)`): `muted` = ink −0.284 (`#8f8f88` → `#8f8f8a`), `pasteboard` = ground −0.054 (`#0e0e0f` → `#0e0e0e`); `muted` is derived too, since only the two roots and the alarm may stay literals.
+- One new token, `pasteboard`, for Z's canvas void, Shotgun's void and Viz's default board; the crop's dimming (`rgba(18, 18, 20, 0.62)`) becomes `Theme.pasteboard.with-alpha(0.62)`, moving by a shade.
+- Exceptions (listed in `core/app-feel.md` §2): black and white drawn over pictures (ants, outline, guides, Mirror's axis, grips and `Grip`, brush ring, drop frames, `TurnCursor`, Viz's edges, Shotgun's holes), each line marked `// black and white, not Theme: shows on any picture`; hex strings in Settings' and Viz's hex fields, marked `// text, not a colour`. Z's `black`/`white` mask greys are named colours set by Rust and are left alone.
+- Settings' `background-colour` and the shell's `wallpaper-colour` defaults bind to `Theme.ground`, Viz's `board-colour` to `Theme.pasteboard`; Rust's own defaults (`zyme_settings::background`, Viz's board) are untouched.
+- No version bumps: nothing looks different.
+Files: crates/zyme-app/ui/{theme,canvas}.slint, crates/zyme-shotgun/ui/app.slint, crates/zyme-viz/ui/app.slint, crates/zyme-settings/ui/app.slint, crates/zyme-shell/ui/state.slint, core/app-feel.md
+
 ## [214] #361 — Brush Designer: delete a brush of your own from the library (2026-11-10)
 What: a brush of your own goes to the trash from the designer's BRUSHES list (right-click ▸ Move to trash, or Delete on the open row), with no question; the list re-reads, the status line names it, and an open brush stays as unsaved work. Shipped brushes can't be. Closes #361.
 Where: fix/214-designer-delete-brush

@@ -205,8 +205,8 @@ export component App inherits AppWindow {
     // its grid (0 none, 1 dots, 2 lines), drawn as path commands in the
     // board view's pixels in its colour. The Board settings panel is open,
     // and the swatches it offers.
-    in property <color> board-colour: #0e0e0f;
-    in property <string> background-hex: "#0e0e0f";
+    in property <color> board-colour: Theme.pasteboard;
+    in property <string> background-hex: "#0e0e0f";  // text, not a colour: the default board as the hex field writes it
     in property <int> grid;
     in property <color> grid-colour;
     in property <string> grid-commands;
@@ -378,14 +378,14 @@ export component App inherits AppWindow {
                     height: (edge.height + 2) * 1px;
                     transform-rotation: edge.rotation * 1deg;
                     border-width: Theme.hairline;
-                    border-color: #000000a0;
+                    border-color: #000000a0;  // black and white, not Theme: shows on any picture
                     Rectangle {
                         x: 1px;
                         y: 1px;
                         width: parent.width - 2px;
                         height: parent.height - 2px;
                         border-width: Theme.hairline;
-                        border-color: #ffffffc0;
+                        border-color: #ffffffc0;  // black and white, not Theme: shows on any picture
                     }
                 }
                 for handle in root.handles: Grip {
@@ -446,14 +446,14 @@ export component App inherits AppWindow {
                 // source never deletes the original.
                 if dropper.has-drag: Rectangle {
                     border-width: 2px;
-                    border-color: #000000a0;
+                    border-color: #000000a0;  // black and white, not Theme: shows on any picture
                     Rectangle {
                         x: 2px;
                         y: 2px;
                         width: parent.width - 4px;
                         height: parent.height - 4px;
                         border-width: 2px;
-                        border-color: #ffffffc0;
+                        border-color: #ffffffc0;  // black and white, not Theme: shows on any picture
                     }
                 }
                 dropper := DropArea {

@@ -221,7 +221,7 @@ export component App inherits AppWindow {
             HorizontalLayout {
                 // The picture, fitted in the void, with the blast over it.
                 void := Rectangle {
-                    background: #0e0e0f;
+                    background: Theme.pasteboard;
                     clip: true;
 
                     property <length> pad: 24px;
@@ -256,7 +256,7 @@ export component App inherits AppWindow {
                             width: hole.side * void.scale * 1px;
                             height: hole.side * void.scale * 1px;
                             border-width: Theme.hairline;
-                            border-color: #ffffff;
+                            border-color: #ffffff;  // black and white, not Theme: shows on any picture
                             // A dark hairline inside the light one, so a
                             // hole shows on any picture.
                             Rectangle {
@@ -265,19 +265,19 @@ export component App inherits AppWindow {
                                 width: parent.width - 2 * Theme.hairline;
                                 height: parent.height - 2 * Theme.hairline;
                                 border-width: Theme.hairline;
-                                border-color: #00000099;
+                                border-color: #00000099;  // black and white, not Theme: shows on any picture
                             }
                             Rectangle {
                                 x: 2px;
                                 y: 2px;
                                 width: number.preferred-width + 6px;
                                 height: number.preferred-height + 2px;
-                                background: #000000aa;
+                                background: #000000aa;  // black and white, not Theme: shows on any picture
                                 number := Text {
                                     text: hole.number;
                                     font-family: Theme.mono;
                                     font-size: Theme.text-xs;
-                                    color: #ffffff;
+                                    color: #ffffff;  // black and white, not Theme: shows on any picture
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
