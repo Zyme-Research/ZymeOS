@@ -1993,6 +1993,7 @@ mod keys {
             [
                 "Ctrl+Space",
                 "Alt+F4",
+                "Ctrl+Q",
                 "Alt+Tab",
                 "Super+Left",
                 "Super+Right",
@@ -2076,7 +2077,7 @@ mod keys {
         let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
         attach(&app, Rc::clone(&page));
         app.invoke_choose(area("keys"));
-        assert_eq!(app.get_binds().row_count(), 23);
+        assert_eq!(app.get_binds().row_count(), 24);
         assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Ctrl+Space".into()));
         assert!(!app.get_keys_changed(), "Restore defaults has nothing to do");
 
@@ -2090,13 +2091,13 @@ mod keys {
         app.invoke_keys_capture("z".into());
         app.invoke_keys_pressed("e".into(), false, false, false, true);
         assert_eq!(app.get_keys_notice(), "Super+E is already Open Files.");
-        assert_eq!(app.get_binds().row_data(7).map(|row| row.combo), Some("Super+Z".into()));
+        assert_eq!(app.get_binds().row_data(8).map(|row| row.combo), Some("Super+Z".into()));
 
         // Snap right to Super+Left, which is Snap left's: refused and named.
         app.invoke_keys_capture("snap_right".into());
         app.invoke_keys_pressed("\u{F702}".into(), false, false, false, true);
         assert_eq!(app.get_keys_notice(), "Super+Left is already Snap left.");
-        assert_eq!(app.get_binds().row_data(4).map(|row| row.combo), Some("Super+Right".into()));
+        assert_eq!(app.get_binds().row_data(5).map(|row| row.combo), Some("Super+Right".into()));
 
         app.invoke_keys_placement("cascade".into());
         assert_eq!(app.get_placement(), "cascade");

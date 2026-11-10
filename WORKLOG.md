@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [215] #362 — Session: Ctrl+Q closes the focused window (2026-11-10)
+What: the Wayfire base closes the focused window on Ctrl+Q as well as Alt+F4 (`close_top_view = <alt> KEY_F4 | <ctrl> KEY_Q`), and Settings ▸ Windows & keys lists it as its own row under the same clash check, changeable. Linux session only. Closes #362.
+Where: fix/215-ctrl-q-closes
+Choices:
+- Two keys as one activator's alternatives (Wayfire 0.9's `close_top_view` is an activator; its own default is `<super> KEY_Q | <alt> KEY_F4`, read from trixie's `core.xml`), not a second bind: core has no other close action.
+- In Settings, binds that share a section and key are that key's alternatives in `BINDS` order (`Keys::activator`); changing either writes both, so moving one keeps the other. No new field on `Bind`.
+- The row: id `close_second`, "Close window (second key)", right after "Close window".
+- Bare-Ctrl warning skips any combo the base itself binds (Ctrl+Space, Ctrl+Q), replacing the Ctrl+Space special case in `apps_use_it`.
+- Bumped zyme-session and zyme-settings to 0.12.0. Not tried in a live session or the VM.
+Files: crates/zyme-session/wayfire.ini, crates/zyme-settings/src/{keys.rs,tests.rs,wayfire.rs}, crates/zyme-{session,settings}/Cargo.toml, Cargo.lock, apps/settings.md, core/distro.md, components.md
+
 ## [218] #365 — Theme: sweep the stray colours into Theme, shades derived from its roots (2026-11-10)
 What: `Theme`'s only literals are `ground`, `ink` and `alarm`; `muted`, `line`, `wash`, `scrim` and a new `pasteboard` are bindings on them, and the stray ground shades in the canvas, Shotgun, Viz, Settings and the shell's wallpaper default now use the tokens. Black and white over pictures stay literals, each commented. Closes #365.
 Where: fix/218-theme-sweep

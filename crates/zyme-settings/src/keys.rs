@@ -11,7 +11,9 @@
 //! The binds are Wayfire's own, kept in its text form (`<super> KEY_E`).
 //! Each lives where Wayfire reads it ([`BINDS`]): the start menu's and the
 //! launch keys as `[command] binding_<name>` (the base keeps the
-//! `command_<name>` they run), closing a window as `[core] close_top_view`,
+//! `command_<name>` they run), closing a window as `[core] close_top_view`
+//! (two binds, Alt+F4 and Ctrl+Q ([215]), written as that one activator's
+//! alternatives, `<alt> KEY_F4 | <ctrl> KEY_Q`),
 //! Alt+Tab as `[fast-switcher] activate`, snapping a window to the left or
 //! right half as `[grid] slot_l` and `slot_r` ([152]), and the five
 //! workspaces' as `[vswitch] binding_<n>` (go there) and `with_win_<n>` (take
@@ -49,10 +51,18 @@ pub struct Bind {
 }
 
 /// The session's binds, in the page's order. The defaults are the base's
-/// (a test holds them to it).
-pub const BINDS: [Bind; 23] = [
+/// (a test holds them to it). Binds that share a section and key are that
+/// key's alternatives, in this order ([`Keys::activator`]).
+pub const BINDS: [Bind; 24] = [
     Bind { id: "start", name: "Start menu", section: "command", key: "binding_start", default: "<ctrl> KEY_SPACE" },
     Bind { id: "close", name: "Close window", section: "core", key: "close_top_view", default: "<alt> KEY_F4" },
+    Bind {
+        id: "close_second",
+        name: "Close window (second key)",
+        section: "core",
+        key: "close_top_view",
+        default: "<ctrl> KEY_Q",
+    },
     Bind { id: "switch", name: "Switch windows", section: "fast-switcher", key: "activate", default: "<alt> KEY_TAB" },
     Bind { id: "snap_left", name: "Snap left", section: "grid", key: "slot_l", default: "<super> KEY_LEFT" },
     Bind { id: "snap_right", name: "Snap right", section: "grid", key: "slot_r", default: "<super> KEY_RIGHT" },
@@ -171,7 +181,9 @@ impl Keys {
         {
             return Err(format!("{label} would be taken from typing: hold Super, Ctrl or Alt with it."));
         }
-        Ok(combo.apps_use_it().then(|| {
+        // A combo the base binds is the session's own (Ctrl+Space, Ctrl+Q).
+        let the_bases = BINDS.iter().any(|bind| Combo::default_of(bind) == *combo);
+        Ok((combo.apps_use_it() && !the_bases).then(|| {
             format!(
                 "{label} is a key apps commonly use: the session will take it from them. Super keeps clear of them."
             )
@@ -193,12 +205,24 @@ impl Keys {
         self.binds.clear();
     }
 
-    /// The binds chosen, each as the single key Wayfire reads it from (Alt+Tab's
-    /// backward key following it, with Shift), and the placement.
+    /// What Wayfire reads for `bind`'s key: the combo of every bind sharing
+    /// it, in [`BINDS`]' order, as alternatives (`<alt> KEY_F4 | <ctrl> KEY_Q`).
+    pub fn activator(&self, bind: &Bind) -> String {
+        BINDS
+            .iter()
+            .filter(|other| other.section == bind.section && other.key == bind.key)
+            .map(|other| self.combo(other).wayfire())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+
+    /// The binds chosen, each as the single key Wayfire reads it from (with
+    /// the binds sharing it as alternatives, and Alt+Tab's backward key
+    /// following it, with Shift), and the placement.
     pub fn contribute(&self, overlay: &mut Overlay) {
         for bind in &BINDS {
             let Some(combo) = self.binds.get(bind.id).and_then(|text| Combo::parse(text)) else { continue };
-            overlay.set(bind.section, bind.key, combo.wayfire());
+            overlay.set(bind.section, bind.key, self.activator(bind));
             if bind.id == "switch" && !combo.mods.shift {
                 let mut backward = combo.clone();
                 backward.mods.shift = true;
@@ -288,10 +312,10 @@ impl Combo {
     }
 
     /// Ctrl (Cmd on a Mac keyboard) with no Super or Alt: the keys apps take
-    /// for their own commands (Ctrl+C, Ctrl+Shift+Z). Ctrl+Space, the
-    /// session's own start menu, is the exception the session already makes.
+    /// for their own commands (Ctrl+C, Ctrl+Shift+Z). The base's own Ctrl
+    /// keys, Ctrl+Space and Ctrl+Q, are exceptions [`Keys::check`] makes.
     pub fn apps_use_it(&self) -> bool {
-        self.mods.ctrl && !self.mods.super_ && !self.mods.alt && self.key != "KEY_SPACE"
+        self.mods.ctrl && !self.mods.super_ && !self.mods.alt
     }
 }
 
@@ -452,8 +476,10 @@ mod tests {
 
     #[test]
     fn the_defaults_are_the_bases() {
+        let keys = Keys::default();
         for bind in &BINDS {
-            let line = format!("\n{} = {}\n", bind.key, bind.default);
+            assert!(keys.activator(bind).contains(bind.default), "{} is among its key's alternatives", bind.id);
+            let line = format!("\n{} = {}\n", bind.key, keys.activator(bind));
             assert!(section(BASE, bind.section).contains(&line), "the base's [{}] has `{}`", bind.section, line.trim());
         }
         assert!(section(BASE, "place").contains("mode = center\n"));
@@ -629,7 +655,7 @@ mod tests {
         assert!(command.contains("\nbinding_start = <super> KEY_SPACE\ncommand_start = pkill -USR1 -x zyme-shell\n"));
         assert!(command.contains("\nbinding_files = <super> <shift> KEY_F\ncommand_files = zyme-files\n"));
         assert!(command.contains("\nbinding_terminal = <super> KEY_T\n"), "an unchanged bind is the base's");
-        assert!(section(&ini, "core").contains("\nclose_top_view = <super> KEY_Q\n"));
+        assert!(section(&ini, "core").contains("\nclose_top_view = <super> KEY_Q | <ctrl> KEY_Q\n"));
         assert!(
             section(&ini, "fast-switcher")
                 .contains("activate = <super> KEY_TAB\nactivate_backward = <super> <shift> KEY_TAB\n")
@@ -647,8 +673,34 @@ mod tests {
             assert_eq!(section(&ini, untouched), section(BASE, untouched), "[{untouched}] is the base's");
         }
         let core_rest =
-            section(&ini, "core").replace("close_top_view = <super> KEY_Q", "close_top_view = <alt> KEY_F4");
+            section(&ini, "core").replace("close_top_view = <super> KEY_Q |", "close_top_view = <alt> KEY_F4 |");
         assert_eq!(core_rest, section(BASE, "core"), "[core]'s other keys untouched");
+    }
+
+    #[test]
+    fn ctrl_q_closes_a_window_beside_alt_f4() {
+        assert!(section(BASE, "core").contains("\nclose_top_view = <alt> KEY_F4 | <ctrl> KEY_Q\n"));
+        let keys = Keys::default();
+        let second = bind("close_second").expect("a bind");
+        assert_eq!(keys.combo(second).label(), "Ctrl+Q");
+        assert_eq!(keys.check("close_second", &combo("<ctrl> KEY_Q")), Ok(None), "the base's own Ctrl key");
+        assert_eq!(
+            keys.check("files", &combo("<ctrl> KEY_Q")),
+            Err("Ctrl+Q is already Close window (second key).".to_owned())
+        );
+        assert_eq!(
+            keys.check("close_second", &combo("<alt> KEY_F4")),
+            Err("Alt+F4 is already Close window.".to_owned())
+        );
+
+        // Moving one key keeps the other.
+        let mut moved = Keys::default();
+        moved.set("close_second", &combo("<super> KEY_W"));
+        let mut settings = Settings::default();
+        settings.set_area(AREA, &moved).expect("an object");
+        let ini = apply(BASE, &crate::wayfire::Overlay::from_settings(&settings));
+        assert!(section(&ini, "core").contains("\nclose_top_view = <alt> KEY_F4 | <super> KEY_W\n"));
+        assert_eq!(Keys::read(&settings).combo(bind("close").expect("a bind")).label(), "Alt+F4");
     }
 
     #[test]

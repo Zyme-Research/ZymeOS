@@ -407,8 +407,10 @@ mod tests {
     fn a_key_the_base_has_is_rewritten_where_it_stands() {
         let settings = passthrough(json!({"core": {"close_top_view": "<super> KEY_Q"}}));
         let ini = generate(BASE, &settings);
-        let expected =
-            format!("{HEADER}{}", BASE.replace("close_top_view = <alt> KEY_F4\n", "close_top_view = <super> KEY_Q\n"));
+        let expected = format!(
+            "{HEADER}{}",
+            BASE.replace("close_top_view = <alt> KEY_F4 | <ctrl> KEY_Q\n", "close_top_view = <super> KEY_Q\n")
+        );
         assert_eq!(ini, expected);
         for untouched in ["workarounds", "decoration", "autostart", "command", "fast-switcher", "place"] {
             assert_eq!(section(&ini, untouched), section(BASE, untouched), "[{untouched}] is the base's");
