@@ -2010,6 +2010,63 @@ impl Piece {
         true
     }
 
+    /// Copy ([189], Photoshop's Mod + C): with no `selection`, every
+    /// selected layer whole, bottom first, as Duplicate copies it (pixels,
+    /// mask, adjust, blend, opacity, lineage), named `<layer> copy`; with
+    /// one, only what it selects of the current layer, trimmed to its
+    /// bounds where it was, as Copy to new layer lifts it. Nothing during
+    /// a gesture or a preview, with no layer, or where nothing of the
+    /// layer is selected. Records nothing: the layers are for `paste`.
+    pub(crate) fn copied(&self, selection: Option<&Selection>) -> Vec<Layer> {
+        let (Some(index), false, None) = (self.current, self.gesture, &self.pending) else { return Vec::new() };
+        let Some(selection) = selection else {
+            return self
+                .selected()
+                .into_iter()
+                .filter_map(|index| self.doc.layers.get(index))
+                .map(|layer| {
+                    let mut copy = layer.clone();
+                    copy.props.name = format!("{} copy", copy.props.name);
+                    copy
+                })
+                .collect();
+        };
+        let Some(layer) = self.doc.layers.get(index) else { return Vec::new() };
+        let at = (layer.props.x, layer.props.y);
+        let Some((pixels, rect)) = selection::lift(layer.pixels(), at, selection) else { return Vec::new() };
+        let mut lifted = Layer::new(format!("{} copy", layer.props.name), pixels);
+        lifted.props =
+            LayerProps { name: std::mem::take(&mut lifted.props.name), x: rect.x0, y: rect.y0, ..layer.props.clone() };
+        vec![lifted]
+    }
+
+    /// Paste ([189], Photoshop's Mod + V): `layers` (bottom first, as
+    /// `copied` gives them) go in directly above the current layer (at
+    /// the bottom of an empty piece), in place, unlinked; they're the
+    /// selection after, the top one current, as dropped pictures are. One
+    /// undo step. Nothing happens during a gesture or with nothing to
+    /// paste. True if it did.
+    pub(crate) fn paste(&mut self, layers: &[Layer]) -> bool {
+        if layers.is_empty() || self.gesture || self.pending.is_some() {
+            return false;
+        }
+        self.settle_props();
+        let current = self.current;
+        let first = current.map_or(0, |current| current + 1);
+        let mut steps = vec![Step::Picked { picked: self.picked.clone(), forward: false }];
+        for (k, layer) in layers.iter().enumerate() {
+            self.put(first + k, layer.clone());
+            steps.push(Step::Added { index: first + k, current, layer: None });
+        }
+        let top = first + layers.len() - 1;
+        self.picked = (first..top).collect();
+        self.make_current(top);
+        steps.push(Step::Picked { picked: self.picked.clone(), forward: true });
+        self.push_steps(steps);
+        self.unsaved = true;
+        true
+    }
+
     /// Moves layer `from` to `to` in the stack (indexes bottom first; `to`
     /// is where it ends up), Photoshop's drag in the Layers panel and its
     /// Arrange keys ([101]). It keeps its mask and its twins' link, and it's

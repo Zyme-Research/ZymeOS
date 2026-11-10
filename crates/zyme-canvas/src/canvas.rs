@@ -903,6 +903,19 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         !self.pressing() && self.piece.duplicate_layers()
     }
 
+    /// Copy ([189]): the selected layers whole, or with a selection what
+    /// it selects of the current layer (`Piece::copied`), for the app to
+    /// keep and `paste`. Empty during a press or with nothing to copy.
+    pub fn copy(&self) -> Vec<zyme_format::Layer> {
+        if self.pressing() { Vec::new() } else { self.piece.copied(self.selection.as_ref()) }
+    }
+
+    /// Paste ([189]): `layers` as new layers above the current one, in
+    /// place (`Piece::paste`). One undo step; not during a press.
+    pub fn paste(&mut self, layers: &[zyme_format::Layer]) -> bool {
+        !self.pressing() && self.piece.paste(layers)
+    }
+
     /// The canvas point (whole pixels) under the view's point (`x`, `y`),
     /// where a drop there lands (`drop_layers`).
     pub fn drop_point(&self, x: f32, y: f32) -> (i32, i32) {

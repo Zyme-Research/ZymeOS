@@ -61,6 +61,12 @@
 //! the opacity slider and the blend modes act on every selected layer, and
 //! a selected row dragged takes the others along; each is one undo step.
 //! Painting, masks and selections stay on the current layer.
+//! Copy and paste ([189]): Mod + C copies the selected layers whole (or,
+//! with a selection, what it selects of the current layer), Mod + X copies
+//! and then deletes them (or clears the selection's pixels), and Mod + V
+//! pastes as new layers above the current one, in place and selected, one
+//! undo step each (`Canvas::copy`, `Canvas::paste`). The clipboard is the
+//! studio's own, for this window only.
 //! Merge ([103]): Mod + E merges the current layer down (or, with several
 //! selected, merges them), Mod + Shift + E merges the visible layers, and
 //! the Layer menu (and a layer row's right-click) has those and Flatten image; masks are
@@ -226,6 +232,9 @@ struct Studio {
     /// levels (0–255).
     threshold: f32,
     softness: f32,
+    /// What Copy or Cut took ([189]), bottom first, for Paste: Z's own
+    /// clipboard, for this window only.
+    clipboard: Vec<zyme_format::Layer>,
     status: String,
 }
 
@@ -332,6 +341,7 @@ impl Studio {
             sizes,
             toolbar: Toolbar::open(None),
             brush_from: Kind::Erase,
+            clipboard: Vec::new(),
             status: String::new(),
         }
     }
@@ -827,6 +837,18 @@ impl Studio {
                 self.flip(across);
                 Then::Show
             }
+            Action::Copy => {
+                self.copy(false);
+                Then::Show
+            }
+            Action::Cut => {
+                self.copy(true);
+                Then::Show
+            }
+            Action::Paste => {
+                self.paste();
+                Then::Show
+            }
         }
     }
 
@@ -1132,6 +1154,61 @@ impl Studio {
             (false, _) => String::new(),
             (true, 1) => "Duplicated the layer.".to_owned(),
             (true, n) => format!("Duplicated {n} layers."),
+        };
+        done
+    }
+
+    /// Copy (Mod + C, Edit ▸ Copy, [189]): the selected layers whole, or
+    /// with a selection what it selects of the current layer, into the
+    /// clipboard. With `cut` (Mod + X), the layers are then deleted, or the
+    /// selection's pixels cleared, one undo step. Nothing copied leaves the
+    /// clipboard as it was. True if anything was copied.
+    fn copy(&mut self, cut: bool) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        let copied = self.canvas.copy();
+        self.confirm_new = false;
+        let selection = self.canvas.selection().is_some();
+        if copied.is_empty() {
+            self.status = if self.canvas.piece.doc.layers.is_empty() {
+                "Import or open a picture first.".to_owned()
+            } else {
+                "Nothing of the layer is selected.".to_owned()
+            };
+            return false;
+        }
+        let count = copied.len();
+        self.clipboard = copied;
+        if cut {
+            if selection {
+                self.canvas.key(CanvasKey::Select(SelectKey::Delete));
+            } else {
+                self.canvas.delete_layers();
+            }
+        }
+        self.status = match (cut, selection, count) {
+            (false, true, _) => "Copied the selection.".to_owned(),
+            (true, true, _) => "Cut the selection.".to_owned(),
+            (false, false, 1) => "Copied the layer.".to_owned(),
+            (true, false, 1) => "Cut the layer.".to_owned(),
+            (false, false, n) => format!("Copied {n} layers."),
+            (true, false, n) => format!("Cut {n} layers."),
+        };
+        true
+    }
+
+    /// Paste (Mod + V, Edit ▸ Paste, [189]): the clipboard as new layers
+    /// above the current one, in place, selected, one undo step. Twice
+    /// gives two copies. True if it pasted.
+    fn paste(&mut self) -> bool {
+        let done = self.canvas.paste(&self.clipboard);
+        self.confirm_new = false;
+        self.status = match (done, self.clipboard.len()) {
+            (_, 0) => "Nothing to paste: copy first.".to_owned(),
+            (false, _) => String::new(),
+            (true, 1) => "Pasted a layer.".to_owned(),
+            (true, n) => format!("Pasted {n} layers."),
         };
         done
     }
@@ -1832,6 +1909,7 @@ fn show(app: &App, studio: &mut Studio) {
     app.set_unsaved(piece.unsaved);
     app.set_can_undo(piece.can_undo());
     app.set_can_redo(piece.can_redo());
+    app.set_can_paste(!studio.clipboard.is_empty());
     app.set_cutting(studio.cutting.is_some());
     app.set_has_selection(studio.canvas.selection().is_some());
     app.set_combine(COMBINES.iter().position(|&how| how == studio.canvas.combine).map_or(0, |i| i as i32));

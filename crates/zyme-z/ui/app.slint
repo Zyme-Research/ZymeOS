@@ -22,7 +22,8 @@
 // command with its key: File (New…, Open image… chosen in Files' picker,
 // Import at random, Save, Save As…, Export as PNG, Export layer as PNG,
 // Settings…), Edit (Undo,
-// Redo, Cut and Copy to a new layer, Clear, Keys…), Image (Canvas size…,
+// Redo, Cut, Copy and Paste through Z's clipboard ([189]), Cut and Copy
+// to a new layer, Clear, Keys…), Image (Canvas size…,
 // Mirror ▸ on or off, its axis and Mirror duplicate), Layer (Duplicate,
 // New adjustment layer ▸, Rename layer…, Delete, Add mask, Mask ▸, Flip,
 // Arrange ▸, Merge, Flatten) and Select
@@ -524,6 +525,8 @@ export component App inherits AppWindow {
     in property <bool> cutting;
     // There's a step to undo, and one to redo.
     in property <bool> can-undo;
+    // Something is in Z's clipboard, so Edit ▸ Paste is on ([189]).
+    in property <bool> can-paste;
     in property <bool> can-redo;
     // Mirror: on, and its axis (an index into Rust's `Axis::ALL`).
     in property <bool> mirror-on;
@@ -922,6 +925,10 @@ export component App inherits AppWindow {
     property <[ZMenuItem]> edit-items: [
         { id: "edit.undo", label: "Undo", shortcut: root.mod-name + "+Z", enabled: root.can-undo },
         { id: "edit.redo", label: "Redo", shortcut: root.mod-name + "+Shift+Z", enabled: root.can-redo },
+        { separator: true },
+        { id: "edit.clipboard-cut", label: "Cut", shortcut: root.mod-name + "+X", enabled: root.has-layer },
+        { id: "edit.clipboard-copy", label: "Copy", shortcut: root.mod-name + "+C", enabled: root.has-layer },
+        { id: "edit.paste", label: "Paste", shortcut: root.mod-name + "+V", enabled: root.can-paste },
         { separator: true },
         { id: "edit.cut", label: "Cut to new layer", shortcut: root.mod-name + "+Shift+J", enabled: root.has-selection && root.has-layer },
         { id: "edit.copy", label: "Copy to new layer", shortcut: root.mod-name + "+J", enabled: root.has-selection && root.has-layer },

@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [189] #321 — Z: Ctrl+C copies the selected layers or selection, Ctrl+V pastes them as new layers (2026-11-10)
+What: Mod + C copies the selected layers whole (or, with a selection, only its pixels of the current layer), Mod + X copies then deletes or clears, and Mod + V pastes them as new layers above the current one, in place, selected, one undo step; Edit ▸ Cut, Copy and Paste carry the keys (Paste greyed with nothing copied) and the keys sheet lists them. Closes #321.
+Where: feature/189-z-copy-paste
+Choices:
+- The clipboard lives in Z (`Studio::clipboard`, a `Vec<zyme_format::Layer>`), one window only; `zyme-canvas` gains two additive calls, `Canvas::copy` and `Canvas::paste` (over `Piece::copied` and `Piece::paste`), and nothing existing in it changed. No pasting across windows or from other programs: Slint's clipboard is text only, so it's recorded as a gap in `apps/z.md`.
+- Cut (Mod + X) is in: Copy, then Delete layers with nothing selected or Clear with a selection, so one undo step (Copy records none).
+- A copy is what Mod + J makes: whole layers cloned (mask, adjust, blend, opacity, `derived_from`), a selection lifted as Copy to new layer lifts it (props kept, no mask), each named `<layer> copy`; pastes are unlinked from twins, the top one current and the rest selected, as dropped pictures are. Copying nothing (no layer, or nothing of the layer selected) says so and keeps the clipboard.
+- New menu ids `edit.clipboard-cut`, `edit.clipboard-copy`, `edit.paste` in the Edit menu above the existing "to new layer" items, whose ids (`edit.cut`, `edit.copy`) stay; the canvas's right-click menus are unchanged.
+- Bumped zyme-z 0.47.0; zyme-canvas not bumped (an additive API, and a parallel session is reworking it). Checked by tests only, not run by hand.
+Files: crates/zyme-canvas/src/{canvas.rs,piece.rs}, crates/zyme-z/{Cargo.toml,src/keys.rs,src/main.rs,src/menus.rs,src/tests.rs,ui/app.slint}, Cargo.lock, apps/z.md, components.md
+
 ## [210] #346 — Z tests: the Noise mask-tip check fails by chance (2026-11-10)
 What: `the_brushes_menu_gives_the_revealing_brushes_a_mask_tip` checks the white half of each tool's dab as an area (some pixel changed) instead of one pixel, so Noise's random seed can't fail it; the black half's single-pixel check stays. Noise itself is unchanged. Closes #346.
 Where: fix/210-noise-tip-test

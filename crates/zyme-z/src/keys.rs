@@ -1,7 +1,8 @@
 //! Z's keys (`core/app-feel.md` §3.4): its table over the canvas's
 //! dispatcher (`zyme_canvas::keys`), and the Keys sheet that lists what it
 //! binds. Promise's table, plus Mod + O for Open image, Mod + Z and Mod +
-//! Shift + Z for undo and redo, Mod + Shift + C for Canvas size, C for Clip
+//! Shift + Z for undo and redo, Mod + C, Mod + X and Mod + V for Copy, Cut
+//! and Paste ([189]), Mod + Shift + C for Canvas size, C for Clip
 //! to canvas ([150]), and the
 //! selection's keys (`zyme_canvas::keys::selection`: Mod + A, Mod + D,
 //! Mod + Shift + I, Shift + F6, Mod + J, Mod + Shift + J, Delete), Delete
@@ -141,6 +142,15 @@ pub enum Action {
     /// layer's hue, saturation, lightness, brightness and contrast ([122],
     /// [131]).
     Adjust,
+    /// Copy (Mod + C, [189]): the selected layers whole, or with a
+    /// selection what it selects of the current layer, into Z's clipboard.
+    Copy,
+    /// Cut (Mod + X): Copy, then the selected layers deleted, or the
+    /// selection's pixels cleared. One undo step.
+    Cut,
+    /// Paste (Mod + V): the clipboard as new layers above the current
+    /// one, in place, selected. One undo step.
+    Paste,
 }
 
 /// What a key-down does here, or `None` for a key nothing takes.
@@ -195,7 +205,7 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 
 /// The window: the canvas's navigation keys and fit, undo and redo, the
 /// selection's keys (Delete, with nothing selected, deleting the selected
-/// layers, Photoshop's rule), the Arrange and Merge keys, C for Clip to canvas, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + Shift + W, Mod + U, M and Shift + M for
+/// layers, Photoshop's rule), the Arrange and Merge keys, C for Clip to canvas, Mod + C, Mod + X and Mod + V, Mod + S, Mod + O, Mod + Shift + O, Mod + Shift + C, Mod + Shift + W, Mod + U, M and Shift + M for
 /// Add mask, the tool letters, Import, F10 for the menu bar, and `?` for the sheet. New has no key: it
 /// ends the piece, so it's click only (§3.4).
 fn window(press: &KeyPress, context: &Context) -> Option<Action> {
@@ -222,7 +232,13 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
             return Some(if press.shift { Action::CutOut } else { Action::Open });
         }
         if press.text.eq_ignore_ascii_case("c") {
-            return press.shift.then_some(Action::CanvasSize);
+            return Some(if press.shift { Action::CanvasSize } else { Action::Copy });
+        }
+        if press.text.eq_ignore_ascii_case("x") {
+            return (!press.shift).then_some(Action::Cut);
+        }
+        if press.text.eq_ignore_ascii_case("v") {
+            return (!press.shift).then_some(Action::Paste);
         }
         if press.text.eq_ignore_ascii_case("w") {
             return press.shift.then_some(Action::Export);
@@ -277,6 +293,9 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.extend(keys::outline_sheet());
     rows.extend(keys::shape_sheet());
     rows.extend(keys::history_sheet());
+    rows.push(row(&format!("{MOD}+C"), "Copy: the selected layers, or what's selected of the layer"));
+    rows.push(row(&format!("{MOD}+X"), "Cut: copy, then delete the layers or clear what's selected"));
+    rows.push(row(&format!("{MOD}+V"), "Paste: what was copied, as new layers in place"));
     rows.extend(keys::selection_sheet());
     rows.push(row("Delete  Backspace", "With nothing selected: delete the selected layers"));
     rows.extend(keys::arrange_sheet());
@@ -457,7 +476,12 @@ mod tests {
     fn mod_shift_c_is_canvas_size_and_the_size_sheet_is_modal() {
         let canvas_size = KeyPress { command: true, shift: true, ..press("C") };
         assert_eq!(dispatch(&canvas_size, Context::default()), Some(Action::CanvasSize));
-        assert_eq!(dispatch(&KeyPress { command: true, ..press("c") }, Context::default()), None, "Mod + C is nothing");
+        assert_eq!(dispatch(&KeyPress { command: true, ..press("c") }, Context::default()), Some(Action::Copy));
+        assert_eq!(dispatch(&KeyPress { command: true, ..press("x") }, Context::default()), Some(Action::Cut));
+        assert_eq!(dispatch(&KeyPress { command: true, ..press("v") }, Context::default()), Some(Action::Paste));
+        let on_mask = Context { on_mask: true, ..Context::default() };
+        assert_eq!(dispatch(&press("x"), on_mask), Some(Action::SwapGreys), "plain X keeps its meaning");
+        assert_eq!(dispatch(&press("v"), Context::default()), Some(Action::Tool(Kind::Move)), "plain V is Move");
         assert_eq!(dispatch(&press("c"), Context::default()), Some(Action::Clip), "plain C clips");
         assert_eq!(dispatch(&KeyPress { shift: true, ..press("C") }, Context::default()), None, "Shift + C is nothing");
         let brush = Context { brush: true, ..Context::default() };

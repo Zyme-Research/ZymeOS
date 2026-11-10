@@ -3475,3 +3475,124 @@ fn a_picture_named_on_the_command_line() {
     );
     assert_eq!(named_picture(args(&["--bench", "x.zyme"])), Some(PathBuf::from("x.zyme")));
 }
+
+/// Copy and paste ([189]): Mod + C with nothing selected copies the
+/// selected layer whole and Mod + V pastes an identical layer above it,
+/// in place, selected, one undo step (twice gives two); with a marquee the
+/// paste holds only its pixels, where they were; Mod + X copies, then
+/// clears or deletes, one step; the keys sheet lists all three.
+#[test]
+fn copy_and_paste_make_layers_in_place() {
+    let key = |studio: &mut Studio, text: &str| {
+        let press = zyme_canvas::keys::KeyPress { text: text.into(), command: true, ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+        studio.key(action)
+    };
+    let count = |studio: &Studio| studio.canvas.piece.doc.layers.len();
+    let mut studio = studio_with_a_layer();
+    assert_eq!(key(&mut studio, "v"), Then::Show);
+    assert_eq!(studio.status, "Nothing to paste: copy first.");
+    assert_eq!(count(&studio), 1);
+    // A layer with a mask, a blend, an opacity and an adjust of its own.
+    assert_eq!(studio.key(Action::AddMask { hides: false }), Then::Show);
+    {
+        let layer = &mut studio.canvas.piece.doc.layers[0];
+        layer.props.blend = Blend::Multiply;
+        layer.props.opacity = 0.6;
+        layer.props.adjust.hue = 40.0;
+    }
+    let source = studio.canvas.piece.doc.layers[0].clone();
+    assert!(source.mask.is_some());
+
+    assert_eq!(key(&mut studio, "c"), Then::Show);
+    assert_eq!(studio.status, "Copied the layer.");
+    assert_eq!(count(&studio), 1, "Copy adds nothing");
+    assert_eq!(key(&mut studio, "v"), Then::Show);
+    assert_eq!(studio.status, "Pasted a layer.");
+    {
+        let layers = &studio.canvas.piece.doc.layers;
+        assert_eq!(layers.len(), 2);
+        assert!(layers[1].pixels() == source.pixels(), "the same pixels");
+        assert_eq!(layers[1].mask, source.mask, "the same mask");
+        let props = zyme_format::LayerProps { name: "noisy copy".to_owned(), ..source.props.clone() };
+        assert_eq!(layers[1].props, props, "in place, with its blend, opacity, adjust and lineage");
+        assert_eq!(layers[0].props, source.props, "the source kept");
+    }
+    assert_eq!(studio.canvas.piece.selected(), [1], "the paste selected and current");
+    assert_eq!(key(&mut studio, "v"), Then::Show, "twice");
+    assert_eq!(count(&studio), 3);
+    assert!(studio.canvas.piece.doc.layers[2].pixels() == source.pixels());
+    assert_eq!(key(&mut studio, "z"), Then::Show);
+    assert_eq!(count(&studio), 2, "undo takes one paste back");
+    assert_eq!(key(&mut studio, "z"), Then::Show);
+    assert_eq!(count(&studio), 1, "and the other");
+    assert_eq!(studio.canvas.piece.doc.layers[0].props, source.props);
+
+    // A marquee: the paste holds only its pixels, where they were.
+    let rect = studio.canvas.piece.layer_rect();
+    let (x0, y0) = (rect.x0 + 20, rect.y0 + 30);
+    let (width, height) = studio.canvas.piece.size();
+    let marquee = image::GrayImage::from_fn(width, height, |x, y| {
+        let inside = (x as i32) >= x0 && (x as i32) < x0 + 50 && (y as i32) >= y0 && (y as i32) < y0 + 40;
+        image::Luma([if inside { 255 } else { 0 }])
+    });
+    assert!(studio.canvas.select(marquee, Combine::Replace));
+    assert_eq!(key(&mut studio, "c"), Then::Show);
+    assert_eq!(studio.status, "Copied the selection.");
+    assert_eq!(key(&mut studio, "v"), Then::Show);
+    let (sx, sy) = ((x0 - rect.x0) as u32, (y0 - rect.y0) as u32);
+    {
+        let layers = &studio.canvas.piece.doc.layers;
+        assert_eq!(layers.len(), 2);
+        let pasted = &layers[1];
+        assert_eq!(pasted.pixels().dimensions(), (50, 40), "only the marquee's pixels");
+        assert_eq!((pasted.props.x, pasted.props.y), (x0, y0), "where they were");
+        assert_eq!(pasted.pixels().get_pixel(0, 0), source.pixels().get_pixel(sx, sy));
+        assert_eq!(pasted.pixels().get_pixel(49, 39), source.pixels().get_pixel(sx + 49, sy + 39));
+        assert_eq!((pasted.props.blend, pasted.props.opacity), (Blend::Multiply, 0.6), "its blend and opacity");
+    }
+    assert_eq!(key(&mut studio, "z"), Then::Show);
+    assert_eq!(count(&studio), 1, "one step");
+
+    // Cut with the marquee: copied, then cleared from the layer, one step.
+    assert_eq!(key(&mut studio, "x"), Then::Show);
+    assert_eq!(studio.status, "Cut the selection.");
+    assert_eq!(studio.canvas.piece.doc.layers[0].pixels().get_pixel(sx + 10, sy + 10)[3], 0, "cleared");
+    assert_eq!(key(&mut studio, "z"), Then::Show);
+    assert!(studio.canvas.piece.doc.layers[0].pixels() == source.pixels(), "one step back");
+    assert_eq!(key(&mut studio, "v"), Then::Show);
+    assert_eq!(studio.canvas.piece.doc.layers[1].pixels().dimensions(), (50, 40));
+
+    // Cut with nothing selected: the layer goes, and comes back pasted.
+    key(&mut studio, "d");
+    assert_eq!(key(&mut studio, "x"), Then::Show);
+    assert_eq!(studio.status, "Cut the layer.");
+    assert_eq!(count(&studio), 1);
+    assert_eq!(key(&mut studio, "v"), Then::Show);
+    assert_eq!(count(&studio), 2);
+    assert_eq!(studio.canvas.piece.doc.layers[1].pixels().dimensions(), (50, 40));
+
+    let sheet = keys::sheet();
+    for (letter, what) in [("C", "Copy"), ("X", "Cut"), ("V", "Paste")] {
+        assert!(sheet.iter().any(|(k, w)| *k == format!("{MOD}+{letter}") && w.starts_with(what)), "{letter}");
+    }
+}
+
+/// Edit ▸ Cut, Copy and Paste ([189]) are the keys' actions, and Paste is
+/// greyed until something is copied.
+#[test]
+fn the_edit_menu_copies_and_pastes() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    let studio = Rc::new(RefCell::new(studio_with_a_layer()));
+    wire_menus(&app, &studio);
+    show(&app, &mut studio.borrow_mut());
+    assert_eq!(menus::item("edit.clipboard-copy"), Some(menus::Item::Key(Action::Copy)));
+    assert_eq!(menus::item("edit.clipboard-cut"), Some(menus::Item::Key(Action::Cut)));
+    assert_eq!(menus::item("edit.paste"), Some(menus::Item::Key(Action::Paste)));
+    assert!(!app.get_can_paste(), "nothing copied");
+    app.invoke_menu_chosen("edit.clipboard-copy".into());
+    assert!(app.get_can_paste(), "something to paste");
+    app.invoke_menu_chosen("edit.paste".into());
+    assert_eq!(studio.borrow().canvas.piece.doc.layers.len(), 2);
+}
