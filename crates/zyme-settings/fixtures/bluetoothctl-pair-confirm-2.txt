@@ -1,0 +1,5 @@
+yes
+[0;94m[bluetoothctl][0m> [K[[0;93mCHG[0m] Device 28:11:A5:3C:9E:01 Bonded: yes
+[0;94m[bluetoothctl][0m> [K[[0;93mCHG[0m] Device 28:11:A5:3C:9E:01 Paired: yes
+[0;94m[bluetoothctl][0m> [KPairing successful
+[0;94m[bluetoothctl][0m> 

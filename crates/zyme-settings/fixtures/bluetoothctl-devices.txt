@@ -1,0 +1,6 @@
+Device 28:11:A5:3C:9E:01 WH-1000XM4
+Device F4:73:35:12:6B:2A MX Master 3
+Device 5C:E9:1E:88:04:C7 Keychron K2
+[1;30mDevice 6A:3F:0D:21:B4:9E 6A-3F-0D-21-B4-9E[0m
+Device D0:03:DF:4E:11:72 Pixel 7
+Device 40:EF:4C:9B:22:10 JBL Flip 5

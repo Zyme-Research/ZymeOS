@@ -1,0 +1,7 @@
+Waiting to connect to bluetoothd...[K[0;94m[bluetoothctl][0m> [KAgent registered
+[0;94m[bluetoothctl][0m> pair 28:11:A5:3C:9E:01
+[KAttempting to pair with 28:11:A5:3C:9E:01
+[0;94m[bluetoothctl][0m> [K[[0;93mCHG[0m] Device 28:11:A5:3C:9E:01 Connected: yes
+[0;94m[bluetoothctl][0m> [KRequest confirmation
+[1;39m[agent] Confirm passkey 048213 (yes/no): [0m[K[[0;93mCHG[0m] Device 28:11:A5:3C:9E:01 UUIDs: 0000110b-0000-1000-8000-00805f9b34fb
+[1;39m[agent] Confirm passkey 048213 (yes/no): [0m

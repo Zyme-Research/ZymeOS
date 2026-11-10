@@ -24,6 +24,12 @@ network-manager
 # wireplumber, pipewire-pulse and pipewire-alsa; their user units are enabled
 # globally, so the live user's systemd --user starts them at login.
 pipewire-audio
+# Bluetooth, which Settings' Bluetooth page drives through bluetoothctl (also
+# in zyme-settings' depends, with libspa-0.2-bluetooth, PipeWire's Bluetooth
+# support, which pipewire-audio pulls in too). bluez enables bluetooth.service
+# and powers adapters on as they appear (AutoEnable), so a paired, trusted
+# device reconnects after a restart.
+bluez
 # The clock: systemd-timesyncd sets it from Debian's NTP pool (also in
 # zyme-desktop's depends, so an installed system keeps it), and hwclock
 # (util-linux-extra) lets Calamares' hwclock job write it to the hardware

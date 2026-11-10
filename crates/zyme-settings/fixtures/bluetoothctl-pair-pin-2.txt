@@ -1,0 +1,3 @@
+0000
+[0;94m[bluetoothctl][0m> [KPairing successful
+[0;94m[bluetoothctl][0m> 

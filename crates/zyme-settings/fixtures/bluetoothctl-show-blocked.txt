@@ -1,0 +1,17 @@
+Controller 00:1A:7D:DA:71:13 (public)
+	Manufacturer: 0x000a (10)
+	Version: 0x06 (6)
+	Name: zyme
+	Alias: zyme
+	Class: 0x00000000 (0)
+	Powered: no
+	PowerState: off-blocked
+	Discoverable: no
+	DiscoverableTimeout: 0x000000b4 (180)
+	Pairable: yes
+	UUID: Generic Attribute Profile (00001801-0000-1000-8000-00805f9b34fb)
+	UUID: Generic Access Profile    (00001800-0000-1000-8000-00805f9b34fb)
+	Modalias: usb:v1D6Bp0246d0552
+	Discovering: no
+	Roles: central
+	Roles: peripheral

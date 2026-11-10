@@ -27,7 +27,7 @@ fn the_window_opens_on_its_first_area() {
     #[cfg(target_os = "linux")]
     assert_eq!(
         names,
-        ["Displays", "Network", "Date & Time", "Background", "Sound", "Input", "Windows & keys", "About"]
+        ["Displays", "Network", "Bluetooth", "Date & Time", "Background", "Sound", "Input", "Windows & keys", "About"]
             .map(SharedString::from)
     );
     #[cfg(not(target_os = "linux"))]
@@ -658,6 +658,508 @@ esac
         app.invoke_choose(0);
         app.invoke_network_rescan();
         assert_eq!(jobs.borrow().len(), 1, "a read is already on its way with the join");
+    }
+}
+
+/// The Bluetooth page ([193]). The `show` and `devices` samples in
+/// `fixtures/` follow bluez 5.82's `client/main.c` and `client/print.c`
+/// (trixie's), and the pairing transcripts bluetoothctl's agent
+/// (`client/agent.c`) under readline as `src/shared/shell.c` drives it,
+/// colours and redraws included: no adapter was at hand to record them.
+#[cfg(target_os = "linux")]
+mod bluetooth {
+    use std::cell::RefCell;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use slint::Model;
+
+    use super::*;
+    use crate::bluetooth::{
+        Action, Adapter, Bluetoothctl, Heard, NO_ADAPTER, NOT_RUNNING, Prompt, Reply, Snapshot, Transcript, clean,
+        has_adapter, parse_devices, parse_show, plain,
+    };
+    use crate::bluetooth_page::{Job, Outcome, Page, Sink, Worker, apply, attach, show};
+
+    const SHOW_ON: &str = include_str!("../fixtures/bluetoothctl-show-on.txt");
+    const SHOW_BLOCKED: &str = include_str!("../fixtures/bluetoothctl-show-blocked.txt");
+    const DEVICES: &str = include_str!("../fixtures/bluetoothctl-devices.txt");
+    const PAIRED: &str = include_str!("../fixtures/bluetoothctl-devices-paired.txt");
+    const CONNECTED: &str = include_str!("../fixtures/bluetoothctl-devices-connected.txt");
+    const CONFIRM_1: &str = include_str!("../fixtures/bluetoothctl-pair-confirm-1.txt");
+    const CONFIRM_2: &str = include_str!("../fixtures/bluetoothctl-pair-confirm-2.txt");
+    const KEYBOARD: &str = include_str!("../fixtures/bluetoothctl-pair-keyboard.txt");
+    const PIN_1: &str = include_str!("../fixtures/bluetoothctl-pair-pin-1.txt");
+    const PIN_2: &str = include_str!("../fixtures/bluetoothctl-pair-pin-2.txt");
+    const FAILED: &str = include_str!("../fixtures/bluetoothctl-pair-failed.txt");
+
+    const HEADPHONES: &str = "28:11:A5:3C:9E:01";
+    const SPEAKER: &str = "40:EF:4C:9B:22:10";
+    const MOUSE: &str = "F4:73:35:12:6B:2A";
+
+    fn snapshot() -> Snapshot {
+        Snapshot::new(parse_show(SHOW_ON).expect("an adapter"), DEVICES, PAIRED, CONNECTED)
+    }
+
+    #[test]
+    fn show_reads_the_adapter_on_off_or_blocked() {
+        assert_eq!(parse_show(SHOW_ON), Some(Adapter { powered: true, blocked: false }));
+        assert_eq!(parse_show(SHOW_BLOCKED), Some(Adapter { powered: false, blocked: true }));
+        assert_eq!(parse_show("No default controller available\n"), None);
+        assert_eq!(parse_show(""), None);
+    }
+
+    #[test]
+    fn devices_read_paired_first_and_unnamed_ones_left_out_of_range() {
+        assert_eq!(clean("\x1b[1;30mDevice A\x1b[0m\r\x1b[Kx\x01\x02"), "Device A\nx");
+        let listed = parse_devices(DEVICES);
+        assert_eq!(listed.len(), 6, "the grey (not discoverable) line too");
+        assert_eq!(listed[3], ("6A:3F:0D:21:B4:9E".to_owned(), "6A-3F-0D-21-B4-9E".to_owned()));
+        assert!(parse_devices("[NEW] Device 28:11:A5:3C:9E:01 X\nDevice nonsense here\n").is_empty());
+        let snapshot = snapshot();
+        let paired: Vec<(&str, bool)> = snapshot.paired().map(|d| (d.name.as_str(), d.connected)).collect();
+        assert_eq!(paired, [("MX Master 3", true), ("WH-1000XM4", false)]);
+        let nearby: Vec<&str> = snapshot.nearby().map(|d| d.name.as_str()).collect();
+        assert_eq!(nearby, ["JBL Flip 5", "Keychron K2", "Pixel 7"], "by name, the unnamed one left out");
+    }
+
+    /// Feeds a transcript `size` bytes at a time.
+    fn heard(text: &str, size: usize) -> Vec<Heard> {
+        let mut transcript = Transcript::default();
+        let bytes = text.as_bytes();
+        bytes.chunks(size).flat_map(|chunk| transcript.feed(std::str::from_utf8(chunk).expect("ascii"))).collect()
+    }
+
+    #[test]
+    fn pairing_transcripts_read_as_prompts_and_results_however_they_arrive() {
+        let confirm = Heard::Prompt(Prompt::Confirm("048213".into()));
+        let passkey = Heard::Prompt(Prompt::ShowPasskey("602914".into()));
+        for size in [1, 3, 7, 64, 4096] {
+            assert_eq!(heard(CONFIRM_1, size), [confirm.clone(), confirm.clone()], "redrawn once, size {size}");
+            assert_eq!(heard(CONFIRM_2, size), [Heard::Paired], "the echoed yes isn't a prompt, size {size}");
+            assert_eq!(heard(KEYBOARD, size), [passkey.clone(), passkey.clone(), passkey.clone(), Heard::Paired]);
+            assert_eq!(heard(PIN_1, size), [Heard::Prompt(Prompt::Pin)]);
+            assert_eq!(heard(PIN_2, size), [Heard::Paired]);
+            assert_eq!(
+                heard(FAILED, size),
+                [Heard::Failed("The device turned pairing down, or the codes didn't match.".into())]
+            );
+        }
+        let mut transcript = Transcript::default();
+        assert_eq!(transcript.feed("[agent] Accept pairing (yes/no): "), [Heard::Prompt(Prompt::Accept)]);
+        assert_eq!(transcript.feed("[agent] Enter passkey (number in 0-999999): "), [Heard::Prompt(Prompt::Passkey)]);
+        assert_eq!(transcript.feed("[agent] PIN code: 4721\n"), [Heard::Prompt(Prompt::ShowPin("4721".into()))]);
+        assert_eq!(
+            transcript.feed("[agent] Authorize service 0000110d-0000-1000-8000-00805f9b34fb (yes/no): "),
+            [Heard::Authorize]
+        );
+        assert_eq!(transcript.feed("Request canceled\n"), [Heard::Canceled]);
+        assert_eq!(
+            transcript.feed("Device 11:22:33:44:55:66 not available\n"),
+            [Heard::Failed("The device isn't in range any more.".into())]
+        );
+        assert_eq!(transcript.feed("Failed to pair: org.bluez.Error.AlreadyExists\n"), [Heard::Paired]);
+    }
+
+    #[test]
+    fn bluetoothctl_errors_read_in_plain_words() {
+        let cases = [
+            ("", NOT_RUNNING),
+            ("Waiting to connect to bluetoothd...", NOT_RUNNING),
+            ("No default controller available\n", NO_ADAPTER),
+            (
+                "Failed to set power on: org.bluez.Error.Blocked\n",
+                "Bluetooth is turned off by a switch or airplane mode (rfkill).",
+            ),
+            ("Failed to pair: org.bluez.Error.NotReady\n", "Bluetooth is off."),
+            (
+                "Failed to pair: org.bluez.Error.AuthenticationRejected\n",
+                "The device turned pairing down, or the codes didn't match.",
+            ),
+            ("Failed to pair: org.bluez.Error.AuthenticationCanceled\n", "Pairing was cancelled."),
+            (
+                "Failed to pair: org.bluez.Error.AuthenticationTimeout\n",
+                "The device didn't answer. Check it's on and close by.",
+            ),
+            (
+                "Attempting to connect to 28:11:A5:3C:9E:01\nFailed to connect: org.bluez.Error.Failed br-connection-page-timeout\n",
+                "The device didn't answer. Check it's on and close by.",
+            ),
+            (
+                "Failed to connect: org.bluez.Error.Failed br-connection-profile-unavailable\n",
+                "This computer has nothing that can use that device.",
+            ),
+            (
+                "Failed to connect: org.bluez.Error.Failed br-connection-key-missing\n",
+                "The device has forgotten this computer. Forget it here and pair again.",
+            ),
+            (
+                "Failed to pair: org.bluez.Error.InProgress\n",
+                "Bluetooth is busy with that device. Try again in a moment.",
+            ),
+            (
+                "Failed to connect: org.bluez.Error.Failed le-connection-abort-by-local\n",
+                "The connection dropped before it was made. Try again.",
+            ),
+            ("Device 11:22:33:44:55:66 not available\n", "The device isn't in range any more."),
+            ("Failed to remove device: org.bluez.Error.DoesNotExist\n", "The device isn't in range any more."),
+            ("Failed to pair: org.bluez.Error.Failed\n", "Bluetooth failed (Failed)."),
+        ];
+        for (said, words) in cases {
+            assert_eq!(plain(said), words, "{said:?}");
+        }
+    }
+
+    #[test]
+    fn prompts_are_said_for_the_device() {
+        assert_eq!(Prompt::Confirm("048213".into()).words("WH-1000XM4"), "Does WH-1000XM4 show 048213?");
+        assert_eq!(
+            Prompt::ShowPasskey("602914".into()).words("Keychron K2"),
+            "Type 602914 on Keychron K2, then Enter."
+        );
+        assert!(Prompt::Pin.typed() && Prompt::Passkey.typed() && !Prompt::Accept.typed());
+        assert!(Prompt::Accept.yes_no() && !Prompt::ShowPin("0000".into()).yes_no());
+    }
+
+    /// A fake `bluetoothctl` in a scratch folder: one-shot commands print
+    /// the samples; run with none, it plays a pairing session, taking
+    /// `pair`, an answer if there's a second half, and `quit` on stdin.
+    struct Fake(PathBuf);
+
+    impl Fake {
+        fn new(name: &str, adapter: bool) -> Fake {
+            let dir = std::env::temp_dir().join(format!("zyme-settings-bt-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("sys")).expect("scratch");
+            if adapter {
+                std::fs::create_dir_all(dir.join("sys").join("hci0")).expect("hci0");
+            }
+            for (file, text) in [("show", SHOW_ON), ("devices", DEVICES), ("paired", PAIRED), ("connected", CONNECTED)]
+            {
+                std::fs::write(dir.join(file), text).expect("sample");
+            }
+            let script = format!(
+                r#"#!/bin/sh
+d="{dir}"
+echo "$*" >> "$d/calls"
+if [ $# -eq 0 ]; then
+  read -r line; echo "$line" >> "$d/session"
+  cat "$d/pair-1"
+  if [ -f "$d/pair-2" ]; then
+    read -r line; echo "$line" >> "$d/session"
+    cat "$d/pair-2"
+  fi
+  read -r line; echo "$line" >> "$d/session"
+  exit 0
+fi
+case "$*" in
+  show) cat "$d/show" ;;
+  devices) cat "$d/devices" ;;
+  "devices Paired") cat "$d/paired" ;;
+  "devices Connected") cat "$d/connected" ;;
+  "--timeout 60 scan on") exec sleep 30 ;;
+  "connect "*)
+    echo "Attempting to connect to $2"
+    if [ -f "$d/connect-fails" ]; then
+      echo "Failed to connect: org.bluez.Error.Failed br-connection-page-timeout"; exit 1
+    fi
+    echo "Connection successful" ;;
+  "power off") printf 'Controller 00:1A:7D:DA:71:13 (public)\n\tPowered: no\n' > "$d/show"; echo "Changing power off succeeded" ;;
+  *) ;;
+esac
+"#,
+                dir = dir.display()
+            );
+            let program = dir.join("bluetoothctl");
+            std::fs::write(&program, script).expect("script");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+            Fake(dir)
+        }
+
+        /// The pairing session's output: before the answer, and after it.
+        fn session(&self, before: &str, after: Option<&str>) {
+            std::fs::write(self.0.join("pair-1"), before).expect("pair-1");
+            if let Some(after) = after {
+                std::fs::write(self.0.join("pair-2"), after).expect("pair-2");
+            }
+        }
+
+        fn bluetoothctl(&self) -> Bluetoothctl {
+            Bluetoothctl::at(self.0.join("bluetoothctl"), self.0.join("sys"))
+        }
+
+        fn lines(&self, file: &str) -> Vec<String> {
+            std::fs::read_to_string(self.0.join(file)).unwrap_or_default().lines().map(str::to_owned).collect()
+        }
+
+        /// Runs a job as the worker would, answering each prompt with
+        /// `answer` (None: nothing typed yet, so the prompt stays), and
+        /// gives the page what comes back; returns it too.
+        fn run(&self, page: &mut Page, job: Option<Job>, answer: Option<Reply>) -> Vec<Outcome> {
+            let mut worker = Worker::new(self.bluetoothctl());
+            let outcomes: RefCell<Vec<Outcome>> = RefCell::default();
+            let asked = |outcomes: &RefCell<Vec<Outcome>>| {
+                outcomes.borrow().iter().any(|o| matches!(o, Outcome::Prompt(Some(p)) if p.yes_no() || p.typed()))
+            };
+            let mut answer = answer;
+            worker.run(job.expect("a job"), &mut |outcome| outcomes.borrow_mut().push(outcome), &mut || {
+                if asked(&outcomes) { answer.take() } else { None }
+            });
+            let outcomes = outcomes.into_inner();
+            for outcome in outcomes.clone() {
+                apply(page, outcome);
+            }
+            outcomes
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A page that has read the samples.
+    fn read(fake: &Fake) -> Page {
+        let mut page = Page::default();
+        let job = page.read(false);
+        assert_eq!(page.read(false), None, "one read at a time");
+        fake.run(&mut page, job, None);
+        page
+    }
+
+    #[test]
+    fn the_page_reads_the_adapter_and_the_devices() {
+        let fake = Fake::new("read", true);
+        let page = read(&fake);
+        assert_eq!(page.status, "");
+        assert!(page.snapshot.adapter.powered);
+        let paired: Vec<(String, bool)> =
+            page.paired_rows().into_iter().map(|r| (r.name.to_string(), r.connected)).collect();
+        assert_eq!(paired, [("MX Master 3".to_owned(), true), ("WH-1000XM4".to_owned(), false)]);
+        assert_eq!(page.nearby_rows().len(), 3);
+        assert_eq!(fake.lines("calls"), ["show", "devices", "devices Paired", "devices Connected"]);
+    }
+
+    #[test]
+    fn no_adapter_says_so_without_asking_bluez() {
+        let fake = Fake::new("none", false);
+        let page = read(&fake);
+        assert_eq!(page.status, NO_ADAPTER);
+        assert!(fake.lines("calls").is_empty(), "bluetoothctl isn't run");
+        assert!(!has_adapter(&fake.0.join("nowhere")));
+        std::fs::write(fake.0.join("show"), "No default controller available\n").expect("show");
+        std::fs::create_dir_all(fake.0.join("sys").join("hci0")).expect("hci0");
+        let page = read(&fake);
+        assert_eq!(page.status, NO_ADAPTER, "bluetoothd sees none either");
+        let mut page = Page::default();
+        let missing = Bluetoothctl::at("/nonexistent/bluetoothctl", fake.0.join("sys"));
+        apply(&mut page, Outcome::Read(missing.read()));
+        assert_eq!(page.status, "BlueZ isn't installed (no bluetoothctl).");
+    }
+
+    #[test]
+    fn looking_runs_while_the_page_is_open_and_stops_after() {
+        let fake = Fake::new("scan", true);
+        let mut worker = Worker::new(fake.bluetoothctl());
+        let mut out = |_| {};
+        worker.run(Job::Read { scan: false }, &mut out, &mut || None);
+        assert!(!worker.scanning(), "only while the page is open");
+        worker.run(Job::Read { scan: true }, &mut out, &mut || None);
+        assert!(worker.scanning());
+        worker.run(Job::Act(Action::Power(false)), &mut out, &mut || None);
+        assert!(!worker.scanning(), "stopped for an action");
+        worker.run(Job::Read { scan: true }, &mut out, &mut || None);
+        assert!(!worker.scanning(), "not while Bluetooth is off");
+        std::fs::write(fake.0.join("show"), SHOW_ON).expect("show");
+        worker.run(Job::Read { scan: true }, &mut out, &mut || None);
+        assert!(worker.scanning());
+        worker.run(Job::Stop, &mut out, &mut || None);
+        assert!(!worker.scanning(), "the page was left");
+    }
+
+    #[test]
+    fn pairing_confirms_the_number_then_trusts_and_connects() {
+        let fake = Fake::new("confirm", true);
+        fake.session(CONFIRM_1, Some(CONFIRM_2));
+        let mut page = read(&fake);
+        assert_eq!(page.pair(MOUSE), None, "already paired");
+        let job = page.pair(SPEAKER);
+        assert_eq!(page.busy, "Pairing with JBL Flip 5…");
+        assert_eq!(page.pairing.as_deref(), Some(SPEAKER));
+        let outcomes = fake.run(&mut page, job, Some(Reply::Answer("yes".into())));
+        let prompts: Vec<&Outcome> = outcomes.iter().filter(|o| matches!(o, Outcome::Prompt(_))).collect();
+        assert_eq!(
+            prompts,
+            [&Outcome::Prompt(Some(Prompt::Confirm("048213".into()))), &Outcome::Prompt(None)],
+            "asked once, though readline drew it twice"
+        );
+        assert_eq!(fake.lines("session"), [format!("pair {SPEAKER}"), "yes".into(), "quit".into()]);
+        let calls = fake.lines("calls");
+        assert!(calls.contains(&format!("trust {SPEAKER}")), "{calls:?}");
+        assert!(calls.contains(&format!("connect {SPEAKER}")), "{calls:?}");
+        assert_eq!((page.busy.as_str(), page.notice.as_str()), ("", ""));
+        assert_eq!((page.pairing.as_ref(), page.prompt.as_ref()), (None, None));
+    }
+
+    #[test]
+    fn a_keyboard_shows_its_number_and_a_pin_is_typed() {
+        let fake = Fake::new("keyboard", true);
+        fake.session(KEYBOARD, None);
+        let mut page = read(&fake);
+        let job = page.pair("5C:E9:1E:88:04:C7");
+        let outcomes = fake.run(&mut page, job, None);
+        assert_eq!(
+            outcomes.iter().filter(|o| matches!(o, Outcome::Prompt(Some(_)))).collect::<Vec<_>>(),
+            [&Outcome::Prompt(Some(Prompt::ShowPasskey("602914".into())))],
+            "shown once, though printed as each digit was typed"
+        );
+        assert_eq!(fake.lines("session"), ["pair 5C:E9:1E:88:04:C7", "quit"], "nothing typed here");
+        assert_eq!(page.notice, "");
+
+        let fake = Fake::new("pin", true);
+        fake.session(PIN_1, Some(PIN_2));
+        let mut page = read(&fake);
+        let job = page.pair(SPEAKER);
+        // The page checks what's typed before it goes.
+        page.prompted(Some(Prompt::Pin));
+        assert_eq!(page.answer(""), None);
+        assert_eq!(page.answer_error, "A PIN is 1 to 16 characters.");
+        assert_eq!(page.answer("0000"), Some(Job::Reply(Reply::Answer("0000".into()))));
+        assert_eq!(page.answer_error, "");
+        fake.run(&mut page, job, Some(Reply::Answer("0000".into())));
+        assert_eq!(fake.lines("session"), [format!("pair {SPEAKER}"), "0000".into(), "quit".into()]);
+        assert_eq!(page.notice, "");
+        page.pairing = Some(SPEAKER.into());
+        page.prompted(Some(Prompt::Passkey));
+        assert_eq!(page.answer("12345a"), None);
+        assert_eq!(page.answer_error, "The number is up to six digits.");
+        assert_eq!(page.answer(" 048213 "), Some(Job::Reply(Reply::Answer("048213".into()))));
+        page.prompted(Some(Prompt::Confirm("048213".into())));
+        assert_eq!(page.answer("yes"), None, "a confirmation isn't typed");
+        assert_eq!(page.confirm(false), Some(Job::Reply(Reply::Answer("no".into()))));
+        assert_eq!(page.prompt, None);
+    }
+
+    #[test]
+    fn pairing_turned_down_or_cancelled_says_so_and_calls_it_off() {
+        let fake = Fake::new("failed", true);
+        fake.session(FAILED, None);
+        let mut page = read(&fake);
+        let job = page.pair(SPEAKER);
+        fake.run(&mut page, job, None);
+        assert_eq!(page.notice, "The device turned pairing down, or the codes didn't match.");
+        let calls = fake.lines("calls");
+        assert!(calls.contains(&format!("cancel-pairing {SPEAKER}")), "{calls:?}");
+        assert!(!calls.iter().any(|c| c.starts_with("trust")), "not trusted");
+
+        let fake = Fake::new("cancel", true);
+        fake.session(CONFIRM_1, None);
+        let mut page = read(&fake);
+        let job = page.pair(SPEAKER);
+        assert_eq!(page.cancel(), Some(Job::Reply(Reply::Cancel)));
+        page.pairing = Some(SPEAKER.into());
+        fake.run(&mut page, job, Some(Reply::Cancel));
+        assert_eq!(page.notice, "Pairing was cancelled.");
+        assert_eq!(fake.lines("session"), [format!("pair {SPEAKER}"), "no".into()], "the number turned down");
+        assert_eq!(page.pairing, None);
+        assert_eq!(page.cancel(), None, "nothing to cancel");
+    }
+
+    #[test]
+    fn connect_disconnect_and_forget_name_the_device() {
+        let fake = Fake::new("actions", true);
+        let mut page = read(&fake);
+        assert_eq!(page.connect(MOUSE), None, "already connected");
+        assert_eq!(page.disconnect(HEADPHONES), None, "not connected");
+        assert_eq!(page.forget(SPEAKER), None, "not paired");
+        let job = page.disconnect(MOUSE);
+        assert_eq!(page.busy, "Disconnecting MX Master 3…");
+        assert_eq!(page.connect(HEADPHONES), None, "one action at a time");
+        fake.run(&mut page, job, None);
+        let job = page.forget(MOUSE);
+        fake.run(&mut page, job, None);
+        std::fs::write(fake.0.join("connect-fails"), "").expect("flag");
+        let job = page.connect(HEADPHONES);
+        fake.run(&mut page, job, None);
+        assert_eq!(page.notice, "The device didn't answer. Check it's on and close by.");
+        let calls = fake.lines("calls");
+        for call in [format!("disconnect {MOUSE}"), format!("remove {MOUSE}"), format!("connect {HEADPHONES}")] {
+            assert!(calls.contains(&call), "{call} in {calls:?}");
+        }
+        assert_eq!(page.power(true), None, "already on");
+        let job = page.power(false);
+        fake.run(&mut page, job, None);
+        assert!(!page.snapshot.adapter.powered);
+        assert!(page.nearby_rows().len() == 3, "the list is kept; the page hides it while off");
+    }
+
+    #[test]
+    fn the_window_shows_bluetooth_and_asks_inline() {
+        let fake = Fake::new("window", true);
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::default()));
+        let jobs: Rc<RefCell<Vec<Job>>> = Rc::default();
+        let sink: Sink = {
+            let jobs = Rc::clone(&jobs);
+            Rc::new(move |job| jobs.borrow_mut().push(job))
+        };
+        attach(&app, Rc::clone(&page), sink, &Opened::install(&app));
+        assert_eq!(app.get_bt_status(), "Reading Bluetooth…");
+        app.invoke_choose(area("bluetooth"));
+        assert_eq!(jobs.borrow().as_slice(), [Job::Read { scan: true }], "opening the page reads and looks");
+        let job = jobs.borrow_mut().pop();
+        fake.run(&mut page.borrow_mut(), job, None);
+        show(&app, &page.borrow());
+        assert_eq!(app.get_bt_status(), "");
+        assert!(app.get_bt_powered());
+        assert_eq!(app.get_bt_paired().row_count(), 2);
+        assert_eq!(app.get_bt_nearby().row_data(0).map(|d| d.name), Some("JBL Flip 5".into()));
+
+        app.invoke_bt_pair(SPEAKER.into());
+        assert_eq!(app.get_bt_busy(), "Pairing with JBL Flip 5…");
+        assert!(app.get_bt_pairing());
+        assert!(matches!(jobs.borrow().as_slice(), [Job::Act(Action::Pair { .. })]));
+        jobs.borrow_mut().clear();
+
+        page.borrow_mut().prompted(Some(Prompt::Confirm("048213".into())));
+        show(&app, &page.borrow());
+        assert_eq!(app.get_bt_prompt(), "Does JBL Flip 5 show 048213?");
+        assert_eq!(app.get_bt_prompt_kind(), "yes-no");
+        app.invoke_bt_confirm(true);
+        assert_eq!(jobs.borrow().as_slice(), [Job::Reply(Reply::Answer("yes".into()))]);
+        assert_eq!(app.get_bt_prompt(), "", "answered");
+        jobs.borrow_mut().clear();
+
+        page.borrow_mut().prompted(Some(Prompt::Pin));
+        show(&app, &page.borrow());
+        assert_eq!(app.get_bt_prompt_kind(), "typed");
+        app.set_bt_answer_text("x".repeat(17).into());
+        app.invoke_bt_answer(app.get_bt_answer_text());
+        assert_eq!(app.get_bt_answer_error(), "A PIN is 1 to 16 characters.");
+        assert!(jobs.borrow().is_empty());
+        app.set_bt_answer_text("0000".into());
+        app.invoke_bt_answer(app.get_bt_answer_text());
+        assert_eq!(jobs.borrow().as_slice(), [Job::Reply(Reply::Answer("0000".into()))]);
+        assert_eq!(app.get_bt_answer_text(), "", "the field empties once it's sent");
+        jobs.borrow_mut().clear();
+
+        app.invoke_bt_cancel();
+        assert_eq!(jobs.borrow().as_slice(), [Job::Reply(Reply::Cancel)]);
+        jobs.borrow_mut().clear();
+        app.invoke_choose(area("network"));
+        assert!(jobs.borrow().contains(&Job::Stop), "leaving the page stops the looking");
+    }
+
+    #[test]
+    fn the_window_says_when_there_is_no_adapter() {
+        let fake = Fake::new("window-none", false);
+        let app = opened();
+        let page = read(&fake);
+        show(&app, &page);
+        assert_eq!(app.get_bt_status(), NO_ADAPTER);
+        assert_eq!(app.get_bt_paired().row_count(), 0);
     }
 }
 

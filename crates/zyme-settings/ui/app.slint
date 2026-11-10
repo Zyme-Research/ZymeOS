@@ -1,7 +1,8 @@
 // Settings: a sidebar of areas on the left, the open area's page on the
 // right. Every change applies as it's made; there is no OK or Apply. The
-// pages arrive area by area ([145]–[148], [174]): Displays, Network, Date &
-// Time, Sound, Input and Windows & keys (Linux only), Background and About.
+// pages arrive area by area ([145]–[148], [174], [193]): Displays, Network,
+// Bluetooth, Date & Time, Sound, Input and Windows & keys (Linux only),
+// Background and About.
 
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
@@ -57,6 +58,14 @@ export struct WifiRow {
     secured: bool,
     connected: bool,
     saved: bool,
+}
+
+// A Bluetooth device on its page: its address (which the actions name it
+// by), its name, and whether it's connected.
+export struct BtRow {
+    address: string,
+    name: string,
+    connected: bool,
 }
 
 // An output or input on the Sound page: clicked to make it the default,
@@ -279,6 +288,65 @@ component NetworkLine inherits Rectangle {
                 enabled: root.enabled;
                 clicked => { root.forget(); }
             }
+        }
+    }
+}
+
+// A Bluetooth device in its list: a paired one says whether it's connected,
+// with Connect or Disconnect and Forget; one in range has Pair.
+component BtLine inherits Rectangle {
+    in property <BtRow> device;
+    in property <bool> paired;
+    in property <bool> enabled;
+    callback pair();
+    callback connect();
+    callback disconnect();
+    callback forget();
+
+    height: Theme.control;
+    accessible-role: list-item;
+    accessible-label: root.device.name;
+    accessible-item-selected: root.device.connected;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.device.name;
+            font-size: Theme.text-base;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.paired: Text {
+            text: root.device.connected ? "Connected" : "Not connected";
+            font-size: Theme.text-sm;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        if root.paired: VerticalLayout {
+            alignment: center;
+            ZButton {
+                text: root.device.connected ? "Disconnect" : "Connect";
+                enabled: root.enabled;
+                clicked => {
+                    if root.device.connected {
+                        root.disconnect();
+                    } else {
+                        root.connect();
+                    }
+                }
+            }
+        }
+        if root.paired: VerticalLayout {
+            alignment: center;
+            ZButton { text: "Forget"; enabled: root.enabled; clicked => { root.forget(); } }
+        }
+        if !root.paired: VerticalLayout {
+            alignment: center;
+            ZButton { text: "Pair"; enabled: root.enabled; clicked => { root.pair(); } }
         }
     }
 }
@@ -628,6 +696,37 @@ export component App inherits AppWindow {
     callback network-cancel();
     callback network-forget(ssid: string);
 
+    // Bluetooth: a line while it's read or when it can't be (no adapter,
+    // bluetoothd not running; "" once in); the last action's failure; what's
+    // being done now; the adapter on, or off by rfkill; the paired devices
+    // and those in range; whether a pairing is under way, what it asks in
+    // words ("" for nothing) and how it's answered ("yes-no", "typed", or
+    // "shown" for a code to type on the device), with what's wrong with a
+    // typed answer.
+    in property <string> bt-status: "Reading Bluetooth…";
+    in property <string> bt-notice;
+    in property <string> bt-busy;
+    in property <bool> bt-powered;
+    in property <bool> bt-blocked;
+    in property <[BtRow]> bt-paired;
+    in property <[BtRow]> bt-nearby;
+    in property <bool> bt-pairing;
+    in property <string> bt-prompt;
+    in property <string> bt-prompt-kind;
+    in property <string> bt-answer-error;
+    in-out property <string> bt-answer-text;
+
+    // bluetoothctl's answers are in, off the UI thread.
+    callback bt-ready();
+    callback bt-power(on: bool);
+    callback bt-pair(address: string);
+    callback bt-connect(address: string);
+    callback bt-disconnect(address: string);
+    callback bt-forget(address: string);
+    callback bt-confirm(yes: bool);
+    callback bt-answer(text: string);
+    callback bt-cancel();
+
     // The Pull server ([169]): the server saved (the default until another
     // is), a line under it (a test's result, what's wrong with what was
     // typed), and whether a test is on its way. A test hands back the
@@ -792,7 +891,7 @@ export component App inherits AppWindow {
             // scroll, and Date & Time's, whose zone list takes what's left,
             // fill the column.
             alignment: root.areas[root.current].id == "input" || root.areas[root.current].id == "keys"
-                || root.areas[root.current].id == "datetime"
+                || root.areas[root.current].id == "datetime" || root.areas[root.current].id == "bluetooth"
                 ? LayoutAlignment.stretch : LayoutAlignment.start;
 
             if root.areas[root.current].id == "displays": VerticalLayout {
@@ -1092,6 +1191,173 @@ export component App inherits AppWindow {
                             color: Theme.ink;
                             vertical-alignment: center;
                             wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            if root.areas[root.current].id == "bluetooth": bt-scroll := Flickable {
+                // The lists can outgrow the window: the page takes what's
+                // left of the column and scrolls, as Input's does.
+                vertical-stretch: 1;
+                min-height: 120px;
+                preferred-height: 120px;
+                content-height: bt-page.preferred-height;
+                bt-page := VerticalLayout {
+                    width: parent.width;
+                    spacing: 12px;
+                    alignment: start;
+                    Label { text: "BLUETOOTH"; }
+                    Rectangle { height: Theme.hairline; background: Theme.line; }
+
+                    if root.bt-notice != "": Text {
+                        text: root.bt-notice;
+                        font-size: Theme.text-base;
+                        color: Theme.ink;
+                        wrap: word-wrap;
+                    }
+
+                    if root.bt-status != "": Text {
+                        text: root.bt-status;
+                        font-size: Theme.text-base;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+
+                    if root.bt-status == "": ControlRow {
+                        label: "BLUETOOTH";
+                        HorizontalLayout {
+                            spacing: 4px;
+                            ZButton { text: "On"; active: root.bt-powered; enabled: root.bt-busy == ""; clicked => { root.bt-power(true); } }
+                            ZButton { text: "Off"; active: !root.bt-powered; enabled: root.bt-busy == ""; clicked => { root.bt-power(false); } }
+                        }
+                    }
+
+                    if root.bt-status == "" && !root.bt-powered: Text {
+                        text: root.bt-blocked ? "Bluetooth is turned off by a switch or airplane mode (rfkill)." : "Bluetooth is off.";
+                        font-size: Theme.text-base;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+
+                    if root.bt-busy != "": HorizontalLayout {
+                        spacing: 8px;
+                        height: Theme.control;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.bt-busy;
+                            font-size: Theme.text-base;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        if root.bt-pairing && root.bt-prompt == "": ZButton { text: "Cancel"; clicked => { root.bt-cancel(); } }
+                    }
+
+                    // What pairing asks, inline: a number to confirm, a PIN
+                    // or passkey to type, or a code to type on the device.
+                    if root.bt-prompt != "": Rectangle {
+                        border-width: Theme.hairline;
+                        border-color: Theme.ink;
+                        height: prompt-box.preferred-height;
+                        prompt-box := VerticalLayout {
+                            padding: 8px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                min-height: Theme.control;
+                                spacing: 8px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.bt-prompt;
+                                    font-size: Theme.text-base;
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                                if root.bt-prompt-kind == "yes-no": ZButton { text: "No"; clicked => { root.bt-confirm(false); } }
+                                if root.bt-prompt-kind == "yes-no": ZButton { text: "Yes"; active: true; clicked => { root.bt-confirm(true); } }
+                                if root.bt-prompt-kind == "shown": ZButton { text: "Cancel"; clicked => { root.bt-cancel(); } }
+                            }
+                            if root.bt-prompt-kind == "typed": HorizontalLayout {
+                                height: Theme.control;
+                                spacing: 8px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        x: 0;
+                                        visible: answer.text == "";
+                                        text: "PIN";
+                                        font-size: Theme.text-base;
+                                        color: Theme.muted;
+                                        height: parent.height;
+                                        vertical-alignment: center;
+                                    }
+                                    answer := TextInput {
+                                        x: 0;
+                                        width: parent.width;
+                                        height: parent.height;
+                                        text <=> root.bt-answer-text;
+                                        font-family: Theme.mono;
+                                        font-size: Theme.text-base;
+                                        color: Theme.ink;
+                                        selection-background-color: Theme.ink;
+                                        selection-foreground-color: Theme.ground;
+                                        vertical-alignment: center;
+                                        single-line: true;
+                                        accessible-label: "Pairing code";
+                                        init => { self.focus(); }
+                                        accepted => { root.bt-answer(self.text); }
+                                    }
+                                    Rectangle {
+                                        y: parent.height - self.height;
+                                        height: Theme.hairline;
+                                        background: answer.has-focus ? Theme.ink : Theme.line;
+                                    }
+                                }
+                                ZButton { text: "Cancel"; clicked => { root.bt-cancel(); } }
+                                ZButton { text: "Pair"; active: true; clicked => { root.bt-answer(root.bt-answer-text); } }
+                            }
+                            if root.bt-prompt-kind == "typed" && root.bt-answer-error != "": Text {
+                                height: 22px;
+                                text: root.bt-answer-error;
+                                font-size: Theme.text-sm;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.bt-status == "" && root.bt-powered: VerticalLayout {
+                        spacing: 4px;
+                        Label { text: "PAIRED"; height: 22px; }
+                        if root.bt-paired.length == 0: Text {
+                            text: "No devices paired yet.";
+                            font-size: Theme.text-base;
+                            color: Theme.muted;
+                        }
+                        for device in root.bt-paired: BtLine {
+                            device: device;
+                            paired: true;
+                            enabled: root.bt-busy == "";
+                            connect => { root.bt-connect(device.address); }
+                            disconnect => { root.bt-disconnect(device.address); }
+                            forget => { root.bt-forget(device.address); }
+                        }
+                    }
+
+                    if root.bt-status == "" && root.bt-powered: VerticalLayout {
+                        spacing: 4px;
+                        Label { text: "IN RANGE"; height: 22px; }
+                        if root.bt-nearby.length == 0: Text {
+                            text: "Looking for devices… Put the device in pairing mode.";
+                            font-size: Theme.text-base;
+                            color: Theme.muted;
+                            wrap: word-wrap;
+                        }
+                        for device in root.bt-nearby: BtLine {
+                            device: device;
+                            paired: false;
+                            enabled: root.bt-busy == "";
+                            pair => { root.bt-pair(device.address); }
                         }
                     }
                 }

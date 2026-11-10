@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [193] #325 — Bluetooth: bluez in the image and a Settings page to pair devices (2026-11-10)
+What: `bluez` and `libspa-0.2-bluetooth` join the image and Settings' depends, and Settings gains a Linux-only Bluetooth page driven through `bluetoothctl` off the UI thread: an on/off switch, the paired devices with Connect/Disconnect/Forget, the devices in range with Pair, a PIN or number asked inline, no adapter said so. Closes #325.
+Where: feature/193-bluetooth
+Choices:
+- One worker thread, as Network's: reads are one-shot `show`, `devices`, `devices Paired`, `devices Connected`, each killed at a deadline (bluetoothctl waits for ever without bluetoothd); no `hci<N>` in `/sys/class/bluetooth` says "no adapter" before BlueZ is asked. Pairing keeps an interactive `bluetoothctl` on a pipe so its agent's prompts come back and the answers go in; after pairing it runs `trust` and `connect`, so the device reconnects after a restart.
+- Scan: while the page is open a `bluetoothctl --timeout 60 scan on` is kept running (restarted after its minute, killed on leaving the page or for an action), and the page reads every 5 s. Unnamed devices are left out of the in-range list.
+- Layout: the page scrolls, as Input's does; the prompt is a box under the busy line ("Pairing with …", with Cancel), not under the device's row. Area placed after Network.
+- Packages confirmed in a `debian:trixie` container: `bluez` 5.82-1.1, `libspa-0.2-bluetooth` 1.4.2-1 (already a dependency of `pipewire-audio`). `bluez` is also in the live list; `zyme-desktop`'s list is unchanged, so no bump. No polkit rule: bluez's D-Bus policy lets any user talk to `org.bluez`. Bumped zyme-settings 0.10.0.
+- Checked by tests only: the `show`/`devices` samples and the pairing transcripts are written from bluez 5.82's source (no adapter on the dev machine; a trixie container gave the no-daemon behaviour), not recorded off hardware. Pairing, connecting and forgetting on a real adapter is the author's, on bare metal (QEMU has no adapter).
+Files: crates/zyme-settings/{Cargo.toml,src/bluetooth.rs,src/bluetooth_page.rs,src/main.rs,src/tests.rs,ui/app.slint,fixtures/bluetoothctl-*.txt}, build/live/config/package-lists/zyme.list.chroot, Cargo.lock, apps/settings.md, core/distro.md, components.md
+
 ## [192] #324 — USB drives: flash drives and hard drives mount when plugged in and show in Files (2026-11-10)
 What: a removable drive is mounted by udisks when it arrives (or is there at login) and shows in Files' new DRIVES section, in the pickers too, under its label with Eject (unmount, then power off); internal disks other than the system's are listed and mount on a click. Closes #324.
 Where: feature/192-usb-drives

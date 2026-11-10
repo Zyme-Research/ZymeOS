@@ -1,6 +1,6 @@
 [package]
 name = "zyme-settings"
-version = "0.9.0"
+version = "0.10.0"
 description = "Zyme OS settings: the session's settings.json, the Wayfire config made from it, and the Settings app"
 edition.workspace = true
 license.workspace = true
@@ -57,9 +57,14 @@ slint-build = { workspace = true, optional = true }
 # timedatectl (systemd's, always there) against systemd-timedated, which asks
 # polkit: polkitd (trixie 126) reads the rule that lets the person at the
 # machine set the zone and network time without a password.
+# The Bluetooth page runs bluetoothctl, from bluez (trixie 5.82, which runs
+# bluetoothd and lets any local user talk to it over D-Bus, so no rule is
+# needed); libspa-0.2-bluetooth (trixie 1.4.2, also a dependency of
+# pipewire-audio) is PipeWire's Bluetooth support, so a connected headset
+# shows on the Sound page.
 # The .desktop file is how the shell's start menu finds it.
 [package.metadata.deb]
-depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0, wlr-randr, network-manager, wireplumber, polkitd"
+depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0, wlr-randr, network-manager, wireplumber, polkitd, bluez, libspa-0.2-bluetooth"
 section = "utils"
 assets = [
     ["target/release/zyme-settings", "usr/bin/", "755"],
