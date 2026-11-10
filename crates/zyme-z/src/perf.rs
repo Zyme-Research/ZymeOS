@@ -19,13 +19,14 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 use slint::{ComponentHandle, LogicalSize, Timer, TimerMode};
-use zyme_canvas::Kind;
 use zyme_canvas::camera::NavKey;
 use zyme_canvas::perf as timing;
+use zyme_canvas::{Kind, Stencil};
 use zyme_format::Adjust;
 
 use crate::{App, CanvasState, Studio, redraw, show, show_camera};
@@ -139,6 +140,8 @@ impl Screen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Gesture {
     Brush(Kind),
+    /// A brush with a mask tip ([185]): `tip`'s 512² noise.
+    Tip(Kind),
     Move,
     Resize,
     Pan,
@@ -146,12 +149,15 @@ enum Gesture {
 
 impl Gesture {
     /// A stroke of every brush that works the pixels (the mask Brush paints
-    /// only a mask), then Move's three.
-    const ALL: [Gesture; 7] = [
+    /// only a mask), Blur and Erase again with a mask tip, then Move's
+    /// three.
+    const ALL: [Gesture; 9] = [
         Gesture::Brush(Kind::Blur),
         Gesture::Brush(Kind::Noise),
         Gesture::Brush(Kind::Erase),
         Gesture::Brush(Kind::Smudge),
+        Gesture::Tip(Kind::Blur),
+        Gesture::Tip(Kind::Erase),
         Gesture::Move,
         Gesture::Resize,
         Gesture::Pan,
@@ -160,6 +166,8 @@ impl Gesture {
     fn name(self) -> &'static str {
         match self {
             Gesture::Brush(kind) => crate::tools::name(kind),
+            Gesture::Tip(Kind::Blur) => "Blur tip",
+            Gesture::Tip(_) => "Erase tip",
             Gesture::Move => "Move",
             Gesture::Resize => "Resize",
             Gesture::Pan => "Pan",
@@ -186,7 +194,7 @@ impl Gesture {
             along(from, to).into_iter().map(|(x, y)| camera.to_screen(x, y)).collect()
         };
         match self {
-            Gesture::Brush(_) => {
+            Gesture::Brush(_) | Gesture::Tip(_) => {
                 // There and back, about 10 screen px a move at the fit.
                 let there: Vec<(f32, f32)> = on_canvas((side * 0.15, side * 0.45), (side * 0.85, side * 0.5));
                 let back: Vec<(f32, f32)> = on_canvas((side * 0.85, side * 0.5), (side * 0.15, side * 0.55));
@@ -205,13 +213,23 @@ impl Gesture {
     fn started(self, studio: &Studio) -> Option<String> {
         let doing = studio.canvas.doing();
         let meant = match self {
-            Gesture::Brush(kind) => studio.canvas.stroking() && doing == format!("{kind:?}").to_lowercase(),
+            Gesture::Brush(kind) | Gesture::Tip(kind) => {
+                studio.canvas.stroking() && doing == format!("{kind:?}").to_lowercase()
+            }
             Gesture::Move => doing == "move",
             Gesture::Resize => doing == "resize",
             Gesture::Pan => doing == "pan",
         };
         (!meant).then_some(doing)
     }
+}
+
+/// The mask tip's rows' tip ([185]): a 512² mask of noise, as the brush
+/// designer's default size, at the bench's brush sizes and spacing.
+fn tip() -> Arc<Stencil> {
+    let mut rng = fastrand::Rng::with_seed(512);
+    let data = (0..512 * 512).map(|_| rng.u16(..)).collect();
+    Arc::new(Stencil::new("noise", zyme_brush::Mask { width: 512, height: 512, data }))
 }
 
 /// A generated document: noise, opaque, `side` square, and on it an HSL
@@ -330,9 +348,11 @@ impl Run {
                         s.canvas.hand.key(NavKey::Space, true);
                     } else {
                         let tool = match gesture {
-                            Gesture::Brush(kind) => kind,
+                            Gesture::Brush(kind) | Gesture::Tip(kind) => kind,
                             _ => Kind::Move,
                         };
+                        let tip = matches!(gesture, Gesture::Tip(_)).then(tip);
+                        s.canvas.set_tip(tool, tip);
                         s.choose_tool(tool);
                     }
                     self.path = gesture.path(&s, doc.side);
@@ -474,7 +494,7 @@ fn table(done: &[Measured], screen: Screen, window: (f32, f32), took: Duration) 
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "{:<8} {:<16} {:>5} {:>9} {:>8} {:>8} {:>8} {:>8} {:>8} {:>10} {:>6}",
+        "{:<10} {:<16} {:>5} {:>9} {:>8} {:>8} {:>8} {:>8} {:>8} {:>10} {:>6}",
         "gesture",
         "document",
         "zoom",
@@ -493,7 +513,7 @@ fn table(done: &[Measured], screen: Screen, window: (f32, f32), took: Duration) 
         let p95 = quantile(&mut gaps, 0.95);
         let _ = write!(
             out,
-            "{:<8} {:<16} {:>4.0}% {:>9} {:>8} {:>8} {:>8} {:>8} {:>8} {:>10} {:>6}",
+            "{:<10} {:<16} {:>4.0}% {:>9} {:>8} {:>8} {:>8} {:>8} {:>8} {:>10} {:>6}",
             measured.gesture.name(),
             measured.doc.name(),
             measured.zoom * 100.0,
@@ -542,9 +562,9 @@ mod tests {
         let table = table(&[measured], Screen::Offscreen { asked: false }, WINDOW, Duration::from_secs(60));
         assert!(table.contains("No display, so Qt offscreen"));
         let row = table.lines().last().expect("a row");
-        assert!(row.starts_with("Erase    2048×2048 HSL"), "{row}");
+        assert!(row.starts_with("Erase      2048×2048 HSL"), "{row}");
         assert!(row.ends_with("yes"), "{row}");
-        assert_eq!(Gesture::ALL.len() * SIDES.len() * 2, 28, "every gesture on every document");
+        assert_eq!(Gesture::ALL.len() * SIDES.len() * 2, 36, "every gesture on every document");
     }
 
     /// Every gesture's path is a press and `MOVES` moves.

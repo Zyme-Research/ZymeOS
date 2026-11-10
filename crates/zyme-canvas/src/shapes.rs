@@ -334,6 +334,28 @@ impl Stencil {
         })
     }
 
+    /// The mask at `width` × `height` pixels as 0–1 (white 1), from the
+    /// nearest level at or above that size and sampled bilinearly there,
+    /// as `thumbnail` is but kept at the mask's 16 bits: a brush tip
+    /// scaled to a stroke's size ([185], `brush::Scaled`). Rows go to
+    /// threads (`brush::in_bands`), since a large brush's tip is millions
+    /// of pixels.
+    pub(crate) fn fitted(&self, width: u32, height: u32) -> Vec<f32> {
+        let (width, height) = (width.max(1), height.max(1));
+        let level = self.level_for(width as f32, height as f32);
+        let mut out = vec![0.0f32; width as usize * height as usize];
+        let rows: Vec<(usize, &mut [f32])> = out.chunks_mut(width as usize).enumerate().collect();
+        let (lw, lh) = (level.width as f32, level.height as f32);
+        crate::brush::in_bands(rows, width as usize, |(y, row)| {
+            let sy = ((y as f32 + 0.5) * lh / height as f32 - 0.5).clamp(0.0, lh - 1.0);
+            for (x, value) in row.iter_mut().enumerate() {
+                let sx = ((x as f32 + 0.5) * lw / width as f32 - 0.5).clamp(0.0, lw - 1.0);
+                *value = level.sample(sx, sy) / f32::from(u16::MAX);
+            }
+        });
+        out
+    }
+
     /// The smallest level still at least `width` × `height`: sampling it
     /// bilinearly takes no more than two of its pixels to one, so nothing
     /// aliases.

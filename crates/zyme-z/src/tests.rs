@@ -3369,3 +3369,89 @@ fn m_adds_a_mask_and_shift_m_a_hiding_one() {
     assert_eq!((studio.canvas.tool(), studio.canvas.greys.fore), (Kind::Brush, 0), "black on a revealing mask");
     assert_eq!(flat(&mut studio).get_pixel(width / 2, height / 2)[3], 255, "all shown");
 }
+
+/// The Brushes menu ([185]): beside Size for the brushes that reveal and
+/// not for Smudge; it lists Round and the installed brushes; an entry
+/// picked is the tool's tip, Softness greys and Spacing shows; another
+/// tool keeps its own; every brush that takes one strokes with it.
+#[test]
+fn the_brushes_menu_gives_the_revealing_brushes_a_mask_tip() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let (_, dir) = scratch("brushes");
+    let mask = zyme_brush::Mask {
+        width: 64,
+        height: 64,
+        data: (0..64 * 64).map(|i| if i % 64 < 32 { u16::MAX } else { 0 }).collect(),
+    };
+    let manifest = zyme_brush::Manifest {
+        zyme_brush: zyme_brush::VERSION,
+        name: "Half".to_owned(),
+        width: 64,
+        height: 64,
+        derived_from: None,
+    };
+    zyme_brush::save(&dir.join("half.zb"), &zyme_brush::Brush { manifest, mask }).expect("bundle");
+
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
+    let studio = Rc::new(RefCell::new(studio_with_a_layer()));
+    studio.borrow_mut().land_brushes(brushes::read(&zyme_brush::bundles(&dir)));
+    wire_tools(&app, &studio);
+    wire_brushes(&app, &studio);
+    studio.borrow_mut().choose_tool(Kind::Erase);
+    show(&app, &mut studio.borrow_mut());
+    let centre = |label: &str| {
+        let found = ElementHandle::find_by_accessible_label(&app, label)
+            .find(|element| element.size().width > 0.0)
+            .unwrap_or_else(|| panic!("{label} shows"));
+        let (at, size) = (found.absolute_position(), found.size());
+        LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+    };
+    let press = |position: LogicalPosition| {
+        let button = PointerEventButton::Left;
+        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+        app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        slint::platform::update_timers_and_animations();
+    };
+    assert!(app.get_takes_tip());
+    assert_eq!(app.get_tip_name(), "Round");
+    assert!(!app.get_mask_tip());
+    let names: Vec<String> = app.get_tips().iter().map(|tip| tip.name.to_string()).collect();
+    assert_eq!(names, ["Round", "Half"]);
+
+    press(centre("Round ▾"));
+    press(centre("Half"));
+    assert_eq!(app.get_tip_name(), "Half");
+    assert!(app.get_mask_tip(), "Softness greys, Spacing shows");
+    assert_eq!(app.get_tip_spacing(), 25.0);
+    assert!(studio.borrow().canvas.tip().is_some());
+
+    // Blur keeps its own (Round); Smudge takes none.
+    studio.borrow_mut().choose_tool(Kind::Blur);
+    show(&app, &mut studio.borrow_mut());
+    assert_eq!(app.get_tip_name(), "Round");
+    studio.borrow_mut().choose_tool(Kind::Smudge);
+    show(&app, &mut studio.borrow_mut());
+    assert!(!app.get_takes_tip());
+
+    // Each brush that takes a tip strokes with it: half the dab only.
+    for tool in [Kind::Blur, Kind::Noise, Kind::Erase] {
+        let mut s = studio.borrow_mut();
+        s.choose_tool(tool);
+        assert!(s.choose_tip(1), "{tool:?} takes Half");
+        s.canvas.settings_mut().size = 40.0;
+        let before = flat(&mut s);
+        let (x, y) = middle(&s);
+        assert_eq!(s.press(x, y), Pressed::Started);
+        assert!(s.canvas.release());
+        let after = flat(&mut s);
+        let (cx, cy) = (x as u32, y as u32);
+        assert!(after.get_pixel(cx - 8, cy) != before.get_pixel(cx - 8, cy), "{tool:?}: the white half works");
+        assert_eq!(after.get_pixel(cx + 8, cy), before.get_pixel(cx + 8, cy), "{tool:?}: the black half doesn't");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

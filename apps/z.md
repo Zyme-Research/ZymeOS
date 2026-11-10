@@ -74,6 +74,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 - **The window:** the tools down the left, each showing its key and name, never fading. The canvas in the middle. An options bar along the top for the tool in hand. The right side is ADJUST, then blend and opacity, then LAYERS. A status strip along the bottom. Title, label and shell glyph: Z.
 - **Every tool, no limits:** Move (resize handles, turn, distort, flip), Blur, Noise, Erase, Smudge, Warp (its lattice kept between drags), the Select group and Shape, and the mask Brush while a mask is targeted (Masks). No budget, no fading, nothing spent. Blur and Smudge reach the whole canvas. Noise lays one ±90 grey offset per canvas pixel, at 0.15 by default. *Zoomed out the view averages the canvas ([178]), so the grain keeps about a third of its 1:1 amplitude near fit (a sixth at a 4096² canvas's 20%), and all of it from 100% up.*
+- **Brush tips** ([185]): Blur, Noise, Erase and the mask Brush have a **Brushes** menu in the options bar beside Size: Round first (the canvas's falloff), then every brush the Brush Designer saved (`~/.local/share/zyme/brushes`, over the shipped ones in `/usr/share/zyme/brushes`), each as its mask's thumbnail and its name, scrolled past what fits, and last **Open Brush Designer**, which launches it. The list is read on a thread at launch and each time the menu opens, so a brush saved in the designer is there without a restart. A mask tip greys Softness (Hardness on the Brush; the mask has its own falloff) and shows **Spacing** (5–200% of the size, 25% to start); size, strength and `[ ]` work as ever. Each tool's tip (by bundle file name) and spacing are kept under `brushes` in `z.json`; a tip whose bundle has gone is Round again. Smudge stays round. *The format holds a mask and no behaviour (`core/brush-format.md`), so what the mask does is Z's.*
 - **The keys, camera, brush sizes and feel are `zyme-canvas`'s**, identical to Promise's (`core/app-feel.md`): Mod + scroll zooms to the cursor, Space or Mod + drag pans, 0 fits, `[ ]` and Shift + drag size the brush, Esc backs out a press, `?` the Keys sheet. Z's table (`src/keys.rs`) is Promise's plus its own commands.
 - **Pictures in:** **Import** (I) draws one at random from the input folder (`zyme_io::Draw`); **Open image…** (Mod + O) asks Files' picker (PNG, JPEG, WebP, `.zyme`). Each is read on a thread, fitted within 65% of the canvas and lands as the top layer, named after its file, its path as `derived_from`. One at a time. A `.zyme` lands flattened (a Viz board's scale, turn and flip baked in, and the status line says so), except that **Open image… on a `.zyme` with an empty canvas opens it as the piece**, layers, masks and adjustment layers whole, and Save writes back to it.
 - **Any canvas size:** **New…** asks width × height (presets 4:5 1600 × 2000, Square 2048², 3:2, 2:3, 16:9; or typed, 64–8192 a side), remembered in `<config>/zyme/z.json`. **Canvas size…** (Mod + Shift + C) changes it around one of nine anchors; what falls off hangs off and is saved with the piece. One undo step.
@@ -175,13 +176,15 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - The canvas on screen at its own pixels, sampled from the flatten's halvings, pixels as squares past 100%, and paced frames (#303, [178], 0.42.0).
 - Move, resize, turn, distort and warp drawn at the view's pixels while dragged, flattened at full resolution once on release (#304, [179], 0.43.0; `core/canvas.md`).
 - Brush strokes by tile and on threads: no stall at the press, Smudge at 60 fps on a 4096² canvas (#305, [180], 0.44.0; `core/canvas.md`).
+- Brush tips from the Brush Designer's masks, picked from a Brushes menu, with Spacing, kept per tool (#316, [185], 0.45.0; `core/canvas.md`, `core/brush-format.md`).
 
 ### Gaps
 
 - **Files and canvas:** Open image… takes one picture at a time. The size sheet has no aspect link and no unit but pixels. Canvas size doesn't crop layers. No Image size (resampling every layer). 8192² canvases are untested in the window (256 MB for the flatten alone).
 - **Export:** Export layer as PNG and a drag out write the layer's pixels, not its opacity or blend.
 - **Selections:** a selection can't be moved or transformed; the marquee draws only from a corner. Delete, Copy and Cut reach only what's on the canvas. The magnetic lasso's anchors aren't drawn, its edges are the layer at the first click, and it has no frequency setting or pen pressure. Quick has no auto-enhance; the Wand samples one pixel and only the current layer.
-- **Shapes:** the designer's brushes aren't in the picker unless copied into `~/Zyme/shapes`; no flip or feather of its own; the library is read on the UI thread.
+- **Brush tips:** no rotation, jitter or pressure; Smudge and Warp take none; the ring stays round whatever the tip; no default brushes are packaged yet; the menu and Open Brush Designer weren't driven by hand (tests drive the menu in a headless window).
+- **Shapes:** the designer's brushes aren't in the Shape picker unless copied into `~/Zyme/shapes` (the Brushes menu reads them); no flip or feather of its own; the library is read on the UI thread.
 - **Transforms:** no numeric entry; no transform of a selection or a placed shape.
 - **Masks:** a warp's preview past the canvas's edge shows the layer unmasked until release. No Quick Mask, Select and Mask, or vector masks; the mask view is grey only. The Brush paints black or white only (no grey picker, no colour brush on pixels), its cursor doesn't change, and it wasn't driven by hand.
 - **Layers:** no auto-scroll while dragging rows (the panel doesn't scroll). Select ▸ All layers and Stamp visible have no key (the dispatcher declines Alt combinations). No linking or grouping. A merge's undo doesn't relink twins. The opacity slider shows only the current layer's value.
@@ -199,6 +202,6 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **file-format:** writes `.zyme` like Promise, with masks, HSL, brightness/contrast and adjustment layers.
 - **promise:** its first derivation, on `zyme-canvas` (parked).
 - **canvas:** `core/canvas.md`, the engine underneath.
-- **brush-format:** brushes, later.
+- **brush-format:** its mask shapes ([88]) and its brush tips ([185]) are `.zb` masks.
 - **io:** its input and output folders, as every app.
 - **app-template:** a canvas derivation may get its own template (`zbuild new --canvas`).

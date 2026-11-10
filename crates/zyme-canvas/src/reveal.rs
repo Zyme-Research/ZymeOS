@@ -14,10 +14,12 @@
 //! Mixing and blurring happen with premultiplied alpha, so colour doesn't
 //! bleed in from transparent pixels.
 
+use std::sync::Arc;
+
 use image::{Rgba, RgbaImage};
 
 use crate::brush::Settings;
-use crate::brush::{self, Falloff, Spacing};
+use crate::brush::{self, Dab, Scaled, Spacing};
 use crate::rect::Rect;
 use crate::tiles::{Grid, TILE, pixels_in};
 
@@ -59,22 +61,19 @@ pub(crate) struct Reveal {
     effect: Effect,
     tiles: Grid<Tile>,
     settings: Settings,
-    falloff: Falloff,
+    /// The round falloff, or a mask tip at the stroke's size ([185]).
+    dab: Dab,
     spacing: Spacing,
 }
 
 impl Reveal {
-    /// A stroke on `layer`: nothing is copied or made yet.
-    pub(crate) fn begin(layer: &RgbaImage, effect: Effect, settings: Settings) -> Reveal {
-        let radius = settings.size / 2.0;
-        Reveal {
-            effect,
-            tiles: Grid::new(layer.dimensions()),
-            settings,
-            falloff: Falloff::new(radius, settings.softness),
-            // Zyme Draw's spacing: a dab every 35% of the radius.
-            spacing: Spacing::new(radius * 0.35),
-        }
+    /// A stroke on `layer`: nothing is copied or made yet. With `tip`
+    /// (scaled to the stroke's size) its dabs are that mask, spaced by
+    /// the settings' `spacing`; without, round, as Zyme Draw's.
+    pub(crate) fn begin(layer: &RgbaImage, effect: Effect, settings: Settings, tip: Option<Arc<Scaled>>) -> Reveal {
+        let dab = Dab::new(&settings, tip);
+        let spacing = dab.spacing(&settings);
+        Reveal { effect, tiles: Grid::new(layer.dimensions()), settings, dab, spacing }
     }
 
     /// Moves the stroke to (`x`, `y`) in the layer's own pixels, and returns
@@ -141,7 +140,7 @@ impl Reveal {
     }
 
     fn dab(&mut self, layer: &mut RgbaImage, cx: f32, cy: f32) -> Rect {
-        let r = self.settings.size / 2.0;
+        let r = self.dab.reach();
         let area = Rect::around(cx, cy, r).clip(layer.width(), layer.height());
         if area.is_empty() {
             return area;
@@ -159,7 +158,7 @@ impl Reveal {
             .take(rows.len())
             .map(|(ty, (tiles, pixels))| TileRow { ty, tiles, pixels })
             .collect();
-        let (effect, strength, falloff) = (self.effect, self.settings.strength, &self.falloff);
+        let (effect, strength, dab) = (self.effect, self.settings.strength, &self.dab);
         brush::in_bands(lines, (area.x1 - area.x0) as usize * tile, |TileRow { ty, tiles, pixels }| {
             let pixels = pixels.as_chunks_mut::<4>().0;
             let (y0, th) = (ty * tile, tile.min(height - ty * tile));
@@ -174,7 +173,7 @@ impl Reveal {
                     let at = (y - y0) * tw;
                     for x in xs.clone() {
                         let dx = x as f32 + 0.5 - cx;
-                        let alpha = falloff.at(dx * dx + dy * dy);
+                        let alpha = dab.at(dx, dy);
                         if alpha <= 0.0 {
                             continue;
                         }
@@ -549,7 +548,7 @@ pub(crate) mod tests {
     use super::*;
 
     fn settings(size: f32, strength: f32) -> Settings {
-        Settings { size, softness: 0.5, strength, radius: 4.0 }
+        Settings { size, softness: 0.5, strength, radius: 4.0, spacing: crate::brush::SPACING }
     }
 
     #[test]
@@ -747,11 +746,11 @@ pub(crate) mod tests {
                 (520.0, 0.5, 0.9, 3),
             ];
             for (size, softness, strength, scale) in cases {
-                let settings = Settings { size, softness, strength, radius: 0.0 };
+                let settings = Settings { size, softness, strength, radius: 0.0, spacing: crate::brush::SPACING };
                 let mut old = painting(230 * scale, 190 * scale);
                 let mut new = old.clone();
                 let mut whole = Whole::begin(&old, effect, settings, grain_run);
-                let mut tiled = Reveal::begin(&new, effect, settings);
+                let mut tiled = Reveal::begin(&new, effect, settings, None);
                 for (x, y) in path {
                     let (x, y) = (x * scale as f32, y * scale as f32);
                     whole.to(&mut old, x, y);
@@ -776,13 +775,13 @@ pub(crate) mod tests {
     #[test]
     fn erase_goes_to_transparent_and_doesnt_add_up_in_one_stroke() {
         let mut layer = RgbaImage::from_pixel(20, 20, Rgba([10, 20, 30, 255]));
-        let mut stroke = Reveal::begin(&layer, Effect::Erase, settings(10.0, 1.0));
+        let mut stroke = Reveal::begin(&layer, Effect::Erase, settings(10.0, 1.0), None);
         stroke.to(&mut layer, 10.5, 10.5);
         assert_eq!(layer.get_pixel(10, 10)[3], 0);
         assert_eq!(layer.get_pixel(0, 0)[3], 255);
 
         let mut layer = RgbaImage::from_pixel(20, 20, Rgba([10, 20, 30, 255]));
-        let mut stroke = Reveal::begin(&layer, Effect::Erase, settings(10.0, 0.5));
+        let mut stroke = Reveal::begin(&layer, Effect::Erase, settings(10.0, 0.5), None);
         for x in [10.5, 11.0, 11.5, 10.5] {
             stroke.to(&mut layer, x, 10.5);
         }

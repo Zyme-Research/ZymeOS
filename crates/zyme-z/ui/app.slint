@@ -7,7 +7,9 @@
 // `core/app-feel.md` §3.7). The top bar is tier 1 alone: the Z mark, the
 // menu bar's titles, the piece's name and Save. Under it the options bar
 // (tier 2) holds the tool in hand's settings in one row: a brush's size,
-// softness and strength (Blur's radius; on a mask, Erase's Restore), a
+// tip (the Brushes menu: Round or a brush designer's mask, [185]; a mask
+// tip greys Softness and adds Spacing), softness and strength (Blur's
+// radius; on a mask, Erase's Restore), a
 // selection tool's kind first (Select's dropdown, [166]), then its mode
 // (New, Add, Subtract, Intersect: how a selection meets the one there is
 // with nothing held; Shift, Mod and both override it, [96]), the magnetic lasso's width and
@@ -320,9 +322,15 @@ component VRule inherits Rectangle {
 
 // A slider in the options bar: ZSlider with narrower columns.
 component BarSlider inherits ZSlider {
+    // Off, greyed and deaf to the pointer: Softness with a mask tip,
+    // which carries its own falloff ([185]).
+    in property <bool> enabled: true;
     width: 184px;
     label-width: 58px;
     value-width: 30px;
+    opacity: root.enabled ? 1 : 0.35;
+
+    if !root.enabled: TouchArea { }
 }
 
 // The mask Brush's two greys ([153]), as Photoshop's colour swatches:
@@ -566,6 +574,14 @@ export component App inherits AppWindow {
     in-out property <float> threshold: 128;
     in-out property <float> shape-softness: 32;
     in property <string> shapes-folder;
+    // The Brushes menu ([185]), for the brushes that reveal: Round first,
+    // then the installed brushes; the tip in hand's name; a mask tip's in
+    // hand (Softness greys, Spacing shows), and its spacing in % of the size.
+    in property <bool> takes-tip;
+    in property <[ShapeTile]> tips;
+    in property <string> tip-name;
+    in property <bool> mask-tip;
+    in-out property <float> tip-spacing: 25;
     in property <[LayerRow]> layers;
     // The current layer's mask: it has one, it's on, and it's targeted.
     in property <bool> has-mask;
@@ -725,6 +741,13 @@ export component App inherits AppWindow {
     callback settings-changed();
     // The picker's shape, by its index in `shape-tiles`.
     callback shape-chosen(int);
+    // The Brushes menu opened (its list is read again), an entry chosen
+    // (by its index in `tips`, 0 Round), Open Brush Designer, and the
+    // Spacing slider let go (kept in z.json).
+    callback tips-opened();
+    callback tip-chosen(int);
+    callback designer-opened();
+    callback spacing-released();
     // A new shape from the layer's alpha (0), its brightness (1) or the
     // selection (2).
     callback shape-from(int);
@@ -1023,6 +1046,9 @@ export component App inherits AppWindow {
     // The Shape tool's picker, open under its button in the options bar.
     property <bool> shapes-open;
     property <length> shapes-x;
+    // The Brushes menu, likewise ([185]).
+    property <bool> tips-open;
+    property <length> tips-x;
 
     keys := FocusScope {
         init => { self.focus(); }
@@ -1187,14 +1213,40 @@ export component App inherits AppWindow {
                             integer: true;
                             changed => { root.settings-changed(); }
                         }
+                        // The tip ([185]), beside Size.
+                        if root.takes-tip: ZButton {
+                            text: root.tip-name + " ▾";
+                            active: root.tips-open;
+                            clicked => {
+                                root.tips-x = self.absolute-position.x;
+                                root.tips-open = !root.tips-open;
+                                if root.tips-open {
+                                    root.tips-opened();
+                                }
+                                root.hover-name = "";
+                                keys.focus();
+                            }
+                            changed hovered => { root.hover(self.hovered, "The brush's tip: round, or a mask from the Brush Designer", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        if root.mask-tip: BarSlider {
+                            label: "Spacing";
+                            value <=> root.tip-spacing;
+                            minimum: 5;
+                            maximum: 200;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                            released => { root.spacing-released(); }
+                        }
                         if CanvasState.brush && !CanvasState.selector && !root.paint: BarSlider {
                             label: "Softness";
                             value <=> root.softness;
+                            enabled: !root.mask-tip;
                             changed => { root.settings-changed(); }
                         }
                         if root.paint: BarSlider {
                             label: "Hardness";
                             value <=> root.hardness;
+                            enabled: !root.mask-tip;
                             changed => { root.settings-changed(); }
                         }
                         if CanvasState.brush && !CanvasState.selector: BarSlider {
@@ -1979,6 +2031,86 @@ export component App inherits AppWindow {
                         maximum: 255;
                         integer: true;
                         changed => { root.settings-changed(); }
+                    }
+                }
+            }
+        }
+
+        // The Brushes menu ([185]), under its button in the options bar:
+        // Round, then every installed brush as its mask's thumbnail and
+        // its name, scrolled past what fits, and Open Brush Designer last.
+        // A press outside closes it.
+        if root.tips-open && root.takes-tip: TouchArea {
+            clicked => { root.tips-open = false; keys.focus(); }
+
+            Rectangle {
+                x: max(8px, min(root.tips-x, parent.width - self.width - 8px));
+                y: 44px + 41px + 4px;
+                width: 240px;
+                height: tips-menu.preferred-height;
+                background: Theme.ground;
+                border-width: Theme.hairline;
+                border-color: Theme.line;
+
+                TouchArea { }
+
+                tips-menu := VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+
+                    Label {
+                        text: "BRUSHES";
+                    }
+                    Flickable {
+                        height: min(root.tips.length * 41px, max(41px, root.height - 44px - 41px - 160px));
+                        content-height: root.tips.length * 41px;
+                        for tip[index] in root.tips: Rectangle {
+                            y: index * 41px;
+                            height: 41px;
+                            background: tip.active ? Theme.wash : tip-touch.has-hover ? Theme.wash.with-alpha(0.5) : transparent;
+                            Rectangle {
+                                x: 0;
+                                y: 2px;
+                                width: 37px;
+                                height: 37px;
+                                border-width: Theme.hairline;
+                                border-color: tip.active ? Theme.ink : Theme.line;
+                                Image {
+                                    x: 4px;
+                                    y: 4px;
+                                    width: parent.width - 8px;
+                                    height: parent.height - 8px;
+                                    source: tip.thumb;
+                                    image-fit: contain;
+                                }
+                            }
+                            Text {
+                                x: 37px + 10px;
+                                width: parent.width - self.x;
+                                text: tip.name;
+                                font-size: Theme.text-sm;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            tip-touch := TouchArea {
+                                clicked => {
+                                    root.tip-chosen(index);
+                                    root.tips-open = false;
+                                    keys.focus();
+                                }
+                            }
+                        }
+                    }
+                    HRule { }
+                    ZButton {
+                        text: "Open Brush Designer";
+                        clicked => {
+                            root.tips-open = false;
+                            root.designer-opened();
+                            keys.focus();
+                        }
+                        changed hovered => { root.hover(self.hovered, "Make brushes: what it saves shows here the next time this menu opens", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                     }
                 }
             }

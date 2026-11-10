@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [185] #316 — Z: brush tips from the designer's masks, picked from a Brushes menu (2026-11-09)
+What: Blur, Noise, Erase and the mask Brush take a tip: Round or any `.zb` from `zyme_brush::list()`, picked from a Brushes menu beside Size (thumbnails, re-read off the UI thread each time it opens, Open Brush Designer last), scaled once per stroke and read per pixel where the falloff was; a mask tip greys Softness and shows Spacing. Each tool's tip and spacing are kept in `z.json`; `--bench` gains Blur tip and Erase tip rows (4096² p95 4–8 ms, as round).
+Where: feature/185-brush-tips
+Choices:
+- The tip is a `zyme_canvas::Stencil`, the Shape picker's type: its halvings are made once when the menu's list is read, and a press samples the nearest halving at or above the stroke's size bilinearly (`brush::Scaled`, on threads), as a shape's thumbnail is. The last scaled tip is kept in the `Canvas` and reused by the next stroke of the same tip at the same size.
+- The mask's 16 bits are kept: the scaled table is `f32` 0–1, read between its four nearest values (a clear border, so no bounds test beyond one compare); the dab's area is the tip's longer side square.
+- Spacing is `Settings::spacing`, a share of the size, 5–200%, 25% to start (Photoshop's tips open at 25%), shown as % in the options bar and written to `z.json` when the slider is let go, not per tick. The round tip keeps 35% of the radius.
+- The menu is a popup like the Shape picker's: rows of a 37 px thumbnail (`thumb::SIDE`, 56 px) and the name, in a `Flickable` capped at the window's height less the bars and 160 px; Round's thumbnail is a soft disc drawn in Z. Open Brush Designer starts `zyme-brush-designer` beside Z's executable or on `PATH`, reaped on a thread.
+- A kept tip whose bundle isn't in the list when it lands is Round again in memory and stays in `z.json` until another choice is written; before the launch's first read lands every tool is Round. Bumped zyme-canvas 0.34.0 (tips, `Settings::spacing`), zyme-z 0.45.0.
+Files: crates/zyme-canvas/{Cargo.toml,src/brush.rs,src/reveal.rs,src/shapes.rs,src/canvas.rs,src/tool.rs,src/lib.rs,src/smudge.rs,src/canvas/tests.rs}, crates/zyme-z/{Cargo.toml,src/brushes.rs,src/main.rs,src/perf.rs,src/tests.rs,ui/app.slint}, Cargo.lock, apps/z.md, core/canvas.md, core/brush-format.md, core/performance.md, components.md
+
 ## [181] #306 — Build: release profile (LTO, codegen units, target CPU), measured (2026-11-09)
 What: measured `lto = "fat"` + `codegen-units = 1`, and x86-64-v2 and -v3 on top, with `zyme-z --bench` (offscreen, three interleaved runs each). Every option is rejected on the numbers: no gesture gains beyond the run-to-run spread, and fat LTO makes a release rebuild of Z about 10× slower. The release profile stays Cargo's default; numbers and build times go in `core/performance.md` and `core/distro.md`.
 Where: fix/181-release-profile

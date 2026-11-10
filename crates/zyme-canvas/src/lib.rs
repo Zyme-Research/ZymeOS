@@ -10,7 +10,9 @@
 //!   by every brush, their settings changed live, the redraw kept exact
 //!   around a blur's reach.
 //! - `brush`, `reveal`, `smudge`: the brush engine (blur, noise and erase
-//!   reveal an effect made once; smudge picks up and lays down).
+//!   reveal an effect made once; smudge picks up and lays down). A
+//!   revealing brush's dab is round or a brush designer's mask, its tip
+//!   ([185], `Canvas::set_tip`), scaled once per stroke.
 //! - `warp`: a 3 × 3 lattice per layer, kept between drags.
 //! - `scale`: the resize handles and the resample.
 //! - `rect`: rectangles of changed pixels.
@@ -91,7 +93,7 @@ pub mod transform;
 pub mod view;
 pub(crate) mod warp;
 
-pub use brush::Settings;
+pub use brush::{MAX_SPACING, MIN_SPACING, SPACING, Settings};
 pub use canvas::{Canvas, Moved, Pressed};
 pub use history::Cap;
 pub use keys::SelectKey;

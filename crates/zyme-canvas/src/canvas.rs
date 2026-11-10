@@ -286,6 +286,13 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// The app's tools and each one's settings, side by side.
     tools: Vec<T>,
     settings: Vec<Settings>,
+    /// Each tool's brush tip ([185]): a brush designer's mask, or `None`
+    /// for the round falloff. Only the kinds that take one use it.
+    tips: Vec<Option<Arc<Stencil>>>,
+    /// The tip last scaled for a stroke, kept for the next stroke of the
+    /// same tip at the same size (the zoom unchanged): scaling a large
+    /// tip is millions of pixels.
+    scaled: Option<(Arc<Stencil>, Arc<brush::Scaled>)>,
     stroke: Option<Stroke>,
     /// A redraw is waiting for the next turn of the event loop.
     frame_due: bool,
@@ -395,6 +402,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             tool,
             tools: tools.to_vec(),
             settings: tools.iter().map(|tool| tool.defaults()).collect(),
+            tips: vec![None; tools.len()],
+            scaled: None,
             stroke: None,
             frame_due: false,
             scale: 1.0,
@@ -495,6 +504,44 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     pub fn settings_mut(&mut self) -> &mut Settings {
         let slot = self.slot(self.tool);
         &mut self.settings[slot]
+    }
+
+    /// `tool`'s settings, to set from an app's own saved state while
+    /// another tool is in hand (a mask tip's spacing, [185]).
+    pub fn settings_of_mut(&mut self, tool: T) -> &mut Settings {
+        let slot = self.slot(tool);
+        &mut self.settings[slot]
+    }
+
+    /// The tool in hand's brush tip ([185]): a brush designer's mask, or
+    /// `None` for the round falloff (always, for a kind that takes none).
+    pub fn tip(&self) -> Option<&Arc<Stencil>> {
+        self.tips[self.slot(self.tool)].as_ref().filter(|_| self.tool.kind().takes_tip())
+    }
+
+    /// Gives `tool` a brush tip, or the round falloff (`None`). It's
+    /// scaled to the brush's size at each press, never per dab, and white
+    /// is full effect (`core/brush-format.md`). A stroke under way keeps
+    /// the tip it started with.
+    pub fn set_tip(&mut self, tool: T, tip: Option<Arc<Stencil>>) {
+        let slot = self.slot(tool);
+        self.tips[slot] = tip;
+    }
+
+    /// The tip in hand at `size` layer pixels, scaled once for the stroke
+    /// or the one kept from the last stroke at that size.
+    fn scaled_tip(&mut self, size: f32) -> Option<Arc<brush::Scaled>> {
+        let tip = Arc::clone(self.tip()?);
+        let size = size.max(1.0);
+        if let Some((kept, scaled)) = &self.scaled
+            && Arc::ptr_eq(kept, &tip)
+            && scaled.size == size
+        {
+            return Some(Arc::clone(scaled));
+        }
+        let scaled = Arc::new(brush::Scaled::new(&tip, size));
+        self.scaled = Some((tip, Arc::clone(&scaled)));
+        Some(scaled)
     }
 
     /// A press in the view at the screen point (`x`, `y`). With a navigation
@@ -1180,8 +1227,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         if kind.is_brush() {
             self.piece.unbend();
         }
-        let Some(layer) = self.piece.layer() else { return Pressed::NoLayer };
         let settings = self.stroke_settings();
+        let tip = if kind.takes_tip() { self.scaled_tip(settings.size) } else { None };
+        let Some(layer) = self.piece.layer() else { return Pressed::NoLayer };
         self.mask_stroke = layer.mask.as_ref().filter(|_| on_mask).map(|mask| mask::proxy(mask.pixels()));
         let pixels = self.mask_stroke.as_ref().unwrap_or(layer.pixels());
         // On a mask Erase hides, as black does ([153]); off one it takes
@@ -1193,12 +1241,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 let starts = starts.map(|(index, rect)| (index, (rect.x0, rect.y0))).collect();
                 Some(Stroke::Move { from: (x, y), starts, click: true })
             }),
-            Kind::Blur => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Blur(settings.radius), settings))),
+            Kind::Blur => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Blur(settings.radius), settings, tip))),
             // Noise lays grain, on a mask as on pixels ([153]): a texture
             // of its own, never the way to paint a mask back.
-            Kind::Noise => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Noise(fastrand::u64(..)), settings))),
-            Kind::Erase => Some(Stroke::Reveal(Reveal::begin(pixels, erase, settings))),
-            Kind::Brush => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Flat(self.greys.paint()), settings))),
+            Kind::Noise => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Noise(fastrand::u64(..)), settings, tip))),
+            Kind::Erase => Some(Stroke::Reveal(Reveal::begin(pixels, erase, settings, tip))),
+            Kind::Brush => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Flat(self.greys.paint()), settings, tip))),
             Kind::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, pixels.dimensions(), fastrand::u64(..)))),
             Kind::Warp => self.grab(x, y),
             Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand | Kind::Shape => None,

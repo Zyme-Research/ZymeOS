@@ -213,7 +213,7 @@ mod tests {
             Rgba([(x * 3) as u8, (y * 7) as u8 ^ rng.u8(..64), rng.u8(..), alpha])
         });
         for (size, softness, strength) in [(40.0, 0.5, 0.8), (90.0, 0.0, 0.95), (480.0, 0.6, 0.9)] {
-            let settings = Settings { size, softness, strength, radius: 0.0 };
+            let settings = Settings { size, softness, strength, radius: 0.0, spacing: crate::brush::SPACING };
             let (mut old, mut new) = (painting.clone(), painting.clone());
             let mut was = Smudge::begin(settings, old.dimensions(), 3);
             let mut now = Smudge::begin(settings, new.dimensions(), 3);
@@ -239,8 +239,11 @@ mod tests {
     fn a_press_without_moving_changes_nothing() {
         let mut layer = RgbaImage::from_fn(30, 30, |x, _| Rgba([(x * 8) as u8, 0, 0, 255]));
         let before = layer.clone();
-        let mut stroke =
-            Smudge::begin(Settings { size: 10.0, softness: 0.5, strength: 0.6, radius: 0.0 }, layer.dimensions(), 1);
+        let mut stroke = Smudge::begin(
+            Settings { size: 10.0, softness: 0.5, strength: 0.6, radius: 0.0, spacing: crate::brush::SPACING },
+            layer.dimensions(),
+            1,
+        );
         stroke.to(&mut layer, 15.0, 15.0);
         let changed = layer.pixels().zip(before.pixels()).filter(|(a, b)| a != b).count();
         assert!(changed < 5, "{changed} pixels changed");
@@ -251,8 +254,11 @@ mod tests {
         // Red on the left half, white on the right.
         let mut layer =
             RgbaImage::from_fn(60, 20, |x, _| if x < 30 { Rgba([255, 0, 0, 255]) } else { Rgba([255, 255, 255, 255]) });
-        let mut stroke =
-            Smudge::begin(Settings { size: 12.0, softness: 0.5, strength: 0.9, radius: 0.0 }, layer.dimensions(), 1);
+        let mut stroke = Smudge::begin(
+            Settings { size: 12.0, softness: 0.5, strength: 0.9, radius: 0.0, spacing: crate::brush::SPACING },
+            layer.dimensions(),
+            1,
+        );
         for x in 20..=40 {
             stroke.to(&mut layer, x as f32, 10.0);
         }

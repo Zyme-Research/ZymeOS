@@ -66,6 +66,12 @@ impl Kind {
         matches!(self, Kind::Blur | Kind::Noise | Kind::Erase | Kind::Brush | Kind::Smudge)
     }
 
+    /// It takes a brush tip ([185]): the round falloff or a brush
+    /// designer's mask. The brushes that reveal; Smudge stays round.
+    pub fn takes_tip(self) -> bool {
+        matches!(self, Kind::Blur | Kind::Noise | Kind::Erase | Kind::Brush)
+    }
+
     /// It has a size, a ring, `[ ]` and Shift + drag: every brush, and
     /// Quick, a brush that selects.
     pub fn sized(self) -> bool {
@@ -106,7 +112,7 @@ impl Kind {
             Kind::Quick => (30.0, 0.0),
             Kind::Move | Kind::Warp | Kind::Marquee | Kind::Lasso | Kind::Wand | Kind::Shape => (0.0, 0.0),
         };
-        Settings { size, softness: 0.5, strength, radius: 20.0 }
+        Settings { size, softness: 0.5, strength, radius: 20.0, spacing: crate::brush::SPACING }
     }
 }
 

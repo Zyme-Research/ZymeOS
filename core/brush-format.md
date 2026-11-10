@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [brush-designer, file-format, design-system]
-updated: 2026-11-04
+updated: 2026-11-09
 ---
 
 # Brush format
@@ -90,10 +90,12 @@ The brush designer, with a canvas showing the mask: a stack of `noise`, `image` 
 
 **First consumer, 28 October 2026** (#135, [88]): Z's mask shapes. A shape is a `.zb` brush mask, so the designer's brushes are shapes and any shape doubles as a brush. Z's shape library is a folder of bundles (`~/Zyme/shapes`, listed with `zyme_brush::bundles`, 0.2.0); Shape from layer alpha, from layer brightness and from selection write new bundles there with only the manifest and the mask (no recipe), the mask trimmed to what it selects, at the layer's own resolution (so not 512 × 512), `name` the layer's (or `selection`) and `derived_from` saying what it came from (`<layer>: alpha`, `<layer>: brightness 128 ± 32`, `the selection`). Nothing was added to the manifest. Z's seven primitives are drawn in code at 512 on the longer side and never written.
 
+**Second consumer, 9 November 2026** (#316, [185]): Z's brush tips. Blur, Noise, Erase and the mask Brush take a tip from the options bar's Brushes menu: Round (the canvas's own falloff), then every bundle `zyme_brush::list()` finds (your own in `~/.local/share/zyme/brushes`, where the designer saves, hiding a shipped one of the same file name in `/usr/share/zyme/brushes`), read on a thread each time the menu opens, so a brush saved in the designer is there without restarting Z; the menu's last entry opens the designer. Z decides what a stroke does with the mask, as §2 says: the mask is scaled once per stroke to the brush's size (longer side) and read as the dab's alpha, white full effect, its 16 bits kept; Softness doesn't apply; spacing is Z's own setting (5–200% of the size, 25% to start). Which tip each tool has (by bundle file name) and its spacing are kept in Z's `z.json`, never in the bundle; a tip whose bundle has gone is Round again. Nothing was added to the format. Shipping default brushes needs no code: bundles installed to `/usr/share/zyme/brushes` appear in the menu.
+
 ## 8. Connects to
 
 - **brush-designer:** the app that makes brushes; owns the recipe and its renderer.
-- **Z:** its mask shapes are brush masks ([88]).
+- **Z:** its mask shapes are brush masks ([88]), and its revealing brushes' tips ([185]).
 - **file-format:** the same bundle shape, JSON manifests and free-string lineage as `.zyme`.
 - **design-system:** how a brush is previewed in the apps (its mask, in the desktop language).
 - **texture-engine:** a likely source for masks.

@@ -70,11 +70,26 @@ And the tools (#302):
 
 **The log's columns:** `time_ms` (since launch), `action` (what was under way: `blur`, `erase`, `smudge`, `move`, `resize`, `turn`, `warp`, `pan`, `brush size`, or `press …` / `release …`), `events` (pointer moves since the last row), then milliseconds: `stamp` (the pointer's moves, which stamp a brush or move a layer, and a press's or release's own work), `preview` (a warp's, resize's, turn's or Quick's preview), `flatten`, `paint` (the view sampled from the flattened canvas and its halvings, brought up to date first), `hand` (the image set on the window), `work` (their sum) and `interval` (since the previous row). One row per drawn frame (a pan's too, since [178]: it samples the view again) and per press and release. During a drag shown as an overlay ([179]), `preview` is the moving layers drawn at the view's pixels (and, at the press, the pictures of what's below and above), `flatten` their composite at the view's size and `paint` laying it on white; the release's row has the one full-resolution flatten. A redraw outside them (a key's, an undo's) lands in the next row. Slint's Qt backend converts the image only when it paints, so that cost shows in `interval`, not `hand`. The timings live in `zyme_canvas::perf`.
 
-**The benchmark's gestures** (`crates/zyme-z/src/perf.rs`): a stroke of each brush that works pixels (Blur, Noise, Erase, Smudge) across the middle 70% of the canvas and back, about 10 screen px a move; Move dragging the layer by a fifth; Resize dragging its bottom right corner a quarter in; a pan of 400 px (Space held). Each gesture is a press, 120 moves and a release, through the same `CanvasState` callbacks the view calls, on a fresh document: one opaque layer of noise, 2048² and 4096², each plain and with an HSL adjustment on the layer (which a brush's press bakes in, [172]). The window is 1600 × 1000, the canvas fitted. A 1 ms timer sends one move a tick, as `frame_times_at_4096` does, so a move's gap is its whole cost: stamping and, for the move a paced frame falls on, Z's frame, the handoff and the backend's paint. Columns: the press and the release (ms, the handlers' own time), the gap's p50 / p95 / max, Z's own work per timing row (p50 / p95; a move that stamps nothing draws no frame, so a brush's gap p50 can sit below it), and whether p95 is within 16.7 ms.
+**The benchmark's gestures** (`crates/zyme-z/src/perf.rs`): a stroke of each brush that works pixels (Blur, Noise, Erase, Smudge) across the middle 70% of the canvas and back, about 10 screen px a move, and Blur and Erase again with a mask tip ([185]: a 512² mask of noise, the designer's size, at the same brush sizes and 25% spacing; "Blur tip", "Erase tip"); Move dragging the layer by a fifth; Resize dragging its bottom right corner a quarter in; a pan of 400 px (Space held). Each gesture is a press, 120 moves and a release, through the same `CanvasState` callbacks the view calls, on a fresh document: one opaque layer of noise, 2048² and 4096², each plain and with an HSL adjustment on the layer (which a brush's press bakes in, [172]). The window is 1600 × 1000, the canvas fitted. A 1 ms timer sends one move a tick, as `frame_times_at_4096` does, so a move's gap is its whole cost: stamping and, for the move a paced frame falls on, Z's frame, the handoff and the backend's paint. Columns: the press and the release (ms, the handlers' own time), the gap's p50 / p95 / max, Z's own work per timing row (p50 / p95; a move that stamps nothing draws no frame, so a brush's gap p50 can sit below it), and whether p95 is within 16.7 ms.
 
 ### Dev box, offscreen
 
 Both tables: `zyme-z --bench`, release, **Qt offscreen (no display)**: Z and Qt's paint are measured, the compositor and the screen are not, so how long the real screen takes to show a frame isn't in them. AMD Ryzen 9 3900X, 12 cores, 24 threads; 9 November 2026. Milliseconds.
+
+**Mask tips** ([185], `zyme-z 0.45.0`, two runs, 4096²; the round rows from the same runs beside them). A mask tip's press scales it to the stroke's size (575 px for the bench's Blur at 20%) once, on threads; its dabs read four table values a pixel where the round dab reads two.
+
+| Gesture | Document | Press | p95 | Max | Z p95 | Release | 60 fps |
+|---|---|---|---|---|---|---|---|
+| Blur | 4096² plain | 16.9 / 11.8 | 6.7 / 6.8 | 10.3 / 10.2 | 12.2 / 12.6 | 17.0 / 14.5 | yes |
+| Blur tip | 4096² plain | 14.3 / 14.3 | 6.2 / 7.4 | 11.2 / 10.9 | 12.0 / 11.8 | 13.2 / 18.9 | yes |
+| Erase | 4096² plain | 4.2 / 6.1 | 4.5 / 4.1 | 5.3 / 8.3 | 9.3 / 12.5 | 8.3 / 9.1 | yes |
+| Erase tip | 4096² plain | 5.5 / 8.3 | 4.2 / 4.9 | 7.8 / 8.9 | 9.5 / 11.9 | 8.5 / 8.4 | yes |
+| Blur | 4096² HSL | 10.5 / 11.2 | 7.0 / 6.8 | 9.6 / 12.0 | 11.5 / 13.6 | 30.9 / 26.7 | yes |
+| Blur tip | 4096² HSL | 14.0 / 14.3 | 8.4 / 7.4 | 11.8 / 10.8 | 13.0 / 12.4 | 28.2 / 27.3 | yes |
+| Erase | 4096² HSL | 3.6 / 4.2 | 4.6 / 4.5 | 6.5 / 8.8 | 11.3 / 10.6 | 24.4 / 25.2 | yes |
+| Erase tip | 4096² HSL | 7.8 / 5.5 | 5.4 / 5.2 | 8.2 / 10.0 | 11.0 / 11.1 | 25.7 / 23.7 | yes |
+
+Read: a mask tip holds 60 fps at 4096² as the round tip does: p95 4–8 ms against 4–7, Z's own work the same within the spread. Its press is 1–3 ms dearer (the scaling; the next stroke at the same size reuses it), Blur tip's 14 ms, inside 16 but with less room than round Blur's 11–12 after the first gesture. At 2048² (first run) the tips' p95 are 4.0–6.5 ms, presses 4.6–10.3.
 
 **After [180]** (`zyme-z 0.44.0`: brushes by tile, dabs on threads, nothing heavy at the press). Two more runs' 4096² brushes, Blur, Noise, Erase, Smudge: press 16.6 and 12.1, 7.4 and 7.3, 5.8 and 5.7, 7.8 and 6.3 ms (plain), 11.8 and 12.6, 7.2 and 9.0, 6.0 and 5.9, 9.4 and 8.6 (HSL); p95 6.1–7.7, 4.3–6.2, 4.3–5.0, 10.5–11.2.
 
@@ -193,6 +208,7 @@ The table later issues update: a gesture's line changes when an issue moves it.
 | Gesture | 60 fps on the Surface | Dev box offscreen, 4096², p95 | What's in the way | Issue |
 |---|---|---|---|---|
 | Brush strokes (Blur, Noise, Erase) | not measured | 4–8 ms (was 5–16); press 5–17 ms (was 21–166) | Blur's press, its first tiles blurred: 12–17 ms as the first gesture at 4096² | [180] #305 |
+| Brush strokes with a mask tip (Blur, Erase) | not measured | 4–8 ms; press 6–14 ms | Blur tip's press, 14 ms: its first tiles blurred and the tip scaled | [185] #316 |
 | Smudge | not measured | 10–12 ms (was 27); press 6–10 ms | — (its dabs, four times as many, on threads) | [180] #305 |
 | Move | not measured | 4–5 ms (was 28–31) | — (the press, 17–19 ms, and the release, 28 ms, carry the full-resolution work) | [179] #304 |
 | Resize | not measured | 7–8 ms (was 33–34) | — (its release resamples at full size: 85–150 ms) | [179] #304 |

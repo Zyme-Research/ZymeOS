@@ -460,6 +460,52 @@ fn a_size_is_on_the_screen_whatever_the_zoom() {
     }
 }
 
+/// A brush tip ([185]): Erase with a mask whose left half is white clears
+/// only the left half of its footprint, the round falloff comes back
+/// with `None`, Smudge never takes one, and the scaled tip is kept for
+/// the next stroke at the same size.
+#[test]
+fn a_mask_tip_shapes_the_dab() {
+    let half = zyme_brush::Mask {
+        width: 100,
+        height: 100,
+        data: (0..100 * 100).map(|i| if i % 100 < 50 { u16::MAX } else { 0 }).collect(),
+    };
+    let tip = Arc::new(Stencil::new("half", half));
+    let stroke = |tip: Option<Arc<Stencil>>| {
+        let mut studio = studio_with_a_layer();
+        studio.camera.set_view(900.0, 800.0);
+        studio.camera.zoom_at(studio.camera.to_screen(800.0, 1000.0), 1.0);
+        studio.tool = Kind::Erase;
+        studio.settings[Kind::Erase as usize].size = 40.0;
+        studio.settings[Kind::Erase as usize].softness = 0.0;
+        studio.set_tip(Kind::Erase, tip);
+        let (x, y) = studio.camera.to_screen(800.0, 1000.0);
+        studio.pointer_down(x, y, false);
+        studio.pointer_up();
+        let layer = studio.piece.layer().expect("a layer");
+        let at =
+            |dx: i32| layer.pixels().get_pixel((800 + dx - layer.props.x) as u32, (1000 - layer.props.y) as u32)[3];
+        (at(-10), at(10), at(-17))
+    };
+    let (left, right, edge) = stroke(Some(Arc::clone(&tip)));
+    assert_eq!((left, right), (0, 255), "the white half erases, the black half doesn't");
+    assert_eq!(edge, 0, "a square tip reaches its corners' columns: no round falloff");
+    let (left, right, _) = stroke(None);
+    assert_eq!((left, right), (0, 0), "round again");
+
+    let mut studio = studio_with_a_layer();
+    studio.set_tip(Kind::Smudge, Some(Arc::clone(&tip)));
+    studio.tool = Kind::Smudge;
+    assert!(studio.tip().is_none(), "Smudge stays round");
+    studio.set_tip(Kind::Blur, Some(Arc::clone(&tip)));
+    studio.tool = Kind::Blur;
+    let first = studio.scaled_tip(50.0).expect("scaled");
+    let again = studio.scaled_tip(50.0).expect("scaled");
+    assert!(Arc::ptr_eq(&first, &again), "kept for the same size");
+    assert!(!Arc::ptr_eq(&first, &studio.scaled_tip(60.0).expect("scaled")), "scaled again at another");
+}
+
 /// Shift + drag with a brush resizes it, 1 px to 1 size unit within
 /// 6–300: no stroke, nothing marked, nothing spent, the panel following.
 #[test]

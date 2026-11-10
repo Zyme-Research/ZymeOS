@@ -118,6 +118,7 @@
 //! `zyme-z --bench` plays scripted gestures and prints their frame times
 //! (`perf`, `core/performance.md`).
 
+mod brushes;
 mod drag;
 mod effects;
 mod export;
@@ -218,6 +219,9 @@ struct Studio {
     brush_from: Kind,
     /// The Shape tool's picker: the primitives and the shape library.
     shapes: shapes::Library,
+    /// The brushes that reveal: each one's tip and spacing, and the
+    /// Brushes menu's list ([185]).
+    brushes: brushes::Brushes,
     /// Shape from layer brightness: the threshold and the softness, in
     /// levels (0–255).
     threshold: f32,
@@ -312,6 +316,7 @@ impl Studio {
         Studio {
             canvas,
             shapes,
+            brushes: brushes::Brushes::open(None),
             threshold: 128.0,
             softness: 32.0,
             io,
@@ -525,6 +530,49 @@ impl Studio {
         self.shapes.reload();
         if let Some(stencil) = self.shapes.stencil() {
             self.canvas.choose_stencil(stencil);
+        }
+    }
+
+    /// Every tool that takes a tip has the one `brushes` keeps for it, and
+    /// its spacing ([185]).
+    fn apply_tips(&mut self) {
+        for tool in brushes::TOOLS {
+            self.canvas.set_tip(tool, self.brushes.tip(tool));
+            self.canvas.settings_of_mut(tool).spacing = self.brushes.spacing(tool);
+        }
+    }
+
+    /// A read of the installed brushes landed: the Brushes menu shows
+    /// them, and a tool whose tip has gone is Round again.
+    fn land_brushes(&mut self, found: Vec<brushes::Found>) {
+        self.brushes.reading = false;
+        self.brushes.land(found);
+        self.apply_tips();
+    }
+
+    /// The Brushes menu's entry `index` (0 Round) is the tip of the tool
+    /// in hand, kept in `z.json`. True if it changed anything.
+    fn choose_tip(&mut self, index: usize) -> bool {
+        let tool = self.canvas.tool();
+        match self.brushes.choose(tool, index) {
+            Ok(true) => {
+                self.apply_tips();
+                true
+            }
+            Ok(false) => false,
+            Err(e) => {
+                self.apply_tips();
+                self.status = format!("Couldn't keep the brush: {e}");
+                true
+            }
+        }
+    }
+
+    /// The Spacing slider let go: the tool in hand's spacing is kept.
+    fn keep_spacing(&mut self) {
+        let (tool, spacing) = (self.canvas.tool(), self.canvas.settings().spacing);
+        if let Err(e) = self.brushes.keep_spacing(tool, spacing) {
+            self.status = format!("Couldn't keep the spacing: {e}");
         }
     }
 
@@ -1762,6 +1810,7 @@ fn show(app: &App, studio: &mut Studio) {
     app.set_softness(settings.softness);
     // The Brush's Hardness is the other way round from Softness ([153]).
     app.set_hardness(1.0 - settings.softness);
+    show_tips(app, studio);
     app.set_strength(settings.strength);
     app.set_radius(settings.radius);
     app.set_can_import(!studio.importing);
@@ -2009,6 +2058,93 @@ fn open_image(app: &App, studio: &Rc<RefCell<Studio>>) {
                 show(&app, &mut s);
             }
         }
+    });
+}
+
+/// The Brushes menu ([185]): shown for the tools that take a tip, Round
+/// and the installed brushes, which one the tool in hand has, and with a
+/// mask tip its spacing (Softness greyed: the mask has its own falloff).
+fn show_tips(app: &App, studio: &Studio) {
+    let tool = studio.canvas.tool();
+    let brushes = &studio.brushes;
+    let chosen = brushes.chosen(tool);
+    let round = ShapeTile { thumb: brushes.round_thumb().clone(), name: brushes::ROUND.into(), active: chosen == 0 };
+    let tiles: Vec<ShapeTile> = std::iter::once(round)
+        .chain(brushes.entries().iter().enumerate().map(|(i, entry)| ShapeTile {
+            thumb: entry.thumb.clone(),
+            name: entry.stencil.name.as_str().into(),
+            active: chosen == i + 1,
+        }))
+        .collect();
+    app.set_tips(ModelRc::new(VecModel::from(tiles)));
+    app.set_takes_tip(tool.takes_tip());
+    app.set_tip_name(brushes.name(tool).into());
+    app.set_mask_tip(studio.canvas.tip().is_some());
+    app.set_tip_spacing((studio.canvas.settings().spacing * 100.0).round());
+}
+
+/// The Brushes menu's callbacks ([185]).
+fn wire_brushes(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        // The Brushes menu ([185]): read again each time it opens.
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_tips_opened(move || {
+            let Some(app) = weak.upgrade() else { return };
+            read_brushes(&app, &studio);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_tip_chosen(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(index) = usize::try_from(index) else { return };
+            let mut s = studio.borrow_mut();
+            if s.choose_tip(index) {
+                show(&app, &mut s);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_designer_opened(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.status = match brushes::open_designer() {
+                Ok(()) => {
+                    "Opening the Brush Designer: what it saves is in this menu the next time it opens.".to_owned()
+                }
+                Err(e) => format!("Couldn't open the Brush Designer: {e}"),
+            };
+            show(&app, &mut s);
+        });
+    }
+    {
+        let studio = Rc::clone(studio);
+        app.on_spacing_released(move || studio.borrow_mut().keep_spacing());
+    }
+}
+
+/// Reads the installed brushes on a thread of its own (`brushes::read`),
+/// at launch and each time the Brushes menu opens, and shows them.
+fn read_brushes(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        let mut s = studio.borrow_mut();
+        if s.brushes.reading {
+            return;
+        }
+        s.brushes.reading = true;
+    }
+    let (send, receive) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(brushes::read(&zyme_brush::list()));
+    });
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        let found = receive.await.unwrap_or_default();
+        let Some(app) = app.upgrade() else { return };
+        let mut s = studio.borrow_mut();
+        s.land_brushes(found);
+        show(&app, &mut s);
     });
 }
 
@@ -2451,7 +2587,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let sizes = Remembered::open(io.as_ref().and_then(|io| Remembered::beside(io.config().file())));
     // So is the tool bar's arrangement ([105]).
     let toolbar = Toolbar::open(io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG)));
-    let studio = Rc::new(RefCell::new(Studio { toolbar, ..Studio::new(io, sizes) }));
+    // And each brush's tip and spacing ([185]).
+    let brushes = brushes::Brushes::open(io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG)));
+    let studio = Rc::new(RefCell::new(Studio { toolbar, brushes, ..Studio::new(io, sizes) }));
     app.set_feather(studio.borrow().canvas.feather);
     if let Some(e) = error {
         eprintln!("zyme-z: {e}");
@@ -2468,6 +2606,12 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     wire_tools(&app, &studio);
+    wire_brushes(&app, &studio);
+    // The brushes the tools' tips are kept by ([185]); the benchmark
+    // brings its own.
+    if bench.is_none() {
+        read_brushes(&app, &studio);
+    }
     wire_closing(&app, &studio);
     {
         // Every key-down in the window, through the one dispatcher.
@@ -2519,6 +2663,7 @@ fn main() -> Result<(), slint::PlatformError> {
             settings.softness = if brush { 1.0 - app.get_hardness() } else { app.get_softness() };
             settings.strength = app.get_strength();
             settings.radius = app.get_radius();
+            settings.spacing = app.get_tip_spacing() / 100.0;
             s.canvas.feather = app.get_feather();
             if let Some(finish) = s.finish() {
                 *finish = Finish { feather: app.get_edge_feather(), anti_alias: app.get_anti_alias() };
