@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [216] #363 — Session: Super opens the start menu (2026-11-10)
+What: tapping Super alone opens and closes the start menu (`binding_start = <ctrl> KEY_SPACE | <super>`); Ctrl+Space still does, and every Super+key combo is unchanged. Settings ▸ Windows & keys lists it as "Start menu (second key)", "Super", under the same clash check. Closes #363.
+Where: fix/216-super-start-menu
+Choices:
+- Super alone, not the Super+Space fallback: trixie's wayfire 0.9.0-5 binds a lone modifier. wf-config parses `<super>` as a key bind with code 0 (its own test says so); `keyboard.cpp` arms it when Super goes down with only modifiers held, drops it the moment any other key, pointer button, scroll or touch comes, and fires it on Super's release, within `[input] modifier_binding_timeout` (Wayfire's 400 ms; left as is, so a long hold opens nothing). `command.cpp` runs it like any activator. Upstream's own `wayfire.ini` binds `toggle_menu = <super>`.
+- One activator, two alternatives, as [215] did: a second row `start_second` right after "Start menu", default `<super>`, written with Ctrl+Space through `Keys::activator`.
+- A modifier-only combo is a `Combo` with an empty key (parsed from `<super>`, labelled "Super"); the row can be changed like any other, but the page can only capture a combo with a key, so Super alone comes back only through Restore defaults.
+- Bumped zyme-session and zyme-settings to 0.13.0.
+- Not tried in a live session or the VM.
+Files: crates/zyme-session/wayfire.ini, crates/zyme-settings/src/{keys.rs,keys_page.rs,tests.rs}, crates/zyme-{session,settings}/Cargo.toml, Cargo.lock, core/shell.md, core/distro.md, apps/settings.md, components.md
+
 ## [217] #364 — Desktop: a plain colour with the centred logo as the default background, the logo on or off (2026-11-10)
 What: the shell's default background is the theme's ground with Zyme OS's logo centred; `wallpaper.png` and the page's Zyme button are gone. Settings ▸ Background gains a LOGO On/Off switch (`"logo"` in the `background` area, absent reads as on) that shows or hides the logo over a colour or a picture. Closes #364.
 Where: fix/217-desktop-logo-background

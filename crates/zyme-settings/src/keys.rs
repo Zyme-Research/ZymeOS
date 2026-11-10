@@ -9,7 +9,9 @@
 //! ```
 //!
 //! The binds are Wayfire's own, kept in its text form (`<super> KEY_E`).
-//! Each lives where Wayfire reads it ([`BINDS`]): the start menu's and the
+//! Each lives where Wayfire reads it ([`BINDS`]): the start menu's (two binds,
+//! Ctrl+Space and Super tapped alone ([216]), written as `binding_start`'s
+//! alternatives, `<ctrl> KEY_SPACE | <super>`) and the
 //! launch keys as `[command] binding_<name>` (the base keeps the
 //! `command_<name>` they run), closing a window as `[core] close_top_view`
 //! (two binds, Alt+F4 and Ctrl+Q ([215]), written as that one activator's
@@ -53,8 +55,17 @@ pub struct Bind {
 /// The session's binds, in the page's order. The defaults are the base's
 /// (a test holds them to it). Binds that share a section and key are that
 /// key's alternatives, in this order ([`Keys::activator`]).
-pub const BINDS: [Bind; 24] = [
+pub const BINDS: [Bind; 25] = [
     Bind { id: "start", name: "Start menu", section: "command", key: "binding_start", default: "<ctrl> KEY_SPACE" },
+    // Super tapped alone ([216]): Wayfire fires it on Super's release when no
+    // other key came while it was down, so the Super combos below don't.
+    Bind {
+        id: "start_second",
+        name: "Start menu (second key)",
+        section: "command",
+        key: "binding_start",
+        default: "<super>",
+    },
     Bind { id: "close", name: "Close window", section: "core", key: "close_top_view", default: "<alt> KEY_F4" },
     Bind {
         id: "close_second",
@@ -245,7 +256,8 @@ pub struct Mods {
 }
 
 /// A key and the modifiers held with it. `key` is an input event code's
-/// name: `KEY_E`, `KEY_SPACE`, `KEY_F4`.
+/// name: `KEY_E`, `KEY_SPACE`, `KEY_F4`; or empty, for a modifier tapped
+/// alone (`<super>`), which Wayfire fires on its release ([216]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Combo {
     pub mods: Mods,
@@ -253,9 +265,10 @@ pub struct Combo {
 }
 
 impl Combo {
-    /// Wayfire's text: modifiers in angle brackets, then the key. Only the
-    /// first of several alternatives (`a | b`) is read; a bind with no key
-    /// (a modifier alone) or a modifier Wayfire doesn't name is `None`.
+    /// Wayfire's text: modifiers in angle brackets, then the key, or
+    /// modifiers alone. Only the first of several alternatives (`a | b`) is
+    /// read; a bind with neither, or a modifier Wayfire doesn't name, is
+    /// `None`.
     pub fn parse(text: &str) -> Option<Combo> {
         let first = text.split('|').next()?;
         let mut mods = Mods::default();
@@ -270,7 +283,12 @@ impl Combo {
                 _ => return None,
             }
         }
-        Some(Combo { mods, key: key? })
+        let modifier_alone = mods != Mods::default();
+        match key {
+            Some(key) => Some(Combo { mods, key }),
+            None if modifier_alone => Some(Combo { mods, key: String::new() }),
+            None => None,
+        }
     }
 
     fn default_of(bind: &Bind) -> Combo {
@@ -279,21 +297,25 @@ impl Combo {
 
     /// Wayfire's text, modifiers in one order: `<super> <ctrl> <alt> <shift> KEY_E`.
     pub fn wayfire(&self) -> String {
-        let mut text = String::new();
-        for (held, name) in self.held() {
-            if held {
-                text.push_str(&format!("<{}> ", name.to_lowercase()));
-            }
+        let mut parts: Vec<String> = self
+            .held()
+            .into_iter()
+            .filter(|(held, _)| *held)
+            .map(|(_, name)| format!("<{}>", name.to_lowercase()))
+            .collect();
+        if !self.key.is_empty() {
+            parts.push(self.key.clone());
         }
-        text.push_str(&self.key);
-        text
+        parts.join(" ")
     }
 
-    /// For people: `Super+Shift+E`, `Ctrl+Space`.
+    /// For people: `Super+Shift+E`, `Ctrl+Space`, `Super` (tapped alone).
     pub fn label(&self) -> String {
         let mut parts: Vec<String> =
             self.held().into_iter().filter(|(held, _)| *held).map(|(_, name)| name.to_owned()).collect();
-        parts.push(key_label(&self.key));
+        if !self.key.is_empty() {
+            parts.push(key_label(&self.key));
+        }
         parts.join("+")
     }
 
@@ -582,7 +604,10 @@ mod tests {
         assert_eq!(combo("<super> KEY_Q | <alt> KEY_F4").label(), "Super+Q", "the first alternative");
         assert_eq!(combo("<alt> KEY_PAGEDOWN").label(), "Alt+Page Down");
         assert_eq!(combo("<super> KEY_KPENTER").label(), "Super+Kpenter", "an unknown key keeps its code");
-        assert_eq!(Combo::parse("<super>"), None, "a modifier alone");
+        let alone = combo("<super>");
+        assert_eq!((alone.label(), alone.wayfire()), ("Super".to_owned(), "<super>".to_owned()), "a modifier alone");
+        assert_eq!(combo("<super> | <ctrl> KEY_SPACE"), alone);
+        assert_eq!(Combo::parse(""), None, "nothing at all");
         assert_eq!(Combo::parse("<hyper> KEY_A"), None);
     }
 
@@ -652,7 +677,10 @@ mod tests {
         let ini = apply(BASE, &crate::wayfire::Overlay::from_settings(&settings));
 
         let command = section(&ini, "command");
-        assert!(command.contains("\nbinding_start = <super> KEY_SPACE\ncommand_start = pkill -USR1 -x zyme-shell\n"));
+        assert!(
+            command
+                .contains("\nbinding_start = <super> KEY_SPACE | <super>\ncommand_start = pkill -USR1 -x zyme-shell\n")
+        );
         assert!(command.contains("\nbinding_files = <super> <shift> KEY_F\ncommand_files = zyme-files\n"));
         assert!(command.contains("\nbinding_terminal = <super> KEY_T\n"), "an unchanged bind is the base's");
         assert!(section(&ini, "core").contains("\nclose_top_view = <super> KEY_Q | <ctrl> KEY_Q\n"));
@@ -701,6 +729,49 @@ mod tests {
         let ini = apply(BASE, &crate::wayfire::Overlay::from_settings(&settings));
         assert!(section(&ini, "core").contains("\nclose_top_view = <alt> KEY_F4 | <super> KEY_W\n"));
         assert_eq!(Keys::read(&settings).combo(bind("close").expect("a bind")).label(), "Alt+F4");
+    }
+
+    #[test]
+    fn super_alone_opens_the_start_menu_beside_ctrl_space() {
+        let command = section(BASE, "command");
+        assert!(
+            command
+                .contains("\nbinding_start = <ctrl> KEY_SPACE | <super>\ncommand_start = pkill -USR1 -x zyme-shell\n")
+        );
+        let keys = Keys::default();
+        let second = bind("start_second").expect("a bind");
+        assert_eq!(keys.combo(second).label(), "Super");
+        assert_eq!(keys.check("start_second", &combo("<super>")), Ok(None), "its own");
+
+        // Super alone is no Super combo: each is still its own bind's, and
+        // none is Super alone.
+        for bind in BINDS.iter().filter(|bind| bind.id != "start_second") {
+            assert_ne!(keys.combo(bind), combo("<super>"), "{} isn't Super alone", bind.id);
+        }
+        for (key, owner) in [("KEY_E", "Open Files"), ("KEY_1", "Workspace 1"), ("KEY_LEFT", "Snap left")] {
+            let held = combo(&format!("<super> {key}"));
+            assert_eq!(keys.check("start_second", &held), Err(format!("{} is already {owner}.", held.label())));
+        }
+        assert_eq!(
+            keys.check("send_1", &combo("<super> <shift> KEY_1")),
+            Ok(None),
+            "Shift+Super+1 is still Window to 1"
+        );
+        assert_eq!(keys.check("files", &combo("<super>")), Err("Super is already Start menu (second key).".to_owned()));
+        assert_eq!(
+            keys.check("start_second", &combo("<ctrl> KEY_SPACE")),
+            Err("Ctrl+Space is already Start menu.".to_owned())
+        );
+
+        // Moving one key keeps the other.
+        let mut moved = Keys::default();
+        moved.set("start_second", &combo("<super> KEY_SPACE"));
+        let mut settings = Settings::default();
+        settings.set_area(AREA, &moved).expect("an object");
+        let ini = apply(BASE, &crate::wayfire::Overlay::from_settings(&settings));
+        assert!(section(&ini, "command").contains("\nbinding_start = <ctrl> KEY_SPACE | <super> KEY_SPACE\n"));
+        moved.set("start_second", &combo("<super>"));
+        assert!(moved.binds.is_empty(), "Super alone again is the base's");
     }
 
     #[test]
