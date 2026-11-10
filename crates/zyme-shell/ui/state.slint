@@ -7,8 +7,10 @@ export global ShellState {
     // The wallpaper (Settings ▸ Background): `wallpaper` (a picture Rust
     // fitted to the screen, clear where it doesn't reach, or none) over
     // `wallpaper-colour`, and Zyme OS's logo centred over both while
-    // `wallpaper-logo`.
+    // `wallpaper-logo`, its width that share of the screen's (Medium's
+    // eighth until Settings says otherwise, [221]).
     in property <bool> wallpaper-logo: true;
+    in property <float> wallpaper-logo-share: 0.125;
     in property <image> wallpaper;
     in property <color> wallpaper-colour: Theme.ground;
     in property <string> clock;

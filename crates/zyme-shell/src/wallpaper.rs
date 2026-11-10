@@ -17,7 +17,7 @@
 use std::path::Path;
 
 use image::imageops::{self, FilterType};
-use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground, Rgb};
+use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground, LogoSize, Rgb};
 use zyme_settings::theme::{GREY, Theme};
 use zyme_settings::{Follow, Store};
 use zyme_thumbs::RgbaImage;
@@ -83,8 +83,9 @@ impl Follower {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
     pub painted: Painted,
-    /// The logo, centred over what's painted.
+    /// The logo, centred over what's painted, and its size ([221]).
     pub logo: bool,
+    pub logo_size: LogoSize,
 }
 
 /// The colour, or a picture rendered over it.
@@ -112,7 +113,7 @@ pub fn render(request: &Request) -> Shown {
             }
         },
     };
-    Shown { painted, logo: request.drawn.logo }
+    Shown { painted, logo: request.drawn.logo, logo_size: request.drawn.logo_size }
 }
 
 /// The rasters Files and Look read, and a `.zyme` flattened: the
@@ -235,10 +236,17 @@ mod tests {
         let first = follower.poll((1920, 1080)).expect("the first poll asks");
         assert_eq!(
             first.drawn,
-            Drawn { ground: Ground::Colour(zyme_settings::background::GROUND), logo: true },
+            Drawn {
+                ground: Ground::Colour(zyme_settings::background::GROUND),
+                logo: true,
+                logo_size: LogoSize::Medium
+            },
             "nothing saved: the ground with the logo"
         );
-        assert_eq!(render(&first), Shown { painted: Painted::Colour([0x1a, 0x1a, 0x1a]), logo: true });
+        assert_eq!(
+            render(&first),
+            Shown { painted: Painted::Colour([0x1a, 0x1a, 0x1a]), logo: true, logo_size: LogoSize::Medium }
+        );
         assert_eq!(follower.poll((1920, 1080)), None, "nothing changed");
         assert_eq!(follower.poll((1280, 800)), None, "a colour doesn't depend on the size");
 
@@ -251,9 +259,17 @@ mod tests {
 
         scratch.set(|b| b.logo = false);
         let plain = follower.poll((1920, 1080)).expect("the logo switched off");
-        assert_eq!(render(&plain), Shown { painted: Painted::Colour([0x3d, 0x3f, 0x3b]), logo: false });
+        assert_eq!(
+            render(&plain),
+            Shown { painted: Painted::Colour([0x3d, 0x3f, 0x3b]), logo: false, logo_size: LogoSize::Medium }
+        );
         scratch.set(|b| b.logo = true);
         assert!(render(&follower.poll((1920, 1080)).expect("and on again")).logo);
+        // Its size, each followed ([221]).
+        for size in [LogoSize::Small, LogoSize::Large, LogoSize::Medium] {
+            scratch.set(|b| b.logo_size = size);
+            assert_eq!(render(&follower.poll((1920, 1080)).expect("a new size")).logo_size, size);
+        }
 
         let path = scratch.0.join("dunes.png");
         picture(40, 20).save(&path).expect("png");
@@ -264,7 +280,8 @@ mod tests {
             request.drawn,
             Drawn {
                 ground: Ground::Picture { path: path.clone(), fit: Fit::Fill, colour: [0x3d, 0x3f, 0x3b] },
-                logo: true
+                logo: true,
+                logo_size: LogoSize::Medium
             }
         );
         assert_eq!(request.size, (200, 100));
@@ -322,6 +339,18 @@ mod tests {
         choose(&GREY);
         assert_eq!(follower.poll((1920, 1080)), None, "the chosen colour stays");
         assert_eq!(follower.ground(), GREY.ground, "while the windows go back");
+
+        // A colour of one's own as the theme ([221]): the windows take it.
+        scratch
+            .store()
+            .change(|settings| {
+                let mut theme = Theme::read(settings);
+                assert!(theme.choose_hex("#2e5e3a"));
+                settings.set_area(THEME, &theme).expect("serialise");
+            })
+            .expect("write");
+        follower.poll((1920, 1080));
+        assert_eq!(follower.ground(), [0x2e, 0x5e, 0x3a]);
     }
 
     #[test]
@@ -331,10 +360,14 @@ mod tests {
             drawn: Drawn {
                 ground: Ground::Picture { path: "/nonexistent/x.png".into(), fit: Fit::Fill, colour: [1, 2, 3] },
                 logo: true,
+                logo_size: LogoSize::Medium,
             },
             size: (10, 10),
         };
-        assert_eq!(render(&request), Shown { painted: Painted::Colour([1, 2, 3]), logo: true });
+        assert_eq!(
+            render(&request),
+            Shown { painted: Painted::Colour([1, 2, 3]), logo: true, logo_size: LogoSize::Medium }
+        );
         let mut background = Background { kind: Kind::Colour, ..Background::default() };
         background.colour = Some("#010203".into());
         assert_eq!(

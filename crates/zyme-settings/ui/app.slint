@@ -510,6 +510,60 @@ component HexField inherits ZField {
     placeholder: "#1a1a1a";  // text, not a colour: the ground as the hex field writes it
 }
 
+// A page taller than the window: it takes what's left of the column and
+// scrolls, by the wheel or a drag, with a bar at its right edge while
+// there's more than shows ([221]): a hairline track and a thumb as long as
+// the share that shows, which can be dragged. The bar sits beside the
+// Flickable, not in it, so a drag on it isn't taken for a flick.
+component PageScroll inherits Rectangle {
+    in-out property <length> content-height <=> flick.content-height;
+    in-out property <length> content-y <=> flick.content-y;
+    // There's more than shows: the bar is there.
+    out property <bool> scrolls: flick.content-height > root.height + 1px;
+    vertical-stretch: 1;
+    min-height: 120px;
+    preferred-height: 120px;
+
+    flick := Flickable {
+        width: root.width;
+        height: root.height;
+        @children
+    }
+
+    if root.scrolls: bar := Rectangle {
+        // The thumb's length, and how far the page can travel.
+        property <length> thumb: max(24px, root.height * root.height / flick.content-height);
+        property <length> travel: flick.content-height - root.height;
+        property <length> pressed-at;
+        x: root.width - 8px;
+        width: 8px;
+        height: root.height;
+        Rectangle {
+            x: 6px;
+            width: Theme.hairline;
+            background: Theme.line;
+        }
+        Rectangle {
+            x: 5px;
+            y: (root.height - bar.thumb) * (-flick.content-y / bar.travel);
+            width: 3px;
+            height: bar.thumb;
+            background: drag.has-hover || drag.pressed ? Theme.ink : Theme.muted;
+        }
+        drag := TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    bar.pressed-at = flick.content-y;
+                }
+            }
+            moved => {
+                flick.content-y = max(-bar.travel, min(0px, bar.pressed-at
+                    - (self.mouse-y - self.pressed-y) * bar.travel / max(1px, root.height - bar.thumb)));
+            }
+        }
+    }
+}
+
 // A theme to choose: its ground as a swatch, then its name, the current one
 // lit (ringed in ink, its button active).
 component ThemeTile inherits HorizontalLayout {
@@ -802,6 +856,10 @@ export component App inherits AppWindow {
     // its place in the list.
     in property <[ThemeChoice]> themes;
     callback theme-chosen(index: int);
+    // A colour of the person's own as the theme ([221]): the ground as the
+    // THEME row's hex field writes it, and what's typed there on Enter.
+    in property <string> theme-hex: "#1a1a1a";  // text, not a colour
+    callback theme-colour-chosen(text: string);
 
     in property <string> background-mode: "colour";
     in property <bool> background-logo: true;
@@ -818,6 +876,9 @@ export component App inherits AppWindow {
     callback background-recent(index: int);
     // Zyme OS's logo, centred over the background, on or off.
     callback background-logo-set(on: bool);
+    // Its size: "small", "medium" or "large" ([221]).
+    in property <string> background-logo-size: "medium";
+    callback background-logo-size-chosen(name: string);
     // "fill", "fit", "centre" or "tile".
     callback background-fit-chosen(name: string);
     // A colour typed or picked (Rust takes it if it's one).
@@ -925,11 +986,14 @@ export component App inherits AppWindow {
             horizontal-stretch: 1;
             padding: 24px;
             spacing: 12px;
-            // A page sits at the top; Input's and Windows & keys', which
-            // scroll, and Date & Time's, whose zone list takes what's left,
-            // fill the column.
+            // A page sits at the top; those that scroll (Bluetooth,
+            // Background, Input, Windows & keys) and Date & Time, whose zone
+            // list takes what's left, fill the column. Background was left
+            // out of this list in [219], so its page kept its preferred
+            // 120px: the theme row and no more ([221]).
             alignment: root.areas[root.current].id == "input" || root.areas[root.current].id == "keys"
                 || root.areas[root.current].id == "datetime" || root.areas[root.current].id == "bluetooth"
+                || root.areas[root.current].id == "background"
                 ? LayoutAlignment.stretch : LayoutAlignment.start;
 
             if root.areas[root.current].id == "displays": VerticalLayout {
@@ -1234,12 +1298,9 @@ export component App inherits AppWindow {
                 }
             }
 
-            if root.areas[root.current].id == "bluetooth": bt-scroll := Flickable {
+            if root.areas[root.current].id == "bluetooth": bt-scroll := PageScroll {
                 // The lists can outgrow the window: the page takes what's
                 // left of the column and scrolls, as Input's does.
-                vertical-stretch: 1;
-                min-height: 120px;
-                preferred-height: 120px;
                 content-height: bt-page.preferred-height;
                 bt-page := VerticalLayout {
                     width: parent.width;
@@ -1509,20 +1570,24 @@ export component App inherits AppWindow {
                 }
             }
 
-            if root.areas[root.current].id == "background": background-scroll := Flickable {
-                // The theme and the background together are taller than the
-                // window: the page takes what's left of the column and scrolls.
-                vertical-stretch: 1;
-                min-height: 120px;
-                preferred-height: 120px;
+            if root.areas[root.current].id == "background": background-scroll := PageScroll {
+                // The theme and the background together can be taller than
+                // the window: the page takes what's left of the column and
+                // scrolls (it had only its preferred 120px until [221]).
                 content-height: background-page.preferred-height;
                 background-page := VerticalLayout {
                     width: parent.width;
                     spacing: 12px;
                     alignment: start;
                     // The theme ([219]): the ground of every Zyme window, the
-                    // shell and the title bars.
-                    Label { text: "THEME"; }
+                    // shell and the title bars; a shipped one, or any colour
+                    // typed in the hex field ([221]).
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        Label { text: "THEME"; }
+                        Label { text: "The apps, the shell and the title bars"; letter-spacing: 0; }
+                    }
                     Rectangle { height: Theme.hairline; background: Theme.line; }
                     HorizontalLayout {
                         height: Theme.control;
@@ -1532,9 +1597,18 @@ export component App inherits AppWindow {
                             theme: theme;
                             clicked => { root.theme-chosen(index); }
                         }
+                        HexField {
+                            hex: root.theme-hex;
+                            accepted(text) => { root.theme-colour-chosen(text); }
+                        }
                     }
 
-                    Label { text: "BACKGROUND"; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        Label { text: "BACKGROUND"; }
+                        Label { text: "What the desktop shows"; letter-spacing: 0; }
+                    }
                     Rectangle { height: Theme.hairline; background: Theme.line; }
 
                     if root.background-notice != "": Text {
@@ -1602,10 +1676,18 @@ export component App inherits AppWindow {
                                 }
                             }
                         }
-                        // Centred over the colour or the picture.
+                        // Centred over the colour or the picture, at a size
+                        // of its own ([221]).
                         ControlRow {
                             label: "LOGO";
                             OnOff { on: root.background-logo; toggled(on) => { root.background-logo-set(on); } }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                padding-left: 8px;
+                                ZButton { text: "Small"; active: root.background-logo-size == "small"; clicked => { root.background-logo-size-chosen("small"); } }
+                                ZButton { text: "Medium"; active: root.background-logo-size == "medium"; clicked => { root.background-logo-size-chosen("medium"); } }
+                                ZButton { text: "Large"; active: root.background-logo-size == "large"; clicked => { root.background-logo-size-chosen("large"); } }
+                            }
                         }
                     }
 
@@ -1664,12 +1746,9 @@ export component App inherits AppWindow {
                 }
             }
 
-            if root.areas[root.current].id == "input": input-scroll := Flickable {
+            if root.areas[root.current].id == "input": input-scroll := PageScroll {
                 // The page is taller than the window: it takes what's left
                 // of the column and scrolls.
-                vertical-stretch: 1;
-                min-height: 120px;
-                preferred-height: 120px;
                 content-height: input-page.preferred-height;
                 input-page := VerticalLayout {
                     width: parent.width;
@@ -1804,12 +1883,9 @@ export component App inherits AppWindow {
                 }
             }
 
-            if root.areas[root.current].id == "keys": keys-scroll := Flickable {
+            if root.areas[root.current].id == "keys": keys-scroll := PageScroll {
                 // Eighteen binds are taller than the window: the page takes
                 // what's left of the column and scrolls, as Input does.
-                vertical-stretch: 1;
-                min-height: 120px;
-                preferred-height: 120px;
                 content-height: keys-page.preferred-height;
                 keys-page := VerticalLayout {
                     width: parent.width;

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, ModelRc, VecModel};
 
-use crate::{Desktop, DesktopItem, ShellState};
+use crate::{Desktop, DesktopItem, ShellState, Theme};
 
 fn icon(name: &str, col: i32, row: i32, selected: bool) -> DesktopItem {
     DesktopItem { name: name.into(), col, row, selected, ..Default::default() }
@@ -431,11 +431,14 @@ fn the_battery_shows_beside_the_clock_only_where_there_is_one() {
     assert!(found("Battery 7%").is_none(), "gone again");
 }
 
-/// The logo ([217]): centred on the background at a quarter of the
-/// screen's width, never past its own 2000 pixels, gone when switched off.
+/// The logo ([217], [221]): centred on the background at an eighth of the
+/// screen's width (Medium), a twelfth (Small) or a quarter (Large), never
+/// past its own 2000 pixels, gone when switched off; dark ink on a light
+/// ground.
 #[test]
-fn the_logo_is_centred_and_switched_on_and_off() {
+fn the_logo_is_centred_sized_and_switched_on_and_off() {
     use i_slint_backend_testing::ElementHandle;
+    use zyme_settings::background::LogoSize;
 
     i_slint_backend_testing::init_no_event_loop();
     let ui = Desktop::new().expect("the desktop");
@@ -445,12 +448,25 @@ fn the_logo_is_centred_and_switched_on_and_off() {
     ui.window().set_size(LogicalSize::new(1920.0, 1080.0));
     let shown = logo().expect("on by default");
     let (at, size) = (shown.absolute_position(), shown.size());
-    assert_eq!(size.width, 480.0, "a quarter of the width");
-    assert_eq!(size.height, 132.0, "its proportions kept (2000 by 550)");
-    assert_eq!((at.x, at.y), (720.0, 474.0), "centred");
+    assert_eq!(size.width, 240.0, "an eighth of the width");
+    assert_eq!(size.height, 66.0, "its proportions kept (2000 by 550)");
+    assert_eq!((at.x, at.y), (840.0, 507.0), "centred");
 
+    for (size, width) in [(LogoSize::Small, 160.0), (LogoSize::Large, 480.0), (LogoSize::Medium, 240.0)] {
+        state.set_wallpaper_logo_share(size.share());
+        assert_eq!(logo().expect("shown").size().width, width, "{size:?}");
+    }
+
+    state.set_wallpaper_logo_share(LogoSize::Large.share());
     ui.window().set_size(LogicalSize::new(10000.0, 4000.0));
     assert_eq!(logo().expect("shown").size().width, 2000.0, "never past its pixels");
+
+    // The theme's ink follows the ground, and the logo takes it on a light one.
+    let theme = ui.global::<Theme>();
+    assert!(!theme.get_light());
+    theme.set_ground(slint::Color::from_rgb_u8(0xe8, 0xe4, 0xd8));
+    assert!(theme.get_light());
+    assert_eq!(theme.get_ink(), slint::Color::from_rgb_u8(0x1a, 0x1a, 0x1a));
 
     state.set_wallpaper_logo(false);
     assert!(logo().is_none(), "switched off");

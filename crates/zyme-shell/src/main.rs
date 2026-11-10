@@ -771,6 +771,7 @@ impl Shell {
             state.set_wallpaper(picture.clone());
             state.set_wallpaper_colour(ground);
             state.set_wallpaper_logo(shown.logo);
+            state.set_wallpaper_logo_share(shown.logo_size.share());
         });
     }
 

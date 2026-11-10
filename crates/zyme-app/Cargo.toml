@@ -1,6 +1,6 @@
 [package]
 name = "zyme-app"
-version = "0.17.0"
+version = "0.18.0"
 description = "What every Zyme app shares: the desktop language as a Slint library, the fonts, and window setup"
 edition.workspace = true
 license.workspace = true

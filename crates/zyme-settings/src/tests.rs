@@ -1170,7 +1170,7 @@ mod background {
 
     use slint::Model;
     use zyme_settings::Store;
-    use zyme_settings::background::{AREA, Background, Drawn, Fit, GROUND, Ground};
+    use zyme_settings::background::{AREA, Background, Drawn, Fit, GROUND, Ground, LogoSize};
 
     use super::*;
     use crate::background_page::{Page, attach};
@@ -1281,9 +1281,132 @@ mod background {
         assert!(!scratch.stored().logo);
         assert_eq!(app.get_background_mode(), "picture", "the picture stays");
         app.invoke_background_colour_chosen("#3d3f3b".into());
-        assert_eq!(scratch.stored().drawn(GROUND), Drawn { ground: Ground::Colour([0x3d, 0x3f, 0x3b]), logo: false });
+        let plain = |logo, logo_size| Drawn { ground: Ground::Colour([0x3d, 0x3f, 0x3b]), logo, logo_size };
+        assert_eq!(scratch.stored().drawn(GROUND), plain(false, LogoSize::Medium));
         app.invoke_background_logo_set(true);
-        assert_eq!(scratch.stored().drawn(GROUND), Drawn { ground: Ground::Colour([0x3d, 0x3f, 0x3b]), logo: true });
+        assert_eq!(scratch.stored().drawn(GROUND), plain(true, LogoSize::Medium));
+
+        // Its size, Medium until chosen; each written at once and shown lit.
+        assert_eq!(app.get_background_logo_size(), "medium");
+        for size in LogoSize::ALL {
+            app.invoke_background_logo_size_chosen(size.name().into());
+            assert_eq!(app.get_background_logo_size(), size.name());
+            assert_eq!(scratch.stored().drawn(GROUND), plain(true, size));
+        }
+        app.invoke_background_logo_size_chosen("huge".into());
+        assert_eq!(scratch.stored().logo_size, LogoSize::Large, "not a size: nothing changes");
+    }
+
+    #[test]
+    fn every_background_control_is_in_reach_at_the_default_size() {
+        use i_slint_backend_testing::ElementHandle;
+        let scratch = Scratch::new("reach");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        page.borrow_mut().pick(Path::new("/nonexistent/one.png")).expect("pick");
+        attach(&app, Rc::clone(&page));
+        app.window().set_size(slint::LogicalSize::new(760.0, 460.0));
+        app.show().expect("show");
+        let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+
+        // Until [221] the page had its preferred 120px, 24..144: THEME and
+        // the BACKGROUND heading, and SHOW onwards below its edge, with
+        // nothing to say it scrolled.
+        let labels = ["THEME", "BACKGROUND", "SHOW", "Picture…", "PICTURE", "FIT", "COLOUR", "LOGO", "Large", "RECENT"];
+        let scroll = || ElementHandle::find_by_element_id(&app, "App::background-scroll").next().expect("the page");
+        let bar = || ElementHandle::find_by_element_id(&app, "PageScroll::bar").find(|bar| bar.size().height > 0.0);
+        let inside = |label: &str| {
+            let (top, bottom) =
+                (scroll().absolute_position().y, scroll().absolute_position().y + scroll().size().height);
+            // Clipped out of the page altogether, it isn't found.
+            ElementHandle::find_by_accessible_label(&app, label).next().is_some_and(|found| {
+                let y = found.absolute_position().y;
+                y >= top && y + found.size().height <= bottom
+            })
+        };
+        assert!((scroll().size().height - 412.0).abs() < 1.0, "the column's height less its padding");
+        for label in labels {
+            assert!(inside(label), "{label} shows at the default size");
+        }
+        assert!(bar().is_none(), "nothing to scroll, no bar");
+
+        // In the smallest window the page scrolls, and says so: the bar is
+        // there, and scrolling brings the last of it into view.
+        app.window().set_size(slint::LogicalSize::new(520.0, 320.0));
+        assert!(!inside("RECENT"), "below the edge at first");
+        assert!(bar().is_some(), "the bar shows that it scrolls");
+        scroll().scroll(0.0, -1000.0);
+        assert!(inside("RECENT") && inside("LOGO"), "scrolled to the end");
+        app.hide().expect("hide");
+    }
+
+    #[test]
+    fn a_theme_of_ones_own_grounds_settings_and_is_stored() {
+        use zyme_settings::theme::{self, Theme};
+        let scratch = Scratch::new("theme-own");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        assert_eq!(app.get_theme_hex(), "#1a1a1a", "Grey's, absent");
+
+        app.invoke_theme_colour_chosen("#2E5E3A".into());
+        let green = slint::Color::from_rgb_u8(0x2e, 0x5e, 0x3a);
+        let stored: Theme = scratch.store().read().expect("read").area(theme::AREA);
+        assert_eq!(stored.ground.as_deref(), Some("#2e5e3a"), "the ground, as a shipped one is stored");
+        assert_eq!(app.global::<crate::Theme>().get_ground(), green, "Settings itself is green now");
+        assert_eq!(app.get_theme_hex(), "#2e5e3a");
+        assert!(app.get_themes().iter().all(|t| !t.current), "no shipped theme lit");
+        assert_eq!(app.get_background_hex(), "#2e5e3a", "the plain background follows it");
+        // An app opened afterwards reads it as zyme_app::init does.
+        let file = scratch.store().file().to_owned();
+        assert_eq!(zyme_app::theme::stored_ground(&file), Some(green));
+
+        app.invoke_theme_colour_chosen("greenish".into());
+        assert_eq!(app.get_theme_hex(), "#2e5e3a", "not a colour: nothing changes");
+        // A shipped one typed in is that theme, lit.
+        app.invoke_theme_colour_chosen("#0047ab".into());
+        assert!(app.get_themes().row_data(1).is_some_and(|t| t.current));
+    }
+
+    #[test]
+    fn ink_flips_on_a_light_ground_and_muted_holds_its_contrast() {
+        use zyme_settings::theme::{DARK_INK, INK, contrast, ink, is_light};
+        let app = opened();
+        let rgb = |c: slint::Color| [c.red(), c.green(), c.blue()];
+        let theme = app.global::<crate::Theme>();
+        let mut seen = Vec::new();
+        let mut check = |ground: [u8; 3]| {
+            theme.set_ground(slint::Color::from_rgb_u8(ground[0], ground[1], ground[2]));
+            let (ink_now, muted) = (rgb(theme.get_ink()), rgb(theme.get_muted()));
+            assert_eq!(ink_now, ink(ground), "Theme and zyme_settings::theme agree on {ground:?}");
+            assert_eq!(theme.get_light(), is_light(ground));
+            let ratio = contrast(muted, ground);
+            assert!(ratio >= 4.5, "muted {muted:?} on {ground:?} is {ratio:.2}:1");
+            seen.push((ground, ink_now, muted, contrast(ink_now, ground), ratio));
+        };
+        // Grey, Research blue, a light colour and a dark green of one's own.
+        for ground in [[0x1a, 0x1a, 0x1a], [0x00, 0x47, 0xab], [0xe8, 0xe4, 0xd8], [0x1f, 0x3d, 0x2b]] {
+            check(ground);
+        }
+        // And every grey, and a spread of colours, the hard middle among them.
+        for level in 0..=255u8 {
+            check([level; 3]);
+        }
+        for r in (0..=255u8).step_by(51) {
+            for g in (0..=255u8).step_by(51) {
+                for b in (0..=255u8).step_by(51) {
+                    check([r, g, b]);
+                }
+            }
+        }
+        for (ground, ink_now, muted, ink_ratio, muted_ratio) in &seen[..4] {
+            eprintln!("{ground:02x?}: ink {ink_now:02x?} {ink_ratio:.2}:1, muted {muted:02x?} {muted_ratio:.2}:1");
+        }
+        // Grey's ink and muted are as they always were.
+        assert_eq!(seen[0].1, INK);
+        assert_eq!(seen[0].2, [0x8f, 0x8f, 0x8a]);
+        assert_eq!(seen[2].1, DARK_INK, "dark ink on the light colour");
     }
 
     #[test]

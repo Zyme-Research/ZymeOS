@@ -6,11 +6,12 @@
 //! "theme": { "ground": "#0047ab" }
 //! ```
 //!
-//! A theme is its master colour, the ground. Ink, muted and the alarm are
-//! the same in every theme, and every shade of the ground is a binding in
-//! `Theme` (an Oklch lightness offset that keeps the ground's hue and
-//! chroma), so setting the ground moves the lot. Absent, or not a colour,
-//! is Grey: `Theme`'s own `#1a1a1a`.
+//! A theme is its master colour, the ground: a shipped one or, since
+//! [221], any colour. Everything else is a binding on it in `Theme`: the
+//! ink (light on a dark ground, dark on a light one), muted (kept at least
+//! 4.5:1 from the ground) and every shade of the ground (an Oklch lightness
+//! offset that keeps its hue and chroma), so setting the ground moves the
+//! lot. Absent, or not a colour, is Grey: `Theme`'s own `#1a1a1a`.
 //!
 //! [`init`](crate::init) reads the area once, before any window exists;
 //! each app hands it to its window straight after making it, before it

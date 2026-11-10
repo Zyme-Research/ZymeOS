@@ -9,6 +9,7 @@
 //!   "fit": "fill",
 //!   "colour": "#1a1a1a",
 //!   "logo": true,
+//!   "logo_size": "medium",
 //!   "recent": ["/home/me/Zyme/dunes.jpg", "/home/me/Zyme/sea.png"]
 //! }
 //! ```
@@ -21,7 +22,8 @@
 //! (`crate::theme`). A colour chosen stays the person's. A `"picture"`
 //! kind with no path (Zyme's own wallpaper until [217]) reads as the
 //! colour. The logo is on unless `"logo"` is `false`, so a file from before
-//! the field has it.
+//! the field has it, and Medium, an eighth of the screen's width, unless
+//! `"logo_size"` says Small or Large ([221]).
 //! The library half: the shell reads this with no UI toolkit.
 
 use std::path::{Path, PathBuf};
@@ -51,6 +53,45 @@ pub const SWATCHES: [Rgb; 5] =
 /// [`SWATCHES`].
 pub fn swatches(ground: Rgb) -> Vec<Rgb> {
     std::iter::once(ground).chain(SWATCHES).collect()
+}
+
+/// How large the logo is drawn: a share of the screen's width ([221]).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogoSize {
+    /// A twelfth.
+    Small,
+    /// An eighth (the default).
+    #[default]
+    Medium,
+    /// A quarter, as it was drawn before [221].
+    Large,
+}
+
+impl LogoSize {
+    pub const ALL: [LogoSize; 3] = [LogoSize::Small, LogoSize::Medium, LogoSize::Large];
+
+    /// As the page's buttons and `settings.json` write it.
+    pub fn name(self) -> &'static str {
+        match self {
+            LogoSize::Small => "small",
+            LogoSize::Medium => "medium",
+            LogoSize::Large => "large",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<LogoSize> {
+        LogoSize::ALL.into_iter().find(|size| size.name() == name)
+    }
+
+    /// Its width as a share of the screen's.
+    pub fn share(self) -> f32 {
+        match self {
+            LogoSize::Small => 1.0 / 12.0,
+            LogoSize::Medium => 1.0 / 8.0,
+            LogoSize::Large => 1.0 / 4.0,
+        }
+    }
 }
 
 /// A picture, or the colour alone (the default).
@@ -110,6 +151,8 @@ pub struct Background {
     /// Zyme OS's logo, centred over the colour or the picture; on until
     /// switched off.
     pub logo: bool,
+    /// How large the logo is; Medium until another is chosen.
+    pub logo_size: LogoSize,
     /// Pictures chosen before, newest first, at most [`RECENT`].
     pub recent: Vec<PathBuf>,
 }
@@ -122,6 +165,7 @@ impl Default for Background {
             fit: Fit::default(),
             colour: None,
             logo: true,
+            logo_size: LogoSize::default(),
             recent: Vec::new(),
         }
     }
@@ -182,7 +226,7 @@ impl Background {
             None => Ground::Colour(colour),
             Some(path) => Ground::Picture { path: path.to_owned(), fit: self.fit, colour },
         };
-        Drawn { ground, logo: self.logo }
+        Drawn { ground, logo: self.logo, logo_size: self.logo_size }
     }
 }
 
@@ -192,6 +236,7 @@ pub struct Drawn {
     pub ground: Ground,
     /// The logo, centred over the ground.
     pub logo: bool,
+    pub logo_size: LogoSize,
 }
 
 /// The colour, or a picture over it.
@@ -238,7 +283,7 @@ mod tests {
     use serde_json::json;
 
     fn colour(rgb: Rgb) -> Drawn {
-        Drawn { ground: Ground::Colour(rgb), logo: true }
+        Drawn { ground: Ground::Colour(rgb), logo: true, logo_size: LogoSize::Medium }
     }
 
     #[test]
@@ -266,7 +311,8 @@ mod tests {
             background.drawn(GROUND),
             Drawn {
                 ground: Ground::Picture { path: "/home/me/Zyme/sea.png".into(), fit: Fit::Centre, colour: GROUND },
-                logo: true
+                logo: true,
+                logo_size: LogoSize::Medium
             }
         );
         // Zyme's own wallpaper as it was stored: the colour now.
@@ -283,8 +329,26 @@ mod tests {
         assert_eq!(stored.get(AREA, "logo"), Some(&json!(false)));
         assert_eq!(
             stored.area::<Background>(AREA).drawn(GROUND),
-            Drawn { ground: Ground::Colour(GROUND), logo: false }
+            Drawn { ground: Ground::Colour(GROUND), logo: false, logo_size: LogoSize::Medium }
         );
+    }
+
+    #[test]
+    fn the_logo_size_round_trips_and_absent_is_medium() {
+        let settings = Settings::from_json(br#"{"background": {"logo": true}}"#).expect("parse");
+        assert_eq!(settings.area::<Background>(AREA).logo_size, LogoSize::Medium, "absent reads as Medium");
+        let scratch = Scratch::new("background-logo-size");
+        let store = Store::at(scratch.0.join("zyme").join(crate::store::FILE));
+        for size in LogoSize::ALL {
+            let background = Background { logo_size: size, ..Background::default() };
+            store.change(|s| s.set_area(AREA, &background).expect("serialise")).expect("write");
+            let stored = store.read().expect("read");
+            assert_eq!(stored.get(AREA, "logo_size"), Some(&json!(size.name())));
+            assert_eq!(stored.area::<Background>(AREA).drawn(GROUND).logo_size, size);
+            assert_eq!(LogoSize::named(size.name()), Some(size));
+        }
+        assert_eq!(LogoSize::Large.share(), 0.25, "Large is the old quarter");
+        assert_eq!(LogoSize::Medium.share(), 0.125, "Medium half of it");
     }
 
     #[test]

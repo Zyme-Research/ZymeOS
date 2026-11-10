@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [221] #374 — Settings: any colour as the theme, the Background controls back in reach, a smaller logo (2026-11-10)
+What: the Background page fills Settings' column again ([219] left it out of the list of pages that stretch, so it kept its preferred 120px, the THEME row and no more) and every long page gets a scroll bar; the theme can be any colour from a hex field, `Theme.ink`/`muted` follow the ground's lightness (muted ≥ 4.5:1); the logo is Small, Medium (default) or Large, drawn from pre-scaled copies. Closes #374.
+Where: feature/221-theme-any-colour
+Choices:
+- Reproduced first in a headless test at 760 × 460: the page was 24..144 and SHOW sat on its bottom edge. Fix: "background" added to the column's stretch list, and a `PageScroll` (Flickable plus a hairline track and a muted thumb beside it, draggable, shown only while the page overflows) used by Bluetooth, Background, Input and Windows & keys. At the default size everything now fits without the bar.
+- Ink flips where pure white and black meet the ground at one contrast (WCAG luminance 0.179); dark ink is `#1a1a1a`. Muted keeps [218]'s 0.284 Oklch offset towards the ground unless that's under 4.5:1, then takes the lightness 4.5:1 needs (cube root of the luminance, small margins). All Slint bindings on `ground`, so no app code changes; `zyme_settings::theme::ink` mirrors the rule for the title bars' wash. Grey's ink and muted are unchanged; Research blue's muted is now `#c1c1bb` (4.7:1).
+- THEME and BACKGROUND each get a short muted line beside the heading ("The apps, the shell and the title bars" / "What the desktop shows"); the theme hex field sits after the two tiles and lights a shipped tile when its colour is one.
+- Logo shares: Small 1/12, Medium 1/8, Large 1/4, stored as `background.logo_size` ("small" | "medium" | "large", absent is Medium). Copies at 1000, 500 and 250 px (alpha resized with Lanczos from the transparent 2000 px asset); the smallest copy at least as wide is drawn. On a light theme ground the logo is `colorize`d with the dark ink; on a dark one it keeps its own `#e0e0e0`.
+- Bumped zyme-app 0.18.0, zyme-settings 0.14.0, zyme-shell 0.16.0. Not seen in a live session or the VM; Wayfire's title text stays white on a light theme (its plugin has no option).
+Files: crates/zyme-app/{Cargo.toml,src/theme.rs,ui/theme.slint}, crates/zyme-settings/{Cargo.toml,src/theme.rs,src/background.rs,src/background_page.rs,src/tests.rs,ui/app.slint}, crates/zyme-shell/{Cargo.toml,src/main.rs,src/wallpaper.rs,src/ui_tests.rs,ui/state.slint,ui/wallpaper.slint,ui/assets/desktop-logo-{1000,500,250}.png}, crates/zyme-hello/src/tests.rs, Cargo.lock, apps/settings.md, core/app-feel.md, core/shell.md, components.md
+
 ## [219] #366 — Settings: two themes, Grey and Research blue, every shade shifted from the master colour (2026-11-10)
 What: a theme is the ground's master colour, Grey `#1a1a1a` or Research blue `#0047ab`, chosen at the top of Settings ▸ Background and kept as `settings.json`'s `theme` area; `zyme_app::init` reads it and every Zyme app sets it on its window before showing, the shell and Settings follow at once, the title bars through the Wayfire config, the plain background and Viz's default board follow the theme. Closes #366.
 Where: feature/219-two-themes

@@ -7,11 +7,14 @@
 //! ```
 //!
 //! A theme is its master colour, the ground: one of [`THEMES`], the short
-//! list the author curates (decisions-log, 10 November 2026). Ink, muted
-//! and the alarm are the same in every theme; each shade of the ground
-//! keeps its lightness offset from it and takes its hue (an Oklch offset,
-//! worked out in `Theme`, `crates/zyme-app/ui/theme.slint`). Nothing saved,
-//! or a ground that isn't a colour, is Grey.
+//! list the author curates (decisions-log, 10 November 2026), or since
+//! [221] any colour of the person's own, typed in the hex field. The ink
+//! is chosen from the ground's lightness (the light ink on a dark ground, a
+//! dark one on a light ground, [`ink`]) and muted is kept at least 4.5:1
+//! from the ground; each shade of the ground keeps its lightness offset
+//! from it and takes its hue (an Oklch offset). All of it is worked out in
+//! `Theme`, `crates/zyme-app/ui/theme.slint`; [`ink`] mirrors its rule for
+//! the title bars. Nothing saved, or a ground that isn't a colour, is Grey.
 //!
 //! Who reads it: `zyme_app::init`, for every Zyme app as it opens (it has
 //! its own small reader, as this crate links `zyme-app`); the shell, which
@@ -44,8 +47,40 @@ pub const RESEARCH_BLUE: Scheme = Scheme { name: "Research blue", ground: [0x00,
 /// The themes Settings offers, in order.
 pub const THEMES: [Scheme; 2] = [GREY, RESEARCH_BLUE];
 
-/// The ink (`Theme.ink`), the same in every theme.
+/// The ink on a dark ground (`Theme.ink`): Grey's, and every dark theme's.
 pub const INK: Rgb = [0xe9, 0xe9, 0xe3];
+
+/// The ink on a light ground ([221]): Grey's own ground.
+pub const DARK_INK: Rgb = [0x1a, 0x1a, 0x1a];
+
+/// A colour's relative luminance (WCAG 2), as `Theme.ground-luminance`
+/// works it out.
+pub fn luminance(rgb: Rgb) -> f64 {
+    let linear = |channel: u8| {
+        let value = f64::from(channel) / 255.0;
+        if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
+}
+
+/// The contrast ratio of two colours (WCAG 2), 1 to 21.
+pub fn contrast(a: Rgb, b: Rgb) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Whether `ground` is light, as `Theme.light` decides it: lighter than
+/// where pure white and pure black meet it at the same contrast.
+pub fn is_light(ground: Rgb) -> bool {
+    let y = luminance(ground) + 0.05;
+    y * y > 0.0525
+}
+
+/// The ink on `ground`, as `Theme.ink` chooses it: [`INK`], or
+/// [`DARK_INK`] on a light ground.
+pub fn ink(ground: Rgb) -> Rgb {
+    if is_light(ground) { DARK_INK } else { INK }
+}
 
 /// The area as stored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +110,14 @@ impl Theme {
         self.ground = Some(hex(scheme.ground));
     }
 
+    /// Makes a colour of the person's own the theme ([221]), as typed in
+    /// the hex field; text that isn't a colour changes nothing.
+    pub fn choose_hex(&mut self, text: &str) -> bool {
+        let Some(rgb) = parse_hex(text) else { return false };
+        self.ground = Some(hex(rgb));
+        true
+    }
+
     /// Which of [`THEMES`] it is, by its ground; `None` for a ground set by
     /// hand that's none of them.
     pub fn current(&self) -> Option<usize> {
@@ -95,10 +138,10 @@ impl Theme {
     }
 }
 
-/// `ground` under the wash: ink at 8% over it, as the window draws it.
+/// `ground` under the wash: its ink at 8% over it, as the window draws it.
 pub fn washed(ground: Rgb) -> Rgb {
     let mut out = ground;
-    for (channel, ink) in out.iter_mut().zip(INK) {
+    for (channel, ink) in out.iter_mut().zip(ink(ground)) {
         let mixed = f64::from(*channel) * 0.92 + f64::from(ink) * 0.08;
         *channel = mixed.round().clamp(0.0, 255.0) as u8;
     }
@@ -147,5 +190,21 @@ mod tests {
         // Grey's is the base's inactive title bar, as it was.
         assert_eq!(washed(GREY.ground), [0x2b, 0x2b, 0x2a]);
         assert_eq!(washed(RESEARCH_BLUE.ground), [0x13, 0x54, 0xaf]);
+        // On a light ground the wash is the dark ink's, a shade darker.
+        assert_eq!(washed([0xe8, 0xe4, 0xd8]), [0xd8, 0xd4, 0xc9]);
+    }
+
+    #[test]
+    fn a_colour_of_ones_own_and_its_ink() {
+        let mut theme = Theme::default();
+        assert!(!theme.choose_hex("leaf"), "not a colour");
+        assert!(theme.choose_hex("#2E5E3A"));
+        assert_eq!((theme.ground.as_deref(), theme.current()), (Some("#2e5e3a"), None));
+        assert_eq!(ink(GREY.ground), INK);
+        assert_eq!(ink(RESEARCH_BLUE.ground), INK);
+        assert_eq!(ink([0xff, 0xff, 0xff]), DARK_INK);
+        // The flip sits where white and black meet a grey at one contrast.
+        assert!(!is_light([0x75; 3]) && is_light([0x77; 3]));
+        assert!((contrast([0xff; 3], [0; 3]) - 21.0).abs() < 1e-9);
     }
 }

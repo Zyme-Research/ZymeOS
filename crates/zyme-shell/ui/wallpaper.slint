@@ -4,6 +4,7 @@
 // pixels (clear where it doesn't reach), then Zyme OS's logo centred over
 // both unless it's switched off ([217]). The desktop's icons go above it.
 import { ShellState } from "state.slint";
+import { Theme } from "theme.slint";
 
 export component Wallpaper inherits Rectangle {
     background: ShellState.wallpaper-colour;
@@ -15,13 +16,23 @@ export component Wallpaper inherits Rectangle {
         image-fit: fill;
     }
 
-    // A quarter of the screen's width, keeping its proportions, never wider
-    // than its own pixels. Light grey with its lightness as alpha, made
-    // from the author's zymeOS_logo_only.png.
+    // A share of the screen's width (Small a twelfth, Medium an eighth,
+    // Large a quarter, [221]), keeping its proportions, never wider than
+    // its 2000 pixels. Light grey with its lightness as alpha, made from the
+    // author's zymeOS_logo_only.png, and copies of it pre-scaled with
+    // Lanczos to 1000, 500 and 250 pixels: each is drawn from the smallest
+    // copy at least as wide, so it's never shrunk by more than half in one
+    // step, which broke its thin strokes. On a light ground it takes the
+    // theme's dark ink, as the icons do.
     if ShellState.wallpaper-logo: Image {
-        source: @image-url("assets/desktop-logo.png");
-        width: min(parent.width / 4, self.source.width * 1phx);
-        height: self.width * self.source.height / max(self.source.width, 1);
+        property <length> wide: min(parent.width * ShellState.wallpaper-logo-share, 2000phx);
+        source: self.wide > 1000phx ? @image-url("assets/desktop-logo.png")
+            : self.wide > 500phx ? @image-url("assets/desktop-logo-1000.png")
+            : self.wide > 250phx ? @image-url("assets/desktop-logo-500.png")
+            : @image-url("assets/desktop-logo-250.png");
+        colorize: Theme.light ? Theme.ink : transparent;
+        width: self.wide;
+        height: self.wide * 550 / 2000;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         image-fit: contain;

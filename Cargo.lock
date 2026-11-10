@@ -7010,7 +7010,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "arboard",
  "crossbeam-utils",
@@ -7208,7 +7208,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-settings"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7226,7 +7226,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-shell"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "chrono",
  "dirs",

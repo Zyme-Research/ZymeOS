@@ -9,9 +9,9 @@ import "fonts/JetBrainsMono-Regular.ttf";
 import "fonts/JetBrainsMono-Medium.ttf";
 
 export global Theme {
-    // Two values, their derivations, one alarm. Only the roots and the alarm
-    // are literals: every other colour is bound to them, so a new ground or
-    // ink moves the lot. A shade is its root with an Oklch lightness offset,
+    // One root, its derivations, one alarm. Only the ground, the two inks
+    // and the alarm are literals: every other colour is bound to them, so a
+    // new ground moves the lot. A shade is its root with an Oklch lightness offset,
     // keeping the root's hue and chroma, so a ground with a hue gives shades
     // of that hue. The literals left outside Theme, and why, are listed in
     // `core/app-feel.md` §2.
@@ -19,13 +19,34 @@ export global Theme {
     // Grey (this) or Research blue (#0047ab), from settings.json's "theme"
     // area. `zyme_app::init` reads it and each app sets it before its
     // window shows (`zyme_app::theme`); the shell sets its own.
+    // Any colour since [221]: a shipped theme or one of the person's own.
     in-out property <color> ground: #1a1a1a;
-    out property <color> ink: #e9e9e3;
     out property <color> alarm: #a9ff00;
 
-    // Ink, quieter: secondary text and marks (#8f8f8a from these roots).
+    // The ground's relative luminance (WCAG 2), and whether it's light:
+    // lighter than the point where pure white and pure black meet it at
+    // the same contrast (luminance 0.179), so whichever side the ground
+    // is on, black or white reaches 4.5:1 against it ([221]).
+    out property <float> ground-luminance: 0.2126 * linear(ground.red) + 0.7152 * linear(ground.green)
+        + 0.0722 * linear(ground.blue);
+    out property <bool> light: (ground-luminance + 0.05) * (ground-luminance + 0.05) > 0.0525;
+
+    // Ink: the light ink on a dark ground (Grey's, as it always was), a
+    // dark one, Grey's own ground, on a light ground.
+    out property <color> ink: light ? #1a1a1a : #e9e9e3;
+
+    // Ink, quieter: secondary text and marks. Ink's lightness moved 0.284
+    // towards the ground (#8f8f8a on Grey), but never closer to it than
+    // 4.5:1: the Oklch lightness of the luminance that contrast needs
+    // (the cube root, as for a grey), with a small margin for ink's
+    // chroma ([221]).
     out property <color> muted: Colors.oklch(
-        ink.to-oklch().lightness - 0.284, ink.to-oklch().chroma, ink.to-oklch().hue);
+        light
+            ? max(0, min(ink.to-oklch().lightness + 0.284,
+                Math.pow(max(0, (ground-luminance + 0.05) / 4.5 - 0.05), 1 / 3) - 0.02))
+            : min(1, max(ink.to-oklch().lightness - 0.284,
+                Math.pow(min(1, 4.5 * (ground-luminance + 0.05) - 0.05), 1 / 3) + 0.01)),
+        ink.to-oklch().chroma, ink.to-oklch().hue);
     out property <color> line: ink.with-alpha(0.22);
     out property <color> wash: ink.with-alpha(0.08);
     out property <color> scrim: ground.with-alpha(0.72);
@@ -51,6 +72,12 @@ export global Theme {
     // Mod's name in key hints, as the Keys sheet writes it (`zyme_canvas::MOD`):
     // Cmd on macOS, Ctrl elsewhere. A menu's `shortcut: Theme.mod-name + "+S"`.
     out property <string> mod-name: Platform.os == OperatingSystemType.macos ? "Cmd" : "Ctrl";
+
+    // An sRGB channel (0–255) as linear light, for the luminance.
+    pure function linear(channel: int) -> float {
+        let value = channel / 255;
+        return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+    }
 }
 
 // The base of every app window: the ground and the house font. An app's own

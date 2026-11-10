@@ -1,10 +1,12 @@
 //! The Background page ([147], on every platform): the theme first ([219]),
-//! Grey or Research blue, the ground every Zyme window, the shell and the
-//! title bars take; then a plain colour from the
+//! Grey, Research blue or a colour of the person's own from its hex field
+//! ([221]), the ground every Zyme window, the shell and the title bars
+//! take; then a plain colour from the
 //! hex field or a swatch (the theme's ground until one is chosen), or a
 //! picture chosen through Zyme's file browser (`zyme_app::pick_file`,
 //! which starts in `~/Zyme`) and fitted as Fill, Fit, Centre or Tile; and
-//! the Logo switch, Zyme OS's logo centred over either ([217]). The recent
+//! the Logo switch, Zyme OS's logo centred over either ([217]), Small,
+//! Medium or Large ([221]). The recent
 //! pictures show as thumbnails to pick again.
 //!
 //! Each change is written to `settings.json`'s `"background"` or `"theme"`
@@ -24,7 +26,7 @@ use std::sync::mpsc;
 
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use zyme_settings::Store;
-use zyme_settings::background::{AREA, Background, Fit, Kind, Rgb, hex, parse_hex};
+use zyme_settings::background::{AREA, Background, Fit, Kind, LogoSize, Rgb, hex, parse_hex};
 use zyme_settings::theme::{self, THEMES, Theme};
 
 use crate::{App, RecentPicture, Swatch, ThemeChoice};
@@ -108,6 +110,22 @@ impl Page {
         Ok(())
     }
 
+    /// A colour of the person's own as the theme, as typed in the THEME
+    /// row's hex field; text that isn't a colour changes nothing.
+    pub fn theme_hex(&mut self, text: &str) -> io::Result<bool> {
+        if parse_hex(text).is_none() {
+            return Ok(false);
+        }
+        if self.store.is_none() {
+            self.theme.choose_hex(text);
+        } else if let Some(theme) = self.write(theme::AREA, "theme", |theme: &mut Theme| {
+            theme.choose_hex(text);
+        })? {
+            self.theme = theme;
+        }
+        Ok(true)
+    }
+
     pub fn pick(&mut self, path: &Path) -> io::Result<()> {
         self.edit(|background| background.choose_picture(path))
     }
@@ -115,6 +133,12 @@ impl Page {
     /// The logo on or off, over whatever the background is.
     pub fn logo(&mut self, on: bool) -> io::Result<()> {
         self.edit(|background| background.logo = on)
+    }
+
+    /// The logo's size, by name ("small", "medium", "large").
+    pub fn logo_size(&mut self, name: &str) -> io::Result<()> {
+        let Some(size) = LogoSize::named(name) else { return Ok(()) };
+        self.edit(|background| background.logo_size = size)
     }
 
     /// A picture again, by its place among the recent ones.
@@ -220,10 +244,12 @@ pub fn show(app: &App, page: &Page, thumbs: &Thumbs) {
     // Settings' own window takes the theme at once.
     app.global::<crate::Theme>().set_ground(colour(ground));
     app.set_themes(ModelRc::new(VecModel::from(themes(page))));
+    app.set_theme_hex(hex(ground).into());
     app.set_swatches(ModelRc::new(VecModel::from(swatches(ground))));
     app.set_background_mode(page.mode().into());
     app.set_background_fit(page.background.fit.name().into());
     app.set_background_logo(page.background.logo);
+    app.set_background_logo_size(page.background.logo_size.name().into());
     app.set_background_hex(page.background.hex(ground).into());
     app.set_background_colour(colour(page.background.rgb(ground)));
     app.set_background_picture(
@@ -299,6 +325,14 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>) {
     app.on_theme_chosen({
         let change = Rc::clone(&change);
         move |index| change(&|page| page.theme(usize::try_from(index).unwrap_or(usize::MAX)))
+    });
+    app.on_theme_colour_chosen({
+        let change = Rc::clone(&change);
+        move |text| change(&|page| page.theme_hex(&text).map(drop))
+    });
+    app.on_background_logo_size_chosen({
+        let change = Rc::clone(&change);
+        move |name| change(&|page| page.logo_size(&name))
     });
     app.on_background_logo_set({
         let change = Rc::clone(&change);

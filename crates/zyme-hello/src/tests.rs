@@ -185,8 +185,9 @@ fn the_theme_init_read_paints_the_window_and_moves_every_shade() {
     zyme_app::theme::load_from(&file);
     let _ = std::fs::remove_dir_all(&dir);
     hello.global::<super::Theme>().set_ground(zyme_app::ground());
-    // The ground and its shades take the master's hue; the ink's don't move.
-    let blue = ["#0047abff", "#8f8f8aff", "#003699ff", "#e9e9e338", "#e9e9e314", "#0047abb8"];
+    // The ground and its shades take the master's hue; the ink's don't
+    // move, but muted is lifted to 4.5:1 against the blue ([221]).
+    let blue = ["#0047abff", "#c1c1bbff", "#003699ff", "#e9e9e338", "#e9e9e314", "#0047abb8"];
     assert_eq!(shades(&hello), blue);
 
     // Grey again puts everything back.
