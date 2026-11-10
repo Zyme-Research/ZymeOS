@@ -1694,6 +1694,12 @@ impl Studio {
     }
 }
 
+/// The picture named on the command line: the first argument that isn't a
+/// flag (`--bench`).
+fn named_picture(args: impl Iterator<Item = std::ffi::OsString>) -> Option<PathBuf> {
+    args.map(PathBuf::from).find(|arg| !arg.to_str().is_some_and(|arg| arg.starts_with('-')))
+}
+
 /// What a chosen file records as its lineage: its path, as a drawn one does.
 fn chosen(path: PathBuf) -> Drawn {
     let derived_from = path.to_string_lossy().into_owned();
@@ -2988,6 +2994,17 @@ fn main() -> Result<(), slint::PlatformError> {
                 show_folders(&app, &s);
             }
         });
+    }
+
+    // `zyme-z PICTURE`: how the desktop and Files open a `.zyme` (#320,
+    // the session's `zyme-mimeapps.list`), as Open image… would onto the
+    // empty canvas, so a piece opens whole. Each opens its own process and
+    // window. Not while benchmarking.
+    if bench.is_none()
+        && let Some(path) = named_picture(std::env::args_os().skip(1))
+    {
+        studio.borrow_mut().importing = true;
+        load(&app, &studio, chosen(std::path::absolute(&path).unwrap_or(path)));
     }
 
     let Some(screen) = bench else { return app.run() };

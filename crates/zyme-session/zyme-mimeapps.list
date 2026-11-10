@@ -6,6 +6,11 @@
 image/png=zyme-look.desktop
 image/jpeg=zyme-look.desktop
 image/webp=zyme-look.desktop
+# A .zyme piece in Z, a Viz board in Viz: types of Zyme's own, given by
+# zyme_filing::opener from the bundle's manifest (a bundle is a directory,
+# which no glob types). A board falls back to Z where Viz isn't installed.
+application/x-zyme=zyme-z.desktop
+application/x-zyme-board=zyme-viz.desktop
 # Text in mousepad (zyme-desktop depends on it). Files falls back to
 # text/plain for any textual type not named here, as GLib does.
 text/plain=org.xfce.mousepad.desktop

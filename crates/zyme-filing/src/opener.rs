@@ -4,12 +4,15 @@
 //! On Linux the session's defaults are the freedesktop MIME apps lists: a
 //! person's own `mimeapps.list` first, then the session's
 //! `/etc/xdg/zyme-mimeapps.list` (shipped by `zyme-session`: pictures in
-//! Look, text in mousepad). Files reads them itself, with the same `.desktop`
+//! Look, text in mousepad, `.zyme` pieces in Z). Files reads them itself, with the same `.desktop`
 //! files the shell's start menu reads, because the ISO has no `xdg-utils`
 //! (`decisions-log.md`, 13 October 2026: opening goes through Zyme's own
 //! registry). A file's type comes from its extension, and a file with none
-//! Files knows is text if its first bytes read as UTF-8. Where no default is
-//! found, and on macOS and Windows, the platform's opener decides (`open`).
+//! Files knows is text if its first bytes read as UTF-8. A `.zyme` bundle
+//! is a directory, which no shared-mime-info glob types, so it gets one of
+//! Zyme's own here: [`BOARD`] for a Viz board, [`PIECE`] for any other
+//! (#320). Where no default is found, and on macOS and Windows, the
+//! platform's opener decides (`open`).
 
 use std::io;
 use std::path::Path;
@@ -23,9 +26,20 @@ pub fn open(path: &Path) -> io::Result<()> {
     open::that_detached(path)
 }
 
-/// The MIME type of `path`, by its extension, or text for a file without a
-/// known one whose start is UTF-8. `None` when Files can't tell.
+/// A `.zyme` piece's type: the session's default opens it in Z.
+pub const PIECE: &str = "application/x-zyme";
+
+/// A `.zyme` that is a Viz board: the session's default opens it in Viz,
+/// and where nothing opens boards it is a piece ([`lookup_types`]).
+pub const BOARD: &str = "application/x-zyme-board";
+
+/// The MIME type of `path`: a `.zyme` bundle's by its manifest, any other
+/// file's by its extension, or text for a file without a known one whose
+/// start is UTF-8. `None` when Files can't tell.
 pub fn mime_type(path: &Path) -> Option<&'static str> {
+    if zyme_format::is_bundle(path) {
+        return Some(if is_board(path) { BOARD } else { PIECE });
+    }
     let ext = path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase);
     if let Some(mime) = ext.as_deref().and_then(by_extension) {
         return Some(mime);
@@ -35,13 +49,26 @@ pub fn mime_type(path: &Path) -> Option<&'static str> {
 
 /// The types to look a default up for, most specific first: every textual
 /// type falls back to `text/plain`, as shared-mime-info makes it their parent.
+/// A board falls back to a piece, which Z opens (flattened, its transforms
+/// baked in).
 pub fn lookup_types(mime: &str) -> Vec<&str> {
     let textual = mime.starts_with("text/") || TEXTUAL.contains(&mime);
     let mut types = vec![mime];
     if textual && mime != "text/plain" {
         types.push("text/plain");
+    } else if mime == BOARD {
+        types.push(PIECE);
     }
     types
+}
+
+/// Whether the bundle at `path` is a Viz board: its manifest carries a
+/// board's look, or some picture on it is scaled, turned or flipped. Z
+/// writes neither (it bakes transforms into pixels), so only Viz has made
+/// it. A board saved with Viz's default look and every picture as placed
+/// tells nothing apart, and is a piece: Z opens it whole, losing nothing.
+fn is_board(path: &Path) -> bool {
+    zyme_format::load_manifest(path).is_ok_and(|manifest| manifest.board.is_some() || manifest.transformed())
 }
 
 /// Application types that are text underneath.
@@ -233,6 +260,39 @@ mod tests {
         assert_eq!(lookup_types("application/toml"), ["application/toml", "text/plain"]);
         assert_eq!(lookup_types("text/plain"), ["text/plain"]);
         assert_eq!(lookup_types("image/png"), ["image/png"]);
+        assert_eq!(lookup_types(BOARD), [BOARD, PIECE]);
+        assert_eq!(lookup_types(PIECE), [PIECE]);
+    }
+
+    #[test]
+    fn pieces_and_boards_by_manifest() {
+        let dir = std::env::temp_dir().join(format!("zyme-filing-opener-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let manifest = |name: &str, json: &str| {
+            let bundle = dir.join(name);
+            std::fs::create_dir_all(&bundle).expect("bundle");
+            std::fs::write(bundle.join("manifest.json"), json).expect("manifest");
+            bundle
+        };
+        let piece = manifest("collage.zyme", r#"{"zyme":1,"width":8,"height":8,"layers":[]}"#);
+        let board =
+            manifest("refs.zyme", r##"{"zyme":1,"width":8,"height":8,"board":{"background":"#f4f4ef"},"layers":[]}"##);
+        let chunk = "0".repeat(64);
+        let turned = manifest(
+            "turned.zyme",
+            &format!(
+                r#"{{"zyme":1,"width":8,"height":8,"layers":[{{"name":"a","x":0,"y":0,"chunk":"{chunk}","width":8,"height":8,"transform":{{"rotation":30.0}}}}]}}"#
+            ),
+        );
+        assert_eq!(mime_type(&piece), Some(PIECE));
+        assert_eq!(mime_type(&board), Some(BOARD));
+        assert_eq!(mime_type(&turned), Some(BOARD), "a turned picture is a board's");
+        // A folder with the extension but no manifest is a folder, untyped.
+        let folder = dir.join("not a piece.zyme");
+        std::fs::create_dir_all(&folder).expect("folder");
+        assert_eq!(mime_type(&folder), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

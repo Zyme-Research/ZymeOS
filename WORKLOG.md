@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [188] #320 — .zyme files open in Z on double-click, from the desktop and Files (2026-11-10)
+What: a `.zyme` double-clicked or Entered on the desktop or in Files opens in Z with its layers whole (a Viz board in Viz), each in its own window: `zyme_filing::opener` types a bundle from its manifest, the session's `zyme-mimeapps.list` names Z and Viz for those types, and `zyme-z PICTURE` loads what it's given. Closes #320.
+Where: fix/188-zyme-opens-in-z
+Choices:
+- The association is a MIME type of Zyme's own in the session's list, not a hand-off in `zyme-filing`: `application/x-zyme` → `zyme-z.desktop` (now `Exec=zyme-z %f`, `MimeType=`), `application/x-zyme-board` → `zyme-viz.desktop`, the board falling back to a piece where nothing opens boards. The opener gives the type from the bundle itself (a directory, which no glob types); no shared-mime-info XML is shipped, since the ISO has no xdg-utils and Zyme's opener is its registry.
+- The board test: the manifest carries `board` (a look) or some pixel layer is transformed, which only Viz writes (Z bakes transforms). A board with Viz's default look and nothing transformed reads as a piece, and Z opens it whole without loss.
+- Files: a `.zyme` goes through the opener before the picture branch, so it no longer opens in Look; where the opener can't start anything it still opens flattened in Look. Look's arrows and Space still show pieces flattened. The desktop needed no change: a bundle is already an icon, opened through the opener.
+- Z takes the first non-flag argument as a picture, made absolute, and loads it as Open image… would onto the empty canvas (so a `.zyme` opens as the piece); each open is its own process, so a second piece gets its own window.
+- Bumped zyme-filing 0.2.0, zyme-z 0.46.0, zyme-files 0.23.0, zyme-session 0.7.0. Checked by unit tests (typing by manifest, the fallback, Z's argument); not run in the VM or the live session, which remains the author's check.
+Files: crates/zyme-filing/{Cargo.toml,src/opener.rs}, crates/zyme-session/{Cargo.toml,zyme-mimeapps.list}, crates/zyme-z/{Cargo.toml,zyme-z.desktop,src/main.rs,src/tests.rs}, crates/zyme-viz/zyme-viz.desktop, crates/zyme-files/{Cargo.toml,src/browser.rs,src/main.rs}, Cargo.lock, apps/{files,look,z}.md, core/shell.md, components.md
+
 ## [187] #318 — Brush designer: any picture as a thresholded source, dropped in and framed (2026-11-09)
 What: an image source takes any picture Z opens, from Files' picker or dropped on the window (Qt backend, as Z's drops), arrives as a cutout (a threshold added on an empty stack), is framed by scale and offset with its aspect kept, and is copied into the bundle's `inputs/` on save, `derived_from` its file name when nothing else is. Closes #318.
 Where: feature/187-designer-pictures

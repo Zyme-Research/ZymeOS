@@ -3455,3 +3455,17 @@ fn the_brushes_menu_gives_the_revealing_brushes_a_mask_tip() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `zyme-z PICTURE` (#320): the first argument that isn't a flag is the
+/// picture the desktop or Files opened Z on.
+#[test]
+fn a_picture_named_on_the_command_line() {
+    let args = |list: &[&str]| list.iter().map(std::ffi::OsString::from).collect::<Vec<_>>().into_iter();
+    assert_eq!(named_picture(args(&[])), None);
+    assert_eq!(named_picture(args(&["--bench"])), None);
+    assert_eq!(
+        named_picture(args(&["/home/user/Desktop/a b.zyme"])),
+        Some(PathBuf::from("/home/user/Desktop/a b.zyme"))
+    );
+    assert_eq!(named_picture(args(&["--bench", "x.zyme"])), Some(PathBuf::from("x.zyme")));
+}

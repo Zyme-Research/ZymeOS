@@ -7078,7 +7078,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "dirs",
  "fastrand",
@@ -7101,7 +7101,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-filing"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7196,7 +7196,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-session"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "zyme-io",
  "zyme-settings",
@@ -7296,7 +7296,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-z"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "dirs",
  "fastrand",

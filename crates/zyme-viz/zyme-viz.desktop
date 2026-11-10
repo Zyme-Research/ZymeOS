@@ -5,4 +5,5 @@ Comment=A reference board: pictures on an infinite canvas
 Exec=zyme-viz %f
 Terminal=false
 Categories=Graphics;
+MimeType=application/x-zyme-board;
 X-Zyme-Glyph=Vi

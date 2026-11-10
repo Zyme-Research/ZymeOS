@@ -695,8 +695,8 @@ impl Browser {
         self.selection = self.shown.iter().map(|&i| self.entries[i].path.clone()).collect();
     }
 
-    /// Double-click or Enter: into a folder, a picture opened in Look, or
-    /// open (or pick) a file.
+    /// Double-click or Enter: into a folder, a `.zyme` opened in Z, a
+    /// picture opened in Look, or open (or pick) a file.
     pub(crate) fn activate(&mut self, index: usize) {
         let Some(&i) = self.shown.get(index) else { return };
         let entry = &self.entries[i];
@@ -714,6 +714,14 @@ impl Browser {
                 self.picked = Some(entry.path.clone());
                 // Ends `App::run`; main prints the choice.
                 let _ = slint::quit_event_loop();
+            }
+        } else if entry.kind == "zyme" && listing::is_bundle(&entry.path) {
+            // A `.zyme` opens in Z, a Viz board in Viz, through the
+            // session's defaults (#320); where neither can be started, it's
+            // a picture, flattened, in Look.
+            let path = entry.path.clone();
+            if zyme_filing::opener::open(&path).is_err() {
+                self.look_at(path);
             }
         } else if entry.viewable() {
             let path = entry.path.clone();

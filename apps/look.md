@@ -39,7 +39,7 @@ updated: 2026-11-03
 - **The plain wheel zooms** (no Ctrl/Cmd, as the canvas wants): there's nothing else in the window to scroll.
 - **The opening window is 1200×800** (logical px; the window's preferred size, which the compositor may adjust), the picture fitted inside, whoever opens it ([126]). *Not fitted to the picture: Look steps through pictures of every shape, and a window that changed size on each step would jump around.* `--fullscreen` still starts it fullscreen from a command line; nothing in Zyme passes it.
 - **With no picture** (the start menu), it asks for one in Files' picker; cancelling closes it.
-- **The session's default** is a freedesktop `zyme-mimeapps.list` in `/etc/xdg`, shipped by `zyme-session` and read by xdg-open and GLib only where `XDG_CURRENT_DESKTOP` is Zyme; a person's own `~/.config/mimeapps.list` still wins. Look's `.desktop` names PNG, JPEG and WebP. `.zyme` has no MIME type, so only Files opens it in Look.
+- **The session's default** is a freedesktop `zyme-mimeapps.list` in `/etc/xdg`, shipped by `zyme-session` and read by xdg-open and GLib only where `XDG_CURRENT_DESKTOP` is Zyme; a person's own `~/.config/mimeapps.list` still wins. Look's `.desktop` names PNG, JPEG and WebP. A `.zyme` opens in Z (a board in Viz, #320); Look shows one flattened when stepping through a folder, or when Files can't start Z.
 
 ## 4. Open questions
 

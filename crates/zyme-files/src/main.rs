@@ -81,8 +81,10 @@
 //! remembered in `files.json`; one never set is a grid inside `~/Zyme` and a
 //! list elsewhere.
 //!
-//! A double-click or Enter on a picture (PNG, JPEG, WebP, a `.zyme` piece
-//! flattened) opens it in Look (`zyme-look`), in a window, handed the
+//! A double-click or Enter on a `.zyme` opens it in Z (a Viz board in Viz)
+//! through `zyme_filing::opener`, as the desktop does, each in its own
+//! window. One on a picture (PNG, JPEG, WebP, and a `.zyme` flattened
+//! where Z can't be started) opens it in Look (`zyme-look`), in a window, handed the
 //! pictures the listing shows in its order so its arrows step as Files'
 //! would (`zyme_filing::look`). Space is the quick look: the picture large
 //! over its pane, read on a thread of its own as the library did; Left and

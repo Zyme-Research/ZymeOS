@@ -1,7 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Z
-Exec=zyme-z
+Exec=zyme-z %f
 Terminal=false
 Categories=Graphics;
+MimeType=application/x-zyme;
 X-Zyme-Glyph=Z
