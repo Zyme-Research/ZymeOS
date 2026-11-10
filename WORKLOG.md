@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [197] #330 — Shell: zyme-shell restarts if it crashes (2026-11-10)
+What: Wayfire's autostart now runs `zyme-session --shell`, which runs `zyme-shell --panels` and starts it again 1 s after a crash, while the compositor is there; the fifth crash within a minute stops it, said in `session.log`. A clean exit (Power off, Restart, the session ending) isn't restarted. Closes #330.
+Where: fix/197-shell-restarts
+Choices:
+- A supervising loop in `zyme-session` (`src/supervise.rs`), not a systemd user unit: the session isn't a systemd one (tty1 login, then Wayfire), and a child of Wayfire's autostart inherits `WAYLAND_DISPLAY`, `WAYFIRE_SOCKET` and the log with nothing imported, as `--follow` does. `pkill -USR1 -x zyme-shell` still reaches the shell, which keeps its process name.
+- A crash is read as systemd's `Restart=on-failure` reads it: anything but code 0 or `SIGHUP`, `SIGINT`, `SIGTERM`, `SIGPIPE` (so a panic's 101 and `SIGKILL` count; Power off ends the session with `SIGTERM`). A shell that can't be started counts as a crash. Restarts stop when the compositor's socket is gone, checked after the exit and again after the delay.
+- 1 s between a crash and the restart; 5 crashes within 60 s (a sliding window) ends the loop until the next login. Delay, limit and window are parameters, so the tests run with no delay.
+- Bumped zyme-session 0.10.0; the shell is unchanged.
+- Checked by tests and by running the built `--shell` against a stand-in `zyme-shell` that kills itself with `SIGSEGV` (four restarts, then the give-up line, in 4.4 s) and with `SIGTERM` (no restart). Not run in the VM: `pkill -SEGV -x zyme-shell` bringing the bars and taskbar back, and Power off still ending the session, are the author's.
+Files: crates/zyme-session/{Cargo.toml,wayfire.ini,src/main.rs,src/supervise.rs}, Cargo.lock, core/{distro,shell}.md, components.md
+
 ## [193] #325 — Bluetooth: bluez in the image and a Settings page to pair devices (2026-11-10)
 What: `bluez` and `libspa-0.2-bluetooth` join the image and Settings' depends, and Settings gains a Linux-only Bluetooth page driven through `bluetoothctl` off the UI thread: an on/off switch, the paired devices with Connect/Disconnect/Forget, the devices in range with Pair, a PIN or number asked inline, no adapter said so. Closes #325.
 Where: feature/193-bluetooth

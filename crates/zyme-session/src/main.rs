@@ -16,6 +16,11 @@
 //! changes; Wayfire sees the new file and reloads it, so a setting applies
 //! without a restart. The follower also mounts flash drives and other
 //! removable drives as they arrive, quietly ([192]): Files lists them.
+//!
+//! Wayfire also starts `zyme-session --shell`, which runs `zyme-shell
+//! --panels` and starts it again if it crashes ([`supervise`], [197]).
+
+mod supervise;
 
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -146,9 +151,36 @@ fn automount(drives: &mut Watch, arrivals: &mut Arrivals) {
     }
 }
 
+/// `zyme-session --shell`, started by Wayfire (`[autostart]`): runs
+/// `zyme-shell --panels`, with this process's environment and output (the
+/// session's log), and starts it again after a crash until it exits cleanly,
+/// the compositor goes, or it has crashed too often ([`supervise`]).
+fn shell() -> ExitCode {
+    let socket = wayland_socket();
+    let outcome = supervise::run(
+        || Command::new("zyme-shell").arg("--panels").status(),
+        || socket.as_ref().is_none_or(|socket| socket.exists()),
+        supervise::DELAY,
+        supervise::Budget::new(supervise::LIMIT, supervise::WINDOW),
+    );
+    match outcome {
+        supervise::Outcome::Clean | supervise::Outcome::SessionEnded => ExitCode::SUCCESS,
+        supervise::Outcome::GaveUp(why) => {
+            eprintln!(
+                "zyme-session: zyme-shell {why}, crash {} within {} s; not starting it again until the next login",
+                supervise::LIMIT,
+                supervise::WINDOW.as_secs()
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    if std::env::args().nth(1).is_some_and(|arg| arg == "--follow") {
-        return follow();
+    match std::env::args().nth(1).as_deref() {
+        Some("--follow") => return follow(),
+        Some("--shell") => return shell(),
+        _ => {}
     }
 
     // `~/Zyme`: where pictures live and every input starts (`decisions-log.md`,
@@ -237,6 +269,10 @@ mod tests {
         assert!(
             lines.iter().any(|line| line.starts_with("settings = exec zyme-session --follow")),
             "Wayfire starts the follower that keeps the user's config made"
+        );
+        assert!(
+            lines.iter().any(|line| line.starts_with("shell = exec zyme-session --shell")),
+            "Wayfire starts the shell through the loop that restarts it after a crash"
         );
         let plugins = lines.iter().find_map(|line| line.strip_prefix("plugins = "));
         assert!(
