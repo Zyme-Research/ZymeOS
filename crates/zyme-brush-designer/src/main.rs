@@ -21,6 +21,24 @@ slint::include_modules!();
 const RECIPE: &str = "recipe.json";
 const INPUTS: &str = "inputs";
 
+/// The pictures an image source takes: what Z opens (its `OPENS`), a
+/// `.zyme` piece flattened.
+const OPENS: [&str; 5] = ["png", "jpg", "jpeg", "webp", zyme_format::EXTENSION];
+
+/// A `.zyme` piece: a bundle (a directory), read flattened.
+fn is_piece(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(zyme_format::EXTENSION)) && path.is_dir()
+}
+
+/// The first of `paths` an image source can take, by its extension.
+fn first_picture(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    paths.into_iter().find(|path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| OPENS.iter().any(|o| o.eq_ignore_ascii_case(ext)))
+    })
+}
+
 struct Designer {
     recipe: Recipe,
     renderer: Renderer,
@@ -78,8 +96,12 @@ impl Designer {
         }
         fs::create_dir_all(staging.join(INPUTS)).map_err(|e| e.to_string())?;
 
-        // Image sources are copied into the bundle, so it travels whole.
+        // Image sources are copied into the bundle, so it travels whole and
+        // opens after the picture it was made from is gone. A `.zyme` piece
+        // goes in flattened, as a PNG. The first picture from outside names
+        // what a brush with no other lineage came from.
         let mut recipe = self.recipe.clone();
+        let mut picture = None;
         for (index, source) in sources_mut(&mut recipe).enumerate() {
             let Source::Image { file, .. } = source else { continue };
             if file.is_empty() {
@@ -87,11 +109,26 @@ impl Designer {
             }
             let from = match &self.bundle {
                 Some(dir) if Path::new(file.as_str()).is_relative() => dir.join(file.as_str()),
-                _ => PathBuf::from(file.as_str()),
+                _ => {
+                    let from = PathBuf::from(file.as_str());
+                    if picture.is_none() {
+                        picture = from.file_name().map(|name| name.to_string_lossy().into_owned());
+                    }
+                    from
+                }
             };
-            let extension = from.extension().and_then(|e| e.to_str()).unwrap_or("img");
-            let inside = format!("{INPUTS}/{index}.{extension}");
-            fs::copy(&from, staging.join(&inside)).map_err(|e| format!("can't copy {}: {e}", from.display()))?;
+            let cant = |e: &dyn std::fmt::Display| format!("can't copy {}: {e}", from.display());
+            let inside = if is_piece(&from) {
+                let inside = format!("{INPUTS}/{index}.png");
+                let flat = render::read_picture(&from)?;
+                flat.save(staging.join(&inside)).map_err(|e| cant(&e))?;
+                inside
+            } else {
+                let extension = from.extension().and_then(|e| e.to_str()).unwrap_or("img");
+                let inside = format!("{INPUTS}/{index}.{extension}");
+                fs::copy(&from, staging.join(&inside)).map_err(|e| cant(&e))?;
+                inside
+            };
             *file = inside;
         }
         let json = serde_json::to_string_pretty(&recipe).map_err(|e| e.to_string())?;
@@ -99,7 +136,7 @@ impl Designer {
 
         let derived_from = match &self.opened_as {
             Some(opened) if opened != name => Some(opened.clone()),
-            _ => self.derived_from.clone(),
+            _ => self.derived_from.clone().or(picture),
         };
         let brush = zyme_brush::Brush {
             manifest: zyme_brush::Manifest {
@@ -295,15 +332,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The picker runs while the window keeps drawing; the choice lands
         // back here on the event loop.
         let picked = slint::spawn_local(async move {
-            let chosen = zyme_app::pick_file("Choose an image", "Images", &["png", "jpg", "jpeg"]).await;
-            task.apply(true, |app, d| match chosen {
-                Some(path) => cards::set_file(&mut d.recipe, at(card), &path),
-                None => app.set_status("No image chosen. (Zyme's own file browser isn't built yet.)".into()),
-            });
+            // Files' picker: pulled pictures are files in its folders.
+            let chosen = zyme_app::pick_file("Choose a picture", "pictures", &OPENS).await;
+            if let Some(path) = chosen {
+                task.apply(true, |_, d| cards::set_file(&mut d.recipe, at(card), &path));
+            }
         });
         if let Err(why) = picked {
             h.apply(false, |app, _| app.set_status(why.to_string().into()));
         }
+    });
+    // A picture dropped on the window, from Files, the desktop or Z, is the
+    // recipe's source, as the source card's picker would make it. Slint's Qt
+    // backend brings drops from other programs (`core/drag-and-drop.md`).
+    app.on_carries_files(|data| data.has_file_paths());
+    let h = handles.clone();
+    app.on_files_dropped(move |data| {
+        let paths: Vec<PathBuf> =
+            data.file_paths().map(|paths| paths.map(Path::to_owned).collect()).unwrap_or_default();
+        h.apply(true, |app, d| match first_picture(paths) {
+            Some(path) => cards::set_file(&mut d.recipe, 0, &path),
+            None => app.set_status(format!("only pictures make a source: {}", OPENS.join(", ")).into()),
+        });
     });
     let h = handles.clone();
     app.on_add(move |kind| {
@@ -371,7 +421,13 @@ mod tests {
         let mut recipe = Recipe::new();
         recipe.source = Source::Noise { noise: NoiseKind::Value, scale: 32.0, octaves: 3, seed: 7, vignette: 0.4 };
         recipe.steps = ["levels", "threshold", "blur", "invert", "warp"].into_iter().filter_map(Op::new).collect();
-        let image = Source::Image { file: photo.display().to_string(), vignette: 0.3 };
+        let image = Source::Image {
+            file: photo.display().to_string(),
+            vignette: 0.3,
+            scale: 1.0,
+            offset_x: 0.0,
+            offset_y: 0.0,
+        };
         recipe.steps.push(Op::Combine { mode: Mode::Max, source: image });
 
         let mut designer = Designer {
@@ -512,6 +568,173 @@ mod tests {
         assert_eq!(brush.manifest.derived_from.as_deref(), Some("Torn edge"));
         assert_eq!(fs::read(torn.join("mask.png")).expect("shipped mask"), before, "the shipped one is untouched");
         fs::remove_dir_all(&yours).expect("cleanup");
+    }
+
+    fn fresh(renderer: Renderer) -> Designer {
+        Designer {
+            recipe: Recipe::new(),
+            renderer,
+            mask: Vec::new(),
+            bundle: None,
+            opened_as: None,
+            derived_from: None,
+            library: Vec::new(),
+        }
+    }
+
+    /// A "pulled picture": bright on the left half, dark on the right, with a
+    /// mid-grey square at the top left.
+    fn pulled_picture(path: &Path) {
+        image::RgbImage::from_fn(300, 200, |x, y| {
+            let v = if x < 50 && y < 50 {
+                128
+            } else if x < 150 {
+                230
+            } else {
+                20
+            };
+            image::Rgb([v, v, v])
+        })
+        .save(path)
+        .expect("test picture");
+    }
+
+    /// A recipe from before placement reads with the picture unscaled and
+    /// centred, so it renders as it did.
+    #[test]
+    fn an_old_image_recipe_reads_unplaced() {
+        let json = r#"{"recipe":1,"width":512,"height":512,"source":{"kind":"image","file":"inputs/0.png","vignette":0.4},"steps":[]}"#;
+        let recipe: Recipe = serde_json::from_str(json).expect("parses");
+        let Source::Image { scale, offset_x, offset_y, vignette, .. } = recipe.source else { panic!("an image") };
+        assert_eq!((scale, offset_x, offset_y, vignette), (1.0, 0.0, 0.0, 0.4));
+    }
+
+    /// A picture chosen or dropped on an empty stack comes in thresholded,
+    /// replacing a shape or noise source; on a stack with steps, nothing is
+    /// added.
+    #[test]
+    fn a_new_picture_comes_in_as_a_cutout() {
+        let mut recipe = Recipe::new();
+        assert!(matches!(recipe.source, Source::Shape { .. }));
+        cards::set_file(&mut recipe, 0, Path::new("/pictures/pulled.jpg"));
+        let Source::Image { ref file, scale, .. } = recipe.source else { panic!("the picture is the source") };
+        assert_eq!((file.as_str(), scale), ("/pictures/pulled.jpg", 1.0));
+        assert!(matches!(recipe.steps.as_slice(), [Op::Threshold { level: 0.5, .. }]));
+
+        cards::set_param(&mut recipe, 0, 0, 2.0);
+        recipe.steps.extend(Op::new("blur"));
+        cards::set_file(&mut recipe, 0, Path::new("/pictures/other.png"));
+        let Source::Image { scale, .. } = recipe.source else { panic!("an image") };
+        assert_eq!(scale, 1.0, "a new picture comes in unframed");
+        assert_eq!(recipe.steps.len(), 2, "nothing added to a stack with steps");
+    }
+
+    #[test]
+    fn only_pictures_are_taken_from_a_drop() {
+        let dropped = ["notes.txt", "scan.TIFF", "pulled.JPG", "b.png"].map(PathBuf::from);
+        assert_eq!(first_picture(dropped), Some(PathBuf::from("pulled.JPG")));
+        assert_eq!(first_picture([PathBuf::from("notes.txt")]), None);
+    }
+
+    /// The Done-when path, headless: a pulled picture as the source shows
+    /// thresholded, framing it changes the mask, and it saves into the
+    /// bundle, which reopens with its picture after the original is gone.
+    #[test]
+    fn a_pulled_picture_frames_saves_and_outlives_its_file() {
+        let Ok(renderer) = Renderer::new() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let dir = scratch("pulled");
+        let photo = dir.join("pulled-0412.png");
+        pulled_picture(&photo);
+        let mut designer = fresh(renderer);
+        cards::set_file(&mut designer.recipe, 0, &photo);
+        cards::set_param(&mut designer.recipe, 0, 3, 0.0); // no vignette, to read the edges
+        assert!(designer.render().is_empty(), "no warnings");
+        assert!(designer.mask.iter().all(|&v| v < 0.01 || v > 0.99), "a black and white cutout");
+        let at = |mask: &[f32], x: usize, y: usize| mask[y * 512 + x];
+        // Covered: the picture is 300 × 200 placed 768 × 512, cropped about
+        // its centre; its bright half ends at the mask's middle.
+        assert!(at(&designer.mask, 100, 256) > 0.99 && at(&designer.mask, 400, 256) < 0.01);
+        let covered = designer.mask.clone();
+
+        // Half as large: a black border above and below, its aspect kept.
+        cards::set_param(&mut designer.recipe, 0, 0, 0.5);
+        assert!(designer.render().is_empty());
+        assert!(at(&designer.mask, 200, 40) < 0.01, "black where the picture doesn't reach");
+        assert!(at(&designer.mask, 200, 256) > 0.99);
+
+        // Framed: twice as large and moved right and down a quarter of itself.
+        cards::set_param(&mut designer.recipe, 0, 0, 2.0);
+        cards::set_param(&mut designer.recipe, 0, 1, 0.25);
+        cards::set_param(&mut designer.recipe, 0, 2, 0.25);
+        assert!(designer.render().is_empty());
+        assert_ne!(designer.mask, covered, "framing moves the picture");
+        let framed = designer.mask.clone();
+
+        let saved = designer.save("Pulled", &dir).expect("save");
+        assert!(saved.join("inputs/0.png").exists(), "the picture copied in");
+        fs::remove_file(&photo).expect("the original goes");
+        let brush = zyme_brush::load(&saved).expect("load");
+        assert_eq!(brush.manifest.derived_from.as_deref(), Some("pulled-0412.png"));
+
+        let Designer { renderer, .. } = designer;
+        let mut reopened = fresh(renderer);
+        assert_eq!(reopened.open(&saved).expect("open"), "Pulled");
+        assert!(reopened.render().is_empty(), "its picture is inside the bundle");
+        assert_eq!(reopened.mask, framed, "it opens framed as it was saved");
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// At scale 1 and no offset a picture fills and crops as before placement.
+    #[test]
+    fn unplaced_is_the_old_fill() {
+        let Ok(renderer) = Renderer::new() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let dir = scratch("unplaced");
+        let photo = dir.join("p.png");
+        pulled_picture(&photo);
+        let mut designer = fresh(renderer);
+        designer.recipe.source = Source::Image {
+            file: photo.display().to_string(),
+            vignette: 0.0,
+            scale: 1.0,
+            offset_x: 0.0,
+            offset_y: 0.0,
+        };
+        assert!(designer.render().is_empty());
+        let old = image::open(&photo)
+            .expect("read")
+            .resize_to_fill(512, 512, image::imageops::FilterType::Triangle)
+            .to_luma32f()
+            .into_raw();
+        assert_eq!(designer.mask, old);
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// A `.zyme` piece is a picture too: read flattened, saved in as a PNG.
+    #[test]
+    fn a_piece_goes_in_flattened() {
+        let Ok(renderer) = Renderer::new() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let dir = scratch("piece");
+        let piece = dir.join("collage.zyme");
+        let mut doc = zyme_format::Document::new(64, 64);
+        let white = image::RgbaImage::from_pixel(64, 64, image::Rgba([255, 255, 255, 255]));
+        doc.layers.push(zyme_format::Layer::new("white", white));
+        zyme_format::save(&piece, &mut doc).expect("piece");
+        let mut designer = fresh(renderer);
+        cards::set_file(&mut designer.recipe, 0, &piece);
+        assert!(designer.render().is_empty());
+        assert!(designer.mask[256 * 512 + 256] > 0.99);
+        let saved = designer.save("Collage", &dir).expect("save");
+        assert!(saved.join("inputs/0.png").is_file());
+        fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]

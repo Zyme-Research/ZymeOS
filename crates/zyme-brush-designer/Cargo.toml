@@ -1,6 +1,6 @@
 [package]
 name = "zyme-brush-designer"
-version = "0.2.0"
+version = "0.3.0"
 description = "Zyme OS brush designer: builds greyscale brush masks from noise, images and shapes"
 edition.workspace = true
 license.workspace = true
@@ -15,8 +15,10 @@ wgpu.workspace = true
 pollster.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# Image sources: PNG and JPEG are what a scanner and a camera produce.
-image = { workspace = true, features = ["png", "jpeg"] }
+# Image sources: every picture Z opens. PNG and JPEG are what a scanner and a
+# camera produce, WebP what the web does; a .zyme piece is flattened.
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
+zyme-format.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

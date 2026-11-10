@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [187] #318 — Brush designer: any picture as a thresholded source, dropped in and framed (2026-11-09)
+What: an image source takes any picture Z opens, from Files' picker or dropped on the window (Qt backend, as Z's drops), arrives as a cutout (a threshold added on an empty stack), is framed by scale and offset with its aspect kept, and is copied into the bundle's `inputs/` on save, `derived_from` its file name when nothing else is. Closes #318.
+Where: feature/187-designer-pictures
+Choices:
+- Placement is three optional fields on the `image` source, `scale` (default 1, 0.25–4), `offset_x`, `offset_y` (default 0, ±0.5 of the placed picture's own size); the recipe stays version 1, since a recipe without them renders exactly as before (scale 1 is the old fill-and-crop, tested pixel for pixel). A new picture comes in at the defaults.
+- Sampling: the decoded picture is cached, then resized to cover the mask `scale` times over with the `image` crate's triangle filter (which widens as it reduces, so a scaled-down picture is averaged), cached per picture at its last size, and placed on the CPU before the GPU passes; black where it doesn't reach.
+- The added threshold is level 0.5, softness 0.05 (`Op::cutout`); a picked or dropped picture replaces a noise or shape source, keeping an image source's vignette. A drop goes to the recipe's own source (card 0), takes the first dropped file with a picture's extension, and boxes the mask's frame in ink while hovering; a drop of no picture says so in the status line. Cancelling the picker now says nothing.
+- "Every format Z opens" is Z's `OPENS`: PNG, JPEG, WebP (the `webp` feature added) and `.zyme`, which is read flattened through `zyme-format` and saved into `inputs/` as a PNG, not as a nested bundle.
+- Bumped zyme-brush-designer 0.3.0. A real drag onto the window wasn't exercised (the author's desktop is live); the drop is wired like Z's, and the rest is tested headless on the GPU path.
+Files: crates/zyme-brush-designer/{Cargo.toml,src/main.rs,src/recipe.rs,src/render.rs,src/cards.rs,ui/app.slint}, Cargo.lock, core/brush-format.md, components.md
+
 ## [186] #317 — Brushes: a starter set shipped in /usr/share/zyme/brushes (2026-11-09)
 What: eight starter `.zb` bundles (manifest, 16-bit mask, recipe) rendered by the designer's own renderer through a new headless `zyme-brush-designer --render <recipe.json> <out.zb>`, installed by the designer's package to `/usr/share/zyme/brushes/`, so Z's Brushes menu and the designer's library aren't empty on a fresh ISO. Closes #317.
 Where: fix/186-starter-brushes

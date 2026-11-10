@@ -132,6 +132,11 @@ export component App inherits AppWindow {
     callback new-brush();
     callback open(int);
     callback save();
+    // Pictures dropped on the window become the source (Rust picks the
+    // first it can read).
+    pure callback carries-files(data-transfer) -> bool;
+    callback files-dropped(data-transfer);
+    property <bool> dropping: dropper.has-drag;
 
     title: "Brush Designer";
     preferred-width: 1180px;
@@ -201,8 +206,10 @@ export component App inherits AppWindow {
                     y: (parent.height - self.height) / 2;
                     width: parent.side;
                     height: parent.side;
-                    border-width: Theme.hairline;
-                    border-color: Theme.line;
+                    // A picture held over the window: the mask it would
+                    // become the source of is boxed in ink.
+                    border-width: root.dropping ? 2 * Theme.hairline : Theme.hairline;
+                    border-color: root.dropping ? Theme.ink : Theme.line;
 
                     Image {
                         x: Theme.hairline;
@@ -283,6 +290,16 @@ export component App inherits AppWindow {
                     clicked => { root.add(kind); }
                 }
             }
+        }
+    }
+
+    // Over everything, but a DropArea takes only drags: clicks and the
+    // sliders go through. A drop is a copy: the picture stays where it was.
+    dropper := DropArea {
+        can-drop(event) => { return root.carries-files(event.data) ? DragAction.copy : DragAction.none; }
+        dropped(event) => {
+            root.files-dropped(event.data);
+            return DragAction.copy;
         }
     }
 }

@@ -44,13 +44,24 @@ pub enum Source {
     /// A centred ellipse: the plain round brush. `size` is the diameter as a
     /// fraction of the mask, `aspect` stretches it sideways.
     Shape { size: f32, aspect: f32, falloff: f32 },
-    /// An image read as greyscale, filling the mask. `file` is relative to the
-    /// bundle (`inputs/…`) once saved, or an absolute path before that.
-    /// `vignette` as for noise.
+    /// An image read as greyscale, keeping its aspect. At `scale` 1 it just
+    /// covers the mask (cropped about its centre); 2 shows half as much of
+    /// it, 0.5 leaves a black border. `offset_x` and `offset_y` move it right
+    /// and down by a share of its own placed size, so ±0.5 brings its edge to
+    /// the mask's centre and any part of it can be framed. A recipe from
+    /// before placement has none of the three and renders as it did. `file`
+    /// is relative to the bundle (`inputs/…`) once saved, or an absolute path
+    /// before that. `vignette` as for noise.
     Image {
         file: String,
         #[serde(default)]
         vignette: f32,
+        #[serde(default = "one")]
+        scale: f32,
+        #[serde(default)]
+        offset_x: f32,
+        #[serde(default)]
+        offset_y: f32,
     },
 }
 
@@ -93,6 +104,10 @@ pub enum Op {
 
 /// A fresh seed, for new steps and rerolls. Only the designer rolls seeds;
 /// a recipe stores them.
+fn one() -> f32 {
+    1.0
+}
+
 pub fn new_seed() -> u32 {
     // Truncation is the point: any 32 bits of a random hash will do.
     RandomState::new().hash_one(0u8) as u32
@@ -106,7 +121,7 @@ impl Recipe {
 
 /// How far in a new noise or image source starts fading: on by default, since
 /// a square edge is almost never what a brush wants.
-const VIGNETTE: f32 = 0.4;
+pub const VIGNETTE: f32 = 0.4;
 
 impl Source {
     /// The kinds of source, in the order the UI offers them.
@@ -121,7 +136,7 @@ impl Source {
     }
 
     pub fn image() -> Self {
-        Source::Image { file: String::new(), vignette: VIGNETTE }
+        Source::Image { file: String::new(), vignette: VIGNETTE, scale: 1.0, offset_x: 0.0, offset_y: 0.0 }
     }
 
     /// A new source of the given kind (an index into [`Source::KINDS`]).
@@ -155,6 +170,13 @@ impl Op {
             "combine" => Op::Combine { mode: Mode::Multiply, source: Source::noise() },
             _ => return None,
         })
+    }
+
+    /// The step a new picture comes in with on an empty stack: a cut at the
+    /// middle grey, a little soft, so the first thing seen is a black and
+    /// white cutout with its level one slider away.
+    pub fn cutout() -> Op {
+        Op::Threshold { level: 0.5, softness: 0.05 }
     }
 
     pub fn name(&self) -> &'static str {

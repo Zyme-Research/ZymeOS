@@ -6,7 +6,8 @@ use std::path::Path;
 
 use slint::{ModelRc, SharedString, VecModel};
 
-use crate::recipe::{Mode, NoiseKind, Op, Recipe, Source, new_seed};
+use crate::recipe::{Mode, NoiseKind, Op, Recipe, Source, VIGNETTE, new_seed};
+use crate::render::{MAX_SCALE, MIN_SCALE};
 use crate::{Card, Choice, Param};
 
 fn param(label: &str, value: f32, minimum: f32, maximum: f32) -> Param {
@@ -37,7 +38,12 @@ fn source_params(source: &Source) -> Vec<Param> {
                 param("falloff", *falloff, 0.0, 1.0),
             ]
         }
-        Source::Image { vignette, .. } => vec![param("vignette", *vignette, 0.0, 1.0)],
+        Source::Image { vignette, scale, offset_x, offset_y, .. } => vec![
+            param("scale", *scale, MIN_SCALE, MAX_SCALE),
+            param("offset x", *offset_x, -0.5, 0.5),
+            param("offset y", *offset_y, -0.5, 0.5),
+            param("vignette", *vignette, 0.0, 1.0),
+        ],
     }
 }
 
@@ -47,7 +53,10 @@ fn set_source_param(source: &mut Source, index: usize, value: f32) {
         // The slider rounds integer settings, so this cast is exact.
         (Source::Noise { octaves, .. }, 1) => *octaves = value as u32,
         (Source::Noise { vignette, .. }, 2) => *vignette = value,
-        (Source::Image { vignette, .. }, 0) => *vignette = value,
+        (Source::Image { scale, .. }, 0) => *scale = value,
+        (Source::Image { offset_x, .. }, 1) => *offset_x = value,
+        (Source::Image { offset_y, .. }, 2) => *offset_y = value,
+        (Source::Image { vignette, .. }, 3) => *vignette = value,
         (Source::Shape { size, .. }, 0) => *size = value,
         (Source::Shape { aspect, .. }, 1) => *aspect = value,
         (Source::Shape { falloff, .. }, 2) => *falloff = value,
@@ -211,9 +220,20 @@ pub fn reroll(recipe: &mut Recipe, card: usize) {
     }
 }
 
+/// A picture chosen for a card, or dropped on the window (card 0). A card
+/// whose source is noise or a shape takes it as an image source in their
+/// place; the picture comes in unscaled and centred, the old one's framing
+/// meaning nothing for it. On a stack with no steps yet a threshold is
+/// added, so it shows as a cutout.
 pub fn set_file(recipe: &mut Recipe, card: usize, path: &Path) {
-    if let Some(Source::Image { file, .. }) = source_mut(recipe, card) {
-        *file = path.display().to_string();
+    let Some(source) = source_mut(recipe, card) else { return };
+    let vignette = match source {
+        Source::Image { vignette, .. } => *vignette,
+        _ => VIGNETTE,
+    };
+    *source = Source::Image { file: path.display().to_string(), vignette, scale: 1.0, offset_x: 0.0, offset_y: 0.0 };
+    if recipe.steps.is_empty() {
+        recipe.steps.push(Op::cutout());
     }
 }
 
