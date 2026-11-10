@@ -12,6 +12,14 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [212] #358 — components.md: an Extras shelf idea row (2026-11-10)
+What: a registry row for the idea in #314, a shelf of the heavier apps with what each needs from the machine. Docs only: status `idea`, unranked, no folder or files.
+Where: fix/184-extras-row
+Choices:
+- The tier keeps its row in Distro as **Extras**; the app is **Extras shelf**, a working name.
+- #314 stays open as the rumination; this entry's issue exists for the row alone.
+Files: components.md
+
 ## [200] #333 — Laptop basics: battery in the top bar, brightness and volume keys, Sleep and lid suspend (2026-11-10)
 What: in the session the top bar shows the battery beside the clock (an arrow while charging, the alarm hue at 10% and below, nothing without one); the brightness, volume and mute keys work from the Wayfire base and are listed in Settings ▸ Windows & keys; the start menu gains Sleep, asked nothing, and the lid suspends by logind's defaults, with no lock screen. Closes #333.
 Where: feature/200-laptop-basics
