@@ -36,8 +36,10 @@ pub enum Action {
     /// One of the canvas's own: back out, size, fit, the hand.
     Canvas(CanvasKey),
     Tool(Tool),
-    /// Clip to canvas on or off ([150], `zyme_canvas::clip`).
-    Clip,
+    /// Enter: the picture in hand committed to the ground.
+    Commit,
+    /// Delete (or Backspace): the picture in hand thrown away.
+    ThrowAway,
     Import,
     Save,
     SaveAs,
@@ -64,15 +66,20 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
     keys::gesture(press, context.pressing, context.brush).map(Action::Canvas)
 }
 
-/// The window: the canvas's navigation keys and fit, C for Clip to canvas,
-/// Mod + S, the tool letters, Import, and `?` for the sheet. New has no key: it ends the
-/// piece, so it's click only (§3.4).
+/// The window: the canvas's navigation keys and fit, Enter to commit the
+/// picture in hand and Delete (or Backspace) to throw it away, Mod + S, the
+/// tool letters, Import, and `?` for the sheet. New has no key: it ends the
+/// piece, so it's click only (§3.4). There's no Clip to canvas: the edge
+/// crops at the commit.
 fn window(press: &KeyPress, _: &Context) -> Option<Action> {
     if let Some(key) = keys::navigation(press) {
         return Some(Action::Canvas(key));
     }
-    if keys::clip(press) {
-        return Some(Action::Clip);
+    if press.is(Key::Return) {
+        return Some(Action::Commit);
+    }
+    if press.is(Key::Delete) || press.is(Key::Backspace) {
+        return Some(Action::ThrowAway);
     }
     if press.command {
         let save = press.text.eq_ignore_ascii_case("s");
@@ -90,11 +97,12 @@ fn window(press: &KeyPress, _: &Context) -> Option<Action> {
 pub fn sheet() -> Vec<(String, String)> {
     let row = |keys: &str, what: &str| (keys.to_owned(), what.to_owned());
     let mut rows: Vec<(String, String)> = Tool::ALL.into_iter().map(|tool| row(tool.key(), tool.name())).collect();
-    rows.push(row("I", "Import a picture"));
+    rows.push(row("I", "Import a picture, committing the one in hand"));
+    rows.push(row("Enter", "Commit the picture in hand to the ground"));
+    rows.push(row("Delete  Backspace", "Throw the picture in hand away"));
     rows.extend(keys::sheet());
-    rows.extend(keys::clip_sheet());
     rows.extend([
-        row(&format!("{MOD}+S"), "Save"),
+        row(&format!("{MOD}+S"), "Save, committing the picture in hand"),
         row(&format!("{MOD}+Shift+S"), "Save As"),
         row("Esc", "Close a panel, or abandon a press that hasn't marked"),
         row("?", "These keys"),
@@ -126,14 +134,21 @@ mod tests {
         assert_eq!(dispatch(&press("x"), Context::default()), None);
     }
 
-    /// C flips Clip to canvas with any tool in hand ([150]); the sheet
-    /// swallows it.
+    /// Enter commits and Delete or Backspace throws the picture in hand
+    /// away, with any tool; the sheet swallows them. C no longer clips:
+    /// the edge crops at the commit.
     #[test]
-    fn c_clips_to_the_canvas() {
-        assert_eq!(dispatch(&press("c"), Context::default()), Some(Action::Clip));
-        assert_eq!(dispatch(&press("c"), Context { brush: true, ..Context::default() }), Some(Action::Clip));
-        assert_eq!(dispatch(&press("c"), Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
-        assert!(sheet().iter().any(|(keys, what)| keys == "C" && what.starts_with("Clip to canvas")));
+    fn enter_commits_and_delete_throws_away() {
+        let key = |key: Key| press(&char::from(key).to_string());
+        let brush = Context { brush: true, ..Context::default() };
+        assert_eq!(dispatch(&key(Key::Return), brush), Some(Action::Commit));
+        for delete in [Key::Delete, Key::Backspace] {
+            assert_eq!(dispatch(&key(delete), Context::default()), Some(Action::ThrowAway));
+        }
+        assert_eq!(dispatch(&key(Key::Return), Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+        assert_eq!(dispatch(&press("c"), Context::default()), None);
+        assert!(sheet().iter().any(|(keys, _)| keys == "Enter"));
+        assert!(!sheet().iter().any(|(keys, _)| keys == "C"));
     }
 
     #[test]

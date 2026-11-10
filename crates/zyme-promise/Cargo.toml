@@ -1,7 +1,7 @@
 [package]
 name = "zyme-promise"
-version = "0.13.0"
-description = "Zyme OS Promise: a collage tool with no undo"
+version = "0.14.0"
+description = "Zyme OS Promise: Z's destructive companion, a picture in hand over a ground, with no undo"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

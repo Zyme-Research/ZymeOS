@@ -6,10 +6,12 @@
 //! isn't saved in `.zyme`.
 //!
 //! It's app-wide and remembered across launches, under `clip` in the app's
-//! own settings file (`zyme_io::settings`, `z.json`, `promise.json`). The
-//! key is C (`keys::clip`); each app also has a button for it at the right
-//! end of its options bar, and Z an Image menu item. All of them go through
+//! own settings file (`zyme_io::settings`, `z.json`). The key is C
+//! (`keys::clip`); Z also has a button for it at the right end of its
+//! options bar and an Image menu item. All of them go through
 //! `studio_glue!`'s `toggle_clip`, which flips it and writes it at once.
+//! Promise has none since [202]: its edge crops at the commit, and its
+//! canvas keeps the default, on.
 
 use std::io;
 use std::path::Path;

@@ -1,8 +1,9 @@
-// Promise: a collage tool with no undo. The tools run down the left, each
-// its key and name, as Z's; the canvas is in the middle, a page on a
-// pasteboard under the camera; the tool's
-// settings and the layers are on the right. Import, Settings, New, Save and Save As
-// are along the top; Settings opens a panel under it with the input and output
+// Promise: Z's destructive companion, with no undo and no layer list: a
+// picture in hand over a ground. The tools run down the left, each its key
+// and name, as Z's; the canvas is in the middle, a page on a pasteboard
+// under the camera; the tool's settings and the blend and opacity of the
+// picture in hand are on the right. Import, Commit, Settings, New, Save and
+// Save As are along the top; Settings opens a panel under it with the input and output
 // folders, which are Promise's entry in the central io.json. Keys (and `?`)
 // opens the Keys sheet. Every key-down goes to Rust's one dispatcher
 // (src/keys.rs); a control with a key names it on hover.
@@ -19,13 +20,6 @@ export struct ToolButton {
     name: string,
     key: string,
     active: bool,
-}
-
-// Top first.
-export struct LayerRow {
-    name: string,
-    blend: string,
-    current: bool,
 }
 
 component Label inherits Text {
@@ -137,9 +131,12 @@ export component App inherits AppWindow {
     in-out property <float> softness;
     in-out property <float> strength;
     in-out property <float> radius;
-    in property <[LayerRow]> layers;
-    // The current layer's blend mode, as an index into the five, or -1.
+    // A picture is in hand over the ground, and its name.
+    in property <bool> in-hand;
+    in property <string> hand-name;
+    // Its blend mode, as an index into the five, or -1; its opacity, 0–100.
     in property <int> blend: -1;
+    in-out property <float> hand-opacity: 100;
     in property <string> status;
     // The Keys sheet is open, and what it lists; Mod's name ("Ctrl", "Cmd").
     in-out property <bool> keys-open;
@@ -157,14 +154,16 @@ export component App inherits AppWindow {
 
     callback tool-chosen(int);
     callback import();
+    // The picture in hand into the ground, as Enter.
+    callback commit();
     callback new-piece();
     callback save();
     callback save-as();
-    callback layer-chosen(int);
     callback blend-chosen(int);
+    // The opacity slider moved, and let go.
+    callback opacity-changed(float);
+    callback opacity-released();
     callback settings-changed();
-    // The options bar's Clip button: Clip to canvas on or off, as C.
-    callback clip-toggled();
     // A key-down, to the dispatcher: true if something took it.
     callback dispatch(KeyPress) -> bool;
     callback choose-input();
@@ -241,6 +240,16 @@ export component App inherits AppWindow {
                         changed hovered => { root.hover(self.hovered, "Import — I", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                     }
                 }
+                // The commit's click, until Z's window brings its menus ([204]).
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Commit";
+                        enabled: root.in-hand;
+                        clicked => { root.commit(); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Commit — Enter", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                }
                 Rectangle { }
                 Text {
                     text: root.status;
@@ -312,27 +321,15 @@ export component App inherits AppWindow {
                 CanvasView { }
                 VRule { }
 
-                // The tool's settings, then the layers.
+                // The tool's settings, then the picture in hand.
                 VerticalLayout {
                     width: 280px;
                     padding: 16px;
                     spacing: 10px;
                     alignment: start;
 
-                    // The tool's name, and at the row's right end Clip
-                    // to canvas ([150]), the same with every tool.
-                    HorizontalLayout {
-                        Label {
-                            text: root.tool-name.to-uppercase();
-                            vertical-alignment: center;
-                        }
-                        Rectangle { }
-                        ZButton {
-                            text: "Clip";
-                            active: CanvasState.clipped;
-                            clicked => { root.clip-toggled(); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, (CanvasState.clipped ? "Clip to canvas: on" : "Clip to canvas: off") + " — C", self.absolute-position.x - 80px, self.absolute-position.y + self.height + 6px); }
-                        }
+                    Label {
+                        text: root.tool-name.to-uppercase();
                     }
                     if CanvasState.brush: ZSlider {
                         label: "Size";
@@ -362,55 +359,43 @@ export component App inherits AppWindow {
                         changed => { root.settings-changed(); }
                     }
 
+                    // The picture in hand: its name, blend and opacity, baked
+                    // in at the commit. No layer list: under it is the ground.
                     Rectangle { height: 12px; }
                     Label {
-                        text: "LAYERS";
+                        text: "IN HAND";
                     }
                     HRule { }
-                    if root.layers.length == 0: Text {
-                        text: "Import to drop in a picture from " + root.draws-from + ".";
+                    if !root.in-hand: Text {
+                        text: "Nothing in hand: the brushes work the ground. Import draws a picture from " + root.draws-from + ".";
                         font-size: Theme.text-sm;
                         color: Theme.muted;
                         wrap: word-wrap;
                     }
-                    for layer[index] in root.layers: Rectangle {
-                        height: Theme.control;
-                        border-width: Theme.hairline;
-                        border-color: layer.current ? Theme.ink : row-touch.has-hover ? Theme.line : transparent;
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            Text {
-                                text: layer.name;
-                                color: Theme.ink;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: layer.blend;
-                                font-family: Theme.mono;
-                                font-size: Theme.text-xs;
-                                color: Theme.muted;
-                                vertical-alignment: center;
-                                horizontal-alignment: right;
-                            }
-                        }
-                        row-touch := TouchArea {
-                            clicked => { root.layer-chosen(index); keys.focus(); }
-                        }
+                    if root.in-hand: Text {
+                        text: root.hand-name;
+                        color: Theme.ink;
+                        overflow: elide;
                     }
-
-                    if root.blend >= 0: Rectangle { height: 4px; }
-                    if root.blend >= 0: Label {
+                    if root.in-hand && root.blend >= 0: Label {
                         text: "BLEND · " + root.blends[root.blend].to-uppercase();
                     }
-                    if root.blend >= 0: HorizontalLayout {
+                    if root.in-hand && root.blend >= 0: HorizontalLayout {
                         spacing: 4px;
                         for _[index] in root.blends: ZButton {
                             text: root.initials[index];
                             active: index == root.blend;
                             clicked => { root.blend-chosen(index); keys.focus(); }
                         }
+                    }
+                    if root.in-hand: ZSlider {
+                        label: "Opacity";
+                        value <=> root.hand-opacity;
+                        minimum: 0;
+                        maximum: 100;
+                        integer: true;
+                        changed(value) => { root.opacity-changed(value); }
+                        released => { root.opacity-released(); keys.focus(); }
                     }
                 }
             }
@@ -478,7 +463,7 @@ export component App inherits AppWindow {
         // The Keys sheet: every binding, modal; a click anywhere closes it.
         if root.keys-open: ZKeysSheet {
             rows: root.key-rows;
-            note: "New has no key: it ends the piece, and asks twice if it isn't saved. Esc or a click closes this.";
+            note: "No undo: Enter, Import and Save commit the picture in hand for good. New has no key: it ends the piece, and asks twice if it isn't saved. Esc or a click closes this.";
             closed => { root.keys-open = false; keys.focus(); }
         }
     }

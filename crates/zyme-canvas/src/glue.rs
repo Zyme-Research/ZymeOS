@@ -406,12 +406,16 @@ macro_rules! studio_glue {
     ($app:ident, $studio:ty, $name:literal, $slug:expr) => {
         /// The app's own settings file, beside `io.json`; none without a
         /// home folder.
+        // Promise has no Clip to canvas: its edge crops at the commit ([202]).
+        #[allow(dead_code)]
         fn settings_file(studio: &$studio) -> Option<::std::path::PathBuf> {
             studio.io.as_ref().and_then(|io| ::zyme_io::settings::beside(io.config().file(), $slug))
         }
 
         /// Clip to canvas as the app left it last ([150]): on unless its
         /// settings file says off.
+        // Promise has no Clip to canvas: its edge crops at the commit ([202]).
+        #[allow(dead_code)]
         fn recall_clip(studio: &mut $studio) {
             studio.canvas.clip = settings_file(studio).as_deref().is_none_or($crate::clip::remembered);
         }
@@ -419,6 +423,8 @@ macro_rules! studio_glue {
         /// Clip to canvas flipped, by its key (C), the options bar's button
         /// or Z's Image menu, all with any tool in hand, and written to the
         /// app's settings file at once.
+        // Promise has no Clip to canvas: its edge crops at the commit ([202]).
+        #[allow(dead_code)]
         fn toggle_clip(studio: &mut $studio) {
             studio.canvas.clip = !studio.canvas.clip;
             let Some(file) = settings_file(studio) else { return };

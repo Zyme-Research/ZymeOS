@@ -1,11 +1,20 @@
-//! Promise: a collage tool with no undo (`apps/promise.md`). Pictures drop in
-//! blind from its input folder (`~/Zyme` unless it's set elsewhere in
-//! its settings, which are its entry in the central `io.json`) as layers; blur, noise, erase, smudge and warp work
-//! them, as often as you like. Nothing can be taken back.
+//! Promise: Z's destructive companion, with no undo (`apps/promise.md`).
+//! There's no layer stack: a picture in hand over a ground, the ground
+//! everything already committed as one layer of pixels. Pictures come in
+//! blind from its input folder (`~/Zyme` unless it's set elsewhere in its
+//! settings, which are its entry in the central `io.json`); the next one in
+//! commits the last, as Enter and Save do, and Delete throws it away. Blur,
+//! noise, erase, smudge and warp work the picture in hand, and with nothing
+//! in hand the brushes work the ground. Nothing can be taken back.
 //!
 //! The canvas is `zyme-canvas`: the camera, the layers and their flatten,
-//! the brushes, warp, resizing and the gestures. Promise adds its opinion on
-//! top: its tools and their letters (`tools`), the blind import, its key table (`keys`) and its window (`ui/app.slint`).
+//! the brushes, warp, resizing and the gestures. The ground is a plain layer
+//! of it, the canvas's size, under the picture in hand; a commit is its
+//! Flatten image, which bakes the picture's blend and opacity in through
+//! `zyme-format`'s compositing and crops what hangs off the canvas. Promise
+//! adds its opinion on top: its tools and their letters (`tools`), the blind
+//! import, the hand and the ground, its key table (`keys`) and its window
+//! (`ui/app.slint`).
 
 mod keys;
 mod tools;
@@ -18,8 +27,8 @@ use std::time::Duration;
 use futures_channel::oneshot;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use zyme_canvas::piece;
-use zyme_canvas::{Canvas, Pressed, Unlimited};
-use zyme_format::Blend;
+use zyme_canvas::{Canvas, Merge, Pressed, Unlimited};
+use zyme_format::{Blend, Layer, RgbaImage};
 use zyme_io::{AppIo, Config, Draw};
 
 use keys::{Action, Context};
@@ -38,6 +47,9 @@ const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend
 /// Every piece's size, in pixels: 4:5, 1600 × 2000, always. One of
 /// Promise's limits (`apps/promise.md`); Z's canvas is any size.
 const SIZE: (u32, u32) = (1600, 2000);
+
+/// The ground's name: everything committed, one layer the canvas's size.
+const GROUND: &str = "Ground";
 
 /// Promise's name in the central input/output config.
 const SLUG: &str = "promise";
@@ -58,6 +70,9 @@ struct Studio {
     asking_where: bool,
     /// New was pressed once on an unsaved piece.
     confirm_new: bool,
+    /// No picture has landed in this piece yet: the first starts it from a
+    /// fit.
+    blank: bool,
     status: String,
 }
 
@@ -77,20 +92,31 @@ enum Then {
 
 impl Studio {
     fn new(io: Option<AppIo>) -> Studio {
+        let mut canvas = Canvas::new(&Tool::ALL, Unlimited, SIZE);
+        lay_ground(&mut canvas);
         Studio {
-            canvas: Canvas::new(&Tool::ALL, Unlimited, SIZE),
+            canvas,
             io,
             draw: Draw::new(),
             importing: false,
             asking_where: false,
             confirm_new: false,
+            blank: true,
             status: String::new(),
         }
+    }
+
+    /// A picture is in hand: the layer over the ground.
+    fn in_hand(&self) -> bool {
+        self.canvas.piece.doc.layers.len() > 1
     }
 
     /// A press in the view at the screen point (`x`, `y`): a pan, a brush
     /// resize, or the tool's (`Canvas::pointer_down`).
     fn pointer_down(&mut self, x: f32, y: f32, control: bool) {
+        if self.empty_handed(control) {
+            return;
+        }
         if let Some(pressed) = self.canvas.pointer_down(x, y, control) {
             self.pressed(pressed);
         }
@@ -99,8 +125,72 @@ impl Studio {
     /// A press on the canvas at (`x`, `y`), for the tool in hand.
     #[cfg(test)]
     fn press(&mut self, x: f32, y: f32) {
+        if self.empty_handed(false) {
+            return;
+        }
         let pressed = self.canvas.press(x, y);
         self.pressed(pressed);
+    }
+
+    /// Move and Warp act on the picture in hand alone, never the ground: with
+    /// nothing in hand a press of theirs (not a pan) does nothing, and says
+    /// so. True if it stopped the press.
+    fn empty_handed(&mut self, control: bool) -> bool {
+        let tool = self.canvas.tool();
+        let stopped = !self.in_hand() && matches!(tool, Tool::Move | Tool::Warp) && !control && !self.canvas.hand_out();
+        if stopped {
+            self.confirm_new = false;
+            self.status = format!("Nothing in hand to {}.", tool.name().to_lowercase());
+        }
+        stopped
+    }
+
+    /// The picture in hand merged into the ground, its blend mode and
+    /// opacity baked and what hangs off the canvas cropped (Flatten image),
+    /// leaving nothing in hand. Not during a press. True if it committed.
+    fn commit(&mut self) -> bool {
+        if !self.in_hand() || !self.canvas.merge(Merge::Flatten) {
+            return false;
+        }
+        self.canvas.piece.rename_layer(0, GROUND);
+        true
+    }
+
+    /// Enter, or the Commit button: commits, and says so.
+    fn enter(&mut self) {
+        if self.canvas.pressing() {
+            return;
+        }
+        self.confirm_new = false;
+        self.status = if self.commit() { "Committed to the ground." } else { "Nothing in hand to commit." }.to_owned();
+    }
+
+    /// Delete: the picture in hand thrown away for good, leaving nothing in
+    /// hand. Not during a press.
+    fn throw_away(&mut self) {
+        if self.canvas.pressing() {
+            return;
+        }
+        self.confirm_new = false;
+        if !self.in_hand() {
+            self.status = "Nothing in hand to throw away.".to_owned();
+        } else if self.canvas.delete_layers() {
+            self.status = "Thrown away.".to_owned();
+        }
+    }
+
+    /// A picture read for Import lands in hand, the one there committed
+    /// first. A press still under way when it arrives is let go first, so
+    /// the commit can be made.
+    fn land(&mut self, name: String, pixels: RgbaImage, derived_from: String) {
+        if self.canvas.pressing() {
+            self.canvas.pointer_up();
+        }
+        if self.in_hand() && !self.commit() {
+            self.status = format!("Couldn't commit the picture in hand: {name} wasn't placed.");
+            return;
+        }
+        self.canvas.piece.place(name, pixels, derived_from);
     }
 
     /// A press reached the tool: it says why nothing started. Only a missing
@@ -167,14 +257,19 @@ impl Studio {
                     Then::Nothing
                 }
             }
-            Action::Clip => {
-                toggle_clip(self);
+            Action::Commit => {
+                self.enter();
+                Then::Show
+            }
+            Action::ThrowAway => {
+                self.throw_away();
                 Then::Show
             }
             Action::Import => Then::Import,
-            // A warp or a resize being dragged has its preview standing in
-            // the layer, and a save reads the layer: it waits for the release.
-            Action::Save | Action::SaveAs if self.canvas.previewing() => Then::Nothing,
+            // Save commits first, and a commit waits for the press to be let
+            // go (a warp or a resize being dragged also has its preview
+            // standing in the layer): it waits for the release.
+            Action::Save | Action::SaveAs if self.canvas.pressing() => Then::Nothing,
             Action::Save => Then::Save(false),
             Action::SaveAs => Then::Save(true),
         }
@@ -212,9 +307,36 @@ impl Studio {
             return;
         }
         self.canvas.clear(SIZE);
+        lay_ground(&mut self.canvas);
         self.confirm_new = false;
+        self.blank = true;
         self.status = String::new();
     }
+}
+
+/// A new piece's ground: one clear layer the canvas's size, worked on while
+/// nothing's in hand. Laid straight into the document, so the piece isn't
+/// unsaved for it.
+fn lay_ground(canvas: &mut Canvas<Tool>) {
+    let (width, height) = canvas.piece.size();
+    canvas.piece.doc.layers.push(Layer::new(GROUND, RgbaImage::new(width, height)));
+    canvas.piece.choose(0);
+}
+
+/// Save commits the picture in hand first (`apps/promise.md` §2), so the
+/// piece is written as one flattened layer, the ground. Not during a press.
+fn save_piece(app: &App, studio: &Rc<RefCell<Studio>>, ask: bool) {
+    {
+        let mut s = studio.borrow_mut();
+        if s.canvas.pressing() {
+            return;
+        }
+        if s.commit() {
+            redraw(app, &mut s.canvas);
+            show(app, &s);
+        }
+    }
+    save(app, studio, ask);
 }
 
 /// Puts everything but the canvas on screen.
@@ -238,44 +360,21 @@ fn show(app: &App, studio: &Studio) {
 
     app.set_can_import(!studio.importing);
 
-    let layers = &studio.canvas.piece.doc.layers;
-    let rows: Vec<LayerRow> = layers
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, layer)| LayerRow {
-            name: layer.props.name.as_str().into(),
-            blend: blend_name(layer.props.blend).into(),
-            current: studio.canvas.piece.current() == Some(index),
-        })
-        .collect();
-    app.set_layers(ModelRc::new(VecModel::from(rows)));
-    app.set_blend(
-        studio
-            .canvas
-            .piece
-            .layer()
-            .and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend))
-            .map_or(-1, |i| i as i32),
-    );
+    // The picture in hand, over the ground: its name, blend and opacity.
+    let hand = studio.canvas.piece.doc.layers.get(1);
+    app.set_in_hand(hand.is_some());
+    app.set_hand_name(hand.map_or("", |layer| layer.props.name.as_str()).into());
+    app.set_blend(hand.and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend)).map_or(-1, |i| i as i32));
+    app.set_hand_opacity(hand.map_or(100.0, |layer| (layer.props.opacity * 100.0).round()));
     show_lattice(app, &studio.canvas);
     show_grips(app, &studio.canvas);
     app.set_status(studio.status.as_str().into());
     show_folders(app, studio);
 }
 
-fn blend_name(blend: Blend) -> &'static str {
-    match blend {
-        Blend::Normal => "normal",
-        Blend::Multiply => "multiply",
-        Blend::Screen => "screen",
-        Blend::Darken => "darken",
-        Blend::Lighten => "lighten",
-    }
-}
-
-/// Draws a picture from the input folder blind, reads and scales it on a thread of
-/// its own (a `.zyme` piece flattened), and drops it in as the top layer.
+/// Draws a picture from the input folder blind, reads and scales it on a
+/// thread of its own (a `.zyme` piece flattened), and lands it in hand, the
+/// picture there committed to the ground first.
 fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
     let drawn = {
         let mut s = studio.borrow_mut();
@@ -316,9 +415,9 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
         match read {
             Ok(pixels) => {
                 // A fallback note from the draw stays; anything else clears.
-                s.canvas.piece.place(name, pixels, drawn.derived_from);
+                s.land(name, pixels, drawn.derived_from);
                 // The first picture of a piece starts it from a fit.
-                if s.canvas.piece.doc.layers.len() == 1 {
+                if std::mem::take(&mut s.blank) {
                     s.canvas.camera.fit();
                     show_camera(&app, &mut s.canvas);
                 }
@@ -355,8 +454,6 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let mut s = studio.borrow_mut();
-        // Clip to canvas as Promise left it ([150]), in promise.json.
-        recall_clip(&mut s);
         redraw(&app, &mut s.canvas);
         show(&app, &s);
         show_camera(&app, &mut s.canvas);
@@ -401,7 +498,7 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             match then {
                 Then::Import => import(&app, &studio),
-                Then::Save(ask) => save(&app, &studio, ask),
+                Then::Save(ask) => save_piece(&app, &studio, ask),
                 Then::Sheet(open) => app.set_keys_open(open),
                 Then::CloseSettings => app.set_settings_open(false),
                 Then::Show | Then::Nothing => {}
@@ -449,28 +546,48 @@ fn main() -> Result<(), slint::PlatformError> {
     // navigation keys going up, focus loss) and Shift and Alt held.
     wire_canvas(&app, &studio);
     {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_layer_chosen(move |row| {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            if s.canvas.stroking() {
-                return;
-            }
-            // Rows are top first; layers bottom first.
-            let count = s.canvas.piece.doc.layers.len();
-            if let Some(index) = usize::try_from(row).ok().filter(|&row| row < count).map(|row| count - 1 - row) {
-                s.canvas.piece.choose(index);
-            }
-            show(&app, &s);
-        });
-    }
-    {
+        // The blend of the picture in hand; the ground's is always Normal.
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_blend_chosen(move |index| {
             let Some(app) = weak.upgrade() else { return };
             let Some(&blend) = usize::try_from(index).ok().and_then(|i| BLENDS.get(i)) else { return };
             let mut s = studio.borrow_mut();
+            if !s.in_hand() || s.canvas.pressing() {
+                return;
+            }
             s.canvas.piece.set_blend(blend);
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
+    {
+        // The opacity of the picture in hand, live while it's dragged, as
+        // Z's slider.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_opacity_changed(move |value| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            if s.in_hand() && !s.canvas.pressing() && s.canvas.piece.adjust_opacity(value / 100.0) {
+                redraw(&app, &mut s.canvas);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_opacity_released(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.canvas.piece.settle_props();
+            show(&app, &s);
+        });
+    }
+    {
+        // The Commit button: what Enter does.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_commit(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.enter();
             redraw(&app, &mut s.canvas);
             show(&app, &s);
         });
@@ -487,7 +604,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_save(move || {
             if let Some(app) = weak.upgrade() {
-                save(&app, &studio, false);
+                save_piece(&app, &studio, false);
             }
         });
     }
@@ -495,7 +612,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_save_as(move || {
             if let Some(app) = weak.upgrade() {
-                save(&app, &studio, true);
+                save_piece(&app, &studio, true);
             }
         });
     }
@@ -508,16 +625,6 @@ fn main() -> Result<(), slint::PlatformError> {
             redraw(&app, &mut s.canvas);
             show(&app, &s);
             show_camera(&app, &mut s.canvas);
-        });
-    }
-    {
-        // The options bar's Clip button: what C does ([150]).
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_clip_toggled(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.key(Action::Clip);
-            show(&app, &s);
         });
     }
 
@@ -564,12 +671,25 @@ mod tests {
 
     fn studio_with_a_layer() -> Studio {
         let mut studio = Studio::new(None);
-        studio.canvas.piece.place(
-            "test".to_owned(),
-            RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])),
-            "test.png".to_owned(),
-        );
+        land(&mut studio, [90, 90, 90, 255], 200);
         studio
+    }
+
+    /// A `size`-pixel square of `colour` lands in hand, as an import does.
+    fn land(studio: &mut Studio, colour: [u8; 4], size: u32) {
+        studio.land("test".to_owned(), RgbaImage::from_pixel(size, size, image::Rgba(colour)), "test.png".to_owned());
+    }
+
+    /// The picture in hand put at `x` across the canvas, as Move would.
+    fn hand_at(studio: &mut Studio, x: i32) {
+        if let Some(layer) = studio.canvas.piece.layer_mut() {
+            layer.props.x = x;
+        }
+        studio.canvas.piece.touch(studio.canvas.piece.bounds());
+    }
+
+    fn ground(studio: &Studio) -> &Layer {
+        &studio.canvas.piece.doc.layers[0]
     }
 
     fn stroke(studio: &mut Studio, from: (f32, f32), to: (f32, f32)) {
@@ -584,33 +704,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch");
         (Config::at(dir.join("config/io.json"), dir.join("Zyme")), dir)
-    }
-
-    /// Clip to canvas ([150]): C flips it with any tool in hand, Move
-    /// leaves it be, and it's kept in `promise.json` across launches.
-    #[test]
-    fn clip_to_canvas_is_one_toggle_and_is_kept() {
-        let (config, dir) = scratch("clip");
-        let mut studio = Studio::new(Some(config.join(SLUG, true).0));
-        recall_clip(&mut studio);
-        assert!(studio.canvas.clip, "on by default");
-        let c = zyme_canvas::keys::KeyPress { text: "c".into(), ..Default::default() };
-        for tool in Tool::ALL {
-            assert!(studio.choose_tool(tool));
-            let before = studio.canvas.clip;
-            let action = keys::dispatch(&c, studio.context(false, false)).expect("C is taken");
-            assert_eq!(studio.key(action), Then::Show);
-            assert_eq!(studio.canvas.clip, !before, "C with {}", tool.name());
-        }
-        assert!(studio.choose_tool(Tool::Move));
-        assert!(studio.canvas.clip, "Move doesn't show what hangs off by itself");
-        assert_eq!(studio.key(keys::Action::Clip), Then::Show);
-        let file = zyme_io::settings::beside(config.file(), SLUG).expect("beside");
-        assert_eq!(file.file_name().and_then(|n| n.to_str()), Some("promise.json"));
-        let mut again = Studio::new(Some(config.join(SLUG, true).0));
-        recall_clip(&mut again);
-        assert!(!again.canvas.clip, "kept across launches");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -657,10 +750,10 @@ mod tests {
         assert_eq!(pixels.dimensions(), (40, 50));
         assert_eq!(pixels.get_pixel(0, 0), &image::Rgba([255, 255, 0, 255]), "blue turned to yellow");
         assert_eq!(pixels.get_pixel(20, 20), &image::Rgba([255, 0, 0, 255]));
-        studio.canvas.piece.place("old".to_owned(), piece::fit(pixels, SIZE), drawn.derived_from);
-        assert_eq!(studio.canvas.piece.doc.layers.len(), 1);
+        studio.land("old".to_owned(), piece::fit(pixels, SIZE), drawn.derived_from);
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 2, "the ground and the picture in hand");
         assert_eq!(
-            studio.canvas.piece.doc.layers[0].props.derived_from.as_deref(),
+            studio.canvas.piece.doc.layers[1].props.derived_from.as_deref(),
             Some(path.to_str().expect("utf-8"))
         );
     }
@@ -683,6 +776,8 @@ mod tests {
         studio.canvas.piece.unsaved = false;
         studio.new_piece();
         assert_eq!(studio.canvas.piece.size(), (1600, 2000));
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 1, "a clear ground, nothing in hand");
+        assert_eq!(ground(&studio).pixels().dimensions(), SIZE);
         assert_eq!(studio.canvas.camera.canvas(), (1600.0, 2000.0));
         let fitted = piece::fit(RgbaImage::new(4000, 4000), SIZE);
         assert_eq!(fitted.dimensions(), (1040, 1040), "65% of the narrower side");
@@ -754,19 +849,147 @@ mod tests {
         studio
     }
 
-    /// The preview stands in the layer while the node is dragged, so a save
-    /// then would keep it: Save waits for the release.
+    /// Save commits first, and a commit waits for a press to be let go
+    /// (while a node is dragged its preview stands in the layer, too): Save
+    /// waits for the release.
     #[test]
     fn save_waits_for_a_warp_to_land() {
         let mut studio = studio_at_zoom(0.4);
         let (x, y) = studio.canvas.piece.layer().map(|l| (l.props.x as f32, l.props.y as f32)).unwrap_or_default();
         studio.press(x, y);
-        assert_eq!(studio.key(Action::Save), Then::Save(false), "a node taken but not dragged");
+        assert_eq!(studio.key(Action::Save), Then::Nothing, "a node taken but not dragged");
         studio.canvas.moved(x - 30.0, y - 30.0);
         studio.canvas.frame();
         assert_eq!(studio.key(Action::Save), Then::Nothing);
         assert_eq!(studio.key(Action::SaveAs), Then::Nothing);
         studio.release();
         assert_eq!(studio.key(Action::Save), Then::Save(false));
+    }
+
+    /// A session of imports never holds more than the ground and the
+    /// picture in hand: each import commits the last, its blend and opacity
+    /// baked. Save commits and writes one flat layer with no lineage.
+    #[test]
+    fn imports_keep_two_layers_and_a_save_writes_one() {
+        let mut studio = Studio::new(None);
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 1, "the ground alone");
+        assert!(!studio.in_hand());
+        for colour in [[255, 255, 255, 255], [255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 0, 255]] {
+            land(&mut studio, colour, 200);
+            assert_eq!(studio.canvas.piece.doc.layers.len(), 2);
+            assert!(studio.in_hand());
+            assert_eq!(studio.canvas.piece.current(), Some(1), "the picture in hand is worked");
+        }
+        // Black at half opacity over the green committed under it.
+        assert!(studio.canvas.piece.adjust_opacity(0.5));
+        studio.canvas.piece.settle_props();
+        let (dir, path) = {
+            let dir = std::env::temp_dir().join(format!("zyme-promise-save-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("scratch");
+            let path = dir.join("piece.zyme");
+            (dir, path)
+        };
+        // What `save_piece` does before the save itself.
+        assert!(studio.commit());
+        studio.canvas.piece.save(Some(&path)).expect("saved");
+        let doc = piece::open(&path).expect("opened");
+        assert_eq!(doc.layers.len(), 1, "one flattened layer");
+        let layer = &doc.layers[0];
+        assert_eq!(layer.props.name, GROUND);
+        assert_eq!(layer.props.derived_from, None);
+        assert_eq!(layer.pixels().dimensions(), SIZE);
+        let middle = layer.pixels().get_pixel(800, 1000).0;
+        assert!((126..=129).contains(&middle[1]) && middle[0] == 0 && middle[3] == 255, "baked: {middle:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Enter commits the picture in hand; with nothing in hand it says so.
+    #[test]
+    fn enter_commits_the_picture_in_hand() {
+        let mut studio = studio_with_a_layer();
+        assert_eq!(studio.key(Action::Commit), Then::Show);
+        assert!(!studio.in_hand());
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 1);
+        assert_eq!(ground(&studio).pixels().get_pixel(800, 1000).0, [90, 90, 90, 255]);
+        assert_eq!(studio.status, "Committed to the ground.");
+        studio.key(Action::Commit);
+        assert_eq!(studio.status, "Nothing in hand to commit.");
+    }
+
+    /// Delete throws the picture in hand away for good, the ground as it
+    /// was; with nothing in hand it does nothing and says so.
+    #[test]
+    fn delete_throws_the_picture_in_hand_away() {
+        let mut studio = studio_with_a_layer();
+        assert_eq!(studio.key(Action::ThrowAway), Then::Show);
+        assert!(!studio.in_hand());
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 1);
+        assert_eq!(ground(&studio).props.name, GROUND);
+        assert_eq!(ground(&studio).pixels().get_pixel(800, 1000).0[3], 0, "nothing committed");
+        studio.canvas.piece.redraw();
+        let before = studio.canvas.piece.flat().clone();
+        studio.key(Action::ThrowAway);
+        assert_eq!(studio.status, "Nothing in hand to throw away.");
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 1);
+        studio.canvas.piece.redraw();
+        assert!(*studio.canvas.piece.flat() == before);
+    }
+
+    /// With nothing in hand Move and Warp have nothing to act on: a press
+    /// does nothing to the ground, and the status line says so.
+    #[test]
+    fn move_and_warp_need_a_picture_in_hand() {
+        let mut studio = studio_with_a_layer();
+        assert!(studio.commit());
+        for (tool, said) in [(Tool::Move, "Nothing in hand to move."), (Tool::Warp, "Nothing in hand to warp.")] {
+            assert!(studio.choose_tool(tool));
+            studio.press(800.0, 1000.0);
+            assert!(!studio.canvas.stroking(), "{}", tool.name());
+            assert_eq!(studio.status, said);
+            studio.canvas.drag(900.0, 1100.0);
+            studio.release();
+            assert_eq!(ground(&studio).pixels().get_pixel(800, 1000).0, [90, 90, 90, 255]);
+            assert_eq!((ground(&studio).props.x, ground(&studio).props.y), (0, 0));
+        }
+    }
+
+    /// With nothing in hand the brushes work the ground: Smudge carries one
+    /// committed picture across the seam into the other.
+    #[test]
+    fn a_brush_with_nothing_in_hand_smudges_across_the_seam() {
+        let mut studio = Studio::new(None);
+        land(&mut studio, [255, 0, 0, 255], 200);
+        hand_at(&mut studio, 600);
+        land(&mut studio, [0, 0, 255, 255], 200);
+        hand_at(&mut studio, 800);
+        assert!(studio.commit());
+        let seam = |studio: &Studio| (805..860).map(|x| ground(studio).pixels().get_pixel(x, 1000).0[0]).max();
+        assert_eq!(seam(&studio), Some(0), "pure blue past the seam");
+        assert!(studio.choose_tool(Tool::Smudge));
+        studio.press(760.0, 1000.0);
+        assert!(studio.canvas.stroking());
+        for step in 1..=20 {
+            studio.canvas.drag(760.0 + step as f32 * 5.0, 1000.0);
+        }
+        studio.release();
+        assert!(seam(&studio).is_some_and(|red| red > 0), "red carried into the blue");
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 1);
+        assert_eq!(ground(&studio).pixels().dimensions(), SIZE, "the ground stays the canvas's size");
+    }
+
+    /// The edge crops: what hangs off the canvas is gone at the commit.
+    #[test]
+    fn the_commit_crops_what_hangs_off() {
+        let mut studio = Studio::new(None);
+        land(&mut studio, [255, 0, 0, 255], 200);
+        hand_at(&mut studio, -100);
+        assert!(studio.commit());
+        let ground = ground(&studio);
+        assert_eq!((ground.props.x, ground.props.y), (0, 0));
+        assert_eq!(ground.pixels().dimensions(), SIZE, "nothing past the edge");
+        assert_eq!(ground.pixels().get_pixel(0, 1000).0, [255, 0, 0, 255]);
+        assert_eq!(ground.pixels().get_pixel(100, 1000).0[3], 0);
+        assert!(studio.canvas.clip, "no Clip to canvas to turn off");
     }
 }

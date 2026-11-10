@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [202] #336 — Promise: a picture in hand and a ground, in place of the layer stack (2026-11-10)
+What: Promise's piece is a ground (a clear canvas-sized layer) and at most one picture in hand over it; Import, Enter, a Commit button and Save merge the picture into the ground through Flatten image (blend and opacity baked, the overhang cropped), Delete throws it away, and Save writes one flat layer. The LAYERS list and Clip to canvas are gone. Closes #336.
+Where: feature/202-promise-hand-and-ground
+Choices:
+- The ground is a plain `zyme-canvas` layer, laid straight into a new piece's document, and the commit is `Canvas::merge(Merge::Flatten)` with its layer renamed Ground: nothing new in the canvas. `studio_glue!`'s clip helpers only gained `#[allow(dead_code)]`, so Z is untouched.
+- The commit's click is a Commit button beside Import in the top bar (dimmed with nothing in hand) until [204]; the status line says "Committed to the ground.", "Thrown away.", "Nothing in hand to commit." / "to throw away." / "to move." / "to warp.".
+- The right side's IN HAND shows the picture's name, its five blends and a 0–100 Opacity slider (Z's wiring: live, settled on release). Backspace throws away as Delete does, as in Z.
+- Save and Save As commit before the dialog and wait for any press to be let go (before, only a warp or resize preview held them); Save As keeps naming the bundle it came from as the piece's `derived_from`, the layer has none. A picture arriving mid-press lets that press go first so the commit can be made.
+- Bumped zyme-promise 0.13.0 → 0.14.0 (and its package description). Imports now land centred: the one they'd cascade from is committed by then. Not clicked through in a live window: the session was driven in tests.
+Files: crates/zyme-promise/{Cargo.toml,src/main.rs,src/keys.rs,ui/app.slint}, crates/zyme-canvas/src/{glue.rs,clip.rs}, Cargo.lock, apps/promise.md, core/canvas.md, components.md
+
 ## [201] #335 — Promise: no stroke budgets, no fading buttons (2026-11-10)
 What: Promise's stroke and import budgets are gone: every tool and Import work without limit, the tool bar shows each tool's key and name as Z's does, never fading or disabled, and New clears only the piece. Closes #335.
 Where: fix/201-promise-no-budgets
