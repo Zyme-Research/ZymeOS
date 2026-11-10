@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [214] #361 — Brush Designer: delete a brush of your own from the library (2026-11-10)
+What: a brush of your own goes to the trash from the designer's BRUSHES list (right-click ▸ Move to trash, or Delete on the open row), with no question; the list re-reads, the status line names it, and an open brush stays as unsaved work. Shipped brushes can't be. Closes #361.
+Where: fix/214-designer-delete-brush
+Choices:
+- Trash through `zyme_filing::ops::trash` (Files' and the desktop's own, the `trash` crate's freedesktop trash); `zyme-filing` has no UI toolkit and Z already links it, so Files isn't pulled in.
+- The entry is a `ZMenu` on the row, "Move to trash" with "Delete" as its hint, as on the desktop; greyed on a shipped row. Delete works on the selected row, which in the designer is the open one; the list takes the keys once a row is clicked.
+- A shipped row carries a muted mono "shipped" tag at its right; yours is any bundle directly in `zyme_brush::user_dir()`, everything else is shipped. Deleting a shipped one is refused in Rust too, with a status line.
+- An open brush deleted keeps its bundle path, so its pictures still resolve from the renderer's cache; saving copies a picture whose file has gone from that cache as a PNG, so saving it again (same name) puts it back.
+- Bumped zyme-brush-designer 0.4.0. Not run by hand in a window; the delete is tested headless against a scratch `XDG_DATA_HOME` trash.
+Files: crates/zyme-brush-designer/{Cargo.toml,src/main.rs,src/render.rs,ui/app.slint}, Cargo.lock, core/brush-format.md, components.md
+
 ## [211] #352 — Drives: plugging a drive in must not change who owns its top folder (10 November 2026)
 What: mounting a drive (the session's auto-mount and Files' click) now only asks udisks; no `sudo`, no `chown`. A Unix filesystem whose top folder the person can't write is marked **read-only** in DRIVES and said in the bottom bar when opened; **Make writable** in the drive's right-click menu chowns the top folder only when it looks freshly made, else says it belongs to another system. Closes #352.
 Where: fix/211-drives-no-chown

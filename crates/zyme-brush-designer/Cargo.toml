@@ -1,6 +1,6 @@
 [package]
 name = "zyme-brush-designer"
-version = "0.3.0"
+version = "0.4.0"
 description = "Zyme OS brush designer: builds greyscale brush masks from noise, images and shapes"
 edition.workspace = true
 license.workspace = true
@@ -19,6 +19,9 @@ serde_json.workspace = true
 # camera produce, WebP what the web does; a .zyme piece is flattened.
 image = { workspace = true, features = ["png", "jpeg", "webp"] }
 zyme-format.workspace = true
+# Deleting a brush of yours moves it to the trash, the way Files and the
+# desktop do; the shared half of Files, with no UI toolkit (Z links it too).
+zyme-filing.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

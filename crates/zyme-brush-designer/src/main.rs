@@ -118,7 +118,14 @@ impl Designer {
                 }
             };
             let cant = |e: &dyn std::fmt::Display| format!("can't copy {}: {e}", from.display());
-            let inside = if is_piece(&from) {
+            // A brush deleted while open: its pictures went to the trash with
+            // it, but the renderer still holds them as read.
+            let held = if from.exists() { None } else { self.renderer.picture(&from) };
+            let inside = if let Some(held) = held {
+                let inside = format!("{INPUTS}/{index}.png");
+                held.save(staging.join(&inside)).map_err(|e| cant(&e))?;
+                inside
+            } else if is_piece(&from) {
                 let inside = format!("{INPUTS}/{index}.png");
                 let flat = render::read_picture(&from)?;
                 flat.save(staging.join(&inside)).map_err(|e| cant(&e))?;
@@ -171,6 +178,25 @@ impl Designer {
     }
 }
 
+/// A brush of yours: a bundle directly in your brushes directory. Every
+/// other one the library lists is shipped with the image.
+fn is_yours(bundle: &Path, yours: Option<&Path>) -> bool {
+    yours.is_some_and(|yours| bundle.parent() == Some(yours))
+}
+
+/// Moves a brush of yours (`yours` is your brushes directory) to the trash,
+/// the way Files deletes, so it can be restored from there. Returns its name.
+/// A shipped brush is refused: it belongs to the image. One of yours that hid
+/// a shipped brush of the same file name lets the shipped one show again.
+fn trash_brush(bundle: &Path, yours: Option<&Path>) -> Result<String, String> {
+    let name = zyme_brush::load(bundle).map_or_else(|_| display_name(bundle), |brush| brush.manifest.name);
+    if !is_yours(bundle, yours) {
+        return Err(format!("{name} came with Zyme OS, so it can't be deleted"));
+    }
+    zyme_filing::ops::trash(&[bundle.to_owned()])?;
+    Ok(name)
+}
+
 /// The recipe's source and every combine step's source.
 fn sources_mut(recipe: &mut Recipe) -> impl Iterator<Item = &mut Source> {
     std::iter::once(&mut recipe.source).chain(recipe.steps.iter_mut().filter_map(|op| match op {
@@ -207,17 +233,21 @@ fn show(app: &App, designer: &mut Designer, structure: bool) {
     if structure {
         app.set_cards(ModelRc::new(VecModel::from(cards::cards(&designer.recipe))));
         designer.library = zyme_brush::list();
-        let names: Vec<SharedString> = designer
+        let yours = zyme_brush::user_dir();
+        let rows: Vec<BrushRow> = designer
             .library
             .iter()
-            .map(|path| path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default().into())
+            .map(|path| BrushRow {
+                name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default().into(),
+                yours: is_yours(path, yours.as_deref()),
+            })
             .collect();
         let current = designer
             .bundle
             .as_ref()
             .and_then(|bundle| designer.library.iter().position(|path| path == bundle))
             .map_or(-1, |index| index as i32);
-        app.set_brushes(ModelRc::new(VecModel::from(names)));
+        app.set_brushes(ModelRc::new(VecModel::from(rows)));
         app.set_current(current);
     }
 }
@@ -376,6 +406,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(dir) = d.library.get(at(index)).cloned() else { return };
             match d.open(&dir) {
                 Ok(name) => app.set_brush_name(name.into()),
+                Err(why) => app.set_status(why.into()),
+            }
+        })
+    });
+    // No question: it goes to the trash, so a slip is restored from there.
+    // An open brush deleted stays in the designer as unsaved work; saving
+    // it puts it back.
+    let h = handles.clone();
+    app.on_delete(move |index| {
+        h.apply(true, |app, d| {
+            let Some(bundle) = d.library.get(at(index)) else { return };
+            match trash_brush(bundle, zyme_brush::user_dir().as_deref()) {
+                Ok(name) => app.set_status(format!("moved {name} to the trash").into()),
                 Err(why) => app.set_status(why.into()),
             }
         })
@@ -734,6 +777,115 @@ mod tests {
         assert!(designer.mask[256 * 512 + 256] > 0.99);
         let saved = designer.save("Collage", &dir).expect("save");
         assert!(saved.join("inputs/0.png").is_file());
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// The data folders the delete tests use: a scratch `XDG_DATA_HOME` (your
+    /// brushes and the trash) and `XDG_DATA_DIRS` (the shipped brushes), set
+    /// once for the whole test process before anything is listed or trashed,
+    /// so the real brushes, the real trash and `/usr/share` are never
+    /// touched. It's under the temp folder, as the bundles trashed are, so
+    /// the `trash` crate puts them in this trash, not a per-disk one.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn scratch_data() -> &'static Path {
+        static DATA: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        DATA.get_or_init(|| {
+            let data = std::env::temp_dir().join(format!("zyme-brush-designer-data-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&data);
+            fs::create_dir_all(&data).expect("scratch data");
+            // SAFETY: set once, before any test reads them, and only ever to
+            // these values; nothing else in these tests reads the variables.
+            unsafe {
+                std::env::set_var("XDG_DATA_HOME", &data);
+                std::env::set_var("XDG_DATA_DIRS", data.join("system"));
+            }
+            data
+        })
+    }
+
+    /// A small bundle named `name` in `dir`, as `zyme_brush::save` writes it.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn small_brush(dir: &Path, name: &str) -> PathBuf {
+        let bundle = dir.join(format!("{}.{}", file_stem(name), zyme_brush::EXTENSION));
+        let brush = zyme_brush::Brush {
+            manifest: zyme_brush::Manifest {
+                zyme_brush: zyme_brush::VERSION,
+                name: name.to_owned(),
+                width: 4,
+                height: 4,
+                derived_from: None,
+            },
+            mask: zyme_brush::Mask { width: 4, height: 4, data: vec![u16::MAX; 16] },
+        };
+        zyme_brush::save(&bundle, &brush).expect("bundle");
+        bundle
+    }
+
+    /// The Done-when path: a brush of yours goes to the trash and is gone
+    /// from the library (and so from Z's Brushes menu, which lists the same);
+    /// yours hiding a shipped one lets it show again; a shipped one stays.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn yours_go_to_the_trash_and_shipped_ones_stay() {
+        let data = scratch_data();
+        let yours = zyme_brush::user_dir().expect("your brushes");
+        assert!(yours.starts_with(data), "the scratch folder, never the real one");
+        let shipped = small_brush(&data.join("system/zyme/brushes"), "Soft round");
+        let hiding = small_brush(&yours, "Soft round");
+        let torn = small_brush(&yours, "Torn Soft");
+        assert_eq!(zyme_brush::list(), [hiding.clone(), torn.clone()]);
+        assert!(is_yours(&torn, Some(&yours)) && !is_yours(&shipped, Some(&yours)));
+
+        assert_eq!(trash_brush(&torn, Some(&yours)), Ok("Torn Soft".to_owned()));
+        assert!(!torn.exists());
+        assert!(data.join("Trash/files/torn-soft.zb/mask.png").is_file(), "in the trash, whole");
+        let trashed = zyme_filing::ops::trashed().expect("the trash");
+        assert!(trashed.iter().any(|item| item.original_parent == yours && item.name == "torn-soft.zb"));
+        assert_eq!(zyme_brush::list(), std::slice::from_ref(&hiding));
+
+        assert_eq!(trash_brush(&hiding, Some(&yours)), Ok("Soft round".to_owned()));
+        assert_eq!(zyme_brush::list(), std::slice::from_ref(&shipped), "the shipped one shows again");
+
+        let refused = trash_brush(&shipped, Some(&yours)).expect_err("a shipped brush");
+        assert_eq!(refused, "Soft round came with Zyme OS, so it can't be deleted");
+        assert!(shipped.join("mask.png").is_file(), "the shipped one stays");
+        assert_eq!(zyme_brush::list(), [shipped]);
+    }
+
+    /// An open brush deleted stays as unsaved work: it renders on, its
+    /// pictures held as read, and saving it puts it back with them.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn an_open_brush_deleted_stays_as_unsaved_work() {
+        let Ok(renderer) = Renderer::new() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        scratch_data();
+        let dir = scratch("deleted-open");
+        let photo = dir.join("pulled.png");
+        pulled_picture(&photo);
+        let mut designer = fresh(renderer);
+        cards::set_file(&mut designer.recipe, 0, &photo);
+        assert!(designer.render().is_empty());
+        let yours = dir.join("yours");
+        let saved = designer.save("Pulled", &yours).expect("save");
+        // The window re-renders after a save, reading the bundle's copy.
+        assert!(designer.render().is_empty());
+        let mask = designer.mask.clone();
+
+        assert_eq!(trash_brush(&saved, Some(&yours)), Ok("Pulled".to_owned()));
+        assert!(!saved.exists());
+        assert!(designer.render().is_empty(), "its picture is still held");
+        assert_eq!(designer.mask, mask);
+        let again = designer.save("Pulled", &yours).expect("saved again");
+        assert_eq!(again, saved);
+        assert!(saved.join("inputs/0.png").is_file(), "its picture saved back in");
+        let Designer { renderer, .. } = designer;
+        let mut reopened = fresh(renderer);
+        reopened.open(&saved).expect("open");
+        assert!(reopened.render().is_empty());
+        assert_eq!(reopened.mask, mask);
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 

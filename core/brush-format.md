@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [brush-designer, file-format, design-system]
-updated: 2026-11-09
+updated: 2026-11-10
 ---
 
 # Brush format
@@ -64,6 +64,7 @@ A Zyme brush is a **mask**: a greyscale image saying where, and how strongly, a 
 
 - **Two homes for the code.** A small `zyme-brush` crate holds the format: types, load and save, and the mask as a greyscale buffer, with no GPU. Every app links it. The recipe renderer (the "simple shader tool": wgpu passes per step) lives in the brush designer. *Apps that only use brushes shouldn't carry a shader engine.*
 - **Where brushes live:** shipped brushes in `/usr/share/zyme/brushes/`, your own in `~/.local/share/zyme/brushes/`, read in XDG priority order, like the shell reads apps. Yours hide a shipped one of the same file name, so a shipped brush opened in the designer and saved under its own name becomes your copy.
+- **The designer's library** *([214], #361)*: BRUSHES lists every bundle `zyme_brush::list()` finds, a shipped one tagged `shipped` in muted mono at the row's right. A brush of yours (a bundle directly in `zyme_brush::user_dir()`) is deleted from its row: right-click ▸ **Move to trash** (greyed on a shipped row), or Delete once a row is clicked (the selected row is the open brush). No question: it goes to the freedesktop trash through `zyme_filing::ops::trash`, as Files and the desktop delete, so a slip is restored from Files' Trash. The list re-reads and the status line says `moved <name> to the trash`; deleting your copy of a shipped brush's file name shows the shipped one again. A shipped brush is refused in Rust too ("… came with Zyme OS, so it can't be deleted"): `/usr/share` is the image's. A brush deleted while open stays in the designer as unsaved work, its name kept and its pictures held as the renderer read them, so saving it puts it back. Z needs nothing: its Brushes menu re-reads on opening, and a tip whose bundle went is Round ([185]).
 - **A starter set ships** *([186], #317)*: eight bundles in `crates/zyme-brush-designer/brushes/`, installed by the designer's package to `/usr/share/zyme/brushes/` (no package of its own). Each is a manifest, a 16-bit mask and its recipe, built only from `shape` and `noise` sources and the operations, so each reopens and changes in the designer: Soft round, Hard round, Flat ellipse (shapes), Fine grain, Coarse speckle (noise thresholded), Soft cloud (Perlin fBm levelled), Torn edge (a hard round warped twice, coarse then fine) and Streak (a long thin ellipse warped and multiplied by noise). All 512 × 512. *The masks are the renderer's, never drawn by hand:* `zyme-brush-designer --render <recipe.json> <out.zb>` renders a recipe with no window and writes the bundle, naming it after the file (`torn-edge.zb` → "Torn edge") unless the bundle already has a name. To change one, edit its `recipe.json` (or design it in the app and copy the recipe in) and run `--render brushes/x.zb/recipe.json brushes/x.zb`. A test re-renders every shipped recipe and checks the stored mask is what it gives (mean difference under 0.2%, for another GPU's rounding; skipped with no adapter); another loads each with `zyme_brush::load` and checks its manifest against its mask. The author may swap any of them for their own designs by replacing the bundle.
 
 ## 4. Open questions

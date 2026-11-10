@@ -7037,7 +7037,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-brush-designer"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "image",
  "pollster 1.0.1",
@@ -7048,6 +7048,7 @@ dependencies = [
  "wgpu",
  "zyme-app",
  "zyme-brush",
+ "zyme-filing",
  "zyme-format",
 ]
 

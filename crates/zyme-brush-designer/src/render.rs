@@ -143,6 +143,12 @@ impl Renderer {
         Ok(Renderer { device, queue, layout, pipelines, unused, pictures: HashMap::new(), placed: HashMap::new() })
     }
 
+    /// A picture as it was read when last rendered, if it was: what a brush
+    /// deleted while open still saves its pictures from.
+    pub fn picture(&self, path: &Path) -> Option<&image::DynamicImage> {
+        self.pictures.get(path)
+    }
+
     /// Renders `recipe`. `bundle` is the brush's directory, for image sources
     /// saved relative to it.
     pub fn render(&mut self, recipe: &Recipe, bundle: Option<&Path>) -> Render {
