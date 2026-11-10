@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux, mac, windows
 connects: [distro, files, app-template, drag-and-drop, thumbnails, design-system]
-updated: 2026-11-06
+updated: 2026-11-10
 ---
 
 # Shell
@@ -26,7 +26,8 @@ updated: 2026-11-06
 - **Power off and Restart, in the start menu** ([151], #253, 0.11.0): a Power section at its bottom, under its own line, in the Linux session only (`--panels`; the window shape is the contained world and the dev view, where they'd end the host). **No Log out:** one person per machine, the default user `user`. Each item first shows a confirm sheet in the list's place ("Power off? Open windows will close.", the action and Cancel; Enter confirms, Esc and Cancel back out to the menu). Confirmed, the menu closes, every window gets the usual close request through `wlr-foreign-toplevel-management` (so Z, with an unsaved piece, asks to save), and once none is left the shell runs `systemctl poweroff` or `systemctl reboot`, which logind allows the active local user with no password (`src/power.rs`). *Windows that stay open after 60 s mean an app's prompt was cancelled or the app ignores the request; the shell then gives up, saying so on stderr, rather than end unsaved work.* Checked in `zvm live` ([159], #266, `core/distro.md` §7): both work with no windows and with Z unsaved, where Z's sheet appears and Cancel keeps it open.
 - **An app's `.desktop` name is its `app_id`** (or its `StartupWMClass`, since 0.9.1), so windows match their glyphs.
 - **A full-width taskbar in the shape of Windows 10's,** 44px, the Zyme logo as the start button at bottom left. **Nothing is pinned:** a cell exists only while its app has a window.
-- **The taskbar follows the compositor's window list** (`wlr-foreign-toplevel-management`): one cell per app, the rule marking focus, a click focusing the app's newest window. Where the protocol is missing (macOS, Windows, X11) it tracks the processes the shell started. *The contained world has no compositor, so it needs that path anyway.*
+- **The taskbar follows the compositor's window list** (`wlr-foreign-toplevel-management`): one cell per app, the rule marking focus, a click focusing the app's newest window. Where the protocol is missing (macOS, Windows, X11) it tracks the processes the shell started. *The contained world has no compositor, so it needs that path anyway.* In the Linux session it shows **only the current workspace's windows**, read from Wayfire's IPC instead (below); the window list stays for Power off's closing.
+- **Five workspaces, in the Linux session** ([191], #323). Wayfire runs a 5 × 1 grid, Super+1–5 going to one and Shift+Super+1–5 taking the focused window along (`core/distro.md`). The top bar's five micro cells show them: the current one boxed in ink, those holding a window muted, empty ones at 40%; a hover boxes a cell in the line, and a click switches to it. Alt+Tab reaches only the current workspace's windows (Wayfire's `fast-switcher` does that itself). **How the shell knows:** Wayfire's IPC socket (`$WAYFIRE_SOCKET`, the `ipc` and `ipc-rules` plugins), in `src/workspaces.rs`, the Wayfire-only part of the platform layer. One connection is subscribed to the events that can move a window between workspaces, switch the workspace or move focus (`view-mapped`, `-unmapped`, `-focused`, `-app-id-changed`, `-workspace-changed`, `-set-output`, `wset-workspace-changed`, `output-added`, `-removed`; not `view-geometry-changed`, which fires on every frame of a drag), and each one makes the shell read everything again on a second connection: `get-focused-output` (the current workspace, the grid, the output's width) and `list-views`. A window is on the workspace its middle is on (its geometry is relative to the current workspace, the others a screen apart), clamped to the grid; a sticky one is on every workspace and marks none. A cell clicked sends `vswitch/set-workspace`, a taskbar cell `window-rules/focus-view` with the app's newest window on the current workspace, each on a short connection of its own off the UI thread. *Wayfire's IPC rather than `ext-workspace-v1`, which Wayfire 0.9 doesn't offer, and rather than matching foreign-toplevel handles to workspaces, which that protocol can't tell. Read everything again rather than keep a running tally: a handful of windows is a few kilobytes of JSON, and it can't drift.* Where there's no socket (Hyprland on the dev host, the window shape, the contained world) the cells stay 1 and none, a click does nothing, and the taskbar shows every window as before. Checked by tests (the socket's framing, a stand-in Wayfire on a socket pair, which workspace a window lands on, the bar's clicks); the method and event names are trixie's (wayfire 0.9.0-5's sources), but not yet seen in a running session.
 - **Desktop language v0** (the Paper file *ZymeOS Desktop Design*): ground `#1A1A1A`, ink `#E9E9E3`, one 1px line, zero radius, interaction on the border, one alarm hue `#A9FF00`.
 - **The desktop never overwrites,** through `zyme_filing::ops`, as Files doesn't. **The launcher and the Trash are never renamed, copied or trashed.**
 - **Hold Ctrl before dragging to copy** (#44). *wlroots tells no client about keys during a Wayland drag, so Ctrl pressed mid-drag can't be seen* (`core/drag-and-drop.md` §2).
@@ -43,8 +44,8 @@ updated: 2026-11-06
 
 - All panels go on one output; one set per monitor comes later. Settings ▸ Displays already records which output is primary (`settings.json`'s `displays.primary`, [145]) for the bars to follow, but the shell doesn't read it yet.
 - Whether a user can ever pin an app, and where the bin (the Composter's door) lives.
+- The workspace cells and the taskbar follow the focused output's workspaces; with a second monitor, its windows and workspaces aren't shown (as the bars, which go on one output).
 - Clicking the focused app's cell does nothing yet (Windows minimises); no close from the taskbar.
-- The top bar's workspaces are static cells; the compositor runs one workspace.
 - **Ctrl doesn't make a copy under Wayfire** for drops from a file manager (`core/drag-and-drop.md` §4).
 - The window shape takes no drops (winit has none on Wayland).
 - The shutdown ritual: the machine's own way of ending a session, distinct from quitting. The plain Power off and Restart (§2) ship now; a ritual can wrap them later.
@@ -65,13 +66,13 @@ updated: 2026-11-06
 
 ## 7. MVP
 
-**As shipped: `zyme-shell` 0.10.0, in `zyme-desktop`.**
+**As shipped: `zyme-shell` 0.12.0, in `zyme-desktop`.**
 
 - **Wallpaper.** Zyme's own picture (`ui/assets/wallpaper.png`, `cover`) until Settings ▸ Background sets a picture (fitted Fill, Fit, Centre or Tile) or a plain colour; it follows `settings.json` live (0.10.0).
 
 - **Start menu.** A 380px panel standing on the taskbar at bottom left, opened by the logo or Ctrl+Space, Up/Down/Enter to pick, typing filters; an overlay surface holding the keyboard while open. In the session, POWER at its bottom: Power off and Restart, each asked first (§2).
-- **Top bar.** 44px: workspace micro cells (static) and the mono clock, in local time: a zone set in Settings ▸ Date & Time shows within a second, with no restart (chrono re-reads `/etc/localtime` when it changes).
-- **Taskbar.** One cell per app with an open window, two-letter mono glyphs, the focused app marked by a 3px rule, a hover tag above.
+- **Top bar.** 44px: five workspace micro cells (the current boxed, those with windows muted, the rest faded; a click switches, in the session) and the mono clock, in local time: a zone set in Settings ▸ Date & Time shows within a second, with no restart (chrono re-reads `/etc/localtime` when it changes).
+- **Taskbar.** One cell per app with an open window (in the session, on the current workspace), two-letter mono glyphs, the focused app marked by a 3px rule, a hover tag above.
 - **Desktop icons.** The launcher first (Files' glyph `Fi`, labelled Files; Open runs `zyme-files ~/Zyme`; saved under `"library"` in the layout, an old `"pool"` cell read in its place), the Trash after it (a hairline bin, empty or full; Open runs `zyme-files --trash`; Empty trash asked first), then the platform's Desktop folder (`~/Desktop` or the XDG user dir, dot-files hidden) on a snapping grid of 104px cells (96px tiles, 24px margin). Thumbnails from `zyme-thumbs`, a folder glyph, or the kind as type.
 - **Arranging.** Icons drag where you want them (a selection moves together, keeping its shape) and snap to the nearest free cell; they never overlap. A saved cell off a smaller screen is drawn at the nearest free one that fits. A band on bare wallpaper selects (Ctrl adds).
 - **Moving files.** Dragging onto a folder lights it and moves into it (Ctrl held before dragging copies); onto the Trash, to the trash. A folder into itself is refused; across disks it copies then deletes.
@@ -89,6 +90,7 @@ updated: 2026-11-06
 - Files opens pictures in Look and text in mousepad through `zyme_filing::opener` (#184); `StartupWMClass` read as the app's id (0.9.1).
 - The wallpaper follows Settings ▸ Background (#222, 0.10.0).
 - Power off and Restart in the start menu, asked first, windows closed first (#253, 0.11.0).
+- Five workspaces: the top bar's cells live and clickable, the taskbar on the current workspace, through Wayfire's IPC (#323, 0.12.0).
 - Measured: ~340 MB resident in panels mode against ~200 MB windowed (debug build, 13 October 2026); a release build on a Pi is the real number.
 
 ## 8. Connects to

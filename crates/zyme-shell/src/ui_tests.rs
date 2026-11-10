@@ -349,3 +349,31 @@ fn power_off_and_restart_ask_first() {
     key(Key::Return);
     assert_eq!(*asked.borrow(), ["reboot", "poweroff"]);
 }
+
+/// The top bar's workspace cells: 22px each, 3px apart, 16px in, centred in
+/// the 44px bar. A click on one asks Rust to switch to it, by its number.
+#[test]
+fn a_workspace_cell_clicked_asks_for_that_workspace() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    state.set_workspace(1);
+    state.set_occupied(ModelRc::new(VecModel::from(vec![true, false, true, false, false])));
+
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&asked);
+    state.on_switch_workspace(move |number| log.borrow_mut().push(number));
+
+    let cell = |number: u8| 16.0 + f32::from(number - 1) * 25.0 + 11.0;
+    for number in [3, 5, 1] {
+        press(&ui, cell(number), 22.0);
+        release(&ui, cell(number), 22.0);
+    }
+    assert_eq!(*asked.borrow(), [3, 5, 1]);
+
+    // Past the fifth cell there's none.
+    press(&ui, cell(6) + 4.0, 22.0);
+    release(&ui, cell(6) + 4.0, 22.0);
+    assert_eq!(asked.borrow().len(), 3);
+}

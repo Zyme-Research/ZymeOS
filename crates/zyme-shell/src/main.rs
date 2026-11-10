@@ -19,6 +19,8 @@ mod toplevels;
 #[cfg(test)]
 mod ui_tests;
 mod wallpaper;
+#[cfg(target_os = "linux")]
+mod workspaces;
 
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
@@ -40,6 +42,7 @@ use apps::AppInfo;
 use desktop::{Icons, Open};
 use power::{Power, Step};
 use toplevels::{Window, WindowList};
+use workspaces::Workspaces;
 use zyme_filing::clipboard::Clipboard;
 use zyme_filing::ops::Paste;
 use zyme_thumbs::Thumbnailer;
@@ -74,6 +77,28 @@ mod toplevels {
     }
 
     pub fn watch(_on_change: impl Fn(Vec<Window>) + Send + 'static) -> Option<WindowList> {
+        None
+    }
+}
+
+/// Workspaces are the Linux session's compositor's (`workspaces.rs`); the
+/// contained world has none.
+#[cfg(not(target_os = "linux"))]
+mod workspaces {
+    pub struct Shown {
+        pub current: usize,
+        pub occupied: [bool; 5],
+        pub windows: Vec<super::Window>,
+    }
+
+    pub struct Workspaces;
+
+    impl Workspaces {
+        pub fn switch(&self, _index: usize) {}
+        pub fn activate(&self, _app_id: &str) {}
+    }
+
+    pub fn watch(_on_change: impl Fn(Shown) + Send + 'static) -> Option<Workspaces> {
         None
     }
 }
@@ -299,6 +324,9 @@ struct Shell {
     children: RefCell<Vec<(SharedString, Child)>>,
     /// The compositor's window list; without it the taskbar follows `children`.
     windows: Option<WindowList>,
+    /// The compositor's workspaces (Wayfire's); with them the taskbar shows
+    /// the current workspace's windows and focuses through them.
+    workspaces: Option<Workspaces>,
     focused: RefCell<SharedString>,
     /// The icons on the wallpaper.
     desktop: RefCell<Icons>,
@@ -614,10 +642,26 @@ impl Shell {
     // With the window list, the compositor moves focus and reports it back;
     // without it, the rule just moves.
     fn activate(&self, id: &SharedString) {
-        match &self.windows {
-            Some(windows) => windows.activate(id),
-            None => self.set_focused(id),
+        match (&self.workspaces, &self.windows) {
+            (Some(workspaces), _) => workspaces.activate(id),
+            (None, Some(windows)) => windows.activate(id),
+            (None, None) => self.set_focused(id),
         }
+    }
+
+    /// A top-bar cell clicked: workspace `number`, from 1. Wayfire reports
+    /// the switch back, and the bar follows that.
+    fn switch_workspace(&self, number: i32) {
+        if let (Some(workspaces), Some(index)) = (&self.workspaces, usize::try_from(number - 1).ok()) {
+            workspaces.switch(index);
+        }
+    }
+
+    fn workspaces_changed(&self, current: i32, occupied: ModelRc<bool>) {
+        self.surfaces.each(|state| {
+            state.set_workspace(current);
+            state.set_occupied(occupied.clone());
+        });
     }
 
     fn windows_changed(&self, cells: ModelRc<AppEntry>, focused: &SharedString) {
@@ -794,6 +838,12 @@ impl Shell {
             state.on_windows_changed(move |cells, focused| {
                 with(&shell, |shell| shell.windows_changed(cells, &focused));
             });
+            let shell = Rc::downgrade(self);
+            state.on_switch_workspace(move |number| with(&shell, |shell| shell.switch_workspace(number)));
+            let shell = Rc::downgrade(self);
+            state.on_workspaces_changed(move |current, occupied| {
+                with(&shell, |shell| shell.workspaces_changed(current, occupied));
+            });
         });
     }
 }
@@ -855,9 +905,26 @@ fn main() -> Result<(), PlatformError> {
     #[cfg(unix)]
     toggle_start_on_signal(hop.clone());
 
-    // The taskbar follows the compositor's window list when there is one.
+    // In the session the taskbar shows the current workspace's windows, from
+    // Wayfire's IPC; elsewhere it follows the compositor's window list when
+    // there is one. The window list stays for Power off's closing either way.
+    let apps = Arc::clone(&registry);
+    let posting = hop.clone();
+    let workspaces = workspaces::watch(move |shown| {
+        let (cells, focused) = taskbar(&apps, &shown.windows);
+        let current = i32::try_from(shown.current + 1).unwrap_or(1);
+        let occupied = shown.occupied;
+        posting.post(move |state| {
+            state.invoke_windows_changed(ModelRc::new(VecModel::from(cells)), focused);
+            state.invoke_workspaces_changed(current, ModelRc::new(VecModel::from(occupied.to_vec())));
+        });
+    });
+    let follow_windows = workspaces.is_none();
     let apps = Arc::clone(&registry);
     let windows = toplevels::watch(move |windows| {
+        if !follow_windows {
+            return;
+        }
         let (cells, focused) = taskbar(&apps, &windows);
         hop.post(move |state| state.invoke_windows_changed(ModelRc::new(VecModel::from(cells)), focused));
     });
@@ -890,6 +957,7 @@ fn main() -> Result<(), PlatformError> {
         running: Rc::default(),
         children: RefCell::default(),
         windows,
+        workspaces,
         focused: RefCell::default(),
         desktop: RefCell::new(icons),
         wallpaper: RefCell::new(wallpaper::Follower::new(zyme_settings::Store::open())),

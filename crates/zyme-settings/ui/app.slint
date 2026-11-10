@@ -788,9 +788,11 @@ export component App inherits AppWindow {
             horizontal-stretch: 1;
             padding: 24px;
             spacing: 12px;
-            // A page sits at the top; Input's, which scrolls, and Date &
-            // Time's, whose zone list takes what's left, fill the column.
-            alignment: root.areas[root.current].id == "input" || root.areas[root.current].id == "datetime"
+            // A page sits at the top; Input's and Windows & keys', which
+            // scroll, and Date & Time's, whose zone list takes what's left,
+            // fill the column.
+            alignment: root.areas[root.current].id == "input" || root.areas[root.current].id == "keys"
+                || root.areas[root.current].id == "datetime"
                 ? LayoutAlignment.stretch : LayoutAlignment.start;
 
             if root.areas[root.current].id == "displays": VerticalLayout {
@@ -1470,76 +1472,86 @@ export component App inherits AppWindow {
                 }
             }
 
-            if root.areas[root.current].id == "keys": VerticalLayout {
-                spacing: 12px;
-                Label { text: "WINDOWS & KEYS"; }
-                Rectangle { height: Theme.hairline; background: Theme.line; }
+            if root.areas[root.current].id == "keys": keys-scroll := Flickable {
+                // Eighteen binds are taller than the window: the page takes
+                // what's left of the column and scrolls, as Input does.
+                vertical-stretch: 1;
+                min-height: 120px;
+                preferred-height: 120px;
+                content-height: keys-page.preferred-height;
+                keys-page := VerticalLayout {
+                    width: parent.width;
+                    spacing: 12px;
+                    alignment: start;
+                    Label { text: "WINDOWS & KEYS"; }
+                    Rectangle { height: Theme.hairline; background: Theme.line; }
 
-                VerticalLayout {
-                    spacing: 4px;
-                    Label { text: "KEY BINDS"; height: 22px; }
-                    // Holds the keyboard while a bind waits for its combo.
-                    capture-scope := FocusScope {
-                        key-pressed(event) => {
-                            if root.capturing == "" {
-                                return reject;
+                    VerticalLayout {
+                        spacing: 4px;
+                        Label { text: "KEY BINDS"; height: 22px; }
+                        // Holds the keyboard while a bind waits for its combo.
+                        capture-scope := FocusScope {
+                            key-pressed(event) => {
+                                if root.capturing == "" {
+                                    return reject;
+                                }
+                                root.keys-pressed(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+                                accept
                             }
-                            root.keys-pressed(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
-                            accept
-                        }
-                        changed has-focus => {
-                            if !self.has-focus && root.capturing != "" {
-                                root.keys-cancel();
+                            changed has-focus => {
+                                if !self.has-focus && root.capturing != "" {
+                                    root.keys-cancel();
+                                }
                             }
-                        }
-                        VerticalLayout {
-                            for bind in root.binds: ControlRow {
-                                label: bind.name;
-                                ZButton {
-                                    min-width: 180px;
-                                    text: root.capturing == bind.id ? "Press the new keys…" : bind.combo;
-                                    active: root.capturing == bind.id;
-                                    clicked => {
-                                        root.keys-capture(bind.id);
-                                        capture-scope.focus();
+                            VerticalLayout {
+                                for bind in root.binds: ControlRow {
+                                    label: bind.name;
+                                    ZButton {
+                                        min-width: 180px;
+                                        text: root.capturing == bind.id ? "Press the new keys…" : bind.combo;
+                                        active: root.capturing == bind.id;
+                                        clicked => {
+                                            root.keys-capture(bind.id);
+                                            capture-scope.focus();
+                                        }
+                                    }
+                                    if bind.changed && root.capturing != bind.id: Text {
+                                        text: "Changed";
+                                        font-size: Theme.text-sm;
+                                        color: Theme.muted;
+                                        vertical-alignment: center;
                                     }
                                 }
-                                if bind.changed && root.capturing != bind.id: Text {
-                                    text: "Changed";
-                                    font-size: Theme.text-sm;
-                                    color: Theme.muted;
-                                    vertical-alignment: center;
-                                }
+                            }
+                        }
+                        Text {
+                            min-height: 22px;
+                            text: root.capturing != "" ? "Hold Super, Ctrl or Alt and press a key. Esc to stop." : root.keys-notice;
+                            font-size: Theme.text-sm;
+                            color: root.capturing != "" ? Theme.muted : Theme.ink;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            ZButton {
+                                text: "Restore defaults";
+                                enabled: root.keys-changed;
+                                clicked => { root.keys-restore(); }
                             }
                         }
                     }
-                    Text {
-                        min-height: 22px;
-                        text: root.capturing != "" ? "Hold Super, Ctrl or Alt and press a key. Esc to stop." : root.keys-notice;
-                        font-size: Theme.text-sm;
-                        color: root.capturing != "" ? Theme.muted : Theme.ink;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                    HorizontalLayout {
-                        alignment: start;
-                        ZButton {
-                            text: "Restore defaults";
-                            enabled: root.keys-changed;
-                            clicked => { root.keys-restore(); }
-                        }
-                    }
-                }
 
-                VerticalLayout {
-                    spacing: 4px;
-                    Label { text: "WINDOWS"; height: 22px; }
-                    ControlRow {
-                        label: "NEW WINDOWS";
-                        HorizontalLayout {
-                            spacing: 4px;
-                            ZButton { text: "Centre"; active: root.placement == "center"; clicked => { root.keys-placement("center"); } }
-                            ZButton { text: "Cascade"; active: root.placement == "cascade"; clicked => { root.keys-placement("cascade"); } }
+                    VerticalLayout {
+                        spacing: 4px;
+                        Label { text: "WINDOWS"; height: 22px; }
+                        ControlRow {
+                            label: "NEW WINDOWS";
+                            HorizontalLayout {
+                                spacing: 4px;
+                                ZButton { text: "Centre"; active: root.placement == "center"; clicked => { root.keys-placement("center"); } }
+                                ZButton { text: "Cascade"; active: root.placement == "cascade"; clicked => { root.keys-placement("cascade"); } }
+                            }
                         }
                     }
                 }

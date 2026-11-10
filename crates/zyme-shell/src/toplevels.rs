@@ -23,7 +23,7 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_m
 };
 
 /// One window, as the taskbar needs it.
-#[derive(Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Window {
     pub app_id: String,
     pub activated: bool,

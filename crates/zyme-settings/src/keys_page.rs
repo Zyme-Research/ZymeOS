@@ -1,7 +1,8 @@
 //! The Windows & keys page ([148], Linux only): the session's key binds in a
-//! table (the start menu, closing a window, Alt+Tab, and launching Files,
-//! the terminal and Z), each changed by clicking it and pressing the new
-//! combo, with Restore defaults; and where new windows open.
+//! table (the start menu, closing a window, Alt+Tab, snapping, launching
+//! Files, the terminal and Z, and going to or taking a window to each of the
+//! five workspaces), each changed by clicking it and pressing the new combo,
+//! with Restore defaults; and where new windows open. The page scrolls.
 //!
 //! A combo another session bind has is refused and named; one that would
 //! take a key from typing (no Super, Ctrl or Alt) is refused; a bare Ctrl

@@ -15,6 +15,14 @@ export global ShellState {
     in property <[AppEntry]> running;
     // The id of the app holding keyboard focus.
     in property <string> focused;
+    // The current workspace (from 1) and which of the five hold a window,
+    // as the compositor reports them (the Linux session's Wayfire). With no
+    // compositor to ask (the window shape, the contained world) it's 1 and
+    // none, and a click on a cell does nothing.
+    in property <int> workspace: 1;
+    in property <[bool]> occupied;
+    // A top-bar cell clicked: asks the compositor to switch to workspace n.
+    callback switch-workspace(int);
     in property <[AppEntry]> results;
     in property <bool> start-open;
 
@@ -110,4 +118,6 @@ export global ShellState {
     // Rust to Rust: how the compositor's window list, read on its own
     // thread, reaches the shell's state on the UI thread.
     callback windows-changed([AppEntry], string);
+    // Likewise the workspaces: the current one (from 1) and which hold a window.
+    callback workspaces-changed(int, [bool]);
 }

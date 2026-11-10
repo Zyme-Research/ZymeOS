@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-11-10 — Five workspaces, not one
+
+*[191] (#323), the author's approved issue. Supersedes "one workspace" in the session's config (2026-10-13, below): the top bar's cells were static and Wayfire ran one workspace.*
+
+- **[decided]** **The session has five workspaces in a row**, with Omarchy's basic keys: Super+1–5 goes to one, Shift+Super+1–5 takes the focused window there and follows it. Clicking a top-bar cell switches; the cells show the current one and those holding windows; the taskbar shows the current one's windows. The binds are in the base and in Settings ▸ Windows & keys. No slide. Linux session only. *Quality of life, not a tiling mode: #121 ([78]) keeps tiling alone.*
+- Routed to `core/distro.md` §2, `core/shell.md` §2, `apps/settings.md`.
+
+---
+
 ## 2026-11-09 — The smoothness rules: 60 fps on the Surface Laptop 3
 
 *[177] (#302). Z's brushes and drags were choppy on the bare-metal Surface; the author set one bar and seven rules before any rendering path changes.*

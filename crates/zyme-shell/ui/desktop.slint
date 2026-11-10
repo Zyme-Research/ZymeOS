@@ -71,6 +71,9 @@ export component Desktop inherits Window {
             y: 0;
             width: parent.width;
             clock: ShellState.clock;
+            workspace: ShellState.workspace;
+            occupied: ShellState.occupied;
+            pick(n) => { ShellState.switch-workspace(n); }
         }
 
         // A click anywhere outside the start menu closes it. No scrim: the

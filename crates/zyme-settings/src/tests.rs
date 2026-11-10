@@ -1488,7 +1488,26 @@ mod keys {
         let combos: Vec<String> = page.rows().iter().map(|row| row.combo.to_string()).collect();
         assert_eq!(
             combos,
-            ["Ctrl+Space", "Alt+F4", "Alt+Tab", "Super+Left", "Super+Right", "Super+E", "Super+T", "Super+Z"],
+            [
+                "Ctrl+Space",
+                "Alt+F4",
+                "Alt+Tab",
+                "Super+Left",
+                "Super+Right",
+                "Super+E",
+                "Super+T",
+                "Super+Z",
+                "Super+1",
+                "Super+2",
+                "Super+3",
+                "Super+4",
+                "Super+5",
+                "Super+Shift+1",
+                "Super+Shift+2",
+                "Super+Shift+3",
+                "Super+Shift+4",
+                "Super+Shift+5",
+            ],
             "the base's"
         );
         assert!(!scratch.store().file().exists(), "opening the page writes nothing");
@@ -1550,7 +1569,7 @@ mod keys {
         let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
         attach(&app, Rc::clone(&page));
         app.invoke_choose(area("keys"));
-        assert_eq!(app.get_binds().row_count(), 8);
+        assert_eq!(app.get_binds().row_count(), 18);
         assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Ctrl+Space".into()));
         assert!(!app.get_keys_changed(), "Restore defaults has nothing to do");
 
@@ -1592,6 +1611,11 @@ mod keys {
         app.window().set_size(slint::LogicalSize::new(760.0, 460.0));
         app.show().expect("show");
         app.invoke_choose(area("keys"));
+
+        // Eighteen binds are taller than the window: the page fills the
+        // column under its padding and scrolls, as Input's does.
+        let scroll = ElementHandle::find_by_element_id(&app, "App::keys-scroll").next().expect("the page");
+        assert!((scroll.size().height - 412.0).abs() < 1.0, "the column's height less its padding");
 
         // A click on Terminal's combo waits for keys and takes the keyboard.
         let combo = ElementHandle::find_by_accessible_label(&app, "Super+T").next().expect("Terminal's combo");

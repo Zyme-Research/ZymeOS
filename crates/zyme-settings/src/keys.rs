@@ -13,7 +13,9 @@
 //! launch keys as `[command] binding_<name>` (the base keeps the
 //! `command_<name>` they run), closing a window as `[core] close_top_view`,
 //! Alt+Tab as `[fast-switcher] activate`, snapping a window to the left or
-//! right half as `[grid] slot_l` and `slot_r` ([152]). A bind not in `binds`
+//! right half as `[grid] slot_l` and `slot_r` ([152]), and the five
+//! workspaces' as `[vswitch] binding_<n>` (go there) and `with_win_<n>` (take
+//! the focused window there) ([191]). A bind not in `binds`
 //! is the base's, so Restore defaults is an empty `binds`. The start menu is the
 //! compositor's to bind (a layer-shell surface can't grab keys), so its bind
 //! lives in the base's `[command]` and signals the shell; the page changes
@@ -46,7 +48,7 @@ pub struct Bind {
 
 /// The session's binds, in the page's order. The defaults are the base's
 /// (a test holds them to it).
-pub const BINDS: [Bind; 8] = [
+pub const BINDS: [Bind; 18] = [
     Bind { id: "start", name: "Start menu", section: "command", key: "binding_start", default: "<ctrl> KEY_SPACE" },
     Bind { id: "close", name: "Close window", section: "core", key: "close_top_view", default: "<alt> KEY_F4" },
     Bind { id: "switch", name: "Switch windows", section: "fast-switcher", key: "activate", default: "<alt> KEY_TAB" },
@@ -61,6 +63,16 @@ pub const BINDS: [Bind; 8] = [
         default: "<super> KEY_T",
     },
     Bind { id: "z", name: "Open Z", section: "command", key: "binding_z", default: "<super> KEY_Z" },
+    Bind { id: "workspace_1", name: "Workspace 1", section: "vswitch", key: "binding_1", default: "<super> KEY_1" },
+    Bind { id: "workspace_2", name: "Workspace 2", section: "vswitch", key: "binding_2", default: "<super> KEY_2" },
+    Bind { id: "workspace_3", name: "Workspace 3", section: "vswitch", key: "binding_3", default: "<super> KEY_3" },
+    Bind { id: "workspace_4", name: "Workspace 4", section: "vswitch", key: "binding_4", default: "<super> KEY_4" },
+    Bind { id: "workspace_5", name: "Workspace 5", section: "vswitch", key: "binding_5", default: "<super> KEY_5" },
+    Bind { id: "send_1", name: "Window to 1", section: "vswitch", key: "with_win_1", default: "<super> <shift> KEY_1" },
+    Bind { id: "send_2", name: "Window to 2", section: "vswitch", key: "with_win_2", default: "<super> <shift> KEY_2" },
+    Bind { id: "send_3", name: "Window to 3", section: "vswitch", key: "with_win_3", default: "<super> <shift> KEY_3" },
+    Bind { id: "send_4", name: "Window to 4", section: "vswitch", key: "with_win_4", default: "<super> <shift> KEY_4" },
+    Bind { id: "send_5", name: "Window to 5", section: "vswitch", key: "with_win_5", default: "<super> <shift> KEY_5" },
 ];
 
 /// The bind with this id.
@@ -409,6 +421,43 @@ mod tests {
     }
 
     #[test]
+    fn the_base_has_five_workspaces_on_number_keys() {
+        let core = section(BASE, "core");
+        assert!(core.contains("\nvwidth = 5\nvheight = 1\n"), "{core}");
+        let plugins = core.lines().find(|line| line.starts_with("plugins = ")).expect("[core] plugins");
+        for plugin in ["vswitch", "ipc", "ipc-rules"] {
+            assert!(plugins.split_whitespace().any(|loaded| loaded == plugin), "{plugin} loaded: {plugins}");
+        }
+        let vswitch = section(BASE, "vswitch");
+        // vswitch's own Super+Alt+arrows are bound to nothing; no slide.
+        for unbound in
+            ["binding_left", "binding_right", "binding_up", "binding_down", "with_win_left", "with_win_right"]
+        {
+            assert!(vswitch.contains(&format!("\n{unbound} =\n")), "[vswitch] {unbound} bound to nothing");
+        }
+        assert!(vswitch.contains("\nduration = 0\n"));
+        for n in 1..=5 {
+            let go = bind(&format!("workspace_{n}")).expect("a bind");
+            let take = bind(&format!("send_{n}")).expect("a bind");
+            assert_eq!(Combo::default_of(go).label(), format!("Super+{n}"));
+            assert_eq!(Combo::default_of(take).label(), format!("Super+Shift+{n}"));
+        }
+    }
+
+    #[test]
+    fn no_two_binds_share_a_default() {
+        let keys = Keys::default();
+        for bind in &BINDS {
+            assert_eq!(keys.check(bind.id, &keys.combo(bind)), Ok(None), "{} clashes", bind.name);
+        }
+        assert_eq!(keys.check("files", &combo("<super> KEY_3")), Err("Super+3 is already Workspace 3.".to_owned()));
+        assert_eq!(
+            keys.check("workspace_1", &combo("<super> <shift> KEY_2")),
+            Err("Super+Shift+2 is already Window to 2.".to_owned())
+        );
+    }
+
+    #[test]
     fn combos_read_and_write_as_wayfire_does() {
         let start = combo("<ctrl> KEY_SPACE");
         assert_eq!(start.label(), "Ctrl+Space");
@@ -480,6 +529,7 @@ mod tests {
         keys.set("switch", &combo("<super> KEY_TAB"));
         keys.set("files", &combo("<super> <shift> KEY_F"));
         keys.set("snap_left", &combo("<super> <alt> KEY_LEFT"));
+        keys.set("send_3", &combo("<super> <ctrl> KEY_3"));
         keys.placement = Some(Placement::Cascade);
         let mut settings = Settings::default();
         settings.set_area(AREA, &keys).expect("an object");
@@ -497,6 +547,12 @@ mod tests {
         assert!(section(&ini, "place").contains("mode = cascade\n"));
         let grid = section(&ini, "grid");
         assert!(grid.contains("\nslot_l = <super> <alt> KEY_LEFT\nslot_r = <super> KEY_RIGHT\nslot_c =\n"), "{grid}");
+        let vswitch = section(&ini, "vswitch");
+        assert!(
+            vswitch.contains("\nwith_win_2 = <super> <shift> KEY_2\nwith_win_3 = <super> <ctrl> KEY_3\n"),
+            "{vswitch}"
+        );
+        assert!(vswitch.contains("\nbinding_3 = <super> KEY_3\n"), "going there is unchanged");
         for untouched in ["workarounds", "decoration", "autostart", "move"] {
             assert_eq!(section(&ini, untouched), section(BASE, untouched), "[{untouched}] is the base's");
         }

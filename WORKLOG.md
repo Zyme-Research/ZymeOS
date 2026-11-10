@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [191] #323 — Session: five workspaces, switched from the top bar and Super+1–5, windows sent with Shift+Super+1–5 (2026-11-10)
+What: Wayfire runs five workspaces in a row (`vswitch`, no slide): Super+1–5 goes there, Shift+Super+1–5 takes the focused window along; the top bar's five cells show the current one and those with windows and switch on a click, and the taskbar shows the current workspace's windows. The ten binds are in the base and in Settings ▸ Windows & keys, with the clash check. Closes #323.
+Where: feature/191-workspaces
+Choices:
+- The shell learns the workspaces from Wayfire's IPC (`ipc` + `ipc-rules`, `$WAYFIRE_SOCKET`), in a new Linux-only `zyme-shell/src/workspaces.rs`: one connection subscribed to the events that move windows, switch or move focus, each re-reading `get-focused-output` and `list-views` whole on a second connection; a window is on the workspace its middle is on. Clicks go out as `vswitch/set-workspace` and `window-rules/focus-view`. Without the socket (Hyprland, the window shape) everything is as before. Names checked against trixie's wayfire 0.9.0-5 sources, not in a running session.
+- In the session the taskbar's window list comes from the IPC, not foreign-toplevel (whose handles can't be matched to workspaces); foreign-toplevel stays for Power off's closing. A taskbar click focuses the app's newest window on the current workspace.
+- Alt+Tab keeps to the current workspace: trixie's `fast-switcher` already does (`WSET_CURRENT_WORKSPACE`), so nothing was changed. vswitch's own Super+Alt+arrow binds are unbound; `duration = 0`.
+- Cells: the existing look (current boxed in ink, occupied muted, empty at 40%), now five, with a hover box in the line; in the window shape they stay 1 and none and a click does nothing. Settings names the rows "Workspace n" and "Window to n" (ids `workspace_n`, `send_n`); the page now scrolls, as Input's does.
+- Bumped zyme-shell 0.12.0, zyme-settings 0.9.0, zyme-session 0.8.0; `zyme-desktop`'s package list is unchanged. A decisions-log entry records five workspaces superseding 13 October's "one workspace". Checked by tests only; the VM's Done-when is the author's.
+Files: crates/zyme-shell/{Cargo.toml,src/workspaces.rs,src/main.rs,src/toplevels.rs,src/ui_tests.rs,ui/bar.slint,ui/state.slint,ui/panels.slint,ui/desktop.slint}, crates/zyme-session/{Cargo.toml,wayfire.ini}, crates/zyme-settings/{Cargo.toml,src/keys.rs,src/keys_page.rs,src/tests.rs,ui/app.slint}, Cargo.lock, core/{shell,distro}.md, apps/settings.md, components.md, decisions-log.md
+
 ## [190] #322 — Z: Flatten image and Merge visible trim the result to the canvas (2026-11-10)
 What: Merge visible now trims the merged layer to the canvas, so what hung off it is gone, as Flatten image's canvas-sized result already was; Merge down and Merge selected keep their overhang. The trim happens inside the merge, so it is one undo step. Closes #322.
 Where: fix/190-flatten-trims
