@@ -134,6 +134,121 @@ export component ZSlider inherits Rectangle {
     }
 }
 
+// A jog strip ([236]): an endless strip of ticks pushed left or right,
+// with no handle, no centre mark and no position, so there's nothing to
+// snap back to. It holds no value, only pushes: a press and a drag scroll
+// the ticks with the pointer and report the push as a signed whole amount
+// (`per-unit` of drag a unit, clamped at ±`limit`, where the ticks stop);
+// the release ends the push and the strip is at rest again, looking as it
+// did before. The number beside it shows the push only while it's held
+// (+12, -4), and is empty at rest. Promise's ADJUST rows, where each push
+// is baked into the pixels at the release.
+export component ZJogStrip inherits Rectangle {
+    in property <string> label;
+    // The push is clamped to −limit … limit.
+    in property <float> limit: 100;
+    // Drag a unit of push takes.
+    in property <length> per-unit: 1px;
+    in property <length> label-width: 76px;
+    in property <length> value-width: 52px;
+    // Held: pressed, and the push under way. The push, 0 at rest.
+    out property <bool> held;
+    out property <float> push;
+    // The push changed while held.
+    callback pushed(float);
+    // The strip let go after a press: the push is over.
+    callback released();
+
+    // Ends the push under way early (the app backed out of it, or baked
+    // it): the strip is at rest at once, and the rest of the drag does
+    // nothing until it's let go.
+    public function stop() {
+        if root.held {
+            root.held = false;
+            root.push = 0;
+            root.stopped = true;
+        }
+    }
+
+    // A press stopped early, waiting for its release.
+    property <bool> stopped;
+    // Where the press began.
+    property <length> from;
+    // The tick spacing, and every fourth tick taller so the motion reads.
+    property <length> spacing: 6px;
+    property <length> period: root.spacing * 4;
+
+    height: Theme.control;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: number.text;
+
+    HorizontalLayout {
+        spacing: 10px;
+
+        Text {
+            width: root.label-width;
+            text: root.label;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+
+        strip := Rectangle {
+            // How far the ticks have scrolled: the push, so they stop at the
+            // ends, folded into one period of the pattern.
+            property <length> shift: root.push * root.per-unit;
+            property <length> offset: self.shift - floor(self.shift / root.period) * root.period;
+            clip: true;
+
+            for i in ceil(self.width / root.spacing) + 8: Rectangle {
+                property <bool> tall: mod(i, 4) == 0;
+                x: (i - 4) * root.spacing + strip.offset;
+                y: (strip.height - self.height) / 2;
+                width: Theme.hairline;
+                height: self.tall ? 12px : 6px;
+                background: root.held ? Theme.ink : Theme.line;
+            }
+
+            TouchArea {
+                mouse-cursor: ew-resize;
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down {
+                        root.from = self.mouse-x;
+                        root.push = 0;
+                        root.stopped = false;
+                        root.held = true;
+                    } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                        root.held = false;
+                        root.push = 0;
+                        root.stopped = false;
+                        root.released();
+                    }
+                }
+                moved => {
+                    if self.pressed && root.held {
+                        let next = clamp(round((self.mouse-x - root.from) / root.per-unit), -root.limit, root.limit);
+                        if next != root.push {
+                            root.push = next;
+                            root.pushed(next);
+                        }
+                    }
+                }
+            }
+        }
+
+        number := Text {
+            width: root.value-width;
+            text: !root.held ? "" : root.push > 0 ? "+" + root.push : "" + root.push;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // A single line of text over a hairline.
 export component ZField inherits Rectangle {
     in-out property <string> text <=> input.text;

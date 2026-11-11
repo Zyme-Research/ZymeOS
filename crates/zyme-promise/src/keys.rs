@@ -7,7 +7,7 @@
 //! through. The menu bar's items (`menus`) are these keys' actions, so
 //! each shows its key; F10 opens it ([204], as Z's). An Image sheet
 //! ([207]) is modal as the Keys sheet is: Enter applies it, Esc cancels it;
-//! an ADJUST slider being dragged takes Esc first, to back out.
+//! an ADJUST strip being pushed ([236]) takes Esc first, to back out.
 //!
 //! Select ([208]) brings Z's selection keys, less what Promise doesn't
 //! have: Q (Shift + Q) for its kinds, Mod + A, Mod + D, Mod + Shift + D,
@@ -48,7 +48,7 @@ pub struct Context {
     /// A tool row in the settings' TOOLBAR list is being dragged, so Esc
     /// cancels it.
     pub dragging: bool,
-    /// An ADJUST slider is being dragged ([207]), so Esc backs out of it.
+    /// An ADJUST strip is being pushed ([207], [236]), so Esc backs out of it.
     pub adjusting: bool,
     /// An Image sheet is open ([207]): Blur, Noise or Hue/Saturation over
     /// the whole canvas, previewed.
@@ -83,7 +83,7 @@ pub enum Action {
     MenuBar,
     /// Esc during a tool row's drag in the settings: it lands nowhere.
     CancelDrag,
-    /// Esc during an ADJUST slider's drag ([207]): the change backs out,
+    /// Esc during an ADJUST strip's push ([207]): the change backs out,
     /// and the release bakes nothing.
     BackOutAdjust,
     /// Enter in an Image sheet: its effect baked into the ground.
@@ -147,7 +147,7 @@ pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
 /// An open panel. New's size sheet is modal ([223], Z's): Esc closes it,
 /// and it swallows every other key. The Keys sheet is modal: Esc closes it, and it swallows
 /// every other key. A tool row being dragged takes Esc, to cancel it, and
-/// so does an ADJUST slider being dragged, to back out. An Image sheet is
+/// so does an ADJUST strip being pushed, to back out. An Image sheet is
 /// modal too: Enter applies, Esc cancels, and it swallows the rest.
 /// Settings closes on Esc and lets the rest through.
 fn panel(press: &KeyPress, context: &Context) -> Option<Action> {

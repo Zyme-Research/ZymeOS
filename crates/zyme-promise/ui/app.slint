@@ -16,8 +16,9 @@
 // name, in the order the settings' TOOLBAR list gives them; the canvas is
 // in the middle, a page on a pasteboard under the camera
 // (`@zyme/canvas.slint`, shared with Z); the right side is what's left of
-// Z's: ADJUST at the top (Z's five sliders, live while dragged and baked
-// into the pixels at the release, back at 0 after: [207]), then the
+// Z's: ADJUST at the top (Z's five rows as jog strips, `@zyme`'s
+// `ZJogStrip`, a push live while held and baked into the pixels at the
+// release: [207], [236]), then the
 // picture in hand's name, blend mode and opacity. The Image menu's Blur…,
 // Noise… and Hue/Saturation… open a sheet at the right, modal, previewing
 // the effect on the ground until Apply (or Enter) bakes it or Cancel (or
@@ -43,7 +44,7 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenuBar, ZSizeSheet, SizePreset, ZSlider, ZToolbarList, ToolbarRow, ZBrushesMenu, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenuBar, ZSizeSheet, SizePreset, ZSlider, ZJogStrip, ZToolbarList, ToolbarRow, ZBrushesMenu, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -78,9 +79,18 @@ component VRule inherits Rectangle {
     background: Theme.line;
 }
 
-// One of ADJUST's sliders, or an Image sheet's ([207]), as Z's Adjust
-// sliders ([131]): centred on `origin` (0), from `low` (−limit) to
-// `limit`, whole numbers. No double-click reset: at rest they read 0.
+// One of ADJUST's rows ([236]): a jog strip pushed up to Z's range for the
+// row (±100, Hue ±180), a canvas unit a pixel of drag. No handle, no
+// centre and no number at rest: a push is baked at its release.
+component AdjustStrip inherits ZJogStrip {
+    label-width: 72px;
+    value-width: 36px;
+    height: 26px;
+}
+
+// One of an Image sheet's sliders ([207]), as Z's Adjust sliders ([131]):
+// centred on `origin` (0), from `low` (−limit) to `limit`, whole numbers.
+// The sheet holds a value until Apply.
 component AdjustSlider inherits ZSlider {
     in property <float> limit: 100;
     in property <float> low: -root.limit;
@@ -217,9 +227,9 @@ export component App inherits AppWindow {
     // Its blend mode, as an index into the five, or -1; its opacity, 0–100.
     in property <int> blend: -1;
     in-out property <float> hand-opacity: 100;
-    // ADJUST ([207]): the five values while a slider is dragged (0 at
+    // ADJUST ([207], [236]): the five pushes while a strip is held (0 at
     // rest: the release bakes them), and whether they work the picture in
-    // hand (or the ground). Moved, live; let go, baked.
+    // hand (or the ground). Pushed, live; let go, baked.
     in-out property <float> adjust-hue;
     in-out property <float> adjust-saturation;
     in-out property <float> adjust-lightness;
@@ -373,6 +383,16 @@ export component App inherits AppWindow {
     close-closing-sheet => {
         root.closing-open = false;
         keys.focus();
+    }
+
+    // An ADJUST push backed out of (Esc) or baked early (a commit): every
+    // strip at rest at once, the rest of its drag doing nothing ([236]).
+    public function stop-adjust() {
+        jog-hue.stop();
+        jog-saturation.stop();
+        jog-lightness.stop();
+        jog-brightness.stop();
+        jog-contrast.stop();
     }
 
     // F10: the menu bar from the keys, its first menu open.
@@ -734,44 +754,40 @@ export component App inherits AppWindow {
                     spacing: 10px;
                     alignment: start;
 
-                    // ADJUST ([207]): Z's five, on the picture in hand or,
-                    // with nothing in hand, the ground. Live while dragged;
-                    // let go, baked into the pixels and back to 0. Esc
-                    // during the drag backs out.
+                    // ADJUST ([207], jog strips since [236]): Z's five, on
+                    // the picture in hand or, with nothing in hand, the
+                    // ground. A push is live while held; let go, it's baked
+                    // into the pixels and the strip is at rest again, with
+                    // nothing to snap back to. Esc during the push backs out.
                     Label {
                         text: root.adjusts-hand ? "ADJUST · IN HAND" : "ADJUST · THE GROUND";
                     }
                     HRule { }
                     VerticalLayout {
-                        AdjustSlider {
+                        jog-hue := AdjustStrip {
                             label: "Hue";
                             limit: 180;
-                            value <=> root.adjust-hue;
-                            changed => { root.adjust-changed(); }
+                            pushed(amount) => { root.adjust-hue = amount; root.adjust-changed(); }
                             released => { root.adjust-released(); keys.focus(); }
                         }
-                        AdjustSlider {
+                        jog-saturation := AdjustStrip {
                             label: "Saturation";
-                            value <=> root.adjust-saturation;
-                            changed => { root.adjust-changed(); }
+                            pushed(amount) => { root.adjust-saturation = amount; root.adjust-changed(); }
                             released => { root.adjust-released(); keys.focus(); }
                         }
-                        AdjustSlider {
+                        jog-lightness := AdjustStrip {
                             label: "Lightness";
-                            value <=> root.adjust-lightness;
-                            changed => { root.adjust-changed(); }
+                            pushed(amount) => { root.adjust-lightness = amount; root.adjust-changed(); }
                             released => { root.adjust-released(); keys.focus(); }
                         }
-                        AdjustSlider {
+                        jog-brightness := AdjustStrip {
                             label: "Brightness";
-                            value <=> root.adjust-brightness;
-                            changed => { root.adjust-changed(); }
+                            pushed(amount) => { root.adjust-brightness = amount; root.adjust-changed(); }
                             released => { root.adjust-released(); keys.focus(); }
                         }
-                        AdjustSlider {
+                        jog-contrast := AdjustStrip {
                             label: "Contrast";
-                            value <=> root.adjust-contrast;
-                            changed => { root.adjust-changed(); }
+                            pushed(amount) => { root.adjust-contrast = amount; root.adjust-changed(); }
                             released => { root.adjust-released(); keys.focus(); }
                         }
                     }

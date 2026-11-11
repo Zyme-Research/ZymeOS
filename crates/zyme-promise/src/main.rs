@@ -37,10 +37,11 @@
 //! in `promise.json` (`zyme_canvas::tips`, shared with Z). Smudge stays
 //! round.
 //!
-//! ADJUST ([207]) is Z's five sliders with nothing kept: live on the
-//! picture in hand (or the ground, with nothing in hand) while dragged, and
-//! baked into the pixels at the release by Z's own Rasterise, the sliders
-//! back at 0; Esc during the drag backs out. Image ▸ Blur…, Noise… and
+//! ADJUST ([207]) is Z's five rows with nothing kept, each a jog strip
+//! (`@zyme`'s `ZJogStrip`, [236]) with no handle and nothing to snap back
+//! to: a push is live on the picture in hand (or the ground, with nothing
+//! in hand) while held, and baked into the pixels at the release by Z's own
+//! Rasterise; Esc during the push backs out. Image ▸ Blur…, Noise… and
 //! Hue/Saturation… (`effects`) commit the picture in hand and open a sheet
 //! that previews the effect on the ground, Apply baking it in through
 //! `Canvas::bake_effect` (the maths of Z's adjustment layers) and Cancel
@@ -191,7 +192,7 @@ struct Studio {
     /// No picture has landed in this piece yet: the first starts it from a
     /// fit.
     blank: bool,
-    /// An ADJUST slider is being dragged ([207]): its change is live on the
+    /// An ADJUST strip is being pushed ([207], [236]): its change is live on the
     /// current layer until the release bakes it. It holds whether the piece
     /// was unsaved before, for a back out to leave it so.
     adjusting: Option<bool>,
@@ -1004,7 +1005,7 @@ impl Studio {
         if self.in_hand() { "the picture in hand" } else { "the ground" }
     }
 
-    /// ADJUST's sliders moved ([207]): the current layer (the picture in
+    /// An ADJUST strip pushed ([207], [236]): the current layer (the picture in
     /// hand, or the ground) through them, live, as Z's. Nothing while a
     /// press or an Image sheet is under way, or once the drag was backed
     /// out of. True if anything changed.
@@ -1031,9 +1032,9 @@ impl Studio {
         self.canvas.piece.adjust_layer(adjust)
     }
 
-    /// An ADJUST slider let go: the change baked into the pixels for good
+    /// An ADJUST strip let go: the change baked into the pixels for good
     /// by Z's Rasterise, so the layer has no adjustment left and the
-    /// sliders read 0 again. A drag backed out of bakes nothing. True if it
+    /// pushes are 0 again. A drag backed out of bakes nothing. True if it
     /// baked.
     fn adjust_let_go(&mut self) -> bool {
         if std::mem::take(&mut self.backed_out) || self.adjusting.take().is_none() {
@@ -1671,9 +1672,13 @@ fn show(app: &App, studio: &Studio) {
     app.set_hand_name(hand.map_or("", |layer| layer.props.name.as_str()).into());
     app.set_blend(hand.and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend)).map_or(-1, |i| i as i32));
     app.set_hand_opacity(hand.map_or(100.0, |layer| (layer.props.opacity * 100.0).round()));
-    // ADJUST: what it works on, and at rest every slider at 0, since a
-    // release bakes ([207]).
+    // ADJUST: what it works on, and at rest every push at 0, since a
+    // release bakes ([207]). A push backed out of or baked early puts its
+    // strip at rest at once, with no number, until it's let go ([236]).
     app.set_adjusts_hand(hand.is_some());
+    if studio.backed_out {
+        app.invoke_stop_adjust();
+    }
     if studio.adjusting.is_none() {
         app.set_adjust_hue(0.0);
         app.set_adjust_saturation(0.0);
@@ -1907,7 +1912,7 @@ fn show_effect(app: &App, studio: &Studio) {
     app.set_effect_c(c);
 }
 
-/// ADJUST's sliders and the Image sheet's ([207]).
+/// ADJUST's jog strips ([236]) and the Image sheet's sliders ([207]).
 fn wire_adjust(app: &App, studio: &Rc<RefCell<Studio>>) {
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(studio));
@@ -1924,7 +1929,7 @@ fn wire_adjust(app: &App, studio: &Rc<RefCell<Studio>>) {
             if s.adjust_live(adjust) {
                 redraw(&app, &mut s.canvas);
             } else if s.adjusting.is_none() {
-                // Backed out of, or baked early: the sliders stay at 0.
+                // Backed out of, or baked early: the strips at rest.
                 show(&app, &s);
             }
         });
@@ -3402,10 +3407,10 @@ mod tests {
     /// ADJUST ([207]): live on the picture in hand while dragged, and let
     /// go, baked into its pixels for good, as Z's Rasterise bakes the same
     /// values, with no adjustment left on the layer; with nothing in hand,
-    /// the ground. Driven through the window's callbacks: the sliders read
-    /// 0 after.
+    /// the ground. Driven through the window's callbacks: the pushes are
+    /// 0 after ([236]).
     #[test]
-    fn a_slider_let_go_bakes_the_pixels_and_reads_zero() {
+    fn a_push_let_go_bakes_the_pixels_and_leaves_nothing() {
         i_slint_backend_testing::init_no_event_loop();
         let app = App::new().expect("window");
         let mut studio = Studio::new(None, Remembered::open(None));
@@ -3440,7 +3445,7 @@ mod tests {
             app.get_adjust_brightness(),
             app.get_adjust_contrast(),
         ] {
-            assert_eq!(value, 0.0, "the sliders spring back");
+            assert_eq!(value, 0.0, "no push left");
         }
         {
             let s = studio.borrow();
@@ -3497,6 +3502,97 @@ mod tests {
         assert!(studio.adjust_live(Adjust::hsl(30.0, 0.0, 0.0)));
         assert!(!studio.commit(), "nothing in hand");
         assert!(studio.canvas.piece.doc.layers.iter().all(|layer| layer.props.adjust.is_none()));
+    }
+
+    /// ADJUST's rows are jog strips ([236]), driven by the pointer in a
+    /// headless window: at rest no number; a press and a drag push by a
+    /// unit a pixel, signed, shown beside the strip (+30, -12) and live on
+    /// the picture in hand; past Z's range it's clamped (Hue ±180,
+    /// Saturation ±100); the release bakes it and the strip is at rest
+    /// again. Esc mid-push backs out: the strip at rest at once, the rest
+    /// of the drag and its release doing nothing.
+    #[test]
+    fn adjust_rows_are_jog_strips_pushed_and_let_go() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::LogicalPosition;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
+        let mut studio = Studio::new(None, Remembered::open(None));
+        studio.land("varied".to_owned(), varied(300, 200), "varied.png".to_owned());
+        let before = studio.canvas.piece.layer().expect("in hand").pixels().clone();
+        let studio = Rc::new(RefCell::new(studio));
+        wire_adjust(&app, &studio);
+        show(&app, &studio.borrow());
+        let strip = |label: &str| {
+            ElementHandle::find_by_accessible_label(&app, label)
+                .find(|element| element.size().width > 0.0 && element.accessible_value().is_some())
+                .unwrap_or_else(|| panic!("the {label} strip shows"))
+        };
+        let number = |label: &str| strip(label).accessible_value().unwrap_or_default().to_string();
+        let middle = |label: &str| {
+            let found = strip(label);
+            let (at, size) = (found.absolute_position(), found.size());
+            // The strip itself: past the label's column, short of the number's.
+            LogicalPosition::new(at.x + 72.0 + 10.0 + 20.0, at.y + size.height / 2.0)
+        };
+        let button = PointerEventButton::Left;
+        let pointer = |event: WindowEvent| {
+            app.window().dispatch_event(event);
+            slint::platform::update_timers_and_animations();
+        };
+        let to = |from: LogicalPosition, dx: f32| LogicalPosition::new(from.x + dx, from.y);
+
+        for label in ["Hue", "Saturation", "Lightness", "Brightness", "Contrast"] {
+            assert_eq!(number(label), "", "{label}: no number at rest");
+        }
+
+        // Saturation pushed right 30 px, then left to -12: live, signed.
+        let from = middle("Saturation");
+        pointer(WindowEvent::PointerMoved { position: from });
+        pointer(WindowEvent::PointerPressed { position: from, button });
+        assert_eq!(number("Saturation"), "0", "held, no push yet");
+        pointer(WindowEvent::PointerMoved { position: to(from, 30.0) });
+        assert_eq!(number("Saturation"), "+30");
+        assert_eq!(app.get_adjust_saturation(), 30.0);
+        assert_eq!(studio.borrow().canvas.piece.layer().expect("in hand").props.adjust.saturation, 30.0, "live");
+        pointer(WindowEvent::PointerMoved { position: to(from, -12.0) });
+        assert_eq!(number("Saturation"), "-12");
+        // Clamped at Z's ends.
+        pointer(WindowEvent::PointerMoved { position: to(from, -400.0) });
+        assert_eq!(number("Saturation"), "-100", "clamped");
+        pointer(WindowEvent::PointerReleased { position: to(from, -400.0), button });
+        assert_eq!(number("Saturation"), "", "at rest again");
+        {
+            let s = studio.borrow();
+            let layer = s.canvas.piece.layer().expect("in hand");
+            assert!(layer.props.adjust.is_none(), "nothing kept as a value");
+            assert!(*layer.pixels() != before, "baked: greyed for good");
+            assert_eq!(s.status, "Adjusted the picture in hand for good.");
+        }
+        let baked = studio.borrow().canvas.piece.layer().expect("in hand").pixels().clone();
+
+        // Hue reaches ±180.
+        let from = middle("Hue");
+        pointer(WindowEvent::PointerMoved { position: from });
+        pointer(WindowEvent::PointerPressed { position: from, button });
+        pointer(WindowEvent::PointerMoved { position: to(from, 500.0) });
+        assert_eq!(number("Hue"), "+180", "Hue's range");
+        assert_eq!(studio.borrow().canvas.piece.layer().expect("in hand").props.adjust.hue, 180.0);
+
+        // Esc backs out: the strip at rest at once, the rest of the drag and
+        // its release doing nothing.
+        assert_eq!(studio.borrow_mut().key(Action::BackOutAdjust), Then::Show);
+        show(&app, &studio.borrow());
+        assert_eq!(number("Hue"), "", "at rest at once");
+        pointer(WindowEvent::PointerMoved { position: to(from, 40.0) });
+        assert_eq!(number("Hue"), "", "the rest of the drag does nothing");
+        pointer(WindowEvent::PointerReleased { position: to(from, 40.0), button });
+        let s = studio.borrow();
+        let layer = s.canvas.piece.layer().expect("in hand");
+        assert!(layer.props.adjust.is_none() && *layer.pixels() == baked, "as it was before the push");
+        assert_eq!(s.status, "Backed out: nothing adjusted.");
     }
 
     /// Image ▸ Blur… ([207]) commits the picture in hand and previews on

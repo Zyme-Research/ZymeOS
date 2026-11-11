@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [236] #404 — Promise: Adjust as jog strips, no centre and nothing to snap back to (2026-11-11)
+What: Promise's five ADJUST rows are jog strips (`@zyme`'s new `ZJogStrip`): an endless strip of ticks with no handle or centre, pushed left or right, live while held, baked at the release, the push shown beside it only while held. Z's sliders and the Image sheets' are unchanged.
+Where: feature/236-promise-adjust-jog-strips
+Choices:
+- Named `ZJogStrip`. Ticks are hairlines 6 px apart, every fourth taller (12 px against 6) so the motion reads, in `Theme.line` at rest and `Theme.ink` while held; they follow the clamped push, so they stop at the row's end.
+- One unit a pixel of drag, whole units, clamped at Z's range (Hue ±180, the rest ±100). While held the number reads `+12`, `-4`, and `0` before it moves; at rest it's empty.
+- No wheel and no arrow keys: a push is a drag, kept the simplest. The strip keeps no focus.
+- Esc (or anything that bakes the push early) puts the strip at rest at once: `ZJogStrip.stop()`, reached through the window's `stop-adjust()`, called from `show` while the studio's `backed_out` holds; the rest of the drag does nothing until it's let go. The five `adjust-*` window properties stay as the push's transport to Rust, so the bake, back-out and settle code is untouched.
+- Versions: zyme-app 0.25.0 -> 0.26.0 (a new control), zyme-promise 0.23.0 -> 0.24.0. Driven headless only (pointer events in the testing backend): not looked at in a live window.
+Files: crates/zyme-app/{Cargo.toml,ui/controls.slint}, crates/zyme-promise/{Cargo.toml,ui/app.slint,src/main.rs,src/keys.rs}, Cargo.lock, apps/promise.md, core/app-feel.md, components.md, WORKLOG.md
+
 ## [230] #397 — Theme: open apps follow a theme change without being reopened (2026-11-11)
 What: Every Zyme app now follows a theme change while open: `zyme_app::theme::follow` paints the window's `Theme` now and again whenever `settings.json`'s ground changes, replacing each app's one `set_ground` line (and the template's). Viz re-presents so its default board follows.
 Where: feature/230-live-theme
