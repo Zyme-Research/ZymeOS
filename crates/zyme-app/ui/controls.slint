@@ -1409,3 +1409,152 @@ export component ZBrushesMenu inherits TouchArea {
         }
     }
 }
+
+// One of a selection tool's four modes, drawn as Photoshop draws them: a
+// square for New, two joined for Add, one bitten for Subtract, their
+// overlap for Intersect (`how`, an index into the app's `COMBINES`). Moved
+// from Z ([96]) so Promise's options bar is Z's ([208]).
+export component ZCombineButton inherits Rectangle {
+    in property <int> how;
+    in property <bool> active;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+
+    property <[string]> fills: [
+        "M 3 3 L 13 3 L 13 13 L 3 13 Z",
+        "M 2 2 L 10 2 L 10 6 L 14 6 L 14 14 L 6 14 L 6 10 L 2 10 Z",
+        "M 2 2 L 10 2 L 10 6 L 6 6 L 6 10 L 2 10 Z",
+        "M 6 6 L 10 6 L 10 10 L 6 10 Z",
+    ];
+    // The squares' outlines where the fill leaves them.
+    property <[string]> lines: [
+        "",
+        "",
+        "M 6 6 L 14 6 L 14 14 L 6 14 Z",
+        "M 2 2 L 10 2 L 10 10 L 2 10 Z M 6 6 L 14 6 L 14 14 L 6 14 Z",
+    ];
+
+    width: Theme.control;
+    height: Theme.control;
+    border-width: Theme.hairline;
+    border-color: root.active ? Theme.ink : Theme.line;
+    background: root.active || touch.has-hover ? Theme.wash : transparent;
+    accessible-role: button;
+    accessible-label: ["New selection", "Add to selection", "Subtract from selection", "Intersect with selection"][root.how];
+
+    Path {
+        x: 7px;
+        y: 7px;
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.fills[root.how];
+        fill: Theme.ink;
+    }
+    if root.lines[root.how] != "": Path {
+        x: 7px;
+        y: 7px;
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.lines[root.how];
+        stroke: Theme.ink;
+        stroke-width: 1px;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Select ▸ Feather…'s sheet (Shift+F6): the radius in canvas pixels, and
+// Feather. Solid over the middle of whatever it's placed in, and modal: a
+// press outside it does nothing, Enter feathers and Esc cancels. Each
+// button asks the app to close the sheet (`cancel`), Feather after
+// `feather`. Moved from Z so Promise's is Z's ([208]).
+export component ZFeatherSheet inherits TouchArea {
+    in-out property <float> radius;
+    // The slider moved: the app keeps the radius for the next time.
+    callback changed();
+    callback feather();
+    callback cancel();
+
+    scroll-event(event) => { accept }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: max(52px, (parent.height - self.height) / 2);
+        width: 360px;
+        height: feather-sheet.preferred-height;
+        background: Theme.ground;
+        border-width: Theme.hairline;
+        border-color: Theme.line;
+
+        TouchArea { }
+
+        feather-keys := FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.cancel();
+                    return accept;
+                }
+                if event.text == Key.Return {
+                    root.feather();
+                    root.cancel();
+                    return accept;
+                }
+                accept
+            }
+
+            feather-sheet := VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+
+                Text {
+                    text: "FEATHER SELECTION";
+                    font-size: Theme.text-xs;
+                    letter-spacing: Theme.tracking-label;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    height: Theme.hairline;
+                    background: Theme.line;
+                }
+                ZSlider {
+                    label: "Radius (px)";
+                    value <=> root.radius;
+                    minimum: 1;
+                    maximum: 100;
+                    integer: true;
+                    changed => { root.changed(); }
+                    released => { feather-keys.focus(); }
+                }
+                Rectangle {
+                    height: Theme.hairline;
+                    background: Theme.line;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    ZButton {
+                        text: "Cancel";
+                        clicked => { root.cancel(); }
+                    }
+                    ZButton {
+                        text: "Feather";
+                        active: true;
+                        clicked => {
+                            root.feather();
+                            root.cancel();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

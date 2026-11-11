@@ -4,7 +4,7 @@
 //! under `toolbar`, as Z keeps its own in `z.json`:
 //!
 //! ```json
-//! "toolbar": { "order": ["move", "blur", "noise", "erase", "smudge", "warp"], "hidden": ["noise"] }
+//! "toolbar": { "order": ["move", "blur", "noise", "erase", "smudge", "warp", "select"], "hidden": ["noise"] }
 //! ```
 //!
 //! Tools are stored by name (`Tool::id`), never by index or by the name on
@@ -13,8 +13,9 @@
 //! doesn't name (a new one) goes at the end, shown. Hiding takes a tool off
 //! the bar only: its key still picks it up. Reset takes the key out of the
 //! file, back to `Tool::ALL`'s order with every tool shown. Z's is the same
-//! rule over its slots, Select among them; Promise has no Select yet
-//! ([208]), so its list is its six tools.
+//! rule over its slots; Select ([208]) is one entry here as there
+//! (`Tool::slot`, stored as `select`), whatever its kind in hand, and a
+//! file from before it gets it at the end.
 
 use std::io;
 use std::path::PathBuf;
@@ -54,8 +55,9 @@ impl Toolbar {
         self.order.iter().copied().filter(|&tool| self.is_shown(tool))
     }
 
+    /// Whether `tool` (at any of Select's kinds) is on the bar.
     pub fn is_shown(&self, tool: Tool) -> bool {
-        !self.hidden.contains(&tool)
+        !self.hidden.contains(&tool.slot())
     }
 
     /// Shows or hides the tool at `row` of the list. `Ok(false)` if there's
@@ -167,7 +169,8 @@ mod tests {
         let mut older = Toolbar::open(Some(file.clone()));
         assert_eq!(older.order().len(), Tool::ALL.len(), "every tool once");
         assert_eq!(older.order()[..3], [Tool::Warp, Tool::Move, Tool::Blur]);
-        assert_eq!(older.order().last(), Some(&Tool::Smudge));
+        assert_eq!(older.order().last(), Some(&Tool::Select(zyme_canvas::select::DEFAULT)), "new: at the end");
+        assert!(older.is_shown(Tool::Select(zyme_canvas::select::Member::Lasso)));
         assert!(!older.is_shown(Tool::Warp));
 
         // Reset: the default, and the key out of the file, the rest kept.

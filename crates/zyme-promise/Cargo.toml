@@ -1,6 +1,6 @@
 [package]
 name = "zyme-promise"
-version = "0.19.0"
+version = "0.20.0"
 description = "Zyme OS Promise: Z's destructive companion, a picture in hand over a ground, with no undo"
 edition.workspace = true
 license.workspace = true
@@ -19,6 +19,12 @@ zyme-io.workspace = true
 futures-channel.workspace = true
 # The Brushes menu ([205]): the installed brush bundles (`zyme_brush::list`).
 zyme-brush.workspace = true
+# Cut out subject ([208]): the model, run on the picture in hand on a thread
+# (`zyme_matte::subject`, Z's).
+zyme-matte.workspace = true
+# ADJUST inside a selection: the part of the layer it reaches, cropped and
+# put back ([208]); and a cut-out's alpha.
+image.workspace = true
 
 [dev-dependencies]
 image = { workspace = true, features = ["png"] }

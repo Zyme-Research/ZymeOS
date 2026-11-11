@@ -129,10 +129,8 @@ mod effects;
 mod keys;
 mod menus;
 mod perf;
-mod select;
 mod shapes;
 mod size;
-mod subject;
 mod thumb;
 mod toolbar;
 mod tools;
@@ -149,6 +147,8 @@ use zyme_canvas::export;
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
+// Select's kinds ([166]), shared with Promise ([208]).
+use zyme_canvas::select::{self, Member};
 // The Brushes menu's list and each tool's tip ([185]), shared with Promise.
 use zyme_canvas::tips as brushes;
 use zyme_canvas::{
@@ -156,9 +156,10 @@ use zyme_canvas::{
 };
 use zyme_format::{Adjust, Blend};
 use zyme_io::{AppIo, Config, Draw, Drawn, settings};
+// Cut out subject ([87]), shared with Promise ([208]).
+use zyme_matte::subject;
 
 use keys::{Action, Context};
-use select::Member;
 use size::Remembered;
 use toolbar::{Slot, Toolbar};
 

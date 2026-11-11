@@ -198,6 +198,33 @@ pub(crate) fn clear(pixels: &mut RgbaImage, at: (i32, i32), selection: &Selectio
     changed
 }
 
+/// Keeps a change inside `selection` ([208]): `after` is a layer's pixels
+/// changed from `before` (the same size, the corner at `at` on the
+/// canvas); where nothing is selected they go back to `before`, and on a
+/// feathered edge they're mixed between the two by how selected they are.
+/// Only `area`, in the layer's own pixels, is looked at. What hangs off
+/// the canvas is never selected, so it goes back too. A brush confined to
+/// the selection (`Canvas::confined`) and an app's whole-layer change
+/// (Promise's ADJUST) both keep inside it through here.
+pub fn confine(after: &mut RgbaImage, before: &RgbaImage, at: (i32, i32), selection: &Selection, area: Rect) {
+    if after.dimensions() != before.dimensions() {
+        return;
+    }
+    let area = area.intersect(Rect::sized(0, 0, after.width(), after.height()));
+    for y in area.y0..area.y1 {
+        for x in area.x0..area.x1 {
+            let m = selection.at(x + at.0, y + at.1);
+            if m == 255 {
+                continue;
+            }
+            let (x, y) = (x as u32, y as u32);
+            let was = before.get_pixel(x, y).0;
+            let pixel = after.get_pixel_mut(x, y);
+            pixel.0 = if m == 0 { was } else { crate::reveal::mix(was, pixel.0, f32::from(m) / 255.0) };
+        }
+    }
+}
+
 /// What `selection` selects of a layer whose pixels are `pixels`, with their
 /// corner at `at` on the canvas: those pixels, each as opaque as it is
 /// times how selected it is, trimmed to the selection's bounds (within the

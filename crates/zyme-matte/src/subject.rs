@@ -1,6 +1,8 @@
-//! Cut out subject ([87]): `zyme-matte` ([86]) run on the current layer, its
-//! mask made into an ordinary selection ([81]) to refine with the selection
-//! tools and then cut or copy. Nothing is cut or masked here.
+//! Cut out subject ([87]): the model run on a layer of an app's piece, off
+//! the UI thread. Z makes the mask an ordinary selection ([81]) to refine
+//! and then cut or copy; Promise erases everything but the subject, for
+//! good ([208]). Nothing is cut or masked here. Moved here from Z ([208]) so
+//! the two run it alike.
 //!
 //! The layer is copied as it shows (through an enabled mask) on the UI
 //! thread, and the model runs on a thread of its own, so the window never
@@ -8,14 +10,14 @@
 //! where the layer lies on the canvas, which is also its scale: a resized
 //! layer's pixels are already at its size on the canvas.
 //!
-//! The model is loaded once per run of Z and shared by every request
+//! The model is loaded once per run of the app and shared by every request
 //! (`matte`); the first use downloads its weights, the line saying so going
 //! to the status line.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::{Error, FLOOR, Matte, Model};
 use image::{GrayImage, Luma, Rgba, RgbaImage};
-use zyme_matte::{FLOOR, Matte, Model};
 
 /// What the worker needs to cut out one layer's subject.
 pub struct Job {
@@ -107,16 +109,25 @@ pub fn matte(notice: impl FnOnce(&str)) -> Result<Arc<Matte>, String> {
 }
 
 /// Why the model couldn't run, short enough for the status line. The
-/// whole of it goes to stderr.
-pub fn readable(error: zyme_matte::Error) -> String {
-    eprintln!("zyme-z: cut out subject: {error}");
+/// whole of it goes to stderr, named after the program running it
+/// (`zyme-z: cut out subject: …`).
+pub fn readable(error: Error) -> String {
+    eprintln!("{}: cut out subject: {error}", program());
     match error {
-        zyme_matte::Error::Download { .. } => {
+        Error::Download { .. } => {
             "the cutout model isn't downloaded yet and there's no network: connect, and it downloads once (4.6 MB)."
                 .to_owned()
         }
         other => other.to_string(),
     }
+}
+
+/// The running program's file name, for its lines on stderr.
+fn program() -> String {
+    std::env::args_os()
+        .next()
+        .and_then(|arg| std::path::Path::new(&arg).file_name().map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "zyme".to_owned())
 }
 
 #[cfg(test)]

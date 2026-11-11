@@ -46,6 +46,18 @@
 //! `Canvas::bake_effect` (the maths of Z's adjustment layers) and Cancel
 //! putting the ground back. No adjustment layer is ever made: the canvas's
 //! `adjustments` switch stays off.
+//!
+//! Select ([208]) is a cutting tool: Z's one Select tool on Q with its
+//! seven kinds, modes and options (`zyme_canvas::select`, shared with Z),
+//! on the picture in hand or, with nothing in hand, the ground. Select ▸
+//! All, Deselect, Reselect, Inverse and Feather… are Z's; a selection is
+//! never saved. What it's for: Delete clears what's selected, and Cut
+//! (Mod + X) lifts it out as the new picture in hand, committing what was
+//! in hand without it. No Copy, Paste or Copy to new layer, no masks. With
+//! a selection the brushes reach only inside it (the canvas's `confined`
+//! switch), and so do ADJUST and the Image sheets. Cut out subject runs
+//! `zyme-matte` on the picture in hand on a thread (`zyme_matte::subject`,
+//! shared with Z) and erases everything but the subject, for good.
 
 mod effects;
 mod keys;
@@ -60,13 +72,21 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use futures_channel::oneshot;
-use slint::{ComponentHandle, ModelRc, VecModel};
-use zyme_canvas::{Canvas, Flip, Kind, Merge, Pressed, Tool as _, Unlimited};
+use image::GrayImage;
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use zyme_canvas::keys::{CanvasKey, MOD};
+use zyme_canvas::rect::Rect;
+// Select's kinds ([166]), shared with Z ([208]).
+use zyme_canvas::select::{self, Member};
+use zyme_canvas::selection::{self, Selection};
+use zyme_canvas::{Canvas, Combine, Finish, Flip, Kind, Merge, Pressed, SelectKey, Tool as _, Trace, Unlimited};
 use zyme_canvas::{export, piece};
 // The Brushes menu's list and each tool's tip ([205]), shared with Z.
 use zyme_canvas::tips as brushes;
 use zyme_format::{Adjust, Blend, Effect, Layer, RgbaImage};
 use zyme_io::{AppIo, Config, Draw, settings};
+// Cut out subject ([87]), shared with Z ([208]).
+use zyme_matte::subject;
 
 use effects::Whole;
 use keys::{Action, Context};
@@ -82,6 +102,14 @@ zyme_canvas::studio_glue!(App, Studio, "Promise", SLUG);
 
 /// The blend modes, in the order of the panel's buttons.
 const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
+
+/// The selection tools' modes, in the options bar's order, as Z's: New,
+/// Add, Subtract, Intersect ([96]).
+const COMBINES: [Combine; 4] = [Combine::Replace, Combine::Add, Combine::Subtract, Combine::Intersect];
+
+/// What a cut from the ground is called in hand ([208]); one from the
+/// picture in hand keeps its name.
+const CUT_FROM_GROUND: &str = "Cut from the ground";
 
 /// The canvas's kinds of Promise's tools: those that take a tip are kept
 /// (`brushes::Brushes::open`).
@@ -137,7 +165,31 @@ struct Studio {
     backed_out: bool,
     /// The Image sheet open ([207]), its effect previewed on the ground.
     sheet: Option<Sheet>,
+    /// An ADJUST drag that began with a selection ([208]): the layer's
+    /// pixels as the drag found them, each change baked from them inside
+    /// the selection (`adjusted_within`), so it's live where it lands.
+    adjust_held: Option<RgbaImage>,
+    /// Select's kind last used ([208], Z's [166]): Q and the Select slot
+    /// take it up. For the session.
+    last_member: Member,
+    /// Cut out subject ([208]): the newest request's number while it's out
+    /// (an older one landing is dropped), how many have been made, and
+    /// what came back during a press, landing at its release.
+    cutting: Option<u64>,
+    requests: u64,
+    landed: Option<Cutout>,
+    /// Counts each time the picture in hand is replaced, committed,
+    /// thrown away, flipped, moved or warped, so a cut-out made for one
+    /// picture never erases another, or this one turned.
+    hands: u64,
     status: String,
+}
+
+/// A cut-out that came back ([208]): the picture in hand's alpha with
+/// only its subject left, for the hand it was asked for (`Studio::hands`).
+struct Cutout {
+    hand: u64,
+    alpha: GrayImage,
 }
 
 /// An Image sheet ([207]): a whole-canvas effect previewed on the ground,
@@ -174,6 +226,10 @@ enum Then {
     CancelDrag,
     /// An Image sheet opened: its settings go into the window.
     EffectSheet,
+    /// Open (`true`) or close the feather sheet ([208]).
+    FeatherSheet(bool),
+    /// Cut out subject: the picture in hand to the model, on a thread.
+    CutOut,
     Nothing,
 }
 
@@ -181,7 +237,9 @@ impl Studio {
     fn new(io: Option<AppIo>) -> Studio {
         // No kept pose or lattice ([206]): every transform's release
         // resamples the pixels as they are, and a warp is one release.
-        let mut canvas = Canvas::new(&Tool::ALL, Unlimited, SIZE).keeping_poses(false);
+        let mut canvas = Canvas::new(&Tool::CANVAS, Unlimited, SIZE).keeping_poses(false);
+        // With a selection the brushes reach only inside it ([208]).
+        canvas.confined = true;
         lay_ground(&mut canvas);
         Studio {
             canvas,
@@ -197,6 +255,12 @@ impl Studio {
             adjusting: None,
             backed_out: false,
             sheet: None,
+            adjust_held: None,
+            last_member: select::DEFAULT,
+            cutting: None,
+            requests: 0,
+            landed: None,
+            hands: 0,
             status: String::new(),
         }
     }
@@ -224,6 +288,15 @@ impl Studio {
         if let Some(pressed) = self.canvas.pointer_down(x, y, control) {
             self.pressed(pressed);
         }
+        self.moves_the_hand();
+    }
+
+    /// A press started: a Move or Warp may move the picture in hand's
+    /// pixels about, so a cut-out asked for before it lands on nothing.
+    fn moves_the_hand(&mut self) {
+        if matches!(self.canvas.tool(), Tool::Move | Tool::Warp) && self.canvas.pressing() {
+            self.hands += 1;
+        }
     }
 
     /// A press on the canvas at (`x`, `y`), for the tool in hand.
@@ -235,6 +308,7 @@ impl Studio {
         }
         let pressed = self.canvas.press(x, y);
         self.pressed(pressed);
+        self.moves_the_hand();
     }
 
     /// Move and Warp act on the picture in hand alone, never the ground: with
@@ -262,6 +336,7 @@ impl Studio {
         }
         self.canvas.piece.rename_layer(0, GROUND);
         self.hand_changed();
+        self.hands += 1;
         true
     }
 
@@ -286,6 +361,7 @@ impl Studio {
             self.status = "Nothing in hand to throw away.".to_owned();
         } else if self.canvas.delete_layers() {
             self.status = "Thrown away.".to_owned();
+            self.hands += 1;
         }
         self.hand_changed();
     }
@@ -304,6 +380,7 @@ impl Studio {
         }
         let done = self.canvas.flip(Flip { across, down: !across });
         if done {
+            self.hands += 1;
             self.status = (if across { "Flipped horizontal." } else { "Flipped vertical." }).to_owned();
         }
         done
@@ -322,6 +399,7 @@ impl Studio {
         }
         self.canvas.piece.place(name, pixels, derived_from);
         self.hand_changed();
+        self.hands += 1;
     }
 
     /// Pictures dropped on the canvas ([203]), read and fitted
@@ -344,6 +422,7 @@ impl Studio {
                     break;
                 }
                 landed += 1;
+                self.hands += 1;
             }
         }
         self.hand_changed();
@@ -375,6 +454,7 @@ impl Studio {
         if self.canvas.pointer_up() {
             self.marked();
         }
+        self.settle_cut();
     }
 
     #[cfg(test)]
@@ -382,6 +462,7 @@ impl Studio {
         if self.canvas.release() {
             self.marked();
         }
+        self.settle_cut();
     }
 
     /// A gesture marked the pixels: whatever the status said is past.
@@ -389,13 +470,244 @@ impl Studio {
         self.status.clear();
     }
 
-    /// Takes `tool` in hand, unless a gesture is under way.
+    /// Takes `tool` in hand, unless a gesture is under way: Select's slot
+    /// at its kind last used.
     fn choose_tool(&mut self, tool: Tool) -> bool {
+        if let Tool::Select(_) = tool {
+            return self.pick(self.last_member);
+        }
         let chosen = self.canvas.choose_tool(tool);
         if chosen {
             self.status = String::new();
         }
         chosen
+    }
+
+    /// Select's kind in hand ([166]); `None` for another tool.
+    fn member(&self) -> Option<Member> {
+        self.canvas.tool().member()
+    }
+
+    /// Picks Select's kind `member`, as Z's does: from the Select slot,
+    /// the options bar's dropdown, or Q. Marquee's shape and Lasso's way go
+    /// with it; an outline left open in another is dropped. False if the
+    /// tool can't be taken now.
+    fn pick(&mut self, member: Member) -> bool {
+        if !self.canvas.choose_tool(Tool::Select(member)) {
+            return false;
+        }
+        let changed = match (member.shape(), member.trace()) {
+            (Some(shape), _) => std::mem::replace(&mut self.canvas.marquee.shape, shape) != shape,
+            (_, Some(trace)) => std::mem::replace(&mut self.canvas.lasso.trace, trace) != trace,
+            _ => false,
+        };
+        if changed {
+            self.canvas.drop_outline();
+        }
+        self.last_member = member;
+        self.status = String::new();
+        true
+    }
+
+    /// Q (Shift + Q): Select at its kind last used, or with Select in hand
+    /// the next kind (the previous), as Z's (`select::keyed`).
+    fn key_select(&mut self, back: bool) -> bool {
+        self.pick(select::keyed(self.member(), self.last_member, back))
+    }
+
+    /// The selection tools' mode, by its place in `COMBINES`.
+    fn choose_combine(&mut self, index: usize) -> bool {
+        let Some(&how) = COMBINES.get(index) else { return false };
+        std::mem::replace(&mut self.canvas.combine, how) != how
+    }
+
+    /// The selection tool in hand's feather and anti-alias.
+    fn finish(&mut self) -> Option<&mut Finish> {
+        match self.canvas.tool().kind() {
+            Kind::Marquee => Some(&mut self.canvas.marquee.finish),
+            Kind::Lasso => Some(&mut self.canvas.lasso.finish),
+            Kind::Quick => Some(&mut self.canvas.quick.finish),
+            Kind::Wand => Some(&mut self.canvas.wand.finish),
+            _ => None,
+        }
+    }
+
+    /// The region tool in hand's tolerance (0–255); none for any other.
+    fn tolerance(&mut self) -> Option<&mut u8> {
+        match self.canvas.tool().kind() {
+            Kind::Quick => Some(&mut self.canvas.quick.tolerance),
+            Kind::Wand => Some(&mut self.canvas.wand.tolerance),
+            _ => None,
+        }
+    }
+
+    /// A selection operation (`Canvas::selecting`), from its key or the
+    /// Select menu ([208]): All, Deselect, Reselect, Inverse, Feather, and
+    /// Delete clearing what's selected of the picture in hand (or the
+    /// ground) for good. One that can't act says why. True when something
+    /// changed.
+    fn select(&mut self, key: SelectKey) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        self.confirm_new = false;
+        if key == SelectKey::Delete {
+            self.settle_adjust();
+        }
+        let done = self.canvas.selecting(key);
+        self.status = match (done, key) {
+            (true, SelectKey::Delete) => format!("Cleared what's selected of {}, for good.", self.adjusts()),
+            (true, _) | (false, SelectKey::Deselect) => String::new(),
+            (false, _) if self.canvas.selection().is_none() => "Nothing is selected.".to_owned(),
+            (false, _) => format!("Nothing of {} is selected.", self.adjusts()),
+        };
+        done
+    }
+
+    /// Cut (Mod + X, Edit ▸ Cut, [208]): what's selected of the picture in
+    /// hand lifted out as the new picture in hand, where it was, and the
+    /// rest of the one there committed to the ground without it; with
+    /// nothing in hand, what's selected of the ground lifted out of it. The
+    /// selection is dropped (Reselect brings it back), so Move takes the
+    /// cut. Not during a press. True if it cut.
+    fn cut(&mut self) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        self.confirm_new = false;
+        self.settle_adjust();
+        if self.canvas.selection().is_none() {
+            self.status = "Nothing is selected: nothing to cut.".to_owned();
+            return false;
+        }
+        let from_hand = self.in_hand();
+        let lifted = self.canvas.copy();
+        if lifted.is_empty() {
+            self.status = format!("Nothing of {} is selected: nothing to cut.", self.adjusts());
+            return false;
+        }
+        let name = match self.canvas.piece.layer() {
+            Some(layer) if from_hand => layer.props.name.clone(),
+            _ => CUT_FROM_GROUND.to_owned(),
+        };
+        self.canvas.selecting(SelectKey::Delete);
+        if from_hand && !self.commit() {
+            self.status = "Couldn't commit the rest of the picture in hand.".to_owned();
+            return false;
+        }
+        if !self.canvas.paste(&lifted) {
+            return false;
+        }
+        self.canvas.piece.rename_layer(1, &name);
+        self.canvas.selecting(SelectKey::Deselect);
+        self.hand_changed();
+        self.hands += 1;
+        self.status = if from_hand {
+            "Cut into hand: the rest of the picture committed to the ground."
+        } else {
+            "Cut out of the ground into hand."
+        }
+        .to_owned();
+        true
+    }
+
+    /// Cut out subject ([208]): what the worker needs to find the picture
+    /// in hand's subject, its pixels copied as they are, the mask to come
+    /// back at its own size. A newer request supersedes any still out. Not
+    /// during a press; with nothing in hand, says so.
+    fn cut_out(&mut self) -> Option<subject::Job> {
+        if self.canvas.pressing() {
+            return None;
+        }
+        self.confirm_new = false;
+        self.settle_adjust();
+        let layer = self.canvas.piece.doc.layers.get(1);
+        let Some(layer) = layer.filter(|_| self.in_hand()) else {
+            self.status = "Nothing in hand to cut out.".to_owned();
+            return None;
+        };
+        let pixels = layer.pixels().clone();
+        let size = pixels.dimensions();
+        self.status = format!("Cutting out the subject of {}…", layer.props.name);
+        self.requests += 1;
+        self.cutting = Some(self.requests);
+        self.landed = None;
+        // At the layer's own size and corner, so the mask lines up with its
+        // pixels, the part off the canvas too.
+        Some(subject::Job { id: self.requests, pixels, at: (0, 0), canvas: size })
+    }
+
+    /// The model is downloading its weights for request `id`: its own
+    /// line goes to stderr, a short one to the status line.
+    fn cut_notice(&mut self, id: u64, line: &str) {
+        eprintln!("zyme-promise: {line}");
+        if self.cutting == Some(id) {
+            self.status = "Downloading the cutout model (4.6 MB, once), then cutting out…".to_owned();
+        }
+    }
+
+    /// A cut-out came back for the hand `hand`: unless a newer one
+    /// superseded it, everything but the subject is erased (at the
+    /// release, if a press is under way). True when the pixels changed.
+    fn cut_done(&mut self, done: subject::Done, hand: u64) -> bool {
+        if self.cutting != Some(done.id) {
+            return false;
+        }
+        self.cutting = None;
+        match done.result {
+            Err(e) => {
+                self.status = format!("Couldn't cut out the subject: {e}");
+                false
+            }
+            Ok(alpha) => self.cut_lands(Cutout { hand, alpha }),
+        }
+    }
+
+    /// A cut-out's alpha becomes the picture in hand's, for good: what the
+    /// model didn't find is erased. It waits for a press under way to end;
+    /// a picture replaced, committed, moved or turned since lands nothing.
+    /// True when the pixels changed.
+    fn cut_lands(&mut self, cutout: Cutout) -> bool {
+        if cutout.alpha.iter().all(|&value| value == 0) {
+            self.status = "No subject found in the picture in hand: nothing erased.".to_owned();
+            return false;
+        }
+        if self.canvas.pressing() {
+            self.landed = Some(cutout);
+            return false;
+        }
+        let layer = self.canvas.piece.doc.layers.get(1);
+        let fits = layer.is_some_and(|layer| layer.pixels().dimensions() == cutout.alpha.dimensions());
+        if cutout.hand != self.hands || !self.in_hand() || !fits {
+            self.status = "The picture in hand changed while cutting out: nothing erased.".to_owned();
+            return false;
+        }
+        let Some(mut pixels) = layer.map(|layer| layer.pixels().clone()) else { return false };
+        for (pixel, alpha) in pixels.pixels_mut().zip(cutout.alpha.iter()) {
+            pixel[3] = *alpha;
+        }
+        let erased = self.canvas.piece.set_layer_pixels(pixels);
+        self.status = if erased {
+            "Cut out the subject: the rest of the picture in hand erased for good."
+        } else {
+            "The picture in hand is its subject already: nothing erased."
+        }
+        .to_owned();
+        erased
+    }
+
+    /// A press ended: a cut-out that came back during it lands now.
+    fn settle_cut(&mut self) {
+        if let Some(cutout) = self.landed.take() {
+            self.cut_lands(cutout);
+        }
+    }
+
+    /// The feather sheet's Feather: the selection feathered by `radius`
+    /// canvas pixels, which the sheet offers next time.
+    fn feather_by(&mut self, radius: f32) -> bool {
+        self.canvas.feather = radius.round().clamp(1.0, 100.0);
+        self.select(SelectKey::Feather)
     }
 
     /// Every tool that takes a tip has the one `brushes` keeps for it, and
@@ -445,11 +757,17 @@ impl Studio {
         Context {
             sheet,
             settings,
-            brush: self.canvas.tool().is_brush(),
+            // Every brush, and Quick, a brush that selects, has a size.
+            brush: self.canvas.tool().kind().sized(),
             pressing: self.canvas.abandonable(),
             dragging,
             adjusting: self.adjusting.is_some(),
             effect_sheet: self.sheet.is_some(),
+            // The window's to say, as `dragging` is.
+            feather_sheet: false,
+            tracing: self.canvas.tracing(),
+            anchoring: self.canvas.anchoring(),
+            selected: self.canvas.selection().is_some(),
         }
     }
 
@@ -462,12 +780,26 @@ impl Studio {
     /// hand, or the ground) through them, live, as Z's. Nothing while a
     /// press or an Image sheet is under way, or once the drag was backed
     /// out of. True if anything changed.
+    ///
+    /// A drag that begins with a selection reaches only inside it ([208]):
+    /// each change is baked from the pixels as the drag found them, inside
+    /// the selection (`adjusted_within`), so what shows is what the release
+    /// leaves.
     fn adjust_live(&mut self, adjust: Adjust) -> bool {
         if self.backed_out || self.sheet.is_some() || self.canvas.pressing() {
             return false;
         }
-        let unsaved = self.canvas.piece.unsaved;
-        self.adjusting.get_or_insert(unsaved);
+        if self.adjusting.is_none() {
+            self.adjusting = Some(self.canvas.piece.unsaved);
+            if self.canvas.selection().is_some() {
+                self.adjust_held = self.canvas.piece.layer().map(|layer| layer.pixels().clone());
+            }
+        }
+        if let Some(held) = &self.adjust_held {
+            let Some(layer) = self.canvas.piece.layer() else { return false };
+            let pixels = adjusted_within(held, (layer.props.x, layer.props.y), self.canvas.selection(), adjust);
+            return self.canvas.piece.set_layer_pixels(pixels);
+        }
         self.canvas.piece.adjust_layer(adjust)
     }
 
@@ -480,6 +812,14 @@ impl Studio {
             return false;
         }
         self.confirm_new = false;
+        // Inside a selection the drag baked as it went.
+        if let Some(held) = self.adjust_held.take() {
+            let baked = self.canvas.piece.layer().is_some_and(|layer| *layer.pixels() != held);
+            if baked {
+                self.status = format!("Adjusted what's selected of {} for good.", self.adjusts());
+            }
+            return baked;
+        }
         self.canvas.piece.settle_props();
         let baked = self.canvas.rasterise();
         if baked {
@@ -492,7 +832,14 @@ impl Studio {
     /// rest of the drag does nothing.
     fn back_out_adjust(&mut self) {
         let Some(unsaved) = self.adjusting.take() else { return };
-        self.canvas.piece.adjust_layer(Adjust::default());
+        match self.adjust_held.take() {
+            Some(held) => {
+                self.canvas.piece.set_layer_pixels(held);
+            }
+            None => {
+                self.canvas.piece.adjust_layer(Adjust::default());
+            }
+        }
         self.canvas.piece.settle_props();
         self.canvas.piece.unsaved = unsaved;
         self.backed_out = true;
@@ -504,8 +851,11 @@ impl Studio {
     /// the drag does nothing.
     fn settle_adjust(&mut self) {
         if self.adjusting.take().is_some() {
-            self.canvas.piece.settle_props();
-            self.canvas.rasterise();
+            // Inside a selection it's baked already.
+            if self.adjust_held.take().is_none() {
+                self.canvas.piece.settle_props();
+                self.canvas.rasterise();
+            }
             self.backed_out = true;
         }
     }
@@ -536,7 +886,9 @@ impl Studio {
         self.sheet = Some(Sheet { effect, held: ground.pixels().clone(), unsaved: self.canvas.piece.unsaved });
         self.preview_effect(effect);
         let first = if committed { "Committed to the ground. " } else { "" };
-        self.status = format!("{first}{title} over the whole canvas: Apply bakes it into the ground.");
+        // With a selection it reaches only inside it ([208]), as the brushes do.
+        let over = if self.canvas.selection().is_some() { "inside the selection" } else { "over the whole canvas" };
+        self.status = format!("{first}{title} {over}: Apply bakes it into the ground.");
         true
     }
 
@@ -710,6 +1062,31 @@ impl Studio {
                 self.cancel_effect();
                 Then::Show
             }
+            Action::CloseFeatherSheet => Then::FeatherSheet(false),
+            // Shift + F6 and Select ▸ Feather… ask for the radius first, as
+            // Z's do.
+            Action::Canvas(CanvasKey::Select(SelectKey::Feather)) if self.canvas.selection().is_some() => {
+                if self.canvas.pressing() { Then::Nothing } else { Then::FeatherSheet(true) }
+            }
+            Action::Canvas(CanvasKey::Select(key)) => {
+                self.select(key);
+                Then::Show
+            }
+            Action::Select { back } => {
+                if self.key_select(back) {
+                    Then::Show
+                } else {
+                    Then::Nothing
+                }
+            }
+            Action::Cut => {
+                self.cut();
+                Then::Show
+            }
+            // Cut out subject copies the picture in hand as it is: a drag
+            // lands first.
+            Action::CutOut if self.canvas.pressing() => Then::Nothing,
+            Action::CutOut => Then::CutOut,
             Action::Canvas(key) => {
                 if self.canvas.key(key) {
                     Then::Show
@@ -780,10 +1157,40 @@ impl Studio {
         self.canvas.clear(SIZE);
         lay_ground(&mut self.canvas);
         self.hand_changed();
+        self.hands += 1;
         self.confirm_new = false;
         self.blank = true;
         self.status = String::new();
     }
+}
+
+/// ADJUST's `adjust` inside a selection ([208]): `held`, a layer's pixels
+/// with their corner at `at` on the canvas, through the adjustment where
+/// `selection` selects them (all of it with none) and as they were
+/// elsewhere, by Z's own maths (`Layer::apply_adjust`, as Rasterise bakes
+/// it). Only what lies in the selection's bounds is adjusted.
+fn adjusted_within(held: &RgbaImage, at: (i32, i32), selection: Option<&Selection>, adjust: Adjust) -> RgbaImage {
+    let (width, height) = held.dimensions();
+    let whole = Rect::sized(at.0, at.1, width, height);
+    let area = selection.map_or(whole, Selection::bounds);
+    let (x0, y0) = (area.x0.max(whole.x0), area.y0.max(whole.y0));
+    let (x1, y1) = (area.x1.min(whole.x1), area.y1.min(whole.y1));
+    let mut out = held.clone();
+    if x0 >= x1 || y0 >= y1 {
+        return out;
+    }
+    let (lx, ly) = ((x0 - at.0) as u32, (y0 - at.1) as u32);
+    let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
+    let part = image::imageops::crop_imm(held, lx, ly, w, h).to_image();
+    let mut layer = Layer::new(String::new(), part.clone());
+    layer.props.adjust = adjust.clamped();
+    layer.apply_adjust();
+    let mut adjusted = layer.pixels().clone();
+    if let Some(selection) = selection {
+        selection::confine(&mut adjusted, &part, (x0, y0), selection, Rect::sized(0, 0, w, h));
+    }
+    image::imageops::replace(&mut out, &adjusted, i64::from(lx), i64::from(ly));
+    out
 }
 
 /// A new piece's ground: one clear layer the canvas's size, worked on while
@@ -856,6 +1263,15 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
             app.set_tool_drag_to(-1);
         }
         Then::EffectSheet => show_effect(app, &studio.borrow()),
+        Then::FeatherSheet(open) => {
+            if open {
+                app.set_feather(studio.borrow().canvas.feather);
+                app.set_feather_open(true);
+            } else {
+                app.invoke_close_feather_sheet();
+            }
+        }
+        Then::CutOut => cut_out(app, studio),
         Then::Show | Then::Nothing => {}
     }
 }
@@ -925,12 +1341,13 @@ fn show(app: &App, studio: &Studio) {
             index: tool.index(),
             name: tool.name().into(),
             key: tool.key().into(),
-            active: tool == studio.canvas.tool(),
+            active: tool == studio.canvas.tool().slot(),
         })
         .collect();
     app.set_tools(ModelRc::new(VecModel::from(tools)));
     app.set_tool_name(studio.canvas.tool().name().into());
     show_tool(app, &studio.canvas);
+    show_select(app, studio);
     app.set_blur(studio.canvas.tool() == Tool::Blur);
     let settings = studio.canvas.settings();
     app.set_softness(settings.softness);
@@ -971,6 +1388,159 @@ fn show(app: &App, studio: &Studio) {
     show_grips(app, &studio.canvas);
     app.set_status(studio.status.as_str().into());
     show_folders(app, studio);
+}
+
+/// Select's part of the options bar ([208], Z's): the dropdown of its kinds
+/// and the one in hand, the mode, the kind's own options and its line; and
+/// whether anything is selected, and a cut-out is under way.
+fn show_select(app: &App, studio: &Studio) {
+    let in_hand = studio.member();
+    let members: Vec<ZFlyoutItem> = select::MEMBERS
+        .into_iter()
+        .map(|member| ZFlyoutItem {
+            id: member.id().into(),
+            glyph: member.glyph().into(),
+            name: member.name().into(),
+            key: SharedString::new(),
+            active: in_hand == Some(member),
+        })
+        .collect();
+    app.set_select_members(ModelRc::new(VecModel::from(members)));
+    app.set_select_face(studio.last_member.id().into());
+    app.set_select_kind(in_hand.map_or("", Member::name).into());
+    let canvas = &studio.canvas;
+    app.set_has_selection(canvas.selection().is_some());
+    app.set_cutting(studio.cutting.is_some());
+    app.set_combine(COMBINES.iter().position(|&how| how == canvas.combine).map_or(0, |i| i as i32));
+    let kind = canvas.tool().kind();
+    app.set_quick(kind == Kind::Quick);
+    let trace = canvas.lasso.trace;
+    app.set_polygon(kind == Kind::Lasso && trace == Trace::Polygon);
+    app.set_magnetic(kind == Kind::Lasso && trace == Trace::Magnetic);
+    app.set_magnet_width(canvas.lasso.magnet.width);
+    app.set_contrast(f32::from(canvas.lasso.magnet.contrast));
+    let (finish, tolerance) = match kind {
+        Kind::Lasso => (canvas.lasso.finish, 0),
+        Kind::Quick => (canvas.quick.finish, canvas.quick.tolerance),
+        Kind::Wand => (canvas.wand.finish, canvas.wand.tolerance),
+        _ => (canvas.marquee.finish, 0),
+    };
+    app.set_edge_feather(finish.feather);
+    app.set_anti_alias(finish.anti_alias);
+    app.set_region(matches!(kind, Kind::Quick | Kind::Wand));
+    app.set_wand(kind == Kind::Wand);
+    app.set_tolerance(f32::from(tolerance));
+    app.set_contiguous(canvas.wand.contiguous);
+    app.set_selector_hint(selector_hint(kind, trace).into());
+}
+
+/// The selection tool in hand's line in the options bar, Z's: how its press
+/// and its modifiers work.
+fn selector_hint(tool: Kind, trace: Trace) -> String {
+    match tool {
+        Kind::Lasso if trace == Trace::Magnetic => format!(
+            "Click on an edge, then move along it: the outline snaps to the strongest edge within the width, anchoring as it goes. Click to anchor, Backspace takes the last anchor off; click the start, or Enter, to close. Esc cancels. Shift adds, {MOD} subtracts, both intersect."
+        ),
+        Kind::Quick => format!(
+            "Paint over what to take: it grows over like colour and stops at strong edges. It adds; {MOD} subtracts. [ ] or Shift + drag sizes it."
+        ),
+        Kind::Wand => {
+            format!("Click to select by colour from what's worked on. Shift adds, {MOD} subtracts, both intersect.")
+        }
+        _ => {
+            let polygon = tool == Kind::Lasso && trace == Trace::Polygon;
+            let close = if polygon {
+                "Click each corner; click the first, or Enter, to close. Backspace takes the last corner off; Esc cancels. "
+            } else {
+                ""
+            };
+            format!("{close}Shift adds, {MOD} subtracts, both intersect; a click deselects.")
+        }
+    }
+}
+
+/// Cut out subject ([208]): the picture in hand is copied on the UI thread
+/// and the model runs on a thread of its own (`zyme_matte::subject`, Z's).
+/// Its download line, if it has to fetch its weights, and then its result
+/// come back to the status line and the pixels; the window carries on.
+fn cut_out(app: &App, studio: &Rc<RefCell<Studio>>) {
+    let (job, hand) = {
+        let mut s = studio.borrow_mut();
+        let job = s.cut_out();
+        show(app, &s);
+        let Some(job) = job else { return };
+        (job, s.hands)
+    };
+    let id = job.id;
+    let (send_notice, notice) = oneshot::channel::<String>();
+    let (send, receive) = oneshot::channel();
+    std::thread::spawn(move || {
+        let done = job.run(|image| {
+            let matte = subject::matte(|line| {
+                let _ = send_notice.send(line.to_owned());
+            })?;
+            matte.mask(image).map_err(subject::readable)
+        });
+        let _ = send.send(done);
+    });
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        // The notice's sender goes when the model is loaded, sent or not.
+        if let Ok(line) = notice.await
+            && let Some(app) = app.upgrade()
+        {
+            let mut s = studio.borrow_mut();
+            s.cut_notice(id, &line);
+            show(&app, &s);
+        }
+        let done = receive.await.unwrap_or_else(|_| subject::Done {
+            id,
+            canvas: (0, 0),
+            result: Err("the cutter stopped".to_owned()),
+        });
+        let Some(app) = app.upgrade() else { return };
+        let mut s = studio.borrow_mut();
+        if s.cut_done(done, hand) {
+            redraw(&app, &mut s.canvas);
+        }
+        show(&app, &s);
+    });
+}
+
+/// Select's dropdown, the mode buttons and the feather sheet ([208]).
+fn wire_select(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_select_chosen(move |id| {
+            let (Some(app), Some(member)) = (weak.upgrade(), Member::from_id(&id)) else { return };
+            let mut s = studio.borrow_mut();
+            if s.pick(member) {
+                redraw(&app, &mut s.canvas);
+                show(&app, &s);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_combine_chosen(move |index| {
+            let (Some(app), Ok(index)) = (weak.upgrade(), usize::try_from(index)) else { return };
+            let mut s = studio.borrow_mut();
+            if s.choose_combine(index) {
+                show(&app, &s);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_feather_accepted(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.feather_by(app.get_feather());
+            app.set_feather(s.canvas.feather);
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
 }
 
 /// An Image sheet just opened ([207]): its kind, its name and its first
@@ -1272,7 +1842,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 // Shift is the canvas's own, never Slint's (`zyme_canvas::keys::HeldKey`).
                 press.shift = s.canvas.shift.held();
                 let press = key_press(press);
-                let context = s.context(app.get_keys_open(), app.get_settings_open(), app.get_tool_drag_row() >= 0);
+                let context = Context {
+                    feather_sheet: app.get_feather_open(),
+                    ..s.context(app.get_keys_open(), app.get_settings_open(), app.get_tool_drag_row() >= 0)
+                };
                 let Some(action) = keys::dispatch(&press, context) else {
                     return false;
                 };
@@ -1358,10 +1931,28 @@ fn main() -> Result<(), slint::PlatformError> {
             settings.strength = app.get_strength();
             settings.radius = app.get_radius();
             settings.spacing = app.get_tip_spacing() / 100.0;
+            // Select's options ([208]), as Z's.
+            s.canvas.feather = app.get_feather();
+            if let Some(finish) = s.finish() {
+                *finish = Finish { feather: app.get_edge_feather(), anti_alias: app.get_anti_alias() };
+            }
+            if let Some(tolerance) = s.tolerance() {
+                *tolerance = app.get_tolerance().round().clamp(0.0, 255.0) as u8;
+            }
+            let kind = s.canvas.tool().kind();
+            if kind == Kind::Wand {
+                s.canvas.wand.contiguous = app.get_contiguous();
+            }
+            if kind == Kind::Lasso {
+                let magnet = &mut s.canvas.lasso.magnet;
+                magnet.width = app.get_magnet_width().round().clamp(1.0, 40.0);
+                magnet.contrast = app.get_contrast().round().clamp(1.0, 100.0) as u8;
+            }
         });
     }
     wire_brushes(&app, &studio);
     wire_adjust(&app, &studio);
+    wire_select(&app, &studio);
     // The brushes the tools' tips are kept by ([205]).
     read_brushes(&app, &studio);
     {
@@ -1601,7 +2192,7 @@ mod tests {
     /// and again, each stroke marking and the next press starting.
     #[test]
     fn every_tool_works_without_limit() {
-        for tool in Tool::ALL.into_iter().filter(|tool| tool.is_brush()) {
+        for tool in Tool::ALL.into_iter().filter(|tool| tool.kind().is_brush()) {
             let mut studio = studio_with_a_layer();
             assert!(studio.choose_tool(tool));
             for _ in 0..40 {
@@ -1744,7 +2335,7 @@ mod tests {
         studio.key(action);
         assert_eq!(studio.canvas.tool(), Tool::Blur);
         assert!(studio.move_tool_row(0, 5));
-        assert_eq!(studio.status, "Moved Move to 6 of 6 on the tool bar.");
+        assert_eq!(studio.status, "Moved Move to 6 of 7 on the tool bar.");
         studio.reset_toolbar();
         assert!(studio.toolbar.shown().eq(Tool::ALL));
     }
@@ -2421,5 +3012,242 @@ mod tests {
         studio.importing = true;
         assert!(!studio.open_effect(Whole::Blur, 0));
         assert!(studio.sheet.is_none());
+    }
+
+    /// A lasso traced on the canvas, freehand, through canvas points.
+    fn lasso(studio: &mut Studio, points: &[(f32, f32)]) {
+        assert!(studio.pick(Member::Lasso));
+        let (first, rest) = points.split_first().expect("a point");
+        studio.press(first.0, first.1);
+        for &(x, y) in rest {
+            studio.canvas.drag(x, y);
+        }
+        studio.canvas.drag(first.0, first.1);
+        studio.release();
+    }
+
+    /// The square 720..780 × 920..980, inside the picture a test lands
+    /// (700..900 × 900..1100).
+    const SQUARE: [(f32, f32); 4] = [(720.0, 920.0), (780.0, 920.0), (780.0, 980.0), (720.0, 980.0)];
+
+    /// The alpha of layer `index` at canvas point (`x`, `y`); 0 off it.
+    fn alpha(studio: &Studio, index: usize, x: i32, y: i32) -> u8 {
+        let layer = &studio.canvas.piece.doc.layers[index];
+        let (lx, ly) = (x - layer.props.x, y - layer.props.y);
+        let (width, height) = layer.pixels().dimensions();
+        if lx < 0 || ly < 0 || lx >= width as i32 || ly >= height as i32 {
+            return 0;
+        }
+        layer.pixels().get_pixel(lx as u32, ly as u32)[3]
+    }
+
+    /// A key as the window's dispatcher takes it, done.
+    fn key_down(studio: &mut Studio, press: zyme_canvas::keys::KeyPress) -> Then {
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("a key Promise binds");
+        studio.key(action)
+    }
+
+    fn delete() -> zyme_canvas::keys::KeyPress {
+        zyme_canvas::keys::KeyPress { text: char::from(slint::platform::Key::Delete).to_string(), ..Default::default() }
+    }
+
+    fn mod_key(text: &str, shift: bool) -> zyme_canvas::keys::KeyPress {
+        zyme_canvas::keys::KeyPress { text: text.into(), command: true, shift, ..Default::default() }
+    }
+
+    /// Select ([208]): a lassoed part of the picture in hand, deleted by
+    /// Delete, for good; the picture stays in hand. With nothing selected
+    /// Delete throws the picture away, as before.
+    #[test]
+    fn delete_clears_a_lassoed_part_of_the_picture_in_hand() {
+        let mut studio = studio_with_a_layer();
+        lasso(&mut studio, &SQUARE);
+        assert!(studio.canvas.selection().is_some(), "lassoed");
+        assert_eq!(studio.canvas.tool(), Tool::Select(Member::Lasso));
+        assert_eq!(key_down(&mut studio, delete()), Then::Show);
+        assert_eq!(alpha(&studio, 1, 750, 950), 0, "cleared inside");
+        assert_eq!(alpha(&studio, 1, 850, 1050), 255, "kept outside");
+        assert!(studio.in_hand(), "still in hand");
+        assert!(studio.status.starts_with("Cleared what's selected of the picture in hand"), "{}", studio.status);
+        // Deselected, Delete throws it away.
+        key_down(&mut studio, mod_key("d", false));
+        assert!(studio.canvas.selection().is_none());
+        key_down(&mut studio, delete());
+        assert!(!studio.in_hand(), "thrown away");
+        // Nothing in hand, a selection clears the ground.
+        land(&mut studio, [90, 90, 90, 255], 200);
+        assert!(studio.commit());
+        key_down(&mut studio, mod_key("D", true));
+        assert!(studio.canvas.selection().is_some(), "reselected");
+        key_down(&mut studio, delete());
+        assert_eq!(alpha(&studio, 0, 750, 950), 0);
+        assert_eq!(alpha(&studio, 0, 850, 1050), 255);
+    }
+
+    /// Cut (Mod + X) lifts what's selected out as the new picture in hand,
+    /// where it was, and commits what was in hand without it ([208]).
+    #[test]
+    fn cut_lifts_a_lassoed_part_into_hand_and_commits_the_rest() {
+        let mut studio = studio_with_a_layer();
+        lasso(&mut studio, &SQUARE);
+        key_down(&mut studio, mod_key("x", false));
+        assert_eq!(studio.status, "Cut into hand: the rest of the picture committed to the ground.");
+        let layers = &studio.canvas.piece.doc.layers;
+        assert_eq!(layers.len(), 2, "the ground and the cut in hand");
+        assert_eq!(layers[1].props.name, "test", "it keeps the picture's name");
+        let (x, y) = (layers[1].props.x, layers[1].props.y);
+        assert!((719..=721).contains(&x) && (919..=921).contains(&y), "where it was: {x}, {y}");
+        assert_eq!(alpha(&studio, 1, 750, 950), 255, "in hand");
+        assert_eq!(alpha(&studio, 0, 750, 950), 0, "not in the ground");
+        assert_eq!(ground(&studio).pixels().get_pixel(850, 1050).0, [90, 90, 90, 255], "the rest committed");
+        assert!(studio.canvas.selection().is_none(), "dropped: Reselect brings it back");
+        // Nothing selected: nothing to cut.
+        assert!(!studio.cut());
+        assert_eq!(studio.status, "Nothing is selected: nothing to cut.");
+        // From the ground, with nothing in hand.
+        studio.enter();
+        key_down(&mut studio, mod_key("D", true));
+        assert!(studio.cut());
+        assert_eq!(studio.canvas.piece.doc.layers[1].props.name, CUT_FROM_GROUND);
+        assert_eq!(alpha(&studio, 0, 750, 950), 0, "out of the ground");
+        assert_eq!(alpha(&studio, 1, 750, 950), 255, "into hand");
+    }
+
+    /// With a selection the brushes and ADJUST reach only inside it
+    /// ([208]); the picture's pixels outside are as they were.
+    #[test]
+    fn brushes_and_adjust_reach_only_inside_the_selection() {
+        let mut studio = Studio::new(None);
+        studio.land("varied".to_owned(), varied(200, 200), "varied.png".to_owned());
+        let before = studio.canvas.piece.doc.layers[1].pixels().clone();
+        let (x0, y0) = (studio.canvas.piece.doc.layers[1].props.x, studio.canvas.piece.doc.layers[1].props.y);
+        lasso(&mut studio, &SQUARE);
+        let inside = |studio: &Studio| {
+            let pixels = studio.canvas.piece.doc.layers[1].pixels();
+            (725..775).any(|x| {
+                pixels.get_pixel((x - x0) as u32, (950 - y0) as u32)
+                    != before.get_pixel((x - x0) as u32, (950 - y0) as u32)
+            })
+        };
+        let outside = |studio: &Studio| {
+            let pixels = studio.canvas.piece.doc.layers[1].pixels();
+            pixels.enumerate_pixels().any(|(x, y, pixel)| {
+                let (cx, cy) = (x as i32 + x0, y as i32 + y0);
+                let selected = studio.canvas.selection().is_some_and(|selection| selection.at(cx, cy) > 0);
+                !selected && pixel != before.get_pixel(x, y)
+            })
+        };
+        assert!(studio.choose_tool(Tool::Erase));
+        stroke(&mut studio, (700.0, 950.0), (800.0, 950.0));
+        assert!(inside(&studio), "erased inside");
+        assert!(!outside(&studio), "nothing outside");
+
+        // ADJUST: live inside, baked at the release, back at 0.
+        let adjust = Adjust { lightness: 60.0, ..Adjust::default() };
+        assert!(studio.adjust_live(adjust));
+        assert!(!outside(&studio), "live only inside");
+        assert!(studio.adjust_let_go());
+        assert_eq!(studio.status, "Adjusted what's selected of the picture in hand for good.");
+        assert!(studio.canvas.piece.doc.layers[1].props.adjust.is_none(), "no value kept");
+        assert!(!outside(&studio));
+        // Backed out of, it leaves the picture as it was.
+        let baked = studio.canvas.piece.doc.layers[1].pixels().clone();
+        assert!(studio.adjust_live(Adjust { hue: 90.0, ..Adjust::default() }));
+        studio.back_out_adjust();
+        assert!(*studio.canvas.piece.doc.layers[1].pixels() == baked);
+        assert!(!studio.adjust_let_go());
+    }
+
+    /// Cut out subject ([208]): what the model doesn't find is erased from
+    /// the picture in hand, for good; a picture replaced meanwhile isn't
+    /// touched. The model is a stand-in that finds the left half.
+    #[test]
+    fn cut_out_subject_leaves_only_the_subjects_pixels() {
+        let left_half = |image: &RgbaImage| {
+            let width = image.width();
+            Ok(GrayImage::from_fn(width, image.height(), |x, _| image::Luma([if x < width / 2 { 255 } else { 0 }])))
+        };
+        let mut studio = Studio::new(None);
+        assert!(studio.cut_out().is_none(), "nothing in hand");
+        assert_eq!(studio.status, "Nothing in hand to cut out.");
+        land(&mut studio, [90, 90, 90, 255], 200);
+        let job = studio.cut_out().expect("a job");
+        assert!(studio.cutting.is_some());
+        let done = job.run(left_half);
+        assert!(studio.cut_done(done, studio.hands));
+        assert!(studio.cutting.is_none());
+        assert_eq!(alpha(&studio, 1, 750, 1000), 255, "the subject kept");
+        assert_eq!(alpha(&studio, 1, 850, 1000), 0, "the rest erased");
+        assert!(studio.status.starts_with("Cut out the subject"), "{}", studio.status);
+
+        // A picture flipped (or replaced) while cutting out: nothing erased.
+        let job = studio.cut_out().expect("a job");
+        let hand = studio.hands;
+        assert!(studio.flip(true));
+        let pixels = studio.canvas.piece.doc.layers[1].pixels().clone();
+        assert!(!studio.cut_done(job.run(left_half), hand));
+        assert!(*studio.canvas.piece.doc.layers[1].pixels() == pixels);
+        // Nothing found: nothing erased.
+        let job = studio.cut_out().expect("a job");
+        assert!(!studio.cut_done(job.run(|image| Ok(GrayImage::new(image.width(), image.height()))), studio.hands));
+        assert!(studio.status.starts_with("No subject found"));
+    }
+
+    /// Q takes Select up at the kind last used, Q again the next kind, and
+    /// the bar has one Select slot; Shift + F6 asks for the feather.
+    #[test]
+    fn q_picks_selects_kinds_and_shift_f6_asks_for_the_feather() {
+        let mut studio = studio_with_a_layer();
+        let q = zyme_canvas::keys::KeyPress { text: "q".into(), ..Default::default() };
+        key_down(&mut studio, q.clone());
+        assert_eq!(studio.canvas.tool(), Tool::Select(select::DEFAULT));
+        key_down(&mut studio, q.clone());
+        assert_eq!(studio.member(), Some(select::DEFAULT.cycled(false)));
+        assert!(studio.pick(Member::Ellipse));
+        assert_eq!(studio.canvas.marquee.shape, zyme_canvas::Shape::Ellipse);
+        assert!(studio.choose_tool(Tool::Blur));
+        assert!(studio.choose_tool(Tool::Select(select::DEFAULT)), "the slot");
+        assert_eq!(studio.member(), Some(Member::Ellipse), "at the kind last used");
+        assert_eq!(studio.toolbar.shown().filter(|tool| tool.member().is_some()).count(), 1);
+        // Feather asks first, with something selected.
+        let f6 = zyme_canvas::keys::KeyPress {
+            text: char::from(slint::platform::Key::F6).to_string(),
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(key_down(&mut studio, f6.clone()), Then::Show, "nothing selected: it says so");
+        assert_eq!(studio.status, "Nothing is selected.");
+        key_down(&mut studio, mod_key("a", false));
+        assert_eq!(key_down(&mut studio, f6), Then::FeatherSheet(true));
+        lasso(&mut studio, &SQUARE);
+        let before = studio.canvas.selection().map(|selection| selection.mask().clone());
+        assert!(studio.feather_by(8.0));
+        assert_eq!(studio.canvas.feather, 8.0, "offered next time");
+        assert!(studio.canvas.selection().map(|selection| selection.mask().clone()) != before, "feathered");
+    }
+
+    /// The options bar shows Select's kinds and options, Z's, and the Select
+    /// menu's items reach the studio by id.
+    #[test]
+    fn the_window_shows_select_and_its_menu() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        let mut studio = studio_with_a_layer();
+        assert!(studio.pick(Member::Wand));
+        show(&app, &studio);
+        assert_eq!(app.get_select_kind(), "Magic wand");
+        assert!(app.get_wand() && app.get_region());
+        assert!(!app.get_has_selection());
+        assert_eq!(slint::Model::row_count(&app.get_select_members()), select::MEMBERS.len());
+        assert_eq!(studio.menu("select.all"), Then::Show);
+        show(&app, &studio);
+        assert!(app.get_has_selection());
+        assert_eq!(studio.menu("select.feather"), Then::FeatherSheet(true));
+        assert_eq!(studio.menu("select.cut-out"), Then::CutOut);
+        assert_eq!(studio.menu("edit.clear"), Then::Show);
+        assert_eq!(alpha(&studio, 1, 800, 1000), 0, "Clear: everything selected cleared");
+        assert!(studio.choose_tool(Tool::Blur));
+        show(&app, &studio);
+        assert_eq!(app.get_select_kind(), "");
     }
 }

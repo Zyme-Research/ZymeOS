@@ -28,10 +28,17 @@
 // piece opens the close sheet (`@zyme`'s `ZCloseSheet`, Z's [151]). Every
 // key-down goes to Rust's one dispatcher (src/keys.rs), F10 opening the
 // menu bar; a control with a key names it on hover.
+//
+// Select ([208]) is Z's: one slot on the bar (Q), its kind chosen first on
+// the options bar from a dropdown (`@zyme`'s `ZFlyout`), then its mode
+// (`@zyme`'s `ZCombineButton`, Z's four) and the kind's own options, Z's;
+// while something is selected the bar's right end has Deselect, Invert,
+// Cut and Delete. The Select menu is Z's less All layers (Feather… opens
+// `@zyme`'s `ZFeatherSheet`, as Z's); Edit adds Cut and Clear.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZKeysSheet, ZMenuBar, ZSlider, ZToolbarList, ToolbarRow, ZBrushesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenuBar, ZSlider, ZToolbarList, ToolbarRow, ZBrushesMenu, ShapeTile } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -228,6 +235,43 @@ export component App inherits AppWindow {
     callback effect-changed();
     callback effect-applied();
     callback effect-cancelled();
+    // Select ([208], Z's [166]): its kinds for the options bar's dropdown,
+    // picked by id (`select::Member::id`), the kind the slot takes up, and
+    // the one in hand ("" for another tool).
+    in property <[ZFlyoutItem]> select-members;
+    in property <string> select-face;
+    in property <string> select-kind;
+    callback select-chosen(string);
+    // The selection tool's options, Z's: the mode (an index into Rust's
+    // `COMBINES`; Quick only adds or subtracts), the polygon and magnetic
+    // lassos (its width and contrast), the region tools' tolerance and
+    // Wand's Contiguous, the feather and anti-alias, and the tool's line.
+    in property <int> combine;
+    callback combine-chosen(int);
+    in property <bool> quick;
+    in property <bool> polygon;
+    in property <bool> magnetic;
+    in-out property <float> magnet-width: 10;
+    in-out property <float> contrast: 10;
+    in property <bool> region;
+    in property <bool> wand;
+    in-out property <float> tolerance: 32;
+    in-out property <bool> contiguous: true;
+    in-out property <float> edge-feather;
+    in-out property <bool> anti-alias: true;
+    in property <string> selector-hint;
+    // Something is selected, and a cut-out is under way.
+    in property <bool> has-selection;
+    in property <bool> cutting;
+    // Select ▸ Feather…'s sheet (and Shift+F6): the radius is `feather`.
+    in-out property <float> feather: 10;
+    in-out property <bool> feather-open;
+    callback feather-accepted();
+    callback close-feather-sheet();
+    close-feather-sheet => {
+        root.feather-open = false;
+        keys.focus();
+    }
     in property <string> status;
     // The Keys sheet is open, and what it lists; Mod's name ("Ctrl", "Cmd").
     in-out property <bool> keys-open;
@@ -417,6 +461,44 @@ export component App inherits AppWindow {
                         spacing: 8px;
                         alignment: start;
 
+                        // Select's kind first ([208], Z's [166]): a
+                        // dropdown of them all, the one in hand on its face.
+                        if root.select-kind != "": ZButton {
+                            text: root.select-kind + " ▾";
+                            active: select-flyout.is-open;
+                            clicked => {
+                                root.hover-name = "";
+                                select-flyout.open(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                            }
+                            changed hovered => { root.hover(self.hovered, "The kind of selection — Q the next, Shift+Q the previous", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        // Z's four: a new selection, added to, subtracted
+                        // from and intersected with the one there is.
+                        if CanvasState.selector && !root.quick: ZCombineButton {
+                            how: 0;
+                            active: root.combine == 0;
+                            clicked => { root.combine-chosen(0); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "New selection", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        if CanvasState.selector: ZCombineButton {
+                            how: 1;
+                            active: root.combine == 1 || (root.quick && root.combine != 2);
+                            clicked => { root.combine-chosen(1); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Add to the selection — hold Shift", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        if CanvasState.selector: ZCombineButton {
+                            how: 2;
+                            active: root.combine == 2;
+                            clicked => { root.combine-chosen(2); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Subtract from the selection — hold " + root.mod-name, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        if CanvasState.selector && !root.quick: ZCombineButton {
+                            how: 3;
+                            active: root.combine == 3;
+                            clicked => { root.combine-chosen(3); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Intersect with the selection — hold Shift+" + root.mod-name, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        if CanvasState.selector: VRule { }
                         if CanvasState.brush: BarSlider {
                             label: "Size";
                             value <=> CanvasState.size;
@@ -449,13 +531,13 @@ export component App inherits AppWindow {
                             changed => { root.settings-changed(); }
                             released => { root.spacing-released(); }
                         }
-                        if CanvasState.brush: BarSlider {
+                        if CanvasState.brush && !CanvasState.selector: BarSlider {
                             label: "Softness";
                             value <=> root.softness;
                             enabled: !root.mask-tip;
                             changed => { root.settings-changed(); }
                         }
-                        if CanvasState.brush: BarSlider {
+                        if CanvasState.brush && !CanvasState.selector: BarSlider {
                             label: "Strength";
                             value <=> root.strength;
                             minimum: 0.05;
@@ -469,6 +551,100 @@ export component App inherits AppWindow {
                             integer: true;
                             changed => { root.settings-changed(); }
                         }
+                        if root.magnetic: BarSlider {
+                            label: "Width";
+                            value <=> root.magnet-width;
+                            minimum: 1;
+                            maximum: 40;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                        }
+                        if root.magnetic: BarSlider {
+                            label: "Contrast";
+                            value <=> root.contrast;
+                            minimum: 1;
+                            maximum: 100;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                        }
+                        if root.region: BarSlider {
+                            label: "Tolerance";
+                            value <=> root.tolerance;
+                            minimum: 0;
+                            maximum: 255;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                        }
+                        if root.wand: ZButton {
+                            text: "Contiguous";
+                            active: root.contiguous;
+                            clicked => {
+                                root.contiguous = !root.contiguous;
+                                root.settings-changed();
+                                keys.focus();
+                            }
+                        }
+                        if CanvasState.selector: BarSlider {
+                            label: "Feather";
+                            value <=> root.edge-feather;
+                            minimum: 0;
+                            maximum: 100;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                        }
+                        if CanvasState.selector: ZButton {
+                            text: "Anti-alias";
+                            active: root.anti-alias;
+                            clicked => {
+                                root.anti-alias = !root.anti-alias;
+                                root.settings-changed();
+                                keys.focus();
+                            }
+                        }
+                        // The selection tool's line, cut short where the row
+                        // runs out; its whole text on hover.
+                        if CanvasState.selector: hint := Text {
+                            horizontal-stretch: 1;
+                            min-width: 0;
+                            text: root.selector-hint;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            TouchArea {
+                                changed has-hover => { root.hover(self.has-hover, root.selector-hint, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            }
+                        }
+                    }
+                }
+                // What a selection is for ([208]): Promise's two cuts, and
+                // Deselect and Invert, while something is selected, each
+                // with its key.
+                if root.has-selection: HorizontalLayout {
+                    padding-top: 5px;
+                    padding-bottom: 5px;
+                    spacing: 4px;
+                    VRule { }
+                    Rectangle { width: 4px; }
+                    ZButton {
+                        text: "Deselect";
+                        clicked => { root.menu-chosen("select.deselect"); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Deselect — " + root.mod-name + "+D", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                    ZButton {
+                        text: "Invert";
+                        clicked => { root.menu-chosen("select.invert"); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Invert the selection — " + root.mod-name + "+Shift+I", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                    ZButton {
+                        text: "Cut";
+                        clicked => { root.menu-chosen("edit.cut"); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Cut into hand, committing the rest — " + root.mod-name + "+X", self.absolute-position.x - 120px, self.absolute-position.y + self.height + 6px); }
+                    }
+                    ZButton {
+                        text: "Delete";
+                        clicked => { root.menu-chosen("edit.clear"); keys.focus(); }
+                        changed hovered => { root.hover(self.hovered, "Clear what's selected, for good — Delete", self.absolute-position.x - 120px, self.absolute-position.y + self.height + 6px); }
                     }
                 }
             }
@@ -707,6 +883,15 @@ export component App inherits AppWindow {
             }
         }
 
+        // The feather sheet (Select ▸ Feather…, Shift+F6), Z's: modal,
+        // Enter feathers and Esc cancels.
+        if root.feather-open: ZFeatherSheet {
+            radius <=> root.feather;
+            changed => { root.settings-changed(); }
+            feather => { root.feather-accepted(); }
+            cancel => { root.close-feather-sheet(); }
+        }
+
         // The close sheet, modal: Enter saves, Esc keeps Promise open.
         if root.closing-open: ZCloseSheet {
             app: "Promise";
@@ -725,7 +910,18 @@ export component App inherits AppWindow {
         // The menu bar: tier 3, every command with its key, by the ids
         // `src/menus.rs` runs. Last, so its menus draw over everything; its
         // titles sit in the top bar's room for them (`menu-slot`). File,
-        // Edit and Image only: the menus Promise has commands for.
+        // Edit, Image and Select: the menus Promise has commands for.
+        // Select's kinds ([208]), dropped from the options bar.
+        select-flyout := ZFlyout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            items: root.select-members;
+            closed => { keys.focus(); }
+            chosen(id) => { root.select-chosen(id); }
+        }
+
         menubar := ZMenuBar {
             x: 0;
             y: 0;
@@ -750,7 +946,12 @@ export component App inherits AppWindow {
                     title: "Edit",
                     items: [
                         { id: "edit.commit", label: "Commit to the ground", shortcut: "Enter", enabled: root.in-hand },
-                        { id: "edit.throw-away", label: "Throw away", shortcut: "Delete", enabled: root.in-hand },
+                        { id: "edit.throw-away", label: "Throw away", shortcut: root.has-selection ? "" : "Delete", enabled: root.in-hand },
+                        { separator: true },
+                        // What a selection is for ([208]): Cut lifts it into
+                        // hand, committing the rest; Clear deletes it.
+                        { id: "edit.cut", label: "Cut", shortcut: root.mod-name + "+X", enabled: root.has-selection },
+                        { id: "edit.clear", label: "Clear", shortcut: "Delete", enabled: root.has-selection },
                         { separator: true },
                         { id: "edit.flip-h", label: "Flip horizontal", shortcut: "H", enabled: root.in-hand },
                         { id: "edit.flip-v", label: "Flip vertical", shortcut: "Shift+H", enabled: root.in-hand },
@@ -767,6 +968,21 @@ export component App inherits AppWindow {
                         { id: "image.blur", label: "Blur…", enabled: root.can-import },
                         { id: "image.noise", label: "Noise…", enabled: root.can-import },
                         { id: "image.hsv", label: "Hue/Saturation…", enabled: root.can-import },
+                    ],
+                },
+                {
+                    // Z's, less All layers ([208]). Cut out subject erases
+                    // the rest of the picture in hand for good.
+                    title: "Select",
+                    items: [
+                        { id: "select.all", label: "All", shortcut: root.mod-name + "+A", enabled: true },
+                        { id: "select.deselect", label: "Deselect", shortcut: root.mod-name + "+D", enabled: root.has-selection },
+                        { id: "select.reselect", label: "Reselect", shortcut: root.mod-name + "+Shift+D", enabled: true },
+                        { id: "select.invert", label: "Inverse", shortcut: root.mod-name + "+Shift+I", enabled: root.has-selection },
+                        { separator: true },
+                        { id: "select.feather", label: "Feather…", shortcut: "Shift+F6", enabled: root.has-selection },
+                        { separator: true },
+                        { id: "select.cut-out", label: root.cutting ? "Cutting out…" : "Cut out subject", shortcut: root.mod-name + "+Shift+O", enabled: root.in-hand && !root.cutting },
                     ],
                 },
             ];
@@ -797,7 +1013,8 @@ export component App inherits AppWindow {
                     spacing: 8px;
 
                     Label {
-                        text: root.effect-title.to-uppercase() + " · THE WHOLE CANVAS";
+                        // With a selection it bakes inside it ([208]).
+                        text: root.effect-title.to-uppercase() + (root.has-selection ? " · THE SELECTION" : " · THE WHOLE CANVAS");
                     }
                     HRule { }
                     if root.effect-kind == 0: AdjustSlider {

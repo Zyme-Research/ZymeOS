@@ -6,11 +6,13 @@
 //!
 //! The library is one call: a picture in, an 8-bit greyscale mask out at the
 //! picture's own size ([`Matte::mask`]). [`cut`] turns a picture and its mask
-//! into a cut-out, trimmed to the subject or not. Z can call it; the
-//! `zyme-matte --run` command line runs it over a file or a folder.
+//! into a cut-out, trimmed to the subject or not. Z and Promise call it
+//! through [`subject`] (a layer's job on a thread, the model loaded once);
+//! the `zyme-matte --run` command line runs it over a file or a folder.
 
 mod cut;
 pub mod model;
+pub mod subject;
 #[cfg(test)]
 mod tests;
 

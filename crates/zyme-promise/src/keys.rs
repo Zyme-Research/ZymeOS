@@ -8,8 +8,17 @@
 //! each shows its key; F10 opens it ([204], as Z's). An Image sheet
 //! ([207]) is modal as the Keys sheet is: Enter applies it, Esc cancels it;
 //! an ADJUST slider being dragged takes Esc first, to back out.
+//!
+//! Select ([208]) brings Z's selection keys, less what Promise doesn't
+//! have: Q (Shift + Q) for its kinds, Mod + A, Mod + D, Mod + Shift + D,
+//! Mod + Shift + I and Shift + F6 (the feather sheet, modal), Enter and
+//! Backspace for a polygon or magnetic lasso being clicked, Delete clearing
+//! what's selected (with nothing selected it throws the picture in hand
+//! away, Z's and Photoshop's rule), Mod + X cutting it into hand and Mod +
+//! Shift + O cutting out the subject. No Mod + C, Mod + V or Mod + J.
 
 use slint::platform::Key;
+use zyme_canvas::SelectKey;
 use zyme_canvas::keys::{self, CanvasKey, KeyPress, MOD, Scope};
 
 use crate::tools::Tool;
@@ -34,6 +43,16 @@ pub struct Context {
     /// An Image sheet is open ([207]): Blur, Noise or Hue/Saturation over
     /// the whole canvas, previewed.
     pub effect_sheet: bool,
+    /// The feather sheet is open ([208], Select ▸ Feather…).
+    pub feather_sheet: bool,
+    /// A polygon or magnetic lasso is being clicked (`Canvas::tracing`),
+    /// so Enter closes it; and it has corners or anchors to take off
+    /// (`Canvas::anchoring`), so Backspace takes the last one.
+    pub tracing: bool,
+    pub anchoring: bool,
+    /// Something is selected, so Delete clears it rather than throwing the
+    /// picture in hand away.
+    pub selected: bool,
 }
 
 /// What a key asks for.
@@ -55,12 +74,27 @@ pub enum Action {
     ApplyEffect,
     /// Esc in an Image sheet: the ground as it was.
     CancelEffect,
+    /// Esc in the feather sheet.
+    CloseFeatherSheet,
     /// One of the canvas's own: back out, size, fit, the hand.
     Canvas(CanvasKey),
     Tool(Tool),
+    /// Q, Shift + Q: Select at its kind last used, or with Select in hand
+    /// the next kind (`back`: the previous), as Z's ([166]).
+    Select {
+        back: bool,
+    },
+    /// Mod + X: what's selected cut out as the new picture in hand, the
+    /// one there committed without it ([208]).
+    Cut,
+    /// Mod + Shift + O: the picture in hand's subject kept, the rest
+    /// erased for good ([208]).
+    CutOut,
     /// Enter: the picture in hand committed to the ground.
     Commit,
-    /// Delete (or Backspace): the picture in hand thrown away.
+    /// Delete (or Backspace) with nothing selected: the picture in hand
+    /// thrown away. With a selection Delete clears it
+    /// (`Canvas(Select(Delete))`).
     ThrowAway,
     /// H, Shift + H: the picture in hand flipped left for right
     /// (`across`) or top for bottom, as Z's ([206]).
@@ -95,6 +129,9 @@ fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     if context.adjusting && escape {
         return Some(Action::BackOutAdjust);
     }
+    if context.feather_sheet {
+        return Some(if escape { Action::CloseFeatherSheet } else { Action::Swallow });
+    }
     if context.effect_sheet {
         return Some(if escape {
             Action::CancelEffect
@@ -110,18 +147,26 @@ fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     (context.settings && escape).then_some(Action::CloseSettings)
 }
 
-/// The tool in hand: the canvas's Esc and size keys.
+/// The tool in hand: the canvas's Esc and size keys, Enter closing a
+/// polygon or magnetic lasso, and Backspace taking its last corner or
+/// anchor off.
 fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
-    keys::gesture(press, context.pressing, context.brush).map(Action::Canvas)
+    keys::gesture(press, context.pressing, context.brush)
+        .or_else(|| keys::outline(press, context.tracing))
+        .or_else(|| keys::anchors(press, context.anchoring))
+        .map(Action::Canvas)
 }
 
 /// The window: the canvas's navigation keys and fit, Enter to commit the
-/// picture in hand and Delete (or Backspace) to throw it away, Mod + S,
+/// picture in hand and Delete (or Backspace) to clear what's selected or,
+/// with nothing selected, throw the picture away, the selection's keys
+/// (`selection`), Mod + X to cut into hand, Mod + Shift + O to cut out the
+/// subject, Q for Select, Mod + S,
 /// Mod + Shift + W for Export as PNG (Z's), the tool letters, Import, F10
 /// for the menu bar, and `?` for the sheet. New has no key: it ends the
 /// piece, so it's click only (§3.4). There's no Clip to canvas: the edge
 /// crops at the commit. There's no Save As, so Mod + Shift + S does nothing.
-fn window(press: &KeyPress, _: &Context) -> Option<Action> {
+fn window(press: &KeyPress, context: &Context) -> Option<Action> {
     if press.is(Key::F10) && !press.command {
         return Some(Action::MenuBar);
     }
@@ -132,9 +177,25 @@ fn window(press: &KeyPress, _: &Context) -> Option<Action> {
         return Some(Action::Commit);
     }
     if press.is(Key::Delete) || press.is(Key::Backspace) {
-        return Some(Action::ThrowAway);
+        if press.command || press.shift {
+            return None;
+        }
+        return Some(if context.selected {
+            Action::Canvas(CanvasKey::Select(SelectKey::Delete))
+        } else {
+            Action::ThrowAway
+        });
+    }
+    if let Some(key) = selection(press) {
+        return Some(Action::Canvas(CanvasKey::Select(key)));
     }
     if press.command {
+        if press.text.eq_ignore_ascii_case("x") {
+            return (!press.shift).then_some(Action::Cut);
+        }
+        if press.text.eq_ignore_ascii_case("o") {
+            return press.shift.then_some(Action::CutOut);
+        }
         if press.text.eq_ignore_ascii_case("w") {
             return press.shift.then_some(Action::Export);
         }
@@ -145,18 +206,49 @@ fn window(press: &KeyPress, _: &Context) -> Option<Action> {
         "?" => return Some(Action::OpenSheet),
         "i" => return Some(Action::Import),
         "h" | "H" => return Some(Action::Flip { across: !press.shift }),
+        "q" | "Q" => return Some(Action::Select { back: press.shift }),
         _ => {}
     }
-    Tool::ALL.into_iter().find(|tool| tool.key().to_lowercase() == press.text.as_str()).map(Action::Tool)
+    Tool::ALL
+        .into_iter()
+        .filter(|tool| tool.member().is_none())
+        .find(|tool| tool.key().to_lowercase() == press.text.as_str())
+        .map(Action::Tool)
+}
+
+/// The selection's keys Promise has, Z's (`keys::selection`) less Mod + J
+/// and Mod + Shift + J: there's no Copy to new layer or Cut to new layer
+/// (`apps/promise.md` §2). Delete is `window`'s, which knows whether
+/// anything is selected.
+fn selection(press: &KeyPress) -> Option<SelectKey> {
+    match keys::selection(press) {
+        Some(CanvasKey::Select(SelectKey::Copy | SelectKey::Cut | SelectKey::Delete)) | None => None,
+        Some(CanvasKey::Select(key)) => Some(key),
+        Some(_) => None,
+    }
 }
 
 /// The Keys sheet: every binding, as the keys and what they do.
 pub fn sheet() -> Vec<(String, String)> {
     let row = |keys: &str, what: &str| (keys.to_owned(), what.to_owned());
     let mut rows: Vec<(String, String)> = Tool::ALL.into_iter().map(|tool| row(tool.key(), tool.name())).collect();
+    rows.push(row("Shift+Q", "Select: the previous kind (Q again: the next)"));
     rows.push(row("I", "Import a picture, committing the one in hand"));
     rows.push(row("Enter", "Commit the picture in hand to the ground"));
-    rows.push(row("Delete  Backspace", "Throw the picture in hand away"));
+    rows.push(row(
+        "Delete  Backspace",
+        "Clear what's selected, or with nothing selected throw the picture in hand away",
+    ));
+    rows.push(row(&format!("{MOD}+X"), "Cut what's selected into hand, committing the rest of the one there"));
+    rows.push(row(&format!("{MOD}+Shift+O"), "Cut out subject: the rest of the picture in hand erased for good"));
+    rows.extend([
+        row(&format!("{MOD}+A"), "Select all"),
+        row(&format!("{MOD}+D  {MOD}+Shift+A"), "Deselect"),
+        row(&format!("{MOD}+Shift+D"), "Reselect what was deselected"),
+        row(&format!("{MOD}+Shift+I"), "Invert the selection"),
+        row("Shift+F6", "Feather the selection"),
+    ]);
+    rows.extend(keys::outline_sheet());
     rows.push(row("H", "Flip the picture in hand horizontal"));
     rows.push(row("Shift+H", "Flip the picture in hand vertical"));
     rows.extend(keys::sheet());
@@ -319,6 +411,48 @@ mod tests {
         assert_eq!(dispatch(&held, Context::default()), hand(NavKey::Control), "Ctrl reports itself held");
         let repeat = KeyPress { repeat: true, ..press(" ") };
         assert_eq!(dispatch(&repeat, Context::default()), Some(Action::Canvas(CanvasKey::Swallow)));
+    }
+
+    /// Select's keys ([208]): Q for its kinds, Z's selection keys less
+    /// Mod + J, Delete clearing what's selected (with nothing selected it
+    /// throws the picture away), Mod + X cutting into hand, Mod + Shift + O
+    /// cutting out the subject; Enter and Backspace close and unanchor a
+    /// lasso being clicked; the feather sheet is modal. No Copy or Paste.
+    #[test]
+    fn selects_keys_are_zs_less_the_copies() {
+        let select = |key| Some(Action::Canvas(CanvasKey::Select(key)));
+        let modded = |text: &str, shift| KeyPress { command: true, shift, ..press(text) };
+        assert_eq!(dispatch(&press("q"), Context::default()), Some(Action::Select { back: false }));
+        let shift_q = KeyPress { shift: true, ..press("Q") };
+        assert_eq!(dispatch(&shift_q, Context::default()), Some(Action::Select { back: true }));
+        assert_eq!(dispatch(&modded("a", false), Context::default()), select(SelectKey::All));
+        assert_eq!(dispatch(&modded("d", false), Context::default()), select(SelectKey::Deselect));
+        assert_eq!(dispatch(&modded("D", true), Context::default()), select(SelectKey::Reselect));
+        assert_eq!(dispatch(&modded("I", true), Context::default()), select(SelectKey::Invert));
+        let f6 = KeyPress { shift: true, ..press(&char::from(Key::F6).to_string()) };
+        assert_eq!(dispatch(&f6, Context::default()), select(SelectKey::Feather));
+        for gone in [modded("j", false), modded("J", true), modded("c", false), modded("v", false)] {
+            assert_eq!(dispatch(&gone, Context::default()), None, "{}", gone.text);
+        }
+        assert_eq!(dispatch(&modded("x", false), Context::default()), Some(Action::Cut));
+        assert_eq!(dispatch(&modded("O", true), Context::default()), Some(Action::CutOut));
+        let delete = press(&char::from(Key::Delete).to_string());
+        let selected = Context { selected: true, ..Context::default() };
+        assert_eq!(dispatch(&delete, selected), select(SelectKey::Delete));
+        assert_eq!(dispatch(&delete, Context::default()), Some(Action::ThrowAway));
+        let enter = press(&char::from(Key::Return).to_string());
+        let tracing = Context { tracing: true, anchoring: true, selected: true, ..Context::default() };
+        assert_eq!(dispatch(&enter, tracing), Some(Action::Canvas(CanvasKey::Close)));
+        let backspace = press(&char::from(Key::Backspace).to_string());
+        assert_eq!(dispatch(&backspace, tracing), Some(Action::Canvas(CanvasKey::Unanchor)));
+        let feather = Context { feather_sheet: true, ..Context::default() };
+        assert_eq!(dispatch(&escape(), feather), Some(Action::CloseFeatherSheet));
+        assert_eq!(dispatch(&press("b"), feather), Some(Action::Swallow));
+        let rows = sheet();
+        for keys in ["Q", "Shift+Q", "Shift+F6", &format!("{MOD}+X"), &format!("{MOD}+Shift+O")] {
+            assert!(rows.iter().any(|(each, _)| each == keys), "{keys}");
+        }
+        assert!(!rows.iter().any(|(each, _)| each == &format!("{MOD}+J")));
     }
 
     #[test]

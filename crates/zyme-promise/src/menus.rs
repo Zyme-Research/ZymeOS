@@ -4,13 +4,18 @@
 //! apart; the rest are Promise's own (`Item`). `Studio::menu` runs them, and
 //! the tests go through it as the window does.
 //!
-//! Only the menus Promise has commands for: File, Edit and Image. Image
-//! holds the whole-canvas effects ([207]): Blur…, Noise… and
+//! Only the menus Promise has commands for: File, Edit, Image and Select.
+//! Image holds the whole-canvas effects ([207]): Blur…, Noise… and
 //! Hue/Saturation…, each committing the picture in hand and opening a
-//! sheet whose Apply bakes it into the ground. Z's Layer and Select hold
-//! what Promise doesn't have (Clip to canvas, Mirror, a layer stack,
-//! selections); Select comes with the Select tool ([208]). There's no Copy or Paste
-//! (`apps/promise.md` §2), and Cut arrives with Select.
+//! sheet whose Apply bakes it into the ground. Select ([208]) is Z's less
+//! All layers: All, Deselect, Reselect, Inverse, Feather… and Cut out
+//! subject, which here erases the rest of the picture in hand for good.
+//! Edit gains Cut (what's selected into hand) and Clear. Z's Layer menu
+//! holds what Promise doesn't have (Clip to canvas, Mirror, a layer
+//! stack). There's no Copy or Paste (`apps/promise.md` §2).
+
+use zyme_canvas::SelectKey;
+use zyme_canvas::keys::CanvasKey;
 
 use crate::effects::Whole;
 use crate::keys::Action;
@@ -34,6 +39,7 @@ pub enum Item {
 /// The item with the id `id`, or `None` for one Promise doesn't have.
 pub fn item(id: &str) -> Option<Item> {
     let key = |action| Some(Item::Key(action));
+    let select = |key: SelectKey| Some(Item::Key(Action::Canvas(CanvasKey::Select(key))));
     match id {
         "file.new" => Some(Item::New),
         "file.import" => key(Action::Import),
@@ -42,12 +48,20 @@ pub fn item(id: &str) -> Option<Item> {
         "file.settings" => Some(Item::Settings),
         "edit.commit" => key(Action::Commit),
         "edit.throw-away" => key(Action::ThrowAway),
+        "edit.cut" => key(Action::Cut),
+        "edit.clear" => select(SelectKey::Delete),
         "edit.flip-h" => key(Action::Flip { across: true }),
         "edit.flip-v" => key(Action::Flip { across: false }),
         "edit.keys" => key(Action::OpenSheet),
         "image.blur" => Some(Item::Effect(Whole::Blur)),
         "image.noise" => Some(Item::Effect(Whole::Noise)),
         "image.hsv" => Some(Item::Effect(Whole::Hsv)),
+        "select.all" => select(SelectKey::All),
+        "select.deselect" => select(SelectKey::Deselect),
+        "select.reselect" => select(SelectKey::Reselect),
+        "select.invert" => select(SelectKey::Invert),
+        "select.feather" => select(SelectKey::Feather),
+        "select.cut-out" => key(Action::CutOut),
         _ => None,
     }
 }
@@ -85,10 +99,19 @@ mod tests {
             Item::Effect(Whole::Blur),
             Item::Effect(Whole::Noise),
             Item::Effect(Whole::Hsv),
+            Item::Key(Action::Cut),
+            Item::Key(Action::CutOut),
+            Item::Key(Action::Canvas(CanvasKey::Select(SelectKey::Delete))),
+            Item::Key(Action::Canvas(CanvasKey::Select(SelectKey::All))),
+            Item::Key(Action::Canvas(CanvasKey::Select(SelectKey::Deselect))),
+            Item::Key(Action::Canvas(CanvasKey::Select(SelectKey::Reselect))),
+            Item::Key(Action::Canvas(CanvasKey::Select(SelectKey::Invert))),
+            Item::Key(Action::Canvas(CanvasKey::Select(SelectKey::Feather))),
         ] {
             assert!(reached.contains(&expected), "{expected:?}");
         }
-        for gone in ["file.save-as", "edit.copy", "edit.paste", "edit.clipboard-copy", "edit.undo"] {
+        for gone in ["file.save-as", "edit.copy", "edit.paste", "edit.clipboard-copy", "edit.undo", "select.all-layers"]
+        {
             assert!(item(gone).is_none(), "{gone}");
         }
     }

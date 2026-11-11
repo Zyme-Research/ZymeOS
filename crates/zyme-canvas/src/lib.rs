@@ -33,6 +33,8 @@
 //! - `magnetic`: Lasso's magnetic mode ([84]), a live wire that snaps
 //!   the outline to the layer's edges between anchors that drop as the
 //!   pointer moves.
+//! - `select`: the selection tools as one Select tool's kinds ([166]),
+//!   moved from Z so Promise's Select is Z's ([208]).
 //! - `region`: the selection tools that read the layer, Quick (a brush
 //!   whose dabs grow over similar colour to strong edges) and Wand (a
 //!   click selects by colour), and their settings.
@@ -90,6 +92,7 @@ pub mod rect;
 pub(crate) mod region;
 pub(crate) mod reveal;
 pub mod scale;
+pub mod select;
 pub mod selection;
 pub mod shapes;
 pub(crate) mod smudge;

@@ -4,15 +4,15 @@
 //! kind (`Member`) is a selection tool as the hand meets it, so Marquee's
 //! two shapes and Lasso's three ways are kinds of their own, as Photoshop
 //! lists them; Quick and Wand are one each. Cut out subject stays an action
-//! (Select ▸, Mod + Shift + O), not a kind: it runs once and leaves a
-//! selection, it isn't held.
+//! (Select ▸, Mod + Shift + O), not a kind: it runs once, it isn't held.
 //!
-//! Q takes up Select at the kind last used (`Toolbar::face`, kept in
-//! `z.json`); Q again, with Select in hand, the next kind in the dropdown,
-//! and Shift + Q the previous one (`cycled`). M, L and A pick nothing.
+//! Q takes up Select at the kind last used (an app keeps it: Z in `z.json`,
+//! Promise for the session); Q again, with Select in hand, the next kind in
+//! the dropdown, and Shift + Q the previous one (`cycled`). M, L and A pick
+//! nothing. Moved here from Z ([208]) so Promise's Select is Z's.
 
-use zyme_canvas::Kind;
-use zyme_canvas::{Shape, Trace};
+use crate::outline::{Shape, Trace};
+use crate::tool::Kind;
 
 /// A kind of the Select tool, in its dropdown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +31,7 @@ pub enum Member {
 pub const MEMBERS: [Member; 7] =
     [Member::Quick, Member::Wand, Member::Rectangle, Member::Ellipse, Member::Lasso, Member::Polygon, Member::Magnetic];
 
-/// The canvas's tools Select holds, in `tools::ALL`'s order.
+/// The canvas's tools Select holds, in `Kind::ALL`'s order.
 pub const KINDS: [Kind; 4] = [Kind::Marquee, Kind::Lasso, Kind::Quick, Kind::Wand];
 
 /// Until one is used: quick selection, the first.
@@ -95,7 +95,7 @@ impl Member {
         }
     }
 
-    /// Its name in Z's settings file (the kind last used) and the
+    /// Its name in an app's settings file (the kind last used) and the
     /// dropdown's choice: never changed.
     pub fn id(self) -> &'static str {
         match self {

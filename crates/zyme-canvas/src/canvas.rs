@@ -352,6 +352,12 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// live (`open`). Off unless an app turns it on, so Promise stays as
     /// it was.
     pub adjustments: bool,
+    /// A brush stroke on the pixels reaches only inside the selection
+    /// ([208]): where nothing is selected it leaves the pixels as the press
+    /// found them, and on a feathered edge it reaches as far as it's
+    /// selected (`selection::confine`). Off unless an app turns it on, so
+    /// Z's brushes stay as they were; Promise's are confined.
+    pub confined: bool,
     /// Clip to canvas ([150], `clip`): layer pixels past the canvas's edge
     /// are hidden (on, the default) or shown dimmed under the matte (off).
     /// One state for every tool, Move's included; display only, so nothing
@@ -361,6 +367,9 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// (`mask::proxy`), which the stroke works and the mask is copied
     /// back from.
     mask_stroke: Option<RgbaImage>,
+    /// A confined stroke's layer as the press found it (`confined`), put
+    /// back wherever the stroke reaches outside the selection.
+    held_outside: Option<RgbaImage>,
     /// Move's handles are put away ([129]): a click where no layer shows
     /// hides them, the current layer staying current; a press on a
     /// selected layer's pixels, a double-click's pick, or taking Move up
@@ -426,8 +435,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             transforms: false,
             picks: false,
             adjustments: false,
+            confined: false,
             clip: true,
             mask_stroke: None,
+            held_outside: None,
             handles_hidden: false,
         }
     }
@@ -472,6 +483,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.outline = None;
         self.placement = None;
         self.mask_stroke = None;
+        self.held_outside = None;
         self.handles_hidden = false;
         self.camera.set_canvas(size.0, size.1);
         self.camera.fit();
@@ -1125,6 +1137,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         // The layers go back as they were, not as a preview showed them.
         self.piece.end_overlay();
         self.recall();
+        self.held_outside = None;
         match self.stroke.take() {
             Some(Stroke::Move { starts, .. }) => {
                 for (index, start) in starts {
@@ -1271,6 +1284,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         let Some(layer) = self.piece.layer() else { return Pressed::NoLayer };
         self.mask_stroke = layer.mask.as_ref().filter(|_| on_mask).map(|mask| mask::proxy(mask.pixels()));
         let pixels = self.mask_stroke.as_ref().unwrap_or(layer.pixels());
+        // Confined, a stroke on the pixels keeps inside the selection: what
+        // it reaches outside goes back to the pixels as they are now.
+        let confines = self.confined && kind.is_brush() && !on_mask && self.selection.is_some();
+        self.held_outside = confines.then(|| layer.pixels().clone());
         // On a mask Erase hides, as black does ([153]); off one it takes
         // the pixels' alpha away.
         let erase = if on_mask { Effect::Flat(mask::CONCEAL) } else { Effect::Erase };
@@ -1395,7 +1412,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                         mask::copy_back(proxy, mask.pixels_mut(), changed);
                         changed
                     }
-                    _ => reveal.to(layer.pixels_mut(), lx, ly),
+                    _ => {
+                        let changed = reveal.to(layer.pixels_mut(), lx, ly);
+                        confine(layer, self.held_outside.as_ref(), self.selection.as_ref(), changed);
+                        changed
+                    }
                 };
                 self.piece.touch_layer(changed);
             }
@@ -1406,7 +1427,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                         mask::copy_back(proxy, mask.pixels_mut(), changed);
                         changed
                     }
-                    _ => smudge.to(layer.pixels_mut(), lx, ly),
+                    _ => {
+                        let changed = smudge.to(layer.pixels_mut(), lx, ly);
+                        confine(layer, self.held_outside.as_ref(), self.selection.as_ref(), changed);
+                        changed
+                    }
                 };
                 self.piece.touch_layer(changed);
             }
@@ -1596,6 +1621,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         // A layer grown for the stroke goes back to what it covers.
         self.piece.trim();
         self.mask_stroke = None;
+        self.held_outside = None;
         let Some(stroke) = self.stroke.take() else { return false };
         let marked = match stroke {
             Stroke::Reveal(_) | Stroke::Smudge(_) => true,
@@ -1705,6 +1731,16 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
 /// What a layer resize's back-out puts back besides its pixels: the kept
 /// warp and the mask as the press found them.
 type Held = (Option<Bend>, Option<zyme_format::Mask>);
+
+/// A confined stroke's step ([208], `Canvas::confined`): what it changed
+/// of `layer` (`changed`, in the layer's pixels) kept inside `selection`,
+/// the rest put back from `held`, the layer as the press found it. Nothing
+/// when the stroke isn't confined.
+fn confine(layer: &mut zyme_format::Layer, held: Option<&RgbaImage>, selection: Option<&Selection>, changed: Rect) {
+    let (Some(held), Some(selection)) = (held, selection) else { return };
+    let at = (layer.props.x, layer.props.y);
+    selection::confine(layer.pixels_mut(), held, at, selection, changed);
+}
 
 /// A mask's stand-in, previewed at a smaller size, stretched back to the
 /// layer's `width` × `height` and read back as a mask.

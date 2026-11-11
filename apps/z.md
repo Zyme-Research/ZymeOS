@@ -5,7 +5,7 @@ priority: P1
 constraint: depth
 platforms: linux, mac, windows
 connects: [app-feel, file-format, brush-format, promise, io, app-template]
-updated: 2026-11-09
+updated: 2026-11-10
 ---
 
 # Z
@@ -96,12 +96,12 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 ### Selections
 
 - A selection is a canvas-sized greyscale mask, never saved. Select ▸ All (Mod + A), Deselect (Mod + D), Reselect (Mod + Shift + D), Inverse (Mod + Shift + I), Feather… (Shift + F6, a sheet), Clear (Delete; with nothing selected Delete deletes the selected layers instead, Photoshop's rule), Copy to new layer (Mod + J), Cut to new layer (Mod + Shift + J, a masked copy). Marching ants along the 50% contour.
-- **The Select tool** (Q, [166]): one slot on the bar, the selection tools its kinds. The options bar starts with a dropdown of them: quick selection (the default), magic wand, rectangular and elliptical marquee, lasso, polygonal and magnetic lasso. A click on the slot, or Q, takes Select up at the kind last used (kept in `z.json`); Q again with Select in hand goes to the next kind in the dropdown, Shift + Q to the previous. L and A pick nothing; M adds a mask ([167]). In the settings' tool bar list Select is one entry.
+- **The Select tool** (Q, [166]): one slot on the bar, the selection tools its kinds. The options bar starts with a dropdown of them: quick selection (the default), magic wand, rectangular and elliptical marquee, lasso, polygonal and magnetic lasso. A click on the slot, or Q, takes Select up at the kind last used (kept in `z.json`); Q again with Select in hand goes to the next kind in the dropdown, Shift + Q to the previous. L and A pick nothing; M adds a mask ([167]). In the settings' tool bar list Select is one entry. The kinds are `zyme_canvas::select`'s, shared with Promise since [208], as are the mode buttons and the feather sheet (`@zyme`'s `ZCombineButton` and `ZFeatherSheet`).
 - **Modes:** after the dropdown, New, Add, Subtract, Intersect (Quick: Add and Subtract); Shift adds, Mod (or Alt) subtracts, Shift + Mod intersects, overriding the mode for that gesture. Then the kind's own options; Feather and Anti-alias per kind.
 - **Polygonal lasso:** click corners, Backspace takes the last one off ([163]), Enter or a click on the first closes.
 - **Magnetic lasso:** a live wire along the current layer's edges between anchors dropped every 40 screen px; click anchors, Backspace unanchors, Enter or a click on the start closes. Width and Contrast.
 - **Quick and Wand** read the current layer through its mask. Wand selects by colour within a Tolerance, Contiguous or not. Quick is a brush whose dabs grow a region over like colour, stopping at strong edges; it always adds.
-- **Cut out subject** (Mod + Shift + O): runs `zyme-matte` on the current layer on a thread and leaves its subject as a selection. About 1 s per request in release.
+- **Cut out subject** (Mod + Shift + O): runs `zyme-matte` on the current layer on a thread and leaves its subject as a selection. About 1 s per request in release. The job is `zyme_matte::subject`, shared with Promise since [208], where it erases the rest instead.
 - **Shape** (U): drag out one of seven primitives or a `.zb` from `~/Zyme/shapes`, move, scale and turn it with handles, Enter commits it to the selection (Shift adds, Mod subtracts). New shapes are made from the current layer's alpha or brightness, or from the selection. *A shape is a brush mask, so the designer's masks are shapes and any shape is a brush.*
 
 ### Masks

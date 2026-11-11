@@ -29,8 +29,8 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use zyme_canvas::Kind;
+use zyme_canvas::select::{self, Member};
 
-use crate::select::{self, Member};
 use crate::tools;
 use zyme_io::settings;
 

@@ -72,7 +72,7 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZToolbarList, ToolbarRow, ZBrushesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZToolbarList, ToolbarRow, ZBrushesMenu, ShapeTile } from "@zyme/controls.slint";
 // A tool in the settings panel's TOOLBAR list ([105]), shared with Promise.
 export { ToolbarRow, ShapeTile }
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
@@ -355,65 +355,6 @@ component Greys inherits Rectangle {
         border-color: touch.has-hover ? Theme.ink : Theme.line;
     }
     touch := TouchArea {
-        clicked => { root.clicked(); }
-    }
-}
-
-// One of a selection tool's four modes, drawn as Photoshop draws them:
-// a square for New, two joined for Add, one bitten for Subtract, their
-// overlap for Intersect (`how`, an index into Rust's `COMBINES`).
-component CombineButton inherits Rectangle {
-    in property <int> how;
-    in property <bool> active;
-    out property <bool> hovered: touch.has-hover;
-    callback clicked();
-
-    property <[string]> fills: [
-        "M 3 3 L 13 3 L 13 13 L 3 13 Z",
-        "M 2 2 L 10 2 L 10 6 L 14 6 L 14 14 L 6 14 L 6 10 L 2 10 Z",
-        "M 2 2 L 10 2 L 10 6 L 6 6 L 6 10 L 2 10 Z",
-        "M 6 6 L 10 6 L 10 10 L 6 10 Z",
-    ];
-    // The squares' outlines where the fill leaves them.
-    property <[string]> lines: [
-        "",
-        "",
-        "M 6 6 L 14 6 L 14 14 L 6 14 Z",
-        "M 2 2 L 10 2 L 10 10 L 2 10 Z M 6 6 L 14 6 L 14 14 L 6 14 Z",
-    ];
-
-    width: Theme.control;
-    height: Theme.control;
-    border-width: Theme.hairline;
-    border-color: root.active ? Theme.ink : Theme.line;
-    background: root.active || touch.has-hover ? Theme.wash : transparent;
-    accessible-role: button;
-    accessible-label: ["New selection", "Add to selection", "Subtract from selection", "Intersect with selection"][root.how];
-
-    Path {
-        x: 7px;
-        y: 7px;
-        width: 16px;
-        height: 16px;
-        viewbox-width: 16;
-        viewbox-height: 16;
-        commands: root.fills[root.how];
-        fill: Theme.ink;
-    }
-    if root.lines[root.how] != "": Path {
-        x: 7px;
-        y: 7px;
-        width: 16px;
-        height: 16px;
-        viewbox-width: 16;
-        viewbox-height: 16;
-        commands: root.lines[root.how];
-        stroke: Theme.ink;
-        stroke-width: 1px;
-    }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
@@ -1157,25 +1098,25 @@ export component App inherits AppWindow {
                         // Photoshop's four: a new selection, added to,
                         // subtracted from and intersected with the one
                         // there is. Quick only adds or subtracts.
-                        if CanvasState.selector && !root.quick: CombineButton {
+                        if CanvasState.selector && !root.quick: ZCombineButton {
                             how: 0;
                             active: root.combine == 0;
                             clicked => { root.combine-chosen(0); keys.focus(); }
                             changed hovered => { root.hover(self.hovered, "New selection", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
-                        if CanvasState.selector: CombineButton {
+                        if CanvasState.selector: ZCombineButton {
                             how: 1;
                             active: root.combine == 1 || (root.quick && root.combine != 2);
                             clicked => { root.combine-chosen(1); keys.focus(); }
                             changed hovered => { root.hover(self.hovered, "Add to the selection — hold Shift", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
-                        if CanvasState.selector: CombineButton {
+                        if CanvasState.selector: ZCombineButton {
                             how: 2;
                             active: root.combine == 2;
                             clicked => { root.combine-chosen(2); keys.focus(); }
                             changed hovered => { root.hover(self.hovered, "Subtract from the selection — hold " + root.mod-name, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
-                        if CanvasState.selector && !root.quick: CombineButton {
+                        if CanvasState.selector && !root.quick: ZCombineButton {
                             how: 3;
                             active: root.combine == 3;
                             clicked => { root.combine-chosen(3); keys.focus(); }
@@ -2295,73 +2236,13 @@ export component App inherits AppWindow {
         }
 
         // The feather sheet (Select ▸ Feather…, Shift+F6): the radius, and
-        // Feather. Modal as the size sheet is: Enter feathers, Esc cancels.
-        if root.feather-open: TouchArea {
-            scroll-event(event) => { accept }
-
-            Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: max(52px, (parent.height - self.height) / 2);
-                width: 360px;
-                height: feather-sheet.preferred-height;
-                background: Theme.ground;
-                border-width: Theme.hairline;
-                border-color: Theme.line;
-
-                TouchArea { }
-
-                feather-keys := FocusScope {
-                    init => { self.focus(); }
-                    key-pressed(event) => {
-                        if event.text == Key.Escape {
-                            root.close-feather-sheet();
-                            return accept;
-                        }
-                        if event.text == Key.Return {
-                            root.feather-accepted();
-                            root.close-feather-sheet();
-                            return accept;
-                        }
-                        accept
-                    }
-
-                    feather-sheet := VerticalLayout {
-                        padding: 16px;
-                        spacing: 8px;
-
-                        Label {
-                            text: "FEATHER SELECTION";
-                        }
-                        HRule { }
-                        ZSlider {
-                            label: "Radius (px)";
-                            value <=> root.feather;
-                            minimum: 1;
-                            maximum: 100;
-                            integer: true;
-                            changed => { root.settings-changed(); }
-                            released => { feather-keys.focus(); }
-                        }
-                        HRule { }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: end;
-                            ZButton {
-                                text: "Cancel";
-                                clicked => { root.close-feather-sheet(); }
-                            }
-                            ZButton {
-                                text: "Feather";
-                                active: true;
-                                clicked => {
-                                    root.feather-accepted();
-                                    root.close-feather-sheet();
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        // Feather (`@zyme`'s, shared with Promise). Modal as the size sheet
+        // is: Enter feathers, Esc cancels.
+        if root.feather-open: ZFeatherSheet {
+            radius <=> root.feather;
+            changed => { root.settings-changed(); }
+            feather => { root.feather-accepted(); }
+            cancel => { root.close-feather-sheet(); }
         }
 
         // The close sheet, modal as the feather sheet is: Enter saves, Esc

@@ -33,8 +33,8 @@
 use slint::platform::Key;
 use zyme_canvas::Kind;
 use zyme_canvas::keys::{self, CanvasKey, KeyPress, MOD, Scope};
+use zyme_canvas::select;
 
-use crate::select;
 use crate::tools;
 
 /// What the dispatcher is told about the window when a key goes down.

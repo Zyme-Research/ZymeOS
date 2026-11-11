@@ -223,7 +223,7 @@ fn make_tile(layer: &RgbaImage, rect: Rect, effect: Effect, blurred: Option<&(Re
 /// `a` towards `b` by `k`, in premultiplied alpha. Two opaque pixels
 /// (most of a painting) skip the multiplying and dividing by alpha, which
 /// changes nothing there.
-fn mix(a: [u8; 4], b: [u8; 4], k: f32) -> [u8; 4] {
+pub(crate) fn mix(a: [u8; 4], b: [u8; 4], k: f32) -> [u8; 4] {
     if a[3] == 255 && b[3] == 255 {
         let channel = |i: usize| {
             let (a, b) = (f32::from(a[i]), f32::from(b[i]));

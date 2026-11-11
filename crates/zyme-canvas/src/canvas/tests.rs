@@ -5146,3 +5146,54 @@ fn a_second_warp_starts_from_a_straight_lattice_without_kept_poses() {
     studio.clear((400, 400));
     assert!(!studio.piece.keeps());
 }
+
+/// Confined ([208], Promise's): a brush stroke reaches only inside the
+/// selection, the rest of the layer as the press found it; off (Z's, the
+/// default) the same stroke reaches across, selection or not.
+#[test]
+fn a_confined_stroke_keeps_inside_the_selection() {
+    for confined in [false, true] {
+        for tool in [Kind::Erase, Kind::Smudge, Kind::Blur, Kind::Noise] {
+            // A noisy layer over 650..950 × 880..1120; the left of x = 800
+            // is selected.
+            let (mut studio, before, corner) = studio_with_a_noisy_layer();
+            studio.confined = confined;
+            let (width, height) = studio.piece.size();
+            let left = GrayImage::from_fn(width, height, |x, _| image::Luma([if x < 800 { 255 } else { 0 }]));
+            assert!(studio.select(left, Combine::Replace));
+            brush(&mut studio, tool, 40.0);
+            drag_stroke(&mut studio, (680.0, 1000.0), (920.0, 1000.0), 40);
+            let layer = studio.piece.layer().expect("a layer");
+            let (x0, y0) = (layer.props.x, layer.props.y);
+            let changed = |x: i32| {
+                let (lx, ly) = ((x - x0) as u32, (1000 - y0) as u32);
+                let was = before.get_pixel((x - corner.0 as i32) as u32, (1000 - corner.1 as i32) as u32);
+                layer.pixels().get_pixel(lx, ly) != was
+            };
+            let tool = name(tool);
+            assert!((690..790).any(changed), "{tool}: the stroke marks inside the selection");
+            let outside = (810..910).filter(|&x| changed(x)).count();
+            if confined {
+                assert_eq!(outside, 0, "{tool}: nothing changed outside the selection");
+            } else {
+                assert!(outside > 0, "{tool}: unconfined, it reaches across");
+            }
+        }
+    }
+}
+
+/// `selection::confine` mixes a change back by how selected each pixel
+/// is: all of it where it's selected, none where it isn't, half on a
+/// half-selected edge.
+#[test]
+fn confine_keeps_a_change_by_how_selected_it_is() {
+    let before = RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 255]));
+    let mut after = RgbaImage::from_pixel(3, 1, image::Rgba([200, 100, 50, 255]));
+    let mask = GrayImage::from_fn(5, 1, |x, _| image::Luma([[0, 255, 128, 0, 0][x as usize]]));
+    let selection = Selection::new(mask).expect("something selected");
+    // The layer's corner at x = 1: its pixels see 255, 128 and 0.
+    selection::confine(&mut after, &before, (1, 0), &selection, Rect::sized(0, 0, 3, 1));
+    assert_eq!(after.get_pixel(0, 0).0, [200, 100, 50, 255], "selected: kept");
+    assert_eq!(after.get_pixel(1, 0).0, [100, 50, 25, 255], "half selected: half");
+    assert_eq!(after.get_pixel(2, 0).0, [0, 0, 0, 255], "not selected: put back");
+}
