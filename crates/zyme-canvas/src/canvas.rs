@@ -850,6 +850,15 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         !self.pressing() && self.piece.rasterise()
     }
 
+    /// A whole-layer effect applied, not layered (`Piece::bake_effect`,
+    /// [207]): `effect` baked into the current layer's pixels, through the
+    /// selection if there is one, as an adjustment layer of it would bake
+    /// in at a merge. One undo step. Needs no `adjustments`: no adjustment
+    /// layer is made. Not during a press. True if it baked.
+    pub fn bake_effect(&mut self, effect: zyme_format::Effect) -> bool {
+        !self.pressing() && self.piece.bake_effect(effect, self.selection.as_ref())
+    }
+
     /// A new adjustment layer of `effect` ([133]) directly above the
     /// current layer, current after, over the whole canvas ([155]): its
     /// mask white, or with a selection the selection, which is then

@@ -5,7 +5,9 @@
 //! Settings), then the tool in hand and its gesture, then the window. The
 //! first scope that acts on a key takes it; one that declines lets it fall
 //! through. The menu bar's items (`menus`) are these keys' actions, so
-//! each shows its key; F10 opens it ([204], as Z's).
+//! each shows its key; F10 opens it ([204], as Z's). An Image sheet
+//! ([207]) is modal as the Keys sheet is: Enter applies it, Esc cancels it;
+//! an ADJUST slider being dragged takes Esc first, to back out.
 
 use slint::platform::Key;
 use zyme_canvas::keys::{self, CanvasKey, KeyPress, MOD, Scope};
@@ -27,6 +29,11 @@ pub struct Context {
     /// A tool row in the settings' TOOLBAR list is being dragged, so Esc
     /// cancels it.
     pub dragging: bool,
+    /// An ADJUST slider is being dragged ([207]), so Esc backs out of it.
+    pub adjusting: bool,
+    /// An Image sheet is open ([207]): Blur, Noise or Hue/Saturation over
+    /// the whole canvas, previewed.
+    pub effect_sheet: bool,
 }
 
 /// What a key asks for.
@@ -41,6 +48,13 @@ pub enum Action {
     MenuBar,
     /// Esc during a tool row's drag in the settings: it lands nowhere.
     CancelDrag,
+    /// Esc during an ADJUST slider's drag ([207]): the change backs out,
+    /// and the release bakes nothing.
+    BackOutAdjust,
+    /// Enter in an Image sheet: its effect baked into the ground.
+    ApplyEffect,
+    /// Esc in an Image sheet: the ground as it was.
+    CancelEffect,
     /// One of the canvas's own: back out, size, fit, the hand.
     Canvas(CanvasKey),
     Tool(Tool),
@@ -69,12 +83,26 @@ pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
 }
 
 /// An open panel. The Keys sheet is modal: Esc closes it, and it swallows
-/// every other key. A tool row being dragged takes Esc, to cancel it.
+/// every other key. A tool row being dragged takes Esc, to cancel it, and
+/// so does an ADJUST slider being dragged, to back out. An Image sheet is
+/// modal too: Enter applies, Esc cancels, and it swallows the rest.
 /// Settings closes on Esc and lets the rest through.
 fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     let escape = press.is(Key::Escape);
     if context.dragging && escape {
         return Some(Action::CancelDrag);
+    }
+    if context.adjusting && escape {
+        return Some(Action::BackOutAdjust);
+    }
+    if context.effect_sheet {
+        return Some(if escape {
+            Action::CancelEffect
+        } else if press.is(Key::Return) {
+            Action::ApplyEffect
+        } else {
+            Action::Swallow
+        });
     }
     if context.sheet {
         return Some(if escape { Action::CloseSheet } else { Action::Swallow });
@@ -135,8 +163,16 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.extend([
         row(&format!("{MOD}+S"), "Save, committing the picture in hand: asks for a name once, then in place"),
         row(&format!("{MOD}+Shift+W"), "Export as PNG, committing the picture in hand"),
+        row(
+            "Image ▸",
+            "Blur, Noise or Hue/Saturation over the whole canvas: commits the picture in hand, then a sheet",
+        ),
+        row("Enter", "In an Image sheet: apply it, baked into the ground for good"),
         row("F10", "The menu bar"),
-        row("Esc", "Close a panel, or abandon a press that hasn't marked"),
+        row(
+            "Esc",
+            "Close a panel, cancel an Image sheet, back out of an ADJUST drag, or abandon a press that hasn't marked",
+        ),
         row("?", "These keys"),
     ]);
     rows
@@ -214,7 +250,7 @@ mod tests {
 
     #[test]
     fn the_sheet_swallows_every_key_and_esc_closes_it() {
-        let open = Context { sheet: true, settings: true, brush: true, pressing: true, dragging: false };
+        let open = Context { sheet: true, settings: true, brush: true, pressing: true, ..Context::default() };
         for text in ["v", "i", "0", "[", " ", "?"] {
             assert_eq!(dispatch(&press(text), open), Some(Action::Swallow), "{text}");
         }
@@ -232,6 +268,23 @@ mod tests {
         let dragging = Context { settings: true, dragging: true, ..Context::default() };
         assert_eq!(dispatch(&escape(), dragging), Some(Action::CancelDrag));
         assert!(sheet().iter().any(|(keys, _)| keys == "F10"));
+    }
+
+    /// An Image sheet ([207]) is modal: Enter applies, Esc cancels, the
+    /// rest is swallowed. An ADJUST drag takes Esc before anything else.
+    #[test]
+    fn an_image_sheet_takes_enter_and_esc_and_an_adjust_drag_takes_esc() {
+        let sheet = Context { effect_sheet: true, brush: true, ..Context::default() };
+        let enter = press(&char::from(Key::Return).to_string());
+        assert_eq!(dispatch(&enter, sheet), Some(Action::ApplyEffect));
+        assert_eq!(dispatch(&escape(), sheet), Some(Action::CancelEffect));
+        for text in ["v", "i", "0", "[", "h", "?"] {
+            assert_eq!(dispatch(&press(text), sheet), Some(Action::Swallow), "{text}");
+        }
+        let adjusting = Context { adjusting: true, pressing: true, settings: true, ..Context::default() };
+        assert_eq!(dispatch(&escape(), adjusting), Some(Action::BackOutAdjust));
+        assert_eq!(dispatch(&press("b"), adjusting), Some(Action::Tool(Tool::Blur)), "only Esc");
+        assert!(super::sheet().iter().any(|(keys, _)| keys == "Image ▸"));
     }
 
     #[test]

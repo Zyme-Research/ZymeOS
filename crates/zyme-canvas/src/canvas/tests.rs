@@ -2538,6 +2538,60 @@ fn rasterise_bakes_the_adjustment_and_the_mask() {
     assert!(!studio.rasterise(), "an adjustment layer has no pixels of its own");
 }
 
+/// A whole-layer effect baked ([207], Promise's Image menu) is what a
+/// flatten of the layer under an adjustment layer of it gives, byte for
+/// byte, for each kind, with adjustment layers off; through a selection
+/// it reaches only what's selected; one undo step; nothing for an effect
+/// that changes nothing, or during a press.
+#[test]
+fn an_effect_bakes_as_the_adjustment_layer_flattens() {
+    let (width, height) = SIZE;
+    let pixels = RgbaImage::from_fn(width, height, |x, y| {
+        image::Rgba([(x * 7 % 256) as u8, (y * 5 % 256) as u8, ((x + y) * 3 % 256) as u8, 255])
+    });
+    let effects = [
+        zyme_format::Effect::Blur { radius: 12.0 },
+        zyme_format::Effect::Noise { amount: 0.4, size: 3, seed: 7 },
+        zyme_format::Effect::Hsv { hue: 60.0, saturation: -30.0, lightness: 10.0 },
+    ];
+    for effect in effects {
+        let mut studio = new_studio();
+        studio.piece.set_undo(Some(Cap::DEFAULT));
+        studio.piece.doc.layers.push(zyme_format::Layer::new("ground", pixels.clone()));
+        studio.piece.choose(0);
+        // Z's way: an adjustment layer of it over the whole canvas, flattened.
+        let mut doc = studio.piece.doc.clone();
+        let mut over = zyme_format::Layer::adjustment("over", effect, width, height);
+        over.mask = Some(crate::mask::made((width, height), (0, 0), None));
+        doc.layers.push(over);
+        let z = zyme_format::flatten(&doc);
+
+        assert!(!studio.adjustments);
+        assert!(studio.bake_effect(effect), "{effect:?}");
+        assert_eq!(studio.piece.doc.layers.len(), 1, "no adjustment layer");
+        let layer = studio.piece.layer().expect("a layer");
+        assert!(*layer.pixels() == z, "{effect:?}: the flatten's pixels");
+        assert!(studio.undo(), "one step");
+        assert!(*studio.piece.layer().expect("a layer").pixels() == pixels, "undone");
+    }
+    let mut studio = studio_with_a_layer();
+    assert!(!studio.bake_effect(zyme_format::Effect::Blur { radius: 0.0 }), "nothing to bake");
+    // The layer is 700..900 across; the selection stops at 800.
+    studio.selection = Some(mask_selection());
+    if let Some(layer) = studio.piece.layer_mut() {
+        layer.set_pixels(RgbaImage::from_fn(200, 200, |x, _| image::Rgba([(x % 2 * 200) as u8, 90, 90, 255])));
+    }
+    let before = studio.piece.layer().expect("a layer").pixels().clone();
+    assert!(studio.bake_effect(zyme_format::Effect::Blur { radius: 4.0 }));
+    let after = studio.piece.layer().expect("a layer").pixels();
+    assert_ne!(after.get_pixel(50, 100), before.get_pixel(50, 100), "selected: blurred");
+    assert_eq!(after.get_pixel(150, 100), before.get_pixel(150, 100), "unselected: as it was");
+    studio.tool = Kind::Blur;
+    studio.press(800.0, 1000.0);
+    assert!(studio.pressing());
+    assert!(!studio.bake_effect(zyme_format::Effect::Blur { radius: 4.0 }), "not during a press");
+}
+
 /// The adjustment the bake tests set: every slider off 0.
 fn some_adjust() -> zyme_format::Adjust {
     zyme_format::Adjust { brightness: -20.0, contrast: 30.0, ..zyme_format::Adjust::hsl(60.0, -40.0, 20.0) }

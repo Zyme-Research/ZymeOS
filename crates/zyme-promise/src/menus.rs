@@ -4,12 +4,15 @@
 //! apart; the rest are Promise's own (`Item`). `Studio::menu` runs them, and
 //! the tests go through it as the window does.
 //!
-//! Only the menus Promise has commands for: File and Edit. Z's Image,
-//! Layer and Select hold what Promise doesn't have (a canvas size to
-//! change, Clip to canvas, Mirror, a layer stack, selections); Select comes
-//! with the Select tool ([208]). There's no Copy or Paste
+//! Only the menus Promise has commands for: File, Edit and Image. Image
+//! holds the whole-canvas effects ([207]): Blur…, Noise… and
+//! Hue/Saturation…, each committing the picture in hand and opening a
+//! sheet whose Apply bakes it into the ground. Z's Layer and Select hold
+//! what Promise doesn't have (Clip to canvas, Mirror, a layer stack,
+//! selections); Select comes with the Select tool ([208]). There's no Copy or Paste
 //! (`apps/promise.md` §2), and Cut arrives with Select.
 
+use crate::effects::Whole;
 use crate::keys::Action;
 
 /// What a menu item asks for.
@@ -22,6 +25,10 @@ pub enum Item {
     New,
     /// File ▸ Settings…: the settings panel, opened or closed.
     Settings,
+    /// Image ▸ Blur…, Noise… or Hue/Saturation…: the picture in hand
+    /// committed, then the kind's sheet over the canvas ([207]). No key:
+    /// new items start in menus, as Z's adjustment layers do.
+    Effect(Whole),
 }
 
 /// The item with the id `id`, or `None` for one Promise doesn't have.
@@ -38,6 +45,9 @@ pub fn item(id: &str) -> Option<Item> {
         "edit.flip-h" => key(Action::Flip { across: true }),
         "edit.flip-v" => key(Action::Flip { across: false }),
         "edit.keys" => key(Action::OpenSheet),
+        "image.blur" => Some(Item::Effect(Whole::Blur)),
+        "image.noise" => Some(Item::Effect(Whole::Noise)),
+        "image.hsv" => Some(Item::Effect(Whole::Hsv)),
         _ => None,
     }
 }
@@ -72,6 +82,9 @@ mod tests {
             Item::Key(Action::Flip { across: true }),
             Item::Key(Action::Flip { across: false }),
             Item::Key(Action::OpenSheet),
+            Item::Effect(Whole::Blur),
+            Item::Effect(Whole::Noise),
+            Item::Effect(Whole::Hsv),
         ] {
             assert!(reached.contains(&expected), "{expected:?}");
         }

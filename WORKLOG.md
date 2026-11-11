@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [207] #341 — Promise: Adjust that bakes on release, and whole-canvas effects applied once (2026-11-10)
+What: Promise gains ADJUST (Z's five sliders, live while dragged, baked by Z's Rasterise at the release and back to 0, Esc backing out) and Image ▸ Blur…, Noise… and Hue/Saturation…, which commit the picture in hand and bake into the ground through a previewing sheet. Closes #341.
+Where: feature/207-promise-adjust-bakes
+Choices:
+- The bake is `zyme-canvas`'s, additive: `Canvas::bake_effect` / `Piece::bake_effect` lay an adjustment layer of the effect over the layer's own pixels with `zyme_format::composite_area` (`piece::effected`, the one place its mask is made, from the selection if any, so [208] can limit it), plus `Piece::set_layer_pixels` for the preview's put-back. Tested byte for byte against `zyme_format::flatten` of the ground under the adjustment layer; `adjustments` stays off. Bumped zyme-canvas 0.37.0 -> 0.38.0, zyme-promise 0.18.0 -> 0.19.0; Z untouched.
+- A sheet, not ADJUST-style sliders: at the right under the bars, modal over the menu bar, so the canvas shows the preview; the preview is the bake itself (held ground put back, effect baked again each change), so Apply only closes it. Cancel restores the ground byte for byte and the piece's unsaved state; the committed picture stays committed.
+- A new Image menu after Edit (Z's order), ids `image.blur` / `image.noise` / `image.hsv`, no keys (as Z's new adjustment layers), greyed while a picture is read; the Keys sheet lists them under "Image ▸" with Enter applying. Apply is not click-only: Enter applies, as Enter commits (§2: a commit is routine), Esc cancels, both through the one dispatcher.
+- Settings and ranges are Z's, in Promise's own small `src/effects.rs` rather than moving Z's `effects.rs` (Z's carries its painting hints): Radius 0–200 (12), Amount 0–100 % (15), Size 1–32 (1, seeded from the clock), H/S/L 0. ADJUST has no keys or double-click reset; any commit mid-drag (Enter, Delete, Save, Export, an import, a drop, an Image command) bakes the drag first, so no value reaches the `.zyme`.
+- Not looked at in a live window: ADJUST was driven through the window's callbacks headless, the sheets through the studio; the preview's speed at large radii isn't timed (a gap in `apps/promise.md`).
+Files: crates/zyme-canvas/{Cargo.toml,src/canvas.rs,src/piece.rs,src/canvas/tests.rs}, crates/zyme-promise/{Cargo.toml,src/main.rs,src/effects.rs,src/keys.rs,src/menus.rs,ui/app.slint}, Cargo.lock, apps/promise.md, core/canvas.md, components.md
+
 ## [206] #340 — Promise: turn, distort and flip that resample for good; Warp as one release (2026-11-10)
 What: Promise's Move turns, distorts, skews and flips the picture in hand with Z's handles and keys (H, Shift + H, Edit ▸ Flip), and keeps no pose or lattice: each release resamples the pixels as they are, and a second warp starts straight. Closes #340.
 Where: feature/206-promise-transforms-resample

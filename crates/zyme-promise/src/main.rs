@@ -36,7 +36,18 @@
 //! off the UI thread each time it opens, each tool's tip and spacing kept
 //! in `promise.json` (`zyme_canvas::tips`, shared with Z). Smudge stays
 //! round.
+//!
+//! ADJUST ([207]) is Z's five sliders with nothing kept: live on the
+//! picture in hand (or the ground, with nothing in hand) while dragged, and
+//! baked into the pixels at the release by Z's own Rasterise, the sliders
+//! back at 0; Esc during the drag backs out. Image ▸ Blur…, Noise… and
+//! Hue/Saturation… (`effects`) commit the picture in hand and open a sheet
+//! that previews the effect on the ground, Apply baking it in through
+//! `Canvas::bake_effect` (the maths of Z's adjustment layers) and Cancel
+//! putting the ground back. No adjustment layer is ever made: the canvas's
+//! `adjustments` switch stays off.
 
+mod effects;
 mod keys;
 mod menus;
 mod toolbar;
@@ -54,9 +65,10 @@ use zyme_canvas::{Canvas, Flip, Kind, Merge, Pressed, Tool as _, Unlimited};
 use zyme_canvas::{export, piece};
 // The Brushes menu's list and each tool's tip ([205]), shared with Z.
 use zyme_canvas::tips as brushes;
-use zyme_format::{Blend, Layer, RgbaImage};
+use zyme_format::{Adjust, Blend, Effect, Layer, RgbaImage};
 use zyme_io::{AppIo, Config, Draw, settings};
 
+use effects::Whole;
 use keys::{Action, Context};
 use toolbar::Toolbar;
 use tools::Tool;
@@ -116,7 +128,29 @@ struct Studio {
     /// No picture has landed in this piece yet: the first starts it from a
     /// fit.
     blank: bool,
+    /// An ADJUST slider is being dragged ([207]): its change is live on the
+    /// current layer until the release bakes it. It holds whether the piece
+    /// was unsaved before, for a back out to leave it so.
+    adjusting: Option<bool>,
+    /// The ADJUST drag under way was backed out of (Esc) or baked early (a
+    /// commit): nothing more happens until it's let go.
+    backed_out: bool,
+    /// The Image sheet open ([207]), its effect previewed on the ground.
+    sheet: Option<Sheet>,
     status: String,
+}
+
+/// An Image sheet ([207]): a whole-canvas effect previewed on the ground,
+/// baked there by Apply or taken away by Cancel.
+struct Sheet {
+    /// The effect as its settings stand: what the ground shows.
+    effect: Effect,
+    /// The ground's pixels as the sheet found them: each preview starts
+    /// from them, and Cancel puts them back.
+    held: RgbaImage,
+    /// Whether the piece was unsaved when it opened (the commit before it
+    /// included), for Cancel to leave it so.
+    unsaved: bool,
 }
 
 /// What a key's action leaves for the window to do.
@@ -138,6 +172,8 @@ enum Then {
     MenuBar,
     /// Esc during a tool row's drag in the settings.
     CancelDrag,
+    /// An Image sheet opened: its settings go into the window.
+    EffectSheet,
     Nothing,
 }
 
@@ -158,6 +194,9 @@ impl Studio {
             asking_where: false,
             confirm_new: false,
             blank: true,
+            adjusting: None,
+            backed_out: false,
+            sheet: None,
             status: String::new(),
         }
     }
@@ -179,7 +218,7 @@ impl Studio {
     /// resize, or the tool's (`Canvas::pointer_down`).
     fn pointer_down(&mut self, x: f32, y: f32, control: bool) {
         self.hand_changed();
-        if self.empty_handed(control) {
+        if self.sheet.is_some() || self.empty_handed(control) {
             return;
         }
         if let Some(pressed) = self.canvas.pointer_down(x, y, control) {
@@ -214,7 +253,10 @@ impl Studio {
     /// The picture in hand merged into the ground, its blend mode and
     /// opacity baked and what hangs off the canvas cropped (Flatten image),
     /// leaving nothing in hand. Not during a press. True if it committed.
+    /// An ADJUST drag under way is baked first, whatever it's on, so no
+    /// adjustment is ever left as a value (a save writes none).
     fn commit(&mut self) -> bool {
+        self.settle_adjust();
         if !self.in_hand() || !self.canvas.merge(Merge::Flatten) {
             return false;
         }
@@ -239,6 +281,7 @@ impl Studio {
             return;
         }
         self.confirm_new = false;
+        self.settle_adjust();
         if !self.in_hand() {
             self.status = "Nothing in hand to throw away.".to_owned();
         } else if self.canvas.delete_layers() {
@@ -291,6 +334,10 @@ impl Studio {
         self.confirm_new = false;
         let read = pictures.len();
         let mut landed = 0;
+        if self.sheet.is_some() {
+            self.status = format!("Nothing added: Apply or Cancel the {} sheet first.", self.sheet_title());
+            return 0;
+        }
         if !self.canvas.pressing() {
             for picture in pictures {
                 if (self.in_hand() && !self.commit()) || !self.canvas.drop_layers(vec![picture], at) {
@@ -395,13 +442,155 @@ impl Studio {
 
     /// What the key dispatcher needs to know of the studio.
     fn context(&self, sheet: bool, settings: bool, dragging: bool) -> Context {
-        Context { sheet, settings, brush: self.canvas.tool().is_brush(), pressing: self.canvas.abandonable(), dragging }
+        Context {
+            sheet,
+            settings,
+            brush: self.canvas.tool().is_brush(),
+            pressing: self.canvas.abandonable(),
+            dragging,
+            adjusting: self.adjusting.is_some(),
+            effect_sheet: self.sheet.is_some(),
+        }
+    }
+
+    /// What ADJUST works on: the picture in hand, or the ground.
+    fn adjusts(&self) -> &'static str {
+        if self.in_hand() { "the picture in hand" } else { "the ground" }
+    }
+
+    /// ADJUST's sliders moved ([207]): the current layer (the picture in
+    /// hand, or the ground) through them, live, as Z's. Nothing while a
+    /// press or an Image sheet is under way, or once the drag was backed
+    /// out of. True if anything changed.
+    fn adjust_live(&mut self, adjust: Adjust) -> bool {
+        if self.backed_out || self.sheet.is_some() || self.canvas.pressing() {
+            return false;
+        }
+        let unsaved = self.canvas.piece.unsaved;
+        self.adjusting.get_or_insert(unsaved);
+        self.canvas.piece.adjust_layer(adjust)
+    }
+
+    /// An ADJUST slider let go: the change baked into the pixels for good
+    /// by Z's Rasterise, so the layer has no adjustment left and the
+    /// sliders read 0 again. A drag backed out of bakes nothing. True if it
+    /// baked.
+    fn adjust_let_go(&mut self) -> bool {
+        if std::mem::take(&mut self.backed_out) || self.adjusting.take().is_none() {
+            return false;
+        }
+        self.confirm_new = false;
+        self.canvas.piece.settle_props();
+        let baked = self.canvas.rasterise();
+        if baked {
+            self.status = format!("Adjusted {} for good.", self.adjusts());
+        }
+        baked
+    }
+
+    /// Esc during an ADJUST drag: the layer as it was before it, and the
+    /// rest of the drag does nothing.
+    fn back_out_adjust(&mut self) {
+        let Some(unsaved) = self.adjusting.take() else { return };
+        self.canvas.piece.adjust_layer(Adjust::default());
+        self.canvas.piece.settle_props();
+        self.canvas.piece.unsaved = unsaved;
+        self.backed_out = true;
+        self.status = "Backed out: nothing adjusted.".to_owned();
+    }
+
+    /// An ADJUST drag still under way when something commits or replaces
+    /// what it works on: baked now, as its release would, and the rest of
+    /// the drag does nothing.
+    fn settle_adjust(&mut self) {
+        if self.adjusting.take().is_some() {
+            self.canvas.piece.settle_props();
+            self.canvas.rasterise();
+            self.backed_out = true;
+        }
+    }
+
+    /// The open Image sheet's name, as the status line says it.
+    fn sheet_title(&self) -> &'static str {
+        self.sheet.as_ref().map_or("", |sheet| effects::title(sheet.effect))
+    }
+
+    /// Image ▸ Blur…, Noise… or Hue/Saturation… ([207]): the picture in
+    /// hand committed (a chance to commit, `apps/promise.md` §2), then the
+    /// kind's sheet, its first settings previewed on the ground at once, a
+    /// grain seeded by `seed`. Not during a press, or while a picture is
+    /// being read (it would land on the preview). True if it opened.
+    fn open_effect(&mut self, whole: Whole, seed: u32) -> bool {
+        if self.canvas.pressing() || self.sheet.is_some() {
+            return false;
+        }
+        self.confirm_new = false;
+        let effect = whole.effect(seed);
+        let title = effects::title(effect);
+        if self.importing {
+            self.status = format!("A picture is still being read: {title} once it lands.");
+            return false;
+        }
+        let committed = self.commit();
+        let Some(ground) = self.canvas.piece.layer() else { return false };
+        self.sheet = Some(Sheet { effect, held: ground.pixels().clone(), unsaved: self.canvas.piece.unsaved });
+        self.preview_effect(effect);
+        let first = if committed { "Committed to the ground. " } else { "" };
+        self.status = format!("{first}{title} over the whole canvas: Apply bakes it into the ground.");
+        true
+    }
+
+    /// The sheet's settings moved: the ground is the held pixels through
+    /// `effect`, baked as Apply will leave it (`Canvas::bake_effect`). True
+    /// if the ground changed.
+    fn preview_effect(&mut self, effect: Effect) -> bool {
+        let Some(sheet) = &mut self.sheet else { return false };
+        sheet.effect = effect;
+        let held = sheet.held.clone();
+        let restored = self.canvas.piece.set_layer_pixels(held);
+        self.canvas.bake_effect(effect) || restored
+    }
+
+    /// The sheet's sliders read `values` (`effects::values`'s order).
+    fn effect_values(&mut self, values: [f32; 3]) -> bool {
+        let Some(sheet) = &self.sheet else { return false };
+        let effect = effects::with_values(sheet.effect, values);
+        effect != sheet.effect && self.preview_effect(effect)
+    }
+
+    /// Apply (or Enter): the effect previewed stays in the ground, for
+    /// good; one that changes nothing leaves the piece as it was. True if
+    /// it changed the ground.
+    fn apply_effect(&mut self) -> bool {
+        let Some(sheet) = self.sheet.take() else { return false };
+        let title = effects::title(sheet.effect);
+        let applied = !sheet.effect.is_none();
+        if applied {
+            self.status = format!("{title} applied to the ground.");
+        } else {
+            self.canvas.piece.unsaved = sheet.unsaved;
+            self.status = format!("{title} changed nothing.");
+        }
+        applied
+    }
+
+    /// Cancel (or Esc): the ground's pixels as the sheet found them. The
+    /// picture in hand stays committed: the command committed it first.
+    fn cancel_effect(&mut self) {
+        let Some(sheet) = self.sheet.take() else { return };
+        self.canvas.piece.set_layer_pixels(sheet.held);
+        self.canvas.piece.unsaved = sheet.unsaved;
+        self.status = format!("{} cancelled: the ground is as it was.", effects::title(sheet.effect));
     }
 
     /// A menu item, by its id (`menus`): a key's action does what the key
     /// does, so the two can't drift. What's left for the window comes back.
     fn menu(&mut self, id: &str) -> Then {
         use menus::Item;
+        // An Image sheet is modal: Apply or Cancel first.
+        if self.sheet.is_some() {
+            return Then::Nothing;
+        }
         match menus::item(id) {
             Some(Item::Key(action)) => self.key(action),
             Some(Item::New) => {
@@ -409,6 +598,12 @@ impl Studio {
                 Then::Show
             }
             Some(Item::Settings) => Then::Settings,
+            Some(Item::Effect(whole)) => {
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.subsec_nanos());
+                if self.open_effect(whole, seed) { Then::EffectSheet } else { Then::Show }
+            }
             None => Then::Nothing,
         }
     }
@@ -503,6 +698,18 @@ impl Studio {
             Action::CloseSettings => Then::CloseSettings,
             Action::MenuBar => Then::MenuBar,
             Action::CancelDrag => Then::CancelDrag,
+            Action::BackOutAdjust => {
+                self.back_out_adjust();
+                Then::Show
+            }
+            Action::ApplyEffect => {
+                self.apply_effect();
+                Then::Show
+            }
+            Action::CancelEffect => {
+                self.cancel_effect();
+                Then::Show
+            }
             Action::Canvas(key) => {
                 if self.canvas.key(key) {
                     Then::Show
@@ -648,6 +855,7 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
             app.set_tool_drag_row(-1);
             app.set_tool_drag_to(-1);
         }
+        Then::EffectSheet => show_effect(app, &studio.borrow()),
         Then::Show | Then::Nothing => {}
     }
 }
@@ -662,6 +870,15 @@ fn wire_closing(app: &App, studio: &Rc<RefCell<Studio>>) {
         let (weak, studio) = (app.as_weak(), Rc::clone(studio));
         app.window().on_close_requested(move || {
             let Some(app) = weak.upgrade() else { return slint::CloseRequestResponse::HideWindow };
+            // An Image sheet open is cancelled: the ground as it found it.
+            {
+                let mut s = studio.borrow_mut();
+                if s.sheet.is_some() {
+                    s.cancel_effect();
+                    redraw(&app, &mut s.canvas);
+                    show(&app, &s);
+                }
+            }
             if studio.borrow().canvas.piece.unsaved {
                 app.set_closing_open(true);
                 slint::CloseRequestResponse::KeepWindowShown
@@ -739,10 +956,98 @@ fn show(app: &App, studio: &Studio) {
     app.set_hand_name(hand.map_or("", |layer| layer.props.name.as_str()).into());
     app.set_blend(hand.and_then(|layer| BLENDS.iter().position(|&b| b == layer.props.blend)).map_or(-1, |i| i as i32));
     app.set_hand_opacity(hand.map_or(100.0, |layer| (layer.props.opacity * 100.0).round()));
+    // ADJUST: what it works on, and at rest every slider at 0, since a
+    // release bakes ([207]).
+    app.set_adjusts_hand(hand.is_some());
+    if studio.adjusting.is_none() {
+        app.set_adjust_hue(0.0);
+        app.set_adjust_saturation(0.0);
+        app.set_adjust_lightness(0.0);
+        app.set_adjust_brightness(0.0);
+        app.set_adjust_contrast(0.0);
+    }
+    app.set_effect_open(studio.sheet.is_some());
     show_lattice(app, &studio.canvas);
     show_grips(app, &studio.canvas);
     app.set_status(studio.status.as_str().into());
     show_folders(app, studio);
+}
+
+/// An Image sheet just opened ([207]): its kind, its name and its first
+/// settings, into the window's sliders.
+fn show_effect(app: &App, studio: &Studio) {
+    let Some(sheet) = &studio.sheet else { return };
+    app.set_effect_kind(effects::kind(sheet.effect));
+    app.set_effect_title(effects::title(sheet.effect).into());
+    let [a, b, c] = effects::values(sheet.effect);
+    app.set_effect_a(a);
+    app.set_effect_b(b);
+    app.set_effect_c(c);
+}
+
+/// ADJUST's sliders and the Image sheet's ([207]).
+fn wire_adjust(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_adjust_changed(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            let adjust = Adjust {
+                hue: app.get_adjust_hue(),
+                saturation: app.get_adjust_saturation(),
+                lightness: app.get_adjust_lightness(),
+                brightness: app.get_adjust_brightness(),
+                contrast: app.get_adjust_contrast(),
+            };
+            if s.adjust_live(adjust) {
+                redraw(&app, &mut s.canvas);
+            } else if s.adjusting.is_none() {
+                // Backed out of, or baked early: the sliders stay at 0.
+                show(&app, &s);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_adjust_released(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            if s.adjust_let_go() {
+                redraw(&app, &mut s.canvas);
+            }
+            show(&app, &s);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_effect_changed(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            if s.effect_values([app.get_effect_a(), app.get_effect_b(), app.get_effect_c()]) {
+                redraw(&app, &mut s.canvas);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_effect_applied(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.apply_effect();
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_effect_cancelled(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.cancel_effect();
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
 }
 
 /// The Brushes menu ([205]): shown for the tools that take a tip, Round
@@ -1056,6 +1361,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     wire_brushes(&app, &studio);
+    wire_adjust(&app, &studio);
     // The brushes the tools' tips are kept by ([205]).
     read_brushes(&app, &studio);
     {
@@ -1922,5 +2228,198 @@ mod tests {
         let nodes = studio.canvas.nodes();
         assert_eq!(nodes[0], (rect.x0 as f32, rect.y0 as f32), "straight over the warped bounds");
         assert_eq!(nodes[15], (rect.x1 as f32, rect.y1 as f32));
+    }
+
+    /// A varied picture, so every adjustment and effect shows.
+    fn varied(width: u32, height: u32) -> RgbaImage {
+        RgbaImage::from_fn(width, height, |x, y| {
+            image::Rgba([(x * 7 % 256) as u8, (y * 5 % 256) as u8, ((x + y) * 3 % 256) as u8, 255])
+        })
+    }
+
+    /// Z's five, every one off 0.
+    fn some_adjust() -> Adjust {
+        Adjust { brightness: -20.0, contrast: 30.0, ..Adjust::hsl(60.0, -40.0, 20.0) }
+    }
+
+    /// ADJUST ([207]): live on the picture in hand while dragged, and let
+    /// go, baked into its pixels for good, as Z's Rasterise bakes the same
+    /// values, with no adjustment left on the layer; with nothing in hand,
+    /// the ground. Driven through the window's callbacks: the sliders read
+    /// 0 after.
+    #[test]
+    fn a_slider_let_go_bakes_the_pixels_and_reads_zero() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        let mut studio = Studio::new(None);
+        studio.land("varied".to_owned(), varied(300, 200), "varied.png".to_owned());
+        let studio = Rc::new(RefCell::new(studio));
+        wire_adjust(&app, &studio);
+        show(&app, &studio.borrow());
+        assert!(app.get_adjusts_hand());
+        // Z's way: the same values on the layer, rasterised.
+        let mut z = studio.borrow().canvas.piece.layer().expect("in hand").clone();
+        z.props.adjust = some_adjust();
+        assert!(z.apply_adjust());
+
+        let adjust = some_adjust();
+        app.set_adjust_hue(adjust.hue);
+        app.set_adjust_saturation(adjust.saturation);
+        app.set_adjust_lightness(adjust.lightness);
+        app.set_adjust_brightness(adjust.brightness);
+        app.set_adjust_contrast(adjust.contrast);
+        app.invoke_adjust_changed();
+        {
+            let s = studio.borrow();
+            let layer = s.canvas.piece.layer().expect("in hand");
+            assert_eq!(layer.props.adjust, adjust, "live while dragged");
+            assert!(*layer.pixels() == varied(300, 200), "not baked yet");
+        }
+        app.invoke_adjust_released();
+        for value in [
+            app.get_adjust_hue(),
+            app.get_adjust_saturation(),
+            app.get_adjust_lightness(),
+            app.get_adjust_brightness(),
+            app.get_adjust_contrast(),
+        ] {
+            assert_eq!(value, 0.0, "the sliders spring back");
+        }
+        {
+            let s = studio.borrow();
+            let layer = s.canvas.piece.layer().expect("in hand");
+            assert!(layer.props.adjust.is_none(), "nothing kept as a value");
+            assert!(*layer.pixels() == *z.pixels(), "Z's Rasterise, byte for byte");
+            assert_eq!(s.status, "Adjusted the picture in hand for good.");
+        }
+
+        // Nothing in hand: the ground.
+        assert!(studio.borrow_mut().commit());
+        show(&app, &studio.borrow());
+        assert!(!app.get_adjusts_hand());
+        let ground = studio.borrow().canvas.piece.doc.layers[0].pixels().clone();
+        app.set_adjust_lightness(-50.0);
+        app.invoke_adjust_changed();
+        app.invoke_adjust_released();
+        assert_eq!(app.get_adjust_lightness(), 0.0);
+        let s = studio.borrow();
+        let layer = &s.canvas.piece.doc.layers[0];
+        assert!(layer.props.adjust.is_none());
+        assert!(*layer.pixels() != ground, "the ground darkened");
+        assert_eq!(s.status, "Adjusted the ground for good.");
+    }
+
+    /// Esc during an ADJUST drag backs out: the pixels as they were, the
+    /// rest of the drag doing nothing and its release baking nothing. A
+    /// commit (Enter, Save, an Import's arrival) mid-drag bakes it first,
+    /// so no adjustment is ever written as a value.
+    #[test]
+    fn esc_backs_out_of_an_adjust_drag_and_a_commit_bakes_one() {
+        let mut studio = Studio::new(None);
+        studio.land("varied".to_owned(), varied(300, 200), "varied.png".to_owned());
+        let before = studio.canvas.piece.layer().expect("in hand").pixels().clone();
+        studio.canvas.piece.unsaved = false;
+        assert!(studio.adjust_live(some_adjust()));
+        assert!(studio.context(false, false, false).adjusting);
+        assert_eq!(studio.key(Action::BackOutAdjust), Then::Show);
+        assert_eq!(studio.status, "Backed out: nothing adjusted.");
+        assert!(!studio.adjust_live(Adjust::hsl(90.0, 0.0, 0.0)), "the rest of the drag does nothing");
+        assert!(!studio.adjust_let_go(), "its release bakes nothing");
+        let layer = studio.canvas.piece.layer().expect("in hand");
+        assert!(layer.props.adjust.is_none() && *layer.pixels() == before, "as it was");
+        assert!(!studio.canvas.piece.unsaved, "and the piece too");
+
+        // The next drag works again; Enter mid-drag bakes it, then commits.
+        assert!(studio.adjust_live(Adjust::hsl(0.0, 0.0, -50.0)));
+        studio.enter();
+        assert!(!studio.adjust_let_go(), "baked already");
+        let ground = &studio.canvas.piece.doc.layers[0];
+        assert!(ground.props.adjust.is_none());
+        assert!(ground.pixels().get_pixel(800, 1000)[0] < before.get_pixel(150, 100)[0], "baked darker");
+        // On the ground, a save's commit bakes it: the piece holds no value.
+        assert!(studio.adjust_live(Adjust::hsl(30.0, 0.0, 0.0)));
+        assert!(!studio.commit(), "nothing in hand");
+        assert!(studio.canvas.piece.doc.layers.iter().all(|layer| layer.props.adjust.is_none()));
+    }
+
+    /// Image ▸ Blur… ([207]) commits the picture in hand and previews on
+    /// the ground; Cancel puts the ground back byte for byte (the picture
+    /// stays committed); Apply bakes it for good, no adjustment layer made,
+    /// the pixels Z's flatten gives the same adjustment layer over it, and
+    /// nothing takes it back.
+    #[test]
+    fn an_applied_blur_is_zs_and_cant_be_taken_back() {
+        let mut studio = Studio::new(None);
+        studio.land("varied".to_owned(), varied(SIZE.0, SIZE.1), "varied.png".to_owned());
+        assert_eq!(studio.menu("image.blur"), Then::EffectSheet);
+        assert!(!studio.in_hand(), "committed first");
+        assert_eq!(
+            studio.status,
+            "Committed to the ground. Blur over the whole canvas: Apply bakes it into the ground."
+        );
+        let committed = studio.sheet.as_ref().expect("the sheet").held.clone();
+        assert!(*studio.canvas.piece.doc.layers[0].pixels() != committed, "previewed at once");
+        assert!(studio.context(false, false, false).effect_sheet);
+        // Modal: no menu, no drop.
+        assert_eq!(studio.menu("file.new"), Then::Nothing);
+        assert_eq!(studio.dropped(Vec::new(), 0, (0, 0)), 0);
+        assert_eq!(studio.status, "Nothing added: Apply or Cancel the Blur sheet first.");
+        assert_eq!(studio.key(Action::CancelEffect), Then::Show);
+        assert!(studio.sheet.is_none());
+        assert!(*studio.canvas.piece.doc.layers[0].pixels() == committed, "the ground as it was");
+        assert_eq!(studio.status, "Blur cancelled: the ground is as it was.");
+
+        assert_eq!(studio.menu("image.blur"), Then::EffectSheet);
+        assert!(studio.effect_values([30.0, 0.0, 0.0]));
+        // Z's way: the ground under a Blur layer of 30 over the whole canvas, flattened.
+        let mut doc = zyme_format::Document::new(SIZE.0, SIZE.1);
+        doc.layers.push(Layer::new(GROUND, committed.clone()));
+        let mut over = Layer::adjustment("Blur", Effect::Blur { radius: 30.0 }, SIZE.0, SIZE.1);
+        if let Some(mask) = &mut over.mask {
+            *mask = zyme_format::Mask::new(0, 0, image::GrayImage::from_pixel(SIZE.0, SIZE.1, image::Luma([255])), 255);
+        }
+        doc.layers.push(over);
+        let z = zyme_format::flatten(&doc);
+        assert_eq!(studio.key(Action::ApplyEffect), Then::Show);
+        assert_eq!(studio.status, "Blur applied to the ground.");
+        let piece = &studio.canvas.piece;
+        assert_eq!(piece.doc.layers.len(), 1, "no adjustment layer");
+        assert!(piece.doc.layers.iter().all(|layer| !layer.is_adjustment() && layer.props.adjust.is_none()));
+        assert!(*piece.doc.layers[0].pixels() == z, "Z's flatten, byte for byte");
+        assert!(!studio.canvas.adjustments);
+        assert!(!studio.canvas.undo(), "no taking it back");
+        assert!(*studio.canvas.piece.doc.layers[0].pixels() == z);
+    }
+
+    /// Noise and Hue/Saturation open with their own settings, Z's; one
+    /// that changes nothing applied leaves the piece as it was.
+    #[test]
+    fn noise_and_hue_saturation_sheets_take_their_settings() {
+        let mut studio = Studio::new(None);
+        studio.land("varied".to_owned(), varied(400, 400), "varied.png".to_owned());
+        assert!(studio.commit());
+        studio.canvas.piece.unsaved = false;
+        assert!(studio.open_effect(Whole::Hsv, 0));
+        assert!(!studio.canvas.piece.unsaved, "Hue/Saturation opens at 0: nothing changed");
+        let held = studio.sheet.as_ref().expect("the sheet").held.clone();
+        assert!(*studio.canvas.piece.doc.layers[0].pixels() == held);
+        assert!(!studio.apply_effect());
+        assert_eq!(studio.status, "Hue/Saturation changed nothing.");
+        assert!(!studio.canvas.piece.unsaved);
+
+        assert!(studio.open_effect(Whole::Noise, 7));
+        assert!(matches!(studio.sheet.as_ref().map(|sheet| sheet.effect), Some(Effect::Noise { size: 1, .. })));
+        assert!(studio.effect_values([50.0, 4.0, 0.0]));
+        assert!(matches!(
+            studio.sheet.as_ref().map(|sheet| sheet.effect),
+            Some(Effect::Noise { amount, size: 4, seed: 7 }) if amount == 0.5
+        ));
+        assert!(studio.apply_effect());
+        assert!(*studio.canvas.piece.doc.layers[0].pixels() != held, "grained");
+        assert!(studio.canvas.piece.unsaved);
+        // Not while a picture is being read.
+        studio.importing = true;
+        assert!(!studio.open_effect(Whole::Blur, 0));
+        assert!(studio.sheet.is_none());
     }
 }

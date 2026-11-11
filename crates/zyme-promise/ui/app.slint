@@ -9,12 +9,18 @@
 // radius. The menu bar
 // (tier 3, `@zyme`'s `ZMenuBar`) has every command with its key, each by
 // its id (`src/menus.rs`): File (New, Import at random, Save, Export as
-// PNG, Settings…) and Edit (Commit to the ground, Throw away, Keys…). No
+// PNG, Settings…), Edit (Commit to the ground, Throw away, the flips,
+// Keys…) and Image (Blur…, Noise…, Hue/Saturation…, [207]). No
 // Copy or Paste, no Save As. The tools run down the left, each its key and
 // name, in the order the settings' TOOLBAR list gives them; the canvas is
 // in the middle, a page on a pasteboard under the camera
 // (`@zyme/canvas.slint`, shared with Z); the right side is what's left of
-// Z's: the picture in hand's name, blend mode and opacity. What the last
+// Z's: ADJUST at the top (Z's five sliders, live while dragged and baked
+// into the pixels at the release, back at 0 after: [207]), then the
+// picture in hand's name, blend mode and opacity. The Image menu's Blur…,
+// Noise… and Hue/Saturation… open a sheet at the right, modal, previewing
+// the effect on the ground until Apply (or Enter) bakes it or Cancel (or
+// Esc) puts the ground back. What the last
 // thing done said is on the status line along the bottom. Settings… opens
 // a panel under the bars with the input and output folders (Promise's
 // entry in the central io.json) and the TOOLBAR list (`@zyme`'s
@@ -58,6 +64,21 @@ component HRule inherits Rectangle {
 component VRule inherits Rectangle {
     width: Theme.hairline;
     background: Theme.line;
+}
+
+// One of ADJUST's sliders, or an Image sheet's ([207]), as Z's Adjust
+// sliders ([131]): centred on `origin` (0), from `low` (−limit) to
+// `limit`, whole numbers. No double-click reset: at rest they read 0.
+component AdjustSlider inherits ZSlider {
+    in property <float> limit: 100;
+    in property <float> low: -root.limit;
+    minimum: root.low;
+    maximum: root.limit;
+    origin: 0;
+    integer: true;
+    label-width: 72px;
+    value-width: 36px;
+    height: 26px;
 }
 
 // A slider in the options bar: ZSlider with narrower columns, as Z's.
@@ -184,6 +205,29 @@ export component App inherits AppWindow {
     // Its blend mode, as an index into the five, or -1; its opacity, 0–100.
     in property <int> blend: -1;
     in-out property <float> hand-opacity: 100;
+    // ADJUST ([207]): the five values while a slider is dragged (0 at
+    // rest: the release bakes them), and whether they work the picture in
+    // hand (or the ground). Moved, live; let go, baked.
+    in-out property <float> adjust-hue;
+    in-out property <float> adjust-saturation;
+    in-out property <float> adjust-lightness;
+    in-out property <float> adjust-brightness;
+    in-out property <float> adjust-contrast;
+    in property <bool> adjusts-hand;
+    callback adjust-changed();
+    callback adjust-released();
+    // An Image sheet ([207]): open, its kind (0 Blur, 1 Noise, 2
+    // Hue/Saturation) and name, and its settings in `effects::values`'s
+    // order. Moved, previewed on the ground; Apply bakes, Cancel puts back.
+    in property <bool> effect-open;
+    in property <int> effect-kind;
+    in property <string> effect-title;
+    in-out property <float> effect-a;
+    in-out property <float> effect-b;
+    in-out property <float> effect-c;
+    callback effect-changed();
+    callback effect-applied();
+    callback effect-cancelled();
     in property <string> status;
     // The Keys sheet is open, and what it lists; Mod's name ("Ctrl", "Cmd").
     in-out property <bool> keys-open;
@@ -450,14 +494,57 @@ export component App inherits AppWindow {
                 CanvasView { }
                 VRule { }
 
-                // The right side: what's left of Z's, the picture in hand's
-                // name, blend and opacity, baked in at the commit. No layer
-                // list: under it is the ground.
+                // The right side: what's left of Z's, ADJUST, then the
+                // picture in hand's name, blend and opacity, baked in at the
+                // commit. No layer list: under it is the ground.
                 VerticalLayout {
                     width: 280px;
                     padding: 16px;
                     spacing: 10px;
                     alignment: start;
+
+                    // ADJUST ([207]): Z's five, on the picture in hand or,
+                    // with nothing in hand, the ground. Live while dragged;
+                    // let go, baked into the pixels and back to 0. Esc
+                    // during the drag backs out.
+                    Label {
+                        text: root.adjusts-hand ? "ADJUST · IN HAND" : "ADJUST · THE GROUND";
+                    }
+                    HRule { }
+                    VerticalLayout {
+                        AdjustSlider {
+                            label: "Hue";
+                            limit: 180;
+                            value <=> root.adjust-hue;
+                            changed => { root.adjust-changed(); }
+                            released => { root.adjust-released(); keys.focus(); }
+                        }
+                        AdjustSlider {
+                            label: "Saturation";
+                            value <=> root.adjust-saturation;
+                            changed => { root.adjust-changed(); }
+                            released => { root.adjust-released(); keys.focus(); }
+                        }
+                        AdjustSlider {
+                            label: "Lightness";
+                            value <=> root.adjust-lightness;
+                            changed => { root.adjust-changed(); }
+                            released => { root.adjust-released(); keys.focus(); }
+                        }
+                        AdjustSlider {
+                            label: "Brightness";
+                            value <=> root.adjust-brightness;
+                            changed => { root.adjust-changed(); }
+                            released => { root.adjust-released(); keys.focus(); }
+                        }
+                        AdjustSlider {
+                            label: "Contrast";
+                            value <=> root.adjust-contrast;
+                            changed => { root.adjust-changed(); }
+                            released => { root.adjust-released(); keys.focus(); }
+                        }
+                    }
+                    Rectangle { height: 6px; }
 
                     Label {
                         text: "IN HAND";
@@ -637,8 +724,8 @@ export component App inherits AppWindow {
 
         // The menu bar: tier 3, every command with its key, by the ids
         // `src/menus.rs` runs. Last, so its menus draw over everything; its
-        // titles sit in the top bar's room for them (`menu-slot`). File and
-        // Edit only: the menus Promise has commands for.
+        // titles sit in the top bar's room for them (`menu-slot`). File,
+        // Edit and Image only: the menus Promise has commands for.
         menubar := ZMenuBar {
             x: 0;
             y: 0;
@@ -671,9 +758,109 @@ export component App inherits AppWindow {
                         { id: "edit.keys", label: "Keys…", shortcut: "?", enabled: true },
                     ],
                 },
+                {
+                    // Whole-canvas effects ([207]): each commits the
+                    // picture in hand and opens its sheet. No keys: new
+                    // items start in menus. Not while a picture is read.
+                    title: "Image",
+                    items: [
+                        { id: "image.blur", label: "Blur…", enabled: root.can-import },
+                        { id: "image.noise", label: "Noise…", enabled: root.can-import },
+                        { id: "image.hsv", label: "Hue/Saturation…", enabled: root.can-import },
+                    ],
+                },
             ];
             closed => { keys.focus(); }
             chosen(id) => { root.menu-chosen(id); }
+        }
+
+        // An Image sheet ([207]), after the menu bar so it's modal over
+        // everything: at the right under the bars, so the canvas shows the
+        // preview. A press outside it does nothing. Enter applies and Esc
+        // cancels, through the dispatcher (`keys` keeps the focus).
+        if root.effect-open: TouchArea {
+            scroll-event(event) => { accept }
+
+            Rectangle {
+                x: parent.width - self.width - 16px;
+                y: 44px + 41px + 8px;
+                width: 320px;
+                height: effect-box.preferred-height;
+                background: Theme.ground;
+                border-width: Theme.hairline;
+                border-color: Theme.line;
+
+                TouchArea { }
+
+                effect-box := VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+
+                    Label {
+                        text: root.effect-title.to-uppercase() + " · THE WHOLE CANVAS";
+                    }
+                    HRule { }
+                    if root.effect-kind == 0: AdjustSlider {
+                        label: "Radius";
+                        low: 0;
+                        limit: 200;
+                        value <=> root.effect-a;
+                        changed => { root.effect-changed(); }
+                    }
+                    if root.effect-kind == 1: AdjustSlider {
+                        label: "Amount";
+                        low: 0;
+                        value <=> root.effect-a;
+                        changed => { root.effect-changed(); }
+                    }
+                    if root.effect-kind == 1: AdjustSlider {
+                        label: "Size";
+                        low: 1;
+                        limit: 32;
+                        origin: 1;
+                        value <=> root.effect-b;
+                        changed => { root.effect-changed(); }
+                    }
+                    if root.effect-kind == 2: AdjustSlider {
+                        label: "Hue";
+                        limit: 180;
+                        value <=> root.effect-a;
+                        changed => { root.effect-changed(); }
+                    }
+                    if root.effect-kind == 2: AdjustSlider {
+                        label: "Saturation";
+                        value <=> root.effect-b;
+                        changed => { root.effect-changed(); }
+                    }
+                    if root.effect-kind == 2: AdjustSlider {
+                        label: "Lightness";
+                        value <=> root.effect-c;
+                        changed => { root.effect-changed(); }
+                    }
+                    Text {
+                        text: "Apply bakes it into the ground for good. Cancel leaves the pixels as they were; the picture in hand stays committed.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    HRule { }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        ZButton {
+                            text: "Cancel";
+                            clicked => { root.effect-cancelled(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Cancel — Esc", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Apply";
+                            active: true;
+                            clicked => { root.effect-applied(); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Apply, for good — Enter", self.absolute-position.x - 80px, self.absolute-position.y + self.height + 6px); }
+                        }
+                    }
+                }
+            }
         }
     }
 }

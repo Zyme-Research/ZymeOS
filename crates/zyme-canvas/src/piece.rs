@@ -254,6 +254,22 @@ fn reach(layers: &[Layer]) -> i32 {
         .fold(0i32, |reach, effect| reach.saturating_add(effect.margin() as i32))
 }
 
+/// `layer`'s own pixels (not through its adjustment or mask) with `effect`
+/// laid over them through `selection`, as an adjustment layer covering
+/// the layer would composite over it in a flatten (`zyme_format`'s own
+/// compositing, so it's the same maths as Z's): a blur reads past the
+/// layer's edge from its edge, as a flatten reads past the canvas's. The
+/// layer's size. The one place a bake's mask is made, so a selection
+/// limits it ([207]; Promise's Select, [208]).
+pub fn effected(layer: &Layer, effect: Effect, selection: Option<&Selection>) -> RgbaImage {
+    let (width, height) = layer.pixels().dimensions();
+    let mut over = Layer::adjustment(String::new(), effect, width, height);
+    over.mask = Some(mask::made((width, height), (layer.props.x, layer.props.y), selection));
+    let mut pixels = layer.pixels().clone();
+    zyme_format::composite_area(std::slice::from_ref(&over), &mut pixels, Area { x: 0, y: 0, width, height });
+    pixels
+}
+
 /// The name a new adjustment layer gets ([133]): its effect's.
 pub fn adjustment_name(effect: Effect) -> &'static str {
     match effect {
@@ -1688,6 +1704,50 @@ impl Piece {
         self.drop_below();
         self.unsaved = true;
         true
+    }
+
+    /// A whole-layer effect applied, not layered ([207], Promise's Image
+    /// menu): `effect` baked into the current layer's pixels through
+    /// `selection` (all of them with none), exactly as an adjustment layer
+    /// of it over the layer bakes in at a merge or a flatten (`effected`),
+    /// the layer's own adjustment baked first, as Rasterise does. It keeps
+    /// its place and size. One undo step. Not during a gesture, on an
+    /// adjustment layer, or for an effect that changes nothing. True if it
+    /// baked.
+    pub(crate) fn bake_effect(&mut self, effect: Effect, selection: Option<&Selection>) -> bool {
+        if self.gesture || self.on_adjustment() || effect.is_none() {
+            return false;
+        }
+        self.settle_props();
+        self.change_layer(|layer| {
+            layer.apply_adjust();
+            let pixels = effected(layer, effect, selection);
+            layer.set_pixels(pixels);
+            true
+        })
+    }
+
+    /// The current layer's pixels become `pixels`, in place (its corner
+    /// kept): for an app holding a layer as it was while it previews an
+    /// effect on it, and putting it back (Promise's Image sheets, [207]).
+    /// One undo step. Not during a gesture or on an adjustment layer. True
+    /// if they differ.
+    pub fn set_layer_pixels(&mut self, pixels: RgbaImage) -> bool {
+        if self.gesture || self.on_adjustment() {
+            return false;
+        }
+        let old = self.layer_rect();
+        let changed = self.change_layer(|layer| {
+            let differ = *layer.pixels() != pixels;
+            if differ {
+                layer.set_pixels(pixels);
+            }
+            differ
+        });
+        if changed {
+            self.touch(old);
+        }
+        changed
     }
 
     /// Delete mask: the current layer's mask goes, its pixels untouched.
