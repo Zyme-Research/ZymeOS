@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [237] #405 — Promise: the status strip names every commitment as it happens (2026-11-11)
+What: Promise's status strip names the last commitment at its right end, in its muted small type, until the next replaces it: an ADJUST bake, a commit (Enter, and those Import, drops, Save, Export, Cut and the Image commands make), a throw, a clear, a cut, an Image effect, a flip, a cut-out, a save. A new piece shows none; Esc sets nothing.
+Where: fix/237-promise-commitment-line
+Choices:
+- Wording in `src/commitment.rs`, verb first so a lowercase picture name never opens a line: "Baked Hue +12 into sunset." (or "into the ground.", "into what was selected of sunset."), "Committed sunset to the ground.", "Threw away sunset.", "Cleared what was selected of sunset.", "Cut what was selected of sunset into hand, and committed the rest to the ground.", "Applied Blur to the ground.", "Flipped sunset horizontal.", "Saved untitled.zyme.". The picture goes by the name IN HAND shows.
+- Further lines: Cut out subject ("Cut out the subject of sunset, and erased the rest.") and a push baked early by a commit (named, then replaced by the commit's line). No line for strokes, Move's and Warp's releases, a shape committed to the selection, or the exports (no pixels change).
+- Placement: the status line keeps the left, the commitment the right end, each half the strip, both eliding. The status line still says what it said, so the two often repeat each other at the moment of a commit (noted in Gaps).
+- Save's line needed the moment the file is written, inside `zyme-canvas`'s `studio_glue!`: the macro takes an optional `saved: Studio::saved` hook, called on a written save. Z passes none and is unchanged; zyme-canvas isn't bumped (no behaviour change).
+- Version: zyme-promise 0.24.0 -> 0.25.0. Driven through the studio and a headless window: not looked at in a live window.
+Files: crates/zyme-promise/{Cargo.toml,src/commitment.rs,src/main.rs,ui/app.slint}, crates/zyme-canvas/src/glue.rs, Cargo.lock, apps/promise.md, components.md, WORKLOG.md
+
 ## [236] #404 — Promise: Adjust as jog strips, no centre and nothing to snap back to (2026-11-11)
 What: Promise's five ADJUST rows are jog strips (`@zyme`'s new `ZJogStrip`): an endless strip of ticks with no handle or centre, pushed left or right, live while held, baked at the release, the push shown beside it only while held. Z's sliders and the Image sheets' are unchanged.
 Where: feature/236-promise-adjust-jog-strips

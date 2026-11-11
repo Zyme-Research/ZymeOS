@@ -47,7 +47,9 @@
 //! `choose_folder` (the input or output, set in `io.json`, asked for as
 //! "Name draws from" or "Name saves to"), and `recall_clip`
 //! and `toggle_clip` (Clip to canvas read from, and written to, the app's
-//! own settings file, `<SLUG>.json`).
+//! own settings file, `<SLUG>.json`). `studio_glue!(App, Studio, "Name",
+//! SLUG, saved: Studio::saved)` also calls `Studio::saved(&mut studio,
+//! &path)` once a save is written (Promise's commitment line, [237]).
 
 /// Writes the canvas glue into an app: see the module's doc.
 #[macro_export]
@@ -403,7 +405,7 @@ macro_rules! canvas_glue {
 /// module's doc.
 #[macro_export]
 macro_rules! studio_glue {
-    ($app:ident, $studio:ty, $name:literal, $slug:expr) => {
+    ($app:ident, $studio:ty, $name:literal, $slug:expr $(, saved: $saved:path)?) => {
         /// The app's own settings file, beside `io.json`; none without a
         /// home folder.
         // Promise has no Clip to canvas: its edge crops at the commit ([202]).
@@ -528,6 +530,7 @@ macro_rules! studio_glue {
             let saved = result.is_ok();
             studio.status = match result {
                 Ok(path) => {
+                    $($saved(studio, &path);)?
                     format!("Saved {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
                 }
                 Err(e) => format!("Couldn't save: {e}"),

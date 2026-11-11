@@ -23,7 +23,8 @@
 // Noise… and Hue/Saturation… open a sheet at the right, modal, previewing
 // the effect on the ground until Apply (or Enter) bakes it or Cancel (or
 // Esc) puts the ground back. What the last
-// thing done said is on the status line along the bottom. Settings… opens
+// thing done said is on the status line along the bottom, and at its right
+// end the last commitment, named until the next one ([237]). Settings… opens
 // a panel under the bars with the input and output folders (Promise's
 // entry in the central io.json) and the TOOLBAR list (`@zyme`'s
 // `ZToolbarList`, kept in promise.json). Closing the window on an unsaved
@@ -323,6 +324,8 @@ export component App inherits AppWindow {
         keys.focus();
     }
     in property <string> status;
+    // The last commitment, named in plain words ([237]); empty in a new piece.
+    in property <string> commitment;
     // The Keys sheet is open, and what it lists; Mod's name ("Ctrl", "Cmd").
     in-out property <bool> keys-open;
     in property <[KeyRow]> key-rows;
@@ -832,17 +835,30 @@ export component App inherits AppWindow {
             }
             HRule { }
 
-            // The status line: what the last thing done said.
+            // The status strip: on the left what the last thing done said;
+            // on the right the last commitment ([237]), in the same quiet
+            // type, until the next one replaces it.
             HorizontalLayout {
                 height: 24px;
                 padding-left: 16px;
                 padding-right: 16px;
+                spacing: 24px;
                 Text {
                     text: root.status;
                     font-size: Theme.text-xs;
                     color: Theme.muted;
                     vertical-alignment: center;
                     overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.commitment;
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                    horizontal-stretch: 1;
                 }
             }
         }

@@ -24,7 +24,9 @@
 //! The window is Z's with less in it ([204]): a top bar with the mark, the
 //! menu bar's titles, the file name and Save; an options bar for the tool
 //! in hand; the tools down the left; the picture in hand's blend and
-//! opacity on the right; a status strip along the bottom. Every command is
+//! opacity on the right; a status strip along the bottom, which also names
+//! the last commitment until the next replaces it ([237], `commitment`).
+//! Every command is
 //! in a menu with its key, the item going by its id as the key's action
 //! (`Studio::menu`). Save asks once for a name and saves in place after
 //! (no Save As); Export as PNG writes the canvas into the output folder, as
@@ -79,6 +81,7 @@
 //! hand's alpha or brightness (or the ground's, with nothing in hand) or
 //! from the selection, saved into the library as Z's are.
 
+mod commitment;
 mod effects;
 mod keys;
 mod menus;
@@ -112,6 +115,7 @@ use zyme_io::{AppIo, Config, Draw, settings};
 // Cut out subject ([87]), shared with Z ([208]).
 use zyme_matte::subject;
 
+use commitment::{Commitment, Target};
 use effects::Whole;
 use keys::{Action, Context};
 use toolbar::Toolbar;
@@ -122,7 +126,7 @@ slint::include_modules!();
 // The canvas on screen: `redraw`, the `show_*`, `ask_frame`, `key_press`
 // and `wire_canvas`, shared with Z.
 zyme_canvas::canvas_glue!(App, Studio);
-zyme_canvas::studio_glue!(App, Studio, "Promise", SLUG);
+zyme_canvas::studio_glue!(App, Studio, "Promise", SLUG, saved: Studio::saved);
 
 /// The blend modes, in the order of the panel's buttons.
 const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
@@ -219,6 +223,11 @@ struct Studio {
     /// picture never erases another, or this one turned.
     hands: u64,
     status: String,
+    /// The last commitment ([237]): the status strip names it until the
+    /// next one replaces it (`commitment`). None in a new piece.
+    commitment: Option<Commitment>,
+    /// The ADJUST push under way, as it stands: what a bake names.
+    pushed: Adjust,
 }
 
 /// A cut-out that came back ([208]): the picture in hand's alpha with
@@ -327,12 +336,25 @@ impl Studio {
             landed: None,
             hands: 0,
             status: String::new(),
+            commitment: None,
+            pushed: Adjust::default(),
         }
     }
 
     /// A picture is in hand: the layer over the ground.
     fn in_hand(&self) -> bool {
         self.canvas.piece.doc.layers.len() > 1
+    }
+
+    /// The picture in hand's name, if there's one.
+    fn hand_name(&self) -> Option<String> {
+        self.canvas.piece.doc.layers.get(1).map(|layer| layer.props.name.clone())
+    }
+
+    /// What a commitment is made to now: the picture in hand, or the
+    /// ground.
+    fn target(&self) -> Target {
+        self.hand_name().map_or(Target::Ground, Target::Picture)
     }
 
     /// Move turns, distorts and skews the picture in hand ([206]), never
@@ -460,12 +482,14 @@ impl Studio {
     /// adjustment is ever left as a value (a save writes none).
     fn commit(&mut self) -> bool {
         self.settle_adjust();
-        if !self.in_hand() || !self.canvas.merge(Merge::Flatten) {
+        let Some(name) = self.hand_name() else { return false };
+        if !self.canvas.merge(Merge::Flatten) {
             return false;
         }
         self.canvas.piece.rename_layer(0, GROUND);
         self.hand_changed();
         self.hands += 1;
+        self.commitment = Some(Commitment::Committed(name));
         true
     }
 
@@ -486,11 +510,14 @@ impl Studio {
         }
         self.confirm_new = false;
         self.settle_adjust();
-        if !self.in_hand() {
+        if let Some(name) = self.hand_name() {
+            if self.canvas.delete_layers() {
+                self.status = "Thrown away.".to_owned();
+                self.hands += 1;
+                self.commitment = Some(Commitment::ThrownAway(name));
+            }
+        } else {
             self.status = "Nothing in hand to throw away.".to_owned();
-        } else if self.canvas.delete_layers() {
-            self.status = "Thrown away.".to_owned();
-            self.hands += 1;
         }
         self.hand_changed();
     }
@@ -503,14 +530,15 @@ impl Studio {
             return false;
         }
         self.confirm_new = false;
-        if !self.in_hand() {
+        let Some(name) = self.hand_name() else {
             self.status = "Nothing in hand to flip.".to_owned();
             return false;
-        }
+        };
         let done = self.canvas.flip(Flip { across, down: !across });
         if done {
             self.hands += 1;
             self.status = (if across { "Flipped horizontal." } else { "Flipped vertical." }).to_owned();
+            self.commitment = Some(Commitment::Flipped { name, across });
         }
         done
     }
@@ -781,7 +809,11 @@ impl Studio {
         if key == SelectKey::Delete {
             self.settle_adjust();
         }
+        let target = self.target();
         let done = self.canvas.selecting(key);
+        if done && key == SelectKey::Delete {
+            self.commitment = Some(Commitment::Cleared(target));
+        }
         self.status = match (done, key) {
             (true, SelectKey::Delete) => format!("Cleared what's selected of {}, for good.", self.adjusts()),
             (true, _) | (false, SelectKey::Deselect) => String::new(),
@@ -813,9 +845,10 @@ impl Studio {
             self.status = format!("Nothing of {} is selected: nothing to cut.", self.adjusts());
             return false;
         }
-        let name = match self.canvas.piece.layer() {
-            Some(layer) if from_hand => layer.props.name.clone(),
-            _ => CUT_FROM_GROUND.to_owned(),
+        let target = self.target();
+        let name = match &target {
+            Target::Picture(name) => name.clone(),
+            Target::Ground => CUT_FROM_GROUND.to_owned(),
         };
         self.canvas.selecting(SelectKey::Delete);
         if from_hand && !self.commit() {
@@ -829,6 +862,7 @@ impl Studio {
         self.canvas.selecting(SelectKey::Deselect);
         self.hand_changed();
         self.hands += 1;
+        self.commitment = Some(Commitment::Cut(target));
         self.status = if from_hand {
             "Cut into hand: the rest of the picture committed to the ground."
         } else {
@@ -914,6 +948,9 @@ impl Studio {
             pixel[3] = *alpha;
         }
         let erased = self.canvas.piece.set_layer_pixels(pixels);
+        if erased && let Some(name) = self.hand_name() {
+            self.commitment = Some(Commitment::CutOut(name));
+        }
         self.status = if erased {
             "Cut out the subject: the rest of the picture in hand erased for good."
         } else {
@@ -1018,6 +1055,7 @@ impl Studio {
         if self.backed_out || self.sheet.is_some() || self.canvas.pressing() {
             return false;
         }
+        self.pushed = adjust;
         if self.adjusting.is_none() {
             self.adjusting = Some(self.canvas.piece.unsaved);
             if self.canvas.selection().is_some() {
@@ -1046,6 +1084,7 @@ impl Studio {
             let baked = self.canvas.piece.layer().is_some_and(|layer| *layer.pixels() != held);
             if baked {
                 self.status = format!("Adjusted what's selected of {} for good.", self.adjusts());
+                self.baked(true);
             }
             return baked;
         }
@@ -1053,8 +1092,16 @@ impl Studio {
         let baked = self.canvas.rasterise();
         if baked {
             self.status = format!("Adjusted {} for good.", self.adjusts());
+            self.baked(false);
         }
         baked
+    }
+
+    /// An ADJUST push was baked into the current layer (`within` a
+    /// selection): the commitment line names it.
+    fn baked(&mut self, within: bool) {
+        let push = std::mem::take(&mut self.pushed);
+        self.commitment = Some(Commitment::Baked { push, into: self.target(), within });
     }
 
     /// Esc during an ADJUST drag: the layer as it was before it, and the
@@ -1072,6 +1119,7 @@ impl Studio {
         self.canvas.piece.settle_props();
         self.canvas.piece.unsaved = unsaved;
         self.backed_out = true;
+        self.pushed = Adjust::default();
         self.status = "Backed out: nothing adjusted.".to_owned();
     }
 
@@ -1081,9 +1129,16 @@ impl Studio {
     fn settle_adjust(&mut self) {
         if self.adjusting.take().is_some() {
             // Inside a selection it's baked already.
-            if self.adjust_held.take().is_none() {
-                self.canvas.piece.settle_props();
-                self.canvas.rasterise();
+            let within = self.adjust_held.is_some();
+            let baked = match self.adjust_held.take() {
+                Some(held) => self.canvas.piece.layer().is_some_and(|layer| *layer.pixels() != held),
+                None => {
+                    self.canvas.piece.settle_props();
+                    self.canvas.rasterise()
+                }
+            };
+            if baked {
+                self.baked(within);
             }
             self.backed_out = true;
         }
@@ -1148,6 +1203,7 @@ impl Studio {
         let applied = !sheet.effect.is_none();
         if applied {
             self.status = format!("{title} applied to the ground.");
+            self.commitment = Some(Commitment::Applied(title));
         } else {
             self.canvas.piece.unsaved = sheet.unsaved;
             self.status = format!("{title} changed nothing.");
@@ -1292,6 +1348,13 @@ impl Studio {
         self.exporting = true;
         self.status = format!("Exporting {name}…");
         Some(export::Job { what, folder, name, stamp })
+    }
+
+    /// Save wrote the piece to `path` ([237]): the commitment line names
+    /// the file. Called by `studio_glue!`'s save.
+    fn saved(&mut self, path: &Path) {
+        let file = path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        self.commitment = Some(Commitment::Saved(file));
     }
 
     /// An export finished: the status line names the file.
@@ -1440,6 +1503,7 @@ impl Studio {
         self.hands += 1;
         self.confirm_new = false;
         self.blank = true;
+        self.commitment = None;
         self.status = match self.sizes.remember(size) {
             Ok(()) => String::new(),
             Err(e) => format!("Couldn't remember the size: {e}"),
@@ -1690,6 +1754,7 @@ fn show(app: &App, studio: &Studio) {
     show_lattice(app, &studio.canvas);
     show_grips(app, &studio.canvas);
     app.set_status(studio.status.as_str().into());
+    app.set_commitment(studio.commitment.as_ref().map(Commitment::line).unwrap_or_default().into());
     show_folders(app, studio);
 }
 
@@ -4188,6 +4253,162 @@ mod tests {
         assert!(studio.choose_tool(Tool::Blur));
         show(&app, &studio);
         assert!(!app.get_shape());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The commitment line ([237]): the words the strip shows, if any.
+    fn line(studio: &Studio) -> Option<String> {
+        studio.commitment.as_ref().map(Commitment::line)
+    }
+
+    /// A picture named `name` lands in hand, as an import does.
+    fn land_named(studio: &mut Studio, name: &str) {
+        studio.land(
+            name.to_owned(),
+            RgbaImage::from_pixel(200, 200, image::Rgba([90, 90, 90, 255])),
+            "x.png".to_owned(),
+        );
+    }
+
+    /// Each commitment names itself on the line and replaces the last;
+    /// a new piece shows none ([237]).
+    #[test]
+    fn every_commitment_sets_the_line_and_the_next_replaces_it() {
+        let mut studio = Studio::new(None, Remembered::open(None));
+        assert_eq!(line(&studio), None, "a new piece shows none");
+        land_named(&mut studio, "first");
+        assert_eq!(line(&studio), None, "a picture landing on an empty hand commits nothing");
+
+        // Enter.
+        studio.enter();
+        assert_eq!(line(&studio).as_deref(), Some("Committed first to the ground."));
+        // An import's commit on the way.
+        land_named(&mut studio, "second");
+        land_named(&mut studio, "third");
+        assert_eq!(line(&studio).as_deref(), Some("Committed second to the ground."));
+        // A drop's.
+        let drop = piece::Dropped {
+            name: "dropped".to_owned(),
+            pixels: RgbaImage::from_pixel(20, 20, image::Rgba([0, 0, 0, 255])),
+            derived_from: "dropped.png".to_owned(),
+        };
+        assert_eq!(studio.dropped(vec![drop], 0, (800, 1000)), 1);
+        assert_eq!(line(&studio).as_deref(), Some("Committed third to the ground."));
+
+        // A flip, then the throw.
+        assert!(studio.flip(true));
+        assert_eq!(line(&studio).as_deref(), Some("Flipped dropped horizontal."));
+        assert!(studio.flip(false));
+        assert_eq!(line(&studio).as_deref(), Some("Flipped dropped vertical."));
+        studio.throw_away();
+        assert_eq!(line(&studio).as_deref(), Some("Threw away dropped."));
+
+        // A selection cleared, and a cut.
+        land_named(&mut studio, "fourth");
+        lasso(&mut studio, &SQUARE);
+        key_down(&mut studio, delete());
+        assert_eq!(line(&studio).as_deref(), Some("Cleared what was selected of fourth."));
+        lasso(&mut studio, &SQUARE);
+        studio.select(SelectKey::Invert);
+        assert!(studio.cut());
+        assert_eq!(
+            line(&studio).as_deref(),
+            Some("Cut what was selected of fourth into hand, and committed the rest to the ground.")
+        );
+        studio.throw_away();
+        lasso(&mut studio, &SQUARE);
+        key_down(&mut studio, delete());
+        assert_eq!(line(&studio).as_deref(), Some("Cleared what was selected of the ground."));
+
+        // Export as PNG's commit on the way (with no home folder it writes
+        // nothing, but the commit came first).
+        land_named(&mut studio, "fifth");
+        assert!(studio.export("20261111-120000".to_owned()).is_none());
+        assert_eq!(line(&studio).as_deref(), Some("Committed fifth to the ground."));
+
+        // An Image effect applied, by its name; one cancelled leaves the
+        // line as the command's commit set it.
+        land_named(&mut studio, "sixth");
+        assert_eq!(studio.menu("image.noise"), Then::EffectSheet);
+        studio.cancel_effect();
+        assert_eq!(line(&studio).as_deref(), Some("Committed sixth to the ground."));
+        assert_eq!(studio.menu("image.blur"), Then::EffectSheet);
+        assert!(studio.apply_effect());
+        assert_eq!(line(&studio).as_deref(), Some("Applied Blur to the ground."));
+
+        // Cut out subject.
+        land_named(&mut studio, "seventh");
+        let job = studio.cut_out().expect("a job");
+        let left_half = |image: &RgbaImage| {
+            let width = image.width();
+            Ok(GrayImage::from_fn(width, image.height(), |x, _| image::Luma([if x < width / 2 { 255 } else { 0 }])))
+        };
+        assert!(studio.cut_done(job.run(left_half), studio.hands));
+        assert_eq!(line(&studio).as_deref(), Some("Cut out the subject of seventh, and erased the rest."));
+
+        // New starts over with none.
+        studio.make_new(SIZE);
+        assert_eq!(line(&studio), None);
+    }
+
+    /// An ADJUST push names its row and its push once it's baked, into the
+    /// picture in hand or the ground; one backed out of with Esc sets
+    /// nothing ([237]). Driven through the window's callbacks, the line
+    /// on the strip.
+    #[test]
+    fn a_bake_names_its_push_and_a_back_out_sets_nothing() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        let mut studio = Studio::new(None, Remembered::open(None));
+        studio.land("varied".to_owned(), varied(300, 200), "varied.png".to_owned());
+        let studio = Rc::new(RefCell::new(studio));
+        wire_adjust(&app, &studio);
+        show(&app, &studio.borrow());
+        assert_eq!(app.get_commitment(), "");
+
+        app.set_adjust_hue(12.0);
+        app.invoke_adjust_changed();
+        assert_eq!(app.get_commitment(), "", "nothing baked while held");
+        app.invoke_adjust_released();
+        assert_eq!(app.get_commitment(), "Baked Hue +12 into varied.");
+
+        // Esc mid-push: nothing baked, the line as it was.
+        app.set_adjust_contrast(-30.0);
+        app.invoke_adjust_changed();
+        studio.borrow_mut().back_out_adjust();
+        app.invoke_adjust_released();
+        assert_eq!(app.get_commitment(), "Baked Hue +12 into varied.");
+
+        // The ground.
+        studio.borrow_mut().enter();
+        app.set_adjust_lightness(-4.0);
+        app.invoke_adjust_changed();
+        app.invoke_adjust_released();
+        assert_eq!(app.get_commitment(), "Baked Lightness -4 into the ground.");
+
+        // A push baked early by a commit names itself, then the commit.
+        studio.borrow_mut().land("next".to_owned(), varied(300, 200), "next.png".to_owned());
+        app.set_adjust_saturation(20.0);
+        app.invoke_adjust_changed();
+        studio.borrow_mut().settle_adjust();
+        assert_eq!(line(&studio.borrow()).as_deref(), Some("Baked Saturation +20 into next."));
+    }
+
+    /// Save names the file it wrote ([237]), after the commit it makes on
+    /// the way.
+    #[test]
+    fn save_names_the_file_on_the_line() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        let (_, dir) = scratch("commitment-save");
+        let mut studio = Studio::new(None, Remembered::open(None));
+        studio.canvas.piece.save(Some(&dir.join("piece.zyme"))).expect("saved");
+        land_named(&mut studio, "first");
+        let studio = Rc::new(RefCell::new(studio));
+        save_piece(&app, &studio, |_| {});
+        assert!(!studio.borrow().in_hand(), "committed on the way");
+        assert_eq!(app.get_commitment(), "Saved piece.zyme.");
+        assert_eq!(line(&studio.borrow()).as_deref(), Some("Saved piece.zyme."));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
