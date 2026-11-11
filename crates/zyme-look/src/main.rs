@@ -378,8 +378,9 @@ fn run(options: Options) -> Result<(), slint::PlatformError> {
 
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
-    // The theme init read, before the window shows (`zyme_app::theme`).
-    app.global::<Theme>().set_ground(zyme_app::ground());
+    // The theme, before the window shows and whenever Settings changes it
+    // (`zyme_app::theme`).
+    zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
     let (send, mut done) = futures_channel::mpsc::unbounded();
     let shared = Rc::new(RefCell::new(Look::new(Some(send))));
     wire(&app, &shared);

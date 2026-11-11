@@ -424,6 +424,14 @@ fn present(app: &App, viz: &Viz) {
     app.set_cursor(board.cursor(at, viz.space).index());
 }
 
+/// The theme's ground on the window, and the board presented again: one
+/// without a background of its own is the theme's pasteboard, which
+/// `present` reads from the window.
+fn themed(app: &App, viz: &Viz, ground: slint::Color) {
+    app.global::<Theme>().set_ground(ground);
+    present(app, viz);
+}
+
 /// Runs `read` on a thread of its own (in place without threads), then
 /// lands what it read at `at` on the board.
 fn read_then_land(
@@ -768,8 +776,6 @@ fn main() -> ExitCode {
 fn run(board: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
-    // The theme init read, before the window shows (`zyme_app::theme`).
-    app.global::<Theme>().set_ground(zyme_app::ground());
     // Joining adds Viz's entry at the defaults the first time, and makes
     // its output folder.
     let (io, error) = match Config::open() {
@@ -782,6 +788,10 @@ fn run(board: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     let viz = Rc::new(RefCell::new(Viz::new(io, Clipboard::user(), true)));
     viz.borrow_mut().status = error.unwrap_or_default();
     wire(&app, &viz);
+    // The theme, before the window shows and whenever Settings changes it
+    // (`zyme_app::theme`).
+    let following = Rc::clone(&viz);
+    zyme_app::theme::follow(&app, move |app, ground| themed(app, &following.borrow(), ground));
     if let Some(path) = board {
         open_path(&app, &viz, std::path::absolute(&path).unwrap_or(path));
     }

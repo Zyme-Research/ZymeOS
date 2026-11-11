@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [230] #397 — Theme: open apps follow a theme change without being reopened (2026-11-11)
+What: Every Zyme app now follows a theme change while open: `zyme_app::theme::follow` paints the window's `Theme` now and again whenever `settings.json`'s ground changes, replacing each app's one `set_ground` line (and the template's). Viz re-presents so its default board follows.
+Where: feature/230-live-theme
+Choices:
+- The watch matches the shell's: every 500 ms (`WALLPAPER_EVERY`), the file's stamp (modified time, length, inode, as `zyme_settings::Follow`) compared, the file read only when it moved, a window painted only when its ground did. One Slint timer per process in a thread-local list; a window gone is dropped on the next tick. `Stamp` is a small copy in `zyme-app`, which can't link `zyme-settings`.
+- The app names its own `Theme` (only it can), so `follow` takes a closure `|app, ground|`; that closure is where an app repaints colours it works out outside `Theme`: Viz's `themed` sets the ground and calls `present`. The canvas pasteboard is a `Theme` binding and needed nothing.
+- `follow_file` watches a given file, for tests; the existing `ground()`/`load_from` stay as they were. Settings follows too (hand edits included), set up in `run`, not in `window()`, so its tests never read the real store.
+- Version: zyme-app 0.24.0 -> 0.25.0 only (the API and behaviour live there); the apps' one-line changes aren't bumped.
+- Driven headless only (the testing backend's mocked clock): not looked at in a live window.
+Files: crates/zyme-app/{Cargo.toml,src/theme.rs,src/lib.rs}, crates/zyme-{hello,brush-designer,connections,promise,shotgun,z,look,settings}/src/main.rs, crates/zyme-files/src/run.rs, crates/zyme-matte/src/window.rs, crates/zyme-viz/src/{main.rs,tests.rs}, crates/zyme-hello/src/tests.rs, build/template/src/main.rs, Cargo.lock, core/app-feel.md, apps/settings.md, components.md
+
 ## [229] #396 — Settings: Custom as a third theme, and an XY colour picker wherever a colour is chosen (2026-11-11)
 What: THEME is Grey, Research blue and Custom (a colour of one's own, remembered in `theme.custom`); `@zyme` gains `ZColourSwatch` and `ZColourPicker` (saturation and lightness square, hue strip, hex), used for Custom, Settings' background colour and Viz's board colour. The bare hex fields are gone.
 Where: feature/229-custom-theme-colour-picker

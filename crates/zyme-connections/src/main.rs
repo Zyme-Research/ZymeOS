@@ -155,8 +155,9 @@ fn wire_view(points: &[Point], wire: &Wire) -> WireView {
 fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
-    // The theme init read, before the window shows (`zyme_app::theme`).
-    app.global::<Theme>().set_ground(zyme_app::ground());
+    // The theme, before the window shows and whenever Settings changes it
+    // (`zyme_app::theme`).
+    zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
     let connections = Connections::new(Config::open().map(Watch::new), Positions::path(), std::env::home_dir());
     app.set_node_width(layout::NODE_WIDTH);
     app.set_node_height(layout::NODE_HEIGHT);

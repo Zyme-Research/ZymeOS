@@ -39,8 +39,9 @@ fn main() -> Result<(), slint::PlatformError> {
 
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let hello = Hello::new()?;
-    // The theme init read, before the window shows.
-    hello.global::<Theme>().set_ground(zyme_app::ground());
+    // The theme, before the window shows and whenever Settings changes it
+    // (`zyme_app::theme`).
+    zyme_app::theme::follow(&hello, |hello, ground| hello.global::<Theme>().set_ground(ground));
     hello.set_version(version.into());
     let lines: Vec<SharedString> = lines.into_iter().map(SharedString::from).collect();
     hello.set_adapters(ModelRc::new(VecModel::from(lines)));

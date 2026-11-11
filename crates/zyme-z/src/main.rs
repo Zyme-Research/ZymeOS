@@ -2625,8 +2625,9 @@ fn main() -> Result<(), slint::PlatformError> {
     // `ZYME_PERF=1`: a row of timings per frame (`core/performance.md`).
     perf::open_log();
     let app = App::new()?;
-    // The theme init read, before the window shows (`zyme_app::theme`).
-    app.global::<Theme>().set_ground(zyme_app::ground());
+    // The theme, before the window shows and whenever Settings changes it
+    // (`zyme_app::theme`).
+    zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
     let state = app.global::<CanvasState>();
     app.set_mod_name(zyme_canvas::keys::MOD.into());
     let rows: Vec<KeyRow> =

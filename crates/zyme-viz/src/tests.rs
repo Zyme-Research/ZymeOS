@@ -275,6 +275,36 @@ fn the_board_colour_is_picked_in_the_colour_picker() {
     app.hide().expect("hide");
 }
 
+/// [230]: the theme changed in Settings while Viz is open recolours the
+/// window and a board without a background of its own, with no restart.
+#[test]
+fn an_open_board_follows_a_theme_change() {
+    let scratch = Scratch::new("theme");
+    let red = scratch.picture("red.png", 40, 40, [200, 0, 0, 255]);
+    let settings = scratch.0.join("settings.json");
+    let store = |json: &str| {
+        let new = scratch.0.join("settings.json.new");
+        fs::write(&new, json).expect("write");
+        fs::rename(&new, &settings).expect("rename");
+    };
+    store(r##"{"theme": {"ground": "#1a1a1a"}}"##);
+    let (app, viz) = window(&scratch);
+    let following = Rc::clone(&viz);
+    zyme_app::theme::follow_file(&app, Some(settings.clone()), move |app, ground| {
+        themed(app, &following.borrow(), ground);
+    });
+    app.invoke_files_dropped(500.0, 400.0, carrying(vec![red]));
+    assert_eq!(app.get_board_colour(), slint::Color::from_rgb_u8(0x0e, 0x0e, 0x0e));
+
+    store(r##"{"theme": {"ground": "#0047ab"}}"##);
+    i_slint_backend_testing::mock_elapsed_time(zyme_app::theme::EVERY);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(app.global::<Theme>().get_ground(), slint::Color::from_rgb_u8(0x00, 0x47, 0xab));
+    assert_eq!(app.get_board_colour(), slint::Color::from_rgb_u8(0x00, 0x36, 0x99), "Research blue's pasteboard");
+    assert_eq!(app.get_background_hex(), "#003699");
+    app.hide().expect("hide");
+}
+
 #[test]
 fn board_settings_are_saved_with_the_board_and_other_boards_keep_theirs() {
     let scratch = Scratch::new("look");

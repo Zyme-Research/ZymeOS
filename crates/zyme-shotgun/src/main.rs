@@ -527,8 +527,9 @@ fn change(app: &App, studio: &Rc<RefCell<Studio>>, act: fn(&mut Studio) -> bool)
 fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
-    // The theme init read, before the window shows (`zyme_app::theme`).
-    app.global::<Theme>().set_ground(zyme_app::ground());
+    // The theme, before the window shows and whenever Settings changes it
+    // (`zyme_app::theme`).
+    zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
     app.set_mod_name(if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" }.into());
     app.set_sizes(ModelRc::new(VecModel::from(blast::SIZES.iter().map(|&size| size as i32).collect::<Vec<_>>())));
     let aim = Aim::default();

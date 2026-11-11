@@ -194,3 +194,61 @@ fn the_theme_init_read_paints_the_window_and_moves_every_shade() {
     hello.global::<super::Theme>().set_ground(zyme_app::theme::GREY);
     assert_eq!(shades(&hello), grey);
 }
+
+/// [230]: a running window follows the theme as Settings changes it, read
+/// from the file within a tick of the watch, and an unchanged file, or a
+/// change that leaves the ground, paints nothing.
+#[test]
+fn a_running_window_follows_a_theme_change() {
+    let hello = window();
+    let dir = std::env::temp_dir().join(format!("zyme-hello-follow-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch");
+    let file = dir.join("settings.json");
+    // Written whole and renamed in, as `zyme_settings::Store` writes.
+    let store = |json: &str| {
+        let new = dir.join("settings.json.new");
+        std::fs::write(&new, json).expect("write");
+        std::fs::rename(&new, &file).expect("rename");
+    };
+    let tick = || {
+        i_slint_backend_testing::mock_elapsed_time(zyme_app::theme::EVERY);
+        slint::platform::update_timers_and_animations();
+    };
+    store(r##"{"theme": {"ground": "#1a1a1a"}}"##);
+    let painted = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&painted);
+    zyme_app::theme::follow_file(&hello, Some(file.clone()), move |hello, ground| {
+        counted.set(counted.get() + 1);
+        hello.global::<super::Theme>().set_ground(ground);
+    });
+    let ground = || hello.global::<super::Theme>().get_ground();
+    assert_eq!((ground(), painted.get()), (zyme_app::theme::GREY, 1), "painted once before it shows");
+
+    // Nothing changed: nothing painted.
+    tick();
+    assert_eq!(painted.get(), 1);
+    // The background changed, the theme didn't: read, not painted.
+    store(r##"{"background": {"logo": false}, "theme": {"ground": "#1a1a1a"}}"##);
+    tick();
+    assert_eq!(painted.get(), 1);
+
+    // Research blue chosen: the window and every shade follow at once.
+    store(r##"{"theme": {"ground": "#0047ab"}}"##);
+    tick();
+    assert_eq!((ground(), painted.get()), (slint::Color::from_rgb_u8(0x00, 0x47, 0xab), 2));
+    assert_eq!(shades(&hello)[2], "#003699ff", "the pasteboard with it");
+    // Not before the watch looks again.
+    store(r##"{"theme": {"ground": "#8a3b2e", "custom": "#8a3b2e"}}"##);
+    i_slint_backend_testing::mock_elapsed_time(zyme_app::theme::EVERY / 5);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(painted.get(), 2);
+    tick();
+    assert_eq!((ground(), painted.get()), (slint::Color::from_rgb_u8(0x8a, 0x3b, 0x2e), 3));
+
+    // The window gone, the watch lets it go.
+    drop(hello);
+    store(r##"{"theme": {"ground": "#0047ab"}}"##);
+    tick();
+    assert_eq!(painted.get(), 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}

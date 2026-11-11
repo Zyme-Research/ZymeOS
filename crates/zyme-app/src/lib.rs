@@ -143,8 +143,9 @@ pub use theme::ground;
 /// `.desktop` file name: pass `env!("CARGO_PKG_NAME")`. The shell's taskbar
 /// matches windows to start-menu entries by it.
 ///
-/// It also reads the theme Settings keeps ([`theme`]), which the app gives
-/// its window before it shows: `app.global::<Theme>().set_ground(zyme_app::ground())`.
+/// It also reads the theme Settings keeps ([`theme`]). The app gives it to
+/// its window before it shows, and keeps it in step after, with
+/// [`theme::follow`]: `zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground))`.
 pub fn init(app_id: &str) -> Result<(), PlatformError> {
     theme::load();
     #[cfg(feature = "qt")]

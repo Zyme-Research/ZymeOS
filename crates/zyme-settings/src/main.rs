@@ -112,8 +112,6 @@ fn rows(facts: Vec<about::Fact>) -> ModelRc<AboutRow> {
 /// read.
 fn window() -> Result<App, slint::PlatformError> {
     let app = App::new()?;
-    // The theme init read, before the window shows (`zyme_app::theme`).
-    app.global::<Theme>().set_ground(zyme_app::ground());
     let areas: Vec<Area> = AREAS.iter().map(|(id, name)| Area { id: (*id).into(), name: (*name).into() }).collect();
     app.set_areas(ModelRc::new(VecModel::from(areas)));
     app.set_about(rows(about::placeholders()));
@@ -123,6 +121,9 @@ fn window() -> Result<App, slint::PlatformError> {
 fn run() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = window()?;
+    // The theme, before the window shows and whenever it changes, by this
+    // window or by hand (`zyme_app::theme`).
+    zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
     // dpkg and the GPU take a moment: the page shows "…" until they're in.
     let weak = app.as_weak();
     std::thread::spawn(move || {

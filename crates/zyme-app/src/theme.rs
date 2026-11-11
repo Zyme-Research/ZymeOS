@@ -13,25 +13,36 @@
 //! offset that keeps its hue and chroma), so setting the ground moves the
 //! lot. Absent, or not a colour, is Grey: `Theme`'s own `#1a1a1a`.
 //!
-//! [`init`](crate::init) reads the area once, before any window exists;
-//! each app hands it to its window straight after making it, before it
-//! shows. Slint gives every window its own copy of a global and Rust can
-//! reach only the globals a main .slint file exports, so each app's main
-//! file has `export { Theme }` and its `main` one line:
+//! [`init`](crate::init) reads the area once, before any window exists.
+//! Each app hands the theme to its window straight after making it, before
+//! it shows, and from then on [`follow`] keeps it in step ([230]). Slint
+//! gives every window its own copy of a global and Rust can reach only the
+//! globals a main .slint file exports, so each app's main file has
+//! `export { Theme }` and its `main` one line, which paints the window now
+//! and again whenever the theme changes:
 //!
 //! ```ignore
 //! let app = App::new()?;
-//! app.global::<Theme>().set_ground(zyme_app::ground());
+//! zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
 //! ```
 //!
-//! A theme chosen later shows the next time the app opens; the shell and
-//! Settings follow at once, on their own.
+//! The closure is where an app repaints what it works out from the theme
+//! outside `Theme` (Viz's default board, read from `Theme.pasteboard`).
+//!
+//! **Following** is done once, here, as the shell follows the background:
+//! the file's stamp (modified time, length, inode) is looked at every
+//! [`EVERY`] on one Slint timer per process, the file is read only when the
+//! stamp moved, and a window is painted only when its ground did. Only the
+//! file is watched, so it works wherever `settings.json` is, on every
+//! platform. The shell and Settings set their own grounds too, at once.
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::{Duration, SystemTime};
 
-use slint::Color;
+use slint::{Color, ComponentHandle, Timer, TimerMode};
 
 /// The area's name in `settings.json`.
 pub const AREA: &str = "theme";
@@ -59,6 +70,121 @@ pub fn load_from(file: &Path) {
 /// test).
 pub fn ground() -> Color {
     STORED.get().copied().flatten().unwrap_or(GREY)
+}
+
+/// How often a followed window looks at the settings file: as often as the
+/// shell follows the background (`zyme-shell`'s `WALLPAPER_EVERY`) and
+/// `zyme-session --follow` the session's.
+pub const EVERY: Duration = Duration::from_millis(500);
+
+/// What a file's metadata says about whether it changed: compared, not
+/// read. A store write renames a new file in, so the inode moves too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    inode: u64,
+}
+
+impl Stamp {
+    /// The file's stamp now, `None` while it's missing.
+    fn of(file: &Path) -> Option<Stamp> {
+        let meta = fs::metadata(file).ok()?;
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Some(Stamp { modified: meta.modified().ok(), len: meta.len(), inode })
+    }
+}
+
+/// One window's view of a settings file: the stamp and ground last seen.
+#[derive(Debug)]
+struct Watch {
+    file: Option<PathBuf>,
+    stamp: Option<Stamp>,
+    ground: Color,
+}
+
+impl Watch {
+    /// Reads `file` now: with none (no config folder) it's Grey for good.
+    fn new(file: Option<PathBuf>) -> Watch {
+        let stamp = file.as_deref().and_then(Stamp::of);
+        let ground = file.as_deref().and_then(stored_ground).unwrap_or(GREY);
+        Watch { file, stamp, ground }
+    }
+
+    /// The new ground when it changed since the last look: one `stat` when
+    /// the file didn't, one read when it did.
+    fn changed(&mut self) -> Option<Color> {
+        let file = self.file.as_deref()?;
+        let stamp = Stamp::of(file);
+        if stamp == self.stamp {
+            return None;
+        }
+        self.stamp = stamp;
+        let ground = stored_ground(file).unwrap_or(GREY);
+        (ground != self.ground).then(|| {
+            self.ground = ground;
+            ground
+        })
+    }
+}
+
+/// A followed window's look at the file: false once the window is gone.
+type Follower = Box<dyn FnMut() -> bool>;
+
+thread_local! {
+    /// Every window followed on this (the UI) thread, and the one timer
+    /// that looks for them all.
+    static FOLLOWERS: RefCell<Vec<Follower>> = const { RefCell::new(Vec::new()) };
+    static TICK: Timer = Timer::default();
+}
+
+/// Paints `window` with the user's theme now, through `paint`, and again
+/// whenever Settings changes it, for as long as the window lives: the one
+/// line each app's `main` has for its theme. `paint` sets the window's
+/// `Theme.ground` (the app's own `Theme`, which only it can name) and
+/// repaints whatever the app works out from the theme outside `Theme`.
+pub fn follow<C: ComponentHandle + 'static>(window: &C, paint: impl Fn(&C, Color) + 'static) {
+    follow_file(window, settings_file(), paint);
+}
+
+/// [`follow`], watching `file` instead of the user's `settings.json`: for a
+/// test, which mustn't touch the real one.
+pub fn follow_file<C: ComponentHandle + 'static>(
+    window: &C,
+    file: Option<PathBuf>,
+    paint: impl Fn(&C, Color) + 'static,
+) {
+    let mut watch = Watch::new(file);
+    paint(window, watch.ground);
+    let weak = window.as_weak();
+    let follower: Follower = Box::new(move || {
+        let Some(window) = weak.upgrade() else { return false };
+        if let Some(ground) = watch.changed() {
+            paint(&window, ground);
+        }
+        true
+    });
+    FOLLOWERS.with_borrow_mut(|followers| followers.push(follower));
+    TICK.with(|tick| {
+        if !tick.running() {
+            tick.start(TimerMode::Repeated, EVERY, look);
+        }
+    });
+}
+
+/// The timer's tick: every followed window looks at its file, and those
+/// gone are dropped. Taken out while they run, so a `paint` that follows
+/// another window doesn't find the list borrowed.
+fn look() {
+    let mut followers = FOLLOWERS.take();
+    followers.retain_mut(|follower| follower());
+    FOLLOWERS.with_borrow_mut(|added| {
+        followers.append(added);
+        *added = followers;
+    });
 }
 
 /// `<config>/zyme/settings.json`, where `zyme_settings::Store` keeps it.
@@ -133,6 +259,36 @@ mod tests {
         assert_eq!(stored_ground(&scratch.0.join("missing.json")), None);
         // Nothing read (no init, as here): Grey.
         assert_eq!(ground(), GREY);
+    }
+
+    #[test]
+    fn a_watch_sees_only_a_new_ground() {
+        let scratch = Scratch::new("watch");
+        let file = scratch.settings(r##"{"theme": {"ground": "#0047ab"}}"##);
+        let mut watch = Watch::new(Some(file.clone()));
+        let blue = Color::from_rgb_u8(0x00, 0x47, 0xab);
+        assert_eq!(watch.ground, blue);
+        assert_eq!(watch.changed(), None, "an unchanged file is one stat");
+
+        // Written again, renamed in as the store writes, with the same
+        // ground and a new background: read, but nothing to paint.
+        let renamed = scratch.0.join("settings.json.new");
+        fs::write(&renamed, r##"{"background": {"logo": false}, "theme": {"ground": "#0047ab"}}"##).expect("write");
+        fs::rename(&renamed, &file).expect("rename");
+        assert_eq!(watch.changed(), None);
+
+        // A new ground is seen once.
+        fs::write(&renamed, r##"{"theme": {"ground": "#8a3b2e", "custom": "#8a3b2e"}}"##).expect("write");
+        fs::rename(&renamed, &file).expect("rename");
+        let rust = Color::from_rgb_u8(0x8a, 0x3b, 0x2e);
+        assert_eq!(watch.changed(), Some(rust));
+        assert_eq!(watch.changed(), None);
+
+        // The file gone is Grey; no file to watch never changes.
+        fs::remove_file(&file).expect("remove");
+        assert_eq!(watch.changed(), Some(GREY));
+        let mut none = Watch::new(None);
+        assert_eq!((none.ground, none.changed()), (GREY, None));
     }
 
     #[test]
