@@ -1,8 +1,10 @@
-//! Z's canvas sizes (`apps/z.md` §2: any size, Photoshop's way): the size
-//! sheet's presets and limits, a typed size read, and the size New offers,
-//! remembered from the last one chosen in Z's own settings file,
-//! `<config>/zyme/z.json` (beside `io.json`, which holds only folders;
-//! `zyme_io::settings`).
+//! Canvas sizes, Z's (`apps/z.md` §2: any size, Photoshop's way) and
+//! Promise's ([223], chosen once at New): the size sheet's presets and
+//! limits, a typed size read, and the size New offers, remembered from the
+//! last one chosen in the app's own settings file (`<config>/zyme/z.json`,
+//! `promise.json`, beside `io.json`, which holds only folders;
+//! `zyme_io::settings`), under `new`. Each app's window draws the sheet
+//! with `@zyme/controls.slint`'s `ZSizeSheet`.
 //!
 //! The limits are the sheet's: 64 to 8192 px a side. `.zyme` refuses
 //! nothing bigger, and neither does the canvas.
@@ -10,14 +12,14 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use zyme_io::settings;
+use zyme_io::settings::{self, Value};
 
 /// The smallest and largest side the sheet takes, in pixels.
 pub const MIN_SIDE: u32 = 64;
 pub const MAX_SIDE: u32 = 8192;
 
-/// What New offers before anything is remembered: 4:5, Zyme Draw's and
-/// Promise's.
+/// What New offers before anything is remembered: 4:5, Zyme Draw's, and
+/// Promise's fixed size until [223].
 pub const DEFAULT: (u32, u32) = (1600, 2000);
 
 /// The sheet's presets: a name and a size.
@@ -51,8 +53,8 @@ pub fn label((width, height): (u32, u32)) -> String {
 
 /// The size New offers, and where it's remembered.
 pub struct Remembered {
-    /// `<config>/zyme/z.json`; `None` without a config folder, when the
-    /// size is remembered for the session only.
+    /// `<config>/zyme/<slug>.json`; `None` without a config folder, when
+    /// the size is remembered for the session only.
     file: Option<PathBuf>,
     size: (u32, u32),
 }
@@ -65,9 +67,10 @@ impl Remembered {
         Remembered { file, size }
     }
 
-    /// Z's settings file beside the central config's `io.json`.
-    pub fn beside(io_json: &Path) -> Option<PathBuf> {
-        settings::beside(io_json, crate::SLUG)
+    /// The app `slug`'s settings file beside the central config's
+    /// `io.json`.
+    pub fn beside(io_json: &Path, slug: &str) -> Option<PathBuf> {
+        settings::beside(io_json, slug)
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -79,7 +82,8 @@ impl Remembered {
     pub fn remember(&mut self, size: (u32, u32)) -> io::Result<()> {
         self.size = size;
         let Some(file) = &self.file else { return Ok(()) };
-        settings::store(file, "new", Some(serde_json::json!({ "width": size.0, "height": size.1 })))
+        let sides = [("width", size.0), ("height", size.1)].map(|(name, side)| (name.to_owned(), Value::from(side)));
+        settings::store(file, "new", Some(Value::Object(sides.into_iter().collect())))
     }
 }
 
@@ -111,9 +115,9 @@ mod tests {
 
     #[test]
     fn new_remembers_the_last_size_in_its_own_file() {
-        let dir = std::env::temp_dir().join(format!("zyme-z-size-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zyme-canvas-size-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let file = Remembered::beside(&dir.join("zyme/io.json")).expect("beside");
+        let file = Remembered::beside(&dir.join("zyme/io.json"), "z").expect("beside");
         assert_eq!(file, dir.join("zyme/z.json"));
         assert_eq!(Remembered::open(Some(file.clone())).size(), DEFAULT, "nothing yet");
 
@@ -127,8 +131,8 @@ mod tests {
         assert_eq!(Remembered::open(Some(file.clone())).size(), DEFAULT, "out of the limits");
         let mut sizes = Remembered::open(Some(file.clone()));
         sizes.remember((777, 333)).expect("written");
-        let settings: serde_json::Value = serde_json::from_slice(&fs::read(&file).expect("read")).expect("json");
-        assert_eq!(settings["later"], serde_json::json!(true));
+        let settings = settings::read(&file).expect("json");
+        assert_eq!(settings["later"], Value::Bool(true));
         assert_eq!(Remembered::open(Some(file)).size(), (777, 333));
 
         // No config folder: remembered for the session.

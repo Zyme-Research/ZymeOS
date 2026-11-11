@@ -8,8 +8,9 @@
 // tip greys Softness and adds Spacing), softness and strength, and Blur's
 // radius. The menu bar
 // (tier 3, `@zyme`'s `ZMenuBar`) has every command with its key, each by
-// its id (`src/menus.rs`): File (New, Import at random, Save, Export as
-// PNG, Settings…), Edit (Commit to the ground, Throw away, the flips,
+// its id (`src/menus.rs`): File (New…, which asks for the size once,
+// `@zyme`'s `ZSizeSheet`, [223]; Import at random, Save, Export as PNG,
+// Settings…), Edit (Commit to the ground, Throw away, the flips,
 // Keys…) and Image (Blur…, Noise…, Hue/Saturation…, [207]). No
 // Copy or Paste, no Save As. The tools run down the left, each its key and
 // name, in the order the settings' TOOLBAR list gives them; the canvas is
@@ -38,14 +39,14 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenuBar, ZSlider, ZToolbarList, ToolbarRow, ZBrushesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenuBar, ZSizeSheet, SizePreset, ZSlider, ZToolbarList, ToolbarRow, ZBrushesMenu, ShapeTile } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
 export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
-// A tool in the settings panel's TOOLBAR list, and a brush in the Brushes
-// menu, shared with Z.
-export { ToolbarRow, ShapeTile }
+// A tool in the settings panel's TOOLBAR list, a brush in the Brushes
+// menu and New's size presets ([223]), shared with Z.
+export { ToolbarRow, ShapeTile, SizePreset }
 
 // A tool on the bar: its place in `Tool::ALL` (how a click names it,
 // wherever it sits on the bar), its name and key, and whether it's in hand.
@@ -263,6 +264,27 @@ export component App inherits AppWindow {
     // Something is selected, and a cut-out is under way.
     in property <bool> has-selection;
     in property <bool> cutting;
+    // File ▸ New…'s size sheet ([223], Z's): open, the size typed in each
+    // field, what's wrong with it if anything, and Z's presets. No anchor:
+    // there's no Canvas size, so the size is the piece's for good.
+    in-out property <bool> size-open;
+    in-out property <string> size-width;
+    in-out property <string> size-height;
+    in property <string> size-note;
+    in property <[SizePreset]> presets;
+    // The sheet's Make, with the fields: true when the size was taken, and
+    // the sheet closes.
+    callback size-accepted(string, string) -> bool;
+    callback close-size-sheet();
+    close-size-sheet => {
+        root.size-open = false;
+        keys.focus();
+    }
+    function accept-size() {
+        if root.size-accepted(root.size-width, root.size-height) {
+            root.close-size-sheet();
+        }
+    }
     // Select ▸ Feather…'s sheet (and Shift+F6): the radius is `feather`.
     in-out property <float> feather: 10;
     in-out property <bool> feather-open;
@@ -883,6 +905,17 @@ export component App inherits AppWindow {
             }
         }
 
+        // New…'s size sheet ([223], `@zyme`'s, Z's): modal, Enter makes and
+        // Esc cancels; the dispatcher swallows every other key.
+        if root.size-open: ZSizeSheet {
+            size-width <=> root.size-width;
+            size-height <=> root.size-height;
+            note: root.size-note;
+            presets: root.presets;
+            make => { root.accept-size(); }
+            cancel => { root.close-size-sheet(); }
+        }
+
         // The feather sheet (Select ▸ Feather…, Shift+F6), Z's: modal,
         // Enter feathers and Esc cancels.
         if root.feather-open: ZFeatherSheet {
@@ -933,7 +966,7 @@ export component App inherits AppWindow {
                 {
                     title: "File",
                     items: [
-                        { id: "file.new", label: "New", enabled: true },
+                        { id: "file.new", label: "New…", enabled: true },
                         { id: "file.import", label: "Import at random", shortcut: "I", enabled: root.can-import },
                         { separator: true },
                         { id: "file.save", label: "Save", shortcut: root.mod-name + "+S", enabled: true },

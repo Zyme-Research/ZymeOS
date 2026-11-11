@@ -337,7 +337,7 @@ fn undo_and_redo_every_gesture_through_the_keys() {
 fn new_asks_for_the_size_and_remembers_it() {
     let (config, dir) = scratch("new-size");
     let (io, _) = config.join(SLUG, true);
-    let file = Remembered::beside(config.file()).expect("beside");
+    let file = Remembered::beside(config.file(), SLUG).expect("beside");
     let mut studio = Studio::new(Some(io), Remembered::open(Some(file.clone())));
     assert_eq!(studio.canvas.piece.size(), size::DEFAULT, "nothing remembered yet");
     assert!(studio.new_piece(), "an empty piece asks for the size at once");

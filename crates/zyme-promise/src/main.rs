@@ -81,6 +81,8 @@ use zyme_canvas::select::{self, Member};
 use zyme_canvas::selection::{self, Selection};
 use zyme_canvas::{Canvas, Combine, Finish, Flip, Kind, Merge, Pressed, SelectKey, Tool as _, Trace, Unlimited};
 use zyme_canvas::{export, piece};
+// New's sizes ([223]): Z's presets, limits and the size remembered.
+use zyme_canvas::size::{self, Remembered};
 // The Brushes menu's list and each tool's tip ([205]), shared with Z.
 use zyme_canvas::tips as brushes;
 use zyme_format::{Adjust, Blend, Effect, Layer, RgbaImage};
@@ -114,10 +116,6 @@ const CUT_FROM_GROUND: &str = "Cut from the ground";
 /// The canvas's kinds of Promise's tools: those that take a tip are kept
 /// (`brushes::Brushes::open`).
 const KINDS: [Kind; 6] = [Kind::Move, Kind::Blur, Kind::Noise, Kind::Erase, Kind::Smudge, Kind::Warp];
-
-/// Every piece's size, in pixels: 4:5, 1600 × 2000, always. One of
-/// Promise's limits (`apps/promise.md`); Z's canvas is any size.
-const SIZE: (u32, u32) = (1600, 2000);
 
 /// The ground's name: everything committed, one layer the canvas's size.
 const GROUND: &str = "Ground";
@@ -153,6 +151,9 @@ struct Studio {
     asking_where: bool,
     /// New was pressed once on an unsaved piece.
     confirm_new: bool,
+    /// The size New offers ([223]): the last one it made, kept in
+    /// `promise.json`. A launch's first piece is this size.
+    sizes: Remembered,
     /// No picture has landed in this piece yet: the first starts it from a
     /// fit.
     blank: bool,
@@ -228,16 +229,20 @@ enum Then {
     EffectSheet,
     /// Open (`true`) or close the feather sheet ([208]).
     FeatherSheet(bool),
+    /// Open (`true`) or close New's size sheet ([223]).
+    SizeSheet(bool),
     /// Cut out subject: the picture in hand to the model, on a thread.
     CutOut,
     Nothing,
 }
 
 impl Studio {
-    fn new(io: Option<AppIo>) -> Studio {
+    /// A studio on a new piece at the size New last made (`sizes`): the
+    /// piece's for good, as nothing in Promise resizes the canvas ([223]).
+    fn new(io: Option<AppIo>, sizes: Remembered) -> Studio {
         // No kept pose or lattice ([206]): every transform's release
         // resamples the pixels as they are, and a warp is one release.
-        let mut canvas = Canvas::new(&Tool::CANVAS, Unlimited, SIZE).keeping_poses(false);
+        let mut canvas = Canvas::new(&Tool::CANVAS, Unlimited, sizes.size()).keeping_poses(false);
         // With a selection the brushes reach only inside it ([208]).
         canvas.confined = true;
         lay_ground(&mut canvas);
@@ -251,6 +256,7 @@ impl Studio {
             brushes: brushes::Brushes::open(None, &KINDS),
             asking_where: false,
             confirm_new: false,
+            sizes,
             blank: true,
             adjusting: None,
             backed_out: false,
@@ -765,6 +771,7 @@ impl Studio {
             effect_sheet: self.sheet.is_some(),
             // The window's to say, as `dragging` is.
             feather_sheet: false,
+            size_sheet: false,
             tracing: self.canvas.tracing(),
             anchoring: self.canvas.anchoring(),
             selected: self.canvas.selection().is_some(),
@@ -946,8 +953,11 @@ impl Studio {
         match menus::item(id) {
             Some(Item::Key(action)) => self.key(action),
             Some(Item::New) => {
-                self.new_piece();
-                Then::Show
+                if self.new_piece() {
+                    Then::SizeSheet(true)
+                } else {
+                    Then::Show
+                }
             }
             Some(Item::Settings) => Then::Settings,
             Some(Item::Effect(whole)) => {
@@ -1063,6 +1073,7 @@ impl Studio {
                 Then::Show
             }
             Action::CloseFeatherSheet => Then::FeatherSheet(false),
+            Action::CloseSizeSheet => Then::SizeSheet(false),
             // Shift + F6 and Select ▸ Feather… ask for the radius first, as
             // Z's do.
             Action::Canvas(CanvasKey::Select(SelectKey::Feather)) if self.canvas.selection().is_some() => {
@@ -1148,19 +1159,33 @@ impl Studio {
         Ok(drawn)
     }
 
-    fn new_piece(&mut self) {
+    /// New, as Z's: on an unsaved piece the first press only warns;
+    /// otherwise it's time to ask for the size. True when the size sheet
+    /// should open.
+    fn new_piece(&mut self) -> bool {
         if self.canvas.piece.unsaved && !self.confirm_new {
             self.confirm_new = true;
             self.status = "This piece isn't saved. New again to start over.".to_owned();
-            return;
+            return false;
         }
-        self.canvas.clear(SIZE);
+        true
+    }
+
+    /// The size sheet made a new piece `size` ([223]): the old one ends, a
+    /// clear ground the new size is laid, the camera fits it, and New
+    /// offers this size next time, kept in `promise.json`. The size is the
+    /// piece's for good: there's no Canvas size.
+    fn make_new(&mut self, size: (u32, u32)) {
+        self.canvas.clear(size);
         lay_ground(&mut self.canvas);
         self.hand_changed();
         self.hands += 1;
         self.confirm_new = false;
         self.blank = true;
-        self.status = String::new();
+        self.status = match self.sizes.remember(size) {
+            Ok(()) => String::new(),
+            Err(e) => format!("Couldn't remember the size: {e}"),
+        };
     }
 }
 
@@ -1246,6 +1271,15 @@ fn export_png(app: &App, studio: &Rc<RefCell<Studio>>) {
     });
 }
 
+/// Opens New's size sheet ([223]) at the size New last made, as Z's.
+fn open_size_sheet(app: &App, studio: &Studio) {
+    let (width, height) = studio.sizes.size();
+    app.set_size_width(width.to_string().into());
+    app.set_size_height(height.to_string().into());
+    app.set_size_note(SharedString::new());
+    app.set_size_open(true);
+}
+
 /// What's left for the window after a key or a menu item: a picture to
 /// read, a dialog, a sheet or panel to open or close. Runs with the studio
 /// free, since most of these borrow it again.
@@ -1271,6 +1305,8 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
                 app.invoke_close_feather_sheet();
             }
         }
+        Then::SizeSheet(true) => open_size_sheet(app, &studio.borrow()),
+        Then::SizeSheet(false) => app.invoke_close_size_sheet(),
         Then::CutOut => cut_out(app, studio),
         Then::Show | Then::Nothing => {}
     }
@@ -1735,8 +1771,11 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
 
     let (send, receive) = oneshot::channel();
     let path = drawn.path.clone();
+    // Fitted to the piece's size as it is now: New can't change it while
+    // a picture is being read, as nothing else can.
+    let size = studio.borrow().canvas.piece.size();
     std::thread::spawn(move || {
-        let read = piece::read(&path).map(|pixels| piece::fit(pixels, SIZE));
+        let read = piece::read(&path).map(|pixels| piece::fit(pixels, size));
         let _ = send.send(read);
     });
     let (app, studio) = (app.as_weak(), Rc::clone(studio));
@@ -1768,11 +1807,14 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
 /// picture, then landed in hand where they were let go (the point is turned
 /// into canvas pixels now, through the camera as it is at the drop).
 fn drop_files(app: &App, studio: &Rc<RefCell<Studio>>, x: f32, y: f32, paths: Vec<PathBuf>) {
-    let at = studio.borrow().canvas.drop_point(x, y);
+    let (at, size) = {
+        let s = studio.borrow();
+        (s.canvas.drop_point(x, y), s.canvas.piece.size())
+    };
     let count = paths.len();
     let (send, receive) = oneshot::channel();
     std::thread::spawn(move || {
-        let _ = send.send(piece::read_dropped(&paths, SIZE));
+        let _ = send.send(piece::read_dropped(&paths, size));
     });
     let (app, studio) = (app.as_weak(), Rc::clone(studio));
     let _ = slint::spawn_local(async move {
@@ -1795,6 +1837,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let rows: Vec<KeyRow> =
         keys::sheet().into_iter().map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() }).collect();
     app.set_key_rows(ModelRc::new(VecModel::from(rows)));
+    // New's presets ([223]), Z's.
+    let presets: Vec<SizePreset> = size::PRESETS
+        .iter()
+        .map(|&(name, (width, height))| SizePreset {
+            name: name.into(),
+            width: width.to_string().into(),
+            height: height.to_string().into(),
+        })
+        .collect();
+    app.set_presets(ModelRc::new(VecModel::from(presets)));
     // Joining adds Promise's entry at the defaults the first time, and makes
     // its folders.
     let (io, error) = match Config::open() {
@@ -1808,8 +1860,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let file = io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG));
     let toolbar = Toolbar::open(file.clone());
     // And each brush's tip and spacing ([205]).
-    let brushes = brushes::Brushes::open(file, &KINDS);
-    let studio = Rc::new(RefCell::new(Studio { toolbar, brushes, ..Studio::new(io) }));
+    let brushes = brushes::Brushes::open(file.clone(), &KINDS);
+    // And the size New last made ([223]): the first piece opens at it.
+    let sizes = Remembered::open(file);
+    let studio = Rc::new(RefCell::new(Studio { toolbar, brushes, ..Studio::new(io, sizes) }));
     if let Some(e) = error {
         eprintln!("zyme-promise: {e}");
         studio.borrow_mut().status = e;
@@ -1844,6 +1898,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let press = key_press(press);
                 let context = Context {
                     feather_sheet: app.get_feather_open(),
+                    size_sheet: app.get_size_open(),
                     ..s.context(app.get_keys_open(), app.get_settings_open(), app.get_tool_drag_row() >= 0)
                 };
                 let Some(action) = keys::dispatch(&press, context) else {
@@ -1883,6 +1938,28 @@ fn main() -> Result<(), slint::PlatformError> {
                 then
             };
             follow(&app, &studio, then);
+        });
+    }
+    {
+        // New's size sheet made a piece ([223]): a typed size outside the
+        // limits says why, and the sheet stays.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_size_accepted(move |width, height| {
+            let Some(app) = weak.upgrade() else { return false };
+            let size = match size::parse(&width, &height) {
+                Ok(size) => size,
+                Err(e) => {
+                    app.set_size_note(e.into());
+                    return false;
+                }
+            };
+            let mut s = studio.borrow_mut();
+            s.make_new(size);
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+            show_camera(&app, &mut s.canvas);
+            show_size(&app, &s.canvas);
+            true
         });
     }
     wire_closing(&app, &studio);
@@ -2073,9 +2150,11 @@ mod tests {
     use super::*;
     use image::RgbaImage;
     use zyme_canvas::piece::Piece;
+    // A first run's size, 4:5, what these tests' pieces are.
+    use zyme_canvas::size::DEFAULT as SIZE;
 
     fn studio_with_a_layer() -> Studio {
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         land(&mut studio, [90, 90, 90, 255], 200);
         studio
     }
@@ -2116,7 +2195,7 @@ mod tests {
         let (config, dir) = scratch("draw");
         let (io, error) = config.join(SLUG, true);
         assert!(error.is_none());
-        let mut studio = Studio::new(Some(io));
+        let mut studio = Studio::new(Some(io), Remembered::open(None));
         assert_eq!(studio.draw(), Ok(None));
         assert!(studio.status.starts_with("Nothing to import"));
 
@@ -2148,7 +2227,7 @@ mod tests {
         let path = dir.join("Zyme/old.zyme");
         zyme_format::save_as(&path, &mut doc).expect("save");
 
-        let mut studio = Studio::new(Some(io));
+        let mut studio = Studio::new(Some(io), Remembered::open(None));
         let drawn = studio.draw().expect("draw").expect("the piece");
         assert_eq!(drawn.path, path);
         let pixels = piece::read(&drawn.path).expect("flattened");
@@ -2172,20 +2251,84 @@ mod tests {
         assert_eq!(Some(io.output()), std::env::home_dir());
     }
 
-    /// Promise's size is one of its limits: every piece is 1600 × 2000,
-    /// from the start and after New, and a picture is fitted to it.
+    /// A first run's piece is 1600 × 2000, and a picture is fitted to it.
+    /// New asks for the size ([223]): the sheet makes a piece at it, a
+    /// clear ground that size, the camera on it.
     #[test]
-    fn every_piece_is_1600_by_2000() {
+    fn a_first_run_is_1600_by_2000_and_new_makes_the_size_asked_for() {
         let mut studio = studio_with_a_layer();
         assert_eq!(studio.canvas.piece.size(), (1600, 2000));
-        studio.canvas.piece.unsaved = false;
-        studio.new_piece();
-        assert_eq!(studio.canvas.piece.size(), (1600, 2000));
-        assert_eq!(studio.canvas.piece.doc.layers.len(), 1, "a clear ground, nothing in hand");
-        assert_eq!(ground(&studio).pixels().dimensions(), SIZE);
-        assert_eq!(studio.canvas.camera.canvas(), (1600.0, 2000.0));
         let fitted = piece::fit(RgbaImage::new(4000, 4000), SIZE);
         assert_eq!(fitted.dimensions(), (1040, 1040), "65% of the narrower side");
+        studio.canvas.piece.unsaved = false;
+        assert_eq!(studio.menu("file.new"), Then::SizeSheet(true), "a saved piece: the sheet at once");
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 2, "nothing cleared until Make");
+        studio.make_new((2560, 1440));
+        assert_eq!(studio.canvas.piece.size(), (2560, 1440));
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 1, "a clear ground, nothing in hand");
+        assert_eq!(ground(&studio).pixels().dimensions(), (2560, 1440));
+        assert_eq!(studio.canvas.camera.canvas(), (2560.0, 1440.0));
+        assert_eq!(studio.sizes.size(), (2560, 1440), "offered next time");
+    }
+
+    /// A piece can be started at each of Z's presets and at a typed size
+    /// ([223]), and it works there: a picture lands, commits into a ground
+    /// that size, and saves at it.
+    #[test]
+    fn every_preset_and_a_typed_size_make_commit_and_save() {
+        let (_, dir) = scratch("presets");
+        let typed = size::parse("1234", " 777").expect("typed");
+        assert!(size::parse("63", "100").is_err(), "64–8192 a side");
+        for (i, made) in size::PRESETS.iter().map(|&(_, size)| size).chain([typed]).enumerate() {
+            let mut studio = Studio::new(None, Remembered::open(None));
+            assert!(studio.new_piece(), "a clear piece: the sheet opens");
+            studio.make_new(made);
+            land(&mut studio, [200, 40, 40, 255], 50);
+            studio.commit();
+            assert_eq!(ground(&studio).pixels().dimensions(), made);
+            let path = dir.join(format!("piece-{i}.zyme"));
+            let saved = studio.canvas.piece.save(Some(&path)).expect("saved");
+            let doc = zyme_format::load(&saved).expect("loaded");
+            assert_eq!((doc.width, doc.height), made, "saved at its size");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The size New last made is kept in `promise.json` ([223]): after a
+    /// restart the first piece opens at it, and New offers it. Nothing in
+    /// Promise changes a piece's size afterwards: there's no Canvas size.
+    #[test]
+    fn the_size_survives_a_restart_and_nothing_resizes_the_piece() {
+        let (config, dir) = scratch("sizes");
+        let file = settings::beside(config.file(), SLUG).expect("beside");
+        let studio = Studio::new(None, Remembered::open(Some(file.clone())));
+        assert_eq!(studio.canvas.piece.size(), SIZE, "nothing remembered yet");
+        let mut studio = studio;
+        assert!(studio.new_piece());
+        studio.make_new((777, 333));
+        let stored = settings::read(&file).expect("promise.json");
+        assert_eq!(stored["new"]["width"], 777);
+        assert_eq!(file.file_name().and_then(|name| name.to_str()), Some("promise.json"));
+
+        // A restart.
+        let mut again = Studio::new(None, Remembered::open(Some(file)));
+        assert_eq!(again.canvas.piece.size(), (777, 333), "the first piece at the size remembered");
+        assert_eq!(ground(&again).pixels().dimensions(), (777, 333));
+        assert_eq!(again.sizes.size(), (777, 333), "and New offers it");
+
+        // No Canvas size, by menu or by Z's key; and the commands that
+        // change pixels leave the size as it is.
+        assert!(menus::item("image.canvas-size").is_none());
+        let canvas_size =
+            zyme_canvas::keys::KeyPress { text: "c".into(), command: true, shift: true, ..Default::default() };
+        assert_eq!(keys::dispatch(&canvas_size, again.context(false, false, false)), None);
+        land(&mut again, [10, 200, 10, 255], 2000);
+        again.commit();
+        assert_eq!(again.menu("select.all"), Then::Show);
+        assert_eq!(again.menu("edit.clear"), Then::Show);
+        assert_eq!(again.canvas.piece.size(), (777, 333));
+        assert_eq!(ground(&again).pixels().dimensions(), (777, 333), "what hung off cropped at the commit");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// No tool runs out (`apps/promise.md` §2): every brush strokes again
@@ -2291,10 +2434,13 @@ mod tests {
         assert_eq!(studio.menu("edit.keys"), Then::Sheet(true));
         assert_eq!(studio.menu("file.settings"), Then::Settings);
         assert_eq!(studio.menu("file.save-as"), Then::Nothing, "no Save As");
-        // New on an unsaved piece asks first, then clears it.
-        studio.menu("file.new");
+        // New on an unsaved piece asks first, then asks for the size, and
+        // the size sheet's Make clears it.
+        assert_eq!(studio.menu("file.new"), Then::Show);
         assert_eq!(studio.canvas.piece.doc.layers[0].pixels().get_pixel(800, 1000).0, [90, 90, 90, 255]);
-        studio.menu("file.new");
+        assert_eq!(studio.menu("file.new"), Then::SizeSheet(true));
+        assert_eq!(studio.canvas.piece.doc.layers[0].pixels().get_pixel(800, 1000).0, [90, 90, 90, 255]);
+        studio.make_new(SIZE);
         assert_eq!(studio.canvas.piece.doc.layers[0].pixels().get_pixel(800, 1000).0[3], 0, "cleared");
     }
 
@@ -2305,7 +2451,7 @@ mod tests {
     fn export_commits_and_writes_the_canvas_into_the_output_folder() {
         let (config, dir) = scratch("export");
         let (io, _) = config.join(SLUG, true);
-        let mut studio = Studio::new(Some(io));
+        let mut studio = Studio::new(Some(io), Remembered::open(None));
         land(&mut studio, [0, 0, 255, 255], 200);
         let job = studio.export("20261110-120000".to_owned()).expect("a job");
         assert!(!studio.in_hand(), "committed first");
@@ -2326,7 +2472,7 @@ mod tests {
     /// it is still picked up by its key, and the status line says so.
     #[test]
     fn a_tool_off_the_bar_keeps_its_key() {
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         assert!(studio.toggle_tool_row(1));
         assert_eq!(studio.status, "Took Blur off the tool bar: B still picks it up.");
         assert!(!studio.toolbar.shown().any(|tool| tool == Tool::Blur));
@@ -2370,7 +2516,7 @@ mod tests {
     /// baked. Save commits and writes one flat layer with no lineage.
     #[test]
     fn imports_keep_two_layers_and_a_save_writes_one() {
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         assert_eq!(studio.canvas.piece.doc.layers.len(), 1, "the ground alone");
         assert!(!studio.in_hand());
         for colour in [[255, 255, 255, 255], [255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 0, 255]] {
@@ -2457,7 +2603,7 @@ mod tests {
     /// committed picture across the seam into the other.
     #[test]
     fn a_brush_with_nothing_in_hand_smudges_across_the_seam() {
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         land(&mut studio, [255, 0, 0, 255], 200);
         hand_at(&mut studio, 600);
         land(&mut studio, [0, 0, 255, 255], 200);
@@ -2519,7 +2665,7 @@ mod tests {
             png(&dir, "blue.png", [0, 0, 255, 255]),
             dir.join("gone.png"),
         ];
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         let (pictures, skipped) = piece::read_dropped(&paths, SIZE);
         assert_eq!(studio.dropped(pictures, skipped, (800, 1000)), 2);
         assert_eq!(studio.canvas.piece.doc.layers.len(), 2, "the ground and the last in hand");
@@ -2554,7 +2700,7 @@ mod tests {
     /// The edge crops: what hangs off the canvas is gone at the commit.
     #[test]
     fn the_commit_crops_what_hangs_off() {
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         land(&mut studio, [255, 0, 0, 255], 200);
         hand_at(&mut studio, -100);
         assert!(studio.commit());
@@ -2596,7 +2742,7 @@ mod tests {
         i_slint_backend_testing::init_no_event_loop();
         let app = App::new().expect("window");
         app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         studio.brushes = brushes::Brushes::open(Some(file.clone()), &KINDS);
         // A checker in hand, so Blur has something to soften.
         let checker = RgbaImage::from_fn(400, 400, |x, y| {
@@ -2691,7 +2837,7 @@ mod tests {
     }
     /// A noisy opaque 300 × 240 picture in hand with Move up, at 1×.
     fn noisy_in_hand() -> (Studio, RgbaImage) {
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         studio.canvas.camera.set_view(900.0, 800.0);
         studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
         // A hash of the place, as noise: every pixel unlike its neighbours.
@@ -2842,7 +2988,7 @@ mod tests {
     fn a_slider_let_go_bakes_the_pixels_and_reads_zero() {
         i_slint_backend_testing::init_no_event_loop();
         let app = App::new().expect("window");
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         studio.land("varied".to_owned(), varied(300, 200), "varied.png".to_owned());
         let studio = Rc::new(RefCell::new(studio));
         wire_adjust(&app, &studio);
@@ -2906,7 +3052,7 @@ mod tests {
     /// so no adjustment is ever written as a value.
     #[test]
     fn esc_backs_out_of_an_adjust_drag_and_a_commit_bakes_one() {
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         studio.land("varied".to_owned(), varied(300, 200), "varied.png".to_owned());
         let before = studio.canvas.piece.layer().expect("in hand").pixels().clone();
         studio.canvas.piece.unsaved = false;
@@ -2940,7 +3086,7 @@ mod tests {
     /// nothing takes it back.
     #[test]
     fn an_applied_blur_is_zs_and_cant_be_taken_back() {
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         studio.land("varied".to_owned(), varied(SIZE.0, SIZE.1), "varied.png".to_owned());
         assert_eq!(studio.menu("image.blur"), Then::EffectSheet);
         assert!(!studio.in_hand(), "committed first");
@@ -2986,7 +3132,7 @@ mod tests {
     /// that changes nothing applied leaves the piece as it was.
     #[test]
     fn noise_and_hue_saturation_sheets_take_their_settings() {
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         studio.land("varied".to_owned(), varied(400, 400), "varied.png".to_owned());
         assert!(studio.commit());
         studio.canvas.piece.unsaved = false;
@@ -3117,7 +3263,7 @@ mod tests {
     /// ([208]); the picture's pixels outside are as they were.
     #[test]
     fn brushes_and_adjust_reach_only_inside_the_selection() {
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         studio.land("varied".to_owned(), varied(200, 200), "varied.png".to_owned());
         let before = studio.canvas.piece.doc.layers[1].pixels().clone();
         let (x0, y0) = (studio.canvas.piece.doc.layers[1].props.x, studio.canvas.piece.doc.layers[1].props.y);
@@ -3167,7 +3313,7 @@ mod tests {
             let width = image.width();
             Ok(GrayImage::from_fn(width, image.height(), |x, _| image::Luma([if x < width / 2 { 255 } else { 0 }])))
         };
-        let mut studio = Studio::new(None);
+        let mut studio = Studio::new(None, Remembered::open(None));
         assert!(studio.cut_out().is_none(), "nothing in hand");
         assert_eq!(studio.status, "Nothing in hand to cut out.");
         land(&mut studio, [90, 90, 90, 255], 200);

@@ -72,9 +72,10 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZToolbarList, ToolbarRow, ZBrushesMenu, ShapeTile } from "@zyme/controls.slint";
-// A tool in the settings panel's TOOLBAR list ([105]), shared with Promise.
-export { ToolbarRow, ShapeTile }
+import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZSizeSheet, SizePreset, ZToolbarList, ToolbarRow, ZBrushesMenu, ShapeTile } from "@zyme/controls.slint";
+// A tool in the settings panel's TOOLBAR list ([105]), shared with Promise;
+// and the size sheet's presets ([223]), filled from Rust.
+export { ToolbarRow, ShapeTile, SizePreset }
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -91,14 +92,6 @@ export struct ToolButton {
     key: string,
     active: bool,
     group: bool,
-}
-
-// One of the size sheet's presets: its name and its size, as the fields
-// write it.
-export struct SizePreset {
-    name: string,
-    width: string,
-    height: string,
 }
 
 // Top first. `thumb` is the layer's pixels; `mask-thumb` its mask, if it
@@ -2097,142 +2090,19 @@ export component App inherits AppWindow {
         }
 
         // The size sheet: New's (width × height) or Canvas size's (and the
-        // anchor), solid over the middle. Modal: a press outside it does
-        // nothing, the dispatcher swallows every key but Esc, and its fields
-        // take their own keys (Enter makes, Esc cancels).
-        if root.size-open: TouchArea {
-            scroll-event(event) => { accept }
-
-            Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: max(52px, (parent.height - self.height) / 2);
-                width: 420px;
-                height: size-sheet.preferred-height;
-                background: Theme.ground;
-                border-width: Theme.hairline;
-                border-color: Theme.line;
-
-                TouchArea { }
-
-                FocusScope {
-                    key-pressed(event) => {
-                        if event.text == Key.Escape {
-                            root.close-size-sheet();
-                            return accept;
-                        }
-                        reject
-                    }
-
-                    size-sheet := VerticalLayout {
-                        padding: 16px;
-                        spacing: 8px;
-                        init => { width-field.focus-input(); }
-
-                        Label {
-                            text: root.size-anchored ? "CANVAS SIZE · NOW " + root.size-label : "NEW PIECE";
-                        }
-                        HRule { }
-                        HorizontalLayout {
-                            spacing: 4px;
-                            for preset in root.presets: ZButton {
-                                text: preset.name;
-                                active: root.size-width == preset.width && root.size-height == preset.height;
-                                clicked => {
-                                    root.size-width = preset.width;
-                                    root.size-height = preset.height;
-                                    width-field.focus-input();
-                                }
-                            }
-                        }
-                        HorizontalLayout {
-                            spacing: 10px;
-                            Label {
-                                width: 52px;
-                                text: "SIZE";
-                            }
-                            width-field := ZField {
-                                width: 72px;
-                                mono: true;
-                                text <=> root.size-width;
-                                placeholder: "width";
-                                accepted => { root.accept-size(); }
-                            }
-                            Text {
-                                text: "×";
-                                font-family: Theme.mono;
-                                color: Theme.muted;
-                                vertical-alignment: center;
-                            }
-                            ZField {
-                                width: 72px;
-                                mono: true;
-                                text <=> root.size-height;
-                                placeholder: "height";
-                                accepted => { root.accept-size(); }
-                            }
-                            Label {
-                                text: "PX";
-                            }
-                        }
-                        if root.size-anchored: HorizontalLayout {
-                            spacing: 10px;
-                            Label {
-                                width: 52px;
-                                text: "ANCHOR";
-                                vertical-alignment: top;
-                            }
-                            VerticalLayout {
-                                spacing: 2px;
-                                for row in 3: HorizontalLayout {
-                                    spacing: 2px;
-                                    alignment: start;
-                                    for column in 3: Rectangle {
-                                        width: 22px;
-                                        height: 22px;
-                                        border-width: Theme.hairline;
-                                        border-color: root.size-anchor == row * 3 + column ? Theme.ink : Theme.line;
-                                        background: root.size-anchor == row * 3 + column ? Theme.ink : anchor-touch.has-hover ? Theme.wash : transparent;
-                                        anchor-touch := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => {
-                                                root.size-anchor = row * 3 + column;
-                                                width-field.focus-input();
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Text {
-                                text: "The layers keep their pixels and their places around it; what falls outside hangs off, shown with Move.";
-                                font-size: Theme.text-xs;
-                                color: Theme.muted;
-                                wrap: word-wrap;
-                                vertical-alignment: top;
-                            }
-                        }
-                        Text {
-                            text: root.size-note != "" ? root.size-note : "64 to 8192 px a side.";
-                            font-size: Theme.text-xs;
-                            color: root.size-note != "" ? Theme.alarm : Theme.muted;
-                            wrap: word-wrap;
-                        }
-                        HRule { }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: end;
-                            ZButton {
-                                text: "Cancel";
-                                clicked => { root.close-size-sheet(); }
-                            }
-                            ZButton {
-                                text: root.size-anchored ? "Resize" : "Make";
-                                active: true;
-                                clicked => { root.accept-size(); }
-                            }
-                        }
-                    }
-                }
-            }
+        // anchor), `@zyme`'s, shared with Promise ([223]). Modal: a press
+        // outside it does nothing, the dispatcher swallows every key but Esc,
+        // and its fields take their own keys (Enter makes, Esc cancels).
+        if root.size-open: ZSizeSheet {
+            anchored: root.size-anchored;
+            size-label: root.size-label;
+            size-width <=> root.size-width;
+            size-height <=> root.size-height;
+            anchor <=> root.size-anchor;
+            note: root.size-note;
+            presets: root.presets;
+            make => { root.accept-size(); }
+            cancel => { root.close-size-sheet(); }
         }
 
         // The feather sheet (Select ▸ Feather…, Shift+F6): the radius, and

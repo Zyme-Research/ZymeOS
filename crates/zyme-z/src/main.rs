@@ -5,7 +5,7 @@
 //! at random from its input folder (Import, I, as Promise does) or chosen
 //! (Open image…, Mod + O, through Files' picker). The canvas is any size:
 //! New asks for it (the last one remembered in Z's own `z.json`), and
-//! Canvas size… (Mod + Shift + C) changes it around an anchor (`size`).
+//! Canvas size… (Mod + Shift + C) changes it around an anchor (`zyme_canvas::size`).
 //! Selections are the canvas's (a whole-canvas greyscale mask with marching
 //! ants): Select all, Deselect, Invert and Feather, and Delete, Copy and
 //! Cut to a new layer through it, each of those three one undo step, from
@@ -130,7 +130,6 @@ mod keys;
 mod menus;
 mod perf;
 mod shapes;
-mod size;
 mod thumb;
 mod toolbar;
 mod tools;
@@ -149,6 +148,9 @@ use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
 // Select's kinds ([166]), shared with Promise ([208]).
 use zyme_canvas::select::{self, Member};
+// The size sheet's presets, limits and remembered size, shared with
+// Promise ([223]).
+use zyme_canvas::size::{self, Remembered};
 // The Brushes menu's list and each tool's tip ([185]), shared with Promise.
 use zyme_canvas::tips as brushes;
 use zyme_canvas::{
@@ -160,7 +162,6 @@ use zyme_io::{AppIo, Config, Draw, Drawn, settings};
 use zyme_matte::subject;
 
 use keys::{Action, Context};
-use size::Remembered;
 use toolbar::{Slot, Toolbar};
 
 slint::include_modules!();
@@ -2672,7 +2673,7 @@ fn main() -> Result<(), slint::PlatformError> {
         None => (None, Some("No home folder: nothing to import.".to_owned())),
     };
     // The size New offers is Z's own, in z.json beside io.json.
-    let sizes = Remembered::open(io.as_ref().and_then(|io| Remembered::beside(io.config().file())));
+    let sizes = Remembered::open(io.as_ref().and_then(|io| Remembered::beside(io.config().file(), SLUG)));
     // So is the tool bar's arrangement ([105]).
     let toolbar = Toolbar::open(io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG)));
     // And each brush's tip and spacing ([185]).

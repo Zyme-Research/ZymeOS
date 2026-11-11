@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [223] #377 — Promise: New asks for a canvas size, chosen once (2026-11-10)
+What: Promise's File ▸ New… opens Z's size sheet (Z's presets or a typed size, 64–8192 a side), makes a clear ground that size, and keeps the choice in `promise.json`, where a launch's first piece opens at it (1600 × 2000 on a first run); no Canvas size. Closes #377.
+Where: fix/223-promise-new-size
+Choices:
+- Shared rather than copied, Z unchanged in behaviour: Z's size sheet moved word for word into `@zyme` as `ZSizeSheet` (with `SizePreset`; Z's `Label`/`HRule` as private `SheetLabel`/`SheetRule`; its callbacks `make` and `cancel`), and Z's `size.rs` into `zyme_canvas::size`. `Remembered::beside` now takes the app's slug, the one line of Z's tests that changed (`beside(config.file(), SLUG)`); its own unit tests moved with it, built without `serde_json`.
+- New sits in File ▸ New… (the label gained Z's ellipsis); still click only, asking twice on an unsaved piece: the first press warns, the second opens the sheet, which clears nothing until Make. Esc closes the sheet (a new `size_sheet` level in Promise's dispatcher, before the feather sheet); every other key is swallowed, as Z's.
+- The size is kept under `new` in `promise.json`, as Z keeps it in `z.json`; `Studio::new` takes the `Remembered`, so the first piece is made at it. Import and drops fit pictures to the piece's size as it is, read when the job starts.
+- Bumped zyme-canvas 0.39.0 -> 0.40.0, zyme-app 0.21.0 -> 0.22.0, zyme-promise 0.20.0 -> 0.21.0; Z not bumped (no behaviour change), as in [208].
+Files: crates/zyme-promise/src/{main,keys}.rs, crates/zyme-promise/ui/app.slint, crates/zyme-canvas/src/size.rs (from zyme-z), crates/zyme-app/ui/controls.slint, crates/zyme-z/{src/main.rs,src/tests.rs,ui/app.slint}, apps/promise.md, apps/z.md, core/canvas.md, components.md
+
 ## [208] #342 — Promise: Select as a cutting tool; Cut out subject deletes the background (2026-11-10)
 What: Promise gains Z's Select (Q, all seven kinds, modes and options, the Select menu and feather sheet); Delete clears what's selected, Cut (Mod + X) lifts it into hand committing the rest, brushes, ADJUST and the Image sheets reach only inside it, and Cut out subject erases all but the subject. Closes #342.
 Where: feature/208-promise-select-cuts

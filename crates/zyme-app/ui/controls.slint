@@ -1558,3 +1558,177 @@ export component ZFeatherSheet inherits TouchArea {
         }
     }
 }
+
+// One of the size sheet's presets: its name and its size, as the fields
+// write it.
+export struct SizePreset {
+    name: string,
+    width: string,
+    height: string,
+}
+
+component SheetLabel inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component SheetRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+// The size sheet: New's (width × height) or, `anchored`, Canvas size's
+// (and the anchor), solid over the middle of whatever it's placed in.
+// Modal: a press outside it does nothing, and its fields take their own
+// keys (Enter makes, Esc cancels); the app's dispatcher swallows the rest.
+// `size-label` is the piece's size, for Canvas size's title; the fields'
+// text, the anchor (0–8, row by row from the top left; 4 the middle) and
+// what's wrong with the size (`note`) are the app's. Make (or Resize, or
+// Enter) asks the app to take the size (`make`); Cancel (or Esc) to close
+// the sheet (`cancel`). Moved from Z so Promise's New is Z's ([223]).
+export component ZSizeSheet inherits TouchArea {
+    in property <bool> anchored;
+    in property <string> size-label;
+    in-out property <string> size-width;
+    in-out property <string> size-height;
+    in-out property <int> anchor: 4;
+    in property <string> note;
+    in property <[SizePreset]> presets;
+    callback make();
+    callback cancel();
+
+    scroll-event(event) => { accept }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: max(52px, (parent.height - self.height) / 2);
+        width: 420px;
+        height: size-sheet.preferred-height;
+        background: Theme.ground;
+        border-width: Theme.hairline;
+        border-color: Theme.line;
+
+        TouchArea { }
+
+        FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.cancel();
+                    return accept;
+                }
+                reject
+            }
+
+            size-sheet := VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                init => { width-field.focus-input(); }
+
+                SheetLabel {
+                    text: root.anchored ? "CANVAS SIZE · NOW " + root.size-label : "NEW PIECE";
+                }
+                SheetRule { }
+                HorizontalLayout {
+                    spacing: 4px;
+                    for preset in root.presets: ZButton {
+                        text: preset.name;
+                        active: root.size-width == preset.width && root.size-height == preset.height;
+                        clicked => {
+                            root.size-width = preset.width;
+                            root.size-height = preset.height;
+                            width-field.focus-input();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    SheetLabel {
+                        width: 52px;
+                        text: "SIZE";
+                    }
+                    width-field := ZField {
+                        width: 72px;
+                        mono: true;
+                        text <=> root.size-width;
+                        placeholder: "width";
+                        accepted => { root.make(); }
+                    }
+                    Text {
+                        text: "×";
+                        font-family: Theme.mono;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                    ZField {
+                        width: 72px;
+                        mono: true;
+                        text <=> root.size-height;
+                        placeholder: "height";
+                        accepted => { root.make(); }
+                    }
+                    SheetLabel {
+                        text: "PX";
+                    }
+                }
+                if root.anchored: HorizontalLayout {
+                    spacing: 10px;
+                    SheetLabel {
+                        width: 52px;
+                        text: "ANCHOR";
+                        vertical-alignment: top;
+                    }
+                    VerticalLayout {
+                        spacing: 2px;
+                        for row in 3: HorizontalLayout {
+                            spacing: 2px;
+                            alignment: start;
+                            for column in 3: Rectangle {
+                                width: 22px;
+                                height: 22px;
+                                border-width: Theme.hairline;
+                                border-color: root.anchor == row * 3 + column ? Theme.ink : Theme.line;
+                                background: root.anchor == row * 3 + column ? Theme.ink : anchor-touch.has-hover ? Theme.wash : transparent;
+                                anchor-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.anchor = row * 3 + column;
+                                        width-field.focus-input();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: "The layers keep their pixels and their places around it; what falls outside hangs off, shown with Move.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                        vertical-alignment: top;
+                    }
+                }
+                Text {
+                    text: root.note != "" ? root.note : "64 to 8192 px a side.";
+                    font-size: Theme.text-xs;
+                    color: root.note != "" ? Theme.alarm : Theme.muted;
+                    wrap: word-wrap;
+                }
+                SheetRule { }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    ZButton {
+                        text: "Cancel";
+                        clicked => { root.cancel(); }
+                    }
+                    ZButton {
+                        text: root.anchored ? "Resize" : "Make";
+                        active: true;
+                        clicked => { root.make(); }
+                    }
+                }
+            }
+        }
+    }
+}

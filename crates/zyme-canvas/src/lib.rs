@@ -42,6 +42,8 @@
 //!   out, moved, scaled and turned with handles, and committed as a
 //!   selection; and shapes made from a layer's alpha or brightness or
 //!   from the selection.
+//! - `size`: the canvas sizes New offers ([223], Z's): presets, limits,
+//!   a typed size, and the last one remembered.
 //! - `tips`: brush tips ([185]), the Brushes menu's list and each tool's
 //!   tip and spacing in the app's settings file, Z's and Promise's.
 //! - `export`: Export as PNG and Export layer as PNG, Z's and Promise's
@@ -95,6 +97,7 @@ pub mod scale;
 pub mod select;
 pub mod selection;
 pub mod shapes;
+pub mod size;
 pub(crate) mod smudge;
 pub(crate) mod tiles;
 pub mod tips;

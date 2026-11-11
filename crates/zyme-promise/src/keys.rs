@@ -45,6 +45,9 @@ pub struct Context {
     pub effect_sheet: bool,
     /// The feather sheet is open ([208], Select ▸ Feather…).
     pub feather_sheet: bool,
+    /// New's size sheet is open ([223], Z's): its fields take their own
+    /// keys, Esc closes it, and it swallows the rest.
+    pub size_sheet: bool,
     /// A polygon or magnetic lasso is being clicked (`Canvas::tracing`),
     /// so Enter closes it; and it has corners or anchors to take off
     /// (`Canvas::anchoring`), so Backspace takes the last one.
@@ -76,6 +79,8 @@ pub enum Action {
     CancelEffect,
     /// Esc in the feather sheet.
     CloseFeatherSheet,
+    /// Esc in New's size sheet ([223]): no new piece.
+    CloseSizeSheet,
     /// One of the canvas's own: back out, size, fit, the hand.
     Canvas(CanvasKey),
     Tool(Tool),
@@ -116,7 +121,8 @@ pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
     keys::dispatch(press, &context, &scopes)
 }
 
-/// An open panel. The Keys sheet is modal: Esc closes it, and it swallows
+/// An open panel. New's size sheet is modal ([223], Z's): Esc closes it,
+/// and it swallows every other key. The Keys sheet is modal: Esc closes it, and it swallows
 /// every other key. A tool row being dragged takes Esc, to cancel it, and
 /// so does an ADJUST slider being dragged, to back out. An Image sheet is
 /// modal too: Enter applies, Esc cancels, and it swallows the rest.
@@ -128,6 +134,9 @@ fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     }
     if context.adjusting && escape {
         return Some(Action::BackOutAdjust);
+    }
+    if context.size_sheet {
+        return Some(if escape { Action::CloseSizeSheet } else { Action::Swallow });
     }
     if context.feather_sheet {
         return Some(if escape { Action::CloseFeatherSheet } else { Action::Swallow });
@@ -453,6 +462,18 @@ mod tests {
             assert!(rows.iter().any(|(each, _)| each == keys), "{keys}");
         }
         assert!(!rows.iter().any(|(each, _)| each == &format!("{MOD}+J")));
+    }
+
+    /// New's size sheet is modal ([223]): Esc closes it, and every other
+    /// key, Enter and a tool's letter among them, is swallowed.
+    #[test]
+    fn the_size_sheet_is_modal() {
+        let open = Context { size_sheet: true, ..Context::default() };
+        assert_eq!(dispatch(&escape(), open), Some(Action::CloseSizeSheet));
+        assert_eq!(dispatch(&press("b"), open), Some(Action::Swallow));
+        assert_eq!(dispatch(&press(&char::from(Key::Return).to_string()), open), Some(Action::Swallow));
+        let save = KeyPress { text: "s".into(), command: true, ..KeyPress::default() };
+        assert_eq!(dispatch(&save, open), Some(Action::Swallow));
     }
 
     #[test]
