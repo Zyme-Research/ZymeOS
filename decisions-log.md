@@ -6,6 +6,18 @@
 
 ---
 
+## 2026-11-11 — Promise says when it commits; the desktop logo gets three looks
+
+*[231] (#398) and [234] (#401), ruminations from the author's notes of 11 November. Built by [236] (#404), [237] (#405) and [238] (#406).*
+
+- **[decided]** **Promise's ADJUST rows are jog strips:** endless strips pushed left or right, with no handle, no centre and no number at rest. *A slider that springs back to 0 looks like a value that was reset; there is no value, only pushes, and the control should say so. Z keeps its sliders, since its adjustments are values that stay.*
+- **[decided]** **Promise's status strip names every commitment as it happens,** one quiet line replaced by the next. *The permanence is the app's point, so each commitment is said in words, without colour or a dialog.*
+- **[decided]** **The desktop logo is Light, Dark or Glass, chosen by hand.** Glass is worked out once per background, not drawn live. *The wallpaper is a still picture, so glass costs nothing while idle and needs no shader in the shell.*
+- **[idea]** **The logo as an eyeball that follows the cursor** is parked until after 1.0 ([235], #402). *If it returns: frames pre-rendered from the GLB at a grid of angles, no 3D in the shell.*
+- **Set aside:** scaling above 100% ([220], #367). *On a second look it redraws sharp after a moment.*
+
+---
+
 ## 2026-11-10 — Promise: eight rulings on what Z has that the rebuild hadn't covered
 
 *[222] (#376). Every feature of Z was checked against the rebuild's issues ([201]–[209]); the author took all eight recommendations for what was left ("Yes, all eight"). The test is 9 November's: where Z offers a chance to commit, Promise commits.*

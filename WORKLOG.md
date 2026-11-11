@@ -12,6 +12,15 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [220] [231] [234] [235] #367 #398 #401 #402 — Ruminations: Displays scaling, Adjust's permanence, the desktop logo (2026-11-11)
+What: Four ruminations talked through with the author. [220] set aside (scaling redraws sharp after a moment), [231] and [234] ruled on and spawned work, [235] parked. [232] (#399) waits for a second-monitor test; [233] (#400) wasn't taken up.
+Where: fix/231-rumination-records; spawned #404 ([236]), #405 ([237]), #406 ([238]); #367 and #402 closed-no-action.
+Choices:
+- The glass logo is specified as computed once per background on the CPU, since the wallpaper is still; no shader or 3D in the shell.
+- The commitment line ([237]) is a separate issue from the jog strips ([236]) and depends on it.
+- The Image sheets and Z keep their sliders: both hold a value.
+Files: `WORKLOG.md`, `decisions-log.md`.
+
 ## [227] #389 — Matte: a window to review and export cutouts, the same binary as --run (2026-11-10)
 What: `zyme-matte` alone opens a window (open, folder, drop or Import at random; cut on a worker into a grid; click to leave out; Trim, mask, edge redrawn live; Export into its output or a cutout library); `--run` is unchanged and `--run -` reads paths from stdin. Closes #389.
 Where: feature/227-matte-window
