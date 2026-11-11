@@ -7120,7 +7120,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-format"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "blake3",
  "image",
@@ -7166,6 +7166,7 @@ dependencies = [
  "zyme-app",
  "zyme-canvas",
  "zyme-filing",
+ "zyme-format",
  "zyme-thumbs",
 ]
 
@@ -7291,7 +7292,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-viz"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "arboard",
  "futures-channel",

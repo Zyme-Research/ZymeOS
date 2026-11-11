@@ -530,10 +530,12 @@ fn entries<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<ManifestEnt
 }
 
 /// How a Viz board shows behind its pictures ([141]): the manifest's
-/// `board`, each field left out while it's the app's default. Kept as the
-/// strings written, so a value this crate doesn't know (a later grid) costs
-/// a reader nothing: Viz reads `background` as `#rrggbb` and `grid` as
-/// `none`, `dots` or `lines`. No flatten, thumbnail or other app reads it.
+/// `board`, each field left out while it's the app's default. Present at
+/// all, even as `{}`, it marks the piece as a Viz board ([228]), whose
+/// layers are its pictures. Kept as the strings written, so a value this
+/// crate doesn't know (a later grid) costs a reader nothing: Viz reads
+/// `background` as `#rrggbb` and `grid` as `none`, `dots` or `lines`. No
+/// flatten or thumbnail reads it; Files' opener reads only that it's there.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardLook {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -558,7 +560,8 @@ pub struct Manifest {
     /// Lineage of the whole composition, as a free string for now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived_from: Option<String>,
-    /// A Viz board's look ([141]); absent on every other piece.
+    /// A Viz board's look ([141]), and its mark ([228]): `{}` on a board
+    /// with the default look, absent on every other piece.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board: Option<BoardLook>,
     /// Bottom to top: the order they're composited in.
@@ -890,8 +893,9 @@ pub struct Document {
     pub width: u32,
     pub height: u32,
     pub derived_from: Option<String>,
-    /// A Viz board's look ([141]): `None` on every other piece, and on a
-    /// board left as it always showed.
+    /// A Viz board's look ([141]), and its mark ([228]): `Some` (empty at
+    /// the default look) on a board Viz saved, written as `{}`; `None` on
+    /// every other piece and on a board saved before [228].
     pub board: Option<BoardLook>,
     /// Bottom to top.
     pub layers: Vec<Layer>,
@@ -1095,7 +1099,7 @@ pub fn save(dir: &Path, doc: &mut Document) -> Result<(), Error> {
         width: doc.width,
         height: doc.height,
         derived_from: doc.derived_from.clone(),
-        board: doc.board.clone().filter(|board| !board.is_empty()),
+        board: doc.board.clone(),
         layers,
     };
     let json = serde_json::to_string_pretty(&manifest).map_err(Error::Manifest)?;
@@ -1350,16 +1354,18 @@ mod tests {
     }
 
     #[test]
-    fn a_board_s_look_round_trips_and_is_absent_when_unset() {
+    fn a_board_s_look_round_trips_and_its_mark_is_kept_when_unset() {
         let scratch = Scratch::new("board-look");
         let mut doc = two_layers();
         save(&scratch.bundle(), &mut doc).expect("save");
         let manifest = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");
-        assert!(!manifest.contains("\"board\""), "no look, no field");
-        // Nothing set is the same as none: no field either.
+        assert!(!manifest.contains("\"board\""), "a piece, no field");
+        // A board with nothing set is still a board: `{}`, its mark.
         doc.board = Some(BoardLook::default());
         save(&scratch.bundle(), &mut doc).expect("save");
-        assert_eq!(fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest"), manifest);
+        let marked = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");
+        assert!(marked.contains("\"board\": {}"), "{marked}");
+        assert_eq!(load(&scratch.bundle()).expect("load").board, Some(BoardLook::default()));
         doc.board = Some(BoardLook { background: Some("#e9e9e3".to_owned()), grid: Some("dots".to_owned()) });
         save(&scratch.bundle(), &mut doc).expect("save");
         let manifest = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");

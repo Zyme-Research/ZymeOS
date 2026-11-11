@@ -176,6 +176,23 @@ fn zoom_fit_one_to_one_and_a_drag() {
 }
 
 #[test]
+fn a_piece_shows_as_its_canvas_and_nothing_outside_it() {
+    let scratch = Scratch::new("piece");
+    // A 40 × 30 canvas, a layer hanging 20 px past its left and bottom.
+    let mut doc = zyme_format::Document::new(40, 30);
+    let mut layer =
+        zyme_format::Layer::new("past", image::RgbaImage::from_pixel(50, 40, image::Rgba([0, 0, 200, 255])));
+    (layer.props.x, layer.props.y) = (-20, 10);
+    doc.layers.push(layer);
+    let piece = scratch.0.join("study.zyme");
+    zyme_format::save_as(&piece, &mut doc).expect("piece");
+    let (app, _look) = window(&piece, Vec::new());
+    assert!(app.get_ready() && !app.get_failed());
+    key(&app, "1");
+    assert_eq!((app.get_picture_width(), app.get_picture_height()), (40.0, 30.0));
+}
+
+#[test]
 fn it_opens_in_a_window_and_one_esc_closes_it() {
     let scratch = Scratch::new("windowed");
     let a = scratch.picture("a.png", 4, 3);

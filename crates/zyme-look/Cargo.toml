@@ -25,6 +25,8 @@ futures-core.workspace = true
 # The window driven headless in tests.
 i-slint-backend-testing.workspace = true
 image = { workspace = true, features = ["png"] }
+# A `.zyme` piece written to show cropped to its canvas.
+zyme-format.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

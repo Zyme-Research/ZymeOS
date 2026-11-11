@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [228] #395 — Viz and Look: a .zyme piece shows as its canvas, flattened and cropped, like a PNG (2026-11-11)
+What: Viz marks the boards it saves (`"board": {}` at the default look) and opens any other `.zyme` as one picture, flattened and cropped to its canvas, on a new untitled board; drops already read flat. Look and Files' thumbnails were already cropped, now with tests.
+Where: fix/228-viz-flat-zyme
+Choices:
+- The mark is the manifest's existing `board` object, always written by Viz (`{}` with no look set), which Files' opener already types as a board. `zyme-format` now writes `Document::board` as held, empty or not (it used to drop an empty one): zyme-format 0.11.0 -> 0.12.0, zyme-viz 0.3.0 -> 0.4.0. This replaces [141]'s "saved unchanged writes no new fields", as the spec asks.
+- An unmarked board is told by Viz's shape (`board::is_board`): every layer a plain placed picture (pixels, shown, full opacity, `normal`, no mask or adjust) and their bounds together exactly the canvas; no layers is an empty board. A piece filling its canvas exactly with plain layers would open as a board, which shows the same.
+- The flatten happens on the opening thread in `incoming::read_board` (`zyme_format::flatten`, what `zyme_thumbs::picture` gives a drop); `Board::open_piece` places it at its own size (not scaled to the view as an arrival), fitted, with no undo step and not unsaved.
+- Look got `zyme-format` as a dev-dependency for its test; no code change in Look, `zyme-thumbs` or `zyme-filing` (the opener's comment only).
+- Not tried in a live window: driven headless.
+Files: crates/zyme-format/{Cargo.toml,src/lib.rs}, crates/zyme-viz/{Cargo.toml,src/main.rs,src/board.rs,src/incoming.rs,src/tests.rs}, crates/zyme-thumbs/src/lib.rs, crates/zyme-look/{Cargo.toml,src/tests.rs}, crates/zyme-filing/src/opener.rs, Cargo.lock, apps/viz.md, apps/look.md, core/file-format.md, components.md
+
 ## [220] [231] [234] [235] #367 #398 #401 #402 — Ruminations: Displays scaling, Adjust's permanence, the desktop logo (2026-11-11)
 What: Four ruminations talked through with the author. [220] set aside (scaling redraws sharp after a moment), [231] and [234] ruled on and spawned work, [235] parked. [232] (#399) waits for a second-monitor test; [233] (#400) wasn't taken up.
 Where: fix/231-rumination-records; spawned #404 ([236]), #405 ([237]), #406 ([238]); #367 and #402 closed-no-action.

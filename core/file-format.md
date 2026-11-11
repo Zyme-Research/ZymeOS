@@ -173,9 +173,10 @@ A Viz board ([141]) may carry `board` beside `derived_from`: how the board shows
 "board": { "background": "#f4f4ef", "grid": "dots" }
 ```
 
-- `background` is `#rrggbb`, lowercase; `grid` is `none`, `dots` or `lines`. Each is **left out while it's Viz's default** (the dark pasteboard `#0e0e0f`, no grid), and `board` is left out when both are, so a board that never had one, saved unchanged, writes back byte for byte.
+- `background` is `#rrggbb`, lowercase; `grid` is `none`, `dots` or `lines`. Each is **left out while it's Viz's default** (the dark pasteboard `#0e0e0f`, no grid).
+- **`board` is also the mark of a board** ([228]): Viz writes it on every save, `"board": {}` with neither set, and `zyme-format` writes whatever `Document::board` holds, empty or not. A `.zyme` without it is a piece, which Viz shows as one picture flattened to its canvas; a board saved before the mark is told by its shape (`apps/viz.md`). Files' opener types a `.zyme` with `board` as a board.
 - Kept as the strings written (`BoardLook`), so a value Viz doesn't read (a later grid) never refuses the file; Viz shows its default for it.
-- Nothing else reads it: the flatten, `preview.png`, thumbnails and Z show the pictures only, and Z, which bakes a board's transforms in on open, doesn't keep its look.
+- Nothing else reads the look: the flatten, `preview.png`, thumbnails and Z show the pictures only, and Z, which bakes a board's transforms in on open, doesn't keep its look.
 
 ### Flattening
 

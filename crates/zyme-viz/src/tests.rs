@@ -244,7 +244,7 @@ fn board_settings_are_saved_with_the_board_and_other_boards_keep_theirs() {
     assert!(viz.borrow_mut().save(Some(scratch.0.join("plain"))));
     let plain = scratch.0.join("plain.zyme");
     let plain_manifest = manifest(&plain);
-    assert!(!plain_manifest.contains("\"board\""));
+    assert!(plain_manifest.contains("\"board\": {}"), "the mark alone: {plain_manifest}");
 
     // Another board, its look set from the File menu, live.
     app.invoke_menu_chosen("file.new".into());
@@ -283,9 +283,105 @@ fn board_settings_are_saved_with_the_board_and_other_boards_keep_theirs() {
     open_path(&other, &reopened, plain.clone());
     assert_eq!((other.get_board_colour(), other.get_grid()), (ground, 0));
     assert_eq!(other.get_grid_commands(), "");
-    // Saved unchanged, it writes no new fields.
+    // Saved unchanged, it writes the same manifest.
     assert!(reopened.borrow_mut().save(None));
     assert_eq!(manifest(&plain), plain_manifest);
+}
+
+/// A Z piece, 40 × 30: red over the canvas, and blue hanging 15 px past
+/// its right and 10 past its bottom.
+fn piece(scratch: &Scratch, name: &str) -> PathBuf {
+    let mut doc = zyme_format::Document::new(40, 30);
+    doc.layers.push(zyme_format::Layer::new("red", RgbaImage::from_pixel(40, 30, image::Rgba([200, 0, 0, 255]))));
+    let mut blue = zyme_format::Layer::new("blue", RgbaImage::from_pixel(30, 30, image::Rgba([0, 0, 200, 255])));
+    (blue.props.x, blue.props.y) = (25, 10);
+    doc.layers.push(blue);
+    let path = scratch.0.join(name);
+    zyme_format::save_as(&path, &mut doc).expect("piece");
+    path
+}
+
+/// The one picture on the board, as its pixels.
+fn only_picture(viz: &Rc<RefCell<Viz>>) -> RgbaImage {
+    let v = viz.borrow();
+    assert_eq!(v.board.pictures.len(), 1, "one picture");
+    v.board.with_document(|doc| doc.layers[0].pixels().clone())
+}
+
+#[test]
+fn a_piece_opened_or_dropped_is_one_picture_of_its_canvas() {
+    let scratch = Scratch::new("piece");
+    let path = piece(&scratch, "study.zyme");
+    let before = fs::read_to_string(path.join("manifest.json")).expect("manifest");
+
+    // Opened: one flat picture, cropped to the canvas, on a new board.
+    let (app, viz) = window(&scratch);
+    open_path(&app, &viz, path.clone());
+    let flat = only_picture(&viz);
+    assert_eq!(flat.dimensions(), (40, 30), "the canvas, nothing outside it");
+    assert_eq!(flat.get_pixel(0, 0).0, [200, 0, 0, 255]);
+    assert_eq!(flat.get_pixel(39, 29).0, [0, 0, 200, 255]);
+    {
+        let v = viz.borrow();
+        assert_eq!(v.status, "Opened study.zyme as one picture on a new board.");
+        assert_eq!(v.name(), "", "untitled");
+        let lineage = v.board.with_document(|doc| doc.layers[0].props.derived_from.clone());
+        assert_eq!(lineage.as_deref(), Some(path.to_string_lossy().as_ref()));
+    }
+    // Saving asks where (it never writes over the piece), and makes a board.
+    assert!(!viz.borrow_mut().save(None));
+    assert!(viz.borrow_mut().save(Some(scratch.0.join("board"))));
+    assert_eq!(fs::read_to_string(path.join("manifest.json")).expect("manifest"), before);
+    let (other, reopened) = window(&scratch);
+    open_path(&other, &reopened, scratch.0.join("board.zyme"));
+    assert_eq!(reopened.borrow().name(), "board.zyme", "a board opens as itself");
+    assert_eq!(only_picture(&reopened).dimensions(), (40, 30));
+
+    // Dropped on a board: the same one picture.
+    app.invoke_menu_chosen("file.new".into());
+    app.invoke_files_dropped(500.0, 400.0, carrying(vec![path]));
+    assert_eq!(only_picture(&viz), flat);
+}
+
+#[test]
+fn a_board_dropped_on_a_board_is_one_flat_picture() {
+    let scratch = Scratch::new("board-drop");
+    let red = scratch.picture("red.png", 20, 20, [200, 0, 0, 255]);
+    let blue = scratch.picture("blue.png", 20, 20, [0, 0, 200, 255]);
+    let (app, viz) = window(&scratch);
+    app.invoke_files_dropped(500.0, 400.0, carrying(vec![red, blue]));
+    assert!(viz.borrow_mut().save(Some(scratch.0.join("refs"))));
+    let (other, onto) = window(&scratch);
+    other.invoke_files_dropped(500.0, 400.0, carrying(vec![scratch.0.join("refs.zyme")]));
+    let bounds = viz.borrow().board.bounds().expect("bounds");
+    let flat = only_picture(&onto);
+    assert_eq!(i64::from(flat.width()), bounds[2] - bounds[0]);
+    assert_eq!(i64::from(flat.height()), bounds[3] - bounds[1]);
+}
+
+#[test]
+fn a_board_saved_before_the_mark_opens_as_a_board_and_takes_it_on_save() {
+    let scratch = Scratch::new("old-board");
+    let red = scratch.picture("red.png", 120, 60, [200, 0, 0, 255]);
+    let blue = scratch.picture("blue.png", 40, 80, [0, 0, 200, 255]);
+    let (app, viz) = window(&scratch);
+    app.invoke_files_dropped(500.0, 400.0, carrying(vec![red, blue]));
+    viz.borrow_mut().board.pictures[1].transform = Transform { rotation: 30.0, ..Transform::IDENTITY };
+    assert!(viz.borrow_mut().save(Some(scratch.0.join("old"))));
+    // As Viz wrote it before the mark: no `board`.
+    let path = scratch.0.join("old.zyme");
+    let manifest = |path: &Path| fs::read_to_string(path.join("manifest.json")).expect("manifest");
+    let mut doc = zyme_format::load(&path).expect("load");
+    doc.board = None;
+    zyme_format::save(&path, &mut doc).expect("save");
+    assert!(!manifest(&path).contains("\"board\""));
+
+    let (other, reopened) = window(&scratch);
+    open_path(&other, &reopened, path.clone());
+    assert_eq!(reopened.borrow().board.pictures.len(), 2, "its pictures, each its own");
+    assert_eq!(reopened.borrow().name(), "old.zyme");
+    assert!(reopened.borrow_mut().save(None));
+    assert!(manifest(&path).contains("\"board\": {}"), "marked on its next save");
 }
 
 #[test]

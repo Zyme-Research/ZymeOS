@@ -2,7 +2,9 @@
 //! with no edge and arranged while you work, in a window of its own beside
 //! Z.
 //!
-//! `zyme-viz [BOARD.zyme]` opens a board, or starts an empty one. Pictures
+//! `zyme-viz [BOARD.zyme]` opens a board, or starts an empty one; any other
+//! `.zyme` opens as one picture, flattened and cropped to its canvas, on a
+//! new untitled board (`incoming::read_board`). Pictures
 //! come in dropped from Files, the desktop or another program (where
 //! they're let go), pasted (Mod + V, at the cursor) and through File ▸
 //! Import…; they're moved, scaled, turned, flipped, reordered and removed,
@@ -30,6 +32,7 @@ use std::rc::Rc;
 
 use board::{Board, Held, Incoming};
 use futures_channel::oneshot;
+use incoming::Opened;
 use keys::{Action, Context};
 use look::{Grid, Look};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -150,13 +153,21 @@ impl Viz {
         true
     }
 
-    /// A board read from `path` (or why it couldn't be).
-    fn opened(&mut self, path: PathBuf, read: Result<zyme_format::Document, String>) {
+    /// A `.zyme` read from `path` (or why it couldn't be): a board opens as
+    /// itself, any other piece as one picture on a new untitled board, so
+    /// saving never writes over the piece.
+    fn opened(&mut self, path: PathBuf, read: Result<Opened, String>) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         match read {
-            Ok(doc) => {
+            Ok(Opened::Board(doc)) => {
                 self.board.open(doc);
-                self.status = format!("Opened {}.", path.file_name().unwrap_or_default().to_string_lossy());
+                self.status = format!("Opened {name}.");
                 self.path = Some(path);
+            }
+            Ok(Opened::Piece(picture)) => {
+                self.board.open_piece(picture);
+                self.status = format!("Opened {name} as one picture on a new board.");
+                self.path = None;
             }
             Err(e) => self.status = format!("Couldn't open {}: {e}", path.display()),
         }
@@ -477,10 +488,10 @@ fn import(app: &App, viz: &Rc<RefCell<Viz>>) {
     });
 }
 
-/// Reads the board at `path` on a thread of its own (in place without
+/// Reads the board (or piece) at `path` on a thread of its own (in place without
 /// threads), then shows it.
 fn open_path(app: &App, viz: &Rc<RefCell<Viz>>, path: PathBuf) {
-    let read = |path: &Path| zyme_format::load(path).map_err(|e| e.to_string());
+    let read = incoming::read_board;
     if !viz.borrow().threads {
         let doc = read(&path);
         viz.borrow_mut().opened(path, doc);

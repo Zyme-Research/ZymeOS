@@ -3,8 +3,10 @@
 //!
 //! Files are read as Files' large view and Look read them
 //! (`zyme_thumbs::picture`: PNG, JPEG, WebP and the rest, a `.zyme`
-//! flattened), each with its path as its lineage. Free functions, so they
-//! run on a thread of their own.
+//! flattened and cropped to its canvas, a board as much as a piece), each
+//! with its path as its lineage. A `.zyme` opened is a board only if it's
+//! one (`board::is_board`), else one picture read the same way. Free
+//! functions, so they run on a thread of their own.
 //!
 //! A paste (Mod + V) takes, in order: an image on the system clipboard
 //! (copied from a browser, a screenshot), files copied in another program
@@ -17,9 +19,9 @@
 use std::path::{Path, PathBuf};
 
 use zyme_filing::clipboard::Clipboard;
-use zyme_format::RgbaImage;
+use zyme_format::{Document, RgbaImage};
 
-use crate::board::Incoming;
+use crate::board::{self, Incoming};
 
 /// The pictures at `paths`, in order, and how many couldn't be read (not a
 /// picture, a folder, gone).
@@ -38,6 +40,29 @@ pub fn read_files(paths: &[PathBuf]) -> (Vec<Incoming>, usize) {
         })
         .collect();
     (pictures, skipped)
+}
+
+/// A `.zyme` opened (File ▸ Open…, `zyme-viz FILE`): a board, its pictures
+/// as they were left, or a piece, read as one picture.
+pub enum Opened {
+    Board(Document),
+    Piece(Incoming),
+}
+
+/// Reads the `.zyme` at `path` for File ▸ Open…: a board as it is, any
+/// other piece flattened and cropped to its canvas, as a PNG of it would be
+/// and as a drop reads it (`zyme_thumbs::picture`), with its path as its
+/// lineage.
+pub fn read_board(path: &Path) -> Result<Opened, String> {
+    let doc = zyme_format::load(path).map_err(|e| e.to_string())?;
+    if board::is_board(&doc) {
+        return Ok(Opened::Board(doc));
+    }
+    Ok(Opened::Piece(Incoming {
+        name: path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned()),
+        derived_from: Some(path.to_string_lossy().into_owned()),
+        pixels: zyme_format::flatten(&doc),
+    }))
 }
 
 /// What a paste found: pictures, and how many of the files named couldn't

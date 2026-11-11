@@ -62,11 +62,13 @@ pub fn lookup_types(mime: &str) -> Vec<&str> {
     types
 }
 
-/// Whether the bundle at `path` is a Viz board: its manifest carries a
-/// board's look, or some picture on it is scaled, turned or flipped. Z
-/// writes neither (it bakes transforms into pixels), so only Viz has made
-/// it. A board saved with Viz's default look and every picture as placed
-/// tells nothing apart, and is a piece: Z opens it whole, losing nothing.
+/// Whether the bundle at `path` is a Viz board: its manifest carries
+/// `board` (a board's look, `{}` at the default: the mark every board Viz
+/// saves has since [228]), or some picture on it is scaled, turned or
+/// flipped. Z writes neither (it bakes transforms into pixels), so only Viz
+/// has made it. A board saved before the mark with Viz's default look and
+/// every picture as placed tells nothing apart, and is a piece: Z opens it
+/// whole, losing nothing.
 fn is_board(path: &Path) -> bool {
     zyme_format::load_manifest(path).is_ok_and(|manifest| manifest.board.is_some() || manifest.transformed())
 }

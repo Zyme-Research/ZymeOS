@@ -24,7 +24,7 @@ updated: 2026-11-03
 - **Files opens a picture in it on a double-click or Enter;** Space keeps Files' own large view (the quick look, [42]). It's also the session's default app for pictures.
 - **It opens in a window; F toggles fullscreen both ways** ([126], 4 November 2026). **Esc closes the window; in fullscreen it leaves fullscreen first.** *Until [126] it started fullscreen when opened from Files, so a glance took two Esc to close; now only someone who chose fullscreen pays the second.*
 - **Left/Right step through the folder's pictures in Files' order;** the wheel zooms to the cursor, + and − zoom, 0 fits, 1 is 100%, a drag pans.
-- **It reads what Files' large view reads:** PNG, JPEG, WebP, and a `.zyme` flattened.
+- **It reads what Files' large view reads:** PNG, JPEG, WebP, and a `.zyme` flattened (`zyme_thumbs::picture`), **cropped to its canvas**: the frame, nothing that hangs outside it, as a PNG of the piece would show. Files' thumbnails read it through the same call (checked in [228], with tests in `zyme-thumbs` and Look).
 
 ## 3. Leaning
 

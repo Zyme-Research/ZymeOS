@@ -325,6 +325,34 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_is_its_canvas_and_nothing_outside_it() {
+        let dir = std::env::temp_dir().join(format!("zyme-thumbs-canvas-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        // A 40 × 30 canvas: red over it, blue hanging past its right and
+        // bottom, and green wholly off it.
+        let mut doc = zyme_format::Document::new(40, 30);
+        let layer = |name: &str, x: i32, y: i32, rgba: [u8; 4]| {
+            let mut layer = zyme_format::Layer::new(name, image::RgbaImage::from_pixel(30, 30, image::Rgba(rgba)));
+            (layer.props.x, layer.props.y) = (x, y);
+            layer
+        };
+        doc.layers
+            .push(zyme_format::Layer::new("red", image::RgbaImage::from_pixel(40, 30, image::Rgba([200, 0, 0, 255]))));
+        doc.layers.extend([layer("blue", 25, 10, [0, 0, 200, 255]), layer("green", -100, -100, [0, 200, 0, 255])]);
+        let piece = dir.join("study.zyme");
+        zyme_format::save(&piece, &mut doc).expect("save zyme");
+
+        // What Look and Files' large view read, and Files' grid at one column.
+        let whole = picture(&piece).expect("picture");
+        let fitted = thumbnail(&piece, Size::Fit(20, 20)).expect("fitted");
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(whole.dimensions(), (40, 30));
+        assert_eq!(*whole.get_pixel(0, 0), image::Rgba([200, 0, 0, 255]));
+        assert_eq!(*whole.get_pixel(39, 29), image::Rgba([0, 0, 200, 255]));
+        assert_eq!(fitted.dimensions(), (20, 15), "the canvas's shape");
+    }
+
+    #[test]
     fn makes_then_reuses_a_thumbnail() {
         let dir = std::env::temp_dir().join(format!("zyme-thumbs-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("temp dir");

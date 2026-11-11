@@ -25,7 +25,7 @@ use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use zyme_canvas::Arrange;
 use zyme_canvas::canvas::HANDLE_REACH;
 use zyme_canvas::transform::{self as quad, Quad, SNAP_DEGREES, TURN_REACH};
-use zyme_format::{Document, Layer, RgbaImage, Transform};
+use zyme_format::{Blend, Document, Layer, RgbaImage, Transform};
 
 use crate::camera::Camera;
 use crate::look::Look;
@@ -328,6 +328,18 @@ impl Board {
         self.fit();
     }
 
+    /// Opens a `.zyme` that isn't a board (a Z or Promise piece, read flat
+    /// by [`crate::incoming::read_board`]) as one picture on a new board,
+    /// at its own size, the view framing it. Nothing to undo, and nothing
+    /// unsaved: the piece is still where it was.
+    pub fn open_piece(&mut self, piece: Incoming) {
+        let mut doc = Document::new(piece.pixels.width(), piece.pixels.height());
+        let mut layer = Layer::new(piece.name, piece.pixels);
+        layer.props.derived_from = piece.derived_from;
+        doc.layers.push(layer);
+        self.open(doc);
+    }
+
     fn fresh_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
@@ -358,7 +370,9 @@ impl Board {
         let [x0, y0, x1, y1] = self.bounds().unwrap_or([0, 0, 1, 1]);
         let size = |from: i64, to: i64| u32::try_from(to - from).unwrap_or(u32::MAX).max(1);
         let mut doc = Document::new(size(x0, x1), size(y0, y1));
-        doc.board = self.look.written();
+        // Always written, `{}` at the default look: the mark that tells a
+        // board from a piece ([`is_board`]).
+        doc.board = Some(self.look.written().unwrap_or_default());
         for picture in &self.pictures {
             let mut layer = picture.source.layer.replace(Layer::new(String::new(), RgbaImage::new(0, 0)));
             layer.props.x = i32::try_from(i64::from(picture.x) - x0).unwrap_or(i32::MAX);
@@ -857,6 +871,39 @@ fn resize_cursor((dx, dy): (f32, f32)) -> Cursor {
     if dx * dy >= 0.0 { Cursor::ResizeDown } else { Cursor::ResizeUp }
 }
 
+/// Whether a `.zyme` read is a Viz board, whose layers are its pictures,
+/// rather than a piece, which Viz shows as one flat picture of its canvas.
+/// A board Viz saves carries `board` in its manifest (`{}` at the default
+/// look). One saved before that mark is told by the shape Viz writes: only
+/// placed pictures (layers of pixels, shown, whole, `normal`, unmasked and
+/// unadjusted), whose bounds together are exactly the canvas, since Viz's
+/// canvas is its pictures' bounds. A piece's layers rarely fill its canvas
+/// to the pixel and no further; one that does, plain, shows the same either
+/// way. An empty one is an empty board.
+pub fn is_board(doc: &Document) -> bool {
+    if doc.board.is_some() {
+        return true;
+    }
+    let placed = |layer: &Layer| {
+        let props = &layer.props;
+        !layer.is_adjustment()
+            && layer.mask.is_none()
+            && props.visible
+            && props.opacity >= 1.0
+            && props.blend == Blend::Normal
+            && props.adjust.is_none()
+    };
+    if !doc.layers.iter().all(placed) {
+        return false;
+    }
+    let bounds = doc
+        .layers
+        .iter()
+        .map(Layer::extent)
+        .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+    bounds.is_none_or(|bounds| bounds == [0, 0, i64::from(doc.width), i64::from(doc.height)])
+}
+
 /// The picture's corners and the upright rectangle `[x0, y0, x1, y1]`
 /// overlap (separating axes: the rectangle's two and the picture's two).
 fn overlaps(corners: &Corners, rect: [f64; 4]) -> bool {
@@ -874,6 +921,8 @@ fn overlaps(corners: &Corners, rect: [f64; 4]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use zyme_format::BoardLook;
+
     use super::*;
     use crate::look::Grid;
 
@@ -903,6 +952,52 @@ mod tests {
         board.open(doc);
         assert_eq!(board.pictures.len(), 1);
         assert_eq!(board.bounds(), Some([0, 0, 20, 10]));
+    }
+
+    #[test]
+    fn boards_are_told_from_pieces() {
+        let layer = |x: i32, y: i32, width: u32, height: u32| {
+            let mut layer = Layer::new("a", RgbaImage::new(width, height));
+            (layer.props.x, layer.props.y) = (x, y);
+            layer
+        };
+        // Viz's shape: placed pictures whose bounds are the canvas.
+        let mut old = Document::new(50, 40);
+        old.layers.push(layer(0, 0, 30, 20));
+        let mut turned = layer(10, 10, 40, 30);
+        turned.props.transform = Transform { scale: 0.5, ..Transform::IDENTITY };
+        old.layers.push(turned);
+        old.layers[1].props.x = 0;
+        let [.., x1, y1] = old.layers[1].extent();
+        old.layers[1].props.x = 50 - i32::try_from(x1).expect("x");
+        old.layers[1].props.y += 40 - i32::try_from(y1).expect("y");
+        assert!(is_board(&old), "an old board, by its shape");
+        assert!(is_board(&Document::new(1, 1)), "an empty board");
+        // A piece's layers hanging past its canvas, or not reaching its edge.
+        let mut past = Document::new(40, 30);
+        past.layers.extend([layer(0, 0, 40, 30), layer(25, 10, 30, 30)]);
+        assert!(!is_board(&past));
+        let mut inside = Document::new(40, 30);
+        inside.layers.push(layer(5, 5, 10, 10));
+        assert!(!is_board(&inside));
+        // Filling it, but a layer no picture on a board has: multiplied.
+        let mut blended = Document::new(40, 30);
+        blended.layers.push(layer(0, 0, 40, 30));
+        blended.layers[0].props.blend = Blend::Multiply;
+        assert!(!is_board(&blended));
+        // Marked, whatever its shape.
+        past.board = Some(BoardLook::default());
+        assert!(is_board(&past));
+    }
+
+    #[test]
+    fn a_piece_opens_as_one_picture_at_its_own_size() {
+        let mut board = board();
+        board.open_piece(incoming("study", 4000, 1000));
+        assert_eq!(board.pictures.len(), 1);
+        assert_eq!(board.pictures[0].transform, Transform::IDENTITY, "not scaled to the view");
+        assert_eq!(board.bounds(), Some([0, 0, 4000, 1000]));
+        assert!(!board.unsaved && !board.can_undo());
     }
 
     #[test]
@@ -1111,7 +1206,8 @@ mod tests {
     fn a_change_of_look_is_one_step_and_saved_only_when_set() {
         let mut board = board();
         board.add(vec![incoming("a", 10, 10)], (0.0, 0.0));
-        assert_eq!(board.with_document(|doc| doc.board.clone()), None, "today's look writes nothing");
+        let mark = board.with_document(|doc| doc.board.clone());
+        assert_eq!(mark, Some(BoardLook::default()), "today's look writes only the mark");
         let steps = board.history.len();
         let dots = Look { grid: Some(Grid::Dots), ..Look::default() };
         assert!(board.set_look(dots));

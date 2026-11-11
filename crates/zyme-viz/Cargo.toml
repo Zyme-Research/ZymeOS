@@ -1,6 +1,6 @@
 [package]
 name = "zyme-viz"
-version = "0.3.0"
+version = "0.4.0"
 description = "Zyme OS Viz: a reference board, pictures on an infinite canvas, saved as .zyme"
 edition.workspace = true
 license.workspace = true
