@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [204] #338 — Promise: Z's window, with a menu bar, an options bar and the close sheet (2026-11-10)
+What: Promise takes Z's window: top bar (mark, File and Edit menus, file name, Save), an options bar for the tool's settings, the right side down to the picture in hand, a status strip, the close sheet, Export as PNG, Settings' TOOLBAR list in `promise.json`; no Save As. Closes #338.
+Where: feature/204-promise-z-window
+Choices:
+- Shared rather than copied: Z's close sheet and TOOLBAR list moved verbatim into `@zyme/controls.slint` as `ZCloseSheet` and `ZToolbarList` (with `ToolbarRow`), and Z's `export.rs` into `zyme_canvas::export`; Z uses them unchanged and its tests pass untouched. Bumped zyme-app 0.18.0 -> 0.19.0, zyme-canvas 0.34.0 -> 0.35.0. The options bar's `BarSlider` (a 10-line wrapper) and Z's `Toolbar` (bound to Select's slot) are written again small in Promise.
+- Two menus, File (New, Import at random, Save, Export as PNG, Settings…) and Edit (Commit to the ground, Throw away, Keys…), by id through `Studio::menu` (`src/menus.rs`) as Z's; no Image, Layer or Select, nor right-click menus. F10 opens them.
+- Export is Mod + Shift + W, Z's key, and it commits the picture in hand first, as Save does (the §2 test: a chance to commit); the PNG would be the same either way, since the flatten crops at the canvas.
+- Mod + Shift + S now does nothing. The close sheet's Save commits, then saves and closes. Tools on the bar carry their `Tool::ALL` index so a rearranged bar still names them; `promise.json` stores Z's tool names.
+- Bumped zyme-promise 0.15.0 -> 0.16.0. Not looked at in a live window: menus, keys, export, toolbar and the close sheet were driven in tests (the close sheet through Slint's testing backend).
+Files: crates/zyme-promise/{Cargo.toml,src/main.rs,src/keys.rs,src/menus.rs,src/toolbar.rs,src/tools.rs,ui/app.slint}, crates/zyme-app/{Cargo.toml,ui/controls.slint}, crates/zyme-canvas/{Cargo.toml,src/lib.rs,src/export.rs}, crates/zyme-z/{src/main.rs,src/drag.rs,src/shapes.rs,ui/app.slint}, Cargo.lock, apps/promise.md, core/app-feel.md, components.md
+
 ## [203] #337 — Promise: pictures dropped onto the canvas (2026-11-10)
 What: image files dropped on Promise's canvas from Files, the desktop or another program land as Z's do (read on a thread, fitted within 65%, centred on the drop point, the path as `derived_from`, always a copy), each an import that commits the picture in hand first. Closes #337.
 Where: fix/203-promise-drops

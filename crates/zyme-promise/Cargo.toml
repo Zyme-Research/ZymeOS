@@ -1,6 +1,6 @@
 [package]
 name = "zyme-promise"
-version = "0.15.0"
+version = "0.16.0"
 description = "Zyme OS Promise: Z's destructive companion, a picture in hand over a ground, with no undo"
 edition.workspace = true
 license.workspace = true
@@ -20,6 +20,9 @@ futures-channel.workspace = true
 
 [dev-dependencies]
 image = { workspace = true, features = ["png"] }
+# The window driven headless: the close sheet. Pinned to the exact Slint it
+# tests.
+i-slint-backend-testing.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

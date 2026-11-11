@@ -45,6 +45,31 @@ impl Tool {
         }
     }
 
+    /// Its place in `ALL`, which `from_index` reads back: how the bar's
+    /// tiles name a tool, wherever it sits on the bar ([204]).
+    pub fn index(self) -> i32 {
+        Tool::ALL.iter().position(|&each| each == self).and_then(|index| i32::try_from(index).ok()).unwrap_or(-1)
+    }
+
+    /// Its name in `promise.json` (the tool bar's order, `toolbar`): lower
+    /// case and never changed, so a stored order outlives a tool renamed on
+    /// screen. Z's names for the same tools.
+    pub fn id(self) -> &'static str {
+        match self {
+            Tool::Move => "move",
+            Tool::Blur => "blur",
+            Tool::Noise => "noise",
+            Tool::Erase => "erase",
+            Tool::Smudge => "smudge",
+            Tool::Warp => "warp",
+        }
+    }
+
+    /// The tool stored as `id`, if there still is one.
+    pub fn from_id(id: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|tool| tool.id() == id)
+    }
+
     pub fn is_brush(self) -> bool {
         self.kind().is_brush()
     }

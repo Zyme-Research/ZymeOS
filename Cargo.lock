@@ -7010,7 +7010,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "arboard",
  "crossbeam-utils",
@@ -7056,7 +7056,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-canvas"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "fastrand",
  "image",
@@ -7185,9 +7185,10 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "futures-channel",
+ "i-slint-backend-testing",
  "image",
  "slint",
  "slint-build",

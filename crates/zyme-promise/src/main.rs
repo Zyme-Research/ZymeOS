@@ -14,10 +14,23 @@
 //! Flatten image, which bakes the picture's blend and opacity in through
 //! `zyme-format`'s compositing and crops what hangs off the canvas. Promise
 //! adds its opinion on top: its tools and their letters (`tools`), the blind
-//! import, the hand and the ground, its key table (`keys`) and its window
-//! (`ui/app.slint`).
+//! import, the hand and the ground, its key table (`keys`), its menus
+//! (`menus`), the tool bar as the settings arrange it (`toolbar`) and its
+//! window (`ui/app.slint`).
+//!
+//! The window is Z's with less in it ([204]): a top bar with the mark, the
+//! menu bar's titles, the file name and Save; an options bar for the tool
+//! in hand; the tools down the left; the picture in hand's blend and
+//! opacity on the right; a status strip along the bottom. Every command is
+//! in a menu with its key, the item going by its id as the key's action
+//! (`Studio::menu`). Save asks once for a name and saves in place after
+//! (no Save As); Export as PNG writes the canvas into the output folder, as
+//! Z's (`zyme_canvas::export`); both commit first. Closing the window on an
+//! unsaved piece opens the close sheet, as Z's ([151]).
 
 mod keys;
+mod menus;
+mod toolbar;
 mod tools;
 
 use std::cell::RefCell;
@@ -28,12 +41,13 @@ use std::time::Duration;
 
 use futures_channel::oneshot;
 use slint::{ComponentHandle, ModelRc, VecModel};
-use zyme_canvas::piece;
 use zyme_canvas::{Canvas, Merge, Pressed, Unlimited};
+use zyme_canvas::{export, piece};
 use zyme_format::{Blend, Layer, RgbaImage};
-use zyme_io::{AppIo, Config, Draw};
+use zyme_io::{AppIo, Config, Draw, settings};
 
 use keys::{Action, Context};
+use toolbar::Toolbar;
 use tools::Tool;
 
 slint::include_modules!();
@@ -53,8 +67,13 @@ const SIZE: (u32, u32) = (1600, 2000);
 /// The ground's name: everything committed, one layer the canvas's size.
 const GROUND: &str = "Ground";
 
-/// Promise's name in the central input/output config.
+/// Promise's name in the central input/output config, and its settings
+/// file's (`promise.json`).
 const SLUG: &str = "promise";
+
+/// Export as PNG's name for a piece not yet saved, as the save dialog
+/// offers `untitled.zyme`.
+const UNTITLED: &str = "untitled";
 
 /// How often a change to the config made elsewhere is looked for: the
 /// tick Files follows it on.
@@ -68,6 +87,10 @@ struct Studio {
     io: Option<AppIo>,
     draw: Draw,
     importing: bool,
+    /// Export as PNG is writing: one at a time.
+    exporting: bool,
+    /// The tool bar as the settings arrange it, kept in `promise.json`.
+    toolbar: Toolbar,
     /// The save dialog is open.
     asking_where: bool,
     /// New was pressed once on an unsaved piece.
@@ -84,11 +107,19 @@ enum Then {
     /// The studio changed: show it.
     Show,
     Import,
-    /// Save, or Save As (`true`).
-    Save(bool),
+    /// Save: commits, then asks for a name the first time.
+    Save,
+    /// Export as PNG: commits, then writes the canvas.
+    Export,
     /// Open (`true`) or close the Keys sheet.
     Sheet(bool),
+    /// The settings panel opened, or closed.
+    Settings,
     CloseSettings,
+    /// F10: the menu bar.
+    MenuBar,
+    /// Esc during a tool row's drag in the settings.
+    CancelDrag,
     Nothing,
 }
 
@@ -101,6 +132,8 @@ impl Studio {
             io,
             draw: Draw::new(),
             importing: false,
+            exporting: false,
+            toolbar: Toolbar::open(None),
             asking_where: false,
             confirm_new: false,
             blank: true,
@@ -158,7 +191,7 @@ impl Studio {
         true
     }
 
-    /// Enter, or the Commit button: commits, and says so.
+    /// Enter, or Edit ▸ Commit to the ground: commits, and says so.
     fn enter(&mut self) {
         if self.canvas.pressing() {
             return;
@@ -265,8 +298,101 @@ impl Studio {
     }
 
     /// What the key dispatcher needs to know of the studio.
-    fn context(&self, sheet: bool, settings: bool) -> Context {
-        Context { sheet, settings, brush: self.canvas.tool().is_brush(), pressing: self.canvas.abandonable() }
+    fn context(&self, sheet: bool, settings: bool, dragging: bool) -> Context {
+        Context { sheet, settings, brush: self.canvas.tool().is_brush(), pressing: self.canvas.abandonable(), dragging }
+    }
+
+    /// A menu item, by its id (`menus`): a key's action does what the key
+    /// does, so the two can't drift. What's left for the window comes back.
+    fn menu(&mut self, id: &str) -> Then {
+        use menus::Item;
+        match menus::item(id) {
+            Some(Item::Key(action)) => self.key(action),
+            Some(Item::New) => {
+                self.new_piece();
+                Then::Show
+            }
+            Some(Item::Settings) => Then::Settings,
+            None => Then::Nothing,
+        }
+    }
+
+    /// The settings panel's row `row` shown or hidden on the bar: kept in
+    /// `promise.json` at once.
+    fn toggle_tool_row(&mut self, row: usize) -> bool {
+        let Some(&tool) = self.toolbar.order().get(row) else { return false };
+        let done = self.toolbar.toggle(row);
+        let name = tool.name();
+        self.status = match done {
+            Ok(false) => return false,
+            Ok(true) if self.toolbar.is_shown(tool) => format!("{name} is back on the tool bar."),
+            Ok(true) => format!("Took {name} off the tool bar: {} still picks it up.", tool.key()),
+            Err(e) => format!("Couldn't keep the tool bar: {e}"),
+        };
+        true
+    }
+
+    /// A row dragged from `from` to `to` in the settings panel: its tool
+    /// moves there on the bar, kept in `promise.json` at once.
+    fn move_tool_row(&mut self, from: usize, to: usize) -> bool {
+        let Some(&tool) = self.toolbar.order().get(from) else { return false };
+        let count = self.toolbar.order().len();
+        self.status = match self.toolbar.move_tool(from, to) {
+            Ok(false) => return false,
+            Ok(true) => format!("Moved {} to {} of {count} on the tool bar.", tool.name(), to + 1),
+            Err(e) => format!("Couldn't keep the tool bar: {e}"),
+        };
+        true
+    }
+
+    /// Reset: the tool bar in its default order, every tool shown.
+    fn reset_toolbar(&mut self) {
+        self.status = match self.toolbar.reset() {
+            Ok(()) => "The tool bar is back to every tool, in the default order.".to_owned(),
+            Err(e) => format!("Couldn't keep the tool bar: {e}"),
+        };
+    }
+
+    /// Export as PNG (Z's [127]): the picture in hand committed first, as
+    /// Save commits, then what the worker needs to write the whole canvas,
+    /// flattened, at `stamp`, named after the piece (`untitled` until it's
+    /// saved). A copy of the piece goes, and the worker flattens it. Not
+    /// during a press or another export.
+    fn export(&mut self, stamp: String) -> Option<export::Job> {
+        if self.exporting || self.canvas.pressing() {
+            return None;
+        }
+        self.confirm_new = false;
+        self.commit();
+        let piece = &self.canvas.piece;
+        let name = piece
+            .saved_to
+            .as_ref()
+            .and_then(|path| path.file_stem())
+            .map_or_else(|| UNTITLED.to_owned(), |stem| export::stem_or(&stem.to_string_lossy(), UNTITLED));
+        let what = export::What::Canvas(piece.doc.clone());
+        let Some(io) = &mut self.io else {
+            self.status = "No home folder to export to.".to_owned();
+            return None;
+        };
+        // The output folder as set, made if it's missing: never the home
+        // folder `AppIo::output` falls back to for a save dialog.
+        io.refresh();
+        let folder = io.folders().output.clone();
+        self.exporting = true;
+        self.status = format!("Exporting {name}…");
+        Some(export::Job { what, folder, name, stamp })
+    }
+
+    /// An export finished: the status line names the file.
+    fn exported(&mut self, result: Result<PathBuf, String>) {
+        self.exporting = false;
+        self.status = match result {
+            Ok(path) => {
+                format!("Exported {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
+            }
+            Err(e) => format!("Couldn't export: {e}"),
+        };
     }
 
     /// Does what a key asks, as far as the studio can, and says what's left
@@ -278,6 +404,8 @@ impl Studio {
             Action::OpenSheet => Then::Sheet(true),
             Action::CloseSheet => Then::Sheet(false),
             Action::CloseSettings => Then::CloseSettings,
+            Action::MenuBar => Then::MenuBar,
+            Action::CancelDrag => Then::CancelDrag,
             Action::Canvas(key) => {
                 if self.canvas.key(key) {
                     Then::Show
@@ -301,12 +429,12 @@ impl Studio {
                 Then::Show
             }
             Action::Import => Then::Import,
-            // Save commits first, and a commit waits for the press to be let
-            // go (a warp or a resize being dragged also has its preview
-            // standing in the layer): it waits for the release.
-            Action::Save | Action::SaveAs if self.canvas.pressing() => Then::Nothing,
-            Action::Save => Then::Save(false),
-            Action::SaveAs => Then::Save(true),
+            // Save and Export commit first, and a commit waits for the press
+            // to be let go (a warp or a resize being dragged also has its
+            // preview standing in the layer): they wait for the release.
+            Action::Save | Action::Export if self.canvas.pressing() => Then::Nothing,
+            Action::Save => Then::Save,
+            Action::Export => Then::Export,
         }
     }
 
@@ -359,8 +487,11 @@ fn lay_ground(canvas: &mut Canvas<Tool>) {
 }
 
 /// Save commits the picture in hand first (`apps/promise.md` §2), so the
-/// piece is written as one flattened layer, the ground. Not during a press.
-fn save_piece(app: &App, studio: &Rc<RefCell<Studio>>, ask: bool) {
+/// piece is written as one flattened layer, the ground; it asks for a name
+/// in the output folder the first time and saves in place after. There's
+/// no Save As. `then` runs once the piece is safely written (the close
+/// sheet's Save closes the window after it). Not during a press.
+fn save_piece(app: &App, studio: &Rc<RefCell<Studio>>, then: impl FnOnce(&App) + 'static) {
     {
         let mut s = studio.borrow_mut();
         if s.canvas.pressing() {
@@ -371,14 +502,108 @@ fn save_piece(app: &App, studio: &Rc<RefCell<Studio>>, ask: bool) {
             show(app, &s);
         }
     }
-    save(app, studio, ask);
+    save_then(app, studio, false, then);
+}
+
+/// Export as PNG: the commit and the copy of the piece on the UI thread;
+/// the flattening, encoding and writing on a thread of their own.
+fn export_png(app: &App, studio: &Rc<RefCell<Studio>>) {
+    let job = {
+        let mut s = studio.borrow_mut();
+        let job = s.export(zyme_io::stamp_now());
+        redraw(app, &mut s.canvas);
+        show(app, &s);
+        let Some(job) = job else { return };
+        job
+    };
+    let (send, receive) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(job.run());
+    });
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        let result = receive.await.unwrap_or_else(|_| Err("the writer stopped".to_owned()));
+        let Some(app) = app.upgrade() else { return };
+        let mut s = studio.borrow_mut();
+        s.exported(result);
+        show(&app, &s);
+    });
+}
+
+/// What's left for the window after a key or a menu item: a picture to
+/// read, a dialog, a sheet or panel to open or close. Runs with the studio
+/// free, since most of these borrow it again.
+fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
+    match then {
+        Then::Import => import(app, studio),
+        Then::Save => save_piece(app, studio, |_| {}),
+        Then::Export => export_png(app, studio),
+        Then::Sheet(open) => app.set_keys_open(open),
+        Then::Settings => app.set_settings_open(!app.get_settings_open()),
+        Then::CloseSettings => app.set_settings_open(false),
+        Then::MenuBar => app.invoke_open_menus(),
+        Then::CancelDrag => {
+            app.set_tool_drag_row(-1);
+            app.set_tool_drag_to(-1);
+        }
+        Then::Show | Then::Nothing => {}
+    }
+}
+
+/// Closing the window (its close button, or the session's Power off and
+/// Restart asking every window to close, `core/shell.md`), as Z's ([151]):
+/// a saved piece just closes; an unsaved one keeps the window and opens the
+/// close sheet, whose Save commits and closes once the piece is written and
+/// Don't save closes.
+fn wire_closing(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.window().on_close_requested(move || {
+            let Some(app) = weak.upgrade() else { return slint::CloseRequestResponse::HideWindow };
+            if studio.borrow().canvas.piece.unsaved {
+                app.set_closing_open(true);
+                slint::CloseRequestResponse::KeepWindowShown
+            } else {
+                slint::CloseRequestResponse::HideWindow
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_closing_save(move || {
+            let Some(app) = weak.upgrade() else { return };
+            save_piece(&app, &studio, |_| close_now());
+        });
+    }
+    app.on_closing_discard(close_now);
+}
+
+/// Ends Promise: its one window's `run` returns.
+fn close_now() {
+    if let Err(e) = slint::quit_event_loop() {
+        eprintln!("zyme-promise: couldn't close: {e}");
+    }
+}
+
+/// The settings panel's TOOLBAR list: every tool, in the bar's order.
+fn show_toolbar(app: &App, toolbar: &Toolbar) {
+    let rows: Vec<ToolbarRow> = toolbar
+        .order()
+        .iter()
+        .map(|&tool| ToolbarRow { name: tool.name().into(), key: tool.key().into(), shown: toolbar.is_shown(tool) })
+        .collect();
+    app.set_toolbar_rows(ModelRc::new(VecModel::from(rows)));
 }
 
 /// Puts everything but the canvas on screen.
 fn show(app: &App, studio: &Studio) {
-    let tools: Vec<ToolButton> = Tool::ALL
-        .iter()
-        .map(|&tool| ToolButton {
+    // The tools on the bar, in the settings' order; a hidden one in hand
+    // (taken up by its key) isn't on it.
+    let tools: Vec<ToolButton> = studio
+        .toolbar
+        .shown()
+        .map(|tool| ToolButton {
+            index: tool.index(),
             name: tool.name().into(),
             key: tool.key().into(),
             active: tool == studio.canvas.tool(),
@@ -394,6 +619,16 @@ fn show(app: &App, studio: &Studio) {
     app.set_radius(settings.radius);
 
     app.set_can_import(!studio.importing);
+    let piece = &studio.canvas.piece;
+    app.set_file_name(
+        piece
+            .saved_to
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map_or_else(|| "Untitled".to_owned(), |name| name.to_string_lossy().into_owned())
+            .into(),
+    );
+    app.set_unsaved(piece.unsaved);
 
     // The picture in hand, over the ground: its name, blend and opacity.
     let hand = studio.canvas.piece.doc.layers.get(1);
@@ -505,7 +740,9 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         None => (None, Some("No home folder: nothing to import.".to_owned())),
     };
-    let studio = Rc::new(RefCell::new(Studio::new(io)));
+    // The tool bar as the settings left it, in promise.json beside io.json.
+    let toolbar = Toolbar::open(io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG)));
+    let studio = Rc::new(RefCell::new(Studio { toolbar, ..Studio::new(io) }));
     if let Some(e) = error {
         eprintln!("zyme-promise: {e}");
         studio.borrow_mut().status = e;
@@ -515,6 +752,7 @@ fn main() -> Result<(), slint::PlatformError> {
         redraw(&app, &mut s.canvas);
         show(&app, &s);
         show_camera(&app, &mut s.canvas);
+        show_toolbar(&app, &s.toolbar);
     }
 
     {
@@ -537,8 +775,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 // Shift is the canvas's own, never Slint's (`zyme_canvas::keys::HeldKey`).
                 press.shift = s.canvas.shift.held();
                 let press = key_press(press);
-                let Some(action) = keys::dispatch(&press, s.context(app.get_keys_open(), app.get_settings_open()))
-                else {
+                let context = s.context(app.get_keys_open(), app.get_settings_open(), app.get_tool_drag_row() >= 0);
+                let Some(action) = keys::dispatch(&press, context) else {
                     return false;
                 };
                 let then = s.key(action);
@@ -554,14 +792,62 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 then
             };
-            match then {
-                Then::Import => import(&app, &studio),
-                Then::Save(ask) => save_piece(&app, &studio, ask),
-                Then::Sheet(open) => app.set_keys_open(open),
-                Then::CloseSettings => app.set_settings_open(false),
-                Then::Show | Then::Nothing => {}
-            }
+            follow(&app, &studio, then);
             true
+        });
+    }
+    {
+        // Every menu item (and the top bar's Save), by its id: a key's
+        // action as the key does it.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_menu_chosen(move |id| {
+            let Some(app) = weak.upgrade() else { return };
+            let then = {
+                let mut s = studio.borrow_mut();
+                let then = s.menu(&id);
+                // Whatever it did, or why it couldn't, shows.
+                redraw(&app, &mut s.canvas);
+                show(&app, &s);
+                show_camera(&app, &mut s.canvas);
+                show_size(&app, &s.canvas);
+                then
+            };
+            follow(&app, &studio, then);
+        });
+    }
+    wire_closing(&app, &studio);
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_toolbar_toggled(move |row| {
+            let (Some(app), Ok(row)) = (weak.upgrade(), usize::try_from(row)) else { return };
+            let mut s = studio.borrow_mut();
+            if s.toggle_tool_row(row) {
+                show(&app, &s);
+                show_toolbar(&app, &s.toolbar);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_toolbar_moved(move |from, to| {
+            let (Some(app), Ok(from), Ok(to)) = (weak.upgrade(), usize::try_from(from), usize::try_from(to)) else {
+                return;
+            };
+            let mut s = studio.borrow_mut();
+            if s.move_tool_row(from, to) {
+                show(&app, &s);
+                show_toolbar(&app, &s.toolbar);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_toolbar_reset(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.reset_toolbar();
+            show(&app, &s);
+            show_toolbar(&app, &s.toolbar);
         });
     }
     {
@@ -654,53 +940,6 @@ fn main() -> Result<(), slint::PlatformError> {
             show(&app, &s);
         });
     }
-    {
-        // The Commit button: what Enter does.
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_commit(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.enter();
-            redraw(&app, &mut s.canvas);
-            show(&app, &s);
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_import(move || {
-            if let Some(app) = weak.upgrade() {
-                import(&app, &studio);
-            }
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_save(move || {
-            if let Some(app) = weak.upgrade() {
-                save_piece(&app, &studio, false);
-            }
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_save_as(move || {
-            if let Some(app) = weak.upgrade() {
-                save_piece(&app, &studio, true);
-            }
-        });
-    }
-    {
-        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
-        app.on_new_piece(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let mut s = studio.borrow_mut();
-            s.new_piece();
-            redraw(&app, &mut s.canvas);
-            show(&app, &s);
-            show_camera(&app, &mut s.canvas);
-        });
-    }
-
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_choose_input(move || {
@@ -898,7 +1137,7 @@ mod tests {
                     for (shift, command) in [(false, false), (true, false), (false, true), (true, true)] {
                         let press =
                             zyme_canvas::keys::KeyPress { text: text.into(), shift, command, ..Default::default() };
-                        let context = studio.context(false, false);
+                        let context = studio.context(false, false, false);
                         if let Some(action) = keys::dispatch(&press, context) {
                             studio.key(action);
                         }
@@ -934,9 +1173,103 @@ mod tests {
         studio.canvas.moved(x - 30.0, y - 30.0);
         studio.canvas.frame();
         assert_eq!(studio.key(Action::Save), Then::Nothing);
-        assert_eq!(studio.key(Action::SaveAs), Then::Nothing);
+        assert_eq!(studio.key(Action::Export), Then::Nothing);
         studio.release();
-        assert_eq!(studio.key(Action::Save), Then::Save(false));
+        assert_eq!(studio.key(Action::Save), Then::Save);
+        assert_eq!(studio.key(Action::Export), Then::Export);
+    }
+
+    /// Every menu item that has a key goes as its key's action ([204]):
+    /// Edit ▸ Commit to the ground commits as Enter does, Throw away throws
+    /// as Delete does, and File's Save, Export and Import leave the window
+    /// what the keys do. New is click only, and asks twice.
+    #[test]
+    fn the_menus_go_by_their_keys() {
+        let mut studio = studio_with_a_layer();
+        assert_eq!(studio.menu("edit.commit"), Then::Show);
+        assert_eq!(studio.status, "Committed to the ground.");
+        assert!(!studio.in_hand());
+        land(&mut studio, [255, 0, 0, 255], 100);
+        assert_eq!(studio.menu("edit.throw-away"), Then::Show);
+        assert_eq!(studio.status, "Thrown away.");
+        assert_eq!(studio.menu("file.save"), Then::Save);
+        assert_eq!(studio.menu("file.export"), Then::Export);
+        assert_eq!(studio.menu("file.import"), Then::Import);
+        assert_eq!(studio.menu("edit.keys"), Then::Sheet(true));
+        assert_eq!(studio.menu("file.settings"), Then::Settings);
+        assert_eq!(studio.menu("file.save-as"), Then::Nothing, "no Save As");
+        // New on an unsaved piece asks first, then clears it.
+        studio.menu("file.new");
+        assert_eq!(studio.canvas.piece.doc.layers[0].pixels().get_pixel(800, 1000).0, [90, 90, 90, 255]);
+        studio.menu("file.new");
+        assert_eq!(studio.canvas.piece.doc.layers[0].pixels().get_pixel(800, 1000).0[3], 0, "cleared");
+    }
+
+    /// Export as PNG commits the picture in hand, as Save does, then
+    /// writes the canvas flattened into the output folder, untrimmed, named
+    /// `untitled-<stamp>.png` until the piece is saved.
+    #[test]
+    fn export_commits_and_writes_the_canvas_into_the_output_folder() {
+        let (config, dir) = scratch("export");
+        let (io, _) = config.join(SLUG, true);
+        let mut studio = Studio::new(Some(io));
+        land(&mut studio, [0, 0, 255, 255], 200);
+        let job = studio.export("20261110-120000".to_owned()).expect("a job");
+        assert!(!studio.in_hand(), "committed first");
+        assert!(studio.export("20261110-120001".to_owned()).is_none(), "one at a time");
+        let written = job.run();
+        studio.exported(written.clone());
+        let path = written.expect("written");
+        assert_eq!(path, dir.join("Zyme/Promise/untitled-20261110-120000.png"));
+        assert_eq!(studio.status, "Exported untitled-20261110-120000.png");
+        let png = image::open(&path).expect("a PNG").to_rgba8();
+        assert_eq!(png.dimensions(), SIZE, "the whole canvas, untrimmed");
+        assert_eq!(png.get_pixel(800, 1000).0, [0, 0, 255, 255]);
+        assert_eq!(png.get_pixel(0, 0).0[3], 0, "its alpha kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The tool bar follows the settings' TOOLBAR list: a tool taken off
+    /// it is still picked up by its key, and the status line says so.
+    #[test]
+    fn a_tool_off_the_bar_keeps_its_key() {
+        let mut studio = Studio::new(None);
+        assert!(studio.toggle_tool_row(1));
+        assert_eq!(studio.status, "Took Blur off the tool bar: B still picks it up.");
+        assert!(!studio.toolbar.shown().any(|tool| tool == Tool::Blur));
+        let press = zyme_canvas::keys::KeyPress { text: "b".into(), ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("B");
+        studio.key(action);
+        assert_eq!(studio.canvas.tool(), Tool::Blur);
+        assert!(studio.move_tool_row(0, 5));
+        assert_eq!(studio.status, "Moved Move to 6 of 6 on the tool bar.");
+        studio.reset_toolbar();
+        assert!(studio.toolbar.shown().eq(Tool::ALL));
+    }
+
+    /// Closing the window on an unsaved piece keeps it and opens the close
+    /// sheet, which Cancel closes again; a saved piece closes at once.
+    #[test]
+    fn closing_an_unsaved_piece_asks_first() {
+        use slint::platform::WindowEvent;
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        let studio = Rc::new(RefCell::new(studio_with_a_layer()));
+        wire_closing(&app, &studio);
+        app.show().expect("shown");
+
+        studio.borrow_mut().canvas.piece.unsaved = true;
+        app.window().dispatch_event(WindowEvent::CloseRequested);
+        assert!(app.window().is_visible(), "an unsaved piece keeps the window");
+        assert!(app.get_closing_open(), "and asks");
+        app.invoke_close_closing_sheet();
+        assert!(!app.get_closing_open(), "Cancel keeps Promise open");
+        assert!(app.window().is_visible());
+
+        studio.borrow_mut().canvas.piece.unsaved = false;
+        app.window().dispatch_event(WindowEvent::CloseRequested);
+        assert!(!app.get_closing_open(), "a saved piece doesn't ask");
+        assert!(!app.window().is_visible(), "it just closes");
     }
 
     /// A session of imports never holds more than the ground and the

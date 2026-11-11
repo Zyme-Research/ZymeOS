@@ -1,3 +1,6 @@
+//! Z's exports, and Promise's Export as PNG ([204]), moved here from Z
+//! unchanged so the two write alike.
+//!
 //! Export as PNG ([127]): the whole canvas, flattened as `zyme-format`
 //! flattens it (every visible layer through its mask, blend mode, opacity
 //! and adjustment), at canvas size with its alpha and untrimmed, named after the
@@ -8,8 +11,8 @@
 //! whole layer, trimmed to what shows (`Canvas::part`), with its alpha:
 //! `<layer name>-<UTC stamp>.png`.
 //!
-//! Both are written straight into Z's output folder, with no dialog, as
-//! Shotgun exports, on a thread of their own: a stamp already taken moves
+//! Both are written straight into the app's output folder, with no
+//! dialog, as Shotgun exports, on a thread of their own: a stamp already taken moves
 //! on to `-2`, and the file is written whole beside and renamed in
 //! (`zyme_io::unclaimed`, `zyme_io::write_whole`).
 

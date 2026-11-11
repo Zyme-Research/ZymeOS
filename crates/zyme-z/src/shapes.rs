@@ -16,7 +16,8 @@ use std::sync::Arc;
 
 use zyme_canvas::{Primitive, Stencil};
 
-use crate::{export, thumb};
+use crate::thumb;
+use zyme_canvas::export;
 
 /// The library's folder in `~/Zyme`.
 pub const FOLDER: &str = "shapes";

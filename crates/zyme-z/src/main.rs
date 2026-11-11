@@ -127,7 +127,6 @@
 mod brushes;
 mod drag;
 mod effects;
-mod export;
 mod keys;
 mod menus;
 mod perf;
@@ -147,6 +146,7 @@ use std::time::Duration;
 use futures_channel::oneshot;
 use image::RgbaImage;
 use slint::{Color, ComponentHandle, DataTransfer, Model, ModelRc, SharedString, VecModel};
+use zyme_canvas::export;
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};

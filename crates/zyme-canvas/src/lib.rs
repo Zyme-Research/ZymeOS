@@ -40,6 +40,9 @@
 //!   out, moved, scaled and turned with handles, and committed as a
 //!   selection; and shapes made from a layer's alpha or brightness or
 //!   from the selection.
+//! - `export`: Export as PNG and Export layer as PNG, Z's and Promise's
+//!   ([127], [91], [204]): the piece flattened or a layer's part, encoded
+//!   and written straight into the output folder on a worker thread.
 //! - `mirror`: Mirror ([89]), linked twins across the canvas's centre,
 //!   kept mirrored by flipping each gesture's result onto them; off
 //!   unless an app turns it on.
@@ -69,6 +72,7 @@ pub(crate) mod brush;
 pub mod camera;
 pub mod canvas;
 pub mod clip;
+pub mod export;
 mod glue;
 pub(crate) mod history;
 pub mod keys;

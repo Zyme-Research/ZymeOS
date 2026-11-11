@@ -4,7 +4,8 @@
 //! scopes, most specific first: an open panel (the Keys sheet, then
 //! Settings), then the tool in hand and its gesture, then the window. The
 //! first scope that acts on a key takes it; one that declines lets it fall
-//! through.
+//! through. The menu bar's items (`menus`) are these keys' actions, so
+//! each shows its key; F10 opens it ([204], as Z's).
 
 use slint::platform::Key;
 use zyme_canvas::keys::{self, CanvasKey, KeyPress, MOD, Scope};
@@ -23,6 +24,9 @@ pub struct Context {
     /// A press is under way that hasn't marked anything yet, so Esc can
     /// abandon it (`Canvas::abandonable`).
     pub pressing: bool,
+    /// A tool row in the settings' TOOLBAR list is being dragged, so Esc
+    /// cancels it.
+    pub dragging: bool,
 }
 
 /// What a key asks for.
@@ -33,6 +37,10 @@ pub enum Action {
     OpenSheet,
     CloseSheet,
     CloseSettings,
+    /// F10: the menu bar, opened from the keyboard ([204], Z's [121]).
+    MenuBar,
+    /// Esc during a tool row's drag in the settings: it lands nowhere.
+    CancelDrag,
     /// One of the canvas's own: back out, size, fit, the hand.
     Canvas(CanvasKey),
     Tool(Tool),
@@ -41,8 +49,12 @@ pub enum Action {
     /// Delete (or Backspace): the picture in hand thrown away.
     ThrowAway,
     Import,
+    /// Save: commits, asks once for a name, then saves in place. There's
+    /// no Save As (`apps/promise.md` §2): a piece is never reopened.
     Save,
-    SaveAs,
+    /// Export as PNG: the picture in hand committed, then the canvas
+    /// flattened into the output folder, as Z's ([127]).
+    Export,
 }
 
 /// What a key-down does here, or `None` for a key nothing takes.
@@ -52,9 +64,13 @@ pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
 }
 
 /// An open panel. The Keys sheet is modal: Esc closes it, and it swallows
-/// every other key. Settings closes on Esc and lets the rest through.
+/// every other key. A tool row being dragged takes Esc, to cancel it.
+/// Settings closes on Esc and lets the rest through.
 fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     let escape = press.is(Key::Escape);
+    if context.dragging && escape {
+        return Some(Action::CancelDrag);
+    }
     if context.sheet {
         return Some(if escape { Action::CloseSheet } else { Action::Swallow });
     }
@@ -67,11 +83,15 @@ fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
 }
 
 /// The window: the canvas's navigation keys and fit, Enter to commit the
-/// picture in hand and Delete (or Backspace) to throw it away, Mod + S, the
-/// tool letters, Import, and `?` for the sheet. New has no key: it ends the
+/// picture in hand and Delete (or Backspace) to throw it away, Mod + S,
+/// Mod + Shift + W for Export as PNG (Z's), the tool letters, Import, F10
+/// for the menu bar, and `?` for the sheet. New has no key: it ends the
 /// piece, so it's click only (§3.4). There's no Clip to canvas: the edge
-/// crops at the commit.
+/// crops at the commit. There's no Save As, so Mod + Shift + S does nothing.
 fn window(press: &KeyPress, _: &Context) -> Option<Action> {
+    if press.is(Key::F10) && !press.command {
+        return Some(Action::MenuBar);
+    }
     if let Some(key) = keys::navigation(press) {
         return Some(Action::Canvas(key));
     }
@@ -82,8 +102,11 @@ fn window(press: &KeyPress, _: &Context) -> Option<Action> {
         return Some(Action::ThrowAway);
     }
     if press.command {
-        let save = press.text.eq_ignore_ascii_case("s");
-        return save.then_some(if press.shift { Action::SaveAs } else { Action::Save });
+        if press.text.eq_ignore_ascii_case("w") {
+            return press.shift.then_some(Action::Export);
+        }
+        let save = press.text.eq_ignore_ascii_case("s") && !press.shift;
+        return save.then_some(Action::Save);
     }
     match press.text.as_str() {
         "?" => return Some(Action::OpenSheet),
@@ -102,8 +125,9 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row("Delete  Backspace", "Throw the picture in hand away"));
     rows.extend(keys::sheet());
     rows.extend([
-        row(&format!("{MOD}+S"), "Save, committing the picture in hand"),
-        row(&format!("{MOD}+Shift+S"), "Save As"),
+        row(&format!("{MOD}+S"), "Save, committing the picture in hand: asks for a name once, then in place"),
+        row(&format!("{MOD}+Shift+W"), "Export as PNG, committing the picture in hand"),
+        row("F10", "The menu bar"),
         row("Esc", "Close a panel, or abandon a press that hasn't marked"),
         row("?", "These keys"),
     ]);
@@ -168,7 +192,12 @@ mod tests {
         let save = KeyPress { command: true, ..press("s") };
         assert_eq!(dispatch(&save, Context::default()), Some(Action::Save));
         let save_as = KeyPress { command: true, shift: true, ..press("S") };
-        assert_eq!(dispatch(&save_as, Context::default()), Some(Action::SaveAs));
+        assert_eq!(dispatch(&save_as, Context::default()), None, "no Save As");
+        let export = KeyPress { command: true, shift: true, ..press("W") };
+        assert_eq!(dispatch(&export, Context::default()), Some(Action::Export));
+        let plain = KeyPress { command: true, ..press("w") };
+        assert_eq!(dispatch(&plain, Context::default()), None);
+        assert!(!sheet().iter().any(|(_, what)| what == "Save As"));
         for text in ["v", "i", "0", "["] {
             let modded = KeyPress { command: true, ..press(text) };
             assert_eq!(dispatch(&modded, Context { brush: true, ..Context::default() }), None, "Mod + {text}");
@@ -177,13 +206,24 @@ mod tests {
 
     #[test]
     fn the_sheet_swallows_every_key_and_esc_closes_it() {
-        let open = Context { sheet: true, settings: true, brush: true, pressing: true };
+        let open = Context { sheet: true, settings: true, brush: true, pressing: true, dragging: false };
         for text in ["v", "i", "0", "[", " ", "?"] {
             assert_eq!(dispatch(&press(text), open), Some(Action::Swallow), "{text}");
         }
         let save = KeyPress { command: true, ..press("s") };
         assert_eq!(dispatch(&save, open), Some(Action::Swallow));
         assert_eq!(dispatch(&escape(), open), Some(Action::CloseSheet));
+    }
+
+    /// F10 opens the menu bar ([204]); a tool row's drag takes Esc first.
+    #[test]
+    fn f10_opens_the_menus_and_esc_cancels_a_drag() {
+        let f10 = press(&char::from(Key::F10).to_string());
+        assert_eq!(dispatch(&f10, Context::default()), Some(Action::MenuBar));
+        assert_eq!(dispatch(&f10, Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+        let dragging = Context { settings: true, dragging: true, ..Context::default() };
+        assert_eq!(dispatch(&escape(), dragging), Some(Action::CancelDrag));
+        assert!(sheet().iter().any(|(keys, _)| keys == "F10"));
     }
 
     #[test]

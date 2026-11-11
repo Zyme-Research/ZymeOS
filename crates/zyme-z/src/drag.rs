@@ -26,7 +26,7 @@ use image::RgbaImage;
 use zyme_canvas::selection;
 use zyme_format::Layer;
 
-use crate::export;
+use zyme_canvas::export;
 
 /// One part a drag carries, with the name its file takes (`export::stem`).
 pub struct Part {

@@ -1087,3 +1087,226 @@ export component ZKeysSheet inherits TouchArea {
         }
     }
 }
+
+// An app's close sheet ([151]): the window was asked to close (its close
+// button, or the session powering off) while the piece isn't saved. Solid
+// over the middle of whatever it's placed in, and modal: a press outside
+// it does nothing, Enter saves and Esc cancels. `app` names the app in its
+// line ("Save it before Z closes?"). Each button asks the app to close the
+// sheet first (`cancel`), then saves or lets the window go.
+export component ZCloseSheet inherits TouchArea {
+    in property <string> app;
+    callback cancel();
+    callback save();
+    callback discard();
+
+    scroll-event(event) => { accept }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: max(52px, (parent.height - self.height) / 2);
+        width: 360px;
+        height: closing-sheet.preferred-height;
+        background: Theme.ground;
+        border-width: Theme.hairline;
+        border-color: Theme.line;
+
+        TouchArea { }
+
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.cancel();
+                    return accept;
+                }
+                if event.text == Key.Return {
+                    root.cancel();
+                    root.save();
+                    return accept;
+                }
+                accept
+            }
+
+            closing-sheet := VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+
+                Text {
+                    text: "UNSAVED PIECE";
+                    font-size: Theme.text-xs;
+                    letter-spacing: Theme.tracking-label;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    height: Theme.hairline;
+                    background: Theme.line;
+                }
+                Text {
+                    text: "This piece isn't saved. Save it before " + root.app + " closes?";
+                    wrap: word-wrap;
+                    font-size: Theme.text-sm;
+                    color: Theme.ink;
+                }
+                Rectangle {
+                    height: Theme.hairline;
+                    background: Theme.line;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    ZButton {
+                        text: "Cancel";
+                        clicked => { root.cancel(); }
+                    }
+                    ZButton {
+                        text: "Don't save";
+                        clicked => {
+                            root.cancel();
+                            root.discard();
+                        }
+                    }
+                    ZButton {
+                        text: "Save";
+                        active: true;
+                        clicked => {
+                            root.cancel();
+                            root.save();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A tool in a settings panel's TOOLBAR list, shown on the bar or not
+// ([105]).
+export struct ToolbarRow {
+    name: string,
+    key: string,
+    shown: bool,
+}
+
+// A settings panel's TOOLBAR list ([105]), Z's and Promise's: every tool
+// in the bar's order, each row an eye that takes it off the bar or puts it
+// back (`toggled`), its key and its name, and Reset under them. A row
+// dragged past 8px moves a row per pitch, an ink rule showing where it
+// lands, and the release drops it there (`moved`, both rows top first);
+// `drag-row` and `drag-to` are the drag, which the app sets back to -1
+// when Esc cancels it. `done` follows every click and drop, for the app to
+// take the keys back; `hover` names a control under the pointer, as the
+// app's hover label shows it.
+export component ZToolbarList inherits VerticalLayout {
+    in property <[ToolbarRow]> rows;
+    in-out property <int> drag-row: -1;
+    in-out property <int> drag-to: -1;
+    callback toggled(int);
+    callback moved(int, int);
+    callback reset();
+    callback done();
+    callback hover(bool, string, length, length);
+
+    spacing: 8px;
+
+    VerticalLayout {
+        spacing: 2px;
+        for row[index] in root.rows: Rectangle {
+            property <length> pitch: 26px + 2px;
+            height: 26px;
+            border-width: Theme.hairline;
+            border-color: tool-row-touch.has-hover && root.drag-row < 0 ? Theme.line : transparent;
+            opacity: root.drag-row == index ? 0.5 : 1;
+            tool-row-touch := TouchArea {
+                mouse-cursor: root.drag-row >= 0 ? MouseCursor.grabbing : MouseCursor.grab;
+                // This press became a drag.
+                property <bool> dragging;
+                pointer-event(event) => {
+                    if event.button != PointerEventButton.left {
+                        return;
+                    }
+                    if event.kind == PointerEventKind.down {
+                        self.dragging = false;
+                    } else if event.kind == PointerEventKind.up && root.drag-row == index {
+                        if root.drag-to >= 0 && root.drag-to != index {
+                            root.moved(index, root.drag-to);
+                        }
+                        root.drag-row = -1;
+                        root.drag-to = -1;
+                        root.done();
+                    }
+                }
+                moved => {
+                    if !self.pressed {
+                        return;
+                    }
+                    if !self.dragging && abs(self.mouse-y - self.pressed-y) > 8px {
+                        self.dragging = true;
+                        root.drag-row = index;
+                    }
+                    // Esc may have cancelled it since.
+                    if self.dragging && root.drag-row == index {
+                        root.drag-to = clamp(index + round((self.mouse-y - self.pressed-y) / parent.pitch), 0, root.rows.length - 1);
+                    }
+                }
+            }
+            if root.drag-row >= 0 && root.drag-to == index && root.drag-to != root.drag-row: Rectangle {
+                x: 0;
+                y: root.drag-to < root.drag-row ? -(parent.pitch - parent.height + Theme.rule) / 2 : parent.height + (parent.pitch - parent.height - Theme.rule) / 2;
+                width: parent.width;
+                height: Theme.rule;
+                background: Theme.ink;
+            }
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 8px;
+                spacing: 8px;
+                // The eye, as a layer's: open while the tool is on the
+                // bar, a faint ring while it's off.
+                Rectangle {
+                    width: 20px;
+                    tool-eye-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggled(index); root.done(); }
+                    }
+                    Path {
+                        x: 2px;
+                        y: (parent.height - self.height) / 2;
+                        width: 16px;
+                        height: 16px;
+                        viewbox-width: 16;
+                        viewbox-height: 16;
+                        commands: row.shown ? "M 1 8 Q 8 1 15 8 Q 8 15 1 8 Z M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8 Z" : "M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8 Z";
+                        stroke: row.shown ? Theme.ink : tool-eye-touch.has-hover ? Theme.muted : Theme.line;
+                        stroke-width: 1px;
+                    }
+                }
+                Text {
+                    width: 16px;
+                    text: row.key;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-sm;
+                    color: row.shown ? Theme.ink : Theme.muted;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: row.name;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-sm;
+                    color: row.shown ? Theme.ink : Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        ZButton {
+            text: "Reset";
+            clicked => { root.reset(); root.done(); }
+            changed hovered => { root.hover(self.hovered, "Every tool back on the bar, in the default order", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+        }
+    }
+}
