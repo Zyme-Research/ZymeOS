@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [227] #389 — Matte: a window to review and export cutouts, the same binary as --run (2026-11-10)
+What: `zyme-matte` alone opens a window (open, folder, drop or Import at random; cut on a worker into a grid; click to leave out; Trim, mask, edge redrawn live; Export into its output or a cutout library); `--run` is unchanged and `--run -` reads paths from stdin. Closes #389.
+Where: feature/227-matte-window
+Choices:
+- One binary: `--run` never initialises Slint and only links Qt's libraries, which the `.deb` now depends on like every app's, so a second binary bought nothing. zyme-matte 0.4.0 -> 0.5.0 (Slint, zyme-app, a `.desktop`, glyph Ma); `zyme-desktop` not bumped, Matte was already in its list.
+- The edge is a plain threshold (0–254, default 0) through a new `zyme_matte::cut_at`: under it the alpha is dropped, and the trim is to the edge or `FLOOR`, whichever is higher. `cut` is `cut_at` at 0, so at the default a window export is `--run`'s pixel for pixel (the author's call). The mask written beside a window cut-out is the edged one.
+- Shared, not copied: `run::one` now writes through `run::deliver` (write + `derived` record), which Export calls too. The grid keeps a 360 px copy of each picture and its mask, and the full-size mask; Export reads the picture again from its file (one changed since is reported and skipped).
+- Layout and keys follow Shotgun's: top bar Import, Open image…, Open folder…, Export, Clear (click only), status, Settings; I, Mod+O, Mod+Shift+O, Mod+E, Esc. 196 px tiles, no double-click to open larger. A picture already in the grid isn't taken twice; a bad `--run -` line is a failure (exit 1), not a usage error.
+- Not driven by hand: the window ran on Qt's offscreen platform, its review, export and tiles were driven in tests (a stand-in mask, and the real model in an ignored test); no drop was made into it under Wayfire.
+Files: crates/zyme-matte/{Cargo.toml,README.md,build.rs,zyme-matte.desktop,ui/app.slint,src/main.rs,src/run.rs,src/cut.rs,src/lib.rs,src/tests.rs,src/review.rs,src/review/tests.rs,src/window.rs}, Cargo.lock, apps/matte.md, components.md, core/drag-and-drop.md
+
 ## [225] #379 — Promise: Shape as a cutter (2026-11-10)
 What: Promise gains Z's Shape (U, last on the bar): Z's seven primitives and the `.zb` library placed, moved, scaled and turned with Z's handles, Enter committing them to the selection for [208]'s Delete and Cut, and new shapes from the picture in hand's alpha or brightness or from the selection. Closes #379.
 Where: feature/225-promise-shape-cutter

@@ -8,7 +8,9 @@
 //! picture's own size ([`Matte::mask`]). [`cut`] turns a picture and its mask
 //! into a cut-out, trimmed to the subject or not. Z and Promise call it
 //! through [`subject`] (a layer's job on a thread, the model loaded once);
-//! the `zyme-matte --run` command line runs it over a file or a folder.
+//! the `zyme-matte --run` command line runs it over a file or a folder, and
+//! `zyme-matte` alone opens a window to review the cut-outs before they're
+//! exported ([`cut_at`], at the edge chosen there).
 
 mod cut;
 pub mod model;
@@ -25,7 +27,7 @@ use image::imageops::{self, FilterType};
 use image::{GrayImage, RgbaImage};
 use tract_onnx::prelude::*;
 
-pub use cut::{FLOOR, bounds, cut};
+pub use cut::{FLOOR, bounds, bounds_at, cut, cut_at, edged};
 pub use model::{Model, Weights, cache_dir, fetch, weights};
 
 /// Why a mask couldn't be made.

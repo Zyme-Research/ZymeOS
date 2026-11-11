@@ -1,0 +1,449 @@
+// Matte: cuts the subject out of pictures, reviewed before they're written
+// (apps/matte.md). Shotgun's window, a grid where its picture is: every
+// picture taken in shows as a tile as soon as it's cut, its cutout on a
+// checkerboard with the source's name under it, and a click leaves one out
+// of the export (or puts it back). The options are on the right: Trim, the
+// mask written too, the mask's edge, and where Export writes (Matte's
+// output folder or a cutout library). Along the top: Import (a random
+// picture from the input folder), Open image… and Open folder… (Files'
+// picker), Export, Clear, the status line and Settings, which opens the
+// input and output folders, Matte's entry in the central io.json. Files
+// dropped on the window are taken in as the open does. Every key-down goes
+// to Rust (`Review::key` in src/window.rs).
+import { Theme, AppWindow } from "@zyme/theme.slint";
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
+import { ZButton, ZSlider, ZField } from "@zyme/controls.slint";
+
+// One picture's tile.
+export struct Tile {
+    // The cutout on a checkerboard, once there is one.
+    picture: image,
+    has-picture: bool,
+    name: string,
+    // Under the name when there's no cutout to show: being cut, no
+    // subject, or couldn't be cut.
+    note: string,
+    kept: bool,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component HRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+component VRule inherits Rectangle {
+    width: Theme.hairline;
+    background: Theme.line;
+}
+
+component Hint inherits Text {
+    font-size: Theme.text-sm;
+    color: Theme.muted;
+    wrap: word-wrap;
+}
+
+// One folder in the settings panel: its name, the path and Choose…, and a
+// line under them.
+component FolderSetting inherits VerticalLayout {
+    in property <string> label;
+    in property <string> path;
+    in property <string> note;
+    in property <bool> alarm;
+    callback choose();
+
+    spacing: 6px;
+    Label {
+        text: root.label;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.path;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            ZButton {
+                text: "Choose…";
+                clicked => { root.choose(); }
+            }
+        }
+    }
+    Text {
+        text: root.note;
+        font-size: Theme.text-xs;
+        color: root.alarm ? Theme.alarm : Theme.muted;
+        wrap: word-wrap;
+    }
+}
+
+export component App inherits AppWindow {
+    title: "Matte";
+    preferred-width: 1180px;
+    preferred-height: 800px;
+
+    in property <[Tile]> tiles;
+    // How many tiles there are, and how many Export would write.
+    in property <int> count;
+    in property <int> kept;
+    // The options.
+    in property <bool> trim: true;
+    in property <bool> write-mask;
+    in-out property <float> edge: 0;
+    in property <bool> to-library;
+    in-out property <string> library;
+    // Where Export writes now, shown with ~, or why it can't.
+    in property <string> destination;
+    in property <bool> destination-alarm;
+    in property <bool> can-export;
+    in property <bool> can-clear;
+    in property <string> status;
+    in property <string> mod-name: "Ctrl";
+    // The settings panel: the folders as set, shown with ~, and what to say
+    // under each.
+    in-out property <bool> settings-open;
+    in property <string> input-folder;
+    in property <string> input-note;
+    in property <string> output-folder;
+    in property <string> output-note;
+    in property <bool> output-alarm;
+    // Where Import draws from now: the input folder, or its fallback.
+    in property <string> draws-from: "~/Zyme";
+
+    callback import();
+    callback open-image();
+    callback open-folder();
+    callback export();
+    callback clear();
+    // A click on a tile.
+    callback toggle(int);
+    callback trim-chosen(bool);
+    callback mask-chosen(bool);
+    callback edge-changed(float);
+    callback target-chosen(bool);
+    callback library-edited(string);
+    // Whether a drag carries file paths (Rust answers), and the drop.
+    pure callback carries-files(data-transfer) -> bool;
+    callback files-dropped(data-transfer);
+    // A key-down, to Rust: true if something took it.
+    callback dispatch(string, bool, bool) -> bool;
+    callback choose-input();
+    callback choose-output();
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if root.dispatch(event.text, event.modifiers.control, event.modifiers.shift) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // The top bar.
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                Label {
+                    text: "MATTE";
+                }
+                Rectangle { width: 16px; }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Import";
+                        clicked => { root.import(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Open image…";
+                        clicked => { root.open-image(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Open folder…";
+                        clicked => { root.open-folder(); keys.focus(); }
+                    }
+                }
+                Rectangle { width: 8px; }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Export";
+                        enabled: root.can-export;
+                        clicked => { root.export(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Clear";
+                        enabled: root.can-clear;
+                        clicked => { root.clear(); keys.focus(); }
+                    }
+                }
+                Rectangle { }
+                Text {
+                    text: root.status;
+                    font-size: Theme.text-sm;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Settings";
+                        active: root.settings-open;
+                        clicked => { root.settings-open = !root.settings-open; keys.focus(); }
+                    }
+                }
+            }
+            HRule { }
+
+            HorizontalLayout {
+                // The cutouts, in a grid on the dark void; files dropped
+                // anywhere on it are taken in.
+                Rectangle {
+                    background: Theme.pasteboard;
+                    clip: true;
+
+                    if root.count == 0: Hint {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: min(parent.width - 48px, 440px);
+                        horizontal-alignment: center;
+                        text: "Drop pictures or folders here, Import (I) one at random from " + root.draws-from + ", or Open image… (" + root.mod-name + "+O) or Open folder… (" + root.mod-name + "+Shift+O). Nothing is written until Export.";
+                    }
+
+                    grid := Flickable {
+                        property <length> pad: 16px;
+                        property <length> cell-width: 196px;
+                        property <length> cell-height: 228px;
+                        property <int> columns: max(1, floor((self.width - self.pad) / self.cell-width));
+                        content-height: max(self.height, self.pad * 2 + ceil(root.count / self.columns) * self.cell-height);
+
+                        for tile[index] in root.tiles: Rectangle {
+                            x: grid.pad + mod(index, grid.columns) * grid.cell-width;
+                            y: grid.pad + floor(index / grid.columns) * grid.cell-height;
+                            width: grid.cell-width - 12px;
+                            height: grid.cell-height - 12px;
+                            border-width: Theme.hairline;
+                            border-color: touch.has-hover && tile.has-picture ? Theme.ink : Theme.line;
+
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 6px;
+
+                                Rectangle {
+                                    if tile.has-picture: Image {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        source: tile.picture;
+                                        image-fit: contain;
+                                        opacity: tile.kept ? 1 : 0.25;
+                                    }
+                                    if !tile.has-picture: Text {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        text: tile.note;
+                                        font-size: Theme.text-xs;
+                                        letter-spacing: Theme.tracking-label;
+                                        color: Theme.muted;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                    if tile.has-picture && !tile.kept: Text {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        text: "LEFT OUT";
+                                        font-size: Theme.text-xs;
+                                        letter-spacing: Theme.tracking-label;
+                                        color: Theme.ink;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                Text {
+                                    text: tile.name;
+                                    font-family: Theme.mono;
+                                    font-size: Theme.text-xs;
+                                    color: tile.kept && tile.has-picture ? Theme.ink : Theme.muted;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            touch := TouchArea {
+                                mouse-cursor: tile.has-picture ? pointer : default;
+                                clicked => { root.toggle(index); keys.focus(); }
+                            }
+                        }
+                    }
+
+                    DropArea {
+                        can-drop(event) => { return root.carries-files(event.data) ? DragAction.copy : DragAction.none; }
+                        dropped(event) => {
+                            root.files-dropped(event.data);
+                            return DragAction.copy;
+                        }
+                    }
+                }
+                VRule { }
+
+                // The options and where Export writes.
+                VerticalLayout {
+                    width: 300px;
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    Label {
+                        text: root.count == 0 ? "NO PICTURES" : root.count + (root.count == 1 ? " PICTURE · " : " PICTURES · ") + root.kept + " KEPT";
+                        overflow: elide;
+                    }
+                    Rectangle { height: 6px; }
+                    Label {
+                        text: "CUTOUT";
+                    }
+                    HRule { }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        ZButton {
+                            text: "Trim";
+                            active: root.trim;
+                            clicked => { root.trim-chosen(!root.trim); keys.focus(); }
+                        }
+                        ZButton {
+                            text: "Write the mask";
+                            active: root.write-mask;
+                            clicked => { root.mask-chosen(!root.write-mask); keys.focus(); }
+                        }
+                    }
+                    ZSlider {
+                        label: "Edge";
+                        value <=> root.edge;
+                        minimum: 0;
+                        maximum: 254;
+                        integer: true;
+                        changed(value) => { root.edge-changed(value); }
+                        released => { keys.focus(); }
+                    }
+                    Hint {
+                        font-size: Theme.text-xs;
+                        text: "Trim crops each cutout to its subject. The edge is the mask's level under which the picture is dropped: 0 keeps the mask as the model made it, as zyme-matte --run does; higher cuts tighter. Both redraw at once; the model doesn't run again.";
+                    }
+
+                    Rectangle { height: 6px; }
+                    Label {
+                        text: "EXPORT TO";
+                    }
+                    HRule { }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        ZButton {
+                            text: "Output folder";
+                            active: !root.to-library;
+                            clicked => { root.target-chosen(false); keys.focus(); }
+                        }
+                        ZButton {
+                            text: "Library";
+                            active: root.to-library;
+                            clicked => { root.target-chosen(true); keys.focus(); }
+                        }
+                    }
+                    if root.to-library: ZField {
+                        text <=> root.library;
+                        placeholder: "the library's name";
+                        edited(text) => { root.library-edited(text); }
+                        accepted => { keys.focus(); }
+                    }
+                    Text {
+                        text: root.destination;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-sm;
+                        color: root.destination-alarm ? Theme.alarm : Theme.ink;
+                        overflow: elide;
+                    }
+                    Hint {
+                        font-size: Theme.text-xs;
+                        text: "Export writes every kept cutout here as a PNG with alpha, recording the picture it came from.";
+                    }
+
+                    Rectangle { height: 6px; }
+                    Label {
+                        text: "KEYS";
+                    }
+                    HRule { }
+                    Text {
+                        text: "I  import at random\n" + root.mod-name + "+O  open image…\n" + root.mod-name + "+Shift+O  open folder…\n" + root.mod-name + "+E  export\nclick  leave out · keep";
+                        font-family: Theme.mono;
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                    }
+                }
+            }
+        }
+
+        // The settings panel, under the top bar at the right. A press
+        // inside it stays inside it.
+        if root.settings-open: Rectangle {
+            x: parent.width - self.width - 16px;
+            y: 44px + 8px;
+            width: 420px;
+            height: panel.preferred-height;
+            background: Theme.ground;
+            border-width: Theme.hairline;
+            border-color: Theme.line;
+
+            TouchArea { }
+
+            panel := VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+
+                Label {
+                    text: "SETTINGS";
+                }
+                HRule { }
+                FolderSetting {
+                    label: "INPUT FOLDER";
+                    path: root.input-folder;
+                    note: root.input-note != "" ? root.input-note : "Import draws from here and its subfolders.";
+                    alarm: root.input-note != "";
+                    choose => { root.choose-input(); keys.focus(); }
+                }
+                Rectangle { height: 4px; }
+                FolderSetting {
+                    label: "OUTPUT FOLDER";
+                    path: root.output-folder;
+                    note: root.output-note;
+                    alarm: root.output-alarm;
+                    choose => { root.choose-output(); keys.focus(); }
+                }
+            }
+        }
+    }
+}

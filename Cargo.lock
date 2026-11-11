@@ -7171,14 +7171,20 @@ dependencies = [
 
 [[package]]
 name = "zyme-matte"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dirs",
+ "futures-channel",
+ "futures-core",
+ "i-slint-backend-testing",
  "image",
  "serde_json",
  "sha2",
+ "slint",
+ "slint-build",
  "tract-onnx",
  "ureq",
+ "zyme-app",
  "zyme-format",
  "zyme-io",
 ]

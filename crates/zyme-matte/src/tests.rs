@@ -7,7 +7,7 @@ use image::{GrayImage, Luma, Rgba, RgbaImage};
 use sha2::{Digest, Sha256};
 
 use crate::model::hex;
-use crate::{Error, FLOOR, Matte, Model, Weights, bounds, cut, fetch};
+use crate::{Error, FLOOR, Matte, Model, Weights, bounds, bounds_at, cut, cut_at, edged, fetch};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("zyme-matte-{name}-{}", std::process::id()));
@@ -113,6 +113,42 @@ fn the_mask_becomes_alpha_and_the_cutout_is_trimmed_to_it() {
     assert_eq!(trimmed.dimensions(), (4, 4));
     assert_eq!(trimmed.get_pixel(0, 0).0, [200, 100, 50, 255]);
     assert_eq!(trimmed.get_pixel(2, 2).0[3], FLOOR - 1);
+}
+
+#[test]
+fn a_cutout_at_an_edge_drops_what_is_under_it() {
+    let image = RgbaImage::from_pixel(10, 8, Rgba([200, 100, 50, 255]));
+    let mut mask = GrayImage::new(10, 8);
+    for (x, y) in [(3, 2), (6, 5)] {
+        mask.put_pixel(x, y, Luma([255]));
+    }
+    mask.put_pixel(4, 3, Luma([100]));
+    mask.put_pixel(0, 0, Luma([FLOOR - 1]));
+    mask.put_pixel(8, 7, Luma([FLOOR]));
+
+    // Edge 0 is `cut` exactly, trimmed or not: the haze kept faint.
+    for trim in [false, true] {
+        assert_eq!(cut_at(&image, &mask, trim, 0), cut(&image, &mask, trim));
+    }
+    assert_eq!(cut_at(&image, &mask, false, 0).expect("a cut-out").get_pixel(0, 0).0[3], FLOOR - 1);
+    // Under the floor, the haze under the edge goes but the trim stays at the floor.
+    assert_eq!(cut_at(&image, &mask, true, 4).map(|out| out.dimensions()), Some((6, 6)));
+    // At the floor: the haze is dropped, the trim `cut`'s.
+    let at_floor = cut_at(&image, &mask, false, FLOOR).expect("a cut-out");
+    assert_eq!(at_floor.get_pixel(0, 0).0[3], 0);
+    assert_eq!(at_floor.get_pixel(8, 7).0[3], FLOOR);
+    assert_eq!(cut_at(&image, &mask, true, FLOOR).map(|out| out.dimensions()), Some((6, 6)));
+    // Higher: the 100 is dropped and the trim tightens to the two 255s.
+    let tight = cut_at(&image, &mask, true, 101).expect("a cut-out");
+    assert_eq!(tight.dimensions(), (4, 4));
+    assert_eq!(tight.get_pixel(0, 0).0, [200, 100, 50, 255]);
+    assert_eq!(tight.get_pixel(1, 1).0[3], 0, "the 100 under the edge");
+    assert_eq!(cut_at(&image, &mask, true, 100).expect("a cut-out").get_pixel(1, 1).0[3], 100);
+    assert_eq!(edged(&mask, 101).get_pixel(4, 3).0[0], 0);
+    assert_eq!(bounds_at(&mask, 101), Some((3, 2, 4, 4)));
+    // Over everything: no subject.
+    assert_eq!(cut_at(&image, &GrayImage::from_pixel(10, 8, Luma([200])), true, 201), None);
+    assert_eq!(cut_at(&image, &GrayImage::new(3, 3), false, FLOOR), None, "sizes must match");
 }
 
 #[test]

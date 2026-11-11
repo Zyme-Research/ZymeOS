@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Matte
+Comment=Cuts the subject out of pictures
+Exec=zyme-matte
+Terminal=false
+Categories=Graphics;
+X-Zyme-Glyph=Ma

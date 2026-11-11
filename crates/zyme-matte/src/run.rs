@@ -68,12 +68,61 @@ pub fn one(matte: &Matte, path: &Path, out: &Path, options: &Options, stamp: &st
     let image = read(path)?;
     let mask = matte.mask(&image).map_err(|e| e.to_string())?;
     let Some(cutout) = cut(&image, &mask, options.trim) else { return Ok(Done::Empty) };
-    let source = path.file_stem().map_or_else(|| "matte".to_owned(), |stem| stem.to_string_lossy().into_owned());
-    let written = write(out, &source, stamp, &cutout, options.mask.then_some(&mask))?;
-    if let Err(e) = record(out, path, &written, matte.model().name()) {
+    let delivered = deliver(out, path, stamp, &cutout, options.mask.then_some(&mask), matte.model().name())?;
+    if let Some(e) = delivered.unrecorded {
         eprintln!("zyme-matte: {}: where it came from wasn't recorded: {e}", path.display());
     }
-    Ok(Done::Written(written))
+    Ok(Done::Written(delivered.files))
+}
+
+/// What [`deliver`] wrote.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Delivered {
+    /// The files written, the cut-out first.
+    pub files: Vec<PathBuf>,
+    /// Why where they came from couldn't be recorded, if it couldn't: the
+    /// files are there all the same.
+    pub unrecorded: Option<String>,
+}
+
+/// Writes one cut-out of the picture at `path` (and its mask, if given)
+/// into `out` at `stamp` ([`write`]) and records where they came from
+/// ([`record`], `how` naming `model`). Both `--run` and the window's Export
+/// write through this, so a cut-out is named, written and recorded the same
+/// way whichever made it.
+pub fn deliver(
+    out: &Path,
+    path: &Path,
+    stamp: &str,
+    cutout: &RgbaImage,
+    mask: Option<&GrayImage>,
+    model: &str,
+) -> Result<Delivered, String> {
+    let files = write(out, &source_name(path), stamp, cutout, mask)?;
+    let unrecorded = record(out, path, &files, model).err().map(|e| e.to_string());
+    Ok(Delivered { files, unrecorded })
+}
+
+/// The start of every name a picture's cut-out is written under: its file's
+/// name without the extension.
+pub fn source_name(path: &Path) -> String {
+    path.file_stem().map_or_else(|| "matte".to_owned(), |stem| stem.to_string_lossy().into_owned())
+}
+
+/// `--run -`: the paths read from `lines` (stdin), one a line, as another
+/// command prints them (`find`, another Zyme tool's output). A line's
+/// trailing `\r` is dropped, and blank lines are skipped; nothing else is
+/// trimmed, since a file's name can start or end with a space.
+pub fn listed(lines: impl std::io::BufRead) -> std::io::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for line in lines.lines() {
+        let line = line?;
+        let line = line.strip_suffix('\r').unwrap_or(&line);
+        if !line.trim().is_empty() {
+            paths.push(PathBuf::from(line));
+        }
+    }
+    Ok(paths)
 }
 
 /// Records `written` (the cut-out, then the mask if any) as made from
@@ -173,6 +222,39 @@ mod tests {
         assert!(parse(&[]).is_err());
         assert!(parse(&["--run"]).is_err());
         assert!(parse(&["--run", "in", "--bogus"]).is_err());
+    }
+
+    #[test]
+    fn run_dash_reads_the_paths_from_stdin() {
+        let parse = |args: &[&str]| crate::parse(args.iter().map(|arg| (*arg).to_owned()));
+        assert_eq!(
+            parse(&["--run", "-", "--library", "birds"]),
+            Ok(Some(Options {
+                from: crate::STDIN.into(),
+                out: None,
+                library: Some("birds".to_owned()),
+                mask: false,
+                trim: true
+            }))
+        );
+        let lines = "a.png\r\n\n  \n/pictures/with space.png\n folder \nlast.jpg";
+        assert_eq!(
+            listed(std::io::Cursor::new(lines)).expect("read"),
+            vec![
+                PathBuf::from("a.png"),
+                PathBuf::from("/pictures/with space.png"),
+                PathBuf::from(" folder "),
+                PathBuf::from("last.jpg")
+            ],
+            "one a line, CRs and blank lines dropped, nothing else trimmed"
+        );
+        assert!(listed(std::io::Cursor::new("")).expect("read").is_empty());
+        // Each line is walked as --run walks its argument.
+        let root = scratch("stdin");
+        fs::create_dir_all(root.join("sub")).expect("folders");
+        fs::write(root.join("sub/b.png"), b"").expect("a file");
+        let listed = listed(std::io::Cursor::new(format!("{}\n", root.join("sub").display()))).expect("read");
+        assert_eq!(inputs(&listed[0], &root.join("out"), &[]).expect("listed"), vec![root.join("sub/b.png")]);
     }
 
     #[test]

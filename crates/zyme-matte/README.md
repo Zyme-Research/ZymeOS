@@ -1,14 +1,40 @@
 # zyme-matte
 
-Cuts the subject out of a picture, on the device. A library that Z can call
-and a headless command line with no window, the auto-cutter end of the
-photobashing direction ([80], #133).
+Cuts the subject out of a picture, on the device. A library that Z and
+Promise call, a window to review cutouts before exporting them, and a
+headless command line, the auto-cutter end of the photobashing direction
+([80], #133). One binary: with no arguments it opens the window
+(`apps/matte.md`); with `--run` it never starts the window's toolkit.
 
 ```text
-zyme-matte --run <file|folder> [--out <folder>] [--mask] [--no-trim]
+zyme-matte
+zyme-matte --run <file|folder|-> [--out <folder> | --library <name>] [--mask] [--no-trim]
 ```
 
-Every picture (PNG, JPEG, WebP, or a `.zyme` piece, flattened) is written as a
+## The window
+
+Pictures come in by Open image…, Open folder…, a drop on the window, or
+Import (a picture at random from Matte's input folder). They're cut one
+after another on a worker thread and each shows in a grid as it's done, on a
+checkerboard; a click leaves a cutout out of the export. On the right: Trim,
+Write the mask, and the mask's edge (the level under which the alpha is
+dropped; 0 by default, where a cutout is exactly `--run`'s), redrawn live from the kept masks; and where Export
+writes, Matte's output folder or a cutout library `~/Zyme/cutouts/<name>`.
+Export writes the kept cutouts through the same code as `--run`
+(`run::deliver`): the same names, part-files and `derived` records. Settings
+holds the input and output folders.
+
+## The command line
+
+`--run -` reads files and folders from stdin, one a line, so Matte takes
+another command's output:
+
+```sh
+find ~/Pictures -name '*.jpg' -newer ~/last-run | zyme-matte --run - --library birds
+```
+
+A line that's neither a file nor a folder is reported and counts as a
+failure. Every picture (PNG, JPEG, WebP, or a `.zyme` piece, flattened) is written as a
 PNG with alpha, trimmed to its subject, named `<source>-<UTC stamp>.png`
 (`-2`, `-3`… when the name is taken) into `--out`, or into Matte's output
 folder in `io.json` (`matte` → `~/Zyme/Matte`). A folder is walked as
@@ -56,7 +82,7 @@ better and are the obvious next models. Adding one is a new `Model` variant
 
 ## Weights
 
-Nothing is bundled: the `.deb` holds only the binary. The weights download
+Nothing is bundled: the `.deb` holds only the binary and its `.desktop`. The weights download
 on first use into `<cache>/zyme/matte/u2netp.onnx` (`~/.cache` on Linux,
 `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows) with a one-line
 message, through a part-file that's renamed in only once its SHA-256
@@ -74,10 +100,12 @@ platform; tract builds from source like everything else. GPU isn't used.
 
 ## Tests
 
-`cargo test -p zyme-matte` runs offline: the cut and trim, the names, the
-folder walk, `.zyme` flattening, and the download (once, cache reused,
-offline error, checksum mismatch, damaged cache) against a local server.
-Two tests need the real weights and the network the first time:
+`cargo test -p zyme-matte` runs offline: the cut and trim at an edge, the
+names, the folder walk, `--run -`'s stdin, `.zyme` flattening, the download
+(once, cache reused, offline error, checksum mismatch, damaged cache)
+against a local server, and the window's review and export with a stand-in
+mask and no window (`src/review/tests.rs`). Three tests need the real
+weights and the network the first time:
 
 ```sh
 cargo test -p zyme-matte --release -- --ignored

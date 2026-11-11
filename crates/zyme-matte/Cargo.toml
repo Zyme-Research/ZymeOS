@@ -1,7 +1,7 @@
 [package]
 name = "zyme-matte"
-version = "0.4.0"
-description = "Zyme OS Matte: cuts the subject out of a picture on-device, as a library and a headless --run"
+version = "0.5.0"
+description = "Zyme OS Matte: cuts the subject out of pictures on-device, as a library, a window to review and export the cutouts, and a headless --run"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -17,21 +17,39 @@ image = { workspace = true, features = ["png", "jpeg", "webp"] }
 zyme-format.workspace = true
 # Its default output folder (io.json, `matte`), what a folder holds, the stamp,
 # `~/Zyme` for --library, and the `derived` records in .zyme-library.json.
+# The window's random Import draws from its input (`Draw`).
 zyme-io.workspace = true
 # The weights are downloaded on first use (as zyme-files' pull: rustls, no
 # system TLS), checked against a pinned SHA-256, and cached in <cache>/zyme.
 ureq.workspace = true
 sha2 = "0.10"
 dirs.workspace = true
+# The window (`zyme-matte` with no arguments), on Slint's Qt backend through
+# zyme-app like every app. The library and --run don't touch them: --run
+# never initialises Slint.
+slint.workspace = true
+zyme-app.workspace = true
+# The worker's cut-outs and the export's word come back to the UI thread.
+futures-channel.workspace = true
+futures-core.workspace = true
 
 [dev-dependencies]
 # The tests read back the `.zyme-library.json` a run records into.
 serde_json.workspace = true
+# The window driven headless in tests.
+i-slint-backend-testing.workspace = true
 
-# A command-line tool with no window: no GPU or display libraries to name, so
-# $auto (glibc) is all it depends on.
+[build-dependencies]
+slint-build.workspace = true
+
+# Since the window ([227]) it's an app like the others: Qt loads its Wayland
+# plugin (qt6-wayland), and the winit fallback EGL, Vulkan, Wayland and
+# xkbcommon, at runtime (dlopen), so $auto can't see them. The .desktop file
+# is how the shell's start menu finds it.
 [package.metadata.deb]
+depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
 section = "graphics"
 assets = [
     ["target/release/zyme-matte", "usr/bin/", "755"],
+    ["zyme-matte.desktop", "usr/share/applications/", "644"],
 ]

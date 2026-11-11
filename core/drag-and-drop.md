@@ -3,7 +3,7 @@ type: core
 status: building
 priority: unranked
 platforms: linux, mac, windows
-connects: [shell, file-browser, design-system, promise, z]
+connects: [shell, file-browser, design-system, promise, z, matte]
 updated: 2026-11-10
 ---
 
@@ -24,7 +24,7 @@ The short answers, for Slint 1.18.1 (on winit 0.30.13, and on Qt):
 
 The spike (#24) first said only the testing backend implements native drag and drop, because it read only the winit and testing backends; #38 corrected it (§6.8).
 
-**Where it stands.** The wallpaper takes drops (#34) and starts drags (#44). **Every app runs on Slint's Qt backend** (#176, [115]; `zyme-files` first, #41), so every app can take drops and start drags (§2). Z takes pictures dropped on its canvas (#161, [116]) and gives layers out as PNGs (#177, [117]); Promise takes the same drops (#337, [203]) and gives its picture in hand out the same way (#378, [224]). Re-check winit at each Slint bump (winit PR #4571, Slint PR #11966).
+**Where it stands.** The wallpaper takes drops (#34) and starts drags (#44). **Every app runs on Slint's Qt backend** (#176, [115]; `zyme-files` first, #41), so every app can take drops and start drags (§2). Z takes pictures dropped on its canvas (#161, [116]) and gives layers out as PNGs (#177, [117]); Promise takes the same drops (#337, [203]) and gives its picture in hand out the same way (#378, [224]); Matte's window takes files and folders dropped on its grid, a plain `DropArea` of its own, always a copy, to cut (#389, [227]). Re-check winit at each Slint bump (winit PR #4571, Slint PR #11966).
 
 - **Z's drops** (#161, zyme-app 0.5.0, zyme-canvas 0.17.0, Z 0.20.0). `@zyme/canvas.slint`'s `CanvasView` has a `DropArea` over the whole view, switched on by `CanvasState.takes-drops`. It offers a copy for any drag carrying file paths and reports the drop's point with the paths; Z reads them on a thread and lands them as new layers there (`Piece::drop_layers`), one undo step. A drop into Z is always a copy.
 - **Z's drags out** (#177, zyme-app 0.6.0, Z 0.21.0). A layer row dragged past 8 px, or with Move a Mod + drag inside the selection, is a `DragArea` drag carrying the PNG Export layer as PNG would write, as a file path, so on Qt it leaves the window as `text/uri-list` and Files and the desktop take it (they move it: it's a temporary file, `<temp>/zyme-z-drags-<pid>-<n>/<offer>/<layer name>.png`). The press asks Rust what to carry; Rust names the file at once and writes it on a thread, and the drag waits for the write. The outbox and what the `DragArea` holds (`drag::mark`, `drag::carrying`) are `zyme_canvas::drag`, moved from Z unchanged in [224] so Promise drags out alike. A press that's the canvas's own empties the `DragArea`'s data (`CanvasState.drag-data`), so it lets go. Reordering layer rows rides the same drag: each row is a `DropArea` for Z's own row drag.
