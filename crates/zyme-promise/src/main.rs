@@ -2,8 +2,9 @@
 //! There's no layer stack: a picture in hand over a ground, the ground
 //! everything already committed as one layer of pixels. Pictures come in
 //! blind from its input folder (`~/Zyme` unless it's set elsewhere in its
-//! settings, which are its entry in the central `io.json`); the next one in
-//! commits the last, as Enter and Save do, and Delete throws it away. Blur,
+//! settings, which are its entry in the central `io.json`) and by drops on
+//! the canvas, as Z's ([203]); the next one in commits the last, as Enter
+//! and Save do, and Delete throws it away. Blur,
 //! noise, erase, smudge and warp work the picture in hand, and with nothing
 //! in hand the brushes work the ground. Nothing can be taken back.
 //!
@@ -20,6 +21,7 @@ mod keys;
 mod tools;
 
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use std::time::Duration;
@@ -191,6 +193,39 @@ impl Studio {
             return;
         }
         self.canvas.piece.place(name, pixels, derived_from);
+    }
+
+    /// Pictures dropped on the canvas ([203]), read and fitted
+    /// (`piece::read_dropped`), with how many files couldn't be. Each is an
+    /// import: in the order dropped, each lands in hand centred on canvas
+    /// point `at`, committing the one before, so the last is in hand. None
+    /// lands during a press. The status line says how many were skipped.
+    /// How many landed.
+    fn dropped(&mut self, pictures: Vec<piece::Dropped>, skipped: usize, at: (i32, i32)) -> usize {
+        self.confirm_new = false;
+        let read = pictures.len();
+        let mut landed = 0;
+        if !self.canvas.pressing() {
+            for picture in pictures {
+                if (self.in_hand() && !self.commit()) || !self.canvas.drop_layers(vec![picture], at) {
+                    break;
+                }
+                landed += 1;
+            }
+        }
+        let files = if skipped == 1 { "1 file".to_owned() } else { format!("{skipped} files") };
+        self.status = match (landed, read, skipped) {
+            (1.., _, 0) | (0, 0, 0) => String::new(),
+            (1.., _, _) => format!("Skipped {files} Promise can't open."),
+            (0, 0, _) => format!("Nothing added: Promise can't open the {files} dropped."),
+            (0, _, _) => "Nothing added: let go of the canvas first.".to_owned(),
+        };
+        if landed > 0 {
+            // The piece has begun where it was dropped: the next import
+            // doesn't fit the view.
+            self.blank = false;
+        }
+        landed
     }
 
     /// A press reached the tool: it says why nothing started. Only a missing
@@ -429,6 +464,29 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
     });
 }
 
+/// Files dropped on the canvas at the view's point (`x`, `y`) ([203]), as
+/// Z's ([116]): read and fitted on a thread of their own, as Import reads a
+/// picture, then landed in hand where they were let go (the point is turned
+/// into canvas pixels now, through the camera as it is at the drop).
+fn drop_files(app: &App, studio: &Rc<RefCell<Studio>>, x: f32, y: f32, paths: Vec<PathBuf>) {
+    let at = studio.borrow().canvas.drop_point(x, y);
+    let count = paths.len();
+    let (send, receive) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(piece::read_dropped(&paths, SIZE));
+    });
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        let (pictures, skipped) = receive.await.unwrap_or_else(|_| (Vec::new(), count));
+        let Some(app) = app.upgrade() else { return };
+        let mut s = studio.borrow_mut();
+        s.dropped(pictures, skipped, at);
+        redraw(&app, &mut s.canvas);
+        show(&app, &s);
+        show_camera(&app, &mut s.canvas);
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
@@ -545,6 +603,21 @@ fn main() -> Result<(), slint::PlatformError> {
     // The view's own callbacks (a drag's move, zoom, its size, the
     // navigation keys going up, focus loss) and Shift and Alt held.
     wire_canvas(&app, &studio);
+    // Pictures dragged in from Files, the desktop or another program land in
+    // hand where they're let go ([203]); `wire_canvas` says whether a drag
+    // carries files. Always a copy.
+    app.global::<CanvasState>().set_takes_drops(true);
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.global::<CanvasState>().on_files_dropped(move |x, y, data| {
+            let Some(app) = weak.upgrade() else { return };
+            let paths: Vec<PathBuf> =
+                data.file_paths().map(|paths| paths.map(Path::to_owned).collect()).unwrap_or_default();
+            if !paths.is_empty() {
+                drop_files(&app, &studio, x, y, paths);
+            }
+        });
+    }
     {
         // The blend of the picture in hand; the ground's is always Normal.
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
@@ -976,6 +1049,80 @@ mod tests {
         assert!(seam(&studio).is_some_and(|red| red > 0), "red carried into the blue");
         assert_eq!(studio.canvas.piece.doc.layers.len(), 1);
         assert_eq!(ground(&studio).pixels().dimensions(), SIZE, "the ground stays the canvas's size");
+    }
+
+    fn png(dir: &std::path::Path, name: &str, colour: [u8; 4]) -> PathBuf {
+        let path = dir.join(name);
+        RgbaImage::from_pixel(100, 100, image::Rgba(colour)).save(&path).expect("png");
+        path
+    }
+
+    /// A PNG dragged from Files lands in hand at the drop point, its path its
+    /// lineage, and the picture that was in hand is committed to the ground.
+    #[test]
+    fn a_dropped_png_lands_in_hand_and_commits_the_one_before() {
+        let (_, dir) = scratch("drop");
+        let path = png(&dir, "red.png", [255, 0, 0, 255]);
+        let mut studio = studio_with_a_layer();
+        let (pictures, skipped) = piece::read_dropped(std::slice::from_ref(&path), SIZE);
+        assert_eq!(studio.dropped(pictures, skipped, (300, 400)), 1);
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 2);
+        assert_eq!(ground(&studio).pixels().get_pixel(800, 1000).0, [90, 90, 90, 255], "committed");
+        let hand = &studio.canvas.piece.doc.layers[1];
+        assert_eq!(hand.props.name, "red");
+        assert_eq!(hand.props.derived_from.as_deref(), path.to_str());
+        let (width, height) = hand.pixels().dimensions();
+        assert_eq!((width, height), (1040, 1040), "fitted within 65% of the canvas");
+        assert_eq!((hand.props.x + width as i32 / 2, hand.props.y + height as i32 / 2), (300, 400), "centred");
+        assert_eq!(studio.canvas.piece.current(), Some(1));
+        assert_eq!(studio.status, "");
+        assert!(path.exists(), "always a copy");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Several files land in order, each committing the one before, so the
+    /// last is in hand; what Promise can't open is skipped and counted.
+    #[test]
+    fn several_drops_land_in_order_and_the_unreadable_are_counted() {
+        let (_, dir) = scratch("drops");
+        let text = dir.join("notes.txt");
+        std::fs::write(&text, "not a picture").expect("text");
+        let paths = [
+            png(&dir, "red.png", [255, 0, 0, 255]),
+            text,
+            png(&dir, "blue.png", [0, 0, 255, 255]),
+            dir.join("gone.png"),
+        ];
+        let mut studio = Studio::new(None);
+        let (pictures, skipped) = piece::read_dropped(&paths, SIZE);
+        assert_eq!(studio.dropped(pictures, skipped, (800, 1000)), 2);
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 2, "the ground and the last in hand");
+        assert_eq!(studio.canvas.piece.doc.layers[1].props.name, "blue");
+        assert_eq!(ground(&studio).pixels().get_pixel(800, 1000).0, [255, 0, 0, 255], "red committed under it");
+        assert_eq!(studio.status, "Skipped 2 files Promise can't open.");
+
+        let (pictures, skipped) = piece::read_dropped(&paths[1..2], SIZE);
+        assert_eq!(studio.dropped(pictures, skipped, (800, 1000)), 0);
+        assert_eq!(studio.status, "Nothing added: Promise can't open the 1 file dropped.");
+        assert_eq!(studio.canvas.piece.doc.layers[1].props.name, "blue", "still in hand");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// None is taken mid-gesture: a drop during a press lands nothing.
+    #[test]
+    fn a_drop_mid_gesture_lands_nothing() {
+        let (_, dir) = scratch("drop-press");
+        let path = png(&dir, "red.png", [255, 0, 0, 255]);
+        let mut studio = studio_with_a_layer();
+        assert!(studio.choose_tool(Tool::Blur));
+        studio.press(800.0, 1000.0);
+        assert!(studio.canvas.pressing());
+        let (pictures, skipped) = piece::read_dropped(&[path], SIZE);
+        assert_eq!(studio.dropped(pictures, skipped, (300, 400)), 0);
+        assert_eq!(studio.status, "Nothing added: let go of the canvas first.");
+        assert_eq!(studio.canvas.piece.doc.layers[1].props.name, "test", "the one in hand stays");
+        studio.release();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The edge crops: what hangs off the canvas is gone at the commit.

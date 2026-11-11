@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux, mac, windows
 connects: [shell, file-browser, design-system, promise, z]
-updated: 2026-11-04
+updated: 2026-11-10
 ---
 
 # Drag and drop between windows
@@ -24,10 +24,12 @@ The short answers, for Slint 1.18.1 (on winit 0.30.13, and on Qt):
 
 The spike (#24) first said only the testing backend implements native drag and drop, because it read only the winit and testing backends; #38 corrected it (§6.8).
 
-**Where it stands.** The wallpaper takes drops (#34) and starts drags (#44). **Every app runs on Slint's Qt backend** (#176, [115]; `zyme-files` first, #41), so every app can take drops and start drags (§2). Z takes pictures dropped on its canvas (#161, [116]) and gives layers out as PNGs (#177, [117]). Re-check winit at each Slint bump (winit PR #4571, Slint PR #11966).
+**Where it stands.** The wallpaper takes drops (#34) and starts drags (#44). **Every app runs on Slint's Qt backend** (#176, [115]; `zyme-files` first, #41), so every app can take drops and start drags (§2). Z takes pictures dropped on its canvas (#161, [116]) and gives layers out as PNGs (#177, [117]); Promise takes the same drops (#337, [203]). Re-check winit at each Slint bump (winit PR #4571, Slint PR #11966).
 
-- **Z's drops** (#161, zyme-app 0.5.0, zyme-canvas 0.17.0, Z 0.20.0). `@zyme/canvas.slint`'s `CanvasView` has a `DropArea` over the whole view, switched on by `CanvasState.takes-drops`. It offers a copy for any drag carrying file paths and reports the drop's point with the paths; Z reads them on a thread and lands them as new layers there (`Piece::drop_layers`), one undo step. A drop into Z is always a copy. Promise can take the same drops by setting `takes-drops` and answering `files-dropped`.
+- **Z's drops** (#161, zyme-app 0.5.0, zyme-canvas 0.17.0, Z 0.20.0). `@zyme/canvas.slint`'s `CanvasView` has a `DropArea` over the whole view, switched on by `CanvasState.takes-drops`. It offers a copy for any drag carrying file paths and reports the drop's point with the paths; Z reads them on a thread and lands them as new layers there (`Piece::drop_layers`), one undo step. A drop into Z is always a copy.
 - **Z's drags out** (#177, zyme-app 0.6.0, Z 0.21.0). A layer row dragged past 8 px, or with Move a Mod + drag inside the selection, is a `DragArea` drag carrying the PNG Export layer as PNG would write, as a file path, so on Qt it leaves the window as `text/uri-list` and Files and the desktop take it (they move it: it's a temporary file, `<temp>/zyme-z-drags-<pid>-<n>/<offer>/<layer name>.png`). The press asks Rust what to carry; Rust names the file at once and writes it on a thread, and the drag waits for the write. A press that's the canvas's own empties the `DragArea`'s data (`CanvasState.drag-data`), so it lets go. Reordering layer rows rides the same drag: each row is a `DropArea` for Z's own row drag.
+
+- **Promise's drops** (#337, [203], Promise 0.15.0). The same `CanvasView` `DropArea`: Promise sets `takes-drops` and answers `files-dropped` as Z does, reading on a thread with the same `piece::read_dropped` and landing each picture through the same `Canvas::drop_layers`, so nothing moved out of Z; only what a landing means differs. Each picture is an import: it commits the picture in hand into the ground first, so several dropped at once land in order and the last is in hand. Always a copy. Nothing drags out of Promise.
 
 *Neither Z change was run by hand under Wayfire (the author's desktop was live): both are tested headless, and Z ran on Qt offscreen.*
 
@@ -155,6 +157,6 @@ The plan, smallest and surest first:
 - `crates/zyme-shell/src/panels.rs` (the layer-shell platform: the wallpaper's drops and drags) and `crates/zyme-shell/src/desktop.rs` (`drop_target`, `put_into`).
 - `crates/zyme-files/` (the in-window drag of §6.7) and `crates/zyme-filing/` (`zyme_filing::ops::paste`).
 - `crates/zyme-app/` (`init`'s backend choice; `@zyme/canvas.slint`'s drop and drag areas; where step 3 would live).
-- `apps/z.md` (drops onto the canvas, layers dragged out).
+- `apps/z.md` (drops onto the canvas, layers dragged out) and `apps/promise.md` (drops into hand).
 - `CONTEXT.md` §2.4 and §4.5 (the portability rule), §4.6 (the contained world).
-- Issues #11 (the rumination), #24 (the spike), #32 and #33 (the in-window drag), #34 (the wallpaper's drops), #38 (the Qt backend correction), #39 (the Qt-backend spike), #41 (`zyme-files` on Qt), #44 (the desktop as a drag source), #48 (the copy mark), #161, #176 and #177 (every app on Qt; Z's drops and drags).
+- Issues #11 (the rumination), #24 (the spike), #32 and #33 (the in-window drag), #34 (the wallpaper's drops), #38 (the Qt backend correction), #39 (the Qt-backend spike), #41 (`zyme-files` on Qt), #44 (the desktop as a drag source), #48 (the copy mark), #161, #176 and #177 (every app on Qt; Z's drops and drags), #337 (Promise's drops).

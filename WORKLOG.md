@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [203] #337 — Promise: pictures dropped onto the canvas (2026-11-10)
+What: image files dropped on Promise's canvas from Files, the desktop or another program land as Z's do (read on a thread, fitted within 65%, centred on the drop point, the path as `derived_from`, always a copy), each an import that commits the picture in hand first. Closes #337.
+Where: fix/203-promise-drops
+Choices:
+- Nothing moved out of `zyme-z`: the drop code was already shared in `zyme-canvas` (`CanvasState.takes-drops`/`files-dropped`, `piece::read_dropped`, `Canvas::drop_point`, `Canvas::drop_layers`), so Promise only wires it, and Z is untouched.
+- Several files commit in the order dropped: each lands through its own `drop_layers` after committing the one before, all centred on the drop point (no cascade), so the last is in hand.
+- A drop arriving mid-press lands nothing and says "Nothing added: let go of the canvas first." (as Z's), rather than letting the press go as an Import's arrival does; skips read "Skipped N files Promise can't open." / "Nothing added: Promise can't open the N files dropped.".
+- A drop doesn't fit the view as a blank piece's first Import does (the user chose where it lands), and it clears `blank`, so a later Import doesn't refit either. A `.zyme` gets no extra "Flattened" note, as Promise's Import has none.
+- Bumped zyme-promise 0.14.0 -> 0.15.0. Not dropped from Files under Wayfire by hand: driven in tests with real PNGs through `read_dropped`.
+Files: crates/zyme-promise/{Cargo.toml,src/main.rs}, Cargo.lock, apps/promise.md, core/drag-and-drop.md, components.md
+
 ## [202] #336 — Promise: a picture in hand and a ground, in place of the layer stack (2026-11-10)
 What: Promise's piece is a ground (a clear canvas-sized layer) and at most one picture in hand over it; Import, Enter, a Commit button and Save merge the picture into the ground through Flatten image (blend and opacity baked, the overhang cropped), Delete throws it away, and Save writes one flat layer. The LAYERS list and Clip to canvas are gone. Closes #336.
 Where: feature/202-promise-hand-and-ground

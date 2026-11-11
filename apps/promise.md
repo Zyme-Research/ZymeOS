@@ -12,7 +12,7 @@ updated: 2026-11-10
 
 *Working title.*
 
-> **Unparked, 9 November 2026** (`decisions-log.md`). Promise is rebuilt as Z's companion: Z's identity with every non-destructive option taken out. §2–§5 are the new direction; §7 describes the app as shipped (0.14.0: no budgets since [201], a picture in hand over a ground since [202]) while the rest of the rebuild lands.
+> **Unparked, 9 November 2026** (`decisions-log.md`). Promise is rebuilt as Z's companion: Z's identity with every non-destructive option taken out. §2–§5 are the new direction; §7 describes the app as shipped (0.15.0: no budgets since [201], a picture in hand over a ground since [202], drops since [203]) while the rest of the rebuild lands.
 
 ## 1. Purpose
 
@@ -85,12 +85,12 @@ Z is the non-destructive workstation and Promise the destructive one; the two ar
 
 ## 7. MVP
 
-*The app as shipped (Promise 0.14.0, in `zyme-desktop`), partway through the rebuild of §2–§3: no stroke budgets ([201]), a picture in hand over a ground ([202]). Its canvas is `zyme-canvas` (`core/canvas.md`), on its `Unlimited` budget, undo off.*
+*The app as shipped (Promise 0.15.0, in `zyme-desktop`), partway through the rebuild of §2–§3: no stroke budgets ([201]), a picture in hand over a ground ([202]), drops ([203]). Its canvas is `zyme-canvas` (`core/canvas.md`), on its `Unlimited` budget, undo off.*
 
-A canvas, a picture in hand and a ground. Import drops a random image from the input folder into hand, committing the one there first. The six tools sit down the left and never run out. Enter commits, Delete throws away, and Save commits and writes one flat layer.
+A canvas, a picture in hand and a ground. Import drops a random image from the input folder into hand, committing the one there first; a picture dragged onto the canvas does the same where it's let go. The six tools sit down the left and never run out. Enter commits, Delete throws away, and Save commits and writes one flat layer.
 
 - **The window:** tools down the left as Z's tool bar has them, each tile its key large and its name small (V Move, B Blur, N Noise, E Erase, S Smudge, W Warp), never fading or disabled. The canvas in the middle. On the right, the tool's settings (size, softness, strength, blur's radius), then IN HAND: the picture's name, its five blend modes and its opacity (0–100, as Z's slider), or with nothing in hand a line saying the brushes work the ground. No layer list. Along the top: Import, Commit, the status line, Keys, Settings, New, Save, Save As. Commit is the commit's click until Z's window brings its menus ([204]), dimmed with nothing in hand.
-- **The hand and the ground:** the piece holds two layers at most. The ground is a plain `zyme-canvas` layer, the canvas's size, named Ground, clear in a new piece and always at the bottom; the picture in hand is the layer over it, and the one worked on. A commit is the canvas's Flatten image (`Merge::Flatten`): the picture goes into the ground through `zyme-format`'s compositing, its blend mode and opacity baked, and what hung off the canvas is gone. It happens on Enter, on Commit, on the next Import's arrival (a press still held then is let go first) and on Save. Delete (or Backspace) throws the picture in hand away. With nothing in hand Enter and Delete say so and do nothing, the brushes work the ground, and a Move or Warp press says "Nothing in hand to move." (or "to warp."). Nothing is undoable, the merge included. The status line says "Committed to the ground." at a commit and "Thrown away." at a throw.
+- **The hand and the ground:** the piece holds two layers at most. The ground is a plain `zyme-canvas` layer, the canvas's size, named Ground, clear in a new piece and always at the bottom; the picture in hand is the layer over it, and the one worked on. A commit is the canvas's Flatten image (`Merge::Flatten`): the picture goes into the ground through `zyme-format`'s compositing, its blend mode and opacity baked, and what hung off the canvas is gone. It happens on Enter, on Commit, on the next Import's arrival (a press still held then is let go first), on each drop's landing and on Save. Delete (or Backspace) throws the picture in hand away. With nothing in hand Enter and Delete say so and do nothing, the brushes work the ground, and a Move or Warp press says "Nothing in hand to move." (or "to warp."). Nothing is undoable, the merge included. The status line says "Committed to the ground." at a commit and "Thrown away." at a throw.
 - **The camera** (`core/app-feel.md` §3.1): the 1600 × 2000 canvas is a page on a dark pasteboard, and the camera moves the view, never the piece. Mod + scroll zooms toward the cursor (0.1× to 8×), Space or Mod + drag pans, 0 fits at 0.9 of the view. A soft clamp keeps 96 screen px of the canvas in view. A crop matte dims what hangs off, and the picture in hand's pixels past the edge are hidden: the commit crops them. There's no Clip to canvas (C, its button and `promise.json`'s key are gone).
 - **Brush size** in screen pixels, 6–300: the slider, `[ ]` (Shift ±10) and Shift + drag. The stroke keeps the settings of its press.
 - **Keys:** one dispatcher (`src/keys.rs` over `zyme_canvas::keys`), scoped panel → tool → window. Mod is Cmd on macOS, Ctrl elsewhere. Esc backs out one level and never marks. No key marks; New is click only. Hovers name each key; `?` opens the Keys sheet. Shift and Alt come from winit's modifiers or, on Qt, the window's key events, never Slint's `modifiers.shift`. *Under xkb's `shift:both_capslock_cancel` Shift's release never reaches Slint, so Slint's Shift stuck and every plain drag resized.*
@@ -98,6 +98,7 @@ A canvas, a picture in hand and a ground. Import drops a random image from the i
 - **Warp:** a 3 × 3 Catmull-Rom lattice on the picture in hand, previewed at display scale and committed once at full resolution. The picture keeps its lattice between drags, in memory only, and every drag renders from the source, so drags never resample a resample. Anything else that changes the pixels ends it, a commit included.
 - **Move** moves and resizes the picture in hand, free: eight handles (a corner free, Shift keeps the aspect, an edge one axis), previewed at display scale and resampled once at the release. Esc puts it back.
 - **Import** (I) draws blind from the input folder through `zyme-io`: no repeats until every picture has come once, `.zyme` pieces flattened, `.zb` skipped, lineage the file's path (on the picture in hand only: a commit drops it). It lands in hand fitted within 65% of the canvas and centred. As many as you like; only a picture still being read holds the next one back.
+- **Drops** ([203]): image files dragged onto the canvas from Files, the desktop or another program land as Z's do ([116], `core/drag-and-drop.md`): `CanvasState.takes-drops` on, the files read and fitted on a thread (`piece::read_dropped`, a `.zyme` flattened), each within 65% of the canvas, centred on the drop point, its path its `derived_from`. Always a copy. A drop is an import: in the order dropped, each lands in hand committing the one before, so the last is in hand and the rest are in the ground. Files Promise can't open are skipped and counted ("Skipped 2 files Promise can't open."); none lands during a press ("Nothing added: let go of the canvas first."). Nothing drags out of Promise.
 - **Settings:** Input and Output folder, each with Choose…, writing `io.json` at once and following it within a second. A missing input draws from `~/Zyme` and says so.
 - **Saving:** Save (Mod + S) commits, then asks once, offering `untitled.zyme` in the output folder, then saves in place; Save As (Mod + Shift + S) commits and always asks, and the new piece's `derived_from` names the bundle it was saved from. The `.zyme` is one layer, the ground, with no `derived_from` of its own until the lineage rumination ([209]) settles it. Neither works while a press is held. Saving over a bundle writes beside it and swaps it in. New asks twice on an unsaved piece, and clears only the piece, to a clear ground.
 - **Redraws:** only the area a gesture changed is flattened again. The ground is flattened once at the press and held, so moving the picture in hand composites one layer per frame.
@@ -108,6 +109,7 @@ A canvas, a picture in hand and a ground. Import drops a random image from the i
 - The MVP: six tools with budgets, blind import, layers, blend modes, `.zyme` save (14 October 2026).
 - No stroke budgets, no fading buttons: every tool and Import without limit, the tool bar as Z's (#335, [201], 0.13.0).
 - A picture in hand and a ground, in place of the layer stack: Import, Enter, Commit and Save commit, Delete throws away, the edge crops, Clip to canvas gone (#336, [202], 0.14.0).
+- Pictures dropped onto the canvas land in hand at the drop point, each committing the one before (#337, [203], 0.15.0).
 - Settings for its input and output folders (#53, 0.4.0).
 - The camera: pasteboard, zoom, pan, crop matte (#92, [55], 0.5.0).
 - Brush size in screen pixels (#93, [56], 0.5.1).
@@ -134,11 +136,11 @@ A canvas, a picture in hand and a ground. Import drops a random image from the i
 - Shift pressed mid-resize takes effect at the next pointer move. Handles on a layer under about 28 px on screen overlap. No rotation (§4).
 - Blur's radius is still in canvas pixels. (Past 1× the canvas shows its pixels as squares since [178].)
 - A stroke started off the canvas can't reach past its edge. No reopening a saved piece.
-- Imports no longer cascade: each lands centred, since the one before is committed by then. Drops don't land yet ([204]'s rebuild).
+- Imports and drops no longer cascade: each lands centred (a drop on its drop point), since the one before is committed by then. Several files dropped at once commit all but the last at once, with no chance to place them one by one.
 - A commit flattens the whole canvas, not only where the picture in hand lies; it's untimed.
 - The winit Shift fix is an unstable Slint hook, so a Slint upgrade may need it adjusted.
 - Debug builds are slow: use `cargo run --release -p zyme-promise`.
-- Not clicked through by hand: the gestures were driven in tests and checked by eye.
+- Not clicked through by hand: the gestures and drops were driven in tests and checked by eye; no drop has been made from Files under Wayfire yet.
 
 ## 8. Connects to
 
