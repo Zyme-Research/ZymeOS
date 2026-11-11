@@ -7,7 +7,7 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZColourPicker, ZColourSwatch, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 
 export struct Area {
     id: string,
@@ -78,19 +78,21 @@ export struct SoundDevice {
     default: bool,
 }
 
-// A colour beside the Background page's hex field.
+// One of the Background page's curated colours.
 export struct Swatch {
     colour: color,
-    // "#1a1a1a", as the hex field writes it.
+    // "#1a1a1a", as the picker writes it.
     hex: string,
 }
 
 // One of the themes at the top of the Background page: its name, its
-// ground, and whether it's the theme now.
+// ground, and whether it's the theme now. Custom ([229]) is the last, its
+// colour the person's own, and opens the colour picker.
 export struct ThemeChoice {
     name: string,
     colour: color,
     current: bool,
+    custom: bool,
 }
 
 // A picture chosen before, to pick again: its name, its thumbnail (empty
@@ -499,17 +501,6 @@ component OnOff inherits HorizontalLayout {
     ZButton { text: "Off"; active: !root.on; clicked => { root.toggled(false); } }
 }
 
-// The hex field: it follows the colour Rust has (a swatch, a change made
-// elsewhere) and hands what's typed back on Enter.
-component HexField inherits ZField {
-    in property <string> hex;
-    init => { self.text = root.hex; }
-    changed hex => { self.text = root.hex; }
-    width: 96px;
-    mono: true;
-    placeholder: "#1a1a1a";  // text, not a colour: the ground as the hex field writes it
-}
-
 // A page taller than the window: it takes what's left of the column and
 // scrolls, by the wheel or a drag, with a bar at its right edge while
 // there's more than shows ([221]): a hairline track and a thumb as long as
@@ -565,24 +556,25 @@ component PageScroll inherits Rectangle {
 }
 
 // A theme to choose: its ground as a swatch, then its name, the current one
-// lit (ringed in ink, its button active).
+// lit (ringed in ink, its button active). Custom's swatch is marked as
+// opening the picker; `clicked` hands over where it should stand.
 component ThemeTile inherits HorizontalLayout {
     in property <ThemeChoice> theme;
-    callback clicked();
+    callback clicked(x: length, y: length);
     spacing: 8px;
-    Rectangle {
-        width: 26px;
-        height: 26px;
+    swatch := ZColourSwatch {
         y: 2px;
-        background: root.theme.colour;
-        border-width: root.theme.current ? 2px : Theme.hairline;
-        border-color: root.theme.current || swatch-touch.has-hover ? Theme.ink : Theme.line;
-        swatch-touch := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.clicked(); }
-        }
+        colour: root.theme.colour;
+        current: root.theme.current;
+        opens: root.theme.custom;
+        label: root.theme.name + " theme";
+        clicked(x, y) => { root.clicked(x, y); }
     }
-    ZButton { text: root.theme.name; active: root.theme.current; clicked => { root.clicked(); } }
+    ZButton {
+        text: root.theme.name;
+        active: root.theme.current;
+        clicked => { root.clicked(swatch.absolute-position.x, swatch.absolute-position.y + swatch.height); }
+    }
 }
 
 // The Pull server field: it follows the server Rust has saved and hands
@@ -853,19 +845,23 @@ export component App inherits AppWindow {
     // logo over it, on or off; a change that couldn't be saved; the
     // swatches; and the recent pictures.
     // Theme: the themes to choose from, the current one lit; a choice, by
-    // its place in the list.
+    // its place in the list (Custom last, [229]).
     in property <[ThemeChoice]> themes;
     callback theme-chosen(index: int);
-    // A colour of the person's own as the theme ([221]): the ground as the
-    // THEME row's hex field writes it, and what's typed there on Enter.
-    in property <string> theme-hex: "#1a1a1a";  // text, not a colour
+    // Custom's colour, which the picker starts from, and a colour picked
+    // for it as "#rrggbb" (Rust takes it if it's one).
+    in property <color> theme-custom: #2e5e3a;  // Custom's first colour, until Rust sets it
     callback theme-colour-chosen(text: string);
 
     in property <string> background-mode: "colour";
     in property <bool> background-logo: true;
     in property <string> background-fit: "fill";
-    in property <string> background-hex: "#1a1a1a";  // text, not a colour: the ground as the hex field writes it
+    in property <string> background-hex: "#1a1a1a";  // text, not a colour: the ground as the picker writes it
     in property <color> background-colour: Theme.ground;
+    // The colour is none of the swatches: the picker's swatch is lit.
+    in property <bool> background-own;
+    // The colour picker is open, on Custom's colour or the background's.
+    out property <bool> colour-picker-open: colour-picker.is-open;
     in property <string> background-picture;
     in property <string> background-notice;
     in property <[Swatch]> swatches;
@@ -1580,8 +1576,8 @@ export component App inherits AppWindow {
                     spacing: 12px;
                     alignment: start;
                     // The theme ([219]): the ground of every Zyme window, the
-                    // shell and the title bars; a shipped one, or any colour
-                    // typed in the hex field ([221]).
+                    // shell and the title bars; a shipped one, or Custom, a
+                    // colour from the picker ([229]).
                     HorizontalLayout {
                         spacing: 12px;
                         alignment: start;
@@ -1595,11 +1591,12 @@ export component App inherits AppWindow {
                         alignment: start;
                         for theme[index] in root.themes: ThemeTile {
                             theme: theme;
-                            clicked => { root.theme-chosen(index); }
-                        }
-                        HexField {
-                            hex: root.theme-hex;
-                            accepted(text) => { root.theme-colour-chosen(text); }
+                            clicked(x, y) => {
+                                root.theme-chosen(index);
+                                if theme.custom {
+                                    colour-picker.open("theme", x, y);
+                                }
+                            }
                         }
                     }
 
@@ -1655,24 +1652,21 @@ export component App inherits AppWindow {
                             label: "COLOUR";
                             HorizontalLayout {
                                 spacing: 6px;
-                                for swatch in root.swatches: Rectangle {
-                                    width: 26px;
-                                    height: 26px;
+                                for swatch in root.swatches: ZColourSwatch {
                                     y: 2px;
-                                    background: swatch.colour;
-                                    border-width: swatch.hex == root.background-hex ? 2px : Theme.hairline;
-                                    border-color: swatch.hex == root.background-hex || swatch-touch.has-hover ? Theme.ink : Theme.line;
-                                    accessible-role: button;
-                                    accessible-label: swatch.hex;
-                                    accessible-action-default => { root.background-colour-chosen(swatch.hex); }
-                                    swatch-touch := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.background-colour-chosen(swatch.hex); }
-                                    }
+                                    colour: swatch.colour;
+                                    current: swatch.hex == root.background-hex;
+                                    label: swatch.hex;
+                                    clicked => { root.background-colour-chosen(swatch.hex); }
                                 }
-                                HexField {
-                                    hex: root.background-hex;
-                                    accepted(text) => { root.background-colour-chosen(text); }
+                                // Any other colour, from the picker ([229]).
+                                ZColourSwatch {
+                                    y: 2px;
+                                    colour: root.background-colour;
+                                    current: root.background-own;
+                                    opens: true;
+                                    label: "Another colour";
+                                    clicked(x, y) => { colour-picker.open("background", x, y); }
                                 }
                             }
                         }
@@ -1975,6 +1969,22 @@ export component App inherits AppWindow {
                         value: row.value;
                     }
                 }
+            }
+        }
+    }
+
+    // The colour picker ([229]), for Custom's colour and the background's.
+    colour-picker := ZColourPicker {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        colour: self.target == "theme" ? root.theme-custom : root.background-colour;
+        chosen(target, hex) => {
+            if target == "theme" {
+                root.theme-colour-chosen(hex);
+            } else {
+                root.background-colour-chosen(hex);
             }
         }
     }

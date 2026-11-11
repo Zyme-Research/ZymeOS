@@ -1847,3 +1847,328 @@ export component ZShapesMenu inherits TouchArea {
         }
     }
 }
+
+// The colour maths ZColourPicker works in, as pure functions: hue (0–360),
+// saturation and lightness (0–1) to a colour, a colour back to them, and a
+// colour as "#rrggbb". HSL to RGB is CSS Color 4's; the channels round to
+// whole bytes, so a colour picked is exactly the hex it shows.
+global ColourRules {
+    pure function channel(hue: float, saturation: float, lightness: float, n: float) -> int {
+        let k = mod(n + hue / 30, 12);
+        let a = saturation * min(lightness, 1 - lightness);
+        round(255 * (lightness - a * max(-1, min(min(k - 3, 9 - k), 1))))
+    }
+
+    public pure function hsl(hue: float, saturation: float, lightness: float) -> color {
+        rgb(channel(hue, saturation, lightness, 0), channel(hue, saturation, lightness, 8),
+            channel(hue, saturation, lightness, 4))
+    }
+
+    public pure function hex(colour: color) -> string {
+        let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"];
+        "#" + digits[floor(colour.red / 16)] + digits[mod(colour.red, 16)]
+            + digits[floor(colour.green / 16)] + digits[mod(colour.green, 16)]
+            + digits[floor(colour.blue / 16)] + digits[mod(colour.blue, 16)]
+    }
+
+    pure function high(colour: color) -> float {
+        max(max(colour.red, colour.green), colour.blue) / 255
+    }
+
+    pure function low(colour: color) -> float {
+        min(min(colour.red, colour.green), colour.blue) / 255
+    }
+
+    public pure function lightness(colour: color) -> float {
+        (high(colour) + low(colour)) / 2
+    }
+
+    // 0 for a grey (and for black and white).
+    public pure function saturation(colour: color) -> float {
+        let spread = high(colour) - low(colour);
+        spread <= 0 ? 0 : spread / (1 - abs(2 * lightness(colour) - 1))
+    }
+
+    // -1 for a grey, which has none.
+    public pure function hue(colour: color) -> float {
+        let r = colour.red / 255;
+        let g = colour.green / 255;
+        let b = colour.blue / 255;
+        let spread = high(colour) - low(colour);
+        if spread <= 0 {
+            return -1;
+        }
+        if high(colour) == r {
+            return 60 * mod((g - b) / spread + 6, 6);
+        }
+        if high(colour) == g {
+            return 60 * ((b - r) / spread + 2);
+        }
+        60 * ((r - g) / spread + 4)
+    }
+}
+
+// A colour to choose, as a 26px swatch: ringed in ink while it's the one
+// chosen. With `opens`, a corner mark says a click opens ZColourPicker;
+// `clicked` hands over where the picker should stand, the swatch's bottom
+// left in window coordinates ([229]).
+export component ZColourSwatch inherits Rectangle {
+    in property <color> colour;
+    in property <bool> current;
+    in property <bool> opens;
+    in property <string> label;
+    callback clicked(x: length, y: length);
+
+    width: 26px;
+    height: 26px;
+    background: root.colour;
+    border-width: root.current ? 2px : Theme.hairline;
+    border-color: root.current || touch.has-hover ? Theme.ink : Theme.line;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(root.absolute-position.x, root.absolute-position.y + root.height); }
+
+    if root.opens: Path {
+        x: root.width - 9px;
+        y: root.height - 9px;
+        width: 7px;
+        height: 7px;
+        viewbox-width: 7;
+        viewbox-height: 7;
+        commands: "M 7 0 L 7 7 L 0 7 Z";
+        fill: Theme.ink;
+        stroke: Theme.ground;
+        stroke-width: 1px;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(root.absolute-position.x, root.absolute-position.y + root.height); }
+    }
+}
+
+// The colour picker ([229]): a small panel opened from a ZColourSwatch, with
+// a saturation and lightness square (saturation across, lightness up), a
+// hue strip under it, and the colour as hex beside a swatch of it, for an
+// exact value. Each updates the others. A drag in the square or the strip
+// shows at once in the panel and is chosen when it's let go, so the app
+// takes one colour per drag (Settings' theme rewrites the Wayfire config;
+// Viz makes each colour an undo step); hex typed is chosen on Enter.
+//
+// Like ZMenu it's an overlay: place it last in the window, filling it, so
+// it draws over everything. `open(target, x, y)` shows it at a swatch's
+// `clicked` point; `target` names what opened it, so one picker serves a
+// page of swatches. Bind `colour` to that target's colour as the app holds
+// it: the picker starts there, and after each choice it reads it again, so
+// hex the app turns down puts back the colour it has. A press outside or
+// Escape closes it, and every way of closing calls `closed`.
+export component ZColourPicker inherits Rectangle {
+    in property <color> colour;
+    out property <bool> is-open;
+    out property <string> target;
+    // The colour as picked so far.
+    out property <color> picked: ColourRules.hsl(root.hue, root.saturation, root.lightness);
+    callback chosen(target: string, hex: string);
+    callback closed();
+
+    property <float> hue;
+    property <float> saturation;
+    property <float> lightness;
+    property <length> at-x;
+    property <length> at-y;
+
+    public function open(target: string, x: length, y: length) {
+        root.target = target;
+        root.at-x = x - root.absolute-position.x;
+        root.at-y = y - root.absolute-position.y + 4px;
+        root.is-open = true;
+        root.take();
+    }
+
+    public function close() {
+        if root.is-open {
+            root.is-open = false;
+            root.closed();
+        }
+    }
+
+    // Reads `colour`: a grey keeps the hue it had, and black and white the
+    // saturation, so the square doesn't jump.
+    function take() {
+        let hue = ColourRules.hue(root.colour);
+        let lightness = ColourRules.lightness(root.colour);
+        if hue >= 0 {
+            root.hue = hue;
+        }
+        if lightness > 0 && lightness < 1 {
+            root.saturation = ColourRules.saturation(root.colour);
+        }
+        root.lightness = lightness;
+        field.text = ColourRules.hex(root.colour);
+        field.focus-input();
+    }
+
+    function choose() {
+        root.chosen(root.target, ColourRules.hex(root.picked));
+        root.take();
+    }
+
+    function set-square(x: length, y: length) {
+        root.saturation = clamp(x / square.width, 0, 1);
+        root.lightness = 1 - clamp(y / square.height, 0, 1);
+        field.text = ColourRules.hex(root.picked);
+    }
+
+    function set-hue(x: length) {
+        root.hue = 360 * clamp(x / strip.width, 0, 1);
+        field.text = ColourRules.hex(root.picked);
+    }
+
+    visible: root.is-open;
+
+    keys := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close();
+            }
+            accept
+        }
+
+        // A press anywhere outside the panel closes it, and goes no further.
+        TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    root.close();
+                }
+            }
+        }
+
+        panel := Rectangle {
+            // Under the swatch, or over it where it would leave the window.
+            x: clamp(root.at-x, 0, max(root.width - self.width, 0));
+            y: root.at-y + self.height > root.height ? max(0, root.at-y - self.height - 34px) : root.at-y;
+            width: 232px;
+            height: column.preferred-height;
+            background: Theme.ground;
+            border-width: Theme.hairline;
+            border-color: Theme.line;
+
+            // Presses on the panel stay on it.
+            TouchArea { }
+
+            column := VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                square := Rectangle {
+                    height: 144px;
+                    background: @linear-gradient(90deg, ColourRules.hsl(root.hue, 0, 0.5) 0%, ColourRules.hsl(root.hue, 1, 0.5) 100%);
+                    accessible-role: slider;
+                    accessible-label: "Saturation and lightness";
+                    accessible-value: round(root.saturation * 100) + "% saturation, " + round(root.lightness * 100) + "% lightness";
+                    // White over the top half and black over the bottom, so
+                    // each row is that lightness exactly.
+                    Rectangle {
+                        background: @linear-gradient(180deg, #ffffff 0%, #ffffff00 50%, #00000000 50%, #000000 100%);  // white and black, not Theme: HSL's own ends
+                    }
+                    Rectangle {
+                        x: root.saturation * parent.width - self.width / 2;
+                        y: (1 - root.lightness) * parent.height - self.height / 2;
+                        width: 11px;
+                        height: 11px;
+                        border-radius: 5.5px;
+                        border-width: 1px;
+                        border-color: #000000a0;  // black and white, not Theme: shows on any colour
+                        Rectangle {
+                            x: 1px;
+                            y: 1px;
+                            width: 9px;
+                            height: 9px;
+                            border-radius: 4.5px;
+                            border-width: 1.5px;
+                            border-color: #ffffffe0;  // black and white, not Theme: shows on any colour
+                        }
+                    }
+                    TouchArea {
+                        mouse-cursor: crosshair;
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.down {
+                                root.set-square(self.mouse-x, self.mouse-y);
+                            } else if event.kind == PointerEventKind.up {
+                                root.choose();
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                root.set-square(self.mouse-x, self.mouse-y);
+                            }
+                        }
+                    }
+                }
+
+                strip := Rectangle {
+                    height: 14px;
+                    // The hues, red round to red, not Theme: the strip is the hue itself.
+                    background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.667%, #00ff00 33.333%, #00ffff 50%, #0000ff 66.667%, #ff00ff 83.333%, #ff0000 100%);
+                    accessible-role: slider;
+                    accessible-label: "Hue";
+                    accessible-value: round(root.hue);
+                    Rectangle {
+                        x: root.hue / 360 * parent.width - self.width / 2;
+                        y: -2px;
+                        width: 5px;
+                        height: parent.height + 4px;
+                        border-width: 1px;
+                        border-color: #000000a0;  // black and white, not Theme: shows on any hue
+                        Rectangle {
+                            x: 1px;
+                            y: 1px;
+                            width: 3px;
+                            height: parent.height - 2px;
+                            border-width: 1px;
+                            border-color: #ffffffe0;  // black and white, not Theme: shows on any hue
+                        }
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.down {
+                                root.set-hue(self.mouse-x);
+                            } else if event.kind == PointerEventKind.up {
+                                root.choose();
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                root.set-hue(self.mouse-x);
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle {
+                        width: 26px;
+                        height: 26px;
+                        y: 2px;
+                        background: root.picked;
+                        border-width: Theme.hairline;
+                        border-color: Theme.line;
+                    }
+                    field := ZField {
+                        width: 96px;
+                        mono: true;
+                        placeholder: "#rrggbb";
+                        accepted(text) => {
+                            root.chosen(root.target, text);
+                            root.take();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

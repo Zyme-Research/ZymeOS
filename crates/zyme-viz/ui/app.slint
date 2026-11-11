@@ -11,7 +11,7 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZField, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem } from "@zyme/controls.slint";
+import { ZButton, ZColourPicker, ZColourSwatch, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem } from "@zyme/controls.slint";
 import { KeyPress, KeyRow, Node, TurnCursor, Grip } from "@zyme/canvas.slint";
 
 export { KeyPress, KeyRow, Node }
@@ -59,33 +59,29 @@ component HRule inherits Rectangle {
 // A colour offered for the board's background.
 export struct Swatch {
     colour: color,
-    // "#0e0e0f", as the hex field writes it.
+    // "#0e0e0f", as the picker writes it.
     hex: string,
 }
 
-// File ▸ Board settings…: the board's background (a hex field and the
-// swatches) and its grid. Every change applies at once (Rust makes it an
-// undo step); it isn't modal, and Esc or Close closes it.
+// File ▸ Board settings…: the board's background (the swatches, and any
+// other colour from `@zyme`'s colour picker, [229]) and its grid. Every
+// change applies at once (Rust makes it an undo step); it isn't modal, and
+// Esc or Close closes it.
 component BoardSettings inherits Rectangle {
     in property <string> hex;
+    in property <color> colour;
+    // The colour is none of the swatches: the picker's swatch is lit.
+    in property <bool> own;
     in property <int> grid;
     in property <[Swatch]> swatches;
-    // A colour typed or picked (Rust takes it if it's one).
+    // A swatch picked.
     callback background-chosen(string);
+    // The picker's swatch pressed: the picker opens there.
+    callback pick(x: length, y: length);
     callback grid-chosen(int);
     callback close();
     // Done with the panel's controls: the keys go back to the board.
     callback finished();
-
-    // The field follows the board's colour (a swatch, an undo), but not
-    // while it's being typed in: "#abc" is a colour on the way to "#abcdef".
-    property <bool> typing;
-    init => { field.text = root.hex; }
-    changed hex => {
-        if !root.typing {
-            field.text = root.hex;
-        }
-    }
 
     width: 264px;
     height: column.preferred-height;
@@ -108,38 +104,21 @@ component BoardSettings inherits Rectangle {
         HorizontalLayout {
             spacing: 6px;
             alignment: start;
-            for swatch in root.swatches: Rectangle {
-                width: 26px;
-                height: 26px;
-                background: swatch.colour;
-                border-width: swatch.hex == root.hex ? 2px : Theme.hairline;
-                border-color: swatch.hex == root.hex || touch.has-hover ? Theme.ink : Theme.line;
-                accessible-role: button;
-                accessible-label: swatch.hex;
-                touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.typing = false;
-                        root.background-chosen(swatch.hex);
-                        field.text = swatch.hex;
-                        root.finished();
-                    }
+            for swatch in root.swatches: ZColourSwatch {
+                colour: swatch.colour;
+                current: swatch.hex == root.hex;
+                label: swatch.hex;
+                clicked => {
+                    root.background-chosen(swatch.hex);
+                    root.finished();
                 }
             }
-        }
-        field := ZField {
-            mono: true;
-            placeholder: "#rrggbb";
-            edited(text) => {
-                root.typing = true;
-                root.background-chosen(text);
-            }
-            accepted(text) => {
-                // Taken or not, the field shows the board's colour after.
-                root.typing = false;
-                root.background-chosen(text);
-                self.text = root.hex;
-                root.finished();
+            ZColourSwatch {
+                colour: root.colour;
+                current: root.own;
+                opens: true;
+                label: "Another colour";
+                clicked(x, y) => { root.pick(x, y); }
             }
         }
         Label { text: "GRID"; }
@@ -208,7 +187,9 @@ export component App inherits AppWindow {
     // board view's pixels in its colour. The Board settings panel is open,
     // and the swatches it offers.
     in property <color> board-colour: Theme.pasteboard;
-    in property <string> background-hex: "#0e0e0e";  // text, not a colour: the default board (Grey's pasteboard) as the hex field writes it
+    in property <string> background-hex: "#0e0e0e";  // text, not a colour: the default board (Grey's pasteboard) as the picker writes it
+    // The board's colour is none of the swatches.
+    in property <bool> background-own;
     in property <int> grid;
     in property <color> grid-colour;
     in property <string> grid-commands;
@@ -242,8 +223,8 @@ export component App inherits AppWindow {
     callback files-dropped(float, float, data-transfer);
     // A menu item (the menu bar's or the right-click menu's), by its id.
     callback menu-chosen(string);
-    // The Board settings panel: a background typed or picked (taken if
-    // it's a colour), a grid chosen, Close.
+    // The Board settings panel: a background picked, from a swatch or the
+    // colour picker (taken if it's a colour), a grid chosen, Close.
     callback background-chosen(string);
     callback grid-chosen(int);
     callback settings-closed();
@@ -500,9 +481,12 @@ export component App inherits AppWindow {
             x: parent.width - self.width - 16px;
             y: 44px + Theme.hairline + 16px;
             hex: root.background-hex;
+            colour: root.board-colour;
+            own: root.background-own;
             grid: root.grid;
             swatches: root.swatches;
             background-chosen(text) => { root.background-chosen(text); }
+            pick(x, y) => { board-picker.open("board", x, y); }
             grid-chosen(index) => { root.grid-chosen(index); }
             close => { root.settings-closed(); keys.focus(); }
             finished => { keys.focus(); }
@@ -516,6 +500,16 @@ export component App inherits AppWindow {
             note: "New has no key: it ends the board, and asks twice if it isn't saved. Esc or a click closes this.";
             closed => { root.keys-open = false; keys.focus(); }
         }
+    }
+
+    // The colour picker ([229]), from the Board settings panel's last
+    // swatch: the board's background, one undo step a colour.
+    board-picker := ZColourPicker {
+        width: parent.width;
+        height: parent.height;
+        colour: root.board-colour;
+        chosen(target, hex) => { root.background-chosen(hex); }
+        closed => { keys.focus(); }
     }
 
     // The right-click menu: on the board, what Edit and Arrange can do now.

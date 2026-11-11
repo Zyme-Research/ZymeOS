@@ -1348,25 +1348,156 @@ mod background {
         let app = opened();
         let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
         attach(&app, Rc::clone(&page));
-        assert_eq!(app.get_theme_hex(), "#1a1a1a", "Grey's, absent");
+        let custom = |app: &App| app.get_themes().row_data(theme::CUSTOM_INDEX).expect("Custom");
+        assert_eq!(app.get_theme_custom(), slint::Color::from_rgb_u8(0x2e, 0x5e, 0x3a), "Custom's first colour");
 
-        app.invoke_theme_colour_chosen("#2E5E3A".into());
-        let green = slint::Color::from_rgb_u8(0x2e, 0x5e, 0x3a);
+        app.invoke_theme_colour_chosen("#8A3B2E".into());
+        let rust = slint::Color::from_rgb_u8(0x8a, 0x3b, 0x2e);
         let stored: Theme = scratch.store().read().expect("read").area(theme::AREA);
-        assert_eq!(stored.ground.as_deref(), Some("#2e5e3a"), "the ground, as a shipped one is stored");
-        assert_eq!(app.global::<crate::Theme>().get_ground(), green, "Settings itself is green now");
-        assert_eq!(app.get_theme_hex(), "#2e5e3a");
-        assert!(app.get_themes().iter().all(|t| !t.current), "no shipped theme lit");
-        assert_eq!(app.get_background_hex(), "#2e5e3a", "the plain background follows it");
+        assert_eq!(stored.ground.as_deref(), Some("#8a3b2e"), "the ground, as a shipped one is stored");
+        assert_eq!(stored.custom.as_deref(), Some("#8a3b2e"), "and kept as Custom's");
+        assert_eq!(app.global::<crate::Theme>().get_ground(), rust, "Settings itself is that colour now");
+        assert_eq!(app.get_theme_custom(), rust);
+        assert!(custom(&app).current && custom(&app).colour == rust, "Custom lit, in its colour");
+        assert!(app.get_themes().iter().filter(|t| t.current).count() == 1, "and nothing else");
+        assert_eq!(app.get_background_hex(), "#8a3b2e", "the plain background follows it");
         // An app opened afterwards reads it as zyme_app::init does.
         let file = scratch.store().file().to_owned();
-        assert_eq!(zyme_app::theme::stored_ground(&file), Some(green));
+        assert_eq!(zyme_app::theme::stored_ground(&file), Some(rust));
 
-        app.invoke_theme_colour_chosen("greenish".into());
-        assert_eq!(app.get_theme_hex(), "#2e5e3a", "not a colour: nothing changes");
-        // A shipped one typed in is that theme, lit.
+        app.invoke_theme_colour_chosen("reddish".into());
+        assert_eq!(app.get_theme_custom(), rust, "not a colour: nothing changes");
+
+        // Grey and Research blue are there, unchanged, and Custom comes back.
+        app.invoke_theme_chosen(0);
+        assert_eq!(app.global::<crate::Theme>().get_ground(), slint::Color::from_rgb_u8(0x1a, 0x1a, 0x1a));
+        assert!(!custom(&app).current && custom(&app).colour == rust, "Custom kept, unlit");
+        app.invoke_theme_chosen(1);
+        assert_eq!(app.global::<crate::Theme>().get_ground(), slint::Color::from_rgb_u8(0x00, 0x47, 0xab));
+        let shipped: Vec<_> = app.get_themes().iter().map(|t| (t.name.to_string(), t.colour)).collect();
+        assert_eq!(
+            shipped[..2],
+            [
+                ("Grey".to_owned(), slint::Color::from_rgb_u8(0x1a, 0x1a, 0x1a)),
+                ("Research blue".to_owned(), slint::Color::from_rgb_u8(0x00, 0x47, 0xab))
+            ]
+        );
+        app.invoke_theme_chosen(i32::try_from(theme::CUSTOM_INDEX).expect("small"));
+        assert_eq!(app.global::<crate::Theme>().get_ground(), rust, "Custom as it was left");
+        assert_eq!(zyme_app::theme::stored_ground(&file), Some(rust));
+        // A shipped one picked is that theme, lit.
         app.invoke_theme_colour_chosen("#0047ab".into());
         assert!(app.get_themes().row_data(1).is_some_and(|t| t.current));
+    }
+
+    #[test]
+    fn the_colour_picker_sets_a_colour_by_dragging_and_by_hex() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::platform::{Key, PointerEventButton, WindowEvent};
+        use zyme_settings::theme::{self, Theme};
+
+        let scratch = Scratch::new("picker");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        app.window().set_size(slint::LogicalSize::new(760.0, 460.0));
+        app.show().expect("show");
+        let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+
+        let send = |event| app.window().dispatch_event(event);
+        let button = PointerEventButton::Left;
+        let centre = |element: &ElementHandle| {
+            let (at, size) = (element.absolute_position(), element.size());
+            slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+        };
+        let click = |position| {
+            send(WindowEvent::PointerPressed { position, button });
+            send(WindowEvent::PointerReleased { position, button });
+        };
+        let find = |label: &str| ElementHandle::find_by_accessible_label(&app, label).next().expect(label);
+        let ground = || {
+            let stored: Theme = scratch.store().read().expect("read").area(theme::AREA);
+            stored.ground
+        };
+        let shown = |label: &str| find(label).accessible_value().unwrap_or_default().to_string();
+        let open = || app.get_colour_picker_open();
+
+        // Custom's swatch chooses Custom, at its first colour, and opens
+        // the picker there.
+        assert!(!open());
+        click(centre(&find("Custom theme")));
+        assert!(open(), "the picker opened");
+        assert_eq!(ground().as_deref(), Some("#2e5e3a"));
+        assert_eq!(shown("Hue"), "135");
+
+        // A drag along the hue strip, past its left end: red's hue, taken
+        // when it's let go.
+        let strip = find("Hue");
+        let (at, size) = (strip.absolute_position(), strip.size());
+        let y = at.y + size.height / 2.0;
+        send(WindowEvent::PointerPressed { position: centre(&strip), button });
+        send(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(at.x - 40.0, y) });
+        assert_eq!(shown("Hue"), "0");
+        assert_eq!(ground().as_deref(), Some("#2e5e3a"), "nothing taken mid-drag");
+        send(WindowEvent::PointerReleased { position: slint::LogicalPosition::new(at.x - 40.0, y), button });
+        assert_eq!(ground().as_deref(), Some("#5e2e2e"), "the same saturation and lightness, red's hue");
+
+        // A drag in the square to its right edge, half way down: full
+        // saturation, half lightness, pure red.
+        let square = find("Saturation and lightness");
+        let (at, size) = (square.absolute_position(), square.size());
+        let middle = slint::LogicalPosition::new(at.x + size.width + 30.0, at.y + size.height / 2.0);
+        send(WindowEvent::PointerPressed { position: centre(&square), button });
+        send(WindowEvent::PointerMoved { position: middle });
+        send(WindowEvent::PointerReleased { position: middle, button });
+        assert_eq!(ground().as_deref(), Some("#ff0000"));
+        assert_eq!(shown("Saturation and lightness"), "100% saturation, 50% lightness");
+        assert_eq!(app.global::<crate::Theme>().get_ground(), slint::Color::from_rgb_u8(0xff, 0, 0));
+
+        // A third of the way along the strip: green.
+        let strip = find("Hue");
+        let (at, size) = (strip.absolute_position(), strip.size());
+        let third = slint::LogicalPosition::new(at.x + size.width / 3.0, at.y + size.height / 2.0);
+        click(third);
+        assert_eq!((ground().as_deref(), shown("Hue").as_str()), (Some("#00ff00"), "120"));
+
+        // Hex typed over the field (selected after each choice) and Enter:
+        // the square and the strip move to it.
+        for text in ["#", "3", "3", "6", "6", "9", "9"] {
+            send(WindowEvent::KeyPressed { text: text.into() });
+            send(WindowEvent::KeyReleased { text: text.into() });
+        }
+        send(WindowEvent::KeyPressed { text: Key::Return.into() });
+        send(WindowEvent::KeyReleased { text: Key::Return.into() });
+        assert_eq!(ground().as_deref(), Some("#336699"));
+        assert_eq!(shown("Hue"), "210");
+        assert_eq!(shown("Saturation and lightness"), "50% saturation, 40% lightness");
+        assert!(app.get_themes().row_data(theme::CUSTOM_INDEX).is_some_and(|t| t.current));
+
+        // Escape closes it; the background's own swatch opens it on the
+        // background's colour, and what's picked there is the background's.
+        send(WindowEvent::KeyPressed { text: Key::Escape.into() });
+        send(WindowEvent::KeyReleased { text: Key::Escape.into() });
+        assert!(!open(), "Escape closed it");
+        assert!(!app.get_background_own(), "the background follows the theme: its first swatch");
+        click(centre(&find("Another colour")));
+        assert!(open());
+        assert_eq!(shown("Hue"), "210", "the background's colour, the theme's ground");
+        let square = find("Saturation and lightness");
+        let (at, size) = (square.absolute_position(), square.size());
+        let bottom = slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height + 30.0);
+        send(WindowEvent::PointerPressed { position: centre(&square), button });
+        send(WindowEvent::PointerMoved { position: bottom });
+        send(WindowEvent::PointerReleased { position: bottom, button });
+        assert_eq!(scratch.stored().hex(GROUND), "#000000", "lightness 0 is black");
+        assert_eq!(ground().as_deref(), Some("#336699"), "the theme is left alone");
+        assert!(app.get_background_own(), "a colour of its own, the picker's swatch lit");
+
+        // A press outside closes it.
+        click(slint::LogicalPosition::new(5.0, 450.0));
+        assert!(!open());
+        app.hide().expect("hide");
     }
 
     #[test]
@@ -1418,7 +1549,11 @@ mod background {
         attach(&app, Rc::clone(&page));
         let blue = slint::Color::from_rgb_u8(0x00, 0x47, 0xab);
         let names: Vec<_> = app.get_themes().iter().map(|t| (t.name.to_string(), t.current)).collect();
-        assert_eq!(names, [("Grey".to_owned(), true), ("Research blue".to_owned(), false)], "absent is Grey");
+        assert_eq!(
+            names,
+            [("Grey".to_owned(), true), ("Research blue".to_owned(), false), ("Custom".to_owned(), false)],
+            "absent is Grey"
+        );
         assert_eq!(app.global::<crate::Theme>().get_ground(), slint::Color::from_rgb_u8(0x1a, 0x1a, 0x1a));
 
         app.invoke_theme_chosen(1);

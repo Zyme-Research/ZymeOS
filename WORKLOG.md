@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [229] #396 — Settings: Custom as a third theme, and an XY colour picker wherever a colour is chosen (2026-11-11)
+What: THEME is Grey, Research blue and Custom (a colour of one's own, remembered in `theme.custom`); `@zyme` gains `ZColourSwatch` and `ZColourPicker` (saturation and lightness square, hue strip, hex), used for Custom, Settings' background colour and Viz's board colour. The bare hex fields are gone.
+Where: feature/229-custom-theme-colour-picker
+Choices:
+- A drag is taken when it's let go, hex on Enter: one store write (and one Wayfire config) per drag in Settings, one undo step per colour in Viz. The picker previews the drag in its own swatch and hex meanwhile.
+- The store keeps `ground` as everyone reads it and adds `custom`, written once a colour is picked; Custom is lit whenever the ground is none of the shipped ones, so a [221] hand-typed ground reads as Custom at that colour. Custom's first colour is `#2e5e3a` (the dark green [221]'s tests used).
+- The picker is an overlay like `ZMenu` (no `PopupWindow`), one per window, told which swatch opened it; the colour maths (HSL to RGB, back, and hex) is a Slint global, so no app wires Rust for it, and hex typed goes to the app, which already parses it. Panel 232 px: a 208 × 144 square, a 14 px strip, a swatch and the hex field, focused and selected after each choice.
+- Curated swatches stay, then a seventh `ZColourSwatch` marked in its corner, lit when the colour is none of them (in Viz only once the board has a colour of its own). Viz's build now emits Slint debug info in debug builds, as Settings' does, so its test can find the picker.
+- Versions: zyme-app 0.23.0 -> 0.24.0, zyme-settings 0.14.0 -> 0.15.0, zyme-viz 0.4.0 -> 0.5.0. Driven headless only: not looked at in a live window.
+Files: crates/zyme-app/{Cargo.toml,ui/controls.slint}, crates/zyme-settings/{Cargo.toml,src/theme.rs,src/background_page.rs,src/tests.rs,ui/app.slint}, crates/zyme-viz/{Cargo.toml,build.rs,src/main.rs,src/tests.rs,ui/app.slint}, Cargo.lock, apps/settings.md, apps/viz.md, core/app-feel.md, components.md
+
 ## [228] #395 — Viz and Look: a .zyme piece shows as its canvas, flattened and cropped, like a PNG (2026-11-11)
 What: Viz marks the boards it saves (`"board": {}` at the default look) and opens any other `.zyme` as one picture, flattened and cropped to its canvas, on a new untitled board; drops already read flat. Look and Files' thumbnails were already cropped, now with tests.
 Where: fix/228-viz-flat-zyme

@@ -1,8 +1,8 @@
 //! The Background page ([147], on every platform): the theme first ([219]),
-//! Grey, Research blue or a colour of the person's own from its hex field
-//! ([221]), the ground every Zyme window, the shell and the title bars
-//! take; then a plain colour from the
-//! hex field or a swatch (the theme's ground until one is chosen), or a
+//! Grey, Research blue or Custom, a colour of the person's own from
+//! `@zyme`'s colour picker ([229]), the ground every Zyme window, the shell
+//! and the title bars take; then a plain colour from a swatch or the
+//! picker (the theme's ground until one is chosen), or a
 //! picture chosen through Zyme's file browser (`zyme_app::pick_file`,
 //! which starts in `~/Zyme`) and fitted as Fill, Fit, Centre or Tile; and
 //! the Logo switch, Zyme OS's logo centred over either ([217]), Small,
@@ -27,7 +27,7 @@ use std::sync::mpsc;
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use zyme_settings::Store;
 use zyme_settings::background::{AREA, Background, Fit, Kind, LogoSize, Rgb, hex, parse_hex};
-use zyme_settings::theme::{self, THEMES, Theme};
+use zyme_settings::theme::{self, CUSTOM, CUSTOM_INDEX, THEMES, Theme};
 
 use crate::{App, RecentPicture, Swatch, ThemeChoice};
 
@@ -99,19 +99,26 @@ impl Page {
         }
     }
 
-    /// One of the themes ([`THEMES`]), by its place in the list.
+    /// One of the themes ([`THEMES`]), by its place in the list, or
+    /// Custom ([`CUSTOM_INDEX`]) at its colour as last left.
     pub fn theme(&mut self, index: usize) -> io::Result<()> {
-        let Some(scheme) = THEMES.get(index) else { return Ok(()) };
+        let choose = |theme: &mut Theme| match THEMES.get(index) {
+            Some(scheme) => theme.choose(scheme),
+            None => theme.choose_custom(),
+        };
+        if index > CUSTOM_INDEX {
+            return Ok(());
+        }
         if self.store.is_none() {
-            self.theme.choose(scheme);
-        } else if let Some(theme) = self.write(theme::AREA, "theme", |theme: &mut Theme| theme.choose(scheme))? {
+            choose(&mut self.theme);
+        } else if let Some(theme) = self.write(theme::AREA, "theme", choose)? {
             self.theme = theme;
         }
         Ok(())
     }
 
-    /// A colour of the person's own as the theme, as typed in the THEME
-    /// row's hex field; text that isn't a colour changes nothing.
+    /// A colour of the person's own as the theme, Custom's from now on, as
+    /// the picker gives it; text that isn't a colour changes nothing.
     pub fn theme_hex(&mut self, text: &str) -> io::Result<bool> {
         if parse_hex(text).is_none() {
             return Ok(false);
@@ -147,7 +154,8 @@ impl Page {
         self.pick(&path)
     }
 
-    /// The colour typed or picked; text that isn't a colour changes nothing.
+    /// The colour picked, from a swatch or the picker; text that isn't a
+    /// colour changes nothing.
     pub fn colour(&mut self, text: &str) -> io::Result<bool> {
         let Some(rgb) = parse_hex(text) else { return Ok(false) };
         let ground = self.ground();
@@ -187,16 +195,18 @@ pub fn swatches(ground: Rgb) -> Vec<Swatch> {
         .collect()
 }
 
-/// The themes as the page draws them, the current one lit.
+/// The themes as the page draws them, Custom last, the current one lit.
 pub fn themes(page: &Page) -> Vec<ThemeChoice> {
     let current = page.theme.current();
-    THEMES
-        .iter()
+    let shipped = THEMES.iter().map(|scheme| (scheme.name, scheme.ground, false));
+    shipped
+        .chain([(CUSTOM, page.theme.custom(), true)])
         .enumerate()
-        .map(|(index, scheme)| ThemeChoice {
-            name: scheme.name.into(),
-            colour: colour(scheme.ground),
-            current: current == Some(index),
+        .map(|(index, (name, ground, custom))| ThemeChoice {
+            name: name.into(),
+            colour: colour(ground),
+            current: current == index,
+            custom,
         })
         .collect()
 }
@@ -244,13 +254,16 @@ pub fn show(app: &App, page: &Page, thumbs: &Thumbs) {
     // Settings' own window takes the theme at once.
     app.global::<crate::Theme>().set_ground(colour(ground));
     app.set_themes(ModelRc::new(VecModel::from(themes(page))));
-    app.set_theme_hex(hex(ground).into());
-    app.set_swatches(ModelRc::new(VecModel::from(swatches(ground))));
+    app.set_theme_custom(colour(page.theme.custom()));
+    let shown = page.background.hex(ground);
+    let swatches = swatches(ground);
+    app.set_background_own(swatches.iter().all(|swatch| swatch.hex != shown.as_str()));
+    app.set_swatches(ModelRc::new(VecModel::from(swatches)));
     app.set_background_mode(page.mode().into());
     app.set_background_fit(page.background.fit.name().into());
     app.set_background_logo(page.background.logo);
     app.set_background_logo_size(page.background.logo_size.name().into());
-    app.set_background_hex(page.background.hex(ground).into());
+    app.set_background_hex(shown.into());
     app.set_background_colour(colour(page.background.rgb(ground)));
     app.set_background_picture(
         page.background.picture.as_ref().map(|path| path.display().to_string()).unwrap_or_default().into(),

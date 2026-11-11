@@ -221,6 +221,61 @@ fn a_saved_board_opens_again_exactly_as_it_was_left() {
 }
 
 #[test]
+fn the_board_colour_is_picked_in_the_colour_picker() {
+    use i_slint_backend_testing::ElementHandle;
+    let scratch = Scratch::new("picker");
+    let red = scratch.picture("red.png", 40, 40, [200, 0, 0, 255]);
+    let (app, viz) = window(&scratch);
+    app.show().expect("show");
+    app.invoke_files_dropped(500.0, 400.0, carrying(vec![red]));
+    app.invoke_menu_chosen("file.board-settings".into());
+    let send = |event| app.window().dispatch_event(event);
+    let button = PointerEventButton::Left;
+    let find = |label: &str| ElementHandle::find_by_accessible_label(&app, label).next().expect(label);
+    let centre = |element: &ElementHandle| {
+        let (at, size) = (element.absolute_position(), element.size());
+        LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+    };
+    let click = |position| {
+        send(WindowEvent::PointerPressed { position, button });
+        send(WindowEvent::PointerReleased { position, button });
+    };
+    assert!(!app.get_background_own(), "the theme's pasteboard, no colour of its own");
+
+    // The panel's last swatch opens the picker on the board's colour; hex
+    // typed over its field and Enter is the board's, one undo step.
+    click(centre(&find("Another colour")));
+    for text in ["#", "4", "0", "6", "0", "8", "0"] {
+        key(&app, text);
+    }
+    key(&app, char::from(Key::Return));
+    assert_eq!(app.get_background_hex(), "#406080");
+    assert!(app.get_background_own(), "none of the swatches: the picker's swatch lit");
+    assert_eq!(find("Hue").accessible_value().as_deref(), Some("210"));
+
+    // A drag in the square, to its top: white, taken when it's let go.
+    let square = find("Saturation and lightness");
+    let (at, size) = (square.absolute_position(), square.size());
+    let top = LogicalPosition::new(at.x + size.width / 2.0, at.y - 30.0);
+    send(WindowEvent::PointerPressed { position: centre(&square), button });
+    send(WindowEvent::PointerMoved { position: top });
+    assert_eq!(app.get_background_hex(), "#406080", "not yet");
+    send(WindowEvent::PointerReleased { position: top, button });
+    assert_eq!(app.get_board_colour(), slint::Color::from_rgb_u8(0xff, 0xff, 0xff));
+
+    // Escape closes the picker and gives the board its keys: Mod + Z takes
+    // the drag's colour back, then the typed one.
+    key(&app, char::from(Key::Escape));
+    assert!(app.get_settings_open(), "the panel stays: Escape was the picker's");
+    command(&app, "z");
+    assert_eq!(app.get_background_hex(), "#406080");
+    command(&app, "z");
+    assert!(!app.get_background_own());
+    assert!(viz.borrow().board.look().background.is_none(), "back to no colour of its own");
+    app.hide().expect("hide");
+}
+
+#[test]
 fn board_settings_are_saved_with_the_board_and_other_boards_keep_theirs() {
     let scratch = Scratch::new("look");
     let red = scratch.picture("red.png", 40, 40, [200, 0, 0, 255]);

@@ -409,6 +409,8 @@ fn present(app: &App, viz: &Viz) {
     let [r, g, b] = background;
     app.set_board_colour(slint::Color::from_rgb_u8(r, g, b));
     app.set_background_hex(look::hex(background).into());
+    // A colour chosen that's none of the swatches: the picker's swatch lit.
+    app.set_background_own(look.background.is_some_and(|rgb| !look::SWATCHES.contains(&rgb)));
     app.set_grid(look.grid().index());
     let [r, g, b, a] = look::grid_colour(background, look.grid());
     app.set_grid_colour(slint::Color::from_argb_u8(a, r, g, b));
