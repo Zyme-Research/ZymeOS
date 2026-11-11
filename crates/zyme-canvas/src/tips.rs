@@ -246,8 +246,9 @@ impl Brushes {
 }
 
 /// A grey thumbnail on screen, white the mask, its longer side `SIDE`
-/// (point-sampled up when the mask is smaller), as Z's shape thumbnails.
-fn thumb(mask: &GrayImage) -> Image {
+/// (point-sampled up when the mask is smaller): the Brushes menu's and the
+/// Shape picker's (`library`).
+pub(crate) fn thumb(mask: &GrayImage) -> Image {
     let (width, height) = mask.dimensions();
     let long = width.max(height).max(1) as f32;
     let side = |v: u32| ((v as f32 * SIDE as f32 / long).round() as u32).clamp(1, SIDE);

@@ -19,6 +19,13 @@
 //!
 //! Export picture as PNG ([224]) is Z's Export layer as PNG and its key,
 //! Mod + Alt + Shift + W: Promise's one Alt key, as it is Z's.
+//!
+//! Shape ([225]) is Z's U, and Enter with a shape placed commits it to the
+//! selection (Shift adds, Mod subtracts, both intersect), Z's `keys::place`.
+//! Enter means two things, kept apart by scope as Z keeps them: a placed
+//! shape is the tool's, so the tool scope takes Enter for it before the
+//! window's Enter, which commits the picture in hand, is reached; one
+//! press never does both. With nothing placed Enter commits, as before.
 
 use slint::platform::Key;
 use zyme_canvas::SelectKey;
@@ -59,6 +66,9 @@ pub struct Context {
     /// Something is selected, so Delete clears it rather than throwing the
     /// picture in hand away.
     pub selected: bool,
+    /// A shape is placed with Shape ([225], `Canvas::placed`), so Enter
+    /// commits it to the selection, not the picture to the ground.
+    pub placed: bool,
 }
 
 /// What a key asks for.
@@ -176,12 +186,15 @@ fn alt(press: &KeyPress) -> Option<Action> {
 }
 
 /// The tool in hand: the canvas's Esc and size keys, Enter closing a
-/// polygon or magnetic lasso, and Backspace taking its last corner or
-/// anchor off.
+/// polygon or magnetic lasso, Backspace taking its last corner or anchor
+/// off, and Enter (with Shift or Mod) committing a placed shape to the
+/// selection ([225], Z's): taken here, so it never reaches the window's
+/// Enter, which commits the picture in hand.
 fn tool(press: &KeyPress, context: &Context) -> Option<Action> {
     keys::gesture(press, context.pressing, context.brush)
         .or_else(|| keys::outline(press, context.tracing))
         .or_else(|| keys::anchors(press, context.anchoring))
+        .or_else(|| keys::place(press, context.placed))
         .map(Action::Canvas)
 }
 
@@ -277,6 +290,7 @@ pub fn sheet() -> Vec<(String, String)> {
         row("Shift+F6", "Feather the selection"),
     ]);
     rows.extend(keys::outline_sheet());
+    rows.extend(keys::shape_sheet());
     rows.push(row("H", "Flip the picture in hand horizontal"));
     rows.push(row("Shift+H", "Flip the picture in hand vertical"));
     rows.extend(keys::sheet());
@@ -296,7 +310,7 @@ pub fn sheet() -> Vec<(String, String)> {
         row("F10", "The menu bar"),
         row(
             "Esc",
-            "Close a panel, cancel an Image sheet, back out of an ADJUST drag, or abandon a press that hasn't marked",
+            "Close a panel, cancel an Image sheet, back out of an ADJUST drag, drop a placed shape, or abandon a press that hasn't marked",
         ),
         row("?", "These keys"),
     ]);
@@ -497,6 +511,32 @@ mod tests {
             assert!(rows.iter().any(|(each, _)| each == keys), "{keys}");
         }
         assert!(!rows.iter().any(|(each, _)| each == &format!("{MOD}+J")));
+    }
+
+    /// Shape ([225]): U takes it up; with a shape placed Enter commits it to
+    /// the selection as the modifiers say and never the picture in hand,
+    /// which Enter commits again once nothing is placed.
+    #[test]
+    fn enter_commits_a_placed_shape_before_the_picture() {
+        assert_eq!(dispatch(&press("u"), Context::default()), Some(Action::Tool(Tool::Shape)));
+        let enter = press(&char::from(Key::Return).to_string());
+        let placed = Context { placed: true, pressing: true, ..Context::default() };
+        let place = |how| Some(Action::Canvas(CanvasKey::Place(how)));
+        assert_eq!(dispatch(&enter, placed), place(zyme_canvas::Combine::Replace));
+        assert_eq!(dispatch(&KeyPress { shift: true, ..enter.clone() }, placed), place(zyme_canvas::Combine::Add));
+        assert_eq!(
+            dispatch(&KeyPress { command: true, ..enter.clone() }, placed),
+            place(zyme_canvas::Combine::Subtract)
+        );
+        assert_eq!(dispatch(&escape(), placed), Some(Action::Canvas(CanvasKey::BackOut)), "Esc drops it");
+        assert_eq!(dispatch(&enter, Context::default()), Some(Action::Commit));
+        assert_eq!(
+            dispatch(&enter, Context { placed: true, sheet: true, ..Context::default() }),
+            Some(Action::Swallow)
+        );
+        let rows = sheet();
+        assert!(rows.iter().any(|(keys, what)| keys == "U" && what == "Shape"));
+        assert!(rows.iter().any(|(keys, _)| keys == "Shift+Enter"));
     }
 
     /// New's size sheet is modal ([223]): Esc closes it, and every other

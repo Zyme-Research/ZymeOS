@@ -7,6 +7,10 @@
 //! the options bar, each kind a tool of the canvas's of its own. On the bar,
 //! in the settings' TOOLBAR list and in `promise.json` it's one entry
 //! (`slot`), whatever kind is in hand.
+//!
+//! Shape ([225]) is Z's Shape on U ([88]), last on the bar as on Z's: a
+//! primitive or a `.zb` placed and committed to the selection, a cookie
+//! cutter for Select's Delete and Cut.
 
 use zyme_canvas::Kind;
 use zyme_canvas::select::{self, Member};
@@ -21,17 +25,28 @@ pub enum Tool {
     Warp,
     /// Select at one of its kinds ([208]).
     Select(Member),
+    /// Shape ([225]): a mask shape placed and committed to the selection.
+    Shape,
 }
 
 impl Tool {
-    /// The bar's entries, in its default order: Select last, after what
-    /// Promise had, as Z's Select sits after its brushes.
-    pub const ALL: [Tool; 7] =
-        [Tool::Move, Tool::Blur, Tool::Noise, Tool::Erase, Tool::Smudge, Tool::Warp, Tool::Select(select::DEFAULT)];
+    /// The bar's entries, in its default order: Select after what Promise
+    /// had, as Z's Select sits after its brushes, and Shape after it, last,
+    /// as on Z's.
+    pub const ALL: [Tool; 8] = [
+        Tool::Move,
+        Tool::Blur,
+        Tool::Noise,
+        Tool::Erase,
+        Tool::Smudge,
+        Tool::Warp,
+        Tool::Select(select::DEFAULT),
+        Tool::Shape,
+    ];
 
     /// The canvas's tools: the bar's, with every one of Select's kinds, so
     /// each keeps its own settings (Quick its size).
-    pub const CANVAS: [Tool; 13] = [
+    pub const CANVAS: [Tool; 14] = [
         Tool::Move,
         Tool::Blur,
         Tool::Noise,
@@ -45,6 +60,7 @@ impl Tool {
         Tool::Select(select::MEMBERS[4]),
         Tool::Select(select::MEMBERS[5]),
         Tool::Select(select::MEMBERS[6]),
+        Tool::Shape,
     ];
 
     pub fn from_index(index: i32) -> Option<Tool> {
@@ -68,10 +84,11 @@ impl Tool {
             Tool::Smudge => "Smudge",
             Tool::Warp => "Warp",
             Tool::Select(_) => "Select",
+            Tool::Shape => "Shape",
         }
     }
 
-    /// Its key, also shown on its button: Z's Q for Select.
+    /// Its key, also shown on its button: Z's Q for Select and U for Shape.
     pub fn key(self) -> &'static str {
         match self {
             Tool::Move => "V",
@@ -81,6 +98,7 @@ impl Tool {
             Tool::Smudge => "S",
             Tool::Warp => "W",
             Tool::Select(_) => "Q",
+            Tool::Shape => "U",
         }
     }
 
@@ -103,6 +121,7 @@ impl Tool {
             Tool::Smudge => "smudge",
             Tool::Warp => "warp",
             Tool::Select(_) => "select",
+            Tool::Shape => "shape",
         }
     }
 
@@ -131,6 +150,7 @@ impl zyme_canvas::Tool for Tool {
             Tool::Smudge => Kind::Smudge,
             Tool::Warp => Kind::Warp,
             Tool::Select(member) => member.tool(),
+            Tool::Shape => Kind::Shape,
         }
     }
 }
@@ -152,5 +172,15 @@ mod tests {
         }
         assert!(Tool::ALL.iter().all(|tool| Tool::CANVAS.contains(tool)));
         assert_eq!(Tool::from_id("select"), Some(Tool::Select(select::DEFAULT)));
+    }
+
+    /// Shape ([225]) is Z's: U, stored as `shape`, the canvas's Shape.
+    #[test]
+    fn shape_is_zs_shape() {
+        assert_eq!(Tool::ALL.last(), Some(&Tool::Shape));
+        assert!(Tool::CANVAS.contains(&Tool::Shape));
+        assert_eq!((Tool::Shape.key(), Tool::Shape.id(), Tool::Shape.kind()), ("U", "shape", Kind::Shape));
+        assert_eq!(Tool::from_id("shape"), Some(Tool::Shape));
+        assert_eq!(Tool::from_index(Tool::Shape.index()), Some(Tool::Shape));
     }
 }

@@ -19,7 +19,8 @@
 //! shape library, `~/Zyme/shapes`), moved, scaled and turned with handles,
 //! and Enter commits it to the selection (Shift adds, Mod subtracts); its
 //! settings save new shapes from the current layer's alpha or brightness,
-//! or from the selection, into the library (`shapes`).
+//! or from the selection, into the library (`zyme_canvas::library`,
+//! shared with Promise since [225]).
 //! Cut out subject (Mod + Shift + O, and Select ▸) runs `zyme-matte`
 //! on the current layer on a thread of its own and leaves its subject as
 //! an ordinary selection, to refine and then cut or copy (`subject`).
@@ -128,7 +129,6 @@ mod effects;
 mod keys;
 mod menus;
 mod perf;
-mod shapes;
 mod thumb;
 mod toolbar;
 mod tools;
@@ -152,6 +152,8 @@ use zyme_canvas::select::{self, Member};
 use zyme_canvas::size::{self, Remembered};
 // The Brushes menu's list and each tool's tip ([185]), shared with Promise.
 use zyme_canvas::tips as brushes;
+// The Shape tool's picker ([88]), shared with Promise ([225]).
+use zyme_canvas::library as shapes;
 use zyme_canvas::{
     Arrange, Axis, Canvas, Cap, Combine, Finish, Flip, Greys, Kind, MaskOp, Merge, Pressed, SelectKey, Shape, Trace,
 };

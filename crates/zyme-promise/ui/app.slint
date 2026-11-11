@@ -36,10 +36,14 @@
 // while something is selected the bar's right end has Deselect, Invert,
 // Cut and Delete. The Select menu is Z's less All layers (Feather… opens
 // `@zyme`'s `ZFeatherSheet`, as Z's); Edit adds Cut and Clear.
+//
+// Shape ([225]) is Z's: one slot (U), its picker under the options bar's
+// shape button (`@zyme`'s `ZShapesMenu`, moved from Z), then Z's modes;
+// Enter commits the placed shape to the selection.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenuBar, ZSizeSheet, SizePreset, ZSlider, ZToolbarList, ToolbarRow, ZBrushesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenuBar, ZSizeSheet, SizePreset, ZSlider, ZToolbarList, ToolbarRow, ZBrushesMenu, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -264,6 +268,20 @@ export component App inherits AppWindow {
     // Something is selected, and a cut-out is under way.
     in property <bool> has-selection;
     in property <bool> cutting;
+    // Shape's ([225], Z's [88]): it's in hand; its picker and the shape in
+    // it; the brightness threshold and softness for Shape from layer
+    // brightness; and the library's folder.
+    in property <bool> shape;
+    in property <[ShapeTile]> shape-tiles;
+    in property <string> shape-name;
+    in-out property <float> threshold: 128;
+    in-out property <float> shape-softness: 32;
+    in property <string> shapes-folder;
+    // The picker's shape, by its index in `shape-tiles`.
+    callback shape-chosen(int);
+    // A new shape from the layer's alpha (0), its brightness (1) or the
+    // selection (2), into the library.
+    callback shape-from(int);
     // File ▸ New…'s size sheet ([223], Z's): open, the size typed in each
     // field, what's wrong with it if anything, and Z's presets. No anchor:
     // there's no Canvas size, so the size is the piece's for good.
@@ -368,6 +386,9 @@ export component App inherits AppWindow {
     // The Brushes menu is open, under its button at `tips-x`.
     property <bool> tips-open;
     property <length> tips-x;
+    // Shape's picker, open under its button in the options bar ([225]).
+    property <bool> shapes-open;
+    property <length> shapes-x;
 
     // The hover name: the control under the pointer and its key, shown in
     // a solid label at a point in the window. A control sets it on hover
@@ -521,6 +542,18 @@ export component App inherits AppWindow {
                             changed hovered => { root.hover(self.hovered, "Intersect with the selection — hold Shift+" + root.mod-name, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         if CanvasState.selector: VRule { }
+                        // The shape dragged out next ([225], Z's).
+                        if root.shape: ZButton {
+                            text: root.shape-name + " ▾";
+                            active: root.shapes-open;
+                            clicked => {
+                                root.shapes-x = self.absolute-position.x;
+                                root.shapes-open = !root.shapes-open;
+                                root.hover-name = "";
+                                keys.focus();
+                            }
+                            changed hovered => { root.hover(self.hovered, "The shape dragged out next, and new shapes for the library", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
                         if CanvasState.brush: BarSlider {
                             label: "Size";
                             value <=> CanvasState.size;
@@ -606,7 +639,7 @@ export component App inherits AppWindow {
                                 keys.focus();
                             }
                         }
-                        if CanvasState.selector: BarSlider {
+                        if CanvasState.selector && !root.shape: BarSlider {
                             label: "Feather";
                             value <=> root.edge-feather;
                             minimum: 0;
@@ -614,7 +647,7 @@ export component App inherits AppWindow {
                             integer: true;
                             changed => { root.settings-changed(); }
                         }
-                        if CanvasState.selector: ZButton {
+                        if CanvasState.selector && !root.shape: ZButton {
                             text: "Anti-alias";
                             active: root.anti-alias;
                             clicked => {
@@ -816,6 +849,24 @@ export component App inherits AppWindow {
                 root.designer-opened();
                 keys.focus();
             }
+            hover(on, name, x, y) => { root.hover(on, name, x, y); }
+        }
+
+        // Shape's picker ([225], `@zyme`'s, as Z's), under its button in the
+        // options bar: the shapes, and new ones made for the library. A
+        // press outside closes it.
+        if root.shapes-open && root.shape: ZShapesMenu {
+            tiles: root.shape-tiles;
+            folder: root.shapes-folder;
+            has-selection: root.has-selection;
+            threshold <=> root.threshold;
+            softness <=> root.shape-softness;
+            menu-x: root.shapes-x;
+            menu-y: 44px + 41px + 4px;
+            closed => { root.shapes-open = false; keys.focus(); }
+            chosen(index) => { root.shape-chosen(index); keys.focus(); }
+            from(index) => { root.shape-from(index); keys.focus(); }
+            settings-changed => { root.settings-changed(); }
             hover(on, name, x, y) => { root.hover(on, name, x, y); }
         }
 

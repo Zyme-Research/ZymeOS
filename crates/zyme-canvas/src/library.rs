@@ -1,23 +1,24 @@
-//! Z's mask shapes ([88]): the Shape tool's picker. The built-in primitives
-//! (`zyme_canvas::Primitive`, drawn in code), then the shape library, a
-//! folder of `.zb` brush bundles (`core/brush-format.md`), `~/Zyme/shapes`
-//! by default: one format, so the brush designer can make shapes and any
-//! shape doubles as a brush. Shape from layer alpha, from layer brightness
-//! and from selection save a new bundle there, named after the layer, and
-//! it's chosen in the picker.
+//! The Shape tool's picker ([88], Z's; Promise's since [225]): the
+//! built-in primitives (`Primitive`, drawn in code), then the shape
+//! library, a folder of `.zb` brush bundles (`core/brush-format.md`),
+//! `~/Zyme/shapes` by default: one format, so the brush designer can make
+//! shapes and any shape doubles as a brush. Shape from layer alpha, from
+//! layer brightness and from selection save a new bundle there, named
+//! after the layer, and it's chosen in the picker. Moved from Z so the two
+//! apps' pickers read one library alike; each app's window draws it with
+//! `@zyme/controls.slint`'s `ZShapesMenu`.
 //!
 //! The library is read when the Shape tool is taken in hand and after each
-//! save, so a shape saved elsewhere (the brush designer, another Z) shows
+//! save, so a shape saved elsewhere (the brush designer, another app) shows
 //! up the next time the tool is chosen. A bundle that can't be read is
-//! left out, with a line on stderr.
+//! left out, with a line on stderr named after the running program.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use zyme_canvas::{Primitive, Stencil};
-
-use crate::thumb;
-use zyme_canvas::export;
+use crate::export;
+use crate::tips;
+use crate::{Primitive, Stencil};
 
 /// The library's folder in `~/Zyme`.
 pub const FOLDER: &str = "shapes";
@@ -32,7 +33,7 @@ pub struct Entry {
 
 impl Entry {
     fn new(stencil: Stencil, path: Option<PathBuf>) -> Entry {
-        let thumb = thumb::shape(&stencil.thumbnail(thumb::SIDE));
+        let thumb = tips::thumb(&stencil.thumbnail(tips::SIDE));
         Entry { stencil: Arc::new(stencil), path, thumb }
     }
 }
@@ -86,6 +87,11 @@ impl Library {
         self.primitives.len() + self.saved.len()
     }
 
+    /// Never, as the primitives are always there.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// The chosen one's place in the picker.
     pub fn chosen(&self) -> usize {
         self.chosen
@@ -116,7 +122,7 @@ impl Library {
             .filter_map(|path| match zyme_brush::load(&path) {
                 Ok(brush) => Some(Entry::new(Stencil::new(brush.manifest.name, brush.mask), Some(path))),
                 Err(e) => {
-                    eprintln!("zyme-z: skipping the shape {}: {e}", path.display());
+                    eprintln!("{}: skipping the shape {}: {e}", program(), path.display());
                     None
                 }
             })
@@ -151,4 +157,13 @@ impl Library {
         }
         Ok(path)
     }
+}
+
+/// The running program's file name, for its lines on stderr (Z's still
+/// read `zyme-z:`).
+fn program() -> String {
+    std::env::args_os()
+        .next()
+        .and_then(|arg| Path::new(&arg).file_name().map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "zyme".to_owned())
 }

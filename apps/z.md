@@ -102,7 +102,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **Magnetic lasso:** a live wire along the current layer's edges between anchors dropped every 40 screen px; click anchors, Backspace unanchors, Enter or a click on the start closes. Width and Contrast.
 - **Quick and Wand** read the current layer through its mask. Wand selects by colour within a Tolerance, Contiguous or not. Quick is a brush whose dabs grow a region over like colour, stopping at strong edges; it always adds.
 - **Cut out subject** (Mod + Shift + O): runs `zyme-matte` on the current layer on a thread and leaves its subject as a selection. About 1 s per request in release. The job is `zyme_matte::subject`, shared with Promise since [208], where it erases the rest instead.
-- **Shape** (U): drag out one of seven primitives or a `.zb` from `~/Zyme/shapes`, move, scale and turn it with handles, Enter commits it to the selection (Shift adds, Mod subtracts). New shapes are made from the current layer's alpha or brightness, or from the selection. *A shape is a brush mask, so the designer's masks are shapes and any shape is a brush.*
+- **Shape** (U): drag out one of seven primitives or a `.zb` from `~/Zyme/shapes`, move, scale and turn it with handles, Enter commits it to the selection (Shift adds, Mod subtracts). New shapes are made from the current layer's alpha or brightness, or from the selection. The picker and its library are shared with Promise's Shape ([225]: `zyme_canvas::library`, `@zyme`'s `ZShapesMenu`). *A shape is a brush mask, so the designer's masks are shapes and any shape is a brush.*
 
 ### Masks
 

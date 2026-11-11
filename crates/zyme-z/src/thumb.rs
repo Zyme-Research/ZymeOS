@@ -6,7 +6,7 @@
 //! costs what the thumbnail's own pixels do whatever the layer's size, and
 //! is made afresh each time the panel is shown, with nothing to keep in
 //! step. The Shape tool's picker ([88]) shows each shape's mask the same
-//! way (`shape`).
+//! way (`zyme_canvas::library`, shared with Promise since [225]).
 
 use image::RgbaImage;
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
@@ -54,12 +54,6 @@ pub fn pixels(pixels: &RgbaImage, adjust: Adjust) -> Image {
 /// The mask over the layer's bounds (`size`), white showing.
 pub fn mask(mask: &Mask, size: (u32, u32)) -> Image {
     sampled(size.0, size.1, |x, y| [mask.at(i64::from(x), i64::from(y)); 3])
-}
-
-/// A mask shape's thumbnail ([88]): its mask, white the shape, at the
-/// thumbnail's size (`Stencil::thumbnail` has averaged it down already).
-pub fn shape(mask: &image::GrayImage) -> Image {
-    sampled(mask.width(), mask.height(), |x, y| [mask.get_pixel(x, y)[0]; 3])
 }
 
 #[cfg(test)]

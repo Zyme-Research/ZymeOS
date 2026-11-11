@@ -42,6 +42,9 @@
 //!   out, moved, scaled and turned with handles, and committed as a
 //!   selection; and shapes made from a layer's alpha or brightness or
 //!   from the selection.
+//! - `library`: the Shape tool's picker ([88], Z's; Promise's since
+//!   [225]), the primitives and the `.zb` shape library, and new shapes
+//!   saved into it.
 //! - `size`: the canvas sizes New offers ([223], Z's): presets, limits,
 //!   a typed size, and the last one remembered.
 //! - `tips`: brush tips ([185]), the Brushes menu's list and each tool's
@@ -86,6 +89,7 @@ pub mod export;
 mod glue;
 pub(crate) mod history;
 pub mod keys;
+pub mod library;
 pub(crate) mod magnetic;
 pub(crate) mod mask;
 pub(crate) mod mirror;

@@ -72,7 +72,7 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZSizeSheet, SizePreset, ZToolbarList, ToolbarRow, ZBrushesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZSizeSheet, SizePreset, ZToolbarList, ToolbarRow, ZBrushesMenu, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
 // A tool in the settings panel's TOOLBAR list ([105]), shared with Promise;
 // and the size sheet's presets ([223]), filled from Rust.
 export { ToolbarRow, ShapeTile, SizePreset }
@@ -1870,99 +1870,20 @@ export component App inherits AppWindow {
 
         // The Shape tool's picker, under its button in the options bar: the
         // shapes, and new ones made for the library. A press outside closes
-        // it.
-        if root.shapes-open && root.shape: TouchArea {
-            clicked => { root.shapes-open = false; keys.focus(); }
-
-            Rectangle {
-                x: max(8px, min(root.shapes-x, parent.width - self.width - 8px));
-                y: 44px + 41px + 4px;
-                width: 280px;
-                height: picker.preferred-height;
-                background: Theme.ground;
-                border-width: Theme.hairline;
-                border-color: Theme.line;
-
-                TouchArea { }
-
-                picker := VerticalLayout {
-                    padding: 16px;
-                    spacing: 8px;
-
-                    Label {
-                        text: "SHAPES";
-                    }
-                    Rectangle {
-                        height: ceil(root.shape-tiles.length / 6) * 41px;
-                        for tile[index] in root.shape-tiles: Rectangle {
-                            x: (index - floor(index / 6) * 6) * 41px;
-                            y: floor(index / 6) * 41px;
-                            width: 37px;
-                            height: 37px;
-                            border-width: Theme.hairline;
-                            border-color: tile.active ? Theme.ink : tile-touch.has-hover ? Theme.line : transparent;
-                            background: tile.active ? Theme.wash : transparent;
-                            Image {
-                                x: 4px;
-                                y: 4px;
-                                width: parent.width - 8px;
-                                height: parent.height - 8px;
-                                source: tile.thumb;
-                                image-fit: contain;
-                            }
-                            tile-touch := TouchArea {
-                                clicked => { root.shape-chosen(index); keys.focus(); }
-                                changed has-hover => { root.hover(self.has-hover, tile.name, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                            }
-                        }
-                    }
-                    Text {
-                        text: "Shapes past the primitives are the .zb in " + root.shapes-folder + ".";
-                        font-size: Theme.text-xs;
-                        color: Theme.muted;
-                        wrap: word-wrap;
-                    }
-                    HRule { }
-                    Label {
-                        text: "NEW SHAPE FROM";
-                    }
-                    HorizontalLayout {
-                        spacing: 4px;
-                        ZButton {
-                            text: "Alpha";
-                            clicked => { root.shape-from(0); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Shape from layer alpha, into the library", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Brightness";
-                            clicked => { root.shape-from(1); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Shape from layer brightness, by the threshold and softness", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                        ZButton {
-                            text: "Selection";
-                            enabled: root.has-selection;
-                            clicked => { root.shape-from(2); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Shape from the selection, into the library", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                        }
-                    }
-                    ZSlider {
-                        label: "Threshold";
-                        value <=> root.threshold;
-                        minimum: 0;
-                        maximum: 255;
-                        integer: true;
-                        changed => { root.settings-changed(); }
-                    }
-                    ZSlider {
-                        label: "Softness";
-                        value <=> root.shape-softness;
-                        minimum: 0;
-                        maximum: 255;
-                        integer: true;
-                        changed => { root.settings-changed(); }
-                    }
-                }
-            }
+        // it. `@zyme/controls.slint`'s, shared with Promise ([225]).
+        if root.shapes-open && root.shape: ZShapesMenu {
+            tiles: root.shape-tiles;
+            folder: root.shapes-folder;
+            has-selection: root.has-selection;
+            threshold <=> root.threshold;
+            softness <=> root.shape-softness;
+            menu-x: root.shapes-x;
+            menu-y: 44px + 41px + 4px;
+            closed => { root.shapes-open = false; keys.focus(); }
+            chosen(index) => { root.shape-chosen(index); keys.focus(); }
+            from(index) => { root.shape-from(index); keys.focus(); }
+            settings-changed => { root.settings-changed(); }
+            hover(on, name, x, y) => { root.hover(on, name, x, y); }
         }
 
         // The Brushes menu ([185]), under its button in the options bar:

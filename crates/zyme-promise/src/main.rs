@@ -66,6 +66,17 @@
 //! PNG (`zyme_canvas::drag`, Z's), Mod on a corner still distorting.
 //! Neither commits it. `zyme-promise PICTURE` lands the picture in hand on
 //! the empty canvas as a drop would.
+//!
+//! Shape ([225]) is Z's Shape as a cookie cutter: U drags out one of Z's
+//! seven primitives or a `.zb` from the shape library (`~/Zyme/shapes`,
+//! `zyme_canvas::library`, shared with Z), moved, scaled and turned with
+//! Z's handles; Enter commits it to the selection (Shift adds, Mod
+//! subtracts), and what the selection then does is Select's: Delete clears,
+//! Cut lifts into hand, the brushes and ADJUST reach only inside it. While
+//! a shape is placed Enter is the shape's (the tool's scope, `keys`), not
+//! the commit of the picture in hand. New shapes come from the picture in
+//! hand's alpha or brightness (or the ground's, with nothing in hand) or
+//! from the selection, saved into the library as Z's are.
 
 mod effects;
 mod keys;
@@ -93,6 +104,8 @@ use zyme_canvas::{drag, export, piece};
 use zyme_canvas::size::{self, Remembered};
 // The Brushes menu's list and each tool's tip ([205]), shared with Z.
 use zyme_canvas::tips as brushes;
+// The Shape tool's picker ([225]), Z's ([88]).
+use zyme_canvas::library as shapes;
 use zyme_format::{Adjust, Blend, Effect, Layer, RgbaImage};
 use zyme_io::{AppIo, Config, Draw, settings};
 // Cut out subject ([87]), shared with Z ([208]).
@@ -161,6 +174,13 @@ struct Studio {
     /// The brushes that reveal: each one's tip and spacing, and the
     /// Brushes menu's list ([205]).
     brushes: brushes::Brushes,
+    /// The Shape tool's picker ([225]): the primitives and the shape
+    /// library, Z's.
+    shapes: shapes::Library,
+    /// Shape from layer brightness: the threshold and the softness, in
+    /// levels (0–255), as Z's. For the session.
+    threshold: f32,
+    shape_softness: f32,
     /// The save dialog is open.
     asking_where: bool,
     /// New was pressed once on an unsaved piece.
@@ -274,6 +294,12 @@ impl Studio {
         // With a selection the brushes reach only inside it ([208]).
         canvas.confined = true;
         lay_ground(&mut canvas);
+        // The shape library is Z's, `shapes` in `~/Zyme` ([225]); without a
+        // home there are only the primitives.
+        let shapes = shapes::Library::open(io.as_ref().map(|io| io.config().home().join(shapes::FOLDER)));
+        if let Some(stencil) = shapes.stencil() {
+            canvas.choose_stencil(stencil);
+        }
         Studio {
             canvas,
             io,
@@ -283,6 +309,9 @@ impl Studio {
             outbox: drag::Outbox::new(SLUG),
             toolbar: Toolbar::open(None),
             brushes: brushes::Brushes::open(None, &KINDS),
+            shapes,
+            threshold: 128.0,
+            shape_softness: 32.0,
             asking_where: false,
             confirm_new: false,
             sizes,
@@ -595,8 +624,89 @@ impl Studio {
         let chosen = self.canvas.choose_tool(tool);
         if chosen {
             self.status = String::new();
+            // Shapes saved elsewhere since show up when Shape is taken.
+            if tool == Tool::Shape {
+                self.reload_shapes();
+            }
         }
         chosen
+    }
+
+    /// Reads the shape library again, keeping the chosen shape if it's
+    /// still there ([225], Z's).
+    fn reload_shapes(&mut self) {
+        self.shapes.reload();
+        if let Some(stencil) = self.shapes.stencil() {
+            self.canvas.choose_stencil(stencil);
+        }
+    }
+
+    /// The picker's shape `index` is the one Shape drags out (and a placed
+    /// shape takes it). True if there's one there.
+    fn choose_shape(&mut self, index: usize) -> bool {
+        let Some(stencil) = self.shapes.choose(index) else { return false };
+        self.canvas.choose_stencil(stencil);
+        true
+    }
+
+    /// Shape from layer alpha, from layer brightness or from selection
+    /// ([225], Z's): a new `.zb` in the shape library, made from the
+    /// picture in hand (or the ground, with nothing in hand) and named
+    /// after it, or from the selection, and chosen in the picker. Not
+    /// during a press. What went wrong, or where it went, on the status
+    /// line; true if it was saved.
+    fn shape_from(&mut self, source: shapes::Source) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        self.confirm_new = false;
+        let what = self.adjusts();
+        let made = match source {
+            shapes::Source::Selection => {
+                let Some(selection) = self.canvas.selection() else {
+                    self.status = "Nothing is selected.".to_owned();
+                    return false;
+                };
+                let mask = zyme_canvas::shapes::from_selection(selection.mask());
+                (mask, "selection".to_owned(), "the selection".to_owned())
+            }
+            shapes::Source::Alpha | shapes::Source::Brightness => {
+                let Some(layer) = self.canvas.piece.layer() else { return false };
+                let pixels = layer.pixels();
+                let name = layer.props.name.as_str();
+                if source == shapes::Source::Alpha {
+                    (zyme_canvas::shapes::from_alpha(pixels), name.to_owned(), format!("{name}: alpha"))
+                } else {
+                    let (threshold, softness) = (self.threshold.round(), self.shape_softness.round());
+                    let mask = zyme_canvas::shapes::from_brightness(pixels, threshold, softness);
+                    (mask, name.to_owned(), format!("{name}: brightness {threshold} ± {softness}"))
+                }
+            }
+        };
+        let (mask, name, derived_from) = made;
+        let Some(mask) = mask else {
+            self.status = match source {
+                shapes::Source::Alpha => format!("Nothing of {what} shows: no shape made."),
+                shapes::Source::Brightness => format!("Nothing of {what} is that bright: no shape made."),
+                shapes::Source::Selection => "Nothing is selected.".to_owned(),
+            };
+            return false;
+        };
+        match self.shapes.save(&name, mask, derived_from) {
+            Ok(path) => {
+                if let Some(stencil) = self.shapes.stencil() {
+                    self.canvas.choose_stencil(stencil);
+                }
+                let file = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                let folder = self.shapes.dir().map(pretty).unwrap_or_default();
+                self.status = format!("Saved the shape {file} in {folder}.");
+                true
+            }
+            Err(e) => {
+                self.status = format!("Couldn't save the shape: {e}");
+                false
+            }
+        }
     }
 
     /// Select's kind in hand ([166]); `None` for another tool.
@@ -885,6 +995,7 @@ impl Studio {
             tracing: self.canvas.tracing(),
             anchoring: self.canvas.anchoring(),
             selected: self.canvas.selection().is_some(),
+            placed: self.canvas.placed(),
         }
     }
 
@@ -1534,6 +1645,7 @@ fn show(app: &App, studio: &Studio) {
     app.set_tool_name(studio.canvas.tool().name().into());
     show_tool(app, &studio.canvas);
     show_select(app, studio);
+    show_shapes(app, studio);
     app.set_blur(studio.canvas.tool() == Tool::Blur);
     let settings = studio.canvas.settings();
     app.set_softness(settings.softness);
@@ -1620,10 +1732,36 @@ fn show_select(app: &App, studio: &Studio) {
     app.set_selector_hint(selector_hint(kind, trace).into());
 }
 
+/// Shape's part of the options bar ([225], Z's): its picker's shapes and
+/// the one chosen, the threshold and softness for Shape from layer
+/// brightness, and the library's folder.
+fn show_shapes(app: &App, studio: &Studio) {
+    app.set_shape(studio.canvas.tool() == Tool::Shape);
+    let chosen = studio.shapes.chosen();
+    let tiles: Vec<ShapeTile> = studio
+        .shapes
+        .entries()
+        .enumerate()
+        .map(|(index, entry)| ShapeTile {
+            thumb: entry.thumb.clone(),
+            name: entry.stencil.name.as_str().into(),
+            active: index == chosen,
+        })
+        .collect();
+    app.set_shape_tiles(ModelRc::new(VecModel::from(tiles)));
+    app.set_shape_name(studio.shapes.entries().nth(chosen).map_or("Shape", |entry| entry.stencil.name.as_str()).into());
+    app.set_threshold(studio.threshold);
+    app.set_shape_softness(studio.shape_softness);
+    app.set_shapes_folder(studio.shapes.dir().map(pretty).unwrap_or_else(|| "no home folder".to_owned()).into());
+}
+
 /// The selection tool in hand's line in the options bar, Z's: how its press
 /// and its modifiers work.
 fn selector_hint(tool: Kind, trace: Trace) -> String {
     match tool {
+        Kind::Shape => format!(
+            "Drag out a shape (Shift keeps its aspect). Drag inside to move it, a handle to scale it, the knob to turn it (Shift snaps). Enter selects it as the mode says; Shift + Enter adds, {MOD} + Enter subtracts, both intersect. Esc drops it."
+        ),
         Kind::Lasso if trace == Trace::Magnetic => format!(
             "Click on an edge, then move along it: the outline snaps to the strongest edge within the width, anchoring as it goes. Click to anchor, Backspace takes the last anchor off; click the start, or Enter, to close. Esc cancels. Shift adds, {MOD} subtracts, both intersect."
         ),
@@ -1691,6 +1829,34 @@ fn cut_out(app: &App, studio: &Rc<RefCell<Studio>>) {
         }
         show(&app, &s);
     });
+}
+
+/// Shape's picker ([225], Z's): a shape chosen, and a new one made from
+/// the layer's alpha or brightness or from the selection, in
+/// `shapes::Source::ALL`'s order.
+fn wire_shapes(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_shape_chosen(move |index| {
+            let (Some(app), Ok(index)) = (weak.upgrade(), usize::try_from(index)) else { return };
+            let mut s = studio.borrow_mut();
+            if s.choose_shape(index) {
+                redraw(&app, &mut s.canvas);
+                show(&app, &s);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_shape_from(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(&source) = usize::try_from(index).ok().and_then(|i| shapes::Source::ALL.get(i)) else { return };
+            let mut s = studio.borrow_mut();
+            s.shape_from(source);
+            redraw(&app, &mut s.canvas);
+            show(&app, &s);
+        });
+    }
 }
 
 /// Select's dropdown, the mode buttons and the feather sheet ([208]).
@@ -2252,11 +2418,15 @@ fn main() -> Result<(), slint::PlatformError> {
                 magnet.width = app.get_magnet_width().round().clamp(1.0, 40.0);
                 magnet.contrast = app.get_contrast().round().clamp(1.0, 100.0) as u8;
             }
+            // Shape from layer brightness's ([225]), as Z's.
+            s.threshold = app.get_threshold().round().clamp(0.0, 255.0);
+            s.shape_softness = app.get_shape_softness().round().clamp(0.0, 255.0);
         });
     }
     wire_brushes(&app, &studio);
     wire_adjust(&app, &studio);
     wire_select(&app, &studio);
+    wire_shapes(&app, &studio);
     // The brushes the tools' tips are kept by ([205]).
     read_brushes(&app, &studio);
     {
@@ -2730,7 +2900,7 @@ mod tests {
         studio.key(action);
         assert_eq!(studio.canvas.tool(), Tool::Blur);
         assert!(studio.move_tool_row(0, 5));
-        assert_eq!(studio.status, "Moved Move to 6 of 7 on the tool bar.");
+        assert_eq!(studio.status, "Moved Move to 6 of 8 on the tool bar.");
         studio.reset_toolbar();
         assert!(studio.toolbar.shown().eq(Tool::ALL));
     }
@@ -3804,6 +3974,123 @@ mod tests {
         let desktop = include_str!("../zyme-promise.desktop");
         assert!(desktop.contains("Exec=zyme-promise %f"));
         assert!(!desktop.contains("MimeType"), "Promise is the default for nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Shape ([225]) placed over the picture in hand: U, then `primitive`
+    /// chosen in the picker and dragged out over 720..780 × 920..980.
+    fn place_shape(studio: &mut Studio, primitive: zyme_canvas::Primitive) {
+        let u = zyme_canvas::keys::KeyPress { text: "u".into(), ..Default::default() };
+        assert_eq!(key_down(studio, u), Then::Show);
+        assert_eq!(studio.canvas.tool(), Tool::Shape);
+        let index = zyme_canvas::Primitive::ALL.iter().position(|&each| each == primitive).expect("a primitive");
+        assert!(studio.choose_shape(index));
+        stroke(studio, (720.0, 920.0), (780.0, 980.0));
+        assert!(studio.canvas.placed(), "{primitive:?} placed");
+    }
+
+    fn enter_key(shift: bool, command: bool) -> zyme_canvas::keys::KeyPress {
+        zyme_canvas::keys::KeyPress {
+            text: char::from(slint::platform::Key::Return).to_string(),
+            shift,
+            command,
+            ..Default::default()
+        }
+    }
+
+    /// Shape as a cutter ([225]): a rectangle placed over the picture in
+    /// hand, Enter commits it to the selection and not the picture (still
+    /// in hand), and Cut lifts that piece into hand, committing the rest.
+    /// Enter with nothing placed commits the picture again.
+    #[test]
+    fn a_shape_cuts_a_piece_of_the_picture_in_hand_into_hand() {
+        let mut studio = studio_with_a_layer();
+        studio.canvas.camera.set_view(900.0, 800.0);
+        place_shape(&mut studio, zyme_canvas::Primitive::Rectangle);
+        let expected = studio.canvas.placement().expect("placed").mask(studio.canvas.piece.size());
+        assert_eq!(key_down(&mut studio, enter_key(false, false)), Then::Show);
+        assert!(!studio.canvas.placed());
+        assert_eq!(studio.canvas.selection().expect("selected").mask(), &expected);
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 2, "Enter took the shape, not the picture");
+        assert!(studio.in_hand());
+        key_down(&mut studio, mod_key("x", false));
+        let layers = &studio.canvas.piece.doc.layers;
+        assert_eq!(layers.len(), 2, "the ground and the cut in hand");
+        assert_eq!(alpha(&studio, 1, 750, 950), 255, "the piece in hand");
+        assert_eq!(alpha(&studio, 1, 850, 1050), 0, "only the piece");
+        assert_eq!(alpha(&studio, 0, 750, 950), 0, "cut out of the picture");
+        assert_eq!(ground(&studio).pixels().get_pixel(850, 1050).0, [90, 90, 90, 255], "the rest committed");
+        // Nothing placed: Enter commits the cut.
+        assert_eq!(key_down(&mut studio, enter_key(false, false)), Then::Show);
+        assert!(!studio.in_hand());
+        assert_eq!(studio.status, "Committed to the ground.");
+    }
+
+    /// A circle placed and committed, Shift + Enter adding a second, then
+    /// Delete clears both of the picture in hand for good; the picture stays
+    /// in hand. Esc drops a placed shape and leaves the selection.
+    #[test]
+    fn a_shape_deletes_a_piece_of_the_picture_in_hand() {
+        let mut studio = studio_with_a_layer();
+        studio.canvas.camera.set_view(900.0, 800.0);
+        place_shape(&mut studio, zyme_canvas::Primitive::Circle);
+        key_down(&mut studio, enter_key(false, false));
+        stroke(&mut studio, (820.0, 1020.0), (880.0, 1080.0));
+        key_down(&mut studio, enter_key(true, false));
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 2, "still in hand");
+        key_down(&mut studio, delete());
+        assert_eq!(alpha(&studio, 1, 750, 950), 0, "the first piece cleared");
+        assert_eq!(alpha(&studio, 1, 850, 1050), 0, "the one added cleared");
+        assert_eq!(alpha(&studio, 1, 800, 1000), 255, "between them, kept");
+        assert!(studio.in_hand(), "the picture stays in hand");
+        // Mod + Enter takes a shape away; Esc drops one.
+        stroke(&mut studio, (720.0, 920.0), (780.0, 980.0));
+        key_down(&mut studio, enter_key(false, true));
+        assert!(!studio.canvas.selection().is_some_and(|selection| selection.at(750, 950) > 0), "subtracted");
+        stroke(&mut studio, (720.0, 920.0), (780.0, 980.0));
+        let esc = zyme_canvas::keys::KeyPress {
+            text: char::from(slint::platform::Key::Escape).to_string(),
+            ..Default::default()
+        };
+        key_down(&mut studio, esc);
+        assert!(!studio.canvas.placed() && studio.canvas.selection().is_some());
+        assert!(studio.in_hand());
+    }
+
+    /// Shape from layer alpha and from selection ([225], Z's): a `.zb` in the
+    /// library (`~/Zyme/shapes`, Z's), named after the picture in hand or the
+    /// ground, chosen in the picker; and the window shows the picker.
+    #[test]
+    fn new_shapes_go_into_zs_library_and_the_window_shows_the_picker() {
+        let (config, dir) = scratch("shapes");
+        let (io, _) = config.join(SLUG, true);
+        let mut studio = Studio::new(Some(io), Remembered::open(None));
+        let library = dir.join("Zyme").join(shapes::FOLDER);
+        assert_eq!(studio.shapes.dir(), Some(library.as_path()));
+        land(&mut studio, [90, 90, 90, 255], 200);
+        assert!(studio.choose_tool(Tool::Shape));
+        let primitives = studio.shapes.len();
+        assert_eq!(primitives, zyme_canvas::Primitive::ALL.len());
+        assert!(studio.shape_from(shapes::Source::Alpha), "{}", studio.status);
+        let saved = zyme_brush::load(&library.join("test.zb")).expect("a .zb in the library");
+        assert_eq!((saved.mask.width, saved.mask.height), (200, 200));
+        assert_eq!(studio.shapes.chosen(), primitives, "the new shape is chosen");
+        assert!(!studio.shape_from(shapes::Source::Selection));
+        assert_eq!(studio.status, "Nothing is selected.");
+        studio.enter();
+        assert!(studio.shape_from(shapes::Source::Alpha), "{}", studio.status);
+        assert!(library.join("Ground.zb").exists(), "named after the ground");
+
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        show(&app, &studio);
+        assert!(app.get_shape());
+        assert_eq!(slint::Model::row_count(&app.get_shape_tiles()), primitives + 2);
+        assert_eq!(app.get_shape_name(), "Ground");
+        assert!(selector_hint(Kind::Shape, Trace::Freehand).starts_with("Drag out a shape"));
+        assert!(studio.choose_tool(Tool::Blur));
+        show(&app, &studio);
+        assert!(!app.get_shape());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

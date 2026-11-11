@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [225] #379 — Promise: Shape as a cutter (2026-11-10)
+What: Promise gains Z's Shape (U, last on the bar): Z's seven primitives and the `.zb` library placed, moved, scaled and turned with Z's handles, Enter committing them to the selection for [208]'s Delete and Cut, and new shapes from the picture in hand's alpha or brightness or from the selection. Closes #379.
+Where: feature/225-promise-shape-cutter
+Choices:
+- Shared rather than copied, Z unchanged in behaviour: Z's `shapes.rs` (the picker's `Library`) moved to `zyme_canvas::library` (thumbnails through `tips`' identical `thumb`, Z's `thumb::shape` gone; its stderr line named after the running program), and Z's picker to `@zyme` as `ZShapesMenu`; Z aliases `use zyme_canvas::library as shapes`. No line of Z's tests changed. Bumped zyme-canvas 0.41.0 -> 0.42.0, zyme-app 0.22.0 -> 0.23.0, zyme-promise 0.22.0 -> 0.23.0; Z not bumped, as in [208]-[224].
+- Enter's two meanings kept apart by scope, as Z's: a placed shape is the tool's (`keys::place` in Promise's tool scope, `Context::placed`), so that press never reaches the window's Enter, which commits the picture in hand; with nothing placed Enter commits. Edit ▸ Commit to the ground still commits the picture with a shape placed, which stays placed. Esc drops a placed shape (the canvas's `abandonable`).
+- New shapes come in this issue (Z's code copied into `Studio::shape_from`, Promise's wording): from the picture in hand, or the ground with nothing in hand (named Ground), into Z's own `~/Zyme/shapes`, so the two apps share one library. Threshold and softness last the session.
+- No menu items: Z's Shape has none, and Promise has no tool menu; its Keys sheet rows are Z's (`keys::shape_sheet`). The bar slot is `shape` in `promise.json`, appended to older files after Select (one line of Promise's toolbar test and its bar count changed).
+- Not looked at in a live window: placing, Enter, Cut, Delete and the new shapes were driven in tests, the picker through a headless window.
+Files: crates/zyme-canvas/{Cargo.toml,src/lib.rs,src/tips.rs,src/library.rs (moved from zyme-z)}, crates/zyme-app/{Cargo.toml,ui/controls.slint}, crates/zyme-promise/{Cargo.toml,src/main.rs,src/keys.rs,src/tools.rs,src/toolbar.rs,ui/app.slint}, crates/zyme-z/{src/main.rs,src/thumb.rs,ui/app.slint}, Cargo.lock, apps/promise.md, apps/z.md, core/canvas.md, components.md
+
 ## [224] #378 — Promise: export and drag out the picture in hand; open on a picture (2026-11-10)
 What: Promise gains File ▸ Export picture as PNG (Mod + Alt + Shift + W) and, with Move, a Mod + drag out of the picture in hand, both Z's (the picture, or what's selected of it, trimmed with alpha) and neither committing it; `zyme-promise PICTURE` lands it in hand as a drop would. Closes #378.
 Where: feature/224-promise-export-drag-open
