@@ -49,6 +49,9 @@
 //! - `export`: Export as PNG and Export layer as PNG, Z's and Promise's
 //!   ([127], [91], [204]): the piece flattened or a layer's part, encoded
 //!   and written straight into the output folder on a worker thread.
+//! - `drag`: a drag out of the app as PNGs ([117], Z's; Promise's picture
+//!   in hand since [224]): the file a press offers, named and written on a
+//!   thread by the time the drag starts, and what the drag carries.
 //! - `mirror`: Mirror ([89]), linked twins across the canvas's centre,
 //!   kept mirrored by flipping each gesture's result onto them; off
 //!   unless an app turns it on.
@@ -78,6 +81,7 @@ pub(crate) mod brush;
 pub mod camera;
 pub mod canvas;
 pub mod clip;
+pub mod drag;
 pub mod export;
 mod glue;
 pub(crate) mod history;

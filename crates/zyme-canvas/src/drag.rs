@@ -1,32 +1,61 @@
-//! Drag out ([117]): a layer row, or with Move a Mod + drag inside the
-//! selection, dragged out of Z lands on Files or the desktop as a PNG.
-//! What it carries is what Export layer as PNG would write (`export::encode`):
-//! the layer's pixels as they show (its mask applied), with a selection
-//! only what it selects, trimmed to where anything shows, with alpha.
+//! Drag out ([117]), Z's, moved here unchanged so Promise's drags out
+//! alike ([224]): a layer row, or with Move a Mod + drag inside the
+//! selection, dragged out of Z lands on Files or the desktop as a PNG, and
+//! so does Promise's picture in hand. What it carries is what Export layer
+//! as PNG would write (`export::encode`): the layer's pixels as they show
+//! (its mask applied), with a selection only what it selects, trimmed to
+//! where anything shows, with alpha.
 //!
 //! A drag on Slint's Qt backend carries file paths (`text/uri-list`), and
 //! the `DragArea` reads them when the drag starts, so the file has to have a
 //! path by then: the press offers it (`Outbox::offer`), naming the file and
 //! writing it on a thread of its own, so a click on a row costs the UI
 //! thread a copy of the layer and nothing more; the drag starting waits for
-//! the write (`Outbox::began`). Each offer is a folder of its own in Z's
-//! temporary folder, `<temp>/zyme-z-drags-<pid>-<n>/<offer>/<layer
-//! name>.png`, so the file keeps the layer's name exactly. An offer no drag
-//! took out (a click, a drag let go inside Z or cancelled) is deleted at
-//! once; one that left stays until Z closes (the receiver may still be
-//! copying it, and Files and the desktop move it away anyway), when the
-//! whole folder goes.
+//! the write (`Outbox::began`). Each offer is a folder of its own in the
+//! app's temporary folder, `<temp>/zyme-<app>-drags-<pid>-<n>/<offer>/<layer
+//! name>.png` (Z's `zyme-z-drags-…`), so the file keeps the layer's name
+//! exactly. An offer no drag took out (a click, a drag let go inside the
+//! app or cancelled) is deleted at once; one that left stays until the app
+//! closes (the receiver may still be copying it, and Files and the desktop
+//! move it away anyway), when the whole folder goes.
+//!
+//! What the `DragArea` holds (`mark`, `carrying`): before a press, a mark
+//! of the app's own, so a press arms the drag; a press that lifts files
+//! carries their paths.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
 use image::RgbaImage;
-use zyme_canvas::selection;
+use slint::DataTransfer;
 use zyme_format::Layer;
 
-use zyme_canvas::export;
+use crate::{export, selection};
+
+/// What a drag carries before a press has offered anything: no paths, only
+/// a mark of the app's own, so a press still arms the `DragArea` and the
+/// press handler can fill it in or empty it ([117]). A drag carrying only
+/// the mark stays in the app's window (Z's layer row reordering).
+pub fn mark() -> DataTransfer {
+    struct Mark;
+    let mut data = DataTransfer::default();
+    data.set_user_data(Rc::new(Mark));
+    data
+}
+
+/// A drag carrying `paths` as files out of the app, or only the mark
+/// without.
+pub fn carrying(paths: Vec<PathBuf>) -> DataTransfer {
+    if paths.is_empty() {
+        return mark();
+    }
+    let mut data = DataTransfer::default();
+    data.set_file_paths(paths);
+    data
+}
 
 /// One part a drag carries, with the name its file takes (`export::stem`).
 pub struct Part {
@@ -54,7 +83,7 @@ impl Pixels {
     }
 }
 
-/// The files Z offers to drags, and the one offer a press has out.
+/// The files an app offers to drags, and the one offer a press has out.
 pub struct Outbox {
     /// This window's folder, made with the first offer.
     dir: PathBuf,
@@ -71,7 +100,7 @@ struct Offer {
     /// Withdrawn while still being written: the writer stops at the next
     /// part, and deletes the folder itself when it's done.
     withdrawn: Arc<AtomicBool>,
-    /// The drag took them out of Z: they're kept until it closes.
+    /// The drag took them out of the app: they're kept until it closes.
     left: bool,
 }
 
@@ -79,10 +108,11 @@ struct Offer {
 static OUTBOXES: AtomicU64 = AtomicU64::new(0);
 
 impl Outbox {
-    /// An outbox in the system's temporary folder, nothing made yet.
-    pub fn new() -> Outbox {
+    /// An outbox for the app `slug` (`z`, `promise`) in the system's
+    /// temporary folder, nothing made yet.
+    pub fn new(slug: &str) -> Outbox {
         let n = OUTBOXES.fetch_add(1, Ordering::Relaxed);
-        Outbox::in_dir(std::env::temp_dir().join(format!("zyme-z-drags-{}-{n}", std::process::id())))
+        Outbox::in_dir(std::env::temp_dir().join(format!("zyme-{slug}-drags-{}-{n}", std::process::id())))
     }
 
     fn in_dir(dir: PathBuf) -> Outbox {
@@ -129,8 +159,8 @@ impl Outbox {
         writer.join().unwrap_or_else(|_| Err("the writer stopped".to_owned()))
     }
 
-    /// The drag finished: taken out of Z (`left`), the offer is kept until
-    /// Z closes; let go inside Z or cancelled, it's withdrawn.
+    /// The drag finished: taken out of the app (`left`), the offer is kept
+    /// until it closes; let go inside it or cancelled, it's withdrawn.
     pub fn ended(&mut self, left: bool) {
         match &mut self.offer {
             Some(offer) if left => offer.left = true,
@@ -148,8 +178,7 @@ impl Outbox {
         }
     }
 
-    /// This window's folder (tests).
-    #[cfg(test)]
+    /// This window's folder, for the apps' tests.
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -163,7 +192,7 @@ impl Offer {
 }
 
 impl Drop for Outbox {
-    /// Z closing: every file it offered goes, left or not.
+    /// The app closing: every file it offered goes, left or not.
     fn drop(&mut self) {
         if let Some(offer) = &self.offer {
             offer.withdraw();
@@ -208,7 +237,7 @@ mod tests {
     }
 
     fn outbox(test: &str) -> Outbox {
-        let dir = std::env::temp_dir().join(format!("zyme-z-outbox-{test}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zyme-canvas-outbox-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         Outbox::in_dir(dir)
     }
@@ -246,14 +275,14 @@ mod tests {
         outbox.began().unwrap();
         outbox.ended(true);
         let next = outbox.offer(vec![part("c")]);
-        assert!(left[0].exists(), "a file that left stays while Z is open");
+        assert!(left[0].exists(), "a file that left stays while the app is open");
         outbox.began().unwrap();
         outbox.ended(false);
-        assert!(!next[0].exists(), "a drag let go inside Z leaves nothing");
+        assert!(!next[0].exists(), "a drag let go inside the app leaves nothing");
 
         let dir = outbox.dir().to_owned();
         drop(outbox);
-        assert!(!dir.exists(), "Z closing takes the lot");
+        assert!(!dir.exists(), "the app closing takes the lot");
     }
 
     #[test]

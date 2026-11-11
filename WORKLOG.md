@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [224] #378 — Promise: export and drag out the picture in hand; open on a picture (2026-11-10)
+What: Promise gains File ▸ Export picture as PNG (Mod + Alt + Shift + W) and, with Move, a Mod + drag out of the picture in hand, both Z's (the picture, or what's selected of it, trimmed with alpha) and neither committing it; `zyme-promise PICTURE` lands it in hand as a drop would. Closes #378.
+Where: feature/224-promise-export-drag-open
+Choices:
+- The export is Z's Export layer as PNG under its name for Promise, "Export picture as PNG", in File after Export as PNG, on Z's key Mod + Alt + Shift + W (taken before the shared dispatcher, which declines Alt, as Z's is), greyed with nothing in hand. Promise's `export` and the new `export_picture` share an `export_to`, as Z's do; an ADJUST drag under way is baked first so the file is what shows.
+- Shared rather than copied, Z unchanged in behaviour: Z's `drag.rs` moved to `zyme_canvas::drag` with its `drag_mark` and `carrying` (now `drag::mark`, `drag::carrying`); `Outbox::new` takes the app's slug (Z's folder still `zyme-z-drags-…`) and `Outbox::dir` is public for the apps' tests. No line of Z's tests changed. Bumped zyme-canvas 0.40.0 -> 0.41.0, zyme-promise 0.21.0 -> 0.22.0; Z not bumped, as in [208] and [223].
+- Mod + drag kept apart from [206]'s distort as Z keeps it from its own: `Canvas::distorts_at` is asked first, so a Mod press on a corner still distorts. The lift takes Mod + drag on the picture's bounds (or, with a selection, inside it, half selected, as Z's); off the picture, Space held, or with nothing in hand Mod still pans. Over the picture Mod no longer pans with Move.
+- The drag image is the picture downscaled to 96 px a side (`image::imageops::thumbnail`), not Z's `thumb` on the paper, which stays in Z.
+- The open reads through `piece::read_dropped` and lands through `Studio::dropped` at the canvas's centre (so fitted within 65% and centred, as a drop), then fits the view; Import waits while it reads. The `.desktop` gains `%f` and no `MimeType`. Not driven in a live window or under Wayfire: tested headless.
+Files: crates/zyme-canvas/{Cargo.toml,src/lib.rs,src/drag.rs (moved from zyme-z)}, crates/zyme-promise/{Cargo.toml,src/main.rs,src/keys.rs,src/menus.rs,ui/app.slint,zyme-promise.desktop}, crates/zyme-z/src/main.rs, Cargo.lock, apps/promise.md, apps/z.md, core/drag-and-drop.md, components.md
+
 ## [223] #377 — Promise: New asks for a canvas size, chosen once (2026-11-10)
 What: Promise's File ▸ New… opens Z's size sheet (Z's presets or a typed size, 64–8192 a side), makes a clear ground that size, and keeps the choice in `promise.json`, where a launch's first piece opens at it (1600 × 2000 on a first run); no Canvas size. Closes #377.
 Where: fix/223-promise-new-size

@@ -88,7 +88,7 @@
 //! Drag out ([117]): a layer row dragged out of Z, or with Move a Mod +
 //! drag inside the selection, lands on Files or the desktop as the PNG
 //! Export as PNG writes, `<layer name>.png`, a temporary file offered as a
-//! file path; a row let go on the list still reorders (`drag`).
+//! file path; a row let go on the list still reorders (`zyme_canvas::drag`).
 //! Menus ([121], `menus`): Photoshop's layout under the visibility tiers
 //! (`core/app-feel.md` §3.7): a menu bar (File, Edit, Image, Layer, Select)
 //! with every command and its key, F10 opening it; an options bar with the
@@ -124,7 +124,6 @@
 //! `zyme-z --bench` plays scripted gestures and prints their frame times
 //! (`perf`, `core/performance.md`).
 
-mod drag;
 mod effects;
 mod keys;
 mod menus;
@@ -142,10 +141,10 @@ use std::time::Duration;
 use futures_channel::oneshot;
 use image::RgbaImage;
 use slint::{Color, ComponentHandle, DataTransfer, Model, ModelRc, SharedString, VecModel};
-use zyme_canvas::export;
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
+use zyme_canvas::{drag, export};
 // Select's kinds ([166]), shared with Promise ([208]).
 use zyme_canvas::select::{self, Member};
 // The size sheet's presets, limits and remembered size, shared with
@@ -286,27 +285,6 @@ enum Down {
     Nothing,
 }
 
-/// What a drag carries before a press has offered anything: no paths, only
-/// a mark of Z's own, so a press still arms the `DragArea` and the press
-/// handler can fill it in or empty it ([117]). A drag carrying only the
-/// mark stays in Z's window (a layer row reordering).
-fn drag_mark() -> DataTransfer {
-    struct Mark;
-    let mut data = DataTransfer::default();
-    data.set_user_data(Rc::new(Mark));
-    data
-}
-
-/// A drag carrying `paths` as files out of Z, or only the mark without.
-fn carrying(paths: Vec<PathBuf>) -> DataTransfer {
-    if paths.is_empty() {
-        return drag_mark();
-    }
-    let mut data = DataTransfer::default();
-    data.set_file_paths(paths);
-    data
-}
-
 impl Studio {
     /// A studio on a new piece at the size New last made (`sizes`).
     fn new(io: Option<AppIo>, sizes: Remembered) -> Studio {
@@ -336,7 +314,7 @@ impl Studio {
             importing: false,
             asking_where: false,
             exporting: false,
-            outbox: drag::Outbox::new(),
+            outbox: drag::Outbox::new(SLUG),
             cutting: None,
             requests: 0,
             landed: None,
@@ -2322,8 +2300,8 @@ fn drop_files(app: &App, studio: &Rc<RefCell<Studio>>, x: f32, y: f32, paths: Ve
 /// so Z's own PNG let go on its canvas lands as nothing.
 fn wire_drags(app: &App, studio: &Rc<RefCell<Studio>>) {
     let state = app.global::<CanvasState>();
-    state.set_drag_data(drag_mark());
-    app.set_layer_drag_data(drag_mark());
+    state.set_drag_data(drag::mark());
+    app.set_layer_drag_data(drag::mark());
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(studio));
         let began = move || {
@@ -2343,8 +2321,8 @@ fn wire_drags(app: &App, studio: &Rc<RefCell<Studio>>) {
             let state = app.global::<CanvasState>();
             studio.borrow_mut().outbox.ended(left);
             state.set_takes_drops(true);
-            state.set_drag_data(drag_mark());
-            app.set_layer_drag_data(drag_mark());
+            state.set_drag_data(drag::mark());
+            app.set_layer_drag_data(drag::mark());
         };
         state.on_drag_ended(ended.clone());
         app.on_layer_drag_ended(ended);
@@ -2357,7 +2335,7 @@ fn wire_drags(app: &App, studio: &Rc<RefCell<Studio>>) {
             let Some(app) = weak.upgrade() else { return };
             let Ok(row) = usize::try_from(row) else { return };
             let paths = studio.borrow_mut().offer_row(row);
-            app.set_layer_drag_data(carrying(paths));
+            app.set_layer_drag_data(drag::carrying(paths));
         });
     }
     {
@@ -2365,7 +2343,7 @@ fn wire_drags(app: &App, studio: &Rc<RefCell<Studio>>) {
         app.on_layer_released(move || {
             let Some(app) = weak.upgrade() else { return };
             studio.borrow_mut().outbox.withdraw();
-            app.set_layer_drag_data(drag_mark());
+            app.set_layer_drag_data(drag::mark());
         });
     }
 }
@@ -2788,7 +2766,7 @@ fn main() -> Result<(), slint::PlatformError> {
             match down {
                 Down::Lifted(paths, image) => {
                     state.set_drag_image(image);
-                    state.set_drag_data(carrying(paths));
+                    state.set_drag_data(drag::carrying(paths));
                 }
                 Down::Canvas | Down::Nothing => state.set_drag_data(DataTransfer::default()),
             }
@@ -2806,7 +2784,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = studio.borrow_mut();
             // A lift let go before it was dragged: its file goes.
             s.outbox.withdraw();
-            app.global::<CanvasState>().set_drag_data(drag_mark());
+            app.global::<CanvasState>().set_drag_data(drag::mark());
             let doing = zyme_canvas::perf::on().then(|| s.canvas.doing());
             let started = zyme_canvas::perf::start();
             s.canvas.pointer_up();

@@ -9,7 +9,7 @@
 // radius. The menu bar
 // (tier 3, `@zyme`'s `ZMenuBar`) has every command with its key, each by
 // its id (`src/menus.rs`): File (New…, which asks for the size once,
-// `@zyme`'s `ZSizeSheet`, [223]; Import at random, Save, Export as PNG,
+// `@zyme`'s `ZSizeSheet`, [223]; Import at random, Save, Export as PNG, Export picture as PNG ([224]),
 // Settings…), Edit (Commit to the ground, Throw away, the flips,
 // Keys…) and Image (Blur…, Noise…, Hue/Saturation…, [207]). No
 // Copy or Paste, no Save As. The tools run down the left, each its key and
@@ -971,6 +971,7 @@ export component App inherits AppWindow {
                         { separator: true },
                         { id: "file.save", label: "Save", shortcut: root.mod-name + "+S", enabled: true },
                         { id: "file.export", label: "Export as PNG", shortcut: root.mod-name + "+Shift+W", enabled: true },
+                        { id: "file.export-picture", label: "Export picture as PNG", shortcut: root.mod-name + "+Alt+Shift+W", enabled: root.in-hand },
                         { separator: true },
                         { id: "file.settings", label: "Settings…", enabled: true },
                     ],

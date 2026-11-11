@@ -130,7 +130,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 ### Drag and drop
 
 - **In:** image files dropped on the canvas from Files, the desktop or another program land as new layers above the current one, the first centred on the drop point and the rest cascading 36 px, selected, one undo step. Files Z can't open are skipped and counted. Always a copy.
-- **Out:** a layer row dragged out of Z, or a Mod + drag inside the selection with Move, lands on Files or the desktop as the PNG Export layer as PNG writes (`<layer name>.png`, a temporary file offered as `text/uri-list`). A selected row carries every selected layer.
+- **Out:** a layer row dragged out of Z, or a Mod + drag inside the selection with Move, lands on Files or the desktop as the PNG Export layer as PNG writes (`<layer name>.png`, a temporary file offered as `text/uri-list`). A selected row carries every selected layer. The outbox is `zyme_canvas::drag`, shared with Promise's drag out since [224].
 - On Slint's Qt backend, so drops reach it. At 4096² a Move paints about 30 frames a second on the dev box offscreen, the brushes but Smudge and the pan 60 (`core/performance.md`).
 
 ### Built

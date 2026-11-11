@@ -16,6 +16,9 @@
 //! what's selected (with nothing selected it throws the picture in hand
 //! away, Z's and Photoshop's rule), Mod + X cutting it into hand and Mod +
 //! Shift + O cutting out the subject. No Mod + C, Mod + V or Mod + J.
+//!
+//! Export picture as PNG ([224]) is Z's Export layer as PNG and its key,
+//! Mod + Alt + Shift + W: Promise's one Alt key, as it is Z's.
 
 use slint::platform::Key;
 use zyme_canvas::SelectKey;
@@ -113,10 +116,20 @@ pub enum Action {
     /// Export as PNG: the picture in hand committed, then the canvas
     /// flattened into the output folder, as Z's ([127]).
     Export,
+    /// Export picture as PNG ([224], Z's Export layer as PNG): what's
+    /// selected of the picture in hand, or all of it, trimmed, into the
+    /// output folder. It stays in hand.
+    ExportPicture,
 }
 
 /// What a key-down does here, or `None` for a key nothing takes.
 pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
+    // The shared dispatcher declines every Alt key (§3.4); the one Promise
+    // has, Z's, is taken here, after the panels, which swallow it as any
+    // other.
+    if press.alt && !press.typing {
+        return panel(press, &context).or_else(|| alt(press));
+    }
     let scopes: [Scope<Context, Action>; 3] = [panel, tool, window];
     keys::dispatch(press, &context, &scopes)
 }
@@ -154,6 +167,12 @@ fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
         return Some(if escape { Action::CloseSheet } else { Action::Swallow });
     }
     (context.settings && escape).then_some(Action::CloseSettings)
+}
+
+/// Promise's Alt keys, Z's: Mod + Alt + Shift + W for Export picture as
+/// PNG ([224]).
+fn alt(press: &KeyPress) -> Option<Action> {
+    (press.command && press.shift && press.text.eq_ignore_ascii_case("w")).then_some(Action::ExportPicture)
 }
 
 /// The tool in hand: the canvas's Esc and size keys, Enter closing a
@@ -265,6 +284,11 @@ pub fn sheet() -> Vec<(String, String)> {
         row(&format!("{MOD}+S"), "Save, committing the picture in hand: asks for a name once, then in place"),
         row(&format!("{MOD}+Shift+W"), "Export as PNG, committing the picture in hand"),
         row(
+            &format!("{MOD}+Alt+Shift+W"),
+            "Export picture as PNG: what's selected of the picture in hand, or all of it, trimmed; it stays in hand",
+        ),
+        row(&format!("{MOD}+drag"), "With Move, on the picture in hand: drag it out as a PNG; it stays in hand"),
+        row(
             "Image ▸",
             "Blur, Noise or Hue/Saturation over the whole canvas: commits the picture in hand, then a sheet",
         ),
@@ -322,7 +346,7 @@ mod tests {
 
     #[test]
     fn alt_and_a_text_field_never_dispatch() {
-        for text in ["v", "i", "s", " ", "?", "["] {
+        for text in ["v", "i", "s", " ", "?", "[", "w"] {
             let alt = KeyPress { alt: true, ..press(text) };
             assert_eq!(dispatch(&alt, Context { brush: true, ..Context::default() }), None, "Alt + {text}");
             let typing = KeyPress { typing: true, ..press(text) };
@@ -343,6 +367,17 @@ mod tests {
         let plain = KeyPress { command: true, ..press("w") };
         assert_eq!(dispatch(&plain, Context::default()), None);
         assert!(!sheet().iter().any(|(_, what)| what == "Save As"));
+        // Export picture as PNG ([224]): Z's Export layer as PNG key, the
+        // Keys sheet swallowing it as any other.
+        let picture = KeyPress { alt: true, ..export.clone() };
+        assert_eq!(dispatch(&picture, Context::default()), Some(Action::ExportPicture));
+        assert_eq!(dispatch(&picture, Context { sheet: true, ..Context::default() }), Some(Action::Swallow));
+        assert_eq!(dispatch(&KeyPress { alt: true, command: true, ..press("w") }, Context::default()), None);
+        assert!(
+            sheet()
+                .iter()
+                .any(|(keys, what)| *keys == format!("{MOD}+Alt+Shift+W") && what.starts_with("Export picture"))
+        );
         for text in ["v", "i", "0", "["] {
             let modded = KeyPress { command: true, ..press(text) };
             assert_eq!(dispatch(&modded, Context { brush: true, ..Context::default() }), None, "Mod + {text}");

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Promise
-Exec=zyme-promise
+Exec=zyme-promise %f
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Pr

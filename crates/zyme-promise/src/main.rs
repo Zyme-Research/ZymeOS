@@ -58,6 +58,14 @@
 //! switch), and so do ADJUST and the Image sheets. Cut out subject runs
 //! `zyme-matte` on the picture in hand on a thread (`zyme_matte::subject`,
 //! shared with Z) and erases everything but the subject, for good.
+//!
+//! The picture in hand goes out as Z's layer does ([224]): File ▸ Export
+//! picture as PNG (Mod + Alt + Shift + W, Z's Export layer as PNG) writes
+//! what's selected of it, or all of it, trimmed, into the output folder,
+//! and a Mod + drag on it with Move lands on Files or the desktop as that
+//! PNG (`zyme_canvas::drag`, Z's), Mod on a corner still distorting.
+//! Neither commits it. `zyme-promise PICTURE` lands the picture in hand on
+//! the empty canvas as a drop would.
 
 mod effects;
 mod keys;
@@ -73,14 +81,14 @@ use std::time::Duration;
 
 use futures_channel::oneshot;
 use image::GrayImage;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, DataTransfer, ModelRc, SharedString, VecModel};
 use zyme_canvas::keys::{CanvasKey, MOD};
 use zyme_canvas::rect::Rect;
 // Select's kinds ([166]), shared with Z ([208]).
 use zyme_canvas::select::{self, Member};
 use zyme_canvas::selection::{self, Selection};
 use zyme_canvas::{Canvas, Combine, Finish, Flip, Kind, Merge, Pressed, SelectKey, Tool as _, Trace, Unlimited};
-use zyme_canvas::{export, piece};
+use zyme_canvas::{drag, export, piece};
 // New's sizes ([223]): Z's presets, limits and the size remembered.
 use zyme_canvas::size::{self, Remembered};
 // The Brushes menu's list and each tool's tip ([205]), shared with Z.
@@ -124,6 +132,9 @@ const GROUND: &str = "Ground";
 /// file's (`promise.json`).
 const SLUG: &str = "promise";
 
+/// The longer side of a drag out's image, in pixels ([224]).
+const DRAG_SIDE: u32 = 96;
+
 /// Export as PNG's name for a piece not yet saved, as the save dialog
 /// offers `untitled.zyme`.
 const UNTITLED: &str = "untitled";
@@ -140,8 +151,11 @@ struct Studio {
     io: Option<AppIo>,
     draw: Draw,
     importing: bool,
-    /// Export as PNG is writing: one at a time.
+    /// Export as PNG or Export picture as PNG is writing: one at a time.
     exporting: bool,
+    /// What a press offers to drag out of Promise as a PNG ([224], Z's
+    /// [117]): the picture in hand.
+    outbox: drag::Outbox,
     /// The tool bar as the settings arrange it, kept in `promise.json`.
     toolbar: Toolbar,
     /// The brushes that reveal: each one's tip and spacing, and the
@@ -206,6 +220,17 @@ struct Sheet {
     unsaved: bool,
 }
 
+/// What a press in the view comes to ([224]).
+enum Down {
+    /// The canvas's own: a pan, a resize, the tool's.
+    Canvas,
+    /// A lift: the picture in hand's file offered to drag out of Promise,
+    /// and its drag image.
+    Lifted(Vec<PathBuf>, slint::Image),
+    /// A lift with nothing to carry.
+    Nothing,
+}
+
 /// What a key's action leaves for the window to do.
 #[derive(Debug, PartialEq, Eq)]
 enum Then {
@@ -216,6 +241,9 @@ enum Then {
     Save,
     /// Export as PNG: commits, then writes the canvas.
     Export,
+    /// Export picture as PNG ([224]): writes the picture in hand, which
+    /// stays in hand.
+    ExportPicture,
     /// Open (`true`) or close the Keys sheet.
     Sheet(bool),
     /// The settings panel opened, or closed.
@@ -252,6 +280,7 @@ impl Studio {
             draw: Draw::new(),
             importing: false,
             exporting: false,
+            outbox: drag::Outbox::new(SLUG),
             toolbar: Toolbar::open(None),
             brushes: brushes::Brushes::open(None, &KINDS),
             asking_where: false,
@@ -284,17 +313,81 @@ impl Studio {
         self.canvas.transforms = self.in_hand();
     }
 
-    /// A press in the view at the screen point (`x`, `y`): a pan, a brush
-    /// resize, or the tool's (`Canvas::pointer_down`).
-    fn pointer_down(&mut self, x: f32, y: f32, control: bool) {
+    /// A press in the view at the screen point (`x`, `y`): a lift out of
+    /// Promise (`lifts_at`), a pan, a brush resize, or the tool's
+    /// (`Canvas::pointer_down`).
+    fn pointer_down(&mut self, x: f32, y: f32, control: bool) -> Down {
         self.hand_changed();
-        if self.sheet.is_some() || self.empty_handed(control) {
-            return;
+        if self.sheet.is_some() {
+            return Down::Canvas;
+        }
+        if self.lifts_at(x, y, control) {
+            return self.lift();
+        }
+        if self.empty_handed(control) {
+            return Down::Canvas;
         }
         if let Some(pressed) = self.canvas.pointer_down(x, y, control) {
             self.pressed(pressed);
         }
         self.moves_the_hand();
+        Down::Canvas
+    }
+
+    /// A press at the screen point (`x`, `y`) lifts the picture in hand
+    /// out of Promise ([224], Z's [117]): Mod held, Move in hand, and the
+    /// point on the picture's bounds, or with a selection inside it (at
+    /// least half selected, as Z's). On one of the picture's corners Mod
+    /// still distorts it ([206]), and off the picture, Space held, or with
+    /// nothing in hand it still pans.
+    fn lifts_at(&self, x: f32, y: f32, control: bool) -> bool {
+        let canvas = &self.canvas;
+        if !self.in_hand() || !(control || canvas.hand.control()) || canvas.hand.space() || canvas.tool() != Tool::Move
+        {
+            return false;
+        }
+        let (x, y) = canvas.camera.to_canvas(x, y);
+        if canvas.distorts_at(x, y) {
+            return false;
+        }
+        let (px, py) = (x.floor() as i32, y.floor() as i32);
+        if let Some(selection) = canvas.selection() {
+            return selection.at(px, py) >= 128;
+        }
+        let Some(layer) = canvas.piece.layer() else { return false };
+        let (width, height) = layer.pixels().dimensions();
+        let (dx, dy) = (i64::from(px) - i64::from(layer.props.x), i64::from(py) - i64::from(layer.props.y));
+        (0..i64::from(width)).contains(&dx) && (0..i64::from(height)).contains(&dy)
+    }
+
+    /// The lift's part: what's selected of the picture in hand, or all of
+    /// it, cut as Export picture as PNG cuts it (`Canvas::part`), offered
+    /// as `<picture name>.png`, with its thumbnail to drag. Always a copy:
+    /// the picture stays in hand, uncommitted. Nothing showing says so and
+    /// lifts nothing; the press does nothing else either way.
+    fn lift(&mut self) -> Down {
+        self.confirm_new = false;
+        let (Some(layer), Some(pixels)) = (self.canvas.piece.layer(), self.canvas.part()) else {
+            self.status = "Nothing of the picture in hand shows in the selection: nothing to drag.".to_owned();
+            return Down::Nothing;
+        };
+        let name = export::stem(&layer.props.name);
+        let image = drag_image(&pixels);
+        let paths = self.outbox.offer(vec![drag::Part { name, pixels: drag::Pixels::Cut(pixels) }]);
+        if paths.is_empty() {
+            self.status = "Couldn't make a file to drag.".to_owned();
+            return Down::Nothing;
+        }
+        self.status = String::new();
+        Down::Lifted(paths, image)
+    }
+
+    /// A drag out of the view started: it waits for its file, and one that
+    /// can't be written says so.
+    fn drag_began(&mut self) {
+        if let Err(e) = self.outbox.began() {
+            self.status = format!("Couldn't make the PNG to drag: {e}");
+        }
     }
 
     /// A press started: a Move or Warp may move the picture in hand's
@@ -445,6 +538,23 @@ impl Studio {
             self.blank = false;
         }
         landed
+    }
+
+    /// The picture Promise was opened on ([224]), read and fitted as a
+    /// drop is: it lands in hand at the canvas's centre, as a drop there
+    /// would (`dropped`), and the view fits the piece. One that couldn't
+    /// be read says so, naming the file.
+    fn opened(&mut self, pictures: Vec<piece::Dropped>, path: &Path) {
+        let (width, height) = self.canvas.piece.size();
+        let centre = ((width / 2) as i32, (height / 2) as i32);
+        if self.dropped(pictures, 0, centre) == 0 {
+            if self.status.is_empty() {
+                let name = path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                self.status = format!("Couldn't open {name}: Promise can't read it.");
+            }
+            return;
+        }
+        self.canvas.camera.fit();
     }
 
     /// A press reached the tool: it says why nothing started. Only a missing
@@ -1024,6 +1134,41 @@ impl Studio {
             .and_then(|path| path.file_stem())
             .map_or_else(|| UNTITLED.to_owned(), |stem| export::stem_or(&stem.to_string_lossy(), UNTITLED));
         let what = export::What::Canvas(piece.doc.clone());
+        self.export_to(what, name, stamp)
+    }
+
+    /// Export picture as PNG ([224], Z's Export layer as PNG, [91]): what
+    /// the worker needs to write what's selected of the picture in hand,
+    /// or all of it, trimmed to what shows, with alpha, at `stamp`, named
+    /// after the picture. Nothing is committed: the picture stays in hand.
+    /// An ADJUST drag under way is baked first, so the file is what shows.
+    /// Nothing in hand, or nothing of it showing, says so and writes
+    /// nothing. Not during a press or another export.
+    fn export_picture(&mut self, stamp: String) -> Option<export::Job> {
+        if self.exporting || self.canvas.pressing() {
+            return None;
+        }
+        self.confirm_new = false;
+        if !self.in_hand() {
+            self.status = "Nothing in hand to export.".to_owned();
+            return None;
+        }
+        self.settle_adjust();
+        let name = export::stem(&self.canvas.piece.layer()?.props.name);
+        let Some(pixels) = self.canvas.part() else {
+            self.status = if self.canvas.selection().is_some() {
+                "Nothing of the picture in hand shows in the selection: nothing exported.".to_owned()
+            } else {
+                "Nothing of the picture in hand shows: nothing exported.".to_owned()
+            };
+            return None;
+        };
+        self.export_to(export::What::Part(pixels), name, stamp)
+    }
+
+    /// Either export's job, bound for the output folder; with no home
+    /// folder, says so.
+    fn export_to(&mut self, what: export::What, name: String, stamp: String) -> Option<export::Job> {
         let Some(io) = &mut self.io else {
             self.status = "No home folder to export to.".to_owned();
             return None;
@@ -1128,9 +1273,10 @@ impl Studio {
             // Save and Export commit first, and a commit waits for the press
             // to be let go (a warp or a resize being dragged also has its
             // preview standing in the layer): they wait for the release.
-            Action::Save | Action::Export if self.canvas.pressing() => Then::Nothing,
+            Action::Save | Action::Export | Action::ExportPicture if self.canvas.pressing() => Then::Nothing,
             Action::Save => Then::Save,
             Action::Export => Then::Export,
+            Action::ExportPicture => Then::ExportPicture,
         }
     }
 
@@ -1246,12 +1392,15 @@ fn save_piece(app: &App, studio: &Rc<RefCell<Studio>>, then: impl FnOnce(&App) +
     save_then(app, studio, false, then);
 }
 
-/// Export as PNG: the commit and the copy of the piece on the UI thread;
-/// the flattening, encoding and writing on a thread of their own.
-fn export_png(app: &App, studio: &Rc<RefCell<Studio>>) {
+/// Export as PNG, or Export picture as PNG (`picture`, [224]): the
+/// commit (Export as PNG's only) and the copy of the piece, or the cut of
+/// the picture in hand, on the UI thread; the flattening, encoding and
+/// writing on a thread of their own.
+fn export_png(app: &App, studio: &Rc<RefCell<Studio>>, picture: bool) {
     let job = {
         let mut s = studio.borrow_mut();
-        let job = s.export(zyme_io::stamp_now());
+        let stamp = zyme_io::stamp_now();
+        let job = if picture { s.export_picture(stamp) } else { s.export(stamp) };
         redraw(app, &mut s.canvas);
         show(app, &s);
         let Some(job) = job else { return };
@@ -1287,7 +1436,8 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
     match then {
         Then::Import => import(app, studio),
         Then::Save => save_piece(app, studio, |_| {}),
-        Then::Export => export_png(app, studio),
+        Then::Export => export_png(app, studio, false),
+        Then::ExportPicture => export_png(app, studio, true),
         Then::Sheet(open) => app.set_keys_open(open),
         Then::Settings => app.set_settings_open(!app.get_settings_open()),
         Then::CloseSettings => app.set_settings_open(false),
@@ -1828,6 +1978,83 @@ fn drop_files(app: &App, studio: &Rc<RefCell<Studio>>, x: f32, y: f32, paths: Ve
     });
 }
 
+/// Dragging the picture in hand out of Promise ([224], Z's [117]): a lift
+/// from the view (its press is `pointer_down`'s), offered as a file while
+/// pressed and written by the time the drag starts. While one is out the
+/// view takes no drops, so Promise's own PNG let go on its canvas lands as
+/// nothing.
+fn wire_drags(app: &App, studio: &Rc<RefCell<Studio>>) {
+    let state = app.global::<CanvasState>();
+    state.set_drag_data(drag::mark());
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        state.on_drag_began(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            app.global::<CanvasState>().set_takes_drops(false);
+            s.drag_began();
+            show(&app, &s);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        state.on_drag_ended(move |left| {
+            let Some(app) = weak.upgrade() else { return };
+            let state = app.global::<CanvasState>();
+            studio.borrow_mut().outbox.ended(left);
+            state.set_takes_drops(true);
+            state.set_drag_data(drag::mark());
+        });
+    }
+}
+
+/// The picture a drag out carries shows as itself under the pointer, at
+/// most `DRAG_SIDE` pixels a side.
+fn drag_image(pixels: &RgbaImage) -> slint::Image {
+    let (width, height) = pixels.dimensions();
+    let scale = (DRAG_SIDE as f32 / width.max(height).max(1) as f32).min(1.0);
+    let side = |v: u32| ((v as f32 * scale).round() as u32).max(1);
+    let small = image::imageops::thumbnail(pixels, side(width), side(height));
+    let buffer =
+        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(small.as_raw(), small.width(), small.height());
+    slint::Image::from_rgba8(buffer)
+}
+
+/// The picture named on the command line: the first argument that isn't a
+/// flag, as Z's.
+fn named_picture(args: impl Iterator<Item = std::ffi::OsString>) -> Option<PathBuf> {
+    args.map(PathBuf::from).find(|arg| !arg.to_str().is_some_and(|arg| arg.starts_with('-')))
+}
+
+/// The picture Promise was opened on ([224]): read and fitted on a thread
+/// as a dropped file is (`piece::read_dropped`, a `.zyme` flattened), then
+/// landed in hand at the canvas's centre (`Studio::opened`). Import waits
+/// for it, as for any picture being read.
+fn open_picture(app: &App, studio: &Rc<RefCell<Studio>>, path: PathBuf) {
+    let size = {
+        let mut s = studio.borrow_mut();
+        s.importing = true;
+        show(app, &s);
+        s.canvas.piece.size()
+    };
+    let (send, receive) = oneshot::channel();
+    let paths = vec![path.clone()];
+    std::thread::spawn(move || {
+        let _ = send.send(piece::read_dropped(&paths, size));
+    });
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        let (pictures, _) = receive.await.unwrap_or_default();
+        let Some(app) = app.upgrade() else { return };
+        let mut s = studio.borrow_mut();
+        s.importing = false;
+        s.opened(pictures, &path);
+        redraw(&app, &mut s.canvas);
+        show(&app, &s);
+        show_camera(&app, &mut s.canvas);
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
@@ -2037,7 +2264,17 @@ fn main() -> Result<(), slint::PlatformError> {
         app.global::<CanvasState>().on_pressed(move |x, y, control| {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
-            s.pointer_down(x, y, control);
+            // What the view's drag carries out, if the press goes past 8px:
+            // a lift's file, else nothing, so the drag lets go of the
+            // canvas's own press ([224], as Z's).
+            let state = app.global::<CanvasState>();
+            match s.pointer_down(x, y, control) {
+                Down::Lifted(paths, image) => {
+                    state.set_drag_image(image);
+                    state.set_drag_data(drag::carrying(paths));
+                }
+                Down::Canvas | Down::Nothing => state.set_drag_data(DataTransfer::default()),
+            }
             redraw(&app, &mut s.canvas);
             show(&app, &s);
             show_camera(&app, &mut s.canvas);
@@ -2049,6 +2286,9 @@ fn main() -> Result<(), slint::PlatformError> {
         app.global::<CanvasState>().on_released(move || {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
+            // A lift let go before it was dragged: its file goes.
+            s.outbox.withdraw();
+            app.global::<CanvasState>().set_drag_data(drag::mark());
             s.pointer_up();
             redraw(&app, &mut s.canvas);
             show(&app, &s);
@@ -2063,6 +2303,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // hand where they're let go ([203]); `wire_canvas` says whether a drag
     // carries files. Always a copy.
     app.global::<CanvasState>().set_takes_drops(true);
+    // Dragging the picture in hand out of Promise ([224]).
+    wire_drags(&app, &studio);
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.global::<CanvasState>().on_files_dropped(move |x, y, data| {
@@ -2140,6 +2382,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 show_folders(&app, &s);
             }
         });
+    }
+
+    // `zyme-promise PICTURE` ([224], the `.desktop`'s `%f`): the picture
+    // lands in hand on the empty canvas as a drop would, a `.zyme`
+    // flattened. Promise is the default for no type: a `.zyme` opens in Z.
+    if let Some(path) = named_picture(std::env::args_os().skip(1)) {
+        open_picture(&app, &studio, std::path::absolute(&path).unwrap_or(path));
     }
 
     app.run()
@@ -3395,5 +3644,166 @@ mod tests {
         assert!(studio.choose_tool(Tool::Blur));
         show(&app, &studio);
         assert_eq!(app.get_select_kind(), "");
+    }
+
+    /// A selection's mask over the canvas, fully selecting the square
+    /// `x0..x1` × `y0..y1`.
+    fn square_mask(x0: u32, x1: u32, y0: u32, y1: u32) -> GrayImage {
+        GrayImage::from_fn(SIZE.0, SIZE.1, |x, y| {
+            image::Luma([if (x0..x1).contains(&x) && (y0..y1).contains(&y) { 255 } else { 0 }])
+        })
+    }
+
+    /// Export picture as PNG ([224], Z's Export layer as PNG): the picture
+    /// in hand, trimmed, with alpha, into the output folder, named after
+    /// it; with a selection, what's selected of it. Nothing is committed.
+    /// With nothing in hand it says so and the menu item is greyed.
+    #[test]
+    fn export_picture_writes_the_picture_in_hand_and_keeps_it() {
+        let (config, dir) = scratch("export-picture");
+        let (io, _) = config.join(SLUG, true);
+        let mut studio = Studio::new(Some(io), Remembered::open(None));
+        land(&mut studio, [0, 0, 255, 255], 200);
+        assert_eq!(studio.menu("file.export-picture"), Then::ExportPicture);
+        let job = studio.export_picture("20261110-120000".to_owned()).expect("a job");
+        assert!(studio.in_hand(), "it stays in hand");
+        assert!(studio.export_picture("20261110-120001".to_owned()).is_none(), "one at a time");
+        let written = job.run();
+        studio.exported(written.clone());
+        let path = written.expect("written");
+        assert_eq!(path, dir.join("Zyme/Promise/test-20261110-120000.png"));
+        let png = image::open(&path).expect("a PNG").to_rgba8();
+        assert_eq!(png.dimensions(), (200, 200), "the picture, trimmed");
+        assert_eq!(png.get_pixel(0, 0).0, [0, 0, 255, 255]);
+
+        // A selection inside it (700..900 × 900..1100): what's selected.
+        assert!(studio.canvas.select(square_mask(720, 780, 920, 980), Combine::Replace));
+        let job = studio.export_picture("20261110-120002".to_owned()).expect("a job");
+        let path = job.run().expect("written");
+        studio.exported(Ok(path.clone()));
+        assert_eq!(image::open(&path).expect("a PNG").to_rgba8().dimensions(), (60, 60));
+        assert!(studio.in_hand() && studio.canvas.piece.doc.layers[1].pixels().dimensions() == (200, 200));
+        // One off the picture writes nothing.
+        assert!(studio.canvas.select(square_mask(0, 10, 0, 10), Combine::Replace));
+        assert!(studio.export_picture("20261110-120003".to_owned()).is_none());
+        assert!(studio.status.contains("shows in the selection"), "{}", studio.status);
+
+        studio.throw_away();
+        assert!(studio.export_picture("20261110-120004".to_owned()).is_none());
+        assert_eq!(studio.status, "Nothing in hand to export.");
+        let window = include_str!("../ui/app.slint");
+        assert!(window.contains(r#"id: "file.export-picture", label: "Export picture as PNG", shortcut: root.mod-name + "+Alt+Shift+W", enabled: root.in-hand"#));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Mod + drag on the picture in hand with Move lifts it out as the
+    /// PNG Export picture as PNG writes ([224], Z's [117]), always a copy:
+    /// it stays in hand. Mod on a corner still distorts, off the picture it
+    /// still pans, and with nothing in hand there's nothing to lift.
+    #[test]
+    fn a_mod_drag_on_the_picture_in_hand_lifts_it_out() {
+        let (mut studio, source) = noisy_in_hand();
+        let names = |paths: &[PathBuf]| -> Vec<String> {
+            paths.iter().map(|path| path.file_name().expect("name").to_string_lossy().into_owned()).collect()
+        };
+        // The 300 × 240 picture lands centred: 650..950 × 880..1120.
+        let (sx, sy) = studio.canvas.camera.to_screen(800.0, 1000.0);
+        let Down::Lifted(paths, _) = studio.pointer_down(sx, sy, true) else { panic!("a lift") };
+        assert!(!studio.canvas.pressing() && !studio.canvas.panning(), "nothing else started");
+        assert_eq!(names(&paths), ["noisy.png"]);
+        studio.drag_began();
+        assert!(!studio.status.starts_with("Couldn't"), "{}", studio.status);
+        let carried = image::open(&paths[0]).expect("offered").to_rgba8();
+        assert!(carried == source, "the picture as it is");
+        studio.outbox.ended(true);
+        studio.pointer_up();
+        assert!(studio.in_hand(), "a copy: it stays in hand");
+        assert!(*studio.canvas.piece.doc.layers[1].pixels() == source);
+        assert!(paths[0].exists(), "a file that left stays while Promise is open");
+
+        // With a selection, what's selected of it.
+        assert!(studio.canvas.select(square_mask(700, 760, 900, 940), Combine::Replace));
+        let (sx, sy) = studio.canvas.camera.to_screen(720.0, 920.0);
+        let Down::Lifted(paths, _) = studio.pointer_down(sx, sy, true) else { panic!("a lift") };
+        studio.drag_began();
+        assert_eq!(image::open(&paths[0]).expect("offered").to_rgba8().dimensions(), (60, 40));
+        studio.outbox.ended(false);
+        assert!(!paths[0].exists(), "let go inside Promise, it goes");
+        assert!(studio.select(SelectKey::Deselect));
+
+        // Mod on a corner distorts, as before ([206]).
+        let (x, y) = studio.canvas.quad().expect("corners")[0];
+        let (sx, sy) = studio.canvas.camera.to_screen(x, y);
+        assert!(matches!(studio.pointer_down(sx, sy, true), Down::Canvas));
+        assert!(studio.canvas.posing(), "distorts");
+        studio.canvas.pointer_moved(sx, sy);
+        studio.pointer_up();
+        // Off the picture Mod pans, and without Mod Move moves it.
+        let (sx, sy) = studio.canvas.camera.to_screen(100.0, 100.0);
+        assert!(matches!(studio.pointer_down(sx, sy, true), Down::Canvas));
+        assert!(studio.canvas.panning());
+        studio.pointer_up();
+        let (sx, sy) = studio.canvas.camera.to_screen(800.0, 1000.0);
+        assert!(matches!(studio.pointer_down(sx, sy, false), Down::Canvas));
+        assert!(studio.canvas.pressing() && !studio.canvas.panning(), "a move");
+        studio.pointer_up();
+
+        // Nothing in hand: Mod pans.
+        assert!(studio.commit());
+        assert!(matches!(studio.pointer_down(sx, sy, true), Down::Canvas));
+        assert!(studio.canvas.panning());
+        studio.pointer_up();
+        let dir = studio.outbox.dir().to_owned();
+        drop(studio);
+        assert!(!dir.exists(), "Promise closing takes the lot");
+    }
+
+    /// `zyme-promise PICTURE` ([224]): the picture lands in hand on the
+    /// empty canvas as a drop at its centre would, its path its lineage; a
+    /// `.zyme` lands flattened; a file Promise can't read says so.
+    #[test]
+    fn opened_on_a_picture_it_lands_in_hand() {
+        let (_, dir) = scratch("opened");
+        let path = png(&dir, "red.png", [255, 0, 0, 255]);
+        assert_eq!(
+            named_picture(["--x", path.to_str().expect("utf-8")].into_iter().map(Into::into)),
+            Some(path.clone())
+        );
+        let mut studio = Studio::new(None, Remembered::open(None));
+        let (pictures, skipped) = piece::read_dropped(std::slice::from_ref(&path), SIZE);
+        assert_eq!(skipped, 0);
+        studio.opened(pictures, &path);
+        assert!(studio.in_hand());
+        let layer = &studio.canvas.piece.doc.layers[1];
+        let (width, height) = layer.pixels().dimensions();
+        let centre = (layer.props.x + (width / 2) as i32, layer.props.y + (height / 2) as i32);
+        assert_eq!(centre, (800, 1000), "fitted as a drop is, and centred");
+        assert_eq!(layer.props.derived_from.as_deref(), path.to_str());
+
+        let mut doc = zyme_format::Document::new(40, 50);
+        doc.layers.push(zyme_format::Layer::new("red", RgbaImage::from_pixel(40, 50, image::Rgba([255, 0, 0, 255]))));
+        doc.layers.push(zyme_format::Layer::new("blue", RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 255, 255]))));
+        let piece_path = dir.join("old.zyme");
+        zyme_format::save_as(&piece_path, &mut doc).expect("save");
+        let mut studio = Studio::new(None, Remembered::open(None));
+        let (pictures, _) = piece::read_dropped(std::slice::from_ref(&piece_path), SIZE);
+        studio.opened(pictures, &piece_path);
+        assert_eq!(studio.canvas.piece.doc.layers.len(), 2, "the ground and one picture in hand");
+        let layer = &studio.canvas.piece.doc.layers[1];
+        assert_eq!(layer.pixels().get_pixel(0, 0).0, [0, 0, 255, 255], "flattened");
+        let (width, height) = layer.pixels().dimensions();
+        assert_eq!(layer.pixels().get_pixel(width - 1, height - 1).0, [255, 0, 0, 255]);
+
+        let notes = dir.join("notes.txt");
+        std::fs::write(&notes, "not a picture").expect("notes");
+        let mut studio = Studio::new(None, Remembered::open(None));
+        let (pictures, _) = piece::read_dropped(std::slice::from_ref(&notes), SIZE);
+        studio.opened(pictures, &notes);
+        assert!(!studio.in_hand());
+        assert_eq!(studio.status, "Couldn't open notes.txt: Promise can't read it.");
+        let desktop = include_str!("../zyme-promise.desktop");
+        assert!(desktop.contains("Exec=zyme-promise %f"));
+        assert!(!desktop.contains("MimeType"), "Promise is the default for nothing");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

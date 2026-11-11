@@ -10,6 +10,8 @@
 //! sheet whose Apply bakes it into the ground. Select ([208]) is Z's less
 //! All layers: All, Deselect, Reselect, Inverse, Feather… and Cut out
 //! subject, which here erases the rest of the picture in hand for good.
+//! File gains Export picture as PNG ([224], Z's Export layer as PNG), the
+//! picture in hand written as it is, never committed.
 //! Edit gains Cut (what's selected into hand) and Clear. Z's Layer menu
 //! holds what Promise doesn't have (Clip to canvas, Mirror, a layer
 //! stack). There's no Copy or Paste (`apps/promise.md` §2).
@@ -45,6 +47,7 @@ pub fn item(id: &str) -> Option<Item> {
         "file.import" => key(Action::Import),
         "file.save" => key(Action::Save),
         "file.export" => key(Action::Export),
+        "file.export-picture" => key(Action::ExportPicture),
         "file.settings" => Some(Item::Settings),
         "edit.commit" => key(Action::Commit),
         "edit.throw-away" => key(Action::ThrowAway),
@@ -91,6 +94,7 @@ mod tests {
             Item::Key(Action::Import),
             Item::Key(Action::Save),
             Item::Key(Action::Export),
+            Item::Key(Action::ExportPicture),
             Item::Key(Action::Commit),
             Item::Key(Action::ThrowAway),
             Item::Key(Action::Flip { across: true }),
