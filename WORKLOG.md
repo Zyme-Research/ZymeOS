@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [205] #339 — Promise: brush tips from the Brushes menu (2026-11-10)
+What: Blur, Noise and Erase in Promise take a tip from a Brushes menu beside Size, as Z's: Round, then every bundle `zyme_brush::list()` finds (re-read off the UI thread each time it opens), Open Brush Designer last; a mask tip greys Softness and shows Spacing; tips and spacing kept under `brushes` in `promise.json`. Smudge stays round. Closes #339.
+Where: fix/205-promise-brush-tips
+Choices:
+- Shared rather than copied: Z's `brushes.rs` moved into `zyme_canvas::tips` (Z imports it `as brushes`, so its call sites read the same) and the menu's panel into `@zyme/controls.slint` as `ZBrushesMenu`, with `ShapeTile` moving there too (Z's Shape picker uses it unchanged). Z's tests pass untouched; its own unit test moved with the module. Bumped zyme-canvas 0.35.0 -> 0.36.0, zyme-app 0.19.0 -> 0.20.0, zyme-promise 0.16.0 -> 0.17.0; Z isn't bumped (no behaviour change).
+- `Brushes::open` now takes the app's tools and keeps only those that take a tip, so `promise.json` holds `blur`, `noise` and `erase` (Z's names) and no `brush`; Z passes all four as before.
+- The module draws its own grey thumbnail (the same fit and point-sampling as Z's `thumb::shape`) rather than reaching into Z's `thumb`, with `SIDE` 56 as Z's.
+- Promise's build now emits Slint debug info in debug builds, as Z's does, so its test can click the menu through `ElementHandle`; Promise links `zyme-brush` for `zyme_brush::list()`.
+- Not driven by hand in a live window: the menu, a stroke with a tip on each of the three tools, and the restart (a second `Brushes::open` on the same `promise.json`) are driven in a headless test.
+Files: crates/zyme-canvas/{Cargo.toml,src/lib.rs,src/tips.rs}, crates/zyme-app/{Cargo.toml,ui/controls.slint}, crates/zyme-promise/{Cargo.toml,build.rs,src/main.rs,ui/app.slint}, crates/zyme-z/{src/brushes.rs (moved),src/main.rs,ui/app.slint}, Cargo.lock, apps/promise.md, apps/z.md, core/brush-format.md, components.md
+
 ## [204] #338 — Promise: Z's window, with a menu bar, an options bar and the close sheet (2026-11-10)
 What: Promise takes Z's window: top bar (mark, File and Edit menus, file name, Save), an options bar for the tool's settings, the right side down to the picture in hand, a status strip, the close sheet, Export as PNG, Settings' TOOLBAR list in `promise.json`; no Save As. Closes #338.
 Where: feature/204-promise-z-window

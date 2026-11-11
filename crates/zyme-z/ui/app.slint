@@ -72,9 +72,9 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZToolbarList, ToolbarRow } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZToolbarList, ToolbarRow, ZBrushesMenu, ShapeTile } from "@zyme/controls.slint";
 // A tool in the settings panel's TOOLBAR list ([105]), shared with Promise.
-export { ToolbarRow }
+export { ToolbarRow, ShapeTile }
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -91,14 +91,6 @@ export struct ToolButton {
     key: string,
     active: bool,
     group: bool,
-}
-
-// A shape in the Shape tool's picker: its mask, its name, and whether
-// it's the one dragged out next.
-export struct ShapeTile {
-    thumb: image,
-    name: string,
-    active: bool,
 }
 
 // One of the size sheet's presets: its name and its size, as the fields
@@ -2042,81 +2034,25 @@ export component App inherits AppWindow {
         // The Brushes menu ([185]), under its button in the options bar:
         // Round, then every installed brush as its mask's thumbnail and
         // its name, scrolled past what fits, and Open Brush Designer last.
-        // A press outside closes it.
-        if root.tips-open && root.takes-tip: TouchArea {
-            clicked => { root.tips-open = false; keys.focus(); }
-
-            Rectangle {
-                x: max(8px, min(root.tips-x, parent.width - self.width - 8px));
-                y: 44px + 41px + 4px;
-                width: 240px;
-                height: tips-menu.preferred-height;
-                background: Theme.ground;
-                border-width: Theme.hairline;
-                border-color: Theme.line;
-
-                TouchArea { }
-
-                tips-menu := VerticalLayout {
-                    padding: 16px;
-                    spacing: 8px;
-
-                    Label {
-                        text: "BRUSHES";
-                    }
-                    Flickable {
-                        height: min(root.tips.length * 41px, max(41px, root.height - 44px - 41px - 160px));
-                        content-height: root.tips.length * 41px;
-                        for tip[index] in root.tips: Rectangle {
-                            y: index * 41px;
-                            height: 41px;
-                            background: tip.active ? Theme.wash : tip-touch.has-hover ? Theme.wash.with-alpha(0.5) : transparent;
-                            Rectangle {
-                                x: 0;
-                                y: 2px;
-                                width: 37px;
-                                height: 37px;
-                                border-width: Theme.hairline;
-                                border-color: tip.active ? Theme.ink : Theme.line;
-                                Image {
-                                    x: 4px;
-                                    y: 4px;
-                                    width: parent.width - 8px;
-                                    height: parent.height - 8px;
-                                    source: tip.thumb;
-                                    image-fit: contain;
-                                }
-                            }
-                            Text {
-                                x: 37px + 10px;
-                                width: parent.width - self.x;
-                                text: tip.name;
-                                font-size: Theme.text-sm;
-                                color: Theme.ink;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            tip-touch := TouchArea {
-                                clicked => {
-                                    root.tip-chosen(index);
-                                    root.tips-open = false;
-                                    keys.focus();
-                                }
-                            }
-                        }
-                    }
-                    HRule { }
-                    ZButton {
-                        text: "Open Brush Designer";
-                        clicked => {
-                            root.tips-open = false;
-                            root.designer-opened();
-                            keys.focus();
-                        }
-                        changed hovered => { root.hover(self.hovered, "Make brushes: what it saves shows here the next time this menu opens", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                    }
-                }
+        // A press outside closes it. `@zyme/controls.slint`'s, shared with
+        // Promise ([205]).
+        if root.tips-open && root.takes-tip: ZBrushesMenu {
+            tips: root.tips;
+            menu-x: root.tips-x;
+            menu-y: 44px + 41px + 4px;
+            list-limit: root.height - 44px - 41px - 160px;
+            closed => { root.tips-open = false; keys.focus(); }
+            chosen(index) => {
+                root.tip-chosen(index);
+                root.tips-open = false;
+                keys.focus();
             }
+            designer => {
+                root.tips-open = false;
+                root.designer-opened();
+                keys.focus();
+            }
+            hover(on, name, x, y) => { root.hover(on, name, x, y); }
         }
 
         // The settings panel (File ▸ Settings…), under the bars at the

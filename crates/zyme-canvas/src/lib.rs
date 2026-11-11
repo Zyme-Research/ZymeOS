@@ -40,6 +40,8 @@
 //!   out, moved, scaled and turned with handles, and committed as a
 //!   selection; and shapes made from a layer's alpha or brightness or
 //!   from the selection.
+//! - `tips`: brush tips ([185]), the Brushes menu's list and each tool's
+//!   tip and spacing in the app's settings file, Z's and Promise's.
 //! - `export`: Export as PNG and Export layer as PNG, Z's and Promise's
 //!   ([127], [91], [204]): the piece flattened or a layer's part, encoded
 //!   and written straight into the output folder on a worker thread.
@@ -92,6 +94,7 @@ pub mod selection;
 pub mod shapes;
 pub(crate) mod smudge;
 pub(crate) mod tiles;
+pub mod tips;
 pub(crate) mod tool;
 pub mod transform;
 pub mod view;

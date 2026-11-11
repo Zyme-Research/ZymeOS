@@ -124,7 +124,6 @@
 //! `zyme-z --bench` plays scripted gestures and prints their frame times
 //! (`perf`, `core/performance.md`).
 
-mod brushes;
 mod drag;
 mod effects;
 mod keys;
@@ -150,6 +149,8 @@ use zyme_canvas::export;
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
+// The Brushes menu's list and each tool's tip ([185]), shared with Promise.
+use zyme_canvas::tips as brushes;
 use zyme_canvas::{
     Arrange, Axis, Canvas, Cap, Combine, Finish, Flip, Greys, Kind, MaskOp, Merge, Pressed, SelectKey, Shape, Trace,
 };
@@ -325,7 +326,7 @@ impl Studio {
         Studio {
             canvas,
             shapes,
-            brushes: brushes::Brushes::open(None),
+            brushes: brushes::Brushes::open(None, &brushes::TOOLS),
             threshold: 128.0,
             softness: 32.0,
             io,
@@ -2674,7 +2675,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // So is the tool bar's arrangement ([105]).
     let toolbar = Toolbar::open(io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG)));
     // And each brush's tip and spacing ([185]).
-    let brushes = brushes::Brushes::open(io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG)));
+    let brushes =
+        brushes::Brushes::open(io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG)), &brushes::TOOLS);
     let studio = Rc::new(RefCell::new(Studio { toolbar, brushes, ..Studio::new(io, sizes) }));
     app.set_feather(studio.borrow().canvas.feather);
     if let Some(e) = error {

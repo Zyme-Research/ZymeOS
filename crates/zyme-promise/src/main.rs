@@ -27,6 +27,12 @@
 //! (no Save As); Export as PNG writes the canvas into the output folder, as
 //! Z's (`zyme_canvas::export`); both commit first. Closing the window on an
 //! unsaved piece opens the close sheet, as Z's ([151]).
+//!
+//! Blur, Noise and Erase take a tip from the Brushes menu beside Size, as
+//! Z's do ([205], Z's [185]): Round or a Brush Designer mask, the list read
+//! off the UI thread each time it opens, each tool's tip and spacing kept
+//! in `promise.json` (`zyme_canvas::tips`, shared with Z). Smudge stays
+//! round.
 
 mod keys;
 mod menus;
@@ -41,8 +47,10 @@ use std::time::Duration;
 
 use futures_channel::oneshot;
 use slint::{ComponentHandle, ModelRc, VecModel};
-use zyme_canvas::{Canvas, Merge, Pressed, Unlimited};
+use zyme_canvas::{Canvas, Kind, Merge, Pressed, Tool as _, Unlimited};
 use zyme_canvas::{export, piece};
+// The Brushes menu's list and each tool's tip ([205]), shared with Z.
+use zyme_canvas::tips as brushes;
 use zyme_format::{Blend, Layer, RgbaImage};
 use zyme_io::{AppIo, Config, Draw, settings};
 
@@ -59,6 +67,10 @@ zyme_canvas::studio_glue!(App, Studio, "Promise", SLUG);
 
 /// The blend modes, in the order of the panel's buttons.
 const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
+
+/// The canvas's kinds of Promise's tools: those that take a tip are kept
+/// (`brushes::Brushes::open`).
+const KINDS: [Kind; 6] = [Kind::Move, Kind::Blur, Kind::Noise, Kind::Erase, Kind::Smudge, Kind::Warp];
 
 /// Every piece's size, in pixels: 4:5, 1600 × 2000, always. One of
 /// Promise's limits (`apps/promise.md`); Z's canvas is any size.
@@ -91,6 +103,9 @@ struct Studio {
     exporting: bool,
     /// The tool bar as the settings arrange it, kept in `promise.json`.
     toolbar: Toolbar,
+    /// The brushes that reveal: each one's tip and spacing, and the
+    /// Brushes menu's list ([205]).
+    brushes: brushes::Brushes,
     /// The save dialog is open.
     asking_where: bool,
     /// New was pressed once on an unsaved piece.
@@ -134,6 +149,7 @@ impl Studio {
             importing: false,
             exporting: false,
             toolbar: Toolbar::open(None),
+            brushes: brushes::Brushes::open(None, &KINDS),
             asking_where: false,
             confirm_new: false,
             blank: true,
@@ -295,6 +311,48 @@ impl Studio {
             self.status = String::new();
         }
         chosen
+    }
+
+    /// Every tool that takes a tip has the one `brushes` keeps for it, and
+    /// its spacing ([205]).
+    fn apply_tips(&mut self) {
+        for tool in Tool::ALL.into_iter().filter(|tool| tool.kind().takes_tip()) {
+            self.canvas.set_tip(tool, self.brushes.tip(tool.kind()));
+            self.canvas.settings_of_mut(tool).spacing = self.brushes.spacing(tool.kind());
+        }
+    }
+
+    /// A read of the installed brushes landed: the Brushes menu shows
+    /// them, and a tool whose tip has gone is Round again.
+    fn land_brushes(&mut self, found: Vec<brushes::Found>) {
+        self.brushes.reading = false;
+        self.brushes.land(found);
+        self.apply_tips();
+    }
+
+    /// The Brushes menu's entry `index` (0 Round) is the tip of the tool
+    /// in hand, kept in `promise.json`. True if it changed anything.
+    fn choose_tip(&mut self, index: usize) -> bool {
+        match self.brushes.choose(self.canvas.tool().kind(), index) {
+            Ok(true) => {
+                self.apply_tips();
+                true
+            }
+            Ok(false) => false,
+            Err(e) => {
+                self.apply_tips();
+                self.status = format!("Couldn't keep the brush: {e}");
+                true
+            }
+        }
+    }
+
+    /// The Spacing slider let go: the tool in hand's spacing is kept.
+    fn keep_spacing(&mut self) {
+        let (tool, spacing) = (self.canvas.tool().kind(), self.canvas.settings().spacing);
+        if let Err(e) = self.brushes.keep_spacing(tool, spacing) {
+            self.status = format!("Couldn't keep the spacing: {e}");
+        }
     }
 
     /// What the key dispatcher needs to know of the studio.
@@ -617,6 +675,7 @@ fn show(app: &App, studio: &Studio) {
     app.set_softness(settings.softness);
     app.set_strength(settings.strength);
     app.set_radius(settings.radius);
+    show_tips(app, studio);
 
     app.set_can_import(!studio.importing);
     let piece = &studio.canvas.piece;
@@ -640,6 +699,92 @@ fn show(app: &App, studio: &Studio) {
     show_grips(app, &studio.canvas);
     app.set_status(studio.status.as_str().into());
     show_folders(app, studio);
+}
+
+/// The Brushes menu ([205]): shown for the tools that take a tip, Round
+/// and the installed brushes, which one the tool in hand has, and with a
+/// mask tip its spacing (Softness greyed: the mask has its own falloff).
+fn show_tips(app: &App, studio: &Studio) {
+    let tool = studio.canvas.tool().kind();
+    let brushes = &studio.brushes;
+    let chosen = brushes.chosen(tool);
+    let round = ShapeTile { thumb: brushes.round_thumb().clone(), name: brushes::ROUND.into(), active: chosen == 0 };
+    let tiles: Vec<ShapeTile> = std::iter::once(round)
+        .chain(brushes.entries().iter().enumerate().map(|(i, entry)| ShapeTile {
+            thumb: entry.thumb.clone(),
+            name: entry.stencil.name.as_str().into(),
+            active: chosen == i + 1,
+        }))
+        .collect();
+    app.set_tips(ModelRc::new(VecModel::from(tiles)));
+    app.set_takes_tip(tool.takes_tip());
+    app.set_tip_name(brushes.name(tool).into());
+    app.set_mask_tip(studio.canvas.tip().is_some());
+    app.set_tip_spacing((studio.canvas.settings().spacing * 100.0).round());
+}
+
+/// The Brushes menu's callbacks ([205]).
+fn wire_brushes(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        // Read again each time it opens.
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_tips_opened(move || {
+            let Some(app) = weak.upgrade() else { return };
+            read_brushes(&app, &studio);
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_tip_chosen(move |index| {
+            let (Some(app), Ok(index)) = (weak.upgrade(), usize::try_from(index)) else { return };
+            let mut s = studio.borrow_mut();
+            if s.choose_tip(index) {
+                show(&app, &s);
+            }
+        });
+    }
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_designer_opened(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.status = match brushes::open_designer() {
+                Ok(()) => {
+                    "Opening the Brush Designer: what it saves is in this menu the next time it opens.".to_owned()
+                }
+                Err(e) => format!("Couldn't open the Brush Designer: {e}"),
+            };
+            show(&app, &s);
+        });
+    }
+    {
+        let studio = Rc::clone(studio);
+        app.on_spacing_released(move || studio.borrow_mut().keep_spacing());
+    }
+}
+
+/// Reads the installed brushes on a thread of its own (`brushes::read`),
+/// at launch and each time the Brushes menu opens, and shows them.
+fn read_brushes(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        let mut s = studio.borrow_mut();
+        if s.brushes.reading {
+            return;
+        }
+        s.brushes.reading = true;
+    }
+    let (send, receive) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(brushes::read(&zyme_brush::list()));
+    });
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        let found = receive.await.unwrap_or_default();
+        let Some(app) = app.upgrade() else { return };
+        let mut s = studio.borrow_mut();
+        s.land_brushes(found);
+        show(&app, &s);
+    });
 }
 
 /// Draws a picture from the input folder blind, reads and scales it on a
@@ -741,8 +886,11 @@ fn main() -> Result<(), slint::PlatformError> {
         None => (None, Some("No home folder: nothing to import.".to_owned())),
     };
     // The tool bar as the settings left it, in promise.json beside io.json.
-    let toolbar = Toolbar::open(io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG)));
-    let studio = Rc::new(RefCell::new(Studio { toolbar, ..Studio::new(io) }));
+    let file = io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG));
+    let toolbar = Toolbar::open(file.clone());
+    // And each brush's tip and spacing ([205]).
+    let brushes = brushes::Brushes::open(file, &KINDS);
+    let studio = Rc::new(RefCell::new(Studio { toolbar, brushes, ..Studio::new(io) }));
     if let Some(e) = error {
         eprintln!("zyme-promise: {e}");
         studio.borrow_mut().status = e;
@@ -860,8 +1008,12 @@ fn main() -> Result<(), slint::PlatformError> {
             settings.softness = app.get_softness();
             settings.strength = app.get_strength();
             settings.radius = app.get_radius();
+            settings.spacing = app.get_tip_spacing() / 100.0;
         });
     }
+    wire_brushes(&app, &studio);
+    // The brushes the tools' tips are kept by ([205]).
+    read_brushes(&app, &studio);
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.global::<CanvasState>().on_pressed(move |x, y, control| {
@@ -1471,5 +1623,129 @@ mod tests {
         assert_eq!(ground.pixels().get_pixel(0, 1000).0, [255, 0, 0, 255]);
         assert_eq!(ground.pixels().get_pixel(100, 1000).0[3], 0);
         assert!(studio.canvas.clip, "no Clip to canvas to turn off");
+    }
+
+    /// The Brushes menu ([205], Z's [185]): beside Size for Blur, Noise and
+    /// Erase and not for Smudge; it lists Round and the installed brushes;
+    /// an entry picked is the tool's tip, Softness greys and Spacing shows;
+    /// each of the three strokes with it; and the choice, kept in
+    /// `promise.json`, survives a restart. A bundle gone is Round.
+    #[test]
+    fn the_brushes_menu_gives_blur_noise_and_erase_a_mask_tip() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::LogicalPosition;
+        use slint::Model;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (_, dir) = scratch("brushes");
+        let mask = zyme_brush::Mask {
+            width: 64,
+            height: 64,
+            data: (0..64 * 64).map(|i| if i % 64 < 32 { u16::MAX } else { 0 }).collect(),
+        };
+        let manifest = zyme_brush::Manifest {
+            zyme_brush: zyme_brush::VERSION,
+            name: "Half".to_owned(),
+            width: 64,
+            height: 64,
+            derived_from: None,
+        };
+        zyme_brush::save(&dir.join("half.zb"), &zyme_brush::Brush { manifest, mask }).expect("bundle");
+        let file = dir.join("promise.json");
+
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
+        let mut studio = Studio::new(None);
+        studio.brushes = brushes::Brushes::open(Some(file.clone()), &KINDS);
+        // A checker in hand, so Blur has something to soften.
+        let checker = RgbaImage::from_fn(400, 400, |x, y| {
+            image::Rgba(if (x / 3 + y / 3) % 2 == 0 { [0, 0, 0, 255] } else { [255, 255, 255, 255] })
+        });
+        studio.land("checker".to_owned(), checker, "checker.png".to_owned());
+        let studio = Rc::new(RefCell::new(studio));
+        studio.borrow_mut().land_brushes(brushes::read(&zyme_brush::bundles(&dir)));
+        wire_brushes(&app, &studio);
+        assert!(studio.borrow_mut().choose_tool(Tool::Erase));
+        show(&app, &studio.borrow());
+        let centre = |label: &str| {
+            let found = ElementHandle::find_by_accessible_label(&app, label)
+                .find(|element| element.size().width > 0.0)
+                .unwrap_or_else(|| panic!("{label} shows"));
+            let (at, size) = (found.absolute_position(), found.size());
+            LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+        };
+        let press = |position: LogicalPosition| {
+            let button = PointerEventButton::Left;
+            app.window().dispatch_event(WindowEvent::PointerMoved { position });
+            app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+            app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+            slint::platform::update_timers_and_animations();
+        };
+        assert!(app.get_takes_tip());
+        assert_eq!(app.get_tip_name(), "Round");
+        assert!(!app.get_mask_tip());
+        let names: Vec<String> = app.get_tips().iter().map(|tip| tip.name.to_string()).collect();
+        assert_eq!(names, ["Round", "Half"]);
+
+        press(centre("Round ▾"));
+        press(centre("Half"));
+        assert_eq!(app.get_tip_name(), "Half");
+        assert!(app.get_mask_tip(), "Softness greys, Spacing shows");
+        assert_eq!(app.get_tip_spacing(), 25.0);
+        assert!(studio.borrow().canvas.tip().is_some());
+
+        // Blur keeps its own (Round); Smudge takes none.
+        assert!(studio.borrow_mut().choose_tool(Tool::Blur));
+        show(&app, &studio.borrow());
+        assert_eq!(app.get_tip_name(), "Round");
+        assert!(studio.borrow_mut().choose_tool(Tool::Smudge));
+        show(&app, &studio.borrow());
+        assert!(!app.get_takes_tip());
+        assert!(!studio.borrow_mut().choose_tip(1), "Smudge stays round");
+
+        // Each strokes with it: half the dab only.
+        let flat = |studio: &mut Studio| {
+            studio.canvas.piece.redraw();
+            studio.canvas.piece.flat().clone()
+        };
+        for (tool, x) in [(Tool::Blur, 700), (Tool::Noise, 800), (Tool::Erase, 900)] {
+            let mut s = studio.borrow_mut();
+            assert!(s.choose_tool(tool));
+            assert!(s.choose_tip(1), "{} takes Half", tool.name());
+            s.canvas.settings_mut().size = 40.0;
+            let before = flat(&mut s);
+            s.press(x as f32, 1000.0);
+            s.release();
+            let after = flat(&mut s);
+            let mut white = (x - 16..=x - 4).flat_map(|px| (984..=1016).map(move |py| (px, py)));
+            assert!(
+                white.any(|(px, py)| after.get_pixel(px, py) != before.get_pixel(px, py)),
+                "{}: the white half works",
+                tool.name()
+            );
+            let black = (x + 6..=x + 16).flat_map(|px| (984..=1016).map(move |py| (px, py)));
+            assert!(
+                black.into_iter().all(|(px, py)| after.get_pixel(px, py) == before.get_pixel(px, py)),
+                "{}: the black half doesn't",
+                tool.name()
+            );
+        }
+        studio.borrow_mut().keep_spacing();
+
+        // A restart: promise.json gives each tool its tip back.
+        let mut again = brushes::Brushes::open(Some(file.clone()), &KINDS);
+        again.land(brushes::read(&zyme_brush::bundles(&dir)));
+        for kind in [Kind::Blur, Kind::Noise, Kind::Erase] {
+            assert_eq!(again.name(kind), "Half", "{kind:?} keeps Half");
+        }
+        let stored = settings::read(&file).expect("promise.json");
+        assert!(stored["brushes"].get("brush").is_none() && stored["brushes"].get("smudge").is_none());
+
+        // Gone, it's Round.
+        std::fs::remove_dir_all(dir.join("half.zb")).expect("gone");
+        let mut gone = brushes::Brushes::open(Some(file), &KINDS);
+        gone.land(brushes::read(&zyme_brush::bundles(&dir)));
+        assert_eq!(gone.name(Kind::Erase), brushes::ROUND);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

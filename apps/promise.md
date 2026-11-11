@@ -43,6 +43,7 @@ Z is the non-destructive workstation and Promise the destructive one; the two ar
 - **Move resizes, free, and the resize resamples for good** (#101, 24 October): eight handles, Shift keeps the aspect, resampled once at the release, so resizing up and back down leaves the picture softer.
 - **An input folder and an output folder, set in its settings** (#53): its entry in `<config>/zyme/io.json`, `~/Zyme` in and `~/Zyme/Promise` out. A `.zyme` piece drawn or dropped lands flattened.
 - **Blend modes are the format's five:** `normal`, `multiply`, `screen`, `darken`, `lighten`.
+- **Brush tips from the Brush Designer** ([205], 10 November; was leaning): Blur, Noise and Erase take a tip from a Brushes menu as Z's ([185]); Smudge stays round. *A tip is a brush's shape, not an option kept open, so the test leaves it as Z has it.*
 
 ## 3. Leaning
 
@@ -54,7 +55,6 @@ Z is the non-destructive workstation and Promise the destructive one; the two ar
 - **Every transform resamples what's there.** Turn, distort, skew and flip come across from Z without the kept pose, so repeated transforms soften the picture, as resize already does.
 - **Warp is one release.** The kept lattice goes: a second warp starts from the warped pixels.
 - **Select is a cutting tool:** Z's Select kinds with Delete and Cut only. A selection is never saved, as in Z.
-- **Brush tips** from the Brush Designer, as Z's Brushes menu ([185]).
 - **Esc still backs out of a press.** *A gesture isn't made until it's let go; the commitment starts at the release.*
 
 ## 4. Open questions
@@ -85,17 +85,18 @@ Z is the non-destructive workstation and Promise the destructive one; the two ar
 
 ## 7. MVP
 
-*The app as shipped (Promise 0.16.0, in `zyme-desktop`), partway through the rebuild of §2–§3: no stroke budgets ([201]), a picture in hand over a ground ([202]), drops ([203]), Z's window ([204]). Its canvas is `zyme-canvas` (`core/canvas.md`), on its `Unlimited` budget, undo off.*
+*The app as shipped (Promise 0.17.0, in `zyme-desktop`), partway through the rebuild of §2–§3: no stroke budgets ([201]), a picture in hand over a ground ([202]), drops ([203]), Z's window ([204]), brush tips ([205]). Its canvas is `zyme-canvas` (`core/canvas.md`), on its `Unlimited` budget, undo off.*
 
 A canvas, a picture in hand and a ground, in Z's window with less in it. Import drops a random image from the input folder into hand, committing the one there first; a picture dragged onto the canvas does the same where it's let go. The six tools sit down the left and never run out. Enter commits, Delete throws away, and Save and Export commit before they write.
 
-- **The window** ([204], Z's layout under the visibility tiers, `core/app-feel.md` §3.7): the top bar holds the PROMISE mark, the menu bar's titles, the piece's file name (Untitled until saved, a dot while unsaved) and Save. Under it the **options bar** holds the tool in hand's settings in one row, as Z's: a brush's Size, Softness and Strength, and Blur's Radius; Move and Warp have none. The tools run down the left as Z's tool bar has them, each tile its key large and its name small (V Move, B Blur, N Noise, E Erase, S Smudge, W Warp), never fading, in the order the settings give. The canvas is in the middle. The **right side** is what's left of Z's: IN HAND, the picture's name, its five blend modes and its opacity (0–100, as Z's slider), or with nothing in hand a line saying the brushes work the ground. No layer list. A **status strip** along the bottom says what the last thing done said.
+- **The window** ([204], Z's layout under the visibility tiers, `core/app-feel.md` §3.7): the top bar holds the PROMISE mark, the menu bar's titles, the piece's file name (Untitled until saved, a dot while unsaved) and Save. Under it the **options bar** holds the tool in hand's settings in one row, as Z's: a brush's Size, its tip (Blur, Noise and Erase), Softness and Strength, and Blur's Radius; Move and Warp have none. The tools run down the left as Z's tool bar has them, each tile its key large and its name small (V Move, B Blur, N Noise, E Erase, S Smudge, W Warp), never fading, in the order the settings give. The canvas is in the middle. The **right side** is what's left of Z's: IN HAND, the picture's name, its five blend modes and its opacity (0–100, as Z's slider), or with nothing in hand a line saying the brushes work the ground. No layer list. A **status strip** along the bottom says what the last thing done said.
 - **Menus and keys:** `@zyme`'s `ZMenuBar`, F10 opening it from the keys. Two menus, the ones Promise has commands for: **File** (New, Import at random I, Save Mod + S, Export as PNG Mod + Shift + W, Settings…) and **Edit** (Commit to the ground Enter, Throw away Delete, Keys… `?`). Each item goes by its id through `Studio::menu` (`src/menus.rs`) as its key's action, so a menu and its key can't drift; Commit and Throw away grey with nothing in hand. New stays click only. No Image, Layer or Select menu: what they hold Promise doesn't have, and Select comes with [208]. No Copy or Paste (§2); Cut arrives with Select. No right-click menus.
 - **The hand and the ground:** the piece holds two layers at most. The ground is a plain `zyme-canvas` layer, the canvas's size, named Ground, clear in a new piece and always at the bottom; the picture in hand is the layer over it, and the one worked on. A commit is the canvas's Flatten image (`Merge::Flatten`): the picture goes into the ground through `zyme-format`'s compositing, its blend mode and opacity baked, and what hung off the canvas is gone. It happens on Enter (or Edit ▸ Commit to the ground), on the next Import's arrival (a press still held then is let go first), on each drop's landing, on Save and on Export. Delete (or Backspace, or Edit ▸ Throw away) throws the picture in hand away. With nothing in hand Enter and Delete say so and do nothing, the brushes work the ground, and a Move or Warp press says "Nothing in hand to move." (or "to warp."). Nothing is undoable, the merge included. The status line says "Committed to the ground." at a commit and "Thrown away." at a throw.
 - **The camera** (`core/app-feel.md` §3.1): the 1600 × 2000 canvas is a page on a dark pasteboard, and the camera moves the view, never the piece. Mod + scroll zooms toward the cursor (0.1× to 8×), Space or Mod + drag pans, 0 fits at 0.9 of the view. A soft clamp keeps 96 screen px of the canvas in view. A crop matte dims what hangs off, and the picture in hand's pixels past the edge are hidden: the commit crops them. There's no Clip to canvas.
 - **Brush size** in screen pixels, 6–300: the options bar's slider, `[ ]` (Shift ±10) and Shift + drag. The stroke keeps the settings of its press.
 - **Keys:** one dispatcher (`src/keys.rs` over `zyme_canvas::keys`), scoped panel → tool → window. Mod is Cmd on macOS, Ctrl elsewhere. Esc backs out one level (a tool row's drag in the settings first) and never marks. No key marks; New is click only. Hovers name each key; `?` opens the Keys sheet, which lists the table: the tools, I, Enter, Delete, the canvas's keys, Mod + S, Mod + Shift + W, F10, Esc and `?`. Mod + Shift + S does nothing: there's no Save As. Shift and Alt come from winit's modifiers or, on Qt, the window's key events, never Slint's `modifiers.shift`. *Under xkb's `shift:both_capslock_cancel` Shift's release never reaches Slint, so Slint's Shift stuck and every plain drag resized.*
 - **Brushes:** Blur, Noise and Erase reveal an effect made once at the press. Blur is three box blurs approximating a Gaussian, premultiplied. Noise lays one ±90 grey offset per canvas pixel, opening at 0.15. Smudge is Zyme Draw's pickup brush. Smudge and Blur grow the picture in hand to the canvas at the press and trim it back at the release, so they reach past its edge; the ground is the canvas's size already.
+- **Brush tips** ([205], Z's [185]): Blur, Noise and Erase have a **Brushes** menu in the options bar beside Size, Z's own (`@zyme`'s `ZBrushesMenu` over `zyme_canvas::tips`, moved out of Z so the two can't drift): Round first (the canvas's falloff), then every brush `zyme_brush::list()` finds (`~/.local/share/zyme/brushes`, where the designer saves, over the shipped ones in `/usr/share/zyme/brushes`), each as its mask's thumbnail and its name, scrolled past what fits, and last **Open Brush Designer**, which launches it. The list is read on a thread at launch and each time the menu opens, so a brush saved in the designer is there without a restart. A mask tip greys Softness and shows **Spacing** (5–200% of the size, 25% to start). Each tool's tip (by bundle file name) and spacing are kept under `brushes` in `promise.json`, by Z's tool names; a tip whose bundle has gone is Round again. Smudge stays round, and Move and Warp have no menu.
 - **Warp:** a 3 × 3 Catmull-Rom lattice on the picture in hand, previewed at display scale and committed once at full resolution. The picture keeps its lattice between drags, in memory only, and every drag renders from the source, so drags never resample a resample. Anything else that changes the pixels ends it, a commit included.
 - **Move** moves and resizes the picture in hand, free: eight handles (a corner free, Shift keeps the aspect, an edge one axis), previewed at display scale and resampled once at the release. Esc puts it back.
 - **Import** (I, or File ▸ Import at random) draws blind from the input folder through `zyme-io`: no repeats until every picture has come once, `.zyme` pieces flattened, `.zb` skipped, lineage the file's path (on the picture in hand only: a commit drops it). It lands in hand fitted within 65% of the canvas and centred. As many as you like; only a picture still being read holds the next one back (the menu item greys meanwhile).
@@ -114,6 +115,7 @@ A canvas, a picture in hand and a ground, in Z's window with less in it. Import 
 - A picture in hand and a ground, in place of the layer stack: Import, Enter, Commit and Save commit, Delete throws away, the edge crops, Clip to canvas gone (#336, [202], 0.14.0).
 - Pictures dropped onto the canvas land in hand at the drop point, each committing the one before (#337, [203], 0.15.0).
 - Z's window: the menu bar with every command and its key, the options bar, the right side down to the picture in hand, a status strip, the close sheet, the TOOLBAR list, Export as PNG, and no Save As (#338, [204], 0.16.0).
+- Brush tips from the Brushes menu for Blur, Noise and Erase, Z's menu and its keeping shared through `zyme-canvas` and `zyme-app` (#339, [205], 0.17.0).
 - Settings for its input and output folders (#53, 0.4.0).
 - The camera: pasteboard, zoom, pan, crop matte (#92, [55], 0.5.0).
 - Brush size in screen pixels (#93, [56], 0.5.1).
@@ -146,14 +148,15 @@ A canvas, a picture in hand and a ground, in Z's window with less in it. Import 
 - A commit flattens the whole canvas, not only where the picture in hand lies; it's untimed.
 - The winit Shift fix is an unstable Slint hook, so a Slint upgrade may need it adjusted.
 - Debug builds are slow: use `cargo run --release -p zyme-promise`.
-- Not clicked through by hand: the gestures, drops, menus and the close sheet were driven in tests; no drop has been made from Files under Wayfire yet, and [204]'s window hasn't been looked at in a live session.
+- Not clicked through by hand: the gestures, drops, menus and the close sheet were driven in tests; no drop has been made from Files under Wayfire yet, and [204]'s window hasn't been looked at in a live session. The Brushes menu and Open Brush Designer were driven in a headless window, not by hand.
+- **Brush tips:** as Z's, no rotation, jitter or pressure, and the ring stays round whatever the tip.
 
 ## 8. Connects to
 
 - **z:** `apps/z.md`, the master canvas it mirrors; a feature's feel is settled there first.
 - **file-format:** writes `.zyme`, with layers, blend modes and `derived_from`.
 - **file-browser:** its pieces land in a folder of `~/Zyme` and give Files' inspector real lineage chains (the library's, until #74).
-- **brush-format:** brushes could take a `.zb` mask as their dab shape later.
+- **brush-format:** Blur, Noise and Erase take a `.zb` mask as their tip ([205]), the format's third consumer.
 - **io:** `zyme-io`, the central input/output config (`io.json`) and the draw every import comes from (was the Pool).
 - **app-template:** built on `zyme-app` with `zbuild new promise`.
 - **app-feel:** `core/app-feel.md`, the rules harvested from Zyme Draw; Promise takes each one that touches a component it has ([55]–[60]).

@@ -1310,3 +1310,102 @@ export component ZToolbarList inherits VerticalLayout {
         }
     }
 }
+
+// A mask in a picker: its thumbnail, its name, and whether it's the one
+// chosen. Z's Shape picker ([88]) and the Brushes menu ([185]).
+export struct ShapeTile {
+    thumb: image,
+    name: string,
+    active: bool,
+}
+
+// The Brushes menu ([185]), Z's and Promise's ([205]), over the whole
+// window, its panel at `menu-x` under the options bar (`menu-y`): Round,
+// then every installed brush as its mask's thumbnail and its name,
+// scrolled past `list-limit`, and Open Brush Designer last. A press
+// outside it is `closed`; a brush picked is `chosen` with its index in
+// `tips` (0 Round), Open Brush Designer `designer`. The app closes it and
+// takes the keys back on each; `hover` names a control under the pointer.
+export component ZBrushesMenu inherits TouchArea {
+    in property <[ShapeTile]> tips;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    in property <length> list-limit;
+    callback closed();
+    callback chosen(int);
+    callback designer();
+    callback hover(bool, string, length, length);
+
+    clicked => { root.closed(); }
+
+    Rectangle {
+        x: max(8px, min(root.menu-x, root.width - self.width - 8px));
+        y: root.menu-y;
+        width: 240px;
+        height: tips-menu.preferred-height;
+        background: Theme.ground;
+        border-width: Theme.hairline;
+        border-color: Theme.line;
+
+        TouchArea { }
+
+        tips-menu := VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+
+            Text {
+                text: "BRUSHES";
+                font-size: Theme.text-xs;
+                letter-spacing: Theme.tracking-label;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            Flickable {
+                height: min(root.tips.length * 41px, max(41px, root.list-limit));
+                content-height: root.tips.length * 41px;
+                for tip[index] in root.tips: Rectangle {
+                    y: index * 41px;
+                    height: 41px;
+                    background: tip.active ? Theme.wash : tip-touch.has-hover ? Theme.wash.with-alpha(0.5) : transparent;
+                    Rectangle {
+                        x: 0;
+                        y: 2px;
+                        width: 37px;
+                        height: 37px;
+                        border-width: Theme.hairline;
+                        border-color: tip.active ? Theme.ink : Theme.line;
+                        Image {
+                            x: 4px;
+                            y: 4px;
+                            width: parent.width - 8px;
+                            height: parent.height - 8px;
+                            source: tip.thumb;
+                            image-fit: contain;
+                        }
+                    }
+                    Text {
+                        x: 37px + 10px;
+                        width: parent.width - self.x;
+                        text: tip.name;
+                        font-size: Theme.text-sm;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    tip-touch := TouchArea {
+                        clicked => { root.chosen(index); }
+                    }
+                }
+            }
+            Rectangle {
+                height: Theme.hairline;
+                background: Theme.line;
+            }
+            ZButton {
+                text: "Open Brush Designer";
+                clicked => { root.designer(); }
+                changed hovered => { root.hover(self.hovered, "Make brushes: what it saves shows here the next time this menu opens", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+            }
+        }
+    }
+}

@@ -3,7 +3,10 @@
 // [121], `core/app-feel.md` §3.7). The top bar is tier 1 alone: the
 // Promise mark, the menu bar's titles, the piece's name and Save. Under it
 // the options bar (tier 2) holds the tool in hand's settings in one row: a
-// brush's size, softness and strength, and Blur's radius. The menu bar
+// brush's size, its tip (Blur's, Noise's and Erase's: the Brushes menu,
+// `@zyme`'s `ZBrushesMenu`, Round or a Brush Designer mask, [205]; a mask
+// tip greys Softness and adds Spacing), softness and strength, and Blur's
+// radius. The menu bar
 // (tier 3, `@zyme`'s `ZMenuBar`) has every command with its key, each by
 // its id (`src/menus.rs`): File (New, Import at random, Save, Export as
 // PNG, Settings…) and Edit (Commit to the ground, Throw away, Keys…). No
@@ -22,13 +25,14 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZKeysSheet, ZMenuBar, ZSlider, ZToolbarList, ToolbarRow } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZKeysSheet, ZMenuBar, ZSlider, ZToolbarList, ToolbarRow, ZBrushesMenu, ShapeTile } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
 export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
-// A tool in the settings panel's TOOLBAR list, shared with Z.
-export { ToolbarRow }
+// A tool in the settings panel's TOOLBAR list, and a brush in the Brushes
+// menu, shared with Z.
+export { ToolbarRow, ShapeTile }
 
 // A tool on the bar: its place in `Tool::ALL` (how a click names it,
 // wherever it sits on the bar), its name and key, and whether it's in hand.
@@ -58,9 +62,15 @@ component VRule inherits Rectangle {
 
 // A slider in the options bar: ZSlider with narrower columns, as Z's.
 component BarSlider inherits ZSlider {
+    // Off, greyed and deaf to the pointer: Softness with a mask tip,
+    // which carries its own falloff ([205], Z's [185]).
+    in property <bool> enabled: true;
     width: 184px;
     label-width: 58px;
     value-width: 30px;
+    opacity: root.enabled ? 1 : 0.35;
+
+    if !root.enabled: TouchArea { }
 }
 
 // A tool: its key large, its name small, as Z's tool bar has it.
@@ -159,6 +169,15 @@ export component App inherits AppWindow {
     in-out property <float> softness;
     in-out property <float> strength;
     in-out property <float> radius;
+    // The Brushes menu ([205]): whether the tool in hand takes a tip
+    // (Blur, Noise, Erase; not Smudge); Round then the installed brushes;
+    // the tip in hand's name; a mask tip's in hand (Softness greys,
+    // Spacing shows), and its spacing in % of the size.
+    in property <bool> takes-tip;
+    in property <[ShapeTile]> tips;
+    in property <string> tip-name;
+    in property <bool> mask-tip;
+    in-out property <float> tip-spacing: 25;
     // A picture is in hand over the ground, and its name.
     in property <bool> in-hand;
     in property <string> hand-name;
@@ -210,6 +229,13 @@ export component App inherits AppWindow {
     callback opacity-changed(float);
     callback opacity-released();
     callback settings-changed();
+    // The Brushes menu opened (its list is read again), an entry picked
+    // (by its index in `tips`, 0 Round), Open Brush Designer, and the
+    // Spacing slider let go (kept in promise.json).
+    callback tips-opened();
+    callback tip-chosen(int);
+    callback designer-opened();
+    callback spacing-released();
     // A key-down, to the dispatcher: true if something took it.
     callback dispatch(KeyPress) -> bool;
     callback choose-input();
@@ -229,6 +255,9 @@ export component App inherits AppWindow {
 
     property <[string]> blends: ["Normal", "Multiply", "Screen", "Darken", "Lighten"];
     property <[string]> initials: ["N", "M", "S", "D", "L"];
+    // The Brushes menu is open, under its button at `tips-x`.
+    property <bool> tips-open;
+    property <length> tips-x;
 
     // The hover name: the control under the pointer and its key, shown in
     // a solid label at a point in the window. A control sets it on hover
@@ -352,9 +381,34 @@ export component App inherits AppWindow {
                             integer: true;
                             changed => { root.settings-changed(); }
                         }
+                        // The tip ([205]), beside Size.
+                        if root.takes-tip: ZButton {
+                            text: root.tip-name + " ▾";
+                            active: root.tips-open;
+                            clicked => {
+                                root.tips-x = self.absolute-position.x;
+                                root.tips-open = !root.tips-open;
+                                if root.tips-open {
+                                    root.tips-opened();
+                                }
+                                root.hover-name = "";
+                                keys.focus();
+                            }
+                            changed hovered => { root.hover(self.hovered, "The brush's tip: round, or a mask from the Brush Designer", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        if root.mask-tip: BarSlider {
+                            label: "Spacing";
+                            value <=> root.tip-spacing;
+                            minimum: 5;
+                            maximum: 200;
+                            integer: true;
+                            changed => { root.settings-changed(); }
+                            released => { root.spacing-released(); }
+                        }
                         if CanvasState.brush: BarSlider {
                             label: "Softness";
                             value <=> root.softness;
+                            enabled: !root.mask-tip;
                             changed => { root.settings-changed(); }
                         }
                         if CanvasState.brush: BarSlider {
@@ -457,6 +511,27 @@ export component App inherits AppWindow {
                     overflow: elide;
                 }
             }
+        }
+
+        // The Brushes menu ([205], `@zyme`'s, as Z's), under its button in
+        // the options bar. A press outside closes it.
+        if root.tips-open && root.takes-tip: ZBrushesMenu {
+            tips: root.tips;
+            menu-x: root.tips-x;
+            menu-y: 44px + 41px + 4px;
+            list-limit: root.height - 44px - 41px - 160px;
+            closed => { root.tips-open = false; keys.focus(); }
+            chosen(index) => {
+                root.tip-chosen(index);
+                root.tips-open = false;
+                keys.focus();
+            }
+            designer => {
+                root.tips-open = false;
+                root.designer-opened();
+                keys.focus();
+            }
+            hover(on, name, x, y) => { root.hover(on, name, x, y); }
         }
 
         // The settings panel (File ▸ Settings…), under the bars at the

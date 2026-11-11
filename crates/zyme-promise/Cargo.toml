@@ -1,6 +1,6 @@
 [package]
 name = "zyme-promise"
-version = "0.16.0"
+version = "0.17.0"
 description = "Zyme OS Promise: Z's destructive companion, a picture in hand over a ground, with no undo"
 edition.workspace = true
 license.workspace = true
@@ -17,6 +17,8 @@ zyme-format.workspace = true
 zyme-io.workspace = true
 # A picture read on a worker thread reports back to the UI thread.
 futures-channel.workspace = true
+# The Brushes menu ([205]): the installed brush bundles (`zyme_brush::list`).
+zyme-brush.workspace = true
 
 [dev-dependencies]
 image = { workspace = true, features = ["png"] }
