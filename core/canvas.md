@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [file-format, brush-format, app-feel, app-template, z, promise]
-updated: 2026-11-09
+updated: 2026-11-10
 ---
 
 # Canvas
@@ -18,8 +18,9 @@ updated: 2026-11-09
 ## 2. Decided
 
 - **A shared crate, separate apps** (24 October 2026). Z and every derivation are separate binaries on `zyme-canvas`. *Keeps `CONTEXT.md` §4.3's "separate applications sharing a file layer"; the rejected alternative was one app with opinion presets.*
-- **No opinions of its own.** Budgets, tool sets and limits belong to the apps on top. Features that would change a derivation come behind a switch, off by default: `transforms`, `picks`, `adjustments`, mirror. Z turns them on; Promise doesn't.
+- **No opinions of its own.** Budgets, tool sets and limits belong to the apps on top. Features that would change a derivation come behind a switch, off by default: `transforms`, `picks`, `adjustments`, mirror. Z turns them on; Promise turns on `transforms` alone ([206]), while a picture is in hand.
 - **Undo is a switch,** implemented once and turned on or off by each app (`Canvas::with_undo`; Z on, Promise off). One step per gesture, storing only what changed, 100 steps in 256 MiB. *Recoverability stays a convenience an app may turn on, never a default the format promises (`CONTEXT.md` §4.1).*
+- **Kept poses are a switch, beside undo** ([206], `Canvas::keeping_poses`, `Piece::keeps`): on (the default, Z's), a turn's or distort's pose and a warp's lattice are kept beside the layer between gestures, so the next one maps from the source; off (Promise's), nothing is kept, so every release resamples the layer's pixels as they are and a second warp starts from the warped pixels with a straight lattice. One switch for both, since a lattice is a warp's pose. It carries over `Canvas::clear`, as undo does. Esc during a drag puts the layer back either way, and the drags keep [179]'s overlay. *Promise commits wherever it can (`apps/promise.md` §2): a 10° turn and back is byte for byte the source kept, and about 60% softer not (`a_turn_there_and_back_softens_only_without_kept_poses`).*
 - **The piece is any size,** the app's choice (`Piece::new(width, height)`); `Canvas::resize_canvas(size, Anchor)` changes it around one of nine anchors as one step. *The 4:5 came from Zyme Draw and was never a principle (25 October 2026). Promise keeps 1600 × 2000 as one of its limits.*
 - **The canvas on screen is shared:** `@zyme/canvas.slint`'s `CanvasView` and its Rust glue `canvas_glue!` in `zyme-app` (#109), used by Z and Promise.
 - **Pixels are drawn on the CPU and handed to Slint as an image.** *Every app runs on Slint's Qt backend, which has no wgpu surface (`CONTEXT.md` §4.5).*
@@ -36,7 +37,7 @@ updated: 2026-11-09
 *The executors' choices, consistent with the codebase; open to change.*
 
 - **Held keys come from the window's key events on Qt** (`CanvasState.modifier-key`, `keys::modifier_key`, a Caps Lock release letting Shift go) and from winit's modifiers on the fallback (#176, 0.16.0).
-- **Repeated transforms don't compound blur:** a layer's `Pose` (or its warp lattice) is kept beside it and mapped once at the release.
+- **Repeated transforms don't compound blur** with poses kept (the switch above): a layer's `Pose` (or its warp lattice) is kept beside it and mapped once at the release.
 - **Redraws keep each shown layer's adjusted pixels** (`zyme_format::Layer::keep_adjusted`) except the ones a gesture is changing, which are adjusted only where they're painted.
 - **A Move's frame draws only what moves** ([162]; since [179] only where there's no overlay: Mirror's twins following, the mask viewed alone, a layer transformed the old way): the layers under what it moves are held flat (`hold_below`, and for a group under its lowest layer, `hold_group`), and the plain layers over it (normal blend, no adjustment layer among them) are held flat as one picture laid on top (`hold_above`). Over-compositing is associative to within rounding, so what was drawn from that picture is drawn exactly once the Move is let go, as an averaged-down blur's is (`coarse`); the release's pixels, undo and kept pose are as before. A resize, turn or distort of a layer with an adjustment previews from its pixels adjusted once at the press (`zyme_format::Layer::set_adjusted_pixels`, `zyme-format` 0.10.0): a frame never adjusts it again, and the release maps the real pixels. The preview stays at the display scale, as before. *A resize on an HSL layer adjusted the whole enlarged preview every frame, and its overhang again on one thread; a group's Move flattened the whole stack.*
 - **A blur adjustment reaching past `EXACT_REACH` (24 px)** is mixed in from an averaged-down effect while its mask is painted, and drawn exactly at the release. A settings drag draws a blur averaged down near the display scale. HSV and Noise are drawn exactly as they move.
@@ -90,6 +91,7 @@ updated: 2026-11-09
 - The frame timings (#302, [177], 0.30.0); the view at its own pixels from the flatten's halvings, and paced frames (#303, [178], 0.31.0).
 - Drags shown at the view's pixels and flattened once on release (#304, [179], 0.32.0).
 - Brushes by tile, their dabs on threads, nothing heavy at the press (#305, [180], 0.33.0).
+- Kept poses as a switch, off in Promise (#340, [206], 0.37.0).
 
 **Measured** (release, 4096², one picture layer, `adjustment_timing`, 24 cores, `zyme-format` threads capped at 8; flatten is a full redraw, painting a 600 px brush moving 40 px a frame, drag a settings change a frame at zoom 0.25), with the three boxes ([156]):
 
@@ -128,5 +130,5 @@ The press costs about 15 ms more (the layers over it flattened once), and a Move
 - **app-feel:** the rules the canvas follows (`core/app-feel.md` §3).
 - **app-template:** `@zyme/canvas.slint` and `canvas_glue!` in `zyme-app`.
 - **z:** the master app, every switch on (`apps/z.md`).
-- **promise:** the first derivation, undo off (`apps/promise.md`). Its ground is a plain layer the canvas's size under the picture in hand, and its commit is `Merge::Flatten`: nothing new in the canvas ([202]).
+- **promise:** the first derivation, undo off, transforms on with no poses kept (`apps/promise.md`). Its ground is a plain layer the canvas's size under the picture in hand, and its commit is `Merge::Flatten`: nothing new in the canvas ([202]).
 - **performance:** the smoothness rules, the timing log and the benchmark (`core/performance.md`).

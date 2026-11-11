@@ -4996,3 +4996,99 @@ fn brush_timing() {
     studio.piece.hold_below();
     eprintln!("grow_to_canvas {grow:.1} ms (2048² to 4096²), hold_below {:.1} ms (four 4096² layers)", ms(start));
 }
+
+/// How sharp `pixels` are over `area` (x0, y0, x1, y1, its own pixels):
+/// the mean difference between each pixel and its right and lower
+/// neighbours, over the three colour channels. Noise loses it as it's
+/// resampled.
+fn sharpness(pixels: &RgbaImage, area: (u32, u32, u32, u32)) -> f64 {
+    let (x0, y0, x1, y1) = area;
+    let (mut sum, mut count) = (0u64, 0u64);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let here = pixels.get_pixel(x, y).0;
+            for (nx, ny) in [(x + 1, y), (x, y + 1)] {
+                let there = pixels.get_pixel(nx, ny).0;
+                sum += (0..3).map(|c| u64::from(here[c].abs_diff(there[c]))).sum::<u64>();
+                count += 3;
+            }
+        }
+    }
+    sum as f64 / count as f64
+}
+
+/// The switch beside undo ([206], `Canvas::keeping_poses`): with poses
+/// kept (Z's way, the default) a 10° turn and a −10° turn map the source
+/// twice and leave the pixels as they were; with none kept (Promise's)
+/// each release resamples what's there, so the picture comes back softer.
+#[test]
+fn a_turn_there_and_back_softens_only_without_kept_poses() {
+    let (mut kept, source) = transforming(1.0);
+    assert!(kept.piece.keeps(), "kept by default");
+    let at = kept.piece.layer_rect();
+    turn(&mut kept, 10.0, false);
+    turn(&mut kept, -10.0, false);
+    assert_eq!(kept.piece.layer_rect(), at);
+    assert!(kept.piece.layer().is_some_and(|layer| *layer.pixels() == source), "identical, kept");
+
+    let (studio, _) = transforming(1.0);
+    let mut fresh = studio.keeping_poses(false);
+    turn(&mut fresh, 10.0, false);
+    assert!(fresh.piece.pose().is_none(), "no pose kept");
+    turn(&mut fresh, -10.0, false);
+    let now = fresh.piece.layer_rect();
+    assert!(now.x0 < at.x0 && now.x1 > at.x1, "the bounds of a turned turn: {now:?}");
+    let layer = fresh.piece.layer().expect("a layer");
+    // The picture where it was, its middle well inside its edges.
+    let (ox, oy) = ((at.x0 - now.x0) as u32, (at.y0 - now.y0) as u32);
+    let inside = (ox + 40, oy + 40, ox + 260, oy + 200);
+    let (before, after) = (sharpness(&source, (40, 40, 260, 200)), sharpness(layer.pixels(), inside));
+    assert!(after < before * 0.6, "softer: {after:.1} against {before:.1}");
+}
+
+/// Esc during a turn puts the picture back with no pose kept too: the
+/// commitment starts at the release.
+#[test]
+fn esc_puts_a_turn_back_without_kept_poses() {
+    let (studio, _) = transforming(1.0);
+    let mut studio = studio.keeping_poses(false);
+    let before = state(&studio);
+    let quad = studio.quad().expect("corners");
+    let (sx, sy) = studio.camera.to_screen(quad[1].0 + 20.0, quad[1].1 - 20.0);
+    studio.pointer_down(sx, sy, false);
+    assert!(studio.turning());
+    studio.pointer_moved(sx + 40.0, sy + 60.0);
+    studio.frame();
+    studio.key(CanvasKey::BackOut);
+    studio.frame();
+    assert!(!studio.pressing());
+    assert_eq!(state(&studio), before, "put back");
+}
+
+/// With none kept a warp is one release: a second warp starts from the
+/// warped pixels with a straight lattice over their bounds, so it bends
+/// the first's result, not its source.
+#[test]
+fn a_second_warp_starts_from_a_straight_lattice_without_kept_poses() {
+    let (studio, source, _) = studio_with_a_noisy_layer();
+    let mut studio = studio.keeping_poses(false);
+    drag_node(&mut studio, 0, (-30.0, -20.0));
+    assert!(studio.piece.bend().is_none(), "no lattice kept");
+    let rect = studio.piece.layer_rect();
+    assert_eq!(node_at(&studio, 0), (rect.x0 as f32, rect.y0 as f32), "straight over the warped bounds");
+    assert_eq!(node_at(&studio, 15), (rect.x1 as f32, rect.y1 as f32));
+    let bent = studio.piece.layer().map(|layer| layer.pixels().clone()).expect("a layer");
+    let mut first = Lattice::new(300, 240);
+    first.set(0, -30.0, -20.0);
+    assert!(bent == warp::warp(&source, &first).0, "the first warp, once");
+    drag_node(&mut studio, 3, (25.0, 15.0));
+    let mut on = Lattice::new(bent.width(), bent.height());
+    on.set(3, bent.width() as f32 + 25.0, 15.0);
+    assert!(
+        studio.piece.layer().is_some_and(|layer| *layer.pixels() == warp::warp(&bent, &on).0),
+        "a warp of the warp"
+    );
+    // A new piece keeps the switch.
+    studio.clear((400, 400));
+    assert!(!studio.piece.keeps());
+}

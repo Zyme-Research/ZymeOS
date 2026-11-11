@@ -13,7 +13,10 @@
 //! of it, the canvas's size, under the picture in hand; a commit is its
 //! Flatten image, which bakes the picture's blend and opacity in through
 //! `zyme-format`'s compositing and crops what hangs off the canvas. Promise
-//! adds its opinion on top: its tools and their letters (`tools`), the blind
+//! adds its opinion on top: its tools and their letters (`tools`), Move's
+//! turns, distorts, skews and flips with no pose kept, so each release
+//! resamples what's there and a warp is one release ([206],
+//! `Canvas::keeping_poses`), the blind
 //! import, the hand and the ground, its key table (`keys`), its menus
 //! (`menus`), the tool bar as the settings arrange it (`toolbar`) and its
 //! window (`ui/app.slint`).
@@ -47,7 +50,7 @@ use std::time::Duration;
 
 use futures_channel::oneshot;
 use slint::{ComponentHandle, ModelRc, VecModel};
-use zyme_canvas::{Canvas, Kind, Merge, Pressed, Tool as _, Unlimited};
+use zyme_canvas::{Canvas, Flip, Kind, Merge, Pressed, Tool as _, Unlimited};
 use zyme_canvas::{export, piece};
 // The Brushes menu's list and each tool's tip ([205]), shared with Z.
 use zyme_canvas::tips as brushes;
@@ -140,7 +143,9 @@ enum Then {
 
 impl Studio {
     fn new(io: Option<AppIo>) -> Studio {
-        let mut canvas = Canvas::new(&Tool::ALL, Unlimited, SIZE);
+        // No kept pose or lattice ([206]): every transform's release
+        // resamples the pixels as they are, and a warp is one release.
+        let mut canvas = Canvas::new(&Tool::ALL, Unlimited, SIZE).keeping_poses(false);
         lay_ground(&mut canvas);
         Studio {
             canvas,
@@ -162,9 +167,18 @@ impl Studio {
         self.canvas.piece.doc.layers.len() > 1
     }
 
+    /// Move turns, distorts and skews the picture in hand ([206]), never
+    /// the ground: transforms are on only while there's one, so a Mod
+    /// press on the ground's corner pans and no turn cursor shows there.
+    /// Called wherever a picture comes into hand or leaves it.
+    fn hand_changed(&mut self) {
+        self.canvas.transforms = self.in_hand();
+    }
+
     /// A press in the view at the screen point (`x`, `y`): a pan, a brush
     /// resize, or the tool's (`Canvas::pointer_down`).
     fn pointer_down(&mut self, x: f32, y: f32, control: bool) {
+        self.hand_changed();
         if self.empty_handed(control) {
             return;
         }
@@ -176,6 +190,7 @@ impl Studio {
     /// A press on the canvas at (`x`, `y`), for the tool in hand.
     #[cfg(test)]
     fn press(&mut self, x: f32, y: f32) {
+        self.hand_changed();
         if self.empty_handed(false) {
             return;
         }
@@ -204,6 +219,7 @@ impl Studio {
             return false;
         }
         self.canvas.piece.rename_layer(0, GROUND);
+        self.hand_changed();
         true
     }
 
@@ -228,6 +244,26 @@ impl Studio {
         } else if self.canvas.delete_layers() {
             self.status = "Thrown away.".to_owned();
         }
+        self.hand_changed();
+    }
+
+    /// Flip horizontal (`across`, H) or vertical (Shift + H, or Edit ▸
+    /// Flip): the picture in hand flipped in place for good, as Z's
+    /// ([90]); never the ground. Not during a press. True if it flipped.
+    fn flip(&mut self, across: bool) -> bool {
+        if self.canvas.pressing() {
+            return false;
+        }
+        self.confirm_new = false;
+        if !self.in_hand() {
+            self.status = "Nothing in hand to flip.".to_owned();
+            return false;
+        }
+        let done = self.canvas.flip(Flip { across, down: !across });
+        if done {
+            self.status = (if across { "Flipped horizontal." } else { "Flipped vertical." }).to_owned();
+        }
+        done
     }
 
     /// A picture read for Import lands in hand, the one there committed
@@ -242,6 +278,7 @@ impl Studio {
             return;
         }
         self.canvas.piece.place(name, pixels, derived_from);
+        self.hand_changed();
     }
 
     /// Pictures dropped on the canvas ([203]), read and fitted
@@ -262,6 +299,7 @@ impl Studio {
                 landed += 1;
             }
         }
+        self.hand_changed();
         let files = if skipped == 1 { "1 file".to_owned() } else { format!("{skipped} files") };
         self.status = match (landed, read, skipped) {
             (1.., _, 0) | (0, 0, 0) => String::new(),
@@ -454,8 +492,9 @@ impl Studio {
     }
 
     /// Does what a key asks, as far as the studio can, and says what's left
-    /// for the window. No key marks: the ones that reach a tool only
-    /// choose it, size it or back out of it.
+    /// for the window. The keys that reach a tool only choose it, size it
+    /// or back out of it; H and Shift + H flip the picture in hand, as
+    /// Z's do ([206]).
     fn key(&mut self, action: Action) -> Then {
         match action {
             Action::Swallow => Then::Nothing,
@@ -484,6 +523,10 @@ impl Studio {
             }
             Action::ThrowAway => {
                 self.throw_away();
+                Then::Show
+            }
+            Action::Flip { across } => {
+                self.flip(across);
                 Then::Show
             }
             Action::Import => Then::Import,
@@ -529,6 +572,7 @@ impl Studio {
         }
         self.canvas.clear(SIZE);
         lay_ground(&mut self.canvas);
+        self.hand_changed();
         self.confirm_new = false;
         self.blank = true;
         self.status = String::new();
@@ -1747,5 +1791,136 @@ mod tests {
         gone.land(brushes::read(&zyme_brush::bundles(&dir)));
         assert_eq!(gone.name(Kind::Erase), brushes::ROUND);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// A noisy opaque 300 × 240 picture in hand with Move up, at 1×.
+    fn noisy_in_hand() -> (Studio, RgbaImage) {
+        let mut studio = Studio::new(None);
+        studio.canvas.camera.set_view(900.0, 800.0);
+        studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
+        // A hash of the place, as noise: every pixel unlike its neighbours.
+        let pixels = RgbaImage::from_fn(300, 240, |x, y| {
+            let v = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)).wrapping_mul(2_654_435_761);
+            let [r, g, b, _] = v.to_le_bytes();
+            image::Rgba([r, g ^ b, b, 255])
+        });
+        studio.land("noisy".to_owned(), pixels.clone(), String::new());
+        assert!(studio.choose_tool(Tool::Move));
+        (studio, pixels)
+    }
+
+    /// Turns the picture in hand by `degrees` from a press 20 screen px
+    /// out past its top right corner, through the window's pointer.
+    fn turn(studio: &mut Studio, degrees: f32) {
+        studio.hand_changed();
+        let quad = studio.canvas.quad().expect("corners");
+        let (cx, cy) = zyme_canvas::transform::centre(&quad);
+        let (kx, ky) = quad[1];
+        let reach = (kx - cx).hypot(ky - cy) + 20.0;
+        let start = (ky - cy).atan2(kx - cx);
+        let at = |s: &Studio, angle: f32| s.canvas.camera.to_screen(cx + reach * angle.cos(), cy + reach * angle.sin());
+        let (sx, sy) = at(studio, start);
+        studio.pointer_down(sx, sy, false);
+        assert!(studio.canvas.turning(), "a press just outside the corner turns");
+        for step in 1..=3 {
+            let (x, y) = at(studio, start + (degrees * step as f32 / 3.0).to_radians());
+            studio.canvas.pointer_moved(x, y);
+            studio.canvas.frame();
+        }
+        studio.pointer_up();
+    }
+
+    /// The mean difference between neighbouring pixels over `area`.
+    fn sharpness(pixels: &RgbaImage, (x0, y0, x1, y1): (u32, u32, u32, u32)) -> f64 {
+        let (mut sum, mut count) = (0u64, 0u64);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let here = pixels.get_pixel(x, y).0;
+                for there in [pixels.get_pixel(x + 1, y).0, pixels.get_pixel(x, y + 1).0] {
+                    sum += (0..3).map(|c| u64::from(here[c].abs_diff(there[c]))).sum::<u64>();
+                    count += 3;
+                }
+            }
+        }
+        sum as f64 / count as f64
+    }
+
+    /// Every transform resamples what's there ([206]): Move turns the
+    /// picture in hand, and a 10° turn and a −10° turn leave it softer, as
+    /// a resize up and down does, since no pose is kept between them.
+    #[test]
+    fn a_turn_there_and_back_leaves_the_picture_softer() {
+        let (mut studio, source) = noisy_in_hand();
+        let at = studio.canvas.piece.layer_rect();
+        turn(&mut studio, 10.0);
+        turn(&mut studio, -10.0);
+        let now = studio.canvas.piece.layer_rect();
+        let layer = studio.canvas.piece.layer().expect("in hand");
+        let (ox, oy) = ((at.x0 - now.x0) as u32, (at.y0 - now.y0) as u32);
+        let before = sharpness(&source, (40, 40, 260, 200));
+        let after = sharpness(layer.pixels(), (ox + 40, oy + 40, ox + 260, oy + 200));
+        assert!(after < before * 0.6, "softer: {after:.1} against {before:.1}");
+        assert!(studio.in_hand() && studio.canvas.piece.doc.layers.len() == 2, "still in hand, the ground under it");
+    }
+
+    /// Mod + drag on a corner of the picture in hand distorts it; with
+    /// nothing in hand the same press on the ground's corner pans, and
+    /// the ground stays put.
+    #[test]
+    fn mod_on_a_corner_distorts_the_picture_in_hand_never_the_ground() {
+        let (mut studio, _) = noisy_in_hand();
+        let (x, y) = studio.canvas.quad().expect("corners")[0];
+        let (sx, sy) = studio.canvas.camera.to_screen(x, y);
+        studio.pointer_down(sx, sy, true);
+        assert!(studio.canvas.posing() && !studio.canvas.panning(), "distorts");
+        studio.canvas.pointer_moved(sx - 30.0, sy - 20.0);
+        studio.canvas.frame();
+        studio.pointer_up();
+        let quad = studio.canvas.quad().expect("corners");
+        assert!((quad[0].0 - (x - 30.0)).abs() < 0.5 && (quad[0].1 - (y - 20.0)).abs() < 0.5, "{quad:?}");
+
+        assert!(studio.commit());
+        let ground = studio.canvas.piece.doc.layers[0].pixels().clone();
+        let (sx, sy) = studio.canvas.camera.to_screen(0.0, 0.0);
+        studio.pointer_down(sx, sy, true);
+        assert!(studio.canvas.panning() && !studio.canvas.posing(), "pans");
+        studio.canvas.pointer_moved(sx + 30.0, sy + 20.0);
+        studio.pointer_up();
+        assert!(*studio.canvas.piece.doc.layers[0].pixels() == ground);
+        assert!(studio.canvas.corners().is_empty(), "no turn cursor on the ground");
+    }
+
+    /// H and Shift + H (and Edit ▸ Flip) flip the picture in hand for
+    /// good; with nothing in hand they say so and leave the ground.
+    #[test]
+    fn h_flips_the_picture_in_hand_and_never_the_ground() {
+        let (mut studio, source) = noisy_in_hand();
+        assert_eq!(studio.key(Action::Flip { across: true }), Then::Show);
+        assert_eq!(studio.status, "Flipped horizontal.");
+        let flipped = image::imageops::flip_horizontal(&source);
+        assert!(studio.canvas.piece.layer().is_some_and(|layer| *layer.pixels() == flipped));
+        assert_eq!(studio.menu("edit.flip-v"), Then::Show);
+        assert_eq!(studio.status, "Flipped vertical.");
+        assert!(studio.commit());
+        let ground = studio.canvas.piece.doc.layers[0].pixels().clone();
+        studio.key(Action::Flip { across: true });
+        assert_eq!(studio.status, "Nothing in hand to flip.");
+        assert!(*studio.canvas.piece.doc.layers[0].pixels() == ground);
+    }
+
+    /// Warp is one release ([206]): no lattice is kept, so the next press
+    /// finds a straight one over the warped picture's bounds.
+    #[test]
+    fn a_second_warp_starts_from_a_straight_lattice() {
+        let (mut studio, _) = noisy_in_hand();
+        assert!(studio.choose_tool(Tool::Warp));
+        let (x, y) = studio.canvas.nodes()[0];
+        studio.press(x, y);
+        studio.canvas.drag(x - 30.0, y - 20.0);
+        studio.canvas.frame();
+        studio.release();
+        let rect = studio.canvas.piece.layer_rect();
+        let nodes = studio.canvas.nodes();
+        assert_eq!(nodes[0], (rect.x0 as f32, rect.y0 as f32), "straight over the warped bounds");
+        assert_eq!(nodes[15], (rect.x1 as f32, rect.y1 as f32));
     }
 }

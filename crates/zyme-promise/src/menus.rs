@@ -35,6 +35,8 @@ pub fn item(id: &str) -> Option<Item> {
         "file.settings" => Some(Item::Settings),
         "edit.commit" => key(Action::Commit),
         "edit.throw-away" => key(Action::ThrowAway),
+        "edit.flip-h" => key(Action::Flip { across: true }),
+        "edit.flip-v" => key(Action::Flip { across: false }),
         "edit.keys" => key(Action::OpenSheet),
         _ => None,
     }
@@ -67,6 +69,8 @@ mod tests {
             Item::Key(Action::Export),
             Item::Key(Action::Commit),
             Item::Key(Action::ThrowAway),
+            Item::Key(Action::Flip { across: true }),
+            Item::Key(Action::Flip { across: false }),
             Item::Key(Action::OpenSheet),
         ] {
             assert!(reached.contains(&expected), "{expected:?}");

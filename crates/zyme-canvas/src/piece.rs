@@ -136,6 +136,11 @@ pub struct Piece {
     /// (or turn or distort) until something else changes its pixels
     /// (`repixeled`). In memory only, never saved.
     kept: Vec<Option<Kept>>,
+    /// Whether poses and warps are kept at all (`Canvas::keeping_poses`):
+    /// on, Z's way, a release keeps them so the next transform maps from
+    /// the source; off, Promise's ([206]), nothing is kept and every
+    /// release resamples the pixels as they are.
+    keeps: bool,
     /// Undo, when the app turned it on (`Canvas::with_undo`); `None` keeps
     /// nothing and costs nothing.
     history: Option<History>,
@@ -413,6 +418,7 @@ impl Piece {
             landed: None,
             grown: None,
             kept: Vec::new(),
+            keeps: true,
             history: None,
             pending: None,
             deferred: false,
@@ -1241,6 +1247,10 @@ impl Piece {
     }
 
     fn keep(&mut self, index: usize, kept: Kept) {
+        // With poses not kept the pixels are all there is ([206]).
+        if !self.keeps {
+            return;
+        }
         if self.kept.len() <= index {
             self.kept.resize_with(index + 1, || None);
         }
@@ -1253,6 +1263,20 @@ impl Piece {
         if let Some(slot) = self.current.and_then(|index| self.kept.get_mut(index)) {
             *slot = None;
         }
+    }
+
+    /// Keeps poses and warps (`true`, the default) or keeps none, the
+    /// ones kept so far dropped (`Canvas::keeping_poses`).
+    pub(crate) fn set_keeps(&mut self, keeps: bool) {
+        self.keeps = keeps;
+        if !keeps {
+            self.kept.clear();
+        }
+    }
+
+    /// Poses and warps are kept (`set_keeps`).
+    pub fn keeps(&self) -> bool {
+        self.keeps
     }
 
     /// Turns undo on, keeping as much as `cap`, or off (`None`); either way

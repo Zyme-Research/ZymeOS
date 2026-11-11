@@ -338,8 +338,9 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// foreground; X swaps them and D resets them in an app's keys.
     pub greys: Greys,
     /// Move turns (just outside a corner) and distorts (Mod on a corner)
-    /// the layer ([90], `transform`): off unless an app turns it on, so
-    /// Promise's Move stays as it was.
+    /// the layer ([90], `transform`): off unless an app turns it on. Z and
+    /// Promise do ([206]); whether a pose is kept between them is
+    /// `keeping_poses`.
     pub transforms: bool,
     /// Move picks a layer by a double-click on it, and a click where no
     /// layer shows puts its handles away ([129]): off unless an app turns
@@ -440,13 +441,29 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self
     }
 
+    /// Keeps each layer's pose and warp lattice between transforms
+    /// (`true`, the default and Z's) or keeps none (`false`, Promise's,
+    /// [206]): the switch an app throws when it builds its canvas, beside
+    /// undo. Kept, a turn, distort or warp maps from the layer's pixels
+    /// before its first one, so repeated transforms don't compound blur
+    /// and a warp's lattice can be dragged again. Not kept, every release
+    /// resamples the pixels as they are: a turn there and back leaves the
+    /// picture softer, as a resize does, and a second warp starts from
+    /// the warped pixels with a straight lattice. Esc during a drag puts
+    /// the layer back either way.
+    pub fn keeping_poses(mut self, keep: bool) -> Canvas<T, B> {
+        self.piece.set_keeps(keep);
+        self
+    }
+
     /// Starts a new, empty piece `size` pixels, refitted, with no history
-    /// (undo stays on or off). The tools keep their settings; the budget is
+    /// (undo stays on or off, and so does keeping poses). The tools keep their settings; the budget is
     /// the app's to reset.
     pub fn clear(&mut self, size: (u32, u32)) {
-        let (undo, mirror) = (self.piece.undo_cap(), self.piece.mirror);
+        let (undo, mirror, keeps) = (self.piece.undo_cap(), self.piece.mirror, self.piece.keeps());
         self.piece = Piece::new(size.0, size.1);
         self.piece.set_undo(undo);
+        self.piece.set_keeps(keeps);
         // Mirror's switch and axis stay; the links were the old piece's.
         self.piece.mirror = mirror;
         self.stroke = None;

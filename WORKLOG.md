@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [206] #340 — Promise: turn, distort and flip that resample for good; Warp as one release (2026-11-10)
+What: Promise's Move turns, distorts, skews and flips the picture in hand with Z's handles and keys (H, Shift + H, Edit ▸ Flip), and keeps no pose or lattice: each release resamples the pixels as they are, and a second warp starts straight. Closes #340.
+Where: feature/206-promise-transforms-resample
+Choices:
+- One switch for poses and the lattice, `Canvas::keeping_poses(bool)` (a builder beside `with_undo`), held as `Piece::keeps` and checked in `Piece::keep`, the one place both are stored; on by default so Z is untouched, carried over `Canvas::clear`. Bumped zyme-canvas 0.36.0 -> 0.37.0, zyme-promise 0.17.0 -> 0.18.0.
+- The filter: a turn's or distort's release maps as Z's does (`transform::render`, bilinear from the nearest halving), since resize's separable resample can't turn; a resize resamples as before. Measured on noise, a 10° turn and back takes the mean neighbour difference from 85 to 34; with poses kept it's byte for byte the source.
+- Promise turns `transforms` on only while a picture is in hand (`Studio::hand_changed`, wherever one lands or leaves), so a Mod press on the ground's corner pans and no turn cursor shows there; H with nothing in hand says "Nothing in hand to flip.".
+- The flips sit in Edit (Promise has no Layer menu) as `edit.flip-h` / `edit.flip-v`, greyed with nothing in hand, and in the Keys sheet.
+- Not driven by hand in a live window: turns, distorts, flips and the warp were driven in tests.
+Files: crates/zyme-canvas/{Cargo.toml,src/canvas.rs,src/piece.rs,src/canvas/tests.rs}, crates/zyme-promise/{Cargo.toml,src/main.rs,src/keys.rs,src/menus.rs,ui/app.slint}, Cargo.lock, apps/promise.md, core/canvas.md, components.md
+
 ## [205] #339 — Promise: brush tips from the Brushes menu (2026-11-10)
 What: Blur, Noise and Erase in Promise take a tip from a Brushes menu beside Size, as Z's: Round, then every bundle `zyme_brush::list()` finds (re-read off the UI thread each time it opens), Open Brush Designer last; a mask tip greys Softness and shows Spacing; tips and spacing kept under `brushes` in `promise.json`. Smudge stays round. Closes #339.
 Where: fix/205-promise-brush-tips

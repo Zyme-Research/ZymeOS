@@ -48,6 +48,11 @@ pub enum Action {
     Commit,
     /// Delete (or Backspace): the picture in hand thrown away.
     ThrowAway,
+    /// H, Shift + H: the picture in hand flipped left for right
+    /// (`across`) or top for bottom, as Z's ([206]).
+    Flip {
+        across: bool,
+    },
     Import,
     /// Save: commits, asks once for a name, then saves in place. There's
     /// no Save As (`apps/promise.md` §2): a piece is never reopened.
@@ -111,6 +116,7 @@ fn window(press: &KeyPress, _: &Context) -> Option<Action> {
     match press.text.as_str() {
         "?" => return Some(Action::OpenSheet),
         "i" => return Some(Action::Import),
+        "h" | "H" => return Some(Action::Flip { across: !press.shift }),
         _ => {}
     }
     Tool::ALL.into_iter().find(|tool| tool.key().to_lowercase() == press.text.as_str()).map(Action::Tool)
@@ -123,6 +129,8 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row("I", "Import a picture, committing the one in hand"));
     rows.push(row("Enter", "Commit the picture in hand to the ground"));
     rows.push(row("Delete  Backspace", "Throw the picture in hand away"));
+    rows.push(row("H", "Flip the picture in hand horizontal"));
+    rows.push(row("Shift+H", "Flip the picture in hand vertical"));
     rows.extend(keys::sheet());
     rows.extend([
         row(&format!("{MOD}+S"), "Save, committing the picture in hand: asks for a name once, then in place"),
