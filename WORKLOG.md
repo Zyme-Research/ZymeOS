@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [240] #415 — Desktop: Files' launcher as the folder icon, Fi inside its body (2026-11-12)
+What: The desktop's first icon, Files' launcher, is now drawn with the desktop's own folder (`FolderGlyph`) with `Fi` inside its body; label, place, Open and layout key unchanged. `zyme-shell` 0.18.0. Closes #415.
+Where: fix/240-files-launcher-folder
+Choices:
+- Drawn in Slint: `FolderGlyph` takes a `label`, set only for the launcher, rather than a separate shared icon component; one drawing, so the size always matches the folders beside it.
+- `Fi` in the glyphs' type (mono, 14px `text-md`, weight 500), centred in the body, in `Theme.ink` rather than the glyphs' muted grey so it reads as the folder's own ink in both themes.
+- A new `launcher` flag on `DesktopItem` picks the drawing; the launcher stays not `folder`, so the Slint drop-target highlight still never lights it (Rust's `drop_target` already refuses it).
+- The test checks the launcher's row: `launcher` set, not `folder`/trash/thumb, glyph `Fi`, still at (0,0), and a real folder carries no glyph.
+Files: crates/zyme-shell/ui/desktop-icons.slint, crates/zyme-shell/ui/theme.slint, crates/zyme-shell/src/desktop.rs, core/shell.md, components.md
+
 ## [226] #384 — Docs: the Composter's piece file, from what bokashi found (2026-11-11)
 What: `apps/composter.md` gives the Composter a piece file: its direction from an investigation of bokashi (`stewratt/bokashi`, January 2026) and of glitch and blending techniques, with the author's rulings of 10 November. Docs only. Closes #384.
 Where: fix/226-composter-docs

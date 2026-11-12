@@ -26,9 +26,11 @@ export struct AppEntry {
 // lays them out.
 export struct DesktopItem {
     name: string,
-    // Drawn as a folder: real folders. Bundles are files here. The
-    // launcher shows its app's glyph, as a file without a thumbnail does.
+    // Drawn as a folder: real folders. Bundles are files here.
     folder: bool,
+    // Files' launcher: drawn as the folder too, its app's glyph inside the
+    // body, but never a drop target (it isn't `folder`).
+    launcher: bool,
     // The Trash: drawn as a bin, empty or `full`.
     trash: bool,
     full: bool,

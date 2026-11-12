@@ -833,10 +833,12 @@ impl Icons {
 
     fn launcher_row(&self) -> DesktopItem {
         let (col, row) = self.at(&Item::Launcher);
-        // Drawn with Files' own glyph (its X-Zyme-Glyph), as the start menu
-        // shows it: an app, not a folder.
+        // Drawn as the desktop's folder, the way into your folders, with
+        // Files' own glyph (its X-Zyme-Glyph) inside so it's told apart from
+        // one. Not `folder`: it takes no drops.
         DesktopItem {
             name: "Files".into(),
+            launcher: true,
             glyph: "Fi".into(),
             selected: self.folder.is_selected(0),
             col,
@@ -866,6 +868,7 @@ impl Icons {
             row,
             name: entry.name.as_str().into(),
             folder: entry.dir,
+            launcher: false,
             trash: false,
             full: false,
             glyph: SharedString::from(entry.glyph()),
@@ -1155,6 +1158,21 @@ mod tests {
 
     fn index(icons: &Icons, path: &Path) -> usize {
         icons.folder.items().position(|item| item == Item::Path(path.to_path_buf())).expect("on the desktop")
+    }
+
+    #[test]
+    fn the_launcher_is_drawn_as_the_folder_with_files_glyph_inside() {
+        let dir = scratch("launcher");
+        fs::create_dir_all(dir.join("f")).expect("folder");
+        let icons = icons(&dir);
+        let launcher = icons.rows.row_data(0).expect("the launcher's row");
+        // `launcher` draws FolderGlyph, the folder's own drawing, with the
+        // glyph in its body; not `folder`, so it takes no drops.
+        assert!(launcher.launcher && !launcher.folder && !launcher.trash && !launcher.has_thumb);
+        assert_eq!((launcher.name.as_str(), launcher.glyph.as_str()), ("Files", "Fi"));
+        assert_eq!(icons.at(&Item::Launcher), (0, 0), "still first on the grid");
+        let f = icons.rows.row_data(index(&icons, &dir.join("f"))).expect("the folder's row");
+        assert!(f.folder && !f.launcher, "a real folder is drawn without the glyph");
     }
 
     #[test]

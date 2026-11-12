@@ -79,8 +79,10 @@ component NameEditor inherits Rectangle {
     }
 }
 
-// A folder drawn in hairlines: a tab over a body, ink on the ground.
+// A folder drawn in hairlines: a tab over a body, ink on the ground. The
+// launcher's carries Files' glyph in its body, in the type glyphs are set in.
 component FolderGlyph inherits Rectangle {
+    in property <string> label;
     width: 56px;
     height: 44px;
 
@@ -101,6 +103,18 @@ component FolderGlyph inherits Rectangle {
         border-width: Theme.hairline;
         border-color: Theme.ink;
         background: Theme.ground;
+
+        if root.label != "": Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.label;
+            font-family: Theme.mono;
+            font-size: Theme.text-md;
+            font-weight: 500;
+            color: Theme.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 }
 
@@ -227,7 +241,9 @@ component DesktopTile inherits Rectangle {
 
         Rectangle {
             vertical-stretch: 1;
-            if root.item.folder: FolderGlyph { }
+            if root.item.folder || root.item.launcher: FolderGlyph {
+                label: root.item.launcher ? root.item.glyph : "";
+            }
             if root.item.trash: TrashGlyph { full: root.item.full; }
             // An image shows itself: the work carries the colour.
             if root.item.has-thumb: Image {
@@ -237,7 +253,7 @@ component DesktopTile inherits Rectangle {
                 image-fit: contain;
             }
             // Other files show their kind as type, the way apps show a glyph.
-            if !root.item.folder && !root.item.trash && !root.item.has-thumb: Text {
+            if !root.item.folder && !root.item.launcher && !root.item.trash && !root.item.has-thumb: Text {
                 text: root.item.glyph == "" ? "—" : root.item.glyph;
                 font-family: Theme.mono;
                 font-size: Theme.text-md;

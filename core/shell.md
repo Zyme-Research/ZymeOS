@@ -78,7 +78,7 @@ updated: 2026-11-11
 - **Start menu.** A 380px panel standing on the taskbar at bottom left, opened by the logo, Super tapped alone or Ctrl+Space, Up/Down/Enter to pick, typing filters; an overlay surface holding the keyboard while open. In the session, POWER at its bottom: Sleep, at once, then Power off and Restart, each asked first (§2).
 - **Top bar.** 44px: five workspace micro cells (the current boxed, those with windows muted, the rest faded; a click switches, in the session), the battery where there is one (in the session) and the mono clock, in local time: a zone set in Settings ▸ Date & Time shows within a second, with no restart (chrono re-reads `/etc/localtime` when it changes).
 - **Taskbar.** One cell per app with an open window (in the session, on the current workspace), two-letter mono glyphs, the focused app marked by a 3px rule, a hover tag above.
-- **Desktop icons.** The launcher first (Files' glyph `Fi`, labelled Files; Open runs `zyme-files ~/Zyme`; saved under `"library"` in the layout, an old `"pool"` cell read in its place), the Trash after it (a hairline bin, empty or full; Open runs `zyme-files --trash`; Empty trash asked first), then the platform's Desktop folder (`~/Desktop` or the XDG user dir, dot-files hidden) on a snapping grid of 104px cells (96px tiles, 24px margin). Thumbnails from `zyme-thumbs`, a folder glyph, or the kind as type.
+- **Desktop icons.** The launcher first (the folder icon with Files' glyph `Fi` inside its body, in the glyphs' mono type and the ink, labelled Files; Open runs `zyme-files ~/Zyme`; saved under `"library"` in the layout, an old `"pool"` cell read in its place), the Trash after it (a hairline bin, empty or full; Open runs `zyme-files --trash`; Empty trash asked first), then the platform's Desktop folder (`~/Desktop` or the XDG user dir, dot-files hidden) on a snapping grid of 104px cells (96px tiles, 24px margin). Thumbnails from `zyme-thumbs`, a folder glyph, or the kind as type.
 - **Arranging.** Icons drag where you want them (a selection moves together, keeping its shape) and snap to the nearest free cell; they never overlap. A saved cell off a smaller screen is drawn at the nearest free one that fits. A band on bare wallpaper selects (Ctrl adds).
 - **Moving files.** Dragging onto a folder lights it and moves into it (Ctrl held before dragging copies); onto the Trash, to the trash. A folder into itself is refused; across disks it copies then deletes.
 - **Opening.** Double-click opens folders in Files and files in their default app (`zyme_filing::opener`: pictures in Look, text in mousepad, a `.zyme`, which is an icon and never a folder, in Z, a Viz board in Viz).
@@ -101,6 +101,7 @@ updated: 2026-11-11
 - The theme: every surface and the plain background take the theme's ground live (#366, 0.15.0).
 - Any colour as the theme, the ink following its lightness; the logo Small, Medium (the default, an eighth of the width) or Large, drawn from pre-scaled copies (#374, 0.16.0).
 - The logo Light, Dark or Glass, the glass worked out once per background on the CPU (#406, 0.17.0).
+- Files' launcher drawn as the folder icon with `Fi` inside (#415, 0.18.0).
 - Measured: ~340 MB resident in panels mode against ~200 MB windowed (debug build, 13 October 2026); a release build on a Pi is the real number.
 
 ## 8. Connects to
