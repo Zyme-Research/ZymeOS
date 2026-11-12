@@ -18,6 +18,18 @@
 
 ---
 
+## 2026-11-10 — The Composter rots the files themselves, quietly, after a grace period
+
+*[226] (#384), the author's ruling of 10 November 2026 on the direction drawn from bokashi, which had leaned toward leaving originals untouched.*
+
+- **Revised [leaning]: "originals stay untouched; the compost is what the trash shows."** **[decided]** **The rot changes the trashed files themselves;** Put back returns what a file has become. *What goes in the bin is pictures, not important documents, and people rarely change their minds about what they throw away.* The [leaning] that a composted copy could be taken out as a new file goes with it.
+- **[decided]** **A grace period of about two days** before anything happens. *Time to change your mind.*
+- **[decided]** **No fanfare:** no stage, badge, diary or notification is shown; **the stage names are internal only.** *It should just happen.* The [idea] of a "turn the heap" action and the open question of watching the bin change go with it.
+- **[decided]** **Names rot too, on the files themselves;** Put back returns a picture under its rotted name.
+- Routed to `apps/composter.md` §1–§5.
+
+---
+
 ## 2026-11-10 — Promise: eight rulings on what Z has that the rebuild hadn't covered
 
 *[222] (#376). Every feature of Z was checked against the rebuild's issues ([201]–[209]); the author took all eight recommendations for what was left ("Yes, all eight"). The test is 9 November's: where Z offers a chance to commit, Promise commits.*

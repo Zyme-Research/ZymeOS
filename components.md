@@ -67,7 +67,7 @@ One shell, built in-house in Slint, for both the Linux session and the contained
 | Time-based collage tool | Collage under a clock. | time | idea | — | P3 | — |
 | Social time-attack | Shared deck, shared clock, star voting. Single-player first. | social | idea | — | P3 | `CONTEXT.md` §4.8 |
 | Extras shelf | A core app for browsing and installing the extras: each heavier app with a short description, what it needs from the machine (RAM, GPU) and whether this machine runs it well, with features off, or not at all; installs through apt from Zyme's repo. First listings Draw (`zyme-draw`) and Gallery. Working name. | other | idea | — | unranked | #314 |
-| The Composter | The recycle bin as a creative app: trashed files blend into each other. | chance | idea | — | unranked | `CONTEXT.md` §5 |
+| The Composter | The recycle bin as a creative app: trashed files blend into each other. | chance | idea | — | unranked | `apps/composter.md` |
 | Zyme (desktop) | Card-deck collage. Electron, migrating to Tauri later. | chance | external | — | P1 | own repo |
 | Zyme (iOS) | Mobile pull-and-commit sketching. | time | external | — | P2 | own repo |
 

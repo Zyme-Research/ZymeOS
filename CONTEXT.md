@@ -10,7 +10,7 @@
 - **§1 What Zyme OS is:** the premise and its two governing rules. Read when an idea's fit is in doubt.
 - **§2 Principles:** the pushback list every idea is measured against. Read before any design call.
 - **§4 Decisions register:** every decision by area, tagged. §4.5 (implementation, the portability rule) is read for every code issue; the rest when a task touches that area.
-- **§5 App notes:** apps with no piece file of their own (texture engine, the Composter). Read when one is being started.
+- **§5 App notes:** apps with no piece file of their own (the texture engine). Read when one is being started.
 - **§7 Known weaknesses:** accepted risks and their positions.
 - **§8 Decision queue:** what is still open, ranked. Read before proposing work.
 - **§10 Working conventions:** the layout, piece files, routing, issues. Read "Issues" before any issue; the rest when adding a file.
@@ -240,13 +240,7 @@ Blender isn't a Zyme app. *It's a known quantity and integrates in interesting w
 
 **Texture engine.** Modulated noise combined with raster scans of real paper used as seed material. The aim is genuinely usable substrate texture, not filter grain.
 
-**The Composter.** Files dropped in the trash aren't deleted. Over time they slowly blend into each other: manifests get cross-wired, layers swap between files, chunks get gently glitched. You reopen something from the bin and find it has collaged itself with everything else. *Deletion is inverted into generation.*
-- **[decided]** The bin is a creative app, not a deletion mechanism.
-- **[decided]** Breaking provenance inside the bin is acceptable.
-- **[leaning]** The simplest mechanism is **manifest blending**: swapping layer references and interleaving layer order. *It's cheap and safe, because every pointer still resolves to real pixels.* Chunk-level glitching (bit-flipping tuned to stay readable) is the spicier layer on top.
-- **MVP:** a watched folder as the bin, and a background job on a simple timer that picks two `.zyme` files at random and swaps one layer reference between their manifests. No pixel corruption, no UI, nothing deleted.
-- **[idea]** Blend probability rises the longer files have sat together, like compost maturing. A "turn the heap" action forces a pass. The bin can pull in occasional server images as fresh entropy.
-- **[open]** Timescale and trigger; copies versus originals; how far corruption goes; whether rescued files remember the bin; how flat files are handled (pixel blending, or wrapping them as single-layer `.zyme` on entry); whether the bin can be emptied; whether you can watch it change; how it behaves in the contained world versus the ISO.
+**The Composter** has its own piece file, `apps/composter.md`.
 
 ---
 
@@ -282,7 +276,7 @@ Blender isn't a Zyme app. *It's a known quantity and integrates in interesting w
 - **Core and extras (§4.2).** **[open]** How extras are offered at first install: a choice in the installer, a `zyme-extras` metapackage, or both? **[open]** A resource budget for the core (idle RAM, disk, GPU features), measured on a Pi. *First data point: the shell uses ~340 MB in panels mode (debug build); a release build on a Pi is the real number.* **[open]** Which tier desktop Zyme (Electron, later Tauri) belongs to. **[decided]** SANE and CUPS stay in the core: they're drivers, not apps, and the pass-through principle depends on them. *`zyme-desktop` depends on them since [199] (#332).*
 - **The Raspberry Pi image.** **[open]** A Pi boots from an SD-card image, not the live ISO. arm64 packages and a UEFI-only arm64 ISO are built (#90). *Needed before the Pi 4B tests.*
 - **Contained-world host.** **[open]** How do sub-apps run inside it on macOS and Windows: separate processes behind one full-screen surface, or embedded? How does desktop Zyme (Electron, later Tauri) live inside it? *Settled: it's Zyme's own shell, in Slint, shared with the Linux session (§4.2).*
-- **The Composter's open questions** (§5).
+- **The Composter's open questions** (`apps/composter.md` §4).
 - **The in-person event.** **[unrouted]** Earlier context describes Zyme's ultimate shape as an *in-person event*: many people on many machines, all pointed at the server as the shared source pile. §4.8's "one machine hosts the round, LAN-game style" is literally a LAN event and needs no matchmaking service. Is it the social layer's **first form**, or a separate thing?
 - **iOS Zyme and the portability rule.** **[open]** iOS Zyme is Swift and iOS-only. Is it a companion outside the rule? Does it read or write `.zyme`? Its constraint tag is `time`, though pull-to-commit is arguably chance.
 - **Social infrastructure**, agents, and constraint packs.

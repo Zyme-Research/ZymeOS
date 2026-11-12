@@ -12,6 +12,15 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [226] #384 — Docs: the Composter's piece file, from what bokashi found (2026-11-11)
+What: `apps/composter.md` gives the Composter a piece file: its direction from an investigation of bokashi (`stewratt/bokashi`, January 2026) and of glitch and blending techniques, with the author's rulings of 10 November. Docs only. Closes #384.
+Where: fix/226-composter-docs
+Choices:
+- `CONTEXT.md` §5's Composter note is replaced by a pointer, its two [decided] items carried into the piece file's §2; its MVP (manifest blending on a timer) and its [idea]s are superseded by the rulings and the leanings, not carried. §8's open questions point at the piece file's §4.
+- The rulings (destructive rot, about two days' grace, no fanfare, names rot too) are logged in `decisions-log.md` as a revision of the draft's [leaning] that originals stay untouched.
+- `components.md`'s Composter row points at the piece file; its status stays `idea`.
+Files: apps/composter.md, CONTEXT.md, decisions-log.md, components.md, WORKLOG.md
+
 ## [238] #406 — Desktop logo: Light, Dark or Glass, the glass worked out once per background (2026-11-11)
 What: Settings ▸ Background's LOGO controls gain LOOK: Light (as before), Dark (the dark ink) or Glass, stored as `background.logo_look` (absent reads as Light). The shell follows it live; Glass is worked out once on the CPU from the logo's alpha and baked into the wallpaper.
 Where: feature/238-desktop-logo-looks
