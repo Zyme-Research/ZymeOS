@@ -12,12 +12,17 @@
 //! picture, the screen's size. A picture is decoded and fitted at the
 //! screen's size in physical pixels off the UI thread ([`render`]); the UI
 //! then draws it 1:1 over the colour, which shows wherever the picture
-//! doesn't reach, and the logo (embedded in the shell) over both.
+//! doesn't reach, and the logo (embedded in the shell) over both. The logo
+//! is Light or Dark, which the UI draws, or Glass ([238]), which can't be
+//! drawn over what's under it without reading it: the background is
+//! flattened at the screen's size and the glass logo worked into it once
+//! (`crate::glass`), on the same thread, and the UI draws that 1:1 with no
+//! logo of its own.
 
 use std::path::Path;
 
 use image::imageops::{self, FilterType};
-use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground, LogoSize, Rgb};
+use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground, LogoLook, LogoSize, Rgb};
 use zyme_settings::theme::{GREY, Theme};
 use zyme_settings::{Follow, Store};
 use zyme_thumbs::RgbaImage;
@@ -30,6 +35,14 @@ pub struct Request {
     pub drawn: Drawn,
     /// The screen in physical pixels.
     pub size: (u32, u32),
+}
+
+impl Request {
+    /// Too slow for the UI thread: a picture to decode, or glass to work
+    /// out.
+    pub fn heavy(&self) -> bool {
+        matches!(self.drawn.ground, Ground::Picture { .. }) || self.drawn.glass()
+    }
 }
 
 /// The settings, followed, and what was last asked to be drawn.
@@ -57,14 +70,15 @@ impl Follower {
     }
 
     /// Called on a short tick with the screen's size: a request when what's
-    /// drawn should change (the first poll always asks). A picture waits
-    /// for a screen with a size; the rest don't depend on it.
+    /// drawn should change (the first poll always asks). A picture, or
+    /// the logo as glass, waits for a screen with a size; the rest don't
+    /// depend on it.
     pub fn poll(&mut self, size: (u32, u32)) -> Option<Request> {
         if let Some(follow) = &mut self.follow {
             follow.refresh();
         }
         let drawn = self.background().drawn(self.ground());
-        let sized = matches!(drawn.ground, Ground::Picture { .. });
+        let sized = matches!(drawn.ground, Ground::Picture { .. }) || drawn.glass();
         if sized && (size.0 == 0 || size.1 == 0) {
             return None;
         }
@@ -83,9 +97,12 @@ impl Follower {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
     pub painted: Painted,
-    /// The logo, centred over what's painted, and its size ([221]).
+    /// The logo, centred over what's painted, its size ([221]) and its
+    /// look ([238]): Glass is already in what's painted, so the UI draws
+    /// no logo of its own over it.
     pub logo: bool,
     pub logo_size: LogoSize,
+    pub logo_look: LogoLook,
 }
 
 /// The colour, or a picture rendered over it.
@@ -100,8 +117,9 @@ pub enum Painted {
     },
 }
 
-/// Decodes and fits a request's picture (heavy: run it off the UI
-/// thread). A picture that can't be read leaves the colour alone.
+/// Decodes and fits a request's picture, and works the logo into it as
+/// glass (heavy: run it off the UI thread, [`Request::heavy`]). A picture
+/// that can't be read leaves the colour alone.
 pub fn render(request: &Request) -> Shown {
     let painted = match &request.drawn.ground {
         Ground::Colour(rgb) => Painted::Colour(*rgb),
@@ -113,7 +131,36 @@ pub fn render(request: &Request) -> Shown {
             }
         },
     };
-    Shown { painted, logo: request.drawn.logo, logo_size: request.drawn.logo_size }
+    let drawn = &request.drawn;
+    let mut shown = Shown { painted, logo: drawn.logo, logo_size: drawn.logo_size, logo_look: drawn.logo_look };
+    if drawn.glass() {
+        let mut canvas = flatten(&shown.painted, request.size);
+        if crate::glass::apply(&mut canvas, drawn.logo_size).is_some() {
+            shown.painted = Painted::Picture { pixels: canvas, colour: colour(&shown.painted) };
+        } else {
+            eprintln!("zyme-shell: can't work the logo out as glass: drawing it light");
+            shown.logo_look = LogoLook::Light;
+        }
+    }
+    shown
+}
+
+/// The colour under what's painted.
+fn colour(painted: &Painted) -> Rgb {
+    match painted {
+        Painted::Colour(rgb) | Painted::Picture { colour: rgb, .. } => *rgb,
+    }
+}
+
+/// What's painted as one opaque screen-sized picture: the colour, with the
+/// picture (if any) over it.
+pub fn flatten(painted: &Painted, size: (u32, u32)) -> RgbaImage {
+    let [r, g, b] = colour(painted);
+    let mut canvas = RgbaImage::from_pixel(size.0, size.1, image::Rgba([r, g, b, 255]));
+    if let Painted::Picture { pixels, .. } = painted {
+        imageops::overlay(&mut canvas, pixels, 0, 0);
+    }
+    canvas
 }
 
 /// The rasters Files and Look read, and a `.zyme` flattened: the
@@ -239,13 +286,19 @@ mod tests {
             Drawn {
                 ground: Ground::Colour(zyme_settings::background::GROUND),
                 logo: true,
-                logo_size: LogoSize::Medium
+                logo_size: LogoSize::Medium,
+                logo_look: LogoLook::Light
             },
             "nothing saved: the ground with the logo"
         );
         assert_eq!(
             render(&first),
-            Shown { painted: Painted::Colour([0x1a, 0x1a, 0x1a]), logo: true, logo_size: LogoSize::Medium }
+            Shown {
+                painted: Painted::Colour([0x1a, 0x1a, 0x1a]),
+                logo: true,
+                logo_size: LogoSize::Medium,
+                logo_look: LogoLook::Light
+            }
         );
         assert_eq!(follower.poll((1920, 1080)), None, "nothing changed");
         assert_eq!(follower.poll((1280, 800)), None, "a colour doesn't depend on the size");
@@ -261,7 +314,12 @@ mod tests {
         let plain = follower.poll((1920, 1080)).expect("the logo switched off");
         assert_eq!(
             render(&plain),
-            Shown { painted: Painted::Colour([0x3d, 0x3f, 0x3b]), logo: false, logo_size: LogoSize::Medium }
+            Shown {
+                painted: Painted::Colour([0x3d, 0x3f, 0x3b]),
+                logo: false,
+                logo_size: LogoSize::Medium,
+                logo_look: LogoLook::Light
+            }
         );
         scratch.set(|b| b.logo = true);
         assert!(render(&follower.poll((1920, 1080)).expect("and on again")).logo);
@@ -281,7 +339,8 @@ mod tests {
             Drawn {
                 ground: Ground::Picture { path: path.clone(), fit: Fit::Fill, colour: [0x3d, 0x3f, 0x3b] },
                 logo: true,
-                logo_size: LogoSize::Medium
+                logo_size: LogoSize::Medium,
+                logo_look: LogoLook::Light
             }
         );
         assert_eq!(request.size, (200, 100));
@@ -306,6 +365,109 @@ mod tests {
         assert_eq!(pixels.dimensions(), (300, 100));
         assert_eq!(colour, [0x3d, 0x3f, 0x3b]);
         assert_eq!(*pixels.get_pixel(40, 20), Rgba([0, 0, 255, 255]), "the second tile's first column");
+    }
+
+    #[test]
+    fn the_wallpaper_follows_the_logo_look() {
+        let scratch = Scratch::new("look");
+        let mut follower = Follower::new(Some(scratch.store()));
+        let first = follower.poll((1920, 1080)).expect("the first poll asks");
+        assert_eq!(first.drawn.logo_look, LogoLook::Light, "nothing saved: Light, as it always was");
+        assert!(!first.heavy(), "a colour with a light logo is drawn at once");
+
+        scratch.set(|b| b.logo_look = LogoLook::Dark);
+        let dark = follower.poll((1920, 1080)).expect("Dark");
+        assert!(!dark.heavy());
+        let shown = render(&dark);
+        assert_eq!((shown.logo_look, shown.painted), (LogoLook::Dark, Painted::Colour(GREY.ground)));
+
+        // Glass over a colour: worked out at the screen's size, so it waits
+        // for one and is worked out again at a new one.
+        scratch.set(|b| b.logo_look = LogoLook::Glass);
+        assert_eq!(follower.poll((0, 0)), None, "glass waits for the screen's size");
+        let glass = follower.poll((320, 180)).expect("Glass");
+        assert!(glass.heavy(), "off the UI thread");
+        let shown = render(&glass);
+        assert_eq!(shown.logo_look, LogoLook::Glass);
+        let Painted::Picture { pixels, colour } = &shown.painted else { panic!("baked into a picture") };
+        assert_eq!((pixels.dimensions(), *colour), ((320, 180), GREY.ground));
+        let [r, g, b] = GREY.ground;
+        assert_eq!(*pixels.get_pixel(0, 0), Rgba([r, g, b, 255]), "the colour round it, untouched");
+        assert!(pixels.pixels().any(|p| *p != Rgba([r, g, b, 255])), "and the logo in it");
+        assert_eq!(follower.poll((320, 180)), None, "nothing changed");
+        assert!(follower.poll((640, 360)).is_some(), "a new screen size, worked out again");
+
+        // Every size, and off and on, with Glass.
+        for size in [LogoSize::Small, LogoSize::Large, LogoSize::Medium] {
+            scratch.set(|b| b.logo_size = size);
+            let request = follower.poll((640, 360)).expect("a new size");
+            assert_eq!((request.drawn.logo_size, request.heavy()), (size, true));
+        }
+        scratch.set(|b| b.logo = false);
+        let off = follower.poll((640, 360)).expect("the logo off");
+        assert!(!off.heavy(), "no logo, no glass");
+        assert_eq!(render(&off).painted, Painted::Colour(GREY.ground));
+        scratch.set(|b| b.logo = true);
+
+        // Glass over a picture in a fit that leaves the colour round it.
+        let path = scratch.0.join("dunes.png");
+        picture(400, 100).save(&path).expect("png");
+        scratch.set(|b| {
+            b.choose_picture(&path);
+            b.fit = Fit::Centre;
+        });
+        let over = follower.poll((640, 360)).expect("the picture");
+        let Painted::Picture { pixels, .. } = render(&over).painted else { panic!("a picture") };
+        assert_eq!(*pixels.get_pixel(0, 0), Rgba([r, g, b, 255]), "flattened onto the colour");
+        assert_eq!(*pixels.get_pixel(130, 140), RED, "the picture where the logo isn't");
+
+        // And back to Light: the picture, clear round it, as before.
+        scratch.set(|b| b.logo_look = LogoLook::Light);
+        let light = follower.poll((640, 360)).expect("Light again");
+        let Painted::Picture { pixels, .. } = render(&light).painted else { panic!("a picture") };
+        assert_eq!(*pixels.get_pixel(0, 0), CLEAR);
+    }
+
+    /// The issue's bound ([238]): glass at 1920 × 1080 with the large logo,
+    /// over a colour and over a picture filling the screen, well under a
+    /// second in a release build (the bound is held there; a debug build,
+    /// the shell's own code unoptimised, only prints). The time is what
+    /// glass adds to the render without it. Printed with `--nocapture`;
+    /// the release build's figure is in `core/shell.md`.
+    #[test]
+    fn glass_at_full_hd_with_the_large_logo_is_quick() {
+        use std::time::Instant;
+        let scratch = Scratch::new("glass-time");
+        let path = scratch.0.join("sea.png");
+        picture(1600, 1200).save(&path).expect("png");
+        let mut worst = 0.0f64;
+        for ground in [Ground::Colour([0x3d, 0x3f, 0x3b]), Ground::Picture { path, fit: Fit::Fill, colour: [0; 3] }] {
+            let request = Request {
+                generation: 1,
+                drawn: Drawn { ground, logo: true, logo_size: LogoSize::Large, logo_look: LogoLook::Glass },
+                size: (1920, 1080),
+            };
+            render(&request);
+            let light =
+                Request { drawn: Drawn { logo_look: LogoLook::Light, ..request.drawn.clone() }, ..request.clone() };
+            let (mut glass, mut plain) = (f64::MAX, f64::MAX);
+            for _ in 0..3 {
+                let start = Instant::now();
+                assert_eq!(render(&request).logo_look, LogoLook::Glass);
+                glass = glass.min(start.elapsed().as_secs_f64());
+                let start = Instant::now();
+                render(&light);
+                plain = plain.min(start.elapsed().as_secs_f64());
+            }
+            eprintln!(
+                "glass at 1920 x 1080, Large, over {:?}: {:.1} ms, against {:.1} ms without (best of 3)",
+                request.drawn.ground,
+                glass * 1000.0,
+                plain * 1000.0
+            );
+            worst = worst.max(glass - plain);
+        }
+        assert!(cfg!(debug_assertions) || worst < 1.0, "{worst} s");
     }
 
     #[test]
@@ -361,12 +523,18 @@ mod tests {
                 ground: Ground::Picture { path: "/nonexistent/x.png".into(), fit: Fit::Fill, colour: [1, 2, 3] },
                 logo: true,
                 logo_size: LogoSize::Medium,
+                logo_look: LogoLook::Light,
             },
             size: (10, 10),
         };
         assert_eq!(
             render(&request),
-            Shown { painted: Painted::Colour([1, 2, 3]), logo: true, logo_size: LogoSize::Medium }
+            Shown {
+                painted: Painted::Colour([1, 2, 3]),
+                logo: true,
+                logo_size: LogoSize::Medium,
+                logo_look: LogoLook::Light
+            }
         );
         let mut background = Background { kind: Kind::Colour, ..Background::default() };
         background.colour = Some("#010203".into());

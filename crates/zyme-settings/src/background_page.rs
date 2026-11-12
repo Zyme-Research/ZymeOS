@@ -6,7 +6,7 @@
 //! picture chosen through Zyme's file browser (`zyme_app::pick_file`,
 //! which starts in `~/Zyme`) and fitted as Fill, Fit, Centre or Tile; and
 //! the Logo switch, Zyme OS's logo centred over either ([217]), Small,
-//! Medium or Large ([221]). The recent
+//! Medium or Large ([221]), Light, Dark or Glass ([238]). The recent
 //! pictures show as thumbnails to pick again.
 //!
 //! Each change is written to `settings.json`'s `"background"` or `"theme"`
@@ -26,7 +26,7 @@ use std::sync::mpsc;
 
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use zyme_settings::Store;
-use zyme_settings::background::{AREA, Background, Fit, Kind, LogoSize, Rgb, hex, parse_hex};
+use zyme_settings::background::{AREA, Background, Fit, Kind, LogoLook, LogoSize, Rgb, hex, parse_hex};
 use zyme_settings::theme::{self, CUSTOM, CUSTOM_INDEX, THEMES, Theme};
 
 use crate::{App, RecentPicture, Swatch, ThemeChoice};
@@ -148,6 +148,12 @@ impl Page {
         self.edit(|background| background.logo_size = size)
     }
 
+    /// How the logo looks, by name ("light", "dark", "glass").
+    pub fn logo_look(&mut self, name: &str) -> io::Result<()> {
+        let Some(look) = LogoLook::named(name) else { return Ok(()) };
+        self.edit(|background| background.logo_look = look)
+    }
+
     /// A picture again, by its place among the recent ones.
     pub fn recent(&mut self, index: usize) -> io::Result<()> {
         let Some(path) = self.background.recent.get(index).cloned() else { return Ok(()) };
@@ -263,6 +269,7 @@ pub fn show(app: &App, page: &Page, thumbs: &Thumbs) {
     app.set_background_fit(page.background.fit.name().into());
     app.set_background_logo(page.background.logo);
     app.set_background_logo_size(page.background.logo_size.name().into());
+    app.set_background_logo_look(page.background.logo_look.name().into());
     app.set_background_hex(shown.into());
     app.set_background_colour(colour(page.background.rgb(ground)));
     app.set_background_picture(
@@ -346,6 +353,10 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>) {
     app.on_background_logo_size_chosen({
         let change = Rc::clone(&change);
         move |name| change(&|page| page.logo_size(&name))
+    });
+    app.on_background_logo_look_chosen({
+        let change = Rc::clone(&change);
+        move |name| change(&|page| page.logo_look(&name))
     });
     app.on_background_logo_set({
         let change = Rc::clone(&change);

@@ -472,4 +472,13 @@ fn the_logo_is_centred_sized_and_switched_on_and_off() {
     assert!(logo().is_none(), "switched off");
     state.set_wallpaper_logo(true);
     assert!(logo().is_some(), "and on again");
+
+    // Its look ([238]): Dark is drawn as Light is; Glass is in the picture
+    // Rust worked out, so the UI draws none over it.
+    state.set_wallpaper_logo_look("dark".into());
+    assert!(logo().is_some(), "dark");
+    state.set_wallpaper_logo_look("glass".into());
+    assert!(logo().is_none(), "glass is the wallpaper's own");
+    state.set_wallpaper_logo_look("light".into());
+    assert!(logo().is_some(), "light again");
 }

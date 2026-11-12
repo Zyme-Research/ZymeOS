@@ -15,6 +15,7 @@ mod backlight;
 #[cfg(target_os = "linux")]
 mod battery;
 mod desktop;
+mod glass;
 #[cfg(target_os = "linux")]
 mod panels;
 mod power;
@@ -730,7 +731,7 @@ impl Shell {
     /// On a short tick: a changed theme repaints every surface at once,
     /// and a changed background (or, for a picture, screen size, or the
     /// logo) is drawn at once when it's a colour, and sent to the worker
-    /// when it's a picture to decode.
+    /// when it's a picture to decode or the logo as glass ([238]).
     fn follow_wallpaper(&self) {
         let size = self.surfaces.screen_size();
         let polled = self.wallpaper.borrow_mut().poll(size);
@@ -741,15 +742,12 @@ impl Shell {
         }
         let Some(request) = polled else { return };
         self.wallpaper_wanted.set(request.generation);
-        match &request.drawn.ground {
-            zyme_settings::background::Ground::Picture { .. } => {
-                if self.wallpaper_worker.send(request).is_err() {
-                    eprintln!("zyme-shell: the wallpaper's worker has gone");
-                }
+        if request.heavy() {
+            if self.wallpaper_worker.send(request).is_err() {
+                eprintln!("zyme-shell: the wallpaper's worker has gone");
             }
-            zyme_settings::background::Ground::Colour(_) => {
-                self.show_wallpaper(request.generation, wallpaper::render(&request));
-            }
+        } else {
+            self.show_wallpaper(request.generation, wallpaper::render(&request));
         }
     }
 
@@ -772,6 +770,7 @@ impl Shell {
             state.set_wallpaper_colour(ground);
             state.set_wallpaper_logo(shown.logo);
             state.set_wallpaper_logo_share(shown.logo_size.share());
+            state.set_wallpaper_logo_look(shown.logo_look.name().into());
         });
     }
 
@@ -1022,7 +1021,8 @@ fn main() -> Result<(), PlatformError> {
     let icons =
         Icons::new(desktop::location(), zyme_filing::ops::trash_is_empty, Clipboard::user(), Thumbnailer::new(send));
 
-    // Pictures are decoded and fitted on a thread of their own, newest
+    // Pictures are decoded and fitted, and glass worked out, on a thread of
+    // their own, newest
     // request first, and come back here.
     let (wallpaper_worker, wallpaper_jobs) = mpsc::channel::<wallpaper::Request>();
     let (wallpaper_done, mut wallpapers) = futures_channel::mpsc::unbounded();

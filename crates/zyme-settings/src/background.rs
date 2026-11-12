@@ -10,6 +10,7 @@
 //!   "colour": "#1a1a1a",
 //!   "logo": true,
 //!   "logo_size": "medium",
+//!   "logo_look": "light",
 //!   "recent": ["/home/me/Zyme/dunes.jpg", "/home/me/Zyme/sea.png"]
 //! }
 //! ```
@@ -23,7 +24,8 @@
 //! kind with no path (Zyme's own wallpaper until [217]) reads as the
 //! colour. The logo is on unless `"logo"` is `false`, so a file from before
 //! the field has it, and Medium, an eighth of the screen's width, unless
-//! `"logo_size"` says Small or Large ([221]).
+//! `"logo_size"` says Small or Large ([221]), and Light, as it always was
+//! drawn, unless `"logo_look"` says Dark or Glass ([238]).
 //! The library half: the shell reads this with no UI toolkit.
 
 use std::path::{Path, PathBuf};
@@ -94,6 +96,35 @@ impl LogoSize {
     }
 }
 
+/// How the logo looks ([238]): drawn in the light grey (the default, and
+/// the theme's dark ink on a light theme, as before), in the dark ink, or
+/// as glass, the background showing through it bent and lit.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogoLook {
+    #[default]
+    Light,
+    Dark,
+    Glass,
+}
+
+impl LogoLook {
+    pub const ALL: [LogoLook; 3] = [LogoLook::Light, LogoLook::Dark, LogoLook::Glass];
+
+    /// As the page's buttons and `settings.json` write it.
+    pub fn name(self) -> &'static str {
+        match self {
+            LogoLook::Light => "light",
+            LogoLook::Dark => "dark",
+            LogoLook::Glass => "glass",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<LogoLook> {
+        LogoLook::ALL.into_iter().find(|look| look.name() == name)
+    }
+}
+
 /// A picture, or the colour alone (the default).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -153,6 +184,8 @@ pub struct Background {
     pub logo: bool,
     /// How large the logo is; Medium until another is chosen.
     pub logo_size: LogoSize,
+    /// How it looks; Light until another is chosen.
+    pub logo_look: LogoLook,
     /// Pictures chosen before, newest first, at most [`RECENT`].
     pub recent: Vec<PathBuf>,
 }
@@ -166,6 +199,7 @@ impl Default for Background {
             colour: None,
             logo: true,
             logo_size: LogoSize::default(),
+            logo_look: LogoLook::default(),
             recent: Vec::new(),
         }
     }
@@ -226,7 +260,7 @@ impl Background {
             None => Ground::Colour(colour),
             Some(path) => Ground::Picture { path: path.to_owned(), fit: self.fit, colour },
         };
-        Drawn { ground, logo: self.logo, logo_size: self.logo_size }
+        Drawn { ground, logo: self.logo, logo_size: self.logo_size, logo_look: self.logo_look }
     }
 }
 
@@ -237,6 +271,14 @@ pub struct Drawn {
     /// The logo, centred over the ground.
     pub logo: bool,
     pub logo_size: LogoSize,
+    pub logo_look: LogoLook,
+}
+
+impl Drawn {
+    /// The logo is shown as glass, worked out over what's under it.
+    pub fn glass(&self) -> bool {
+        self.logo && self.logo_look == LogoLook::Glass
+    }
 }
 
 /// The colour, or a picture over it.
@@ -283,7 +325,7 @@ mod tests {
     use serde_json::json;
 
     fn colour(rgb: Rgb) -> Drawn {
-        Drawn { ground: Ground::Colour(rgb), logo: true, logo_size: LogoSize::Medium }
+        Drawn { ground: Ground::Colour(rgb), logo: true, logo_size: LogoSize::Medium, logo_look: LogoLook::Light }
     }
 
     #[test]
@@ -312,7 +354,8 @@ mod tests {
             Drawn {
                 ground: Ground::Picture { path: "/home/me/Zyme/sea.png".into(), fit: Fit::Centre, colour: GROUND },
                 logo: true,
-                logo_size: LogoSize::Medium
+                logo_size: LogoSize::Medium,
+                logo_look: LogoLook::Light
             }
         );
         // Zyme's own wallpaper as it was stored: the colour now.
@@ -329,7 +372,12 @@ mod tests {
         assert_eq!(stored.get(AREA, "logo"), Some(&json!(false)));
         assert_eq!(
             stored.area::<Background>(AREA).drawn(GROUND),
-            Drawn { ground: Ground::Colour(GROUND), logo: false, logo_size: LogoSize::Medium }
+            Drawn {
+                ground: Ground::Colour(GROUND),
+                logo: false,
+                logo_size: LogoSize::Medium,
+                logo_look: LogoLook::Light
+            }
         );
     }
 
@@ -349,6 +397,31 @@ mod tests {
         }
         assert_eq!(LogoSize::Large.share(), 0.25, "Large is the old quarter");
         assert_eq!(LogoSize::Medium.share(), 0.125, "Medium half of it");
+    }
+
+    #[test]
+    fn the_logo_look_round_trips_and_absent_is_light() {
+        let settings = Settings::from_json(br#"{"background": {"logo": true, "logo_size": "large"}}"#).expect("parse");
+        let background = settings.area::<Background>(AREA);
+        assert_eq!(background.logo_look, LogoLook::Light, "absent reads as Light: nothing changes");
+        assert_eq!(background.logo_size, LogoSize::Large, "beside the rest, kept");
+        assert!(!background.drawn(GROUND).glass());
+        let scratch = Scratch::new("background-logo-look");
+        let store = Store::at(scratch.0.join("zyme").join(crate::store::FILE));
+        for look in LogoLook::ALL {
+            let background = Background { logo_look: look, ..Background::default() };
+            store.change(|s| s.set_area(AREA, &background).expect("serialise")).expect("write");
+            let stored = store.read().expect("read");
+            assert_eq!(stored.get(AREA, "logo_look"), Some(&json!(look.name())));
+            let drawn = stored.area::<Background>(AREA).drawn(GROUND);
+            assert_eq!(drawn.logo_look, look);
+            assert_eq!(drawn.glass(), look == LogoLook::Glass);
+            assert_eq!(LogoLook::named(look.name()), Some(look));
+        }
+        assert_eq!(LogoLook::named("frosted"), None);
+        // Glass with the logo off is no logo at all.
+        let off = Background { logo: false, logo_look: LogoLook::Glass, ..Background::default() };
+        assert!(!off.drawn(GROUND).glass());
     }
 
     #[test]

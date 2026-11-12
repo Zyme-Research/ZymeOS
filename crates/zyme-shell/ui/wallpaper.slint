@@ -2,7 +2,9 @@
 // one window and on the panels' background layer: the colour, then the
 // person's picture, which Rust fitted at the screen's size in physical
 // pixels (clear where it doesn't reach), then Zyme OS's logo centred over
-// both unless it's switched off ([217]). The desktop's icons go above it.
+// both unless it's switched off ([217]), light or dark ([238]); as glass
+// Rust has worked it into the picture already. The desktop's icons go
+// above it.
 import { ShellState } from "state.slint";
 import { Theme } from "theme.slint";
 
@@ -23,14 +25,15 @@ export component Wallpaper inherits Rectangle {
     // Lanczos to 1000, 500 and 250 pixels: each is drawn from the smallest
     // copy at least as wide, so it's never shrunk by more than half in one
     // step, which broke its thin strokes. On a light ground it takes the
-    // theme's dark ink, as the icons do.
-    if ShellState.wallpaper-logo: Image {
+    // theme's dark ink, as the icons do. Dark ([238]) is that dark ink on
+    // any ground.
+    if ShellState.wallpaper-logo && ShellState.wallpaper-logo-look != "glass": Image {
         property <length> wide: min(parent.width * ShellState.wallpaper-logo-share, 2000phx);
         source: self.wide > 1000phx ? @image-url("assets/desktop-logo.png")
             : self.wide > 500phx ? @image-url("assets/desktop-logo-1000.png")
             : self.wide > 250phx ? @image-url("assets/desktop-logo-500.png")
             : @image-url("assets/desktop-logo-250.png");
-        colorize: Theme.light ? Theme.ink : transparent;
+        colorize: ShellState.wallpaper-logo-look == "dark" ? #1a1a1a : Theme.light ? Theme.ink : transparent;
         width: self.wide;
         height: self.wide * 550 / 2000;
         x: (parent.width - self.width) / 2;

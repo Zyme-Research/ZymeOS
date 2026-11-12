@@ -875,6 +875,9 @@ export component App inherits AppWindow {
     // Its size: "small", "medium" or "large" ([221]).
     in property <string> background-logo-size: "medium";
     callback background-logo-size-chosen(name: string);
+    // How it looks: "light", "dark" or "glass" ([238]).
+    in property <string> background-logo-look: "light";
+    callback background-logo-look-chosen(name: string);
     // "fill", "fit", "centre" or "tile".
     callback background-fit-chosen(name: string);
     // A colour typed or picked (Rust takes it if it's one).
@@ -1681,6 +1684,17 @@ export component App inherits AppWindow {
                                 ZButton { text: "Small"; active: root.background-logo-size == "small"; clicked => { root.background-logo-size-chosen("small"); } }
                                 ZButton { text: "Medium"; active: root.background-logo-size == "medium"; clicked => { root.background-logo-size-chosen("medium"); } }
                                 ZButton { text: "Large"; active: root.background-logo-size == "large"; clicked => { root.background-logo-size-chosen("large"); } }
+                            }
+                        }
+                        // Its look ([238]): the light grey, the dark ink, or
+                        // glass, the background bent and lit through it.
+                        ControlRow {
+                            label: "LOOK";
+                            HorizontalLayout {
+                                spacing: 4px;
+                                ZButton { text: "Light"; active: root.background-logo-look == "light"; clicked => { root.background-logo-look-chosen("light"); } }
+                                ZButton { text: "Dark"; active: root.background-logo-look == "dark"; clicked => { root.background-logo-look-chosen("dark"); } }
+                                ZButton { text: "Glass"; active: root.background-logo-look == "glass"; clicked => { root.background-logo-look-chosen("glass"); } }
                             }
                         }
                     }

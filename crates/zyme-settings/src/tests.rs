@@ -1170,7 +1170,7 @@ mod background {
 
     use slint::Model;
     use zyme_settings::Store;
-    use zyme_settings::background::{AREA, Background, Drawn, Fit, GROUND, Ground, LogoSize};
+    use zyme_settings::background::{AREA, Background, Drawn, Fit, GROUND, Ground, LogoLook, LogoSize};
 
     use super::*;
     use crate::background_page::{Page, attach};
@@ -1281,7 +1281,12 @@ mod background {
         assert!(!scratch.stored().logo);
         assert_eq!(app.get_background_mode(), "picture", "the picture stays");
         app.invoke_background_colour_chosen("#3d3f3b".into());
-        let plain = |logo, logo_size| Drawn { ground: Ground::Colour([0x3d, 0x3f, 0x3b]), logo, logo_size };
+        let plain = |logo, logo_size| Drawn {
+            ground: Ground::Colour([0x3d, 0x3f, 0x3b]),
+            logo,
+            logo_size,
+            logo_look: LogoLook::Light,
+        };
         assert_eq!(scratch.stored().drawn(GROUND), plain(false, LogoSize::Medium));
         app.invoke_background_logo_set(true);
         assert_eq!(scratch.stored().drawn(GROUND), plain(true, LogoSize::Medium));
@@ -1295,6 +1300,20 @@ mod background {
         }
         app.invoke_background_logo_size_chosen("huge".into());
         assert_eq!(scratch.stored().logo_size, LogoSize::Large, "not a size: nothing changes");
+
+        // Its look, Light until chosen; each written at once beside the
+        // rest and shown lit, with every size ([238]).
+        assert_eq!(app.get_background_logo_look(), "light");
+        for look in LogoLook::ALL {
+            app.invoke_background_logo_look_chosen(look.name().into());
+            assert_eq!(app.get_background_logo_look(), look.name());
+            let drawn = scratch.stored().drawn(GROUND);
+            assert_eq!((drawn.logo_look, drawn.logo_size, drawn.logo), (look, LogoSize::Large, true));
+        }
+        app.invoke_background_logo_look_chosen("frosted".into());
+        assert_eq!(scratch.stored().logo_look, LogoLook::Glass, "not a look: nothing changes");
+        app.invoke_background_logo_size_chosen("small".into());
+        assert_eq!(scratch.stored().drawn(GROUND).logo_look, LogoLook::Glass, "a size keeps the look");
     }
 
     #[test]
@@ -1313,7 +1332,20 @@ mod background {
         // Until [221] the page had its preferred 120px, 24..144: THEME and
         // the BACKGROUND heading, and SHOW onwards below its edge, with
         // nothing to say it scrolled.
-        let labels = ["THEME", "BACKGROUND", "SHOW", "Picture…", "PICTURE", "FIT", "COLOUR", "LOGO", "Large", "RECENT"];
+        let labels = [
+            "THEME",
+            "BACKGROUND",
+            "SHOW",
+            "Picture…",
+            "PICTURE",
+            "FIT",
+            "COLOUR",
+            "LOGO",
+            "Large",
+            "LOOK",
+            "Glass",
+            "RECENT",
+        ];
         let scroll = || ElementHandle::find_by_element_id(&app, "App::background-scroll").next().expect("the page");
         let bar = || ElementHandle::find_by_element_id(&app, "PageScroll::bar").find(|bar| bar.size().height > 0.0);
         let inside = |label: &str| {
@@ -1329,7 +1361,15 @@ mod background {
         for label in labels {
             assert!(inside(label), "{label} shows at the default size");
         }
-        assert!(bar().is_none(), "nothing to scroll, no bar");
+        // The LOOK row ([238]) pushed the recent pictures' tiles 20 px past
+        // the edge: the bar says so, and a little scroll brings them in.
+        let tile = || ElementHandle::find_by_accessible_label(&app, "one.png").next().expect("the recent tile");
+        let bottom = || scroll().absolute_position().y + scroll().size().height;
+        assert!(bar().is_some(), "the bar shows that it scrolls");
+        scroll().scroll(0.0, -1000.0);
+        assert!(tile().absolute_position().y + tile().size().height <= bottom(), "scrolled, the tile shows");
+        assert!(inside("LOOK") && inside("COLOUR"), "and the controls still do");
+        scroll().scroll(0.0, 1000.0);
 
         // In the smallest window the page scrolls, and says so: the bar is
         // there, and scrolling brings the last of it into view.

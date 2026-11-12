@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [238] #406 — Desktop logo: Light, Dark or Glass, the glass worked out once per background (2026-11-11)
+What: Settings ▸ Background's LOGO controls gain LOOK: Light (as before), Dark (the dark ink) or Glass, stored as `background.logo_look` (absent reads as Light). The shell follows it live; Glass is worked out once on the CPU from the logo's alpha and baked into the wallpaper.
+Where: feature/238-desktop-logo-looks
+Choices:
+- Field `logo_look` (`"light" | "dark" | "glass"`), beside `logo_size`, with a `LogoLook` enum like `LogoSize`. LOOK is a row of its own under LOGO (Light, Dark, Glass): beside the sizes it ran past the column, so at 760 × 460 the recent tiles now need a 20 px scroll (the [221] reach test says so instead of "no bar").
+- Glass recipe (`zyme-shell`'s `src/glass.rs`): relief = the alpha box-blurred twice by a bevel of width/120 (min 1 px); the background read up to 1.5 × bevel + 2 px along the slope, bilinear; light from the top left, 10% sheen, up to 45% highlight, up to 30% shade; laid on by the alpha, so outside the shape nothing changes.
+- The whole screen is flattened (colour, then picture) and the glass baked into it on the wallpaper's worker thread; the UI draws that 1:1 and hides its own logo. Glass over a colour therefore waits for a screen size like a picture. Not cached on disk: about 10 ms in release.
+- Dark is the dark ink `#1a1a1a` on any ground; Light keeps today's behaviour (the theme's ink on a light theme). `zyme-shell` now names image's `png` feature itself, to decode its embedded logo.
+- Versions: zyme-settings 0.15.0 -> 0.16.0, zyme-shell 0.16.0 -> 0.17.0. Driven headless and judged from rendered crops: not seen on a live desktop.
+Files: crates/zyme-settings/{Cargo.toml,src/background.rs,src/background_page.rs,src/tests.rs,ui/app.slint}, crates/zyme-shell/{Cargo.toml,src/glass.rs,src/wallpaper.rs,src/main.rs,src/ui_tests.rs,ui/state.slint,ui/wallpaper.slint}, Cargo.lock, apps/settings.md, core/shell.md, components.md, WORKLOG.md
+
 ## [237] #405 — Promise: the status strip names every commitment as it happens (2026-11-11)
 What: Promise's status strip names the last commitment at its right end, in its muted small type, until the next replaces it: an ADJUST bake, a commit (Enter, and those Import, drops, Save, Export, Cut and the Image commands make), a throw, a clear, a cut, an Image effect, a flip, a cut-out, a save. A new piece shows none; Esc sets nothing.
 Where: fix/237-promise-commitment-line
