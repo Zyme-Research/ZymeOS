@@ -51,14 +51,14 @@ const AREAS: &[(&str, &str)] = &[
     ("network", "Network"),
     ("bluetooth", "Bluetooth"),
     ("datetime", "Date & Time"),
-    ("background", "Background"),
+    ("background", "Background & Themes"),
     ("sound", "Sound"),
     ("input", "Input"),
     ("keys", "Windows & keys"),
     ("about", "About"),
 ];
 #[cfg(not(target_os = "linux"))]
-const AREAS: &[(&str, &str)] = &[("background", "Background"), ("about", "About")];
+const AREAS: &[(&str, &str)] = &[("background", "Background & Themes"), ("about", "About")];
 
 /// Who hears that an area was opened (`area-opened`): each page that reads
 /// or polls only while it's open adds itself.

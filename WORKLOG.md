@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [242] #417 — Settings: the Background page becomes Background & Themes (2026-11-12)
+What: Settings' sidebar row and its page now read "Background & Themes", the page opening on BACKGROUND & THEMES over a hairline as every other page does; contents and order unchanged. Closes #417.
+Where: fix/242-background-and-themes
+Choices:
+- Internal identifiers kept: the area id `background`, the `settings.json` areas `background` and `theme`, `background.rs`/`background_page.rs` and `background-scroll`. The page still holds the desktop's background, so none reads as misleading.
+- The page had no name of its own (it opened on THEME), so its uppercase label is a new `Label` + hairline at its top, matching Bluetooth's and Input's. The reach test at 760 × 460 passes unchanged.
+- The sidebar fits: "Background & Themes" at 12 px measures about 122 px in a 160 px row (200 px less padding), against 88 px for "Windows & keys". No test added for it: the testing backend doesn't measure real fonts.
+- No version bump (zyme-settings stays 0.16.0): a shown name, no behaviour or API change. `components.md`'s Settings row names the page anew; the Desktop row's "Settings ▸ Background" is left as it was, out of this issue's way (#415 works that row).
+Files: crates/zyme-settings/{src/main.rs,src/tests.rs,ui/app.slint}, apps/settings.md, components.md, WORKLOG.md
+
 ## [240] #415 — Desktop: Files' launcher as the folder icon, Fi inside its body (2026-11-12)
 What: The desktop's first icon, Files' launcher, is now drawn with the desktop's own folder (`FolderGlyph`) with `Fi` inside its body; label, place, Open and layout key unchanged. `zyme-shell` 0.18.0. Closes #415.
 Where: fix/240-files-launcher-folder

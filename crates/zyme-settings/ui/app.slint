@@ -986,7 +986,7 @@ export component App inherits AppWindow {
             padding: 24px;
             spacing: 12px;
             // A page sits at the top; those that scroll (Bluetooth,
-            // Background, Input, Windows & keys) and Date & Time, whose zone
+            // Background & Themes, Input, Windows & keys) and Date & Time, whose zone
             // list takes what's left, fill the column. Background was left
             // out of this list in [219], so its page kept its preferred
             // 120px: the theme row and no more ([221]).
@@ -1578,6 +1578,11 @@ export component App inherits AppWindow {
                     width: parent.width;
                     spacing: 12px;
                     alignment: start;
+                    // Named for both since [242]: the theme, then the
+                    // desktop's background and the logo's looks.
+                    Label { text: "BACKGROUND & THEMES"; }
+                    Rectangle { height: Theme.hairline; background: Theme.line; }
+
                     // The theme ([219]): the ground of every Zyme window, the
                     // shell and the title bars; a shipped one, or Custom, a
                     // colour from the picker ([229]).

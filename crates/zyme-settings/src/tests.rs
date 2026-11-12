@@ -27,11 +27,21 @@ fn the_window_opens_on_its_first_area() {
     #[cfg(target_os = "linux")]
     assert_eq!(
         names,
-        ["Displays", "Network", "Bluetooth", "Date & Time", "Background", "Sound", "Input", "Windows & keys", "About"]
-            .map(SharedString::from)
+        [
+            "Displays",
+            "Network",
+            "Bluetooth",
+            "Date & Time",
+            "Background & Themes",
+            "Sound",
+            "Input",
+            "Windows & keys",
+            "About"
+        ]
+        .map(SharedString::from)
     );
     #[cfg(not(target_os = "linux"))]
-    assert_eq!(names, ["Background", "About"].map(SharedString::from), "the host owns the displays and sound");
+    assert_eq!(names, ["Background & Themes", "About"].map(SharedString::from), "the host owns the displays and sound");
     assert_eq!(app.get_current(), 0, "the first area is the page open");
     let labels: Vec<SharedString> = app.get_about().iter().map(|row| row.label).collect();
     assert_eq!(labels, ["Zyme", "zyme-desktop", "Hostname", "CPU", "Memory", "GPU"].map(SharedString::from));
