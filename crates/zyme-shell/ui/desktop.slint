@@ -65,6 +65,7 @@ export component Desktop inherits Window {
             battery-low: ShellState.battery-low;
             workspace: ShellState.workspace;
             occupied: ShellState.occupied;
+            ground-opacity: ShellState.bars-opacity;
             pick(n) => { ShellState.switch-workspace(n); }
         }
 
@@ -79,6 +80,7 @@ export component Desktop inherits Window {
             y: parent.height - self.height;
             width: parent.width;
             apps: ShellState.running;
+            ground-opacity: ShellState.bars-opacity;
             focused: ShellState.focused;
             start-open: ShellState.start-open;
             start => { ShellState.set-start-open(!ShellState.start-open); }

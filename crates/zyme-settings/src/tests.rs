@@ -1327,6 +1327,30 @@ mod background {
     }
 
     #[test]
+    fn the_bars_transparency_is_written_held_and_read_back() {
+        use zyme_settings::transparency::{self, Transparency};
+        let scratch = Scratch::new("bars");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        let stored = || -> Transparency { scratch.store().read().expect("read").area(transparency::AREA) };
+        assert!((app.get_transparency_bars() - 100.0).abs() < f32::EPSILON, "nothing saved: solid");
+        assert!(!scratch.store().file().exists(), "opening the page writes nothing");
+
+        app.invoke_transparency_bars_chosen(73.0);
+        assert_eq!(stored().bars_opacity, Some(73));
+        assert!((app.get_transparency_bars() - 73.0).abs() < f32::EPSILON);
+        assert_eq!(Page::new(Some(scratch.store())).transparency, stored(), "it reads back as written");
+        assert_eq!(scratch.stored(), Background::default(), "the background is left alone");
+
+        app.invoke_transparency_bars_chosen(20.0);
+        assert_eq!(stored().bars_opacity, Some(50), "nothing below half is stored");
+        assert!((app.get_transparency_bars() - 50.0).abs() < f32::EPSILON);
+        app.invoke_transparency_bars_chosen(100.0);
+        assert_eq!(stored().bars(), 100, "solid again");
+    }
+
+    #[test]
     fn every_background_control_is_in_reach_at_the_default_size() {
         use i_slint_backend_testing::ElementHandle;
         let scratch = Scratch::new("reach");
@@ -1356,6 +1380,8 @@ mod background {
             "Glass",
             "RECENT",
         ];
+        // TRANSPARENCY ([243]) sits last, below the edge until scrolled.
+        let last = ["TRANSPARENCY", "BARS"];
         let scroll = || ElementHandle::find_by_element_id(&app, "App::background-scroll").next().expect("the page");
         let bar = || ElementHandle::find_by_element_id(&app, "PageScroll::bar").find(|bar| bar.size().height > 0.0);
         let inside = |label: &str| {
@@ -1371,14 +1397,19 @@ mod background {
         for label in labels {
             assert!(inside(label), "{label} shows at the default size");
         }
-        // The LOOK row ([238]) pushed the recent pictures' tiles 20 px past
-        // the edge: the bar says so, and a little scroll brings them in.
+        // The LOOK row ([238]) pushed the recent pictures' tiles past the
+        // edge, and TRANSPARENCY ([243]) sits under them: the bar says so,
+        // and scrolling brings them in.
         let tile = || ElementHandle::find_by_accessible_label(&app, "one.png").next().expect("the recent tile");
         let bottom = || scroll().absolute_position().y + scroll().size().height;
         assert!(bar().is_some(), "the bar shows that it scrolls");
+        assert!(!last.iter().all(|label| inside(label)), "TRANSPARENCY below the edge at first");
         scroll().scroll(0.0, -1000.0);
         assert!(tile().absolute_position().y + tile().size().height <= bottom(), "scrolled, the tile shows");
-        assert!(inside("LOOK") && inside("COLOUR"), "and the controls still do");
+        for label in last {
+            assert!(inside(label), "scrolled, {label} shows");
+        }
+        assert!(inside("LOOK"), "and the logo's controls still do");
         scroll().scroll(0.0, 1000.0);
 
         // In the smallest window the page scrolls, and says so: the bar is
@@ -1387,7 +1418,7 @@ mod background {
         assert!(!inside("RECENT"), "below the edge at first");
         assert!(bar().is_some(), "the bar shows that it scrolls");
         scroll().scroll(0.0, -1000.0);
-        assert!(inside("RECENT") && inside("LOGO"), "scrolled to the end");
+        assert!(inside("RECENT") && inside("BARS"), "scrolled to the end");
         app.hide().expect("hide");
     }
 

@@ -14,13 +14,15 @@ component WorkspaceCell inherits Rectangle {
     accessible-role: button;
     accessible-label: "Workspace " + root.number;
     border-width: Theme.hairline;
-    border-color: root.current ? Theme.ink : touch.has-hover ? Theme.line : transparent;
+    // The line and the faded number laid on the solid ground, so they stay
+    // opaque over a see-through bar ([243]).
+    border-color: root.current ? Theme.ink : touch.has-hover ? Theme.ink.mix(Theme.ground, 0.22) : transparent;
 
     Text {
         text: root.number;
         font-family: Theme.mono;
         font-size: Theme.text-xs;
-        color: root.current ? Theme.ink : root.occupied ? Theme.muted : Theme.muted.with-alpha(0.4);
+        color: root.current ? Theme.ink : root.occupied ? Theme.muted : Theme.muted.mix(Theme.ground, 0.4);
     }
 
     touch := TouchArea {
@@ -60,14 +62,20 @@ export component TopBar inherits Rectangle {
     in property <[bool]> occupied;
     // Cell n clicked.
     callback pick(int);
+    // The ground's opacity, 0.5 to 1 (Settings' TRANSPARENCY, [243]): the
+    // wallpaper shows through the ground alone; the text, the cells and
+    // the hairline stay opaque.
+    in property <float> ground-opacity: 1;
 
     height: Metrics.bar;
-    background: Theme.ground;
+    background: Theme.ground.with-alpha(root.ground-opacity);
 
+    // `Theme.line` laid on the solid ground: opaque, as it reads on a
+    // solid bar.
     Rectangle {
         y: parent.height - self.height;
         height: Theme.hairline;
-        background: Theme.line;
+        background: Theme.ink.mix(Theme.ground, 0.22);
     }
 
     HorizontalLayout {

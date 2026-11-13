@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [243] #418 — Settings: transparency for the desktop's top and bottom bars (2026-11-12)
+What: Background & Themes gains TRANSPARENCY with a Bars slider, solid (100) down to 50, stored as `transparency.bars_opacity` (absent reads as solid, nothing below 50 stored). The shell follows it on its 500 ms tick: the bars' ground drawn at that opacity over the wallpaper, text and lines opaque. Closes #418.
+Where: fix/243-bars-transparency
+Choices:
+- An area of its own, `"transparency": {"bars_opacity": 80}` (`zyme_settings::transparency`), not a `background` field, so [244]'s Windows slider lands beside it as `windows_opacity`. Whole percent; a hand edit below 50 reads as 50.
+- The slider is `@zyme`'s `ZSlider` as on the Input page: 120 px label BARS, integer steps of 1, its own value beside the track as a bare number, written on release (as Input's, so a drag writes the store once). The section sits last, under RECENT, as a heading + hairline + a VerticalLayout of slider rows for [244] to add to; the reach test now scrolls to it.
+- Hairlines and an empty workspace's 40% number were translucent over the ground; they're now the opaque colour they read as on the solid ground (`Theme.ink.mix(Theme.ground, 0.22)`, `Theme.muted.mix(Theme.ground, 0.4)`), so only the ground lets the wallpaper through. Hover tag, start menu and wash highlights unchanged.
+- `--panels`: `BarPanel`'s window background is now transparent (the TopBar paints the ground); layer surfaces already composite with alpha. The window shape needed nothing more.
+- Versions: zyme-settings 0.16.0 -> 0.17.0, zyme-shell 0.18.0 -> 0.19.0. Tested headless only; not seen on a live desktop.
+Files: crates/zyme-settings/{Cargo.toml,src/transparency.rs,src/lib.rs,src/background_page.rs,src/tests.rs,ui/app.slint}, crates/zyme-shell/{Cargo.toml,src/main.rs,src/wallpaper.rs,src/panels.rs,ui/bar.slint,ui/taskbar.slint,ui/panels.slint,ui/desktop.slint,ui/state.slint}, Cargo.lock, apps/settings.md, core/shell.md, components.md, WORKLOG.md
+
 ## [241] #416 — Outputs: apps' default output folders move to ~/<App> in Home (2026-11-12)
 What: `zyme_io::Config::default_output` is now `~/<App>` (Home, beside `~/Zyme`) instead of `~/Zyme/<App>`; `~/Zyme` stays the default input. Entries already in `io.json` are kept as set and nothing is moved. Closes #416.
 Where: fix/241-outputs-in-home

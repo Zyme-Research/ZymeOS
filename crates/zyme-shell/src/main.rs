@@ -358,6 +358,8 @@ struct Shell {
     wallpaper_wanted: Cell<u64>,
     /// The theme's ground the windows were last given ([219]).
     ground: Cell<Option<[u8; 3]>>,
+    /// The bars' opacity in percent they were last given ([243]).
+    bars: Cell<Option<u8>>,
     wallpaper_worker: mpsc::Sender<wallpaper::Request>,
     /// Power off or Restart, confirmed: running while the windows close.
     ending: Timer,
@@ -728,8 +730,8 @@ impl Shell {
         }
     }
 
-    /// On a short tick: a changed theme repaints every surface at once,
-    /// and a changed background (or, for a picture, screen size, or the
+    /// On a short tick: a changed theme repaints every surface at once, as
+    /// does a changed opacity for the bars ([243]), and a changed background (or, for a picture, screen size, or the
     /// logo) is drawn at once when it's a colour, and sent to the worker
     /// when it's a picture to decode or the logo as glass ([238]).
     fn follow_wallpaper(&self) {
@@ -739,6 +741,10 @@ impl Shell {
         if self.ground.replace(Some(ground)) != Some(ground) {
             let [r, g, b] = ground;
             self.surfaces.each_theme(|theme| theme.set_ground(slint::Color::from_rgb_u8(r, g, b)));
+        }
+        let bars = self.wallpaper.borrow().bars();
+        if self.bars.replace(Some(bars)) != Some(bars) {
+            self.surfaces.each(|state| state.set_bars_opacity(f32::from(bars) / 100.0));
         }
         let Some(request) = polled else { return };
         self.wallpaper_wanted.set(request.generation);
@@ -1051,6 +1057,7 @@ fn main() -> Result<(), PlatformError> {
         wallpaper: RefCell::new(wallpaper::Follower::new(zyme_settings::Store::open())),
         wallpaper_wanted: Cell::new(0),
         ground: Cell::new(None),
+        bars: Cell::new(None),
         wallpaper_worker,
         ending: Timer::default(),
     });

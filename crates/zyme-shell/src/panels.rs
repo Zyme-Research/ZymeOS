@@ -669,7 +669,8 @@ impl Panel {
         {
             config.format = *format;
         }
-        // Transparent panels (taskbar headroom, the menu's backdrop) need alpha.
+        // Transparent panels (taskbar headroom, the menu's backdrop, the bars
+        // made see-through in Settings, [243]) need alpha.
         if let Some(alpha) = [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied]
             .into_iter()
             .find(|mode| capabilities.alpha_modes.contains(mode))

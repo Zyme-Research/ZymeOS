@@ -83,14 +83,20 @@ export component Taskbar inherits Rectangle {
     in property <bool> start-open;
     callback start;
     callback activate(string);
+    // The ground's opacity, 0.5 to 1 (Settings' TRANSPARENCY, [243]): the
+    // wallpaper shows through the ground alone; the logo, the cells and
+    // the hairline stay opaque.
+    in property <float> ground-opacity: 1;
 
     height: Metrics.taskbar;
-    background: Theme.ground;
+    background: Theme.ground.with-alpha(root.ground-opacity);
 
+    // `Theme.line` laid on the solid ground: opaque, as it reads on a
+    // solid bar.
     Rectangle {
         y: 0;
         height: Theme.hairline;
-        background: Theme.line;
+        background: Theme.ink.mix(Theme.ground, 0.22);
     }
 
     HorizontalLayout {

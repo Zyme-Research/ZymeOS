@@ -16,6 +16,9 @@ export global ShellState {
     in property <float> wallpaper-logo-share: 0.125;
     in property <image> wallpaper;
     in property <color> wallpaper-colour: Theme.ground;
+    // The bars' ground's opacity, 0.5 to 1, solid until Settings'
+    // TRANSPARENCY says otherwise ([243]).
+    in property <float> bars-opacity: 1;
     in property <string> clock;
     // The battery beside the clock (the Linux session, a machine with a
     // battery, [200]): its level from 0 to 100, whether it's charging, and

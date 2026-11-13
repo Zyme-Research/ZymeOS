@@ -4,7 +4,9 @@
 //! switched off ([217]), read from `settings.json`'s `"background"` area
 //! (`zyme_settings::background`). The theme's ground ([219], the
 //! `"theme"` area) is followed from the same file: the shell's windows take
-//! it, and so does the plain colour until one is chosen.
+//! it, and so does the plain colour until one is chosen. So is the bars'
+//! opacity ([243], the `"transparency"` area): their ground drawn at it
+//! over the wallpaper, solid until one is chosen.
 //!
 //! [`Follower`] follows the file the way `zyme-session` does (a `stat` on
 //! each poll, re-read when its mtime, size or inode moves) and says when
@@ -24,6 +26,7 @@ use std::path::Path;
 use image::imageops::{self, FilterType};
 use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground, LogoLook, LogoSize, Rgb};
 use zyme_settings::theme::{GREY, Theme};
+use zyme_settings::transparency::Transparency;
 use zyme_settings::{Follow, Store};
 use zyme_thumbs::RgbaImage;
 
@@ -67,6 +70,11 @@ impl Follower {
     /// The theme's ground as stored now: Grey's with none.
     pub fn ground(&self) -> Rgb {
         self.follow.as_ref().map_or(GREY.ground, |follow| Theme::read(follow.settings()).ground())
+    }
+
+    /// The bars' opacity in percent as stored now ([243]): solid with none.
+    pub fn bars(&self) -> u8 {
+        self.follow.as_ref().map(|follow| Transparency::read(follow.settings())).unwrap_or_default().bars()
     }
 
     /// Called on a short tick with the screen's size: a request when what's
@@ -365,6 +373,32 @@ mod tests {
         assert_eq!(pixels.dimensions(), (300, 100));
         assert_eq!(colour, [0x3d, 0x3f, 0x3b]);
         assert_eq!(*pixels.get_pixel(40, 20), Rgba([0, 0, 255, 255]), "the second tile's first column");
+    }
+
+    #[test]
+    fn the_bars_opacity_is_followed_and_solid_until_chosen() {
+        use zyme_settings::transparency::{self, Transparency};
+        let scratch = Scratch::new("bars");
+        assert_eq!(Follower::new(None).bars(), 100, "no config folder: solid");
+        let mut follower = Follower::new(Some(scratch.store()));
+        follower.poll((1920, 1080));
+        assert_eq!(follower.bars(), 100, "nothing saved: solid");
+        let set = |percent: f32| {
+            scratch
+                .store()
+                .change(|settings| {
+                    let mut chosen = Transparency::read(settings);
+                    chosen.set_bars(percent);
+                    settings.set_area(transparency::AREA, &chosen).expect("serialise");
+                })
+                .expect("write");
+        };
+        set(70.0);
+        assert_eq!(follower.poll((1920, 1080)), None, "the wallpaper itself doesn't change");
+        assert_eq!(follower.bars(), 70, "followed on the next poll");
+        set(10.0);
+        follower.poll((1920, 1080));
+        assert_eq!(follower.bars(), 50, "never below half");
     }
 
     #[test]

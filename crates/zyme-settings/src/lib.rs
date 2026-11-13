@@ -4,7 +4,8 @@
 //! made from it over the packaged base ([`wayfire`]). The areas others
 //! follow have their own typed sections: [`displays`], [`input`], [`keys`],
 //! [`background`] (which `zyme-shell` draws), [`theme`] (the ground every
-//! Zyme window, the shell and the title bars take), [`pull`] (where Files'
+//! Zyme window, the shell and the title bars take), [`transparency`] (how
+//! much of the desktop shows through the shell's bars), [`pull`] (where Files'
 //! Pull fetches from, which Files reads).
 //!
 //! The library is portable: on macOS and Windows it just stores the file.
@@ -20,6 +21,7 @@ pub mod keys;
 pub mod pull;
 pub mod store;
 pub mod theme;
+pub mod transparency;
 pub mod wayfire;
 
 pub use store::{Follow, Settings, Store};

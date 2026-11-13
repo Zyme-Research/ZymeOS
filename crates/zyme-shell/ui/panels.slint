@@ -41,7 +41,9 @@ export component WallpaperPanel inherits Window {
 export component BarPanel inherits Window {
     out property <length> surface-height: Metrics.bar;
 
-    background: Theme.ground;
+    // Clear: the bar paints its own ground, see-through as Settings says
+    // ([243]), over the wallpaper's surface.
+    background: transparent;
     default-font-family: Theme.sans;
     default-font-size: Theme.text-base;
 
@@ -54,6 +56,7 @@ export component BarPanel inherits Window {
         battery-low: ShellState.battery-low;
         workspace: ShellState.workspace;
         occupied: ShellState.occupied;
+        ground-opacity: ShellState.bars-opacity;
         pick(n) => { ShellState.switch-workspace(n); }
     }
 }
@@ -73,6 +76,7 @@ export component TaskbarPanel inherits Window {
         y: parent.height - self.height;
         width: parent.width;
         apps: ShellState.running;
+        ground-opacity: ShellState.bars-opacity;
         focused: ShellState.focused;
         start-open: ShellState.start-open;
         start => { ShellState.set-start-open(!ShellState.start-open); }

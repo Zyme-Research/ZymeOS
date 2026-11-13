@@ -878,6 +878,10 @@ export component App inherits AppWindow {
     // How it looks: "light", "dark" or "glass" ([238]).
     in property <string> background-logo-look: "light";
     callback background-logo-look-chosen(name: string);
+    // TRANSPARENCY ([243]): the shell's bars' opacity in percent, 100
+    // (solid) down to 50; written when the slider is let go.
+    in-out property <float> transparency-bars: 100;
+    callback transparency-bars-chosen(percent: float);
     // "fill", "fit", "centre" or "tile".
     callback background-fit-chosen(name: string);
     // A colour typed or picked (Rust takes it if it's one).
@@ -1714,6 +1718,30 @@ export component App inherits AppWindow {
                                 picture: picture;
                                 clicked => { root.background-recent(index); }
                             }
+                        }
+                    }
+
+                    // How much of the desktop shows through the shell
+                    // ([243]): the bars' ground, from solid down to half,
+                    // their text and lines staying opaque. A slider a row,
+                    // so more can sit under Bars.
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        Label { text: "TRANSPARENCY"; }
+                        Label { text: "What shows through the shell, from solid to half"; letter-spacing: 0; }
+                    }
+                    Rectangle { height: Theme.hairline; background: Theme.line; }
+                    VerticalLayout {
+                        spacing: 4px;
+                        ZSlider {
+                            label: "BARS";
+                            label-width: 120px;
+                            minimum: 50;
+                            maximum: 100;
+                            integer: true;
+                            value <=> root.transparency-bars;
+                            released => { root.transparency-bars-chosen(self.value); }
                         }
                     }
                 }

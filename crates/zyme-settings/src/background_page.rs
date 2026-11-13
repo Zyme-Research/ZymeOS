@@ -7,10 +7,12 @@
 //! which starts in `~/Zyme`) and fitted as Fill, Fit, Centre or Tile; and
 //! the Logo switch, Zyme OS's logo centred over either ([217]), Small,
 //! Medium or Large ([221]), Light, Dark or Glass ([238]). The recent
-//! pictures show as thumbnails to pick again.
+//! pictures show as thumbnails to pick again. Last, TRANSPARENCY ([243]):
+//! the shell's bars from solid down to half, over the wallpaper.
 //!
-//! Each change is written to `settings.json`'s `"background"` or `"theme"`
-//! area at once (`zyme_settings::background`, `zyme_settings::theme`), read
+//! Each change is written to `settings.json`'s `"background"`, `"theme"`
+//! or `"transparency"` area at once (`zyme_settings::background`,
+//! `zyme_settings::theme`, `zyme_settings::transparency`), read
 //! afresh so a hand edit isn't lost; `zyme-shell` follows the file and
 //! redraws, and Settings' own window takes a new theme at once. Choosing
 //! the theme's own ground as the colour leaves the colour unchosen, so it
@@ -28,6 +30,7 @@ use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecM
 use zyme_settings::Store;
 use zyme_settings::background::{AREA, Background, Fit, Kind, LogoLook, LogoSize, Rgb, hex, parse_hex};
 use zyme_settings::theme::{self, CUSTOM, CUSTOM_INDEX, THEMES, Theme};
+use zyme_settings::transparency::{self, Transparency};
 
 use crate::{App, RecentPicture, Swatch, ThemeChoice};
 
@@ -41,6 +44,7 @@ pub struct Page {
     store: Option<Store>,
     pub background: Background,
     pub theme: Theme,
+    pub transparency: Transparency,
     /// A change that couldn't be written; "" for none.
     pub notice: String,
 }
@@ -50,7 +54,13 @@ impl Page {
     /// can't be read).
     pub fn new(store: Option<Store>) -> Page {
         let settings = store.as_ref().and_then(|store| store.read().ok()).unwrap_or_default();
-        Page { store, background: settings.area(AREA), theme: Theme::read(&settings), notice: String::new() }
+        Page {
+            store,
+            background: settings.area(AREA),
+            theme: Theme::read(&settings),
+            transparency: Transparency::read(&settings),
+            notice: String::new(),
+        }
     }
 
     /// The theme's ground: the colour until one is chosen.
@@ -152,6 +162,18 @@ impl Page {
     pub fn logo_look(&mut self, name: &str) -> io::Result<()> {
         let Some(look) = LogoLook::named(name) else { return Ok(()) };
         self.edit(|background| background.logo_look = look)
+    }
+
+    /// The bars' opacity in percent, as the slider gives it: held between
+    /// half and solid.
+    pub fn bars(&mut self, percent: f32) -> io::Result<()> {
+        let set = |transparency: &mut Transparency| transparency.set_bars(percent);
+        if self.store.is_none() {
+            set(&mut self.transparency);
+        } else if let Some(transparency) = self.write(transparency::AREA, "transparency", set)? {
+            self.transparency = transparency;
+        }
+        Ok(())
     }
 
     /// A picture again, by its place among the recent ones.
@@ -275,6 +297,7 @@ pub fn show(app: &App, page: &Page, thumbs: &Thumbs) {
     app.set_background_picture(
         page.background.picture.as_ref().map(|path| path.display().to_string()).unwrap_or_default().into(),
     );
+    app.set_transparency_bars(f32::from(page.transparency.bars()));
     app.set_background_notice(page.notice.as_str().into());
     app.set_recent_pictures(ModelRc::new(VecModel::from(recent_rows(page, thumbs))));
 }
@@ -361,6 +384,10 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>) {
     app.on_background_logo_set({
         let change = Rc::clone(&change);
         move |on| change(&|page| page.logo(on))
+    });
+    app.on_transparency_bars_chosen({
+        let change = Rc::clone(&change);
+        move |percent| change(&|page| page.bars(percent))
     });
     app.on_background_recent({
         let change = Rc::clone(&change);
