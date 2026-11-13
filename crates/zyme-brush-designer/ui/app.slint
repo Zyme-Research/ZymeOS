@@ -1,6 +1,6 @@
 // Brush Designer: your brushes on the left, the mask in the middle, the
 // recipe's stack of steps on the right.
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZSlider, ZField, ZMenu } from "@zyme/controls.slint";
@@ -256,13 +256,12 @@ export component App inherits AppWindow {
                     border-width: root.dropping ? 2 * Theme.hairline : Theme.hairline;
                     border-color: root.dropping ? Theme.ink : Theme.line;
 
-                    Image {
+                    ZPicture {
                         x: Theme.hairline;
                         y: Theme.hairline;
                         width: parent.width - 2 * Theme.hairline;
                         height: parent.height - 2 * Theme.hairline;
                         source: root.mask;
-                        image-fit: contain;
                     }
                 }
             }

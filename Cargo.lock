@@ -7010,7 +7010,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "arboard",
  "crossbeam-utils",
@@ -7039,7 +7039,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-brush-designer"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "image",
  "pollster 1.0.1",
@@ -7068,7 +7068,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-connections"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "serde",
@@ -7081,7 +7081,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "dirs",
  "fastrand",
@@ -7130,7 +7130,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-hello"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "i-slint-backend-testing",
  "pollster 1.0.1",
@@ -7155,7 +7155,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-look"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -7172,7 +7172,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-matte"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "dirs",
  "futures-channel",
@@ -7192,7 +7192,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "futures-channel",
  "i-slint-backend-testing",
@@ -7218,7 +7218,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-settings"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7263,7 +7263,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-shotgun"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "fastrand",
  "futures-channel",
@@ -7292,7 +7292,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-viz"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "arboard",
  "futures-channel",
@@ -7310,7 +7310,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-z"
-version = "0.47.0"
+version = "0.48.0"
 dependencies = [
  "dirs",
  "fastrand",

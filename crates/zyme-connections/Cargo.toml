@@ -1,6 +1,6 @@
 [package]
 name = "zyme-connections"
-version = "0.1.2"
+version = "0.2.0"
 description = "Zyme OS connections: every app's input and output folders, drawn as a node graph"
 edition.workspace = true
 license.workspace = true

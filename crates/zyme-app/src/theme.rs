@@ -98,35 +98,39 @@ impl Stamp {
     }
 }
 
-/// One window's view of a settings file: the stamp and ground last seen.
+/// One window's view of a settings file: the stamp and the value last seen
+/// (the ground here, the windows' opacity in [`transparency`](crate::transparency)).
 #[derive(Debug)]
-struct Watch {
+struct Watch<T> {
     file: Option<PathBuf>,
     stamp: Option<Stamp>,
-    ground: Color,
+    value: T,
+    /// The value a file keeps, its default where the file has none.
+    read: fn(&Path) -> T,
 }
 
-impl Watch {
-    /// Reads `file` now: with none (no config folder) it's Grey for good.
-    fn new(file: Option<PathBuf>) -> Watch {
+impl<T: Copy + PartialEq> Watch<T> {
+    /// Reads `file` now: with none (no config folder) it's `absent` for
+    /// good.
+    fn new(file: Option<PathBuf>, read: fn(&Path) -> T, absent: T) -> Watch<T> {
         let stamp = file.as_deref().and_then(Stamp::of);
-        let ground = file.as_deref().and_then(stored_ground).unwrap_or(GREY);
-        Watch { file, stamp, ground }
+        let value = file.as_deref().map_or(absent, read);
+        Watch { file, stamp, value, read }
     }
 
-    /// The new ground when it changed since the last look: one `stat` when
+    /// The new value when it changed since the last look: one `stat` when
     /// the file didn't, one read when it did.
-    fn changed(&mut self) -> Option<Color> {
+    fn changed(&mut self) -> Option<T> {
         let file = self.file.as_deref()?;
         let stamp = Stamp::of(file);
         if stamp == self.stamp {
             return None;
         }
         self.stamp = stamp;
-        let ground = stored_ground(file).unwrap_or(GREY);
-        (ground != self.ground).then(|| {
-            self.ground = ground;
-            ground
+        let value = (self.read)(file);
+        (value != self.value).then(|| {
+            self.value = value;
+            value
         })
     }
 }
@@ -157,13 +161,32 @@ pub fn follow_file<C: ComponentHandle + 'static>(
     file: Option<PathBuf>,
     paint: impl Fn(&C, Color) + 'static,
 ) {
-    let mut watch = Watch::new(file);
-    paint(window, watch.ground);
+    follow_value(window, file, ground_or_grey, GREY, paint);
+}
+
+/// The ground a settings file keeps, Grey where it keeps none.
+fn ground_or_grey(file: &Path) -> Color {
+    stored_ground(file).unwrap_or(GREY)
+}
+
+/// Paints `window` with what `read` finds in `file` now, and again on the
+/// shared tick whenever it changes, for as long as the window lives: what
+/// [`follow`] and [`transparency::follow`](crate::transparency::follow) are.
+/// `absent` is the value with no file to watch.
+pub(crate) fn follow_value<C: ComponentHandle + 'static, T: Copy + PartialEq + 'static>(
+    window: &C,
+    file: Option<PathBuf>,
+    read: fn(&Path) -> T,
+    absent: T,
+    paint: impl Fn(&C, T) + 'static,
+) {
+    let mut watch = Watch::new(file, read, absent);
+    paint(window, watch.value);
     let weak = window.as_weak();
     let follower: Follower = Box::new(move || {
         let Some(window) = weak.upgrade() else { return false };
-        if let Some(ground) = watch.changed() {
-            paint(&window, ground);
+        if let Some(value) = watch.changed() {
+            paint(&window, value);
         }
         true
     });
@@ -188,7 +211,7 @@ fn look() {
 }
 
 /// `<config>/zyme/settings.json`, where `zyme_settings::Store` keeps it.
-fn settings_file() -> Option<PathBuf> {
+pub(crate) fn settings_file() -> Option<PathBuf> {
     Some(dirs::config_dir()?.join("zyme").join("settings.json"))
 }
 
@@ -265,9 +288,9 @@ mod tests {
     fn a_watch_sees_only_a_new_ground() {
         let scratch = Scratch::new("watch");
         let file = scratch.settings(r##"{"theme": {"ground": "#0047ab"}}"##);
-        let mut watch = Watch::new(Some(file.clone()));
+        let mut watch = Watch::new(Some(file.clone()), ground_or_grey, GREY);
         let blue = Color::from_rgb_u8(0x00, 0x47, 0xab);
-        assert_eq!(watch.ground, blue);
+        assert_eq!(watch.value, blue);
         assert_eq!(watch.changed(), None, "an unchanged file is one stat");
 
         // Written again, renamed in as the store writes, with the same
@@ -287,8 +310,8 @@ mod tests {
         // The file gone is Grey; no file to watch never changes.
         fs::remove_file(&file).expect("remove");
         assert_eq!(watch.changed(), Some(GREY));
-        let mut none = Watch::new(None);
-        assert_eq!((none.ground, none.changed()), (GREY, None));
+        let mut none = Watch::new(None, ground_or_grey, GREY);
+        assert_eq!((none.value, none.changed()), (GREY, None));
     }
 
     #[test]

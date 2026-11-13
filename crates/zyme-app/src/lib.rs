@@ -10,7 +10,8 @@
 //! `@zyme/canvas.slint` the canvas on screen for the apps on `zyme-canvas`
 //! (`CanvasView`, filled through its `CanvasState` by
 //! `zyme_canvas::canvas_glue!`). The Rust side is
-//! [`init`] and the theme it reads ([`ground`], [`theme`]), and [`pick_file`],
+//! [`init`] and the theme it reads ([`ground`], [`theme`]), the windows'
+//! transparency ([`transparency`]), and [`pick_file`],
 //! [`pick_folder`] and [`save_file`], which open Zyme's file browser
 //! (`zyme-files`) to choose.
 //!
@@ -125,6 +126,7 @@ use slint::PlatformError;
 #[cfg(feature = "qt")]
 mod qt;
 pub mod theme;
+pub mod transparency;
 
 pub use theme::ground;
 
@@ -145,7 +147,8 @@ pub use theme::ground;
 ///
 /// It also reads the theme Settings keeps ([`theme`]). The app gives it to
 /// its window before it shows, and keeps it in step after, with
-/// [`theme::follow`]: `zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground))`.
+/// [`theme::follow`]: `zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground))`;
+/// and the windows' transparency the same way, with [`transparency::follow`].
 pub fn init(app_id: &str) -> Result<(), PlatformError> {
     theme::load();
     #[cfg(feature = "qt")]

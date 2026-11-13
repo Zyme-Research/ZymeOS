@@ -530,6 +530,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // The theme, before the window shows and whenever Settings changes it
     // (`zyme_app::theme`).
     zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
+    // And the windows' transparency, the same way (`zyme_app::transparency`).
+    zyme_app::transparency::follow(&app, |app, opacity| app.global::<Theme>().set_windows_opacity(opacity));
     app.set_mod_name(if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" }.into());
     app.set_sizes(ModelRc::new(VecModel::from(blast::SIZES.iter().map(|&size| size as i32).collect::<Vec<_>>())));
     let aim = Aim::default();

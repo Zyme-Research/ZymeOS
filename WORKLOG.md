@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [244] #419 — Settings: app windows partly transparent, every picture kept solid (2026-11-12)
+What: TRANSPARENCY gains a Windows slider (100 solid down to 50, `transparency.windows_opacity`, absent solid); every Zyme app follows it live through `zyme_app::transparency::follow`, `AppWindow` painted with `Theme.window-ground` on Qt's translucent window, while pictures (`@zyme`'s new `ZPicture`), canvases, menus and sheets stay solid. Closes #419.
+Where: feature/244-window-transparency
+Choices:
+- Pictures are marked by drawing them as `ZPicture`: the image on a `Theme.ground` rectangle exactly under what it draws (its own shape when contained), so transparent pixels never show the desktop (Files' grid, large view, inspector; Look; Z's layer thumbs; the brush designer's mask; Settings' recent tiles). Canvases already sit on solid ground (`CanvasView`'s pasteboard, Viz's board, Matte's and Shotgun's void) and are unchanged. Overlays laid over content (menus, sheets, tips, settings panels, Files' large view) keep `Theme.ground`, solid.
+- Wayfire's title bar stays solid: see-through decoration would be a Wayfire setting, which the issue rules out. `Theme.line` becomes the opaque `ink.mix(ground, 0.22)` only while see-through (as [243]'s bars), so solid draws exactly as before.
+- A second follow line per app, beside the theme's, sharing its watch and 500 ms tick (`theme::follow_value`, generic now) rather than changing `theme::follow`'s signature; `zyme_app` reads `windows_opacity` itself, mirroring `zyme_settings::transparency`, as it reads the ground. The template has the line too.
+- On Windows `zyme_app::transparency::SEE_THROUGH` is false and windows stay solid: Qt makes only frameless windows translucent there. macOS takes the same Qt path, untested. Tests use the Slint testing backend: tokens' alpha (50% is 127, Slint rounds down) and the ZPicture/CanvasView elements; not yet seen on a live Wayfire desktop.
+- Versions: zyme-app 0.27.0, zyme-settings 0.18.0, and every app whose `main` gained the line: files 0.26.0, z 0.48.0, promise 0.26.0, viz 0.6.0, matte 0.6.0, shotgun 0.4.0, look 0.2.0, connections 0.2.0, brush-designer 0.5.0, hello 0.5.0.
+Files: crates/zyme-app/{Cargo.toml,src/lib.rs,src/theme.rs,src/transparency.rs,ui/theme.slint}, crates/zyme-settings/{Cargo.toml,src/transparency.rs,src/background_page.rs,src/tests.rs,ui/app.slint}, crates/zyme-{files,z,look,brush-designer}/ui/app.slint, every app's main (and Files' run.rs, Matte's window.rs), crates/zyme-{files,z}/src/tests.rs, build/template/src/main.rs, Cargo.lock, core/app-feel.md, apps/settings.md, components.md, WORKLOG.md
+
 ## [243] #418 — Settings: transparency for the desktop's top and bottom bars (2026-11-12)
 What: Background & Themes gains TRANSPARENCY with a Bars slider, solid (100) down to 50, stored as `transparency.bars_opacity` (absent reads as solid, nothing below 50 stored). The shell follows it on its 500 ms tick: the bars' ground drawn at that opacity over the wallpaper, text and lines opaque. Closes #418.
 Where: fix/243-bars-transparency

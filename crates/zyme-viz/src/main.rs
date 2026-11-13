@@ -792,6 +792,8 @@ fn run(board: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     // (`zyme_app::theme`).
     let following = Rc::clone(&viz);
     zyme_app::theme::follow(&app, move |app, ground| themed(app, &following.borrow(), ground));
+    // And the windows' transparency, the same way (`zyme_app::transparency`).
+    zyme_app::transparency::follow(&app, |app, opacity| app.global::<Theme>().set_windows_opacity(opacity));
     if let Some(path) = board {
         open_path(&app, &viz, std::path::absolute(&path).unwrap_or(path));
     }

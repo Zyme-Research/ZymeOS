@@ -333,6 +333,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The theme, before the window shows and whenever Settings changes it
     // (`zyme_app::theme`).
     zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
+    // And the windows' transparency, the same way (`zyme_app::transparency`).
+    zyme_app::transparency::follow(&app, |app, opacity| app.global::<Theme>().set_windows_opacity(opacity));
     let designer = Rc::new(RefCell::new(Designer {
         recipe: Recipe::new(),
         renderer,

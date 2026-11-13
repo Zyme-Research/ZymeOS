@@ -2589,3 +2589,56 @@ fn a_read_only_drive_says_so_and_offers_make_writable() {
     assert_eq!(ui.ctx.panes.borrow().active().note, "making DISK writable…");
     ui.ctx.with(|panes| assert!(panes.writable_target(1).is_none()));
 }
+
+/// The alpha a colour is drawn at, 0 to 255, within one of `percent` of
+/// solid: Slint's own rounding of `with-alpha` is left to it.
+fn alpha_near(colour: slint::Color, percent: f32) -> bool {
+    (f32::from(colour.alpha()) - percent / 100.0 * 255.0).abs() <= 1.0
+}
+
+/// [244]: at 50% an open Files' own ground lets the desktop through and
+/// follows a change while open, and its pictures never do: each is drawn
+/// as a `ZPicture`, on the ground at full strength. Solid is the ground as
+/// it always was.
+#[test]
+fn at_half_the_ground_is_see_through_and_the_pictures_stay_solid() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("see-through", &["a.png", "b.png"], &[]);
+    let settings = scratch.0.join("settings.json");
+    let store = |json: &str| {
+        let new = scratch.0.join("settings.json.new");
+        fs::write(&new, json).expect("write");
+        fs::rename(&new, &settings).expect("rename");
+    };
+    store(r#"{"transparency": {"windows_opacity": 50}}"#);
+    let mut browser = browser_at(&scratch.0, Vec::new());
+    browser.set_layout(true);
+    for name in ["a.png", "b.png"] {
+        let pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(4, 2);
+        browser.thumbs.insert(scratch.0.join(name), (thumbs::Size::Normal, Image::from_rgba8(pixels)));
+    }
+    let ui = Window::new(browser);
+    zyme_app::transparency::follow_file(&ui.app, Some(settings.clone()), |app, opacity| {
+        app.global::<Theme>().set_windows_opacity(opacity);
+    });
+    let theme = ui.app.global::<Theme>();
+    assert!(alpha_near(theme.get_window_ground(), 50.0), "the window's ground at half");
+    assert_eq!(theme.get_ground().alpha(), 255, "the pictures' ground solid");
+    assert_eq!(theme.get_line().alpha(), 255, "the hairlines opaque over a see-through ground");
+    let pictures: Vec<_> = ElementHandle::find_by_element_type_name(&ui.app, "ZPicture").collect();
+    assert_eq!(pictures.len(), 2, "each thumbnail is a ZPicture");
+    assert!(pictures.iter().all(|picture| (picture.computed_opacity() - 1.0).abs() < f32::EPSILON));
+
+    // Changed in Settings while open: followed on the next tick.
+    store(r#"{"transparency": {"windows_opacity": 75}}"#);
+    i_slint_backend_testing::mock_elapsed_time(zyme_app::theme::EVERY);
+    slint::platform::update_timers_and_animations();
+    assert!(alpha_near(theme.get_window_ground(), 75.0));
+
+    // Solid again (absent): the ground exactly as it always was.
+    store("{}");
+    i_slint_backend_testing::mock_elapsed_time(zyme_app::theme::EVERY);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(theme.get_window_ground(), theme.get_ground());
+    assert_eq!(theme.get_line(), theme.get_ink().with_alpha(0.22), "the hairline as it was");
+}

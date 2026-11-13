@@ -4,7 +4,7 @@
 // Bluetooth, Date & Time, Sound, Input and Windows & keys (Linux only),
 // Background and About.
 
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZColourPicker, ZColourSwatch, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
@@ -607,13 +607,12 @@ component RecentTile inherits Rectangle {
     accessible-label: root.picture.name;
     accessible-action-default => { root.clicked(); }
 
-    Image {
+    ZPicture {
         x: 4px;
         y: 4px;
         width: parent.width - 8px;
         height: parent.height - 8px;
         source: root.picture.thumb;
-        image-fit: contain;
     }
     if root.picture.missing: Text {
         text: "Gone";
@@ -882,6 +881,9 @@ export component App inherits AppWindow {
     // (solid) down to 50; written when the slider is let go.
     in-out property <float> transparency-bars: 100;
     callback transparency-bars-chosen(percent: float);
+    // And every Zyme window's ground ([244]), the same way.
+    in-out property <float> transparency-windows: 100;
+    callback transparency-windows-chosen(percent: float);
     // "fill", "fit", "centre" or "tile".
     callback background-fit-chosen(name: string);
     // A colour typed or picked (Rust takes it if it's one).
@@ -1721,15 +1723,15 @@ export component App inherits AppWindow {
                         }
                     }
 
-                    // How much of the desktop shows through the shell
-                    // ([243]): the bars' ground, from solid down to half,
-                    // their text and lines staying opaque. A slider a row,
-                    // so more can sit under Bars.
+                    // How much of the desktop shows through the shell's
+                    // bars ([243]) and every Zyme window ([244]): their
+                    // ground, from solid down to half, their text, lines
+                    // and pictures staying opaque. A slider a row.
                     HorizontalLayout {
                         spacing: 12px;
                         alignment: start;
                         Label { text: "TRANSPARENCY"; }
-                        Label { text: "What shows through the shell, from solid to half"; letter-spacing: 0; }
+                        Label { text: "What shows through the bars and windows, from solid to half"; letter-spacing: 0; }
                     }
                     Rectangle { height: Theme.hairline; background: Theme.line; }
                     VerticalLayout {
@@ -1742,6 +1744,15 @@ export component App inherits AppWindow {
                             integer: true;
                             value <=> root.transparency-bars;
                             released => { root.transparency-bars-chosen(self.value); }
+                        }
+                        ZSlider {
+                            label: "WINDOWS";
+                            label-width: 120px;
+                            minimum: 50;
+                            maximum: 100;
+                            integer: true;
+                            value <=> root.transparency-windows;
+                            released => { root.transparency-windows-chosen(self.value); }
                         }
                     }
                 }

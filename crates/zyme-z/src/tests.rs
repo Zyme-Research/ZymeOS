@@ -2041,6 +2041,51 @@ fn the_select_slot_and_its_kind_dropdown_in_the_window() {
     assert_eq!(studio.borrow().member(), Some(Member::Polygon));
 }
 
+/// [244]: at 50% Z's own ground (the bars, the tool bar, the layers'
+/// panel) lets the desktop through and follows a change while open, and
+/// the canvas never does: it sits on the solid pasteboard, and the layers'
+/// thumbnails are `ZPicture`s on the solid ground. Solid is as it was.
+#[test]
+fn at_half_the_panels_are_see_through_and_the_canvas_stays_solid() {
+    use i_slint_backend_testing::ElementHandle;
+    i_slint_backend_testing::init_no_event_loop();
+    let (_, dir) = scratch("see-through");
+    let settings = dir.join("settings.json");
+    let store = |json: &str| {
+        let new = dir.join("settings.json.new");
+        std::fs::write(&new, json).expect("write");
+        std::fs::rename(&new, &settings).expect("rename");
+    };
+    store(r#"{"transparency": {"windows_opacity": 50}}"#);
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
+    let studio = Rc::new(RefCell::new(studio_with_a_layer()));
+    wire_tools(&app, &studio);
+    show(&app, &mut studio.borrow_mut());
+    zyme_app::transparency::follow_file(&app, Some(settings.clone()), |app, opacity| {
+        app.global::<Theme>().set_windows_opacity(opacity);
+    });
+    let theme = app.global::<Theme>();
+    let near = |colour: slint::Color, percent: f32| (f32::from(colour.alpha()) - percent / 100.0 * 255.0).abs() <= 1.0;
+    assert!(near(theme.get_window_ground(), 50.0), "the panels' ground at half");
+    assert_eq!(theme.get_pasteboard().alpha(), 255, "the canvas's pasteboard solid");
+    assert_eq!(theme.get_ground().alpha(), 255, "the thumbnails' ground solid");
+    let canvas = ElementHandle::find_by_element_type_name(&app, "CanvasView").next().expect("the canvas");
+    assert!(canvas.size().width > 0.0 && (canvas.computed_opacity() - 1.0).abs() < f32::EPSILON);
+    let thumbs = ElementHandle::find_by_element_type_name(&app, "ZPicture").count();
+    assert!(thumbs >= 1, "the layer's thumbnail is a ZPicture");
+
+    store(r#"{"transparency": {"windows_opacity": 90}}"#);
+    i_slint_backend_testing::mock_elapsed_time(zyme_app::theme::EVERY);
+    slint::platform::update_timers_and_animations();
+    assert!(near(theme.get_window_ground(), 90.0), "followed while open");
+    store("{}");
+    i_slint_backend_testing::mock_elapsed_time(zyme_app::theme::EVERY);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(theme.get_window_ground(), theme.get_ground(), "solid: the ground as it was");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Shift and Alt held as the window's key events say, as on the Qt
 /// backend, where winit never reports the modifiers: a Caps Lock going up
 /// lets Shift go (`shift:both_capslock_cancel`).

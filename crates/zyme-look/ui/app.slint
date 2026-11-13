@@ -1,5 +1,6 @@
-import { Theme, AppWindow } from "@zyme/theme.slint";
-// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
+// So Rust can set the theme's ground and the windows' opacity before the
+// window shows (`zyme_app::theme`, `zyme_app::transparency`).
 export { Theme }
 
 component Label inherits Text {
@@ -69,8 +70,9 @@ export component App inherits AppWindow {
                 changed height => { root.resized(self.width, self.height); }
                 init => { root.resized(self.width, self.height); }
 
-                // A picture shows itself: the work carries the colour.
-                if root.ready: Image {
+                // A picture shows itself: the work carries the colour, on a
+                // solid ground of its own however see-through the window.
+                if root.ready: ZPicture {
                     x: root.picture-x;
                     y: root.picture-y;
                     width: root.picture-width;

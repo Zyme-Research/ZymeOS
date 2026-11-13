@@ -28,7 +28,7 @@
 // path, or a folder dragged onto the PLACES heading, adds one; a place's menu
 // removes it and the heading's restores the defaults; a place dragged up or
 // down moves. Each sidebar heading folds its section with a click.
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
@@ -797,12 +797,12 @@ component GridCell inherits Selectable {
                 width: 48px;
                 height: 40px;
             }
-            // An image shows itself: the work carries the colour.
-            if root.item.has-thumb: Image {
+            // An image shows itself: the work carries the colour, on a
+            // solid ground of its own however see-through the window.
+            if root.item.has-thumb: ZPicture {
                 width: parent.width;
                 height: parent.height;
                 source: root.item.thumb;
-                image-fit: contain;
             }
             // Other files show their kind as type, the way apps show a glyph.
             if !root.item.dir && !root.item.has-thumb: Text {
@@ -1361,13 +1361,12 @@ component Pane inherits Rectangle {
                         vertical-stretch: 1;
                         // A picture shows itself: the work carries the colour.
                         // Never scaled up past its own size.
-                        if root.state.view-ready: Image {
+                        if root.state.view-ready: ZPicture {
                             width: min(parent.width, root.state.view-width);
                             height: min(parent.height, root.state.view-height);
                             x: (parent.width - self.width) / 2;
                             y: (parent.height - self.height) / 2;
                             source: root.state.view-image;
-                            image-fit: contain;
                         }
                         if !root.state.view-ready: Text {
                             text: "…";
@@ -1410,11 +1409,10 @@ component Picture inherits Rectangle {
     in property <string> glyph;
     in property <length> glyph-size: Theme.text-md;
 
-    if root.ready: Image {
+    if root.ready: ZPicture {
         width: parent.width;
         height: parent.height;
         source: root.source;
-        image-fit: contain;
     }
     if !root.ready: Text {
         text: root.glyph == "" ? "—" : root.glyph;

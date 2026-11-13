@@ -42,6 +42,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // The theme, before the window shows and whenever Settings changes it
     // (`zyme_app::theme`).
     zyme_app::theme::follow(&hello, |hello, ground| hello.global::<Theme>().set_ground(ground));
+    // And the windows' transparency, the same way (`zyme_app::transparency`).
+    zyme_app::transparency::follow(&hello, |hello, opacity| hello.global::<Theme>().set_windows_opacity(opacity));
     hello.set_version(version.into());
     let lines: Vec<SharedString> = lines.into_iter().map(SharedString::from).collect();
     hello.set_adapters(ModelRc::new(VecModel::from(lines)));

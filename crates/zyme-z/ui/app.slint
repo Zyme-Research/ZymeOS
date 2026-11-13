@@ -69,7 +69,7 @@
 // (src/keys.rs), F10 opening the menu bar; a control with a key names it
 // on hover. What the last thing done said is on the status line along the
 // bottom.
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZSizeSheet, SizePreset, ZToolbarList, ToolbarRow, ZBrushesMenu, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
@@ -211,14 +211,13 @@ component Thumb inherits Rectangle {
     height: 28px;
     border-width: Theme.hairline;
     border-color: root.targeted ? Theme.ink : Theme.line;
-    Image {
+    ZPicture {
         x: 2px;
         y: 2px;
         width: parent.width - 4px;
         height: parent.height - 4px;
         source: root.source;
-        image-fit: contain;
-        opacity: root.off ? 0.3 : 1;
+        image-opacity: root.off ? 0.3 : 1;
     }
     // A switched-off mask is crossed out.
     if root.off: Path {

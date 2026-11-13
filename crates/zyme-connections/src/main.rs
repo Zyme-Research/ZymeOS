@@ -158,6 +158,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // The theme, before the window shows and whenever Settings changes it
     // (`zyme_app::theme`).
     zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
+    // And the windows' transparency, the same way (`zyme_app::transparency`).
+    zyme_app::transparency::follow(&app, |app, opacity| app.global::<Theme>().set_windows_opacity(opacity));
     let connections = Connections::new(Config::open().map(Watch::new), Positions::path(), std::env::home_dir());
     app.set_node_width(layout::NODE_WIDTH);
     app.set_node_height(layout::NODE_HEIGHT);

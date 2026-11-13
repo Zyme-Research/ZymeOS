@@ -7,14 +7,16 @@
 //! which starts in `~/Zyme`) and fitted as Fill, Fit, Centre or Tile; and
 //! the Logo switch, Zyme OS's logo centred over either ([217]), Small,
 //! Medium or Large ([221]), Light, Dark or Glass ([238]). The recent
-//! pictures show as thumbnails to pick again. Last, TRANSPARENCY ([243]):
-//! the shell's bars from solid down to half, over the wallpaper.
+//! pictures show as thumbnails to pick again. Last, TRANSPARENCY: the
+//! shell's bars ([243]) and every Zyme app's window ([244]), each from
+//! solid down to half, over the wallpaper.
 //!
 //! Each change is written to `settings.json`'s `"background"`, `"theme"`
 //! or `"transparency"` area at once (`zyme_settings::background`,
 //! `zyme_settings::theme`, `zyme_settings::transparency`), read
 //! afresh so a hand edit isn't lost; `zyme-shell` follows the file and
-//! redraws, and Settings' own window takes a new theme at once. Choosing
+//! redraws, every app follows the theme and the windows' opacity, and
+//! Settings' own window takes both at once. Choosing
 //! the theme's own ground as the colour leaves the colour unchosen, so it
 //! keeps following the theme. The thumbnails are made off
 //! the UI thread by `zyme-thumbs`, the cache Files and the desktop share.
@@ -176,6 +178,18 @@ impl Page {
         Ok(())
     }
 
+    /// Every Zyme window's opacity in percent ([244]), as the slider gives
+    /// it: held between half and solid, as the bars' is.
+    pub fn windows(&mut self, percent: f32) -> io::Result<()> {
+        let set = |transparency: &mut Transparency| transparency.set_windows(percent);
+        if self.store.is_none() {
+            set(&mut self.transparency);
+        } else if let Some(transparency) = self.write(transparency::AREA, "transparency", set)? {
+            self.transparency = transparency;
+        }
+        Ok(())
+    }
+
     /// A picture again, by its place among the recent ones.
     pub fn recent(&mut self, index: usize) -> io::Result<()> {
         let Some(path) = self.background.recent.get(index).cloned() else { return Ok(()) };
@@ -298,6 +312,11 @@ pub fn show(app: &App, page: &Page, thumbs: &Thumbs) {
         page.background.picture.as_ref().map(|path| path.display().to_string()).unwrap_or_default().into(),
     );
     app.set_transparency_bars(f32::from(page.transparency.bars()));
+    app.set_transparency_windows(f32::from(page.transparency.windows()));
+    // And its windows' opacity at once, where a window can be see-through.
+    if zyme_app::transparency::SEE_THROUGH {
+        app.global::<crate::Theme>().set_windows_opacity(page.transparency.windows_alpha());
+    }
     app.set_background_notice(page.notice.as_str().into());
     app.set_recent_pictures(ModelRc::new(VecModel::from(recent_rows(page, thumbs))));
 }
@@ -388,6 +407,10 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>) {
     app.on_transparency_bars_chosen({
         let change = Rc::clone(&change);
         move |percent| change(&|page| page.bars(percent))
+    });
+    app.on_transparency_windows_chosen({
+        let change = Rc::clone(&change);
+        move |percent| change(&|page| page.windows(percent))
     });
     app.on_background_recent({
         let change = Rc::clone(&change);

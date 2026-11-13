@@ -1,6 +1,6 @@
 [package]
 name = "zyme-hello"
-version = "0.4.0"
+version = "0.5.0"
 description = "Zyme OS smoke test: lists the GPUs wgpu can see, on the console or in a window"
 edition.workspace = true
 license.workspace = true

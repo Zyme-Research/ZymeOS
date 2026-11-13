@@ -4,7 +4,7 @@ status: specced
 priority: P1
 platforms: linux, mac, windows
 connects: [design-system, app-template, promise, brush-format, file-browser, io]
-updated: 2026-11-11
+updated: 2026-11-12
 ---
 
 # How apps feel
@@ -50,6 +50,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
   | Research blue `#0047AB` | `#E9E9E3` | 6.9:1 | `#C1C1BB` | 4.7:1 |
   | a light one, `#E8E4D8` | `#1A1A1A` | 13.7:1 | `#616161` | 4.9:1 |
   | a dark green, `#1F3D2B` | `#E9E9E3` | 9.8:1 | `#A2A29D` | 4.7:1 |
+- **Windows can be see-through** ([244], #419, the author, 12 November 2026): Settings ▸ Background & Themes ▸ TRANSPARENCY's **Windows** slider, beside the bars' ([243]), from 100% (solid, the default) down to 50% and never lower, stored as `settings.json`'s `transparency.windows_opacity` (whole percent; absent, or not a number, is solid). A cosmetic choice: only the window's own ground goes see-through. `Theme.windows-opacity` (0.5 to 1) is set from it and `Theme.window-ground` is the ground at that opacity; `AppWindow` is painted with `window-ground`, so the bars, panels and sidebars that are bare ground let the desktop through. Everything drawn on the ground stays opaque: text, icons and controls are ink; `Theme.line`, ink at 22% on a solid ground, becomes the opaque colour it reads as there (`ink.mix(ground, 0.22)`) while the ground is see-through, as the shell's bars' hairlines did in [243]; menus, sheets, tips, settings panels and Files' large view keep `Theme.ground`, solid, as they lie over other things (*reading surfaces are solid*, §3.6). **Every picture stays solid:** an app draws each picture it shows as `@zyme`'s `ZPicture`, the image on a `Theme.ground` rectangle exactly under what it draws (its own shape when contained), so even a picture's transparent pixels never show the desktop (Files' grid, large view and inspector, Look's image, Z's layer thumbnails, the brush designer's mask, Settings' recent pictures); the canvases need nothing, as they already sit on solid ground: `CanvasView`'s pasteboard (Z, Promise), Viz's board colour, Matte's and Shotgun's void. Solid draws exactly as before (`window-ground` *is* `ground`, `line` ink at 22% again). Each app follows it as it follows the theme, one line beside that one, on the same 500 ms tick: `zyme_app::transparency::follow(&app, |app, opacity| app.global::<Theme>().set_windows_opacity(opacity))`; `zyme_app` reads the field itself, as it reads the ground, since `zyme-settings` links it. Settings' own window takes a change at once. **How:** Slint's Qt backend makes every window translucent (its widget sets `WA_TranslucentBackground` and fills the palette's window brush, the window's `background`), so Wayfire composites the ground's alpha with what's under the window; nothing is asked of Wayland, X or Wayfire. **The title bar** is Wayfire's decoration and stays solid: making it see-through would be a Wayfire setting, which the portability rule keeps apps out of. **On macOS** the same Qt path applies and should work (untested). **On Windows** Qt gives only a frameless window a translucent background, so `zyme_app::transparency::SEE_THROUGH` is false there and every window stays solid: the setting does nothing. The winit fallback asks for a transparent surface too (untested). *Not the struck "translucent chrome over the canvas" (§3.16): nothing is laid over the canvas see-through; the ground beside it shows the desktop, and solid stays the default.*
 - **The portability rule** (`CONTEXT.md` §4.5): everything below is written for wgpu/Slint on three platforms. Where Zyme Draw's answer was a browser workaround, the port note says what replaces it.
 - **Undo is each app's own call, and there's no house rule.** Promise has none, as its point (`apps/promise.md` §2). Zyme Draw had undo inside a tool and none across a commit. Rules here never assume an undo exists.
 
@@ -249,7 +250,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **The artboard is not the buffer: pass the document size explicitly to all geometry.** *Struck by the author, 24 October 2026.*
 - **No standing progress meters.** *Promise's wearing buttons are a standing meter of what's left, and that's decided.*
 - **Errors need no colour.** *Zyme OS has the alarm hue for exactly that.*
-- **Translucent chrome over the canvas.** *Desktop language v0 is opaque.*
+- **Translucent chrome over the canvas.** *Desktop language v0 is opaque.* (Still struck: [244]'s see-through windows let the desktop through the window's own ground, beside the canvas, never over it, §2.)
 
 ## 4. Open questions
 

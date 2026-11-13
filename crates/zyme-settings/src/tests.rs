@@ -1351,6 +1351,35 @@ mod background {
     }
 
     #[test]
+    fn the_windows_transparency_is_written_held_and_taken_at_once() {
+        use zyme_settings::transparency::{self, Transparency};
+        let scratch = Scratch::new("windows");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        let stored = || -> Transparency { scratch.store().read().expect("read").area(transparency::AREA) };
+        let theme = || app.global::<crate::Theme>();
+        assert!((app.get_transparency_windows() - 100.0).abs() < f32::EPSILON, "nothing saved: solid");
+        assert!((theme().get_windows_opacity() - 1.0).abs() < f32::EPSILON);
+        assert_eq!(theme().get_window_ground(), theme().get_ground(), "solid is the ground as it was");
+
+        app.invoke_transparency_bars_chosen(80.0);
+        app.invoke_transparency_windows_chosen(64.0);
+        assert_eq!((stored().bars_opacity, stored().windows_opacity), (Some(80), Some(64)), "each its own field");
+        assert!((app.get_transparency_windows() - 64.0).abs() < f32::EPSILON);
+        // Settings' own window takes it at once, as it takes the theme.
+        assert!((theme().get_windows_opacity() - 0.64).abs() < 1e-6);
+        assert_eq!(theme().get_window_ground().alpha(), 163, "the ground at 64%");
+
+        app.invoke_transparency_windows_chosen(10.0);
+        assert_eq!(stored().windows_opacity, Some(50), "nothing below half is stored");
+        assert_eq!(theme().get_window_ground().alpha(), 127, "half, as Slint rounds it down");
+        assert_eq!(theme().get_ground().alpha(), 255, "the ground itself stays solid, for menus and pictures");
+        app.invoke_transparency_windows_chosen(100.0);
+        assert_eq!(theme().get_window_ground(), theme().get_ground(), "solid again");
+    }
+
+    #[test]
     fn every_background_control_is_in_reach_at_the_default_size() {
         use i_slint_backend_testing::ElementHandle;
         let scratch = Scratch::new("reach");
@@ -1380,8 +1409,8 @@ mod background {
             "Glass",
             "RECENT",
         ];
-        // TRANSPARENCY ([243]) sits last, below the edge until scrolled.
-        let last = ["TRANSPARENCY", "BARS"];
+        // TRANSPARENCY ([243], [244]) sits last, below the edge until scrolled.
+        let last = ["TRANSPARENCY", "BARS", "WINDOWS"];
         let scroll = || ElementHandle::find_by_element_id(&app, "App::background-scroll").next().expect("the page");
         let bar = || ElementHandle::find_by_element_id(&app, "PageScroll::bar").find(|bar| bar.size().height > 0.0);
         let inside = |label: &str| {
@@ -1418,7 +1447,7 @@ mod background {
         assert!(!inside("RECENT"), "below the edge at first");
         assert!(bar().is_some(), "the bar shows that it scrolls");
         scroll().scroll(0.0, -1000.0);
-        assert!(inside("RECENT") && inside("BARS"), "scrolled to the end");
+        assert!(inside("BARS") && inside("WINDOWS"), "scrolled to the end");
         app.hide().expect("hide");
     }
 

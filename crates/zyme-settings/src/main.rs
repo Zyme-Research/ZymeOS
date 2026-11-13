@@ -124,6 +124,8 @@ fn run() -> Result<(), slint::PlatformError> {
     // The theme, before the window shows and whenever it changes, by this
     // window or by hand (`zyme_app::theme`).
     zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
+    // And the windows' transparency, the same way (`zyme_app::transparency`).
+    zyme_app::transparency::follow(&app, |app, opacity| app.global::<Theme>().set_windows_opacity(opacity));
     // dpkg and the GPU take a moment: the page shows "…" until they're in.
     let weak = app.as_weak();
     std::thread::spawn(move || {
