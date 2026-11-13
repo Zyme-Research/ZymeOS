@@ -222,7 +222,7 @@ fn imports_both_ways_and_saves_with_lineage() {
     // Save opens in Z's own output folder.
     let output = studio.io.as_ref().map(AppIo::output).expect("io");
     let suggested = studio.canvas.piece.suggested(Some(&output));
-    assert_eq!(suggested, dir.join("Zyme/Z/untitled.zyme"));
+    assert_eq!(suggested, dir.join("Z/untitled.zyme"));
     let saved = studio.canvas.piece.save(Some(&suggested)).expect("saved");
     assert!(!studio.canvas.piece.unsaved);
 
@@ -243,7 +243,7 @@ fn imports_both_ways_and_saves_with_lineage() {
 fn save_opens_in_its_own_output_folder() {
     let (config, dir) = scratch("save");
     let (mut io, _) = config.join(SLUG, true);
-    assert_eq!(Piece::new(1600, 2000).suggested(Some(&io.output())), dir.join("Zyme/Z/untitled.zyme"));
+    assert_eq!(Piece::new(1600, 2000).suggested(Some(&io.output())), dir.join("Z/untitled.zyme"));
     io.set_output(dir.join("gone")).expect("set");
     assert_eq!(Some(io.output()), std::env::home_dir());
 }
@@ -683,7 +683,7 @@ fn export_layer_writes_the_layer_or_the_selection_trimmed() {
     use zyme_canvas::Combine;
     let (config, dir) = scratch("export");
     let (io, _) = config.join(SLUG, true);
-    let output = dir.join("Zyme/Z");
+    let output = dir.join("Z");
     std::fs::remove_dir_all(&output).expect("output gone");
     let mut studio = Studio::new(Some(io), Remembered::open(None));
     let key = |studio: &mut Studio| {
@@ -767,7 +767,7 @@ fn export_writes_the_whole_canvas_flattened() {
     use zyme_canvas::Combine;
     let (config, dir) = scratch("export-canvas");
     let (io, _) = config.join(SLUG, true);
-    let output = dir.join("Zyme/Z");
+    let output = dir.join("Z");
     let mut studio = Studio::new(Some(io), Remembered::open(None));
     let press = zyme_canvas::keys::KeyPress { text: "W".into(), command: true, shift: true, ..Default::default() };
     let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
@@ -3084,7 +3084,7 @@ fn adjustment_layers_through_z() {
     let result = job.run();
     studio.exported(result);
     let name = studio.status.strip_prefix("Exported ").expect("exported").to_owned();
-    let written = image::open(dir.join("Zyme/Z").join(&name)).expect("a png").to_rgba8();
+    let written = image::open(dir.join("Z").join(&name)).expect("a png").to_rgba8();
     assert!(written == reordered, "the export is the flatten, adjustments in");
 
     // Merge down bakes one into the layer of pixels under it; onto an

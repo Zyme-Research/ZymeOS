@@ -36,7 +36,7 @@ const CHECKS: [u8; 2] = [0x8a, 0x6a];
 /// Where Export writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
-    /// Matte's output folder in `io.json` (`matte`, `~/Zyme/Matte`).
+    /// Matte's output folder in `io.json` (`matte`, `~/Matte`).
     Output,
     /// A cutout library, `~/Zyme/cutouts/<name>`.
     Library,

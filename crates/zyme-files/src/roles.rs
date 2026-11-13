@@ -158,10 +158,11 @@ mod tests {
         let mut roles = Roles::new(Some(zyme));
         assert!(roles.elsewhere().is_empty(), "no watch, nothing listed");
         roles.watch = Some(Watch::new(config));
-        assert!(roles.elsewhere().is_empty());
+        // The default outputs are in Home, beside ~/Zyme ([241]).
+        assert_eq!(roles.elsewhere(), [dir.join("Brush designer"), dir.join("Promise")]);
         roles.set("promise", Role::Input, desktop.clone()).expect("set");
         roles.set("brush-designer", Role::Output, desktop.clone()).expect("set");
-        assert_eq!(roles.elsewhere(), std::slice::from_ref(&desktop));
+        assert_eq!(roles.elsewhere(), [desktop.clone(), dir.join("Promise")]);
         assert_eq!(roles.said(&desktop, Role::Input), "Input for Promise");
         assert_eq!(roles.said(&desktop, Role::Output), "Output for Brush designer");
         let _ = std::fs::remove_dir_all(&dir);

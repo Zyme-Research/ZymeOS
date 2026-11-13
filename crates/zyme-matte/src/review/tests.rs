@@ -87,7 +87,7 @@ fn cutouts_show_as_they_come_and_only_the_kept_ones_export_with_lineage() {
     }
     let mut review = review(config);
     let output = review.folder().expect("Matte's output folder");
-    assert_eq!(output, root.join("Zyme/Matte"));
+    assert_eq!(output, root.join("Matte"));
 
     let jobs = review.add(std::slice::from_ref(&pictures));
     assert_eq!(jobs.len(), 3, "the folder walked, subfolders too");
@@ -187,7 +187,7 @@ fn the_edge_redraws_from_the_kept_mask_and_a_picture_with_none_is_said() {
     review.mask = true;
     let done = review.export("20261110-130000".to_owned()).expect("an export").run();
     assert_eq!(done.cutouts, 1);
-    let output = root.join("Zyme/Matte");
+    let output = root.join("Matte");
     let mask = image::open(output.join("cat-20261110-130000-mask.png")).expect("the mask").to_luma8();
     assert_eq!(mask.dimensions(), (200, 160));
     assert_eq!(mask.get_pixel(0, 0).0[0], 0, "the haze dropped");
@@ -236,7 +236,7 @@ fn export_goes_into_a_named_cutout_library() {
     assert_eq!(listing(&library), [".zyme-library.json", "cat-20261110-140000.png"], "made, and recorded in");
     let from = root.join("cat.png").display().to_string();
     assert_eq!(sidecar(&library)["derived"]["cat-20261110-140000.png"]["from"], from.as_str());
-    assert!(!root.join("Zyme/Matte/cat-20261110-140000.png").exists(), "not the output folder");
+    assert!(!root.join("Matte/cat-20261110-140000.png").exists(), "not the output folder");
 }
 
 #[test]

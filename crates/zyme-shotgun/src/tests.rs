@@ -153,7 +153,7 @@ fn crops_take_what_the_hole_covers() {
 
 /// Shotgun joins io.json as `shotgun`; Import draws from its input, a
 /// `.zyme` flattened; nothing is written before Export, and Export writes
-/// the blast on screen into `~/Zyme/Shotgun`, sorted together.
+/// the blast on screen into `~/Shotgun`, sorted together.
 #[test]
 fn exports_the_blast_into_its_own_output_folder() {
     let (config, dir) = scratch("export");
@@ -161,7 +161,7 @@ fn exports_the_blast_into_its_own_output_folder() {
     assert!(error.is_none());
     let entry = &config.read().expect("read")[SLUG];
     assert_eq!(entry.input, Some(dir.join("Zyme")));
-    let output = dir.join("Zyme/Shotgun");
+    let output = dir.join("Shotgun");
     assert_eq!(entry.output, output);
     assert!(output.is_dir(), "joining makes the output folder");
 

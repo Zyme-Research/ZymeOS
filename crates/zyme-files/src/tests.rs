@@ -2322,12 +2322,10 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     config.join("promise", true).0.set_input(pics.clone()).expect("set");
     assert!(ui.ctx.panes.borrow_mut().follow_disk());
 
-    // ~/Zyme as a grid: pics carries Promise's `in`, its output `out`
-    // (named after the app); hovering a badge says whose it is.
+    // ~/Zyme as a grid: pics carries Promise's `in`; hovering a badge
+    // says whose it is.
     ui.ctx.act(|b| b.set_layout(true));
     assert_eq!(badges_of(&ui, "pics"), ("Input for Promise".to_owned(), String::new()));
-    assert_eq!(badges_of(&ui, "Promise"), (String::new(), "Output for Promise".to_owned()));
-    assert_eq!(badges_of(&ui, "Brush designer"), (String::new(), "Output for Brush designer".to_owned()));
     assert_eq!(badges_of(&ui, "cutouts"), Default::default());
     hover(&ui, "in badge");
     assert_eq!(ui.app.get_tip_text(), "Input for Promise");
@@ -2338,7 +2336,17 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     assert_eq!(badges_of(&ui, "pics"), ("Input for Promise".to_owned(), String::new()));
     hover(&ui, "in badge");
     assert_eq!(ui.app.get_tip_text(), "Input for Promise");
-    assert!(elsewhere(&ui).is_empty(), "everything's in ~/Zyme");
+    // The outputs are in Home, named after the app ([241]): `out` there,
+    // and listed under ELSEWHERE.
+    let outputs = [
+        ("Brush designer".to_owned(), String::new(), "Output for Brush designer".to_owned()),
+        ("Promise".to_owned(), String::new(), "Output for Promise".to_owned()),
+    ];
+    assert_eq!(elsewhere(&ui), outputs);
+    ui.ctx.act(|b| _ = b.open_dir(&home, true));
+    assert_eq!(badges_of(&ui, "Promise"), (String::new(), "Output for Promise".to_owned()));
+    assert_eq!(badges_of(&ui, "Brush designer"), (String::new(), "Output for Brush designer".to_owned()));
+    let [_, promise_out] = outputs;
 
     // With nothing selected, the inspector says the open folder's roles.
     ui.ctx.act(|b| _ = b.open_dir(&pics, true));
@@ -2375,14 +2383,17 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     assert_eq!(ui.app.get_error(), "");
     let entries = config.read().expect("read");
     assert_eq!(entries["promise"].input.as_deref(), Some(refs.as_path()));
-    assert_eq!(entries["promise"].output, zyme.join("Promise"), "only the input changed");
+    assert_eq!(entries["promise"].output, home.join("Promise"), "only the input changed");
     assert_eq!(badges_of(&ui, "refs"), ("Input for Promise".to_owned(), String::new()));
-    assert_eq!(elsewhere(&ui), [("refs".to_owned(), "Input for Promise".to_owned(), String::new())]);
+    assert_eq!(elsewhere(&ui)[1], ("refs".to_owned(), "Input for Promise".to_owned(), String::new()));
     // Its output too: one row, both badges.
     ui.app.invoke_use_as("output".into(), "brush-designer".into());
     assert_eq!(
         elsewhere(&ui),
-        [("refs".to_owned(), "Input for Promise".to_owned(), "Output for Brush designer".to_owned())]
+        [
+            ("refs".to_owned(), "Input for Promise".to_owned(), "Output for Brush designer".to_owned()),
+            promise_out.clone()
+        ]
     );
     // An app that takes no input can't be given one.
     ui.app.invoke_use_as("input".into(), "brush-designer".into());
@@ -2405,7 +2416,7 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
         .expect("change");
     assert!(ui.ctx.panes.borrow_mut().follow_disk());
     ui.ctx.with(|_| {});
-    assert!(elsewhere(&ui).is_empty());
+    assert_eq!(elsewhere(&ui), [promise_out]);
     assert_eq!(ui.app.get_info_inputs(), "");
     ui.ctx.act(|b| _ = b.open_dir(&zyme, true));
     assert_eq!(badges_of(&ui, "pics"), ("Input for Promise".to_owned(), String::new()));
@@ -2437,7 +2448,8 @@ fn roles_are_only_in_your_own_folders_and_never_in_the_pickers() {
         assert!(!ui.app.get_io_menu());
         assert!(!ui.app.get_info_io());
     }
-    assert_eq!(elsewhere(&ui).len(), 2);
+    // Both, and Brush designer's default output in Home.
+    assert_eq!(elsewhere(&ui).len(), 3);
     drop(ui);
 
     // A tag view: not a folder.
@@ -2466,7 +2478,7 @@ fn roles_are_only_in_your_own_folders_and_never_in_the_pickers() {
         panes.restyle();
     });
     assert!(ui.ctx.panes.borrow().active().roles.is_none());
-    assert_eq!(badges_of(&ui, "Promise"), Default::default());
+    assert_eq!(badges_of(&ui, "pics"), Default::default());
     assert!(!ui.app.get_io_menu());
     assert!(!ui.app.get_info_io());
 }

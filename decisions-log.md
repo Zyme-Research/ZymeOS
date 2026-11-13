@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-11-12 — Apps' default outputs move out of `~/Zyme` into Home
+
+*The author's ruling of 12 November 2026, built by [241] (#416). Default outputs at `~/Zyme/<App>` filled `~/Zyme`'s top level with app folders beside the author's own.*
+
+- **Revised [decided]: "Default outputs are `~/Zyme/<App>`"** (2026-11-03, [118], #178). **[decided]** **An app's default output is `~/<App>` in Home**, named as before (`~/Promise`, `~/Z`, `~/Brush designer`), made when the app joins. `~/Zyme` stays every app's default input. **Only defaults change:** an entry already in `io.json`, under `~/Zyme` or anywhere, keeps working as set, and no folder is moved, deleted or migrated. The input walk still skips every app's output, for outputs set inside `~/Zyme` by hand or left from before. → `crates/zyme-io/`, `CONTEXT.md` §4.7, `components.md`, `apps/files.md` and the apps' piece files
+
+---
+
 ## 2026-11-11 — Promise says when it commits; the desktop logo gets three looks
 
 *[231] (#398) and [234] (#401), ruminations from the author's notes of 11 November. Built by [236] (#404), [237] (#405) and [238] (#406).*

@@ -2736,7 +2736,7 @@ mod tests {
     fn save_opens_in_the_output_folder() {
         let (config, dir) = scratch("save");
         let (mut io, _) = config.join(SLUG, true);
-        assert_eq!(Piece::new(SIZE.0, SIZE.1).suggested(Some(&io.output())), dir.join("Zyme/Promise/untitled.zyme"));
+        assert_eq!(Piece::new(SIZE.0, SIZE.1).suggested(Some(&io.output())), dir.join("Promise/untitled.zyme"));
         io.set_output(dir.join("gone")).expect("set");
         assert_eq!(Some(io.output()), std::env::home_dir());
     }
@@ -2949,7 +2949,7 @@ mod tests {
         let written = job.run();
         studio.exported(written.clone());
         let path = written.expect("written");
-        assert_eq!(path, dir.join("Zyme/Promise/untitled-20261110-120000.png"));
+        assert_eq!(path, dir.join("Promise/untitled-20261110-120000.png"));
         assert_eq!(studio.status, "Exported untitled-20261110-120000.png");
         let png = image::open(&path).expect("a PNG").to_rgba8();
         assert_eq!(png.dimensions(), SIZE, "the whole canvas, untrimmed");
@@ -4003,7 +4003,7 @@ mod tests {
         let written = job.run();
         studio.exported(written.clone());
         let path = written.expect("written");
-        assert_eq!(path, dir.join("Zyme/Promise/test-20261110-120000.png"));
+        assert_eq!(path, dir.join("Promise/test-20261110-120000.png"));
         let png = image::open(&path).expect("a PNG").to_rgba8();
         assert_eq!(png.dimensions(), (200, 200), "the picture, trimmed");
         assert_eq!(png.get_pixel(0, 0).0, [0, 0, 255, 255]);

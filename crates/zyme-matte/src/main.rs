@@ -10,7 +10,7 @@
 //! Every picture (PNG, JPEG, WebP, or a `.zyme` piece, flattened) is written
 //! as a PNG with alpha, trimmed to its subject, into `--out`, a cutout
 //! library (`--library`, `~/Zyme/cutouts/<name>`), or Matte's output folder
-//! in `io.json` (`matte`, `~/Zyme/Matte`). Each part's source is
+//! in `io.json` (`matte`, `~/Matte`). Each part's source is
 //! recorded in that folder's `.zyme-library.json` (`derived`), so Files'
 //! lineage leads back to the picture it was cut from. `--run -` reads the
 //! files and folders from stdin, one a line. Each file written is printed
@@ -48,7 +48,7 @@ usage: zyme-matte                    open the window
 
 Cuts the subject out of every picture (PNG, JPEG, WebP, .zyme) and writes it
 as a PNG with alpha, trimmed to the subject, into --out or Matte's output
-folder (io.json, \"matte\"; ~/Zyme/Matte). Where each part came from
+folder (io.json, \"matte\"; ~/Matte). Where each part came from
 is recorded in the folder's .zyme-library.json, for Files' lineage.
 
   --run -           read the files and folders from stdin, one a line

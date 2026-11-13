@@ -2,7 +2,7 @@
 //! them (`zyme_io::config`), drawn as a node graph. One node per app, one per
 //! folder however many apps use it, and a hairline wire for each input
 //! (folder → app) and output (app → folder), so a chain like `~/Zyme` →
-//! Promise → `~/Zyme/Promise` → another app reads left to right.
+//! Promise → `~/Promise` → another app reads left to right.
 //!
 //! It only looks, for now: dragging a node moves it and dragging empty
 //! space pans, but nothing here writes `io.json`. Where nodes were put is
@@ -245,12 +245,13 @@ mod tests {
         assert_eq!(wires(&connections), ["Zyme → Promise", "Promise → Promise"]);
         let shown: Vec<_> =
             connections.nodes.iter().map(|node| (node.title.to_string(), node.detail.to_string())).collect();
-        assert_eq!(shown[1], ("Zyme".to_owned(), "~/Zyme".to_owned()));
+        assert_eq!(shown[1], ("Promise".to_owned(), "~/Promise".to_owned()), "folders sort by path");
+        assert_eq!(shown[2], ("Zyme".to_owned(), "~/Zyme".to_owned()));
         assert_eq!(connections.wires.row_count(), 2);
         // Left to right.
         let default = at(&connections, &NodeKey::Folder(scratch.dir.join("Zyme")));
         let promise = at(&connections, &NodeKey::App("promise".into()));
-        let output = at(&connections, &NodeKey::Folder(scratch.dir.join("Zyme/Promise")));
+        let output = at(&connections, &NodeKey::Folder(scratch.dir.join("Promise")));
         assert!(default.x < promise.x && promise.x < output.x);
 
         // Pointed elsewhere (as the library's "Use as input for"): the wire
@@ -259,7 +260,7 @@ mod tests {
         Watch::new(scratch.config.clone()).set("promise", Role::Input, refs.clone()).expect("set");
         connections.follow();
         assert_eq!(wires(&connections), ["Refs → Promise", "Promise → Promise"]);
-        // Folders sort by path: ~/Zyme/Promise, then ~/Zyme/Refs.
+        // Folders sort by path: ~/Promise, then ~/Zyme/Refs.
         assert!(connections.nodes.row_data(2).expect("Refs").missing);
         fs::create_dir_all(&refs).expect("make Refs");
         connections.follow();

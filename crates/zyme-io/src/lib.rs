@@ -5,9 +5,9 @@
 //! this is.
 //!
 //! Every input starts at `~/Zyme` itself ([`default_input`]) and every
-//! output at `~/Zyme/<App>`, the app's name ([`app_name`]): `~/Zyme/Z`,
-//! `~/Zyme/Promise` (`decisions-log.md`, 3 November 2026). Either can be
-//! pointed anywhere.
+//! output at `~/<App>`, the app's name ([`app_name`]) in Home beside
+//! `~/Zyme`: `~/Z`, `~/Promise` (`decisions-log.md`, 12 November 2026).
+//! Either can be pointed anywhere.
 //!
 //! The folder is read straight from disk on every draw, with no daemon and no
 //! index, so anything put in it is in the next draw. Its subfolders count

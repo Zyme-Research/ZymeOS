@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [241] #416 — Outputs: apps' default output folders move to ~/<App> in Home (2026-11-12)
+What: `zyme_io::Config::default_output` is now `~/<App>` (Home, beside `~/Zyme`) instead of `~/Zyme/<App>`; `~/Zyme` stays the default input. Entries already in `io.json` are kept as set and nothing is moved. Closes #416.
+Where: fix/241-outputs-in-home
+Choices:
+- Home is taken as `~/Zyme`'s parent (`Config::home().parent()`), so `Config::at`'s signature and every test's scratch layout (`<dir>/Zyme`) stay as they were; a `~/Zyme` with no parent keeps the output inside it.
+- Files' code is left as it is: ELSEWHERE already lists every `io.json` folder outside `~/Zyme`, so the default outputs now show there, each with its `out` badge, and on their rows in the Home listing (Home counts as your own folders). No new section or badge; its tests now expect them there.
+- New test `an_output_already_under_zyme_is_kept_and_nothing_is_moved`; the walk test now sets its outputs inside `~/Zyme` by hand, the case the skip rule still covers. Dependent apps' tests (Z, Promise, Shotgun, Matte, Connections) expect the new default.
+- zyme-io 0.9.0 -> 0.10.0; `decisions-log.md` 2026-11-12 records the ruling. Connections' graph and layout tests keep their explicit `~/Zyme/Promise` entries: they are given paths, not defaults.
+Files: crates/zyme-io/{Cargo.toml,src/config.rs,src/lib.rs}, crates/zyme-{z,promise,shotgun,matte,connections,viz,files}/…, Cargo.lock, CONTEXT.md, components.md, decisions-log.md, apps/{files,promise,z,shotgun,matte,viz,connections}.md, crates/zyme-matte/README.md, WORKLOG.md
+
 ## [242] #417 — Settings: the Background page becomes Background & Themes (2026-11-12)
 What: Settings' sidebar row and its page now read "Background & Themes", the page opening on BACKGROUND & THEMES over a hairline as every other page does; contents and order unchanged. Closes #417.
 Where: fix/242-background-and-themes

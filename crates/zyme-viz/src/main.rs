@@ -43,7 +43,7 @@ use zyme_io::{AppIo, Config};
 
 slint::include_modules!();
 
-/// Viz's entry in `io.json`: no input, `~/Zyme/Viz` for its boards.
+/// Viz's entry in `io.json`: no input, `~/Viz` for its boards.
 const SLUG: &str = "viz";
 
 /// What File ▸ Import… offers.
