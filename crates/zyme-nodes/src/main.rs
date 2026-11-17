@@ -22,11 +22,14 @@
 //! itself (`graph`) knows nothing of drawing.
 //!
 //! `io.json` is followed once a second through `zyme_io::Watch`, as
-//! Files does: a change made in Promise or Files shows within one.
+//! Files does: a change made in Promise or Files shows within one. On the
+//! same tick each folder's pictures are counted off the UI thread
+//! (`counts`), and a folder double-clicked opens in Files.
 
 slint::include_modules!();
 
 mod camera;
+mod counts;
 mod graph;
 mod layout;
 mod positions;
@@ -36,6 +39,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -44,6 +48,7 @@ use zyme_io::installed::{self, Declared};
 use zyme_io::{Config, Role, Watch};
 
 use camera::Camera;
+use counts::Counts;
 use graph::{Graph, Node, NodeKey, Port, Side, Wire};
 use layout::Point;
 use positions::Positions;
@@ -95,6 +100,8 @@ struct Nodes {
     /// Where nodes were put by hand, and the file that keeps them.
     saved: Positions,
     file: Option<PathBuf>,
+    /// Each real folder's pictures, counted off the UI thread.
+    counts: Counts,
     /// The node being dragged, put down if the graph changes under it.
     dragging: Option<usize>,
     /// The wire being drawn by hand, dropped if the graph changes under it.
@@ -121,6 +128,7 @@ impl Nodes {
             pinch_from: camera.zoom,
             saved,
             file,
+            counts: Counts::default(),
             dragging: None,
             flight: None,
             naming: None,
@@ -129,6 +137,7 @@ impl Nodes {
             flights: Rc::new(VecModel::default()),
         };
         view.rebuild();
+        view.counts.start(view.counted());
         view
     }
 
@@ -151,17 +160,78 @@ impl Nodes {
         self.points =
             self.graph.nodes.iter().zip(auto).map(|(node, auto)| self.saved.get(&node.key).unwrap_or(auto)).collect();
         let nodes: Vec<NodeView> =
-            self.graph.nodes.iter().zip(&self.points).map(|(node, &at)| node_view(node, at, Mark::None)).collect();
+            (0..self.graph.nodes.len()).filter_map(|index| self.view(index, Mark::None)).collect();
         self.nodes.set_vec(nodes);
         let wires: Vec<WireView> = self.graph.wires.iter().map(|wire| wire_view(&self.points, wire)).collect();
         self.wires.set_vec(wires);
     }
 
-    /// The one-second tick: `io.json` changed, or a folder came or went.
+    /// Node `index` as drawn, at its place, with its count.
+    fn view(&self, index: usize, mark: Mark) -> Option<NodeView> {
+        let (node, &at) = (self.graph.nodes.get(index)?, self.points.get(index)?);
+        let count = match &node.key {
+            NodeKey::Folder(path) if !node.missing && !node.possible => self.counts.get(path),
+            _ => None,
+        };
+        Some(node_view(node, at, mark, count))
+    }
+
+    /// The folders whose pictures are counted: the real ones, there on disk.
+    /// A possible or missing folder shows no count.
+    fn counted(&self) -> Vec<PathBuf> {
+        self.graph
+            .nodes
+            .iter()
+            .filter(|node| !node.missing && !node.possible)
+            .filter_map(|node| match &node.key {
+                NodeKey::Folder(path) => Some(path.clone()),
+                NodeKey::App(_) => None,
+            })
+            .collect()
+    }
+
+    /// The one-second tick: `io.json` changed, or a folder came or went;
+    /// the last count taken and the next started.
     fn follow(&mut self) {
         let changed = self.watch.as_mut().is_some_and(Watch::refresh);
         if changed || self.graph.missing_changed() {
             self.rebuild();
+        }
+        if self.counts.collect() {
+            self.recount_rows();
+        }
+        self.counts.start(self.counted());
+    }
+
+    /// The folders' rows redrawn with their counts, keeping any mark.
+    fn recount_rows(&self) {
+        for (index, node) in self.graph.nodes.iter().enumerate() {
+            if node.is_app() {
+                continue;
+            }
+            let Some(row) = self.nodes.row_data(index) else { continue };
+            let mark = if row.takes {
+                Mark::Takes
+            } else if row.refuses {
+                Mark::Refuses
+            } else {
+                Mark::None
+            };
+            if let Some(view) = self.view(index, mark) {
+                self.nodes.set_row_data(index, view);
+            }
+        }
+    }
+
+    /// Node `index` double-clicked: a folder that's there opens in Files.
+    /// A folder that isn't, or an app, does nothing.
+    fn open(&self, index: usize) {
+        let Some(NodeKey::Folder(folder)) = self.graph.nodes.get(index).map(|node| &node.key) else { return };
+        if !folder.is_dir() {
+            return;
+        }
+        if let Err(e) = open_in_files(folder) {
+            eprintln!("zyme-nodes: can't open {} in Files: {e}", folder.display());
         }
     }
 
@@ -170,11 +240,13 @@ impl Nodes {
     /// it stays under the hand.
     fn drag(&mut self, index: usize, dx: f32, dy: f32) {
         let (dx, dy) = self.camera.to_graph_distance(dx, dy);
-        let (Some(node), Some(at)) = (self.graph.nodes.get(index), self.points.get_mut(index)) else { return };
+        let Some(at) = self.points.get_mut(index) else { return };
         at.x += dx;
         at.y += dy;
         self.dragging = Some(index);
-        self.nodes.set_row_data(index, node_view(node, *at, Mark::None));
+        if let Some(view) = self.view(index, Mark::None) {
+            self.nodes.set_row_data(index, view);
+        }
         for (row, wire) in self.graph.wires.iter().enumerate() {
             if wire.from == index || wire.to == index {
                 self.wires.set_row_data(row, wire_view(&self.points, wire));
@@ -287,8 +359,8 @@ impl Nodes {
 
     fn mark(&self, index: Option<usize>, mark: Mark) {
         let Some(index) = index else { return };
-        if let (Some(node), Some(&at)) = (self.graph.nodes.get(index), self.points.get(index)) {
-            self.nodes.set_row_data(index, node_view(node, at, mark));
+        if let Some(view) = self.view(index, mark) {
+            self.nodes.set_row_data(index, view);
         }
     }
 
@@ -383,10 +455,33 @@ fn role_name(role: Role) -> &'static str {
     }
 }
 
-fn node_view(node: &Node, at: Point, mark: Mark) -> NodeView {
+/// `zyme-files` on `folder`, as the desktop's launcher opens it: the one
+/// beside this executable (`/usr/bin` when installed, `target/debug` in
+/// development), or else wherever `PATH` finds it. Waited for on a thread of
+/// its own, so it's never left a zombie.
+fn open_in_files(folder: &Path) -> io::Result<()> {
+    let name = format!("zyme-files{}", std::env::consts::EXE_SUFFIX);
+    let program = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(&name)))
+        .filter(|sibling| sibling.is_file())
+        .unwrap_or_else(|| PathBuf::from(name));
+    let mut child = Command::new(program).arg(folder).spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// A folder's count as its path line shows it: the number in full, as
+/// Files writes its counts ("1204"), or nothing.
+fn count_label(count: Option<usize>) -> String {
+    count.map(|n| n.to_string()).unwrap_or_default()
+}
+
+fn node_view(node: &Node, at: Point, mark: Mark, count: Option<usize>) -> NodeView {
     NodeView {
         title: node.title.as_str().into(),
         detail: node.detail.as_str().into(),
+        count: count_label(count).into(),
         x: at.x,
         y: at.y,
         is_app: node.is_app(),
@@ -479,6 +574,12 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_node_dragged(move |index, dx, dy| {
         if let Ok(index) = usize::try_from(index) {
             c.borrow_mut().drag(index, dx, dy);
+        }
+    });
+    let c = Rc::clone(&view);
+    app.on_node_opened(move |index| {
+        if let Ok(index) = usize::try_from(index) {
+            c.borrow().open(index);
         }
     });
     let c = Rc::clone(&view);
@@ -938,6 +1039,49 @@ mod tests {
         assert!(view.nodes.row_data(promise).expect("promise").takes);
         assert_eq!(view.drop_wire(), None);
         assert_eq!(scratch.config.read().expect("io.json")["shotgun"].input, Some(scratch.dir.join("Promise")));
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    /// Each folder's row as (title, count), the count waited for.
+    fn counted(view: &mut Nodes) -> Vec<(String, String)> {
+        view.counts.finish();
+        view.recount_rows();
+        view.nodes
+            .iter()
+            .filter(|node| !node.is_app)
+            .map(|node| (node.title.to_string(), node.count.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn folders_show_their_pictures_and_follow_them() {
+        let scratch = Scratch::new("counts");
+        let _ = scratch.config.join("promise", true);
+        let zyme = scratch.dir.join("Zyme");
+        for name in ["a.png", "b.jpg", "notes.txt", ".dot.png"] {
+            fs::write(zyme.join(name), b"").expect("file");
+        }
+        let declared = |slug: &str, input| Declared { slug: slug.to_owned(), input, output: true };
+        let mut view = scratch.open_with(vec![declared("viz", false)]);
+        // ~/Promise is empty, ~/Viz only possible: no count.
+        let row = |title: &str, count: &str| (title.to_owned(), count.to_owned());
+        assert_eq!(counted(&mut view), [row("Promise", "0"), row("Viz", ""), row("Zyme", "2")]);
+
+        // A picture added shows on a later tick.
+        fs::write(zyme.join("c.webp"), b"").expect("file");
+        view.follow();
+        assert_eq!(counted(&mut view), [row("Promise", "0"), row("Viz", ""), row("Zyme", "3")]);
+
+        // Pointed at a folder that isn't there: missing, no count, and a
+        // double-click on it does nothing.
+        let refs = scratch.dir.join("Refs");
+        Watch::new(scratch.config.clone()).set("promise", Role::Input, refs.clone()).expect("set");
+        view.follow();
+        assert_eq!(counted(&mut view), [row("Promise", "0"), row("Refs", ""), row("Viz", "")]);
+        let missing = index(&view, &NodeKey::Folder(refs.clone()));
+        assert!(view.nodes.row_data(missing).expect("Refs").missing);
+        view.open(missing);
+        assert!(!refs.exists(), "nothing made, nothing opened");
         let _ = fs::remove_dir_all(&scratch.dir);
     }
 

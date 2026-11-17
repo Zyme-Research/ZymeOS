@@ -7179,7 +7179,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-nodes"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "dirs",
  "serde",
@@ -7190,6 +7190,7 @@ dependencies = [
  "zyme-canvas",
  "zyme-filing",
  "zyme-io",
+ "zyme-thumbs",
 ]
 
 [[package]]

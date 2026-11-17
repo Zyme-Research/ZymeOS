@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [259] #440 — Nodes: a folder node opens in Files and shows its picture count (2026-11-17)
+What: A double-click on a folder node opens it in Files (a missing one does nothing), and each real folder shows its picture count at the end of its path line, counted off the UI thread and followed on the one-second tick. Closes #440.
+Where: fix/259-nodes-folder-open-count
+Choices:
+- Counted as Files' FOLDER heading counts: entries directly in the folder, no dot files or folders, what `zyme_thumbs::can_thumbnail` takes (`zyme-thumbs` a new dependency, already in the tree through `zyme-filing`). Read through `listing::read`; a folder is recounted only when its `listing::Stamp` changes.
+- Refresh: each one-second tick takes the last finished count and starts the next on its own thread if none is under way (`src/counts.rs`), so an added picture shows within about two seconds. No watcher, as Files and the desktop poll.
+- Written as a bare number in full ("1204"), right-aligned on the path line in its mono `text-xs` `Theme.muted`: "12 pictures" doesn't fit beside a path in 152px. It hides with the path below 70%, being the same type.
+- Files is started as `zyme-files <folder>`, found beside Nodes' executable or on `PATH` (as `zyme_app`'s picker finds it), kept local rather than adding API to `zyme-app`; the child is waited on by a thread so it never lingers as a zombie.
+- Double-click is the node's own TouchArea `double-clicked`, so drags, port wires, middle and Space pans are untouched. `zyme-nodes` 0.6.0 → 0.7.0.
+Files: crates/zyme-nodes/src/{counts,main}.rs, crates/zyme-nodes/ui/app.slint, crates/zyme-nodes/Cargo.toml, Cargo.lock, apps/nodes.md, components.md
+
 ## [258] #439 — Nodes: zoom and pan (2026-11-17)
 What: Nodes gets a camera: Ctrl + wheel or a pinch zooms to the cursor, a plain wheel, empty-space drag, middle drag or Space + drag pans, `0` / View ▸ Fit the graph frames it; nodes drag and wires drop at any zoom, folder paths hide below 70%, and the view is kept in `nodes.json`. Closes #439.
 Where: feature/258-nodes-zoom-pan

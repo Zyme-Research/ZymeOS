@@ -19,6 +19,9 @@ export struct NodeView {
     title: string,
     // A folder's path, under its name; empty for an app.
     detail: string,
+    // A folder's pictures, at the path line's end; empty for an app, a
+    // missing or possible folder, or one not counted yet.
+    count: string,
     x: length,
     y: length,
     is-app: bool,
@@ -106,6 +109,8 @@ component NodeBox inherits Rectangle {
     // Moved by this much under the pointer since the last report.
     callback dragged(dx: length, dy: length);
     callback dropped();
+    // Double-clicked: a folder opens in Files.
+    callback opened();
     callback port-pressed(right: bool);
     callback port-moved(dx: length, dy: length);
     callback port-released();
@@ -133,6 +138,9 @@ component NodeBox inherits Rectangle {
                 root.hand-moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
+        // A drag between the two clicks still moves the node; the second
+        // let-go puts it down before this comes.
+        double-clicked => { root.opened(); }
         pointer-event(event) => {
             if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
                 root.dropped();
@@ -168,12 +176,25 @@ component NodeBox inherits Rectangle {
             color: root.node.missing ? Theme.alarm : root.node.possible ? Theme.muted : Theme.ink;
             overflow: elide;
         }
-        if root.paths: Text {
-            text: root.node.detail;
-            font-family: Theme.mono;
-            font-size: Theme.text-xs * root.zoom;
-            color: root.node.missing ? Theme.alarm : Theme.muted;
-            overflow: elide;
+        // The path, and the count at its end in the same quiet type; both
+        // hide where they can't be read.
+        if root.paths: HorizontalLayout {
+            spacing: 8px * root.zoom;
+            Text {
+                horizontal-stretch: 1;
+                text: root.node.detail;
+                font-family: Theme.mono;
+                font-size: Theme.text-xs * root.zoom;
+                color: root.node.missing ? Theme.alarm : Theme.muted;
+                overflow: elide;
+            }
+            if root.node.count != "": Text {
+                horizontal-stretch: 0;
+                text: root.node.count;
+                font-family: Theme.mono;
+                font-size: Theme.text-xs * root.zoom;
+                color: Theme.muted;
+            }
         }
     }
 
@@ -244,6 +265,7 @@ export component App inherits AppWindow {
 
     callback node-dragged(index: int, dx: length, dy: length);
     callback node-dropped(index: int);
+    callback node-opened(index: int);
     // A wire pressed out of a node's port, the pointer's offset from there,
     // and let go of: Rust works out where it landed.
     callback wire-started(index: int, right: bool);
@@ -457,6 +479,7 @@ export component App inherits AppWindow {
                         paths: root.paths;
                         dragged(dx, dy) => { root.node-dragged(index, dx, dy); }
                         dropped => { root.node-dropped(index); }
+                        opened => { root.node-opened(index); }
                         port-pressed(right) => { root.wire-started(index, right); }
                         port-moved(dx, dy) => { root.wire-moved(dx, dy); }
                         port-released => { root.wire-dropped(); }
