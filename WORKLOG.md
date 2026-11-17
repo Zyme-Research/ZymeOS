@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [257] #438 — Nodes: wiring by hand, written as the wire is dropped (2026-11-17)
+What: Nodes is editable: a wire dragged out of a port onto a folder, another app or empty space (a new folder, named in a strip, made in Home) writes `io.json` as it is let go, through `Watch::set`; wiring a possible app commits it, and refused wires snap back. Closes #438.
+Where: feature/257-nodes-wiring
+Choices:
+- Look: the wire in flight is a hairline cubic in `Theme.ink` from port to pointer, over the nodes; a node under it that would take the wire gets an ink border, one that would refuse it an alarm border; ports show a crosshair. No Ctrl+Z: no other view onto `io.json` undoes, and a wire is redrawn as easily.
+- Name prompt: Files' own strip under the toolbar ("NEW FOLDER for Promise's output, in Home", `ZField` prefilled "New folder", create / cancel), names checked by `zyme_filing::ops::check_name` (new dependency); a bad name or refused folder keeps the question with the reason in the alarm hue. A name already in Home is wired to as it is, and the new folder is placed where the wire was let go of.
+- Beyond the Spec's kinds: an app's input dropped on another app reads that app's output (the Done-when gesture), and a folder's port dropped on an app is the reverse of app → folder. Dropping on an app's box counts as its matching port. Folder → folder is refused; let go over its own node is nothing.
+- The folder wired to is made if missing for every wire, not only when committing a possible app, so a hand-drawn wire never draws a fresh alarm. A possible app is committed with two writes: its default entry (`Config::change`), then `Watch::set`.
+- Pointer shape for [258]: ports report the offset from where they were pressed; Rust converts to graph coordinates and hit-tests (`layout::hit`). A graph change on the tick mid-wire drops the wire. `zyme-nodes` 0.4.0 → 0.5.0.
+Files: crates/zyme-nodes/src/{wiring,main,layout,graph}.rs, crates/zyme-nodes/ui/app.slint, crates/zyme-nodes/Cargo.toml, Cargo.lock, apps/nodes.md, components.md
+
 ## [256] #437 — Nodes: every installed app shown with its possible inputs and outputs (2026-11-17)
 What: Apps declare their folders in their `.desktop` files, and Nodes shows every installed app that declares one; an app not in `io.json` is a possible node, drawn fainter and wired to its default folders, and nothing is written until it joins. Closes #437.
 Where: feature/256-nodes-possible-apps

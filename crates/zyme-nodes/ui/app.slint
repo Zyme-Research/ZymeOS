@@ -1,13 +1,14 @@
 // Nodes: every app's input and output folders (io.json) as a node
 // graph, with every installed app that declares folders but hasn't joined
 // drawn as possible: fainter, in the quieter tokens. Apps and folders are boxes, wires hairline curves from a node's
-// right-hand port to the next one's left. Rust lays the graph out and keeps
-// where nodes were put; this file only draws it and reports the pointer:
-// a node dragged, a node let go, empty space dragged to pan.
+// right-hand port to the next one's left. Rust lays the graph out, keeps
+// where nodes were put and decides what a wire drawn by hand means; this
+// file only draws it and reports the pointer: a node dragged, a node let go,
+// empty space dragged to pan, a wire pressed out of a port, moved and let go.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton } from "@zyme/controls.slint";
+import { ZButton, ZField } from "@zyme/controls.slint";
 
 // A node, at its place in the graph (before the pan).
 export struct NodeView {
@@ -26,6 +27,10 @@ export struct NodeView {
     // An app not in io.json yet, or a folder only such apps would use that
     // isn't there: drawn fainter (no wash, line border, muted text and ports).
     possible: bool,
+    // Under a wire in flight: it would take it (ink border) or refuse it
+    // (alarm border, and the wire snaps back if let go of).
+    takes: bool,
+    refuses: bool,
 }
 
 // A wire: a cubic from port to port, as path commands inside its own box.
@@ -40,11 +45,14 @@ export struct WireView {
 }
 
 // A port: a small hollow circle on a node's edge, and a hit target of its
-// own, so wiring by hand can start from one later. View-only for now.
+// own: a wire is drawn out of it by hand. It reports the pointer's offset
+// from where it was pressed; Rust knows where the port is in the graph.
 component Port inherits Rectangle {
     in property <bool> missing;
     in property <bool> possible;
     callback pressed();
+    callback moved(dx: length, dy: length);
+    callback released();
 
     width: 9px;
     height: 9px;
@@ -54,9 +62,19 @@ component Port inherits Rectangle {
     border-color: root.missing ? Theme.alarm : root.possible ? Theme.muted : Theme.ink;
 
     TouchArea {
+        mouse-cursor: MouseCursor.crosshair;
         pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                root.pressed();
+            if event.button == PointerEventButton.left {
+                if event.kind == PointerEventKind.down {
+                    root.pressed();
+                } else if event.kind == PointerEventKind.up {
+                    root.released();
+                }
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.moved(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
             }
         }
     }
@@ -68,13 +86,16 @@ component NodeBox inherits Rectangle {
     callback dragged(dx: length, dy: length);
     callback dropped();
     callback port-pressed(right: bool);
+    callback port-moved(dx: length, dy: length);
+    callback port-released();
 
     background: Theme.ground;
 
     Rectangle {
         background: root.node.is-app && !root.node.possible ? Theme.wash : transparent;
         border-width: Theme.hairline;
-        border-color: root.node.missing ? Theme.alarm : (touch.pressed ? Theme.ink : Theme.line);
+        border-color: root.node.missing || root.node.refuses ? Theme.alarm
+            : (touch.pressed || root.node.takes ? Theme.ink : Theme.line);
     }
 
     // Moving the node moves this too, so each report is the step since the last.
@@ -129,6 +150,8 @@ component NodeBox inherits Rectangle {
         missing: root.node.missing;
         possible: root.node.possible;
         pressed => { root.port-pressed(false); }
+        moved(dx, dy) => { root.port-moved(dx, dy); }
+        released => { root.port-released(); }
     }
     if root.node.outlet: Port {
         x: parent.width - self.width / 2;
@@ -136,6 +159,8 @@ component NodeBox inherits Rectangle {
         missing: root.node.missing;
         possible: root.node.possible;
         pressed => { root.port-pressed(true); }
+        moved(dx, dy) => { root.port-moved(dx, dy); }
+        released => { root.port-released(); }
     }
 }
 
@@ -146,6 +171,14 @@ export component App inherits AppWindow {
 
     in property <[NodeView]> nodes;
     in property <[WireView]> wires;
+    // The wire being drawn by hand, port to pointer: none, or one.
+    in property <[WireView]> flight;
+    // A wire let go of over empty space asks its new folder's name, in a
+    // strip under the toolbar as Files asks: what it's for ("Promise's
+    // output"), or "" when not asking.
+    in property <string> naming;
+    in-out property <string> naming-text;
+    in property <string> naming-error;
     in property <length> node-width;
     in property <length> node-height;
     // Where the graph's origin is in the canvas: dragging empty space moves it.
@@ -156,8 +189,13 @@ export component App inherits AppWindow {
 
     callback node-dragged(index: int, dx: length, dy: length);
     callback node-dropped(index: int);
-    // A port pressed: where wiring by hand will start. Unused while view-only.
-    callback port-pressed(index: int, right: bool);
+    // A wire pressed out of a node's port, the pointer's offset from there,
+    // and let go of: Rust works out where it landed.
+    callback wire-started(index: int, right: bool);
+    callback wire-moved(dx: length, dy: length);
+    callback wire-dropped();
+    callback name-accepted(string);
+    callback name-cancelled();
     callback rearrange();
 
     VerticalLayout {
@@ -190,6 +228,48 @@ export component App inherits AppWindow {
         }
 
         Rectangle { height: Theme.hairline; background: Theme.line; }
+
+        // Asks for the new folder's name in a fixed place; nothing floats.
+        if root.naming != "": VerticalLayout {
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+
+                Text {
+                    text: "NEW FOLDER";
+                    font-size: Theme.text-xs;
+                    letter-spacing: Theme.tracking-label;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.naming-error != "" ? root.naming-error : "for " + root.naming + ", in Home";
+                    font-size: Theme.text-base;
+                    color: root.naming-error != "" ? Theme.alarm : Theme.muted;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    ZField {
+                        text <=> root.naming-text;
+                        init => { self.focus-input(); }
+                        accepted(text) => { root.name-accepted(text); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton { text: "create"; clicked => { root.name-accepted(root.naming-text); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton { text: "cancel"; clicked => { root.name-cancelled(); } }
+                }
+            }
+            Rectangle { height: Theme.hairline; background: Theme.line; }
+        }
 
         Rectangle {
             vertical-stretch: 1;
@@ -233,7 +313,24 @@ export component App inherits AppWindow {
                 node: node;
                 dragged(dx, dy) => { root.node-dragged(index, dx, dy); }
                 dropped => { root.node-dropped(index); }
-                port-pressed(right) => { root.port-pressed(index, right); }
+                port-pressed(right) => { root.wire-started(index, right); }
+                port-moved(dx, dy) => { root.wire-moved(dx, dy); }
+                port-released => { root.wire-dropped(); }
+            }
+
+            // Over the nodes, so it's seen wherever the pointer is.
+            for wire in root.flight: Path {
+                x: root.pan-x + wire.x;
+                y: root.pan-y + wire.y;
+                width: wire.width;
+                height: wire.height;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: self.width / 1px;
+                viewbox-height: self.height / 1px;
+                commands: wire.commands;
+                stroke: Theme.ink;
+                stroke-width: Theme.hairline;
             }
 
             if root.nodes.length == 0: Text {

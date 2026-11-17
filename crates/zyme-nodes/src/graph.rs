@@ -12,8 +12,8 @@
 //!
 //! Wires leave a node by its right-hand port and arrive at the next one's
 //! left-hand port. Ports are named things here ([`Port`]) rather than just
-//! where a wire happens to end, so wiring by hand can later start from one
-//! and end on a folder: a wire knows which app and which of its folders
+//! where a wire happens to end, so a wire drawn by hand starts from one
+//! (`crate::wiring`): a wire knows which app and which of its folders
 //! ([`Role`]) it stands for, which is all `zyme_io::Watch::set` needs.
 
 use std::collections::BTreeMap;

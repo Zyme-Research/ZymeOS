@@ -167,10 +167,27 @@ pub struct Curve {
     pub commands: String,
 }
 
+/// How far past a node's edge a pointer still counts as over it: a port
+/// sticks out by half its width.
+pub const PORT_REACH: f32 = 8.0;
+
+/// The node under `at`, the topmost (last drawn) where they overlap: where
+/// a wire in flight would land.
+pub fn hit(points: &[Point], at: Point) -> Option<usize> {
+    points.iter().rposition(|node| {
+        (node.x - PORT_REACH..=node.x + NODE_WIDTH + PORT_REACH).contains(&at.x)
+            && (node.y..=node.y + NODE_HEIGHT).contains(&at.y)
+    })
+}
+
 /// The curve between `start` and `end` on nodes placed at `points`.
 pub fn curve(points: &[Point], start: Port, end: Port) -> Curve {
-    let from = port_point(points[start.node], start.side);
-    let to = port_point(points[end.node], end.side);
+    curve_between(port_point(points[start.node], start.side), port_point(points[end.node], end.side))
+}
+
+/// The curve leaving `from` rightwards and arriving at `to` from the left:
+/// between two ports, or a wire in flight between a port and the pointer.
+pub fn curve_between(from: Point, to: Point) -> Curve {
     // Bends at least a little even when the ends are close or the wire runs
     // backwards (a broken cycle, or a node dragged past another).
     let pull = ((to.x - from.x).abs() / 2.0).max(48.0);
@@ -271,6 +288,16 @@ mod tests {
         assert_eq!(order, [0, 1, 2, 3, 4, 5]);
         assert_eq!(column_of(&graph, &layers, app("d")), 1);
         assert_eq!(arrange(&graph).len(), graph.nodes.len());
+    }
+
+    #[test]
+    fn a_pointer_hits_the_topmost_node_ports_included() {
+        let points = [Point { x: 0.0, y: 0.0 }, Point { x: 100.0, y: 20.0 }];
+        assert_eq!(hit(&points, Point { x: 10.0, y: 10.0 }), Some(0));
+        assert_eq!(hit(&points, Point { x: 120.0, y: 30.0 }), Some(1), "the later one is drawn on top");
+        assert_eq!(hit(&points, Point { x: -6.0, y: NODE_HEIGHT / 2.0 }), Some(0), "on its left port");
+        assert_eq!(hit(&points, Point { x: 10.0, y: NODE_HEIGHT + 1.0 }), None);
+        assert_eq!(hit(&points, Point { x: 500.0, y: 10.0 }), None);
     }
 
     #[test]
