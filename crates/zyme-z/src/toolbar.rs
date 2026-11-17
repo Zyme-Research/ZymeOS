@@ -75,6 +75,12 @@ impl Slot {
         }
     }
 
+    /// Its documentation entry ([265]): `z/blur`, a page in `docs/z/`.
+    /// Select's one page covers every kind.
+    pub fn docs(self) -> String {
+        format!("{}/{}", crate::SLUG, self.id())
+    }
+
     /// The slot a tool sits in.
     pub fn of(tool: Kind) -> Slot {
         if select::holds(tool) { Slot::Select } else { Slot::Tool(tool) }

@@ -125,6 +125,12 @@ impl Tool {
         }
     }
 
+    /// Its documentation entry ([265]): `promise/blur`, a page in
+    /// `docs/promise/`. Select's one page covers every kind.
+    pub fn docs(self) -> String {
+        format!("{}/{}", crate::SLUG, self.id())
+    }
+
     /// The tool stored as `id`, if there still is one.
     pub fn from_id(id: &str) -> Option<Tool> {
         Tool::ALL.into_iter().find(|tool| tool.id() == id)

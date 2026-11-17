@@ -72,7 +72,7 @@
 import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZSizeSheet, SizePreset, ZToolbarList, ToolbarRow, ZBrushesMenu, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZDocsMenu, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZSizeSheet, SizePreset, ZToolbarList, ToolbarRow, ZBrushesMenu, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
 // A tool in the settings panel's TOOLBAR list ([105]), shared with Promise;
 // and the size sheet's presets ([223]), filled from Rust.
 export { ToolbarRow, ShapeTile, SizePreset }
@@ -85,13 +85,15 @@ export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
 // `tool-chosen` takes, wherever the settings put it on the bar ([105]).
 // `group` is the Select slot ([166]), -1 for `index`: a click takes it up
 // at its kind last used (`select-face`); the kind is chosen on the options
-// bar.
+// bar. `docs` is its documentation entry ([265], `z/blur`), which its
+// right-click offers.
 export struct ToolButton {
     index: int,
     name: string,
     key: string,
     active: bool,
     group: bool,
+    docs: string,
 }
 
 // Top first. `thumb` is the layer's pixels; `mask-thumb` its mask, if it
@@ -356,6 +358,8 @@ component ToolTile inherits Rectangle {
     in property <ToolButton> tool;
     out property <bool> hovered: touch.has-hover;
     callback clicked();
+    // A right-click, at its point in the window ([265]).
+    callback menu(length, length);
 
     height: 56px;
     border-width: Theme.hairline;
@@ -387,6 +391,11 @@ component ToolTile inherits Rectangle {
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -607,6 +616,9 @@ export component App inherits AppWindow {
 
     // A tool on the bar, by its place in `tools::ALL` (`ToolButton.index`).
     callback tool-chosen(int);
+    // A tool's right-click ▸ Show documentation ([265]): Docs at its entry
+    // (`zyme_app::docs::show`).
+    callback show-docs(string);
     // The Select tool ([166]): every kind for the options bar's dropdown,
     // the id of the kind last used (the slot's click), the name of the one
     // in hand ("" with another tool), and a kind picked, by id (Rust's
@@ -1353,6 +1365,12 @@ export component App inherits AppWindow {
                                 root.tool-chosen(tool.index);
                             }
                             keys.focus();
+                        }
+                        // Its own page in Docs ([265]); Select's covers
+                        // every kind.
+                        menu(x, y) => {
+                            root.hover-name = "";
+                            docs-menu.open(tool.docs, x, y);
                         }
                         changed hovered => { root.hover(self.hovered, tool.name + " — " + tool.key, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
                     }
@@ -2111,6 +2129,15 @@ export component App inherits AppWindow {
             items: root.canvas-items;
             closed => { keys.focus(); }
             chosen(id) => { root.menu-chosen(id); }
+        }
+        // A tool tile's right-click ([265]): Show documentation alone.
+        docs-menu := ZDocsMenu {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            closed => { keys.focus(); }
+            show(entry) => { root.show-docs(entry); }
         }
 
         // The menu bar: tier 3 ([119], [120]), every command with its key.

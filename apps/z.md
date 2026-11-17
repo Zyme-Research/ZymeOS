@@ -4,7 +4,7 @@ status: building
 priority: P1
 constraint: depth
 platforms: linux, mac, windows
-connects: [app-feel, file-format, brush-format, promise, io, app-template]
+connects: [app-feel, file-format, brush-format, promise, io, app-template, docs]
 updated: 2026-11-17
 ---
 
@@ -127,6 +127,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **Pasting a picture copied in Files** ([250]): a picture copied (or cut) in Files or on the desktop, on any workspace, pastes into Z by **Mod + V**, **Edit ▸ Paste** and the canvas's right-click **Paste**. It lands as a dropped one does: a new layer above the current one, fitted within 65% of the canvas, several cascading, selected, one undo step; Mod + V and Edit ▸ Paste centre it on the view's centre, the right-click's Paste on the point right-clicked. **Paste takes whichever was copied last**: Z's copy keeps its time, the shared file clipboard (`zyme_filing::clipboard`) its file's modification time (`Clipboard::written`), and the newer wins; a copy in Files holding no pictures doesn't count, so Z's layers still paste. Copied files that aren't pictures by their extension (`clipboard::PICTURES`: PNG, JPEG, WebP, GIF, TIFF, BMP, `.zyme`) are skipped; a `.zyme` lands flattened, as a dropped one does. The files are only read, never moved, so a cut in Files stays a cut there. Paste greys when neither clipboard holds anything: the file clipboard is read again as a menu opens and on the one-second tick.
 - **The Keys sheet** (`?`) lists every binding in `src/keys.rs`, the mask's among them: P the Brush, X swapping its black and white, D resetting them, Mod + I inverting (on an adjustment layer, Hide all with the Brush in hand), `\` viewing it alone, all only while a mask is targeted.
 - **Settings…:** the input and output folders, and a TOOLBAR list that hides tools (their keys still work) and drags them into order, with Reset, kept by name in `z.json`.
+- **Show documentation** ([265]): a right-click on any tile of the tool bar opens `@zyme`'s `ZDocsMenu`, holding that one item, and choosing it starts Docs at the tool's own entry, `z/<the slot's stored name>` (`Slot::docs`: `z/move`, `z/blur`, … `z/shape`, and `z/brush` for the mask Brush). The Select slot has one page, `z/select`, covering every kind; its left click and the options bar's kind dropdown are as they were, and a right-click picks no tool. The pages are `crates/zyme-z/docs/z/`, one per tool (what it does, its options, its keys), linked from `z/index`; a test fails if any slot lacks one. A failure to start Docs says so on the status line. Pages for the menus and panels aren't written.
 
 ### Drag and drop
 
@@ -181,6 +182,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - Brush strokes by tile and on threads: no stall at the press, Smudge at 60 fps on a 4096² canvas (#305, [180], 0.44.0; `core/canvas.md`).
 - Brush tips from the Brush Designer's masks, picked from a Brushes menu, with Spacing, kept per tool (#316, [185], 0.45.0; `core/canvas.md`, `core/brush-format.md`).
 - Pictures copied in Files or on the desktop paste as layers, by Mod + V and the canvas's right-click; Paste takes whichever was copied last (#431, [250], 0.49.0).
+- Show documentation on a tool's right-click, and a Docs page for every tool (#446, [265], 0.50.0).
 
 ### Gaps
 
@@ -199,6 +201,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **Menus:** no New layer or Flip canvas; Clip to canvas is the only item with a check mark; narrow option sliders; the feather sheet has no live preview.
 - **Adjust:** Master only (no ranges, Colorize or presets); no number fields, no Auto, no legacy Brightness/Contrast.
 - **Adjustment layers:** three kinds only; no key to add one; Noise's Amount and the layer's Amount (its opacity) share a name; the cursor doesn't change on one, only the options bar says so; a mask's Disable on one isn't greyed (the effect then covers the canvas); Export layer as PNG on one writes nothing; a new one's mask is the selection, not a mask the current layer already has.
+- **Show documentation:** only the tool bar offers it; the menus, ADJUST, the layers and the options bar's controls have no page of their own. Not driven by hand: a headless window's right-click on the tiles was.
 - **Not driven by hand:** most of the above was checked by tests and short runs on Qt offscreen, not by hand under Wayfire (the author's desktop was live): the magnetic lasso, Quick, Shape, transforms, masks' thumbnails, layer order, several layers, merge, the tool bar list, drops, drag out, the menus, Adjust, and adjustment layers and renaming ([140]: the row's name field, its focus and Esc, not driven at all).
 
 ## 8. Connects to
@@ -210,3 +213,4 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **brush-format:** its mask shapes ([88]) and its brush tips ([185]) are `.zb` masks.
 - **io:** its input and output folders, as every app.
 - **app-template:** a canvas derivation may get its own template (`zbuild new --canvas`).
+- **docs:** `apps/docs.md`; each tool's page is a Docs entry, opened from its right-click ([265]).

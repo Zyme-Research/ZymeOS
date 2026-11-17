@@ -14,7 +14,7 @@ updated: 2026-11-17
 
 ## 1. Purpose
 
-**Documentation for people, opened from the thing itself.** An offline reader for the pages each package ships: what an app is for, how to start it, its keys. The right-click "Show documentation" item opens it at a thing's own page: on the start menu and the desktop's pieces since [264]; Z's and Promise's tools ([265]) and Files ([266]) follow.
+**Documentation for people, opened from the thing itself.** An offline reader for the pages each package ships: what an app is for, how to start it, its keys. The right-click "Show documentation" item opens it at a thing's own page: on the start menu and the desktop's pieces since [264], Z's and Promise's tools since [265]; Files ([266]) follows.
 
 ## 2. Decided
 

@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [265] #446 — Z and Promise: Show documentation on a tool's right-click (2026-11-17)
+What: Right-click any tile on Z's or Promise's tool bar: **Show documentation** opens Docs at that tool's entry (`z/<tool>`, `promise/<tool>`). A page per tool (what it does, its options, its keys; Promise's say what is permanent), linked from each app's index. Closes #446.
+Where: feature/265-tools-show-documentation
+Choices:
+- The tiles had no right-click before, so each app gets `@zyme`'s existing `ZDocsMenu` (no new control); `ToolButton` gains `docs`, and a right-click picks no tool. Left click, Q and the options bar's kind dropdown are unchanged.
+- Select's slot has one page (`z/select`, `promise/select`) covering every kind, not a page per kind: the kinds live in the options bar's dropdown, not on the tile. The mask Brush, on the bar only while a mask is targeted, gets `z/brush`.
+- Entry names are the slots' stored names (`Slot::docs`, `Tool::docs`: `<slug>/<id>`), so a page can't drift from the tool it names; a test per app checks every slot has its page on disk, and a headless-window test drives the right-click.
+- A failure to start Docs says so on the status line. The Keys sheets' Right-click row mentions it (Promise gains the row).
+- zyme-z 0.49.0 → 0.50.0, zyme-promise 0.27.0 → 0.28.0 (a new right-click).
+Files: crates/zyme-{z,promise}/ui/app.slint, crates/zyme-z/src/{main,toolbar,keys,tests}.rs, crates/zyme-promise/src/{main,tools,keys}.rs, crates/zyme-z/docs/z/, crates/zyme-promise/docs/promise/, apps/{z,promise,docs}.md, components.md
+
 ## [264] #445 — Start menu and desktop: Show documentation on right-click (2026-11-17)
 What: Right-click an app in the start menu (one with a page), the top bar, a workspace cell, the taskbar or the start-menu logo: **Show documentation** opens Docs at its entry. The shell ships `shell/` entries (index, top-bar, workspaces, taskbar, start-menu). Closes #445.
 Where: feature/264-shell-show-documentation

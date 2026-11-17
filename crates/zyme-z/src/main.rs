@@ -1914,6 +1914,7 @@ fn show(app: &App, studio: &mut Studio) {
                 key: tools::key(tool).into(),
                 active: tool == studio.canvas.tool(),
                 group: false,
+                docs: slot.docs().into(),
             },
             Slot::Select => ToolButton {
                 index: -1,
@@ -1921,6 +1922,7 @@ fn show(app: &App, studio: &mut Studio) {
                 key: slot.key().into(),
                 active: in_hand.is_some(),
                 group: true,
+                docs: slot.docs().into(),
             },
         })
         .collect();
@@ -2563,8 +2565,19 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
 /// `Studio::menu`; the feather sheet's Feather; and the Adjust section's
 /// values and release, and a row's `adj` badge.
 /// The tool bar: a tool's tile, and the Select slot and the options bar's
-/// dropdown of its kinds ([166]), which pick one by its `select::Member::id`.
+/// dropdown of its kinds ([166]), which pick one by its `select::Member::id`;
+/// and a tile's right-click ▸ Show documentation ([265]), Docs at its entry.
 fn wire_tools(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_show_docs(move |entry| {
+            let Err(e) = zyme_app::docs::show(&entry) else { return };
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.status = format!("Couldn't open Docs: {e}");
+            show(&app, &mut s);
+        });
+    }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(studio));
         app.on_tool_chosen(move |index| {

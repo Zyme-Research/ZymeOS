@@ -330,7 +330,10 @@ pub fn sheet() -> Vec<(String, String)> {
         row(&format!("{MOD}+S"), "Save"),
         row(&format!("{MOD}+Shift+S"), "Save As"),
         row("F10", "The menu bar: arrows move, Enter chooses, Esc closes"),
-        row("Right-click", "A layer row's Layer menu, a mask's, or the canvas's Select and Edit"),
+        row(
+            "Right-click",
+            "A tool's Show documentation, a layer row's Layer menu, a mask's, or the canvas's Select and Edit",
+        ),
         row("Esc", "Close a panel, or abandon a press that hasn't marked"),
         row("?", "These keys"),
     ]);

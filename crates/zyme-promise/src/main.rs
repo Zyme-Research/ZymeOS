@@ -1771,6 +1771,7 @@ fn show(app: &App, studio: &Studio) {
             name: tool.name().into(),
             key: tool.key().into(),
             active: tool == studio.canvas.tool().slot(),
+            docs: tool.docs().into(),
         })
         .collect();
     app.set_tools(ModelRc::new(VecModel::from(tools)));
@@ -2408,6 +2409,18 @@ fn main() -> Result<(), slint::PlatformError> {
         show_toolbar(&app, &s.toolbar);
     }
 
+    {
+        // A tile's right-click ▸ Show documentation ([265]): Docs at its
+        // entry.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_show_docs(move |entry| {
+            let Err(e) = zyme_app::docs::show(&entry) else { return };
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.status = format!("Couldn't open Docs: {e}");
+            show(&app, &s);
+        });
+    }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
         app.on_tool_chosen(move |index| {
@@ -4589,5 +4602,75 @@ mod tests {
         assert_eq!(app.get_commitment(), "Saved piece.zyme.");
         assert_eq!(line(&studio.borrow()).as_deref(), Some("Saved piece.zyme."));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// [265]: every tool on the bar has its own page in `docs/promise/`,
+    /// named by its stored name, Select's one page for every kind.
+    #[test]
+    fn every_tool_has_its_documentation_entry() {
+        for tool in Tool::ALL {
+            let entry = tool.docs();
+            assert!(entry.starts_with("promise/"), "{entry}");
+            assert!(zyme_app::docs::exists(&entry), "{} has no page at {entry}", tool.name());
+        }
+        for member in select::MEMBERS {
+            assert_eq!(Tool::Select(member).docs(), "promise/select", "{member:?}");
+        }
+    }
+
+    /// [265] in the window: a right-click on a tile offers Show
+    /// documentation alone, which asks for that tool's entry and closes;
+    /// Esc closes it asking nothing, and no tool is taken up.
+    #[test]
+    fn a_tools_right_click_shows_its_documentation() {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::LogicalPosition;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
+        let studio = studio_with_a_layer();
+        let asked = Rc::new(RefCell::new(Vec::<String>::new()));
+        {
+            let asked = Rc::clone(&asked);
+            app.on_show_docs(move |entry| asked.borrow_mut().push(entry.to_string()));
+        }
+        show(&app, &studio);
+        let middle = |found: ElementHandle| {
+            let (at, size) = (found.absolute_position(), found.size());
+            LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+        };
+        // A tile, apart from the menu bar's titles of the same name.
+        let tile = |label: &str| {
+            ElementHandle::find_by_accessible_label(&app, label)
+                .find(|element| element.size().height == 56.0)
+                .map(middle)
+                .unwrap_or_else(|| panic!("the {label} tile shows"))
+        };
+        let offered = || {
+            ElementHandle::find_by_accessible_label(&app, "Show documentation")
+                .find(|element| element.size().width > 0.0)
+                .map(middle)
+        };
+        let press = |position: LogicalPosition, button: PointerEventButton| {
+            app.window().dispatch_event(WindowEvent::PointerMoved { position });
+            app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+            app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+            slint::platform::update_timers_and_animations();
+        };
+
+        assert!(offered().is_none(), "closed at first");
+        for (name, entry) in [("Blur", "promise/blur"), ("Select", "promise/select"), ("Shape", "promise/shape")] {
+            press(tile(name), PointerEventButton::Right);
+            press(offered().unwrap_or_else(|| panic!("offered on {name}")), PointerEventButton::Left);
+            assert_eq!(asked.borrow().last().map(String::as_str), Some(entry), "{name}");
+            assert!(offered().is_none(), "choosing closes it");
+        }
+        press(tile("Warp"), PointerEventButton::Right);
+        assert!(offered().is_some());
+        app.window().dispatch_event(WindowEvent::KeyPressed { text: char::from(slint::platform::Key::Escape).into() });
+        assert!(offered().is_none());
+        assert_eq!(asked.borrow().len(), 3);
+        assert_eq!(studio.canvas.tool(), Tool::Move, "a right-click picks no tool");
     }
 }

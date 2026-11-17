@@ -45,7 +45,7 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZSizeSheet, SizePreset, ZSlider, ZJogStrip, ZToolbarList, ToolbarRow, ZBrushesMenu, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZDocsMenu, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZSizeSheet, SizePreset, ZSlider, ZJogStrip, ZToolbarList, ToolbarRow, ZBrushesMenu, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -55,12 +55,15 @@ export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
 export { ToolbarRow, ShapeTile, SizePreset }
 
 // A tool on the bar: its place in `Tool::ALL` (how a click names it,
-// wherever it sits on the bar), its name and key, and whether it's in hand.
+// wherever it sits on the bar), its name and key, whether it's in hand,
+// and its documentation entry ([265], `promise/blur`), which its
+// right-click offers.
 export struct ToolButton {
     index: int,
     name: string,
     key: string,
     active: bool,
+    docs: string,
 }
 
 component Label inherits Text {
@@ -122,6 +125,8 @@ component ToolTile inherits Rectangle {
     in property <ToolButton> tool;
     out property <bool> hovered: touch.has-hover;
     callback clicked();
+    // A right-click, at its point in the window ([265]).
+    callback menu(length, length);
 
     height: 56px;
     border-width: Theme.hairline;
@@ -152,6 +157,11 @@ component ToolTile inherits Rectangle {
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -367,6 +377,9 @@ export component App inherits AppWindow {
 
     // A tool on the bar, by its place in `Tool::ALL` (`ToolButton.index`).
     callback tool-chosen(int);
+    // A tool's right-click ▸ Show documentation ([265]): Docs at its entry
+    // (`zyme_app::docs::show`).
+    callback show-docs(string);
     // Every menu item, and the top bar's Save, by its id (`src/menus.rs`
     // reads them): the menus tier, and what the tests go through.
     callback menu-chosen(string);
@@ -748,6 +761,11 @@ export component App inherits AppWindow {
                     for tool in root.tools: ToolTile {
                         tool: tool;
                         clicked => { root.tool-chosen(tool.index); keys.focus(); }
+                        // Its own page in Docs ([265]).
+                        menu(x, y) => {
+                            root.hover-name = "";
+                            docs-menu.open(tool.docs, x, y);
+                        }
                         changed hovered => { root.hover(self.hovered, tool.name + " — " + tool.key, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
                     }
                 }
@@ -1059,6 +1077,16 @@ export component App inherits AppWindow {
             ];
             closed => { keys.focus(); }
             chosen(id) => { root.menu-chosen(id); }
+        }
+
+        // A tool tile's right-click ([265]): Show documentation alone.
+        docs-menu := ZDocsMenu {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            closed => { keys.focus(); }
+            show(entry) => { root.show-docs(entry); }
         }
 
         // Select's kinds ([208]), dropped from the options bar.

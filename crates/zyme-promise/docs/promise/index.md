@@ -13,7 +13,7 @@ You see the tools down the left, the canvas in the middle, the options bar along
 ## Using it
 
 - **Import** (`I`) draws a picture at random from your input folder into hand, committing the one there first. Pictures dropped on the canvas, or copied in [Files](files) and pasted, land in hand the same way.
-- The tools: Move (resize, turn, distort, flip), Blur, Noise, Erase, Smudge, Warp, Select and Shape. Select cuts: `Ctrl + X` lifts what is selected into hand.
+- The tools, each with its own page saying what it makes permanent: [Move](promise/move) (resize, turn, distort, flip), [Blur](promise/blur), [Noise](promise/noise), [Erase](promise/erase), [Smudge](promise/smudge), [Warp](promise/warp), [Select](promise/select) and [Shape](promise/shape). Select cuts: `Ctrl + X` lifts what is selected into hand. Right-click a tool and choose **Show documentation** to read its page.
 - **ADJUST** changes the hue, saturation, lightness, brightness and contrast of the picture in hand, or of the ground when nothing is in hand. It bakes in when you let go.
 - **Image ▸ Blur…, Noise… and Hue/Saturation…** apply to the whole canvas once, for good.
 - **Cut out subject** erases everything but the main subject of the picture in hand.

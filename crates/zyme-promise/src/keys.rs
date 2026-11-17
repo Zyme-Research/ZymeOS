@@ -316,6 +316,7 @@ pub fn sheet() -> Vec<(String, String)> {
         ),
         row("Enter", "In an Image sheet: apply it, baked into the ground for good"),
         row("F10", "The menu bar"),
+        row("Right-click", "A tool's Show documentation, or the canvas's Paste"),
         row(
             "Esc",
             "Close a panel, cancel an Image sheet, back out of an ADJUST drag, drop a placed shape, or abandon a press that hasn't marked",

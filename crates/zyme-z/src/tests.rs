@@ -3751,3 +3751,78 @@ fn the_menus_grey_paste_by_the_file_clipboard() {
     assert!(!app.get_can_paste(), "nothing to paste");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// [265]: every slot the bar can show, the mask Brush among them, has its
+/// own page in `docs/z/`, and the page is named by the slot's stored name.
+#[test]
+fn every_tool_has_its_documentation_entry() {
+    let slots = toolbar::default_order();
+    assert!(slots.contains(&Slot::Tool(Kind::Brush)) && slots.contains(&Slot::Select));
+    for slot in slots {
+        let entry = slot.docs();
+        assert!(entry.starts_with("z/"), "{entry}");
+        assert!(zyme_app::docs::exists(&entry), "{} has no page at {entry}", slot.name());
+    }
+    assert_eq!(Slot::Select.docs(), "z/select", "one page for every kind");
+}
+
+/// [265] in the window: a right-click on a tile offers Show documentation
+/// alone, which asks for that tool's entry and closes; Select's tile asks
+/// for `z/select` and its left click still takes up the kind last used.
+#[test]
+fn a_tools_right_click_shows_its_documentation() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(1600.0, 1000.0));
+    let studio = Rc::new(RefCell::new(studio_with_a_layer()));
+    wire_tools(&app, &studio);
+    let asked = Rc::new(RefCell::new(Vec::<String>::new()));
+    {
+        let asked = Rc::clone(&asked);
+        app.on_show_docs(move |entry| asked.borrow_mut().push(entry.to_string()));
+    }
+    show(&app, &mut studio.borrow_mut());
+    let middle = |found: ElementHandle| {
+        let (at, size) = (found.absolute_position(), found.size());
+        LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+    };
+    let shown = |label: &str| {
+        ElementHandle::find_by_accessible_label(&app, label).find(|element| element.size().width > 0.0).map(middle)
+    };
+    // A tile, apart from anything else of the same name.
+    let centre = |label: &str| {
+        ElementHandle::find_by_accessible_label(&app, label)
+            .find(|element| element.size().height == 56.0)
+            .map(middle)
+            .unwrap_or_else(|| panic!("the {label} tile shows"))
+    };
+    let press = |position: LogicalPosition, button: PointerEventButton| {
+        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+        app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        slint::platform::update_timers_and_animations();
+    };
+
+    assert!(shown("Show documentation").is_none(), "closed at first");
+    for (tile, entry) in [("Blur", "z/blur"), ("Select tool", "z/select"), ("Shape", "z/shape")] {
+        press(centre(tile), PointerEventButton::Right);
+        press(shown("Show documentation").unwrap_or_else(|| panic!("offered on {tile}")), PointerEventButton::Left);
+        assert_eq!(asked.borrow().last().map(String::as_str), Some(entry), "{tile}");
+        assert!(shown("Show documentation").is_none(), "choosing closes it");
+    }
+    assert_eq!(studio.borrow().canvas.tool(), Kind::Move, "a right-click picks no tool");
+
+    // Esc closes it, asking nothing.
+    press(centre("Warp"), PointerEventButton::Right);
+    assert!(shown("Show documentation").is_some());
+    app.window().dispatch_event(WindowEvent::KeyPressed { text: char::from(slint::platform::Key::Escape).into() });
+    assert!(shown("Show documentation").is_none());
+    assert_eq!(asked.borrow().len(), 3);
+
+    // Select's left click is as it was.
+    press(centre("Select tool"), PointerEventButton::Left);
+    assert_eq!(studio.borrow().member(), Some(Member::Quick));
+}
