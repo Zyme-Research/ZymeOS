@@ -6,6 +6,19 @@
 
 ---
 
+## 2026-11-16 — Names and commands move together; Nodes edits the wiring; our own editor; documentation from the thing itself
+
+*The author's rulings of 16 November 2026, from the ruminations [251] (#432), [252] (#433), [253] (#434) and [254] (#435). Built by [255]–[266].*
+
+- **[decided]** **An app's command is `zyme-<name>`, and the name and the command always correspond.** No short aliases or symlinks, and no display name apart from the slug. *Short names collide with Debian's (`look`), and a command that differs from the name is one more thing to learn.* So a rename is always a full rename (crate, binary, package, slug), cheap now and a migration after 1.0: **names are settled before the public 1.0.**
+- **[decided]** **Connections is Nodes** ([255], #436).
+- **Revised [decided]: "View-only first"** (`apps/connections.md`, 2026-10-22). **[decided]** **Nodes shows every installed app with its possible inputs and outputs, and edits the wiring:** a wire dragged and dropped writes `io.json` at once. Nothing is made on disk until an app is used or wired. *It is a node view of the file system, there to encourage chaining; a folder per app up front would fill Home with folders nobody used.*
+- **Revised [decided]: "The text editor is Debian's mousepad, packaged, not built"** ([113], #174). **[decided]** **Zyme builds its own plain-text editor, Write,** and mousepad leaves the image when it is in. *A simple thing, worth owning so the OS is coherent.*
+- **[decided]** **Documentation is opened from the thing itself:** "Show documentation" on right-click opens Docs, an offline reader app, at that thing's entry; entries are Markdown each package ships, written for people. *Borrowed from TouchDesigner's operator snippets.*
+- **Left open:** the stem player ([233], #400; leanings in its comments) and the second-monitor pass ([232], #399), which waits on hardware.
+
+---
+
 ## 2026-11-12 — Apps' default outputs move out of `~/Zyme` into Home
 
 *The author's ruling of 12 November 2026, built by [241] (#416). Default outputs at `~/Zyme/<App>` filled `~/Zyme`'s top level with app folders beside the author's own.*

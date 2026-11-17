@@ -12,6 +12,39 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [254] #435 — Short commands for every app (matte, z), matching the name people see (2026-11-16)
+What: Rumination, closed with a rule and no work: an app's command is `zyme-<name>`, always, and its name and command change together. No short aliases or symlinks.
+Where: closed-no-action
+Choices:
+- Short names collide with Debian's (`look` exists; `files`, `nodes` are generic), and shell aliases don't reach scripts or pipes.
+- A rename is therefore always a full rename (crate, binary, package, slug); names are settled before the public 1.0, after which saved names need migrations.
+Files: decisions-log.md
+
+## [253] #434 — Documentation: right-click anything ▸ Show documentation, opening a docs app at that entry (2026-11-16)
+What: Rumination. Documentation is opened from the thing itself: a reader app, Docs (`zyme-docs`), and Markdown entries each package ships under `/usr/share/zyme/docs/<app>/`, with "Show documentation" on right-click.
+Where: spawned #444 ([263]), #445 ([264]), #446 ([265]), #447 ([266])
+Choices:
+- Its own offline app, not a website; entries are written for people and are not the piece files.
+- First places: start-menu apps, the desktop's pieces, Z's and Promise's tools, Zyme's kinds of file.
+Files: decisions-log.md
+
+## [252] #433 — A text editor of our own, in the Zyme design, replacing mousepad (2026-11-16)
+What: Rumination. Zyme builds its own plain-text editor, Write (`zyme-write`), and mousepad leaves the image once it is in. Revises [113] (#174), which chose the package.
+Where: spawned #441 ([260]), #442 ([261]), #443 ([262])
+Choices:
+- First version: tabs, find and replace, line numbers, a word-wrap toggle.
+- Named Write, a verb like Look.
+Files: decisions-log.md
+
+## [251] #432 — Nodes: every app's possible inputs and outputs, wired by hand (2026-11-16)
+What: Rumination. Nodes (Connections renamed, [255]) shows every installed app with its possible ports before anything exists on disk, and becomes editable: a wire dragged and dropped writes `io.json` at once.
+Where: spawned #437 ([256]), #438 ([257]), #439 ([258]), #440 ([259])
+Choices:
+- Possible, made on commit: no folder or `io.json` entry until an app is used or wired. Not a folder per app up front.
+- App to app wires mean "read that app's output folder"; the folder node stays, since the graph mirrors the file system.
+- Also in: a new folder from the graph, zoom and pan, double-click opens in Files, picture counts. Relay ([50], #84) stays separate.
+Files: decisions-log.md
+
 ## [244] #419 — Settings: app windows partly transparent, every picture kept solid (2026-11-12)
 What: TRANSPARENCY gains a Windows slider (100 solid down to 50, `transparency.windows_opacity`, absent solid); every Zyme app follows it live through `zyme_app::transparency::follow`, `AppWindow` painted with `Theme.window-ground` on Qt's translucent window, while pictures (`@zyme`'s new `ZPicture`), canvases, menus and sheets stay solid. Closes #419.
 Where: feature/244-window-transparency
