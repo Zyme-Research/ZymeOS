@@ -304,7 +304,7 @@ Blender isn't a Zyme app. *It's a known quantity and integrates in interesting w
 ├── decisions-log.md        ← direction changes and author rulings, newest first
 ├── WHY-LEDGER.md           ← the author's private devlog (gitignored)
 ├── apps/                   ← per-app piece files
-│   ├── connections.md  files.md  look.md  promise.md
+│   ├── files.md  look.md  nodes.md  promise.md
 │   └── shotgun.md  viz.md  z.md
 ├── core/                   ← cross-cutting piece files
 │   ├── app-feel.md  brush-format.md  canvas.md  distro.md

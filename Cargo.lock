@@ -7067,19 +7067,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "zyme-connections"
-version = "0.2.0"
-dependencies = [
- "dirs",
- "serde",
- "serde_json",
- "slint",
- "slint-build",
- "zyme-app",
- "zyme-io",
-]
-
-[[package]]
 name = "zyme-files"
 version = "0.26.0"
 dependencies = [
@@ -7187,6 +7174,19 @@ dependencies = [
  "ureq",
  "zyme-app",
  "zyme-format",
+ "zyme-io",
+]
+
+[[package]]
+name = "zyme-nodes"
+version = "0.3.0"
+dependencies = [
+ "dirs",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "zyme-app",
  "zyme-io",
 ]
 

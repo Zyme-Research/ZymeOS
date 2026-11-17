@@ -68,7 +68,7 @@ updated: 2026-11-10
 
 ## 5. Ideas
 
-- Wiring an app's input and output by dragging a folder onto it, as Connections may later.
+- Wiring an app's input and output by dragging a folder onto it, as Nodes may later.
 - A typed path for those who want one, behind a key.
 
 ## 6. Research
@@ -118,7 +118,7 @@ updated: 2026-11-10
 
 ## 8. Connects to
 
-- **io-config:** a view onto `<config>/zyme/io.json`, beside each app's settings and Connections.
+- **io-config:** a view onto `<config>/zyme/io.json`, beside each app's settings and Nodes.
 - **thumbnails:** `zyme-thumbs`, the one cache, shared with the desktop.
 - **file-format:** `.zyme` and `.zb` are single files; lineage walks `derived_from`.
 - **shell:** the desktop uses `listing`, `ops`, `clipboard` and `opener` on `~/Desktop` (`core/shell.md`).

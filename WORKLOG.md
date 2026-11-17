@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [255] #436 — Connections is renamed Nodes (2026-11-17)
+What: Connections becomes Nodes throughout: crate, binary and package `zyme-nodes`, start-menu entry and window title Nodes, piece file `apps/nodes.md`; `zyme-desktop` depends on it, and the package Replaces and Conflicts `zyme-connections`. No behaviour changes, no alias. Closes #436.
+Where: fix/255-rename-nodes
+Choices:
+- Glyph `No`: the first two letters, as every app's glyph is (`Co` was), and no other app uses it.
+- Saved node positions start fresh: the settings file is `<config>/zyme/nodes.json` (named after the app, as `connections.json` was), and the old file isn't read, since only the author's machine has one and Re-arrange already gives the layout's places.
+- Versions: `zyme-nodes` 0.2.0 → 0.3.0 (its name, command and settings file changed); `zyme-desktop` 0.8.0 → 0.9.0, the minor bump its package-list changes have taken.
+- The `Connections` struct in `main.rs` is `Nodes`, and its local `connections` is `view`, so the code reads the same as the app's name.
+- History is left as written: WORKLOG entries, `WORKLOG-2026-10.md` and `decisions-log.md` keep "Connections"; `apps/nodes.md` names the old name once, with the swap.
+Files: crates/zyme-nodes/ (moved from crates/zyme-connections/: Cargo.toml, zyme-nodes.desktop, src/main.rs, src/positions.rs, ui/app.slint), Cargo.lock, build/meta/zyme-desktop/DEBIAN/control, apps/nodes.md (moved from apps/connections.md), apps/files.md, components.md, CONTEXT.md, crates/zyme-{io,files,settings,shotgun,matte}/ (comments), WORKLOG.md
+
 ## [250] #431 — Copy a picture in Files or on the desktop, paste it into a canvas (Z, Promise, Viz) (2026-11-17)
 What: Z, Promise and Viz paste pictures copied or cut in Files or on the desktop (the shared `zyme_filing::clipboard`, only read) by Mod + V, Edit ▸ Paste and the canvas's right-click Paste, landing as a drop does; Paste greys with nothing pastable. Closes #431.
 Where: feature/250-paste-copied-picture

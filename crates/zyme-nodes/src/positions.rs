@@ -1,4 +1,4 @@
-//! Where nodes were put by hand: `<config>/zyme/connections.json`, the app's
+//! Where nodes were put by hand: `<config>/zyme/nodes.json`, the app's
 //! own setting. Moving a node changes how the graph is drawn, never what it
 //! says, so this is never `io.json`.
 //!
@@ -32,9 +32,9 @@ pub struct Positions {
 }
 
 impl Positions {
-    /// The user's file: `<config>/zyme/connections.json`.
+    /// The user's file: `<config>/zyme/nodes.json`.
     pub fn path() -> Option<PathBuf> {
-        Some(dirs::config_dir()?.join("zyme").join("connections.json"))
+        Some(dirs::config_dir()?.join("zyme").join("nodes.json"))
     }
 
     /// What `path` holds. None there, or one that can't be read, places
@@ -45,7 +45,7 @@ impl Positions {
             Ok(positions) => positions,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Positions::default(),
             Err(e) => {
-                eprintln!("zyme-connections: can't read {}: {e}", path.display());
+                eprintln!("zyme-nodes: can't read {}: {e}", path.display());
                 Positions::default()
             }
         }
@@ -94,9 +94,9 @@ mod tests {
 
     #[test]
     fn positions_round_trip() {
-        let dir = std::env::temp_dir().join(format!("zyme-connections-positions-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zyme-nodes-positions-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let path = dir.join("zyme/connections.json");
+        let path = dir.join("zyme/nodes.json");
         assert_eq!(Positions::load(&path), Positions::default(), "none yet");
 
         let mut positions = Positions::default();

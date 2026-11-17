@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Connections
-Exec=zyme-connections
+Name=Nodes
+Exec=zyme-nodes
 Terminal=false
 Categories=Graphics;
-X-Zyme-Glyph=Co
+X-Zyme-Glyph=No

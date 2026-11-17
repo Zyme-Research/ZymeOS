@@ -11,7 +11,7 @@
 //! The library is portable: on macOS and Windows it just stores the file.
 //! Only `zyme-session` turns settings into a compositor's config. The
 //! Settings app (`src/main.rs`, the default `app` feature) is a view onto the
-//! file, as Files and Connections are onto `io.json`: each page writes its own
+//! file, as Files and Nodes are onto `io.json`: each page writes its own
 //! change and follows the rest.
 
 pub mod background;

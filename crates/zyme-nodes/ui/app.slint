@@ -1,4 +1,4 @@
-// Connections: every app's input and output folders (io.json) as a node
+// Nodes: every app's input and output folders (io.json) as a node
 // graph. Apps and folders are boxes, wires hairline curves from a node's
 // right-hand port to the next one's left. Rust lays the graph out and keeps
 // where nodes were put; this file only draws it and reports the pointer:
@@ -131,7 +131,7 @@ component NodeBox inherits Rectangle {
 }
 
 export component App inherits AppWindow {
-    title: "Connections";
+    title: "Nodes";
     preferred-width: 1040px;
     preferred-height: 600px;
 
@@ -159,7 +159,7 @@ export component App inherits AppWindow {
             spacing: 8px;
 
             Text {
-                text: "CONNECTIONS";
+                text: "NODES";
                 font-size: Theme.text-xs;
                 letter-spacing: Theme.tracking-label;
                 color: Theme.muted;

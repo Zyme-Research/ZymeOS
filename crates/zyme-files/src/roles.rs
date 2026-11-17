@@ -1,5 +1,5 @@
 //! Input and output folders: Files as a view onto `<config>/zyme/io.json`
-//! (`zyme_io::config`), beside an app's own settings and Connections, as
+//! (`zyme_io::config`), beside an app's own settings and Nodes, as
 //! the library was ([35]; `decisions-log.md`, 23 October 2026).
 //!
 //! A folder that's some app's input or output carries an `in` or `out`

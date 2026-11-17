@@ -426,7 +426,7 @@ fn window() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // A change made elsewhere (Files' menus, Connections, a rename followed)
+    // A change made elsewhere (Files' menus, Nodes, a rename followed)
     // shows within a second. One stat a second when nothing changed.
     let tick = slint::Timer::default();
     {

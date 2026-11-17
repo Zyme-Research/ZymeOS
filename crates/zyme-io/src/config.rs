@@ -1,7 +1,7 @@
 //! The central input/output config: `<config>/zyme/io.json`, one entry per
 //! app, naming the folder it draws from and the folder its Save opens in
 //! (`decisions-log.md`, 22 October 2026). The file is the only truth. An
-//! app's own settings, Files, Connections and a future node graph are views onto
+//! app's own settings, Files and Nodes (the node graph) are views onto
 //! it: each writes only its own change and follows the rest.
 //!
 //! ```json
@@ -331,7 +331,7 @@ impl AppIo {
 }
 
 /// Every app's entry, kept in step with the file: the view a tool that
-/// shows the whole config (Files' badges, Connections) reads. It
+/// shows the whole config (Files' badges, Nodes) reads. It
 /// writes one field of one app's entry at a time, read afresh, so whatever
 /// else changed meanwhile is kept.
 #[derive(Debug)]

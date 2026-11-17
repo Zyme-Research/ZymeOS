@@ -2436,7 +2436,7 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     assert!(ui.app.get_elsewhere().row_data(0).is_some_and(|place| place.current));
     assert_eq!(ui.app.get_info_inputs(), "Input for Promise");
 
-    // Changed elsewhere (Promise's settings, Connections): the next tick
+    // Changed elsewhere (Promise's settings, Nodes): the next tick
     // follows it, badges, section and all.
     let mut promise = config.join("promise", true).0;
     promise.set_input(pics.clone()).expect("set");
