@@ -1,17 +1,21 @@
-// Write: plain text, several files in one window as tabs ([260]).
+// Write: plain text, several files in one window as tabs ([260]), with find
+// and replace, line numbers and word wrap ([261]).
 //
 // The top bar has the WRITE mark, the menu bar's titles, the file's name (a
-// dot while changed) and Save; under it the tabs; then the text; along the
-// bottom the status line and how the file is written.
+// dot while changed) and Save; under it the tabs; then the text, its line
+// numbers in a gutter; then the find bar, while it's open; along the bottom
+// the status line and how the file is written.
 //
 // Each tab is a page of its own, a `TextInput` in a `Flickable`, made once
 // and kept while the tab is open (only the one shown is visible), so every
-// tab keeps its own undo, caret and scroll. Rust keeps the files; a page
-// reports each edit (`edited`), and the menu bar's Edit items reach the page
-// shown through `command` and `command-serial`.
+// tab keeps its own caret and scroll. Rust keeps the files and their undo; a
+// page reports each edit (`edited`), and the menu bar's Edit items and the
+// find bar reach the page shown through `command` and `command-serial`. What
+// changes the text from outside (undo, redo, replace) the page asks Rust for
+// (`act`) and takes the text it hands back.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 import { KeyRow } from "@zyme/canvas.slint";
-import { ZButton, ZMenuBar, ZCloseSheet, ZKeysSheet } from "@zyme/controls.slint";
+import { ZButton, ZField, ZMenuBar, ZCloseSheet, ZKeysSheet } from "@zyme/controls.slint";
 
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
@@ -24,6 +28,20 @@ export struct TabRow {
     path: string,
     changed: bool,
     text: string,
+    // Its lines, for the gutter (Rust keeps them in step with the text).
+    lines: [string],
+}
+
+// What `act` hands the page: a new text (`replaced`), and what to select
+// (`select`, UTF-8 byte offsets). `stay` leaves the keys where they are
+// (with the find bar), rather than with the text.
+export struct Change {
+    replaced: bool,
+    text: string,
+    select: bool,
+    start: int,
+    end: int,
+    stay: bool,
 }
 
 component Label inherits Text {
@@ -40,17 +58,31 @@ component HRule inherits Rectangle {
 
 // One tab's text. `keys` is offered every key first (the window's keys);
 // what it doesn't take, the text does.
+//
+// With `numbers`, a gutter down the left numbers each line once. Its rows
+// sit in the same `Flickable` as the text, so they scroll with it, and hold
+// still sideways (`x` against the scroll). With `wrap` a row is as tall as
+// its line wraps to: `TextInput` doesn't say where it wraps, so each row
+// measures its line in a hidden `Text` of the same font, width and wrap,
+// which the same backend lays out the same way.
 component Page inherits Rectangle {
     in property <TabRow> tab;
     in property <bool> active;
     in property <string> command;
     in property <int> command-serial;
+    in property <bool> numbers;
+    in property <bool> wrap;
     callback edited(int, string);
     callback keys(KeyEvent) -> bool;
+    callback act(int, string, int, int) -> Change;
 
     // The text's margin inside the page.
     property <length> margin: 16px;
     property <length> line-height: input.font-metrics.ascent - input.font-metrics.descent;
+    // One line's row in the gutter, and one figure's width.
+    property <length> row-height: figure.preferred-height;
+    property <int> digits: root.tab.lines.length >= 100000 ? 6 : root.tab.lines.length >= 10000 ? 5 : root.tab.lines.length >= 1000 ? 4 : 3;
+    property <length> gutter: root.numbers ? root.digits * figure.preferred-width + 2 * 12px : 0;
 
     visible: root.active;
     clip: true;
@@ -65,17 +97,13 @@ component Page inherits Rectangle {
             input.focus();
         }
     }
-    // The menu bar's Edit items, and the keys handed back after a sheet or
-    // menu, reach only the page shown.
+    // The menu bar's Edit items, the find bar's, and the keys handed back
+    // after a sheet or menu, reach only the page shown.
     changed command-serial => {
         if !root.active {
             return;
         }
-        if root.command == "undo" {
-            input.undo();
-        } else if root.command == "redo" {
-            input.redo();
-        } else if root.command == "cut" {
+        if root.command == "cut" {
             input.cut();
         } else if root.command == "copy" {
             input.copy();
@@ -83,12 +111,30 @@ component Page inherits Rectangle {
             input.paste();
         } else if root.command == "select-all" {
             input.select-all();
+        } else if root.command != "" {
+            let change = root.act(root.tab.id, root.command, input.anchor-position-byte-offset, input.cursor-position-byte-offset);
+            if change.replaced {
+                input.text = change.text;
+            }
+            if change.select {
+                input.set-selection-offsets(change.start, change.end);
+            }
+            if change.stay {
+                return;
+            }
         }
         input.focus();
     }
 
+    figure := Text {
+        visible: false;
+        text: "0";
+        font-family: Theme.mono;
+        font-size: Theme.text-base;
+    }
+
     flick := Flickable {
-        content-width: max(self.width, input.preferred-width + 2 * root.margin);
+        content-width: root.wrap ? self.width : max(self.width, root.gutter + input.preferred-width + 2 * root.margin);
         content-height: max(self.height, input.preferred-height + 2 * root.margin);
 
         // A press below or beside the text puts the caret in it.
@@ -100,17 +146,18 @@ component Page inherits Rectangle {
         }
 
         input := TextInput {
-            x: root.margin;
+            x: root.gutter + root.margin;
             y: root.margin;
-            width: flick.content-width - 2 * root.margin;
+            width: flick.content-width - root.gutter - 2 * root.margin;
             height: flick.content-height - 2 * root.margin;
             text: root.tab.text;
             single-line: false;
-            wrap: no-wrap;
+            wrap: root.wrap ? word-wrap : no-wrap;
             font-family: Theme.mono;
             font-size: Theme.text-base;
             color: Theme.ink;
-            // Selected text inverts, rather than taking the platform's hue.
+            // Selected text inverts, rather than taking the platform's hue:
+            // a match found is selected, so it shows the same way.
             selection-background-color: Theme.ink;
             selection-foreground-color: Theme.ground;
             page-height: flick.height;
@@ -124,12 +171,13 @@ component Page inherits Rectangle {
                 reject
             }
 
-            // The caret kept in view, as Slint's own TextEdit keeps it.
+            // The caret kept in view, as Slint's own TextEdit keeps it,
+            // clear of the gutter.
             cursor-position-changed(caret) => {
                 let left = caret.x + self.x;
                 let top = caret.y + self.y;
-                if left + flick.content-x < root.margin {
-                    flick.content-x = min(0px, root.margin - left);
+                if left + flick.content-x < root.gutter + root.margin {
+                    flick.content-x = min(0px, root.gutter + root.margin - left);
                 } else if left + flick.content-x > flick.width - root.margin {
                     flick.content-x = max(flick.width - flick.content-width, flick.width - root.margin - left);
                 }
@@ -137,6 +185,190 @@ component Page inherits Rectangle {
                     flick.content-y = min(0px, -top);
                 } else if top + root.line-height + flick.content-y > flick.height {
                     flick.content-y = max(flick.height - flick.content-height, flick.height - top - root.line-height);
+                }
+            }
+        }
+
+        // The gutter: on the window's ground, so text scrolled sideways
+        // passes under it, with a hairline at its edge.
+        Rectangle {
+            x: -flick.content-x;
+            width: root.gutter;
+            height: flick.content-height;
+            visible: root.numbers;
+            background: Theme.ground;
+
+            VerticalLayout {
+                y: root.margin;
+                height: self.preferred-height;
+                for line[index] in root.numbers ? root.tab.lines : []: Rectangle {
+                    height: root.wrap ? max(root.row-height, measure.preferred-height) : root.row-height;
+                    measure := Text {
+                        visible: false;
+                        width: input.width;
+                        // An empty line is a line too.
+                        text: root.wrap ? (line == "" ? " " : line) : "";
+                        wrap: word-wrap;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-base;
+                    }
+                    Text {
+                        x: 0;
+                        y: 0;
+                        width: parent.width - 12px;
+                        height: root.row-height;
+                        text: index + 1;
+                        horizontal-alignment: right;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-base;
+                        color: Theme.muted;
+                    }
+                }
+            }
+            Rectangle {
+                x: parent.width - self.width;
+                width: Theme.hairline;
+                background: Theme.line;
+            }
+        }
+    }
+}
+
+// The find bar: FIND with next and previous and a case switch; REPLACE,
+// with Ctrl+H, adds replace and replace all. Enter finds the next (Shift,
+// the one before), or in REPLACE replaces; Esc closes it. Its actions reach
+// the page shown as commands; `says` is Rust's "3 of 12".
+component FindBar inherits FocusScope {
+    in property <bool> replacing;
+    in-out property <string> find-text;
+    in-out property <string> replace-text;
+    in-out property <bool> case;
+    in property <string> says;
+    // Each time it changes the keys go to FIND, its text selected.
+    in property <int> focus-serial;
+    callback find(string);
+    callback close();
+    callback keys(KeyEvent) -> bool;
+
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+
+    init => { find-field.focus-input(); }
+    changed focus-serial => { find-field.focus-input(); }
+
+    capture-key-pressed(event) => {
+        if event.text == Key.Escape {
+            root.close();
+            return accept;
+        }
+        if event.text == Key.Return && !event.modifiers.control {
+            if replace-field.has-focus {
+                root.find("replace");
+            } else {
+                root.find(event.modifiers.shift ? "find-previous" : "find-next");
+            }
+            return accept;
+        }
+        if root.keys(event) {
+            return accept;
+        }
+        reject
+    }
+
+    VerticalLayout {
+        HRule { }
+        HorizontalLayout {
+            height: 40px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
+
+            Label {
+                text: "FIND";
+                width: 64px;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                find-field := ZField {
+                    text <=> root.find-text;
+                    mono: true;
+                    edited => { root.find("find-here"); }
+                }
+            }
+            Text {
+                text: root.says;
+                font-family: Theme.mono;
+                font-size: Theme.text-xs;
+                color: Theme.muted;
+                vertical-alignment: center;
+                min-width: 88px;
+                horizontal-alignment: right;
+            }
+            VerticalLayout {
+                alignment: center;
+                ZButton {
+                    text: "Aa";
+                    active: root.case;
+                    clicked => {
+                        root.case = !root.case;
+                        root.find("find-here");
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ZButton {
+                    text: "‹";
+                    clicked => { root.find("find-previous"); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ZButton {
+                    text: "›";
+                    clicked => { root.find("find-next"); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ZButton {
+                    text: "×";
+                    clicked => { root.close(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            height: root.replacing ? 40px : 0;
+            visible: root.replacing;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
+
+            Label {
+                text: "REPLACE";
+                width: 64px;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                replace-field := ZField {
+                    text <=> root.replace-text;
+                    mono: true;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ZButton {
+                    text: "Replace";
+                    clicked => { root.find("replace"); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ZButton {
+                    text: "Replace all";
+                    clicked => { root.find("replace-all"); }
                 }
             }
         }
@@ -152,11 +384,26 @@ export component App inherits AppWindow {
     // The close sheet, about the tab shown.
     in-out property <bool> closing-open;
     in-out property <bool> keys-open;
-    // The menu bar's Edit items, for the page shown.
+    // The menu bar's Edit items and the find bar's, for the page shown.
     in-out property <string> command;
     in-out property <int> command-serial;
+    // The View switches: Rust keeps them, and remembers them.
+    in property <bool> numbers: true;
+    in property <bool> wrap: true;
+    // The find bar: open, with REPLACE too, what it finds and replaces with,
+    // the case switch, and what Rust says of it ("3 of 12").
+    in-out property <bool> find-open;
+    in-out property <bool> replace-open;
+    in-out property <string> find-text;
+    in-out property <string> replace-text;
+    in-out property <bool> find-case;
+    in-out property <string> find-says;
+    property <int> find-focus;
 
     callback edited(int, string);
+    // Undo, redo and the find bar's actions on tab `id`, with its selection
+    // (anchor, caret): see `Change`.
+    callback act(int, string, int, int) -> Change;
     callback menu-chosen(string);
     callback tab-chosen(int);
     callback tab-closed(int);
@@ -180,15 +427,65 @@ export component App inherits AppWindow {
         root.command-serial += 1;
     }
 
-    // The window's keys, offered first by the page that has the caret.
+    // Ctrl+F (or, `replacing`, Ctrl+H): the find bar, its FIND field taking
+    // the keys.
+    function open-find(replacing: bool) {
+        root.replace-open = root.replace-open || replacing;
+        root.find-open = true;
+        root.find-focus += 1;
+    }
+
+    function close-find() {
+        root.find-open = false;
+        root.replace-open = false;
+        root.find-says = "";
+        root.refocus();
+    }
+
+    // F3, or the Edit menu's Find next and previous: with nothing to find
+    // yet, the find bar.
+    function find-again(back: bool) {
+        if root.find-text == "" {
+            root.open-find(false);
+        } else {
+            root.edit(back ? "find-previous" : "find-next");
+        }
+    }
+
+    // The text's keys, offered first by the page that has the caret: the
+    // window's, and undo and redo, which Rust keeps.
+    function page-keys(event: KeyEvent) -> bool {
+        if root.keys(event) {
+            return true;
+        }
+        if event.modifiers.control && (event.text == "z" || event.text == "Z") {
+            root.edit(event.modifiers.shift ? "redo" : "undo");
+            return true;
+        }
+        false
+    }
+
+    // The window's keys, wherever the caret is (the text, or the find bar).
     function keys(event: KeyEvent) -> bool {
         // F10 opens the menu bar from the keyboard.
         if event.text == Key.F10 {
             menubar.open-by-keys(0);
             return true;
         }
+        if event.text == Key.F3 {
+            root.find-again(event.modifiers.shift);
+            return true;
+        }
         if !event.modifiers.control {
             return false;
+        }
+        if event.text == "f" || event.text == "F" {
+            root.open-find(false);
+            return true;
+        }
+        if event.text == "h" || event.text == "H" {
+            root.open-find(true);
+            return true;
         }
         // Ctrl+Tab cycles the tabs, with Shift backwards (some platforms
         // send Shift+Tab as Backtab).
@@ -228,6 +525,14 @@ export component App inherits AppWindow {
             root.edit("paste");
         } else if id == "edit.select-all" {
             root.edit("select-all");
+        } else if id == "edit.find" {
+            root.open-find(false);
+        } else if id == "edit.replace" {
+            root.open-find(true);
+        } else if id == "edit.find-next" {
+            root.find-again(false);
+        } else if id == "edit.find-previous" {
+            root.find-again(true);
         } else if id == "edit.keys" {
             root.keys-open = true;
         } else {
@@ -348,9 +653,24 @@ export component App inherits AppWindow {
                 active: index == root.current;
                 command: root.command;
                 command-serial: root.command-serial;
+                numbers: root.numbers;
+                wrap: root.wrap;
                 edited(id, text) => { root.edited(id, text); }
-                keys(event) => { root.keys(event) }
+                keys(event) => { root.page-keys(event) }
+                act(id, what, anchor, caret) => { root.act(id, what, anchor, caret) }
             }
+        }
+
+        if root.find-open: FindBar {
+            replacing: root.replace-open;
+            find-text <=> root.find-text;
+            replace-text <=> root.replace-text;
+            case <=> root.find-case;
+            says: root.find-says;
+            focus-serial: root.find-focus;
+            find(what) => { root.edit(what); }
+            close => { root.close-find(); }
+            keys(event) => { root.keys(event) }
         }
 
         HRule { }
@@ -402,6 +722,11 @@ export component App inherits AppWindow {
             { keys: Theme.mod-name + "+Shift+Z", what: "Redo" },
             { keys: Theme.mod-name + "+X / C / V", what: "Cut, copy, paste" },
             { keys: Theme.mod-name + "+A", what: "Select all" },
+            { keys: Theme.mod-name + "+F", what: "Find" },
+            { keys: Theme.mod-name + "+H", what: "Replace" },
+            { keys: "F3", what: "Find next (with Shift, the one before)" },
+            { keys: "Enter", what: "In the find bar: next (Shift, before); in REPLACE, replace" },
+            { keys: "Esc", what: "Close the find bar" },
             { keys: "F10", what: "The menu bar" },
         ];
         note: "Esc or a click closes this.";
@@ -445,7 +770,19 @@ export component App inherits AppWindow {
                     { separator: true },
                     { id: "edit.select-all", label: "Select all", shortcut: Theme.mod-name + "+A", enabled: true },
                     { separator: true },
+                    { id: "edit.find", label: "Find…", shortcut: Theme.mod-name + "+F", enabled: true },
+                    { id: "edit.replace", label: "Replace…", shortcut: Theme.mod-name + "+H", enabled: true },
+                    { id: "edit.find-next", label: "Find next", shortcut: "F3", enabled: true },
+                    { id: "edit.find-previous", label: "Find previous", shortcut: "Shift+F3", enabled: true },
+                    { separator: true },
                     { id: "edit.keys", label: "Keys…", enabled: true },
+                ],
+            },
+            {
+                title: "View",
+                items: [
+                    { id: "view.numbers", label: "Line numbers", enabled: true, checkable: true, checked: root.numbers },
+                    { id: "view.wrap", label: "Word wrap", enabled: true, checkable: true, checked: root.wrap },
                 ],
             },
             {

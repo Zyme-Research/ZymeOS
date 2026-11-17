@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [261] #442 — Write: find and replace, line numbers, word wrap (2026-11-17)
+What: Write gets a find bar (Ctrl + F find next/previous, Ctrl + H replace and replace all, case switch), a line-number gutter and word wrap, both switched from a new View menu, on by default and remembered in `write.json`; with wrap on a wrapped line has one number. Closes #442.
+Where: feature/261-write-find-gutter-wrap
+Choices:
+- Undo moved from the `TextInput` to Write (`src/history.rs`): the widget records single inserts/removals and wipes its history when text is set from outside, so it can't group Replace all. The page reports each edit's whole text, Rust diffs it into one step (typing runs together as the widget's did), and undo, redo, replace and replace all go through `act`, which hands the page its new text. Typing over a selection is now one step, not two.
+- Wrapped gutter: a row per line, sized by a hidden `Text` of that line in the text's font, width and wrap (the same backend lays it out as the `TextInput`); lines kept per tab in Rust, only touched rows changed. With numbers off no rows are made. Not yet seen on Qt by hand, nor timed on a 1 MiB file.
+- The bar sits under the text, above the status strip: FIND, field, `3 of 12`, `Aa`, ‹ ›, ×; REPLACE row with Replace and Replace all. Finds as typed; Enter next, Shift + Enter previous, Enter in REPLACE replaces, Esc closes, F3 / Shift + F3 anywhere. Replace all hands the keys back to the text so Ctrl + Z takes it back at once.
+- Highlighting: the match found is selected (inverted, as any selection); other matches aren't marked, which `TextInput` can't do. Matches don't overlap; case-blind compares each character's lower case.
+- `zyme-io` added for `zyme_io::settings` (`view: { numbers, wrap }`), as Z and Promise keep theirs. `zyme-write` 0.1.0 → 0.2.0.
+Files: crates/zyme-write/{Cargo.toml,src/{main,doc,find,history,lines,view,tests}.rs,ui/app.slint}, Cargo.lock, apps/write.md, components.md
+
 ## [260] #441 — Write: a plain-text editor of our own, several files as tabs (2026-11-17)
 What: A new app, Write (`zyme-write`, glyph `Wr`): plain UTF-8 text in tabs (Ctrl + T / W / Tab, one tab per file, a changed tab marked), New, Open…, Save, Save as… and `zyme-write FILE…`, refusing non-UTF-8, binary or over-1 MiB files; unsaved changes go through `@zyme`'s close sheet, tab by tab on window close. Not in `zyme-desktop` yet ([262]). Closes #441.
 Where: feature/260-write-editor

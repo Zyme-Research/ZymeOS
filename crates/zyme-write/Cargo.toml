@@ -1,6 +1,6 @@
 [package]
 name = "zyme-write"
-version = "0.1.0"
+version = "0.2.0"
 description = "Zyme OS Write: a plain-text editor, several files as tabs"
 edition.workspace = true
 license.workspace = true
@@ -9,6 +9,8 @@ authors.workspace = true
 [dependencies]
 slint.workspace = true
 zyme-app.workspace = true
+# Write's own settings file, `write.json` (the View switches).
+zyme-io.workspace = true
 
 [dev-dependencies]
 # The window driven headless in tests.

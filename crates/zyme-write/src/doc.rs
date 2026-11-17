@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use slint::SharedString;
 
+use crate::history::History;
+
 /// The largest file opened: 1 MiB. Slint's `TextInput` lays the whole text
 /// out again on each edit, and the core runs on cheap hardware (§2.10).
 pub const MAX_BYTES: u64 = 1024 * 1024;
@@ -70,12 +72,21 @@ pub struct Doc {
     /// The text as last opened or saved: the changed mark is the two differing.
     saved: SharedString,
     pub format: Format,
+    /// Its undo and redo ([`History`]).
+    pub history: History,
 }
 
 impl Doc {
     /// A new, empty, untitled file.
     pub fn untitled(id: i32) -> Self {
-        Self { id, path: None, text: SharedString::new(), saved: SharedString::new(), format: Format::default() }
+        Self {
+            id,
+            path: None,
+            text: SharedString::new(),
+            saved: SharedString::new(),
+            format: Format::default(),
+            history: History::default(),
+        }
     }
 
     /// An empty file not made yet, which Save makes at `path`.
@@ -97,7 +108,7 @@ impl Doc {
         // The real path, so the same file opened twice by two names is one tab.
         let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
         let text = SharedString::from(text);
-        Ok(Self { id, path: Some(path), saved: text.clone(), text, format })
+        Ok(Self { id, path: Some(path), saved: text.clone(), text, format, history: History::default() })
     }
 
     /// Whether it differs from what was last opened or saved.

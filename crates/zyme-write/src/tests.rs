@@ -1,5 +1,6 @@
 //! Write driven headless: files opened, edited, saved and reopened; the
-//! changed mark; tabs; and the close sheet, through the window's callbacks.
+//! changed mark; tabs; the close sheet; find and replace, undo, the gutter's
+//! lines and the View switches remembered, through the window's callbacks.
 
 use std::fs;
 
@@ -7,6 +8,7 @@ use slint::platform::{Key, WindowEvent};
 
 use super::*;
 use crate::doc::{Format, MAX_BYTES, Refusal, decode, encode};
+use crate::history::History;
 
 /// A scratch folder of its own per test.
 struct Scratch(PathBuf);
@@ -32,11 +34,21 @@ impl Drop for Scratch {
     }
 }
 
-/// The window, made with no event loop and no display, on `paths`.
+/// The window, made with no event loop and no display, on `paths`, its
+/// View switches lasting the test only.
 fn window(paths: &[PathBuf]) -> (App, Shared) {
-    i_slint_backend_testing::init_no_event_loop();
+    window_with(paths, View::open(None))
+}
+
+fn window_with(paths: &[PathBuf], view: View) -> (App, Shared) {
+    // Once per test's thread: a second window in a test (a next run) needs
+    // none.
+    thread_local!(static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if !READY.replace(true) {
+        i_slint_backend_testing::init_no_event_loop();
+    }
     let app = App::new().expect("window");
-    let shared = start(&app, paths);
+    let shared = start(&app, paths, view);
     app.show().expect("show");
     (app, shared)
 }
@@ -50,6 +62,33 @@ fn rows(app: &App) -> Vec<TabRow> {
 fn type_text(app: &App, shared: &Shared, text: &str) {
     let id = shared.borrow().tabs.doc().id;
     app.invoke_edited(id, text.into());
+}
+
+/// The text of the tab shown, as Rust has it.
+fn text(shared: &Shared) -> String {
+    shared.borrow().tabs.doc().text.to_string()
+}
+
+/// Asks of the tab shown what its page asks (`act`), with the selection
+/// from `anchor` to `caret`.
+fn act(app: &App, shared: &Shared, what: &str, (anchor, caret): (i32, i32)) -> Change {
+    let id = shared.borrow().tabs.doc().id;
+    app.invoke_act(id, what.into(), anchor, caret)
+}
+
+/// Ctrl (and Shift, with `shift`) with `key`, as the keyboard sends it.
+fn press(app: &App, key: &str, shift: bool) {
+    let window = app.window();
+    window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+    if shift {
+        window.dispatch_event(WindowEvent::KeyPressed { text: Key::Shift.into() });
+    }
+    window.dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+    window.dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    if shift {
+        window.dispatch_event(WindowEvent::KeyReleased { text: Key::Shift.into() });
+    }
+    window.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
 }
 
 // The bytes.
@@ -190,19 +229,19 @@ fn several_files_open_as_tabs_and_one_already_open_goes_to_its_tab() {
 #[test]
 fn the_keys_reach_the_window_from_the_text() {
     let (app, _shared) = window(&[]);
-    let press = |key: slint::SharedString| {
-        app.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
-        app.window().dispatch_event(WindowEvent::KeyPressed { text: key.clone() });
-        app.window().dispatch_event(WindowEvent::KeyReleased { text: key });
-        app.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
-    };
-    press("t".into());
+    press(&app, "t", false);
     assert_eq!(rows(&app).len(), 2, "Ctrl+T, a new tab");
     assert_eq!(app.get_current(), 1);
-    press(Key::Tab.into());
+    press(&app, &SharedString::from(Key::Tab), false);
     assert_eq!(app.get_current(), 0, "Ctrl+Tab cycles");
-    press("w".into());
+    press(&app, "w", false);
     assert_eq!(rows(&app).len(), 1, "Ctrl+W closes the tab");
+
+    // Ctrl+F opens the find bar; Ctrl+H adds REPLACE.
+    press(&app, "f", false);
+    assert!(app.get_find_open() && !app.get_replace_open(), "Ctrl+F, the find bar");
+    press(&app, "h", false);
+    assert!(app.get_find_open() && app.get_replace_open(), "Ctrl+H, with REPLACE");
 }
 
 // The close sheet.
@@ -284,4 +323,259 @@ fn a_window_with_nothing_changed_just_closes() {
     app.window().dispatch_event(WindowEvent::CloseRequested);
     assert!(!app.window().is_visible());
     assert!(!app.get_closing_open());
+}
+
+// Find and replace.
+
+#[test]
+fn matching_is_plain_text_and_case_blind_unless_asked() {
+    let text = "Cat cat CAT scatter. Éclair éclair";
+    let starts = |needle: &str, case: bool| -> Vec<usize> {
+        find::matches(text, needle, case).into_iter().map(|hit| hit.start).collect()
+    };
+    assert_eq!(starts("cat", false), [0, 4, 8, 13], "any case, inside words too");
+    assert_eq!(starts("cat", true), [4, 13], "the case switch on: exactly");
+    assert_eq!(starts("éclair", false), [21, 29], "beyond ASCII");
+    assert!(starts("a.", false).is_empty(), "plain text: a dot is a dot");
+    assert_eq!(starts("r.", false), [18]);
+    assert!(starts("", false).is_empty(), "nothing to find finds nothing");
+    assert_eq!(find::matches("aaaa", "aa", false), [0..2, 2..4], "never overlapping");
+
+    // Next from a place, round to the first; previous before one, round to
+    // the last.
+    let found = find::matches(text, "cat", false);
+    assert_eq!(find::next(&found, 0), Some(0), "one starting there counts");
+    assert_eq!(find::next(&found, 1), Some(1));
+    assert_eq!(find::next(&found, 14), Some(0), "round to the first");
+    assert_eq!(find::previous(&found, 8), Some(1));
+    assert_eq!(find::previous(&found, 0), Some(3), "round to the last");
+    assert_eq!(find::next(&[], 0), None);
+}
+
+#[test]
+fn find_and_replace_work_across_a_file() {
+    let scratch = Scratch::new("find");
+    let path = scratch.file("a.txt", b"one fish\ntwo FISH\nred fish\n");
+    let (app, shared) = window(&[path]);
+    app.set_find_text("fish".into());
+
+    // Next from the caret, then on, then round.
+    let change = act(&app, &shared, "find-next", (0, 0));
+    assert!(change.select && change.stay && !change.replaced);
+    assert_eq!((change.start, change.end), (4, 8));
+    assert_eq!(app.get_find_says(), "1 of 3");
+    let change = act(&app, &shared, "find-next", (4, 8));
+    assert_eq!((change.start, change.end), (13, 17), "case-blind: FISH");
+    let change = act(&app, &shared, "find-previous", (4, 8));
+    assert_eq!((change.start, change.end), (22, 26), "round to the last");
+    assert_eq!(app.get_find_says(), "3 of 3");
+
+    // The case switch: only the lower-case two.
+    app.set_find_case(true);
+    let change = act(&app, &shared, "find-next", (4, 8));
+    assert_eq!((change.start, change.end), (22, 26));
+    assert_eq!(app.get_find_says(), "2 of 2");
+    app.set_find_case(false);
+
+    // Replace: a selection that isn't a match is only moved on to one; a
+    // match is replaced, and the next one selected.
+    app.set_replace_text("cod".into());
+    let change = act(&app, &shared, "replace", (0, 0));
+    assert!(!change.replaced);
+    assert_eq!((change.start, change.end), (4, 8));
+    let change = act(&app, &shared, "replace", (4, 8));
+    assert!(change.replaced);
+    assert_eq!(change.text, "one cod\ntwo FISH\nred fish\n");
+    assert_eq!((change.start, change.end), (12, 16), "the next, in the new text");
+    assert_eq!(text(&shared), change.text.as_str());
+    assert!(rows(&app)[0].changed, "a replace marks the tab");
+
+    // Nothing to find says so.
+    app.set_find_text("whale".into());
+    let change = act(&app, &shared, "find-next", (0, 0));
+    assert!(!change.select);
+    assert_eq!(app.get_find_says(), "No matches");
+    let change = act(&app, &shared, "replace-all", (0, 0));
+    assert!(!change.replaced);
+}
+
+#[test]
+fn replace_all_is_one_undo_step() {
+    let (app, shared) = window(&[]);
+    // Typed: "a cat", then (after a new line) "the cat sat".
+    for typed in ["a", "a ", "a c", "a ca", "a cat", "a cat\n", "a cat\nthe cat sat"] {
+        type_text(&app, &shared, typed);
+    }
+    app.set_find_text("CAT".into());
+    app.set_replace_text("dog".into());
+    let change = act(&app, &shared, "replace-all", (0, 0));
+    assert!(change.replaced);
+    assert_eq!(change.text, "a dog\nthe dog sat");
+    assert_eq!(app.get_find_says(), "Replaced 2");
+
+    // One undo takes every replacement back, and nothing typed before it.
+    let change = act(&app, &shared, "undo", (0, 0));
+    assert!(change.replaced);
+    assert_eq!(change.text, "a cat\nthe cat sat");
+    assert_eq!(text(&shared), "a cat\nthe cat sat");
+    // Redo puts them all back at once.
+    assert_eq!(act(&app, &shared, "redo", (0, 0)).text, "a dog\nthe dog sat");
+    act(&app, &shared, "undo", (0, 0));
+
+    // Before it, the typing, a line at a time as the widget's own undo ran.
+    assert_eq!(act(&app, &shared, "undo", (0, 0)).text, "a cat\n");
+    assert_eq!(act(&app, &shared, "undo", (0, 0)).text, "a cat");
+    let change = act(&app, &shared, "undo", (0, 0));
+    assert_eq!(change.text, "");
+    assert!(!rows(&app)[0].changed, "undone to the saved text, the mark goes");
+    assert!(!act(&app, &shared, "undo", (0, 0)).replaced, "nothing more to undo");
+}
+
+#[test]
+fn undo_runs_typing_together_as_the_widget_did() {
+    let mut history = History::default();
+    let mut text = String::new();
+    let mut typed = |history: &mut History, new: &str| {
+        history.record(&text, new, true);
+        text = new.to_owned();
+    };
+    for new in ["h", "he", "hel", "hell", "hello"] {
+        typed(&mut history, new);
+    }
+    // Backspace twice runs together too, apart from the typing.
+    typed(&mut history, "hell");
+    typed(&mut history, "hel");
+    // Typing over a selection ("el" to "ipp") is one step.
+    typed(&mut history, "hipp");
+    let (back, caret) = history.undo("hipp").expect("undo");
+    assert_eq!((back.as_str(), caret), ("hel", 3));
+    let (back, _) = history.undo(&back).expect("undo");
+    assert_eq!(back, "hello");
+    let (back, _) = history.undo(&back).expect("undo");
+    assert_eq!(back, "");
+    assert!(history.undo(&back).is_none());
+    let (again, caret) = history.redo("").expect("redo");
+    assert_eq!((again.as_str(), caret), ("hello", 5));
+    // Typing after an undo starts a new step, and nothing is left to redo.
+    history.record("hello", "hello!", true);
+    assert!(history.redo("hello!").is_none());
+    let (back, _) = history.undo("hello!").expect("undo");
+    assert_eq!(back, "hello");
+
+    // Multi-byte text splits on characters, not bytes.
+    let mut history = History::default();
+    history.record("née", "naïve", true);
+    assert_eq!(history.undo("naïve").expect("undo").0, "née");
+}
+
+// The gutter and the View switches.
+
+#[test]
+fn the_gutter_has_a_row_per_line_following_edits() {
+    let scratch = Scratch::new("gutter");
+    let path = scratch.file("a.txt", b"one\ntwo\nthree\n");
+    let (app, shared) = window(&[path]);
+    let lines = || -> Vec<String> { rows(&app)[0].lines.iter().map(|line| line.to_string()).collect() };
+    assert_eq!(lines(), ["one", "two", "three", ""], "the empty last line is numbered too");
+    type_text(&app, &shared, "one\n2\n2b\nthree\n");
+    assert_eq!(lines(), ["one", "2", "2b", "three", ""]);
+    type_text(&app, &shared, "three\n");
+    assert_eq!(lines(), ["three", ""]);
+    // A large paste is taken whole.
+    let long: String = (0..1000).map(|n| format!("{n}\n")).collect();
+    type_text(&app, &shared, &long);
+    assert_eq!(lines().len(), 1001);
+    assert_eq!(lines()[999], "999");
+    // Undone, the gutter follows the text the page is handed.
+    act(&app, &shared, "undo", (0, 0));
+    assert_eq!(lines(), ["three", ""]);
+}
+
+#[test]
+fn the_view_switches_are_remembered_between_runs() {
+    let scratch = Scratch::new("view");
+    let file = scratch.0.join("config/zyme/write.json");
+
+    // Both on at first.
+    let (app, _shared) = window_with(&[], View::open(Some(file.clone())));
+    assert!(app.get_numbers() && app.get_wrap());
+
+    // Word wrap off from the View menu: shown, and written down.
+    app.invoke_menu_chosen("view.wrap".into());
+    assert!(app.get_numbers() && !app.get_wrap());
+    let stored = zyme_io::settings::read(&file).expect("written");
+    assert_eq!((stored["view"]["numbers"].as_bool(), stored["view"]["wrap"].as_bool()), (Some(true), Some(false)));
+
+    // The next run starts so; then the line numbers off too.
+    let (app, _shared) = window_with(&[], View::open(Some(file.clone())));
+    assert!(app.get_numbers() && !app.get_wrap());
+    app.invoke_menu_chosen("view.numbers".into());
+    let (app, _shared) = window_with(&[], View::open(Some(file.clone())));
+    assert!(!app.get_numbers() && !app.get_wrap());
+
+    // Write's key only: whatever else the file holds stays, and a file
+    // that can't be read gives both on.
+    zyme_io::settings::store(&file, "other", Some(1.into())).expect("store");
+    app.invoke_menu_chosen("view.wrap".into());
+    assert_eq!(zyme_io::settings::read(&file).expect("read")["other"], 1);
+    fs::write(&file, b"not json").expect("write");
+    let view = View::open(Some(file));
+    assert!(view.numbers && view.wrap);
+}
+
+/// Keys typed, as the keyboard sends them, to whatever has the caret.
+fn type_keys(app: &App, keys: &[&str]) {
+    for key in keys {
+        app.window().dispatch_event(WindowEvent::KeyPressed { text: (*key).into() });
+        app.window().dispatch_event(WindowEvent::KeyReleased { text: (*key).into() });
+    }
+}
+
+#[test]
+fn the_find_bar_works_from_the_keys() {
+    let scratch = Scratch::new("find-keys");
+    let path = scratch.file("a.txt", b"one fish two fish\n");
+    let (app, shared) = window(&[path]);
+
+    // Ctrl+F, then typed: found as it's typed.
+    press(&app, "f", false);
+    type_keys(&app, &["f", "i", "s", "h"]);
+    assert_eq!(app.get_find_text(), "fish", "the keys went to FIND");
+    assert_eq!(app.get_find_says(), "1 of 2");
+    // Enter, the next; Shift+Enter, back.
+    type_keys(&app, &[&SharedString::from(Key::Return)]);
+    assert_eq!(app.get_find_says(), "2 of 2");
+    app.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Shift.into() });
+    type_keys(&app, &[&SharedString::from(Key::Return)]);
+    app.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Shift.into() });
+    assert_eq!(app.get_find_says(), "1 of 2");
+    type_keys(&app, &[&SharedString::from(Key::Return)]);
+
+    // Esc closes it, the keys back with the text, the match still selected:
+    // typing replaces it.
+    type_keys(&app, &[&SharedString::from(Key::Escape)]);
+    assert!(!app.get_find_open());
+    type_keys(&app, &["X"]);
+    assert_eq!(text(&shared), "one fish two X\n");
+
+    // Ctrl+Z is Write's undo: the page takes the text back, the caret after
+    // what came back.
+    press(&app, "z", false);
+    assert_eq!(text(&shared), "one fish two fish\n");
+    type_keys(&app, &["!"]);
+    assert_eq!(text(&shared), "one fish two fish!\n", "the page has the text undone");
+    press(&app, "z", false);
+    press(&app, "Z", true);
+    assert_eq!(text(&shared), "one fish two fish!\n", "Ctrl+Shift+Z redoes");
+
+    // Ctrl+H and Replace all, from the bar; the keys go back to the text,
+    // so Ctrl+Z takes it back.
+    press(&app, "h", false);
+    app.set_replace_text("cod".into());
+    app.set_command("replace-all".into());
+    app.set_command_serial(app.get_command_serial() + 1);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(text(&shared), "one cod two cod!\n");
+    press(&app, "z", false);
+    assert_eq!(text(&shared), "one fish two fish!\n", "one undo for the lot");
 }
