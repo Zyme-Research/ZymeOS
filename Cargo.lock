@@ -7129,7 +7129,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-io"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7179,7 +7179,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-nodes"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dirs",
  "serde",

@@ -4,6 +4,12 @@
 //! (folder → app) and output (app → folder), so a chain like `~/Zyme` →
 //! Promise → `~/Promise` → another app reads left to right.
 //!
+//! Every installed app that declares folders in its `.desktop` file
+//! (`zyme_io::installed`, read once on opening) is shown from the start: one
+//! not yet in `io.json` is a possible node on the defaults it would get,
+//! drawn fainter. Showing it writes nothing; it turns real when the app is
+//! opened and joins.
+//!
 //! It only looks, for now: dragging a node moves it and dragging empty
 //! space pans, but nothing here writes `io.json`. Where nodes were put is
 //! the app's own setting (`positions`); a node never put anywhere is placed
@@ -27,6 +33,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use zyme_io::installed::{self, Declared};
 use zyme_io::{Config, Watch};
 
 use graph::{Graph, Node, Wire};
@@ -36,6 +43,8 @@ use positions::Positions;
 struct Nodes {
     /// `io.json`. None without a home folder: an empty graph.
     watch: Option<Watch>,
+    /// The installed apps that declare folders, joined or not.
+    declared: Vec<Declared>,
     /// Shown as `~` under a folder's name.
     home: Option<PathBuf>,
     graph: Graph,
@@ -51,10 +60,11 @@ struct Nodes {
 }
 
 impl Nodes {
-    fn new(watch: Option<Watch>, file: Option<PathBuf>, home: Option<PathBuf>) -> Nodes {
+    fn new(watch: Option<Watch>, declared: Vec<Declared>, file: Option<PathBuf>, home: Option<PathBuf>) -> Nodes {
         let saved = file.as_deref().map(Positions::load).unwrap_or_default();
         let mut view = Nodes {
             watch,
+            declared,
             home,
             graph: Graph::default(),
             points: Vec::new(),
@@ -68,15 +78,18 @@ impl Nodes {
         view
     }
 
-    /// The graph from `io.json` as last read, every node at its saved place
-    /// or else the automatic layout's.
+    /// The graph from `io.json` as last read and the declared apps, every
+    /// node at its saved place or else the automatic layout's.
     fn rebuild(&mut self) {
         // The models are about to be replaced, and the drag with them.
         if let Some(index) = self.dragging {
             self.put(index);
         }
-        self.graph =
-            self.watch.as_ref().map(|watch| Graph::new(watch.entries(), self.home.as_deref())).unwrap_or_default();
+        self.graph = self
+            .watch
+            .as_ref()
+            .map(|watch| Graph::new(watch.entries(), &self.declared, watch.config(), self.home.as_deref()))
+            .unwrap_or_default();
         let auto = layout::arrange(&self.graph);
         self.points =
             self.graph.nodes.iter().zip(auto).map(|(node, auto)| self.saved.get(&node.key).unwrap_or(auto)).collect();
@@ -144,12 +157,20 @@ fn node_view(node: &Node, at: Point) -> NodeView {
         inlet: node.inlet,
         outlet: node.outlet,
         missing: node.missing,
+        possible: node.possible,
     }
 }
 
 fn wire_view(points: &[Point], wire: &Wire) -> WireView {
     let curve = layout::curve(points, wire.start(), wire.end());
-    WireView { x: curve.at.x, y: curve.at.y, width: curve.width, height: curve.height, commands: curve.commands.into() }
+    WireView {
+        x: curve.at.x,
+        y: curve.at.y,
+        width: curve.width,
+        height: curve.height,
+        commands: curve.commands.into(),
+        possible: wire.possible,
+    }
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -160,7 +181,8 @@ fn main() -> Result<(), slint::PlatformError> {
     zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
     // And the windows' transparency, the same way (`zyme_app::transparency`).
     zyme_app::transparency::follow(&app, |app, opacity| app.global::<Theme>().set_windows_opacity(opacity));
-    let view = Nodes::new(Config::open().map(Watch::new), Positions::path(), std::env::home_dir());
+    let view =
+        Nodes::new(Config::open().map(Watch::new), installed::declared(), Positions::path(), std::env::home_dir());
     app.set_node_width(layout::NODE_WIDTH);
     app.set_node_height(layout::NODE_HEIGHT);
     app.set_nodes(ModelRc::from(Rc::clone(&view.nodes)));
@@ -211,8 +233,14 @@ mod tests {
         }
 
         fn open(&self) -> Nodes {
+            self.open_with(Vec::new())
+        }
+
+        /// Opened with `declared` installed.
+        fn open_with(&self, declared: Vec<Declared>) -> Nodes {
             Nodes::new(
                 Some(Watch::new(self.config.clone())),
+                declared,
                 Some(self.dir.join("config/zyme/nodes.json")),
                 Some(self.dir.clone()),
             )
@@ -314,6 +342,56 @@ mod tests {
         view.follow();
         assert_eq!(at(&view, &NodeKey::App("promise".into())), Point { x: before.x + 50.0, y: before.y });
         assert_eq!(view.dragging, None);
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    /// Every file and folder under `dir`, relative, sorted.
+    fn tree(dir: &std::path::Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut todo = vec![dir.to_owned()];
+        while let Some(next) = todo.pop() {
+            for entry in fs::read_dir(&next).into_iter().flatten().filter_map(Result::ok) {
+                let path = entry.path();
+                if path.is_dir() {
+                    todo.push(path.clone());
+                }
+                found.push(path.strip_prefix(dir).map(PathBuf::from).unwrap_or(path));
+            }
+        }
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn installed_apps_show_as_possible_until_they_join() {
+        let scratch = Scratch::new("possible");
+        let declared = |slug: &str, input| Declared { slug: slug.to_owned(), input, output: true };
+        let before = tree(&scratch.dir);
+        let mut view = scratch.open_with(vec![declared("promise", true), declared("viz", false)]);
+        view.follow();
+
+        // On a fresh home, every declared app and its default folders.
+        let shown: Vec<_> = view.nodes.iter().map(|node| (node.title.to_string(), node.possible)).collect();
+        let expected = [("Promise", true), ("Viz", true), ("Promise", true), ("Viz", true), ("Zyme", true)];
+        assert_eq!(shown, expected.map(|(title, possible)| (title.to_owned(), possible)));
+        assert!(view.nodes.iter().all(|node| !node.missing));
+        assert!(view.wires.iter().all(|wire| wire.possible));
+        assert_eq!(wires(&view), ["Zyme → Promise", "Promise → Promise", "Viz → Viz"]);
+        // Showing them wrote nothing: no io.json, no folder.
+        assert!(!scratch.config.file().exists());
+        assert_eq!(tree(&scratch.dir), before);
+
+        // Promise is opened and joins: its node and folders turn real on
+        // the next tick; Viz stays possible.
+        let (_promise, error) = scratch.config.join("promise", true);
+        assert!(error.is_none());
+        view.follow();
+        let shown: Vec<_> = view.nodes.iter().map(|node| (node.title.to_string(), node.possible)).collect();
+        let expected = [("Promise", false), ("Viz", true), ("Promise", false), ("Viz", true), ("Zyme", false)];
+        assert_eq!(shown, expected.map(|(title, possible)| (title.to_owned(), possible)));
+        assert!(view.nodes.iter().all(|node| !node.missing), "the defaults were made on joining");
+        let possible: Vec<_> = view.wires.iter().map(|wire| wire.possible).collect();
+        assert_eq!(possible, [false, false, true]);
         let _ = fs::remove_dir_all(&scratch.dir);
     }
 }

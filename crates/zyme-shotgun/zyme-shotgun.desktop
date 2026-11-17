@@ -5,3 +5,5 @@ Exec=zyme-shotgun
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Sh
+X-Zyme-Input=true
+X-Zyme-Output=true

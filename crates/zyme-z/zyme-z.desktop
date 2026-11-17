@@ -6,3 +6,5 @@ Terminal=false
 Categories=Graphics;
 MimeType=application/x-zyme;
 X-Zyme-Glyph=Z
+X-Zyme-Input=true
+X-Zyme-Output=true

@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [256] #437 — Nodes: every installed app shown with its possible inputs and outputs (2026-11-17)
+What: Apps declare their folders in their `.desktop` files, and Nodes shows every installed app that declares one; an app not in `io.json` is a possible node, drawn fainter and wired to its default folders, and nothing is written until it joins. Closes #437.
+Where: feature/256-nodes-possible-apps
+Choices:
+- Keys `X-Zyme-Input=true` and `X-Zyme-Output=true` (desktop-entry booleans) beside `X-Zyme-Glyph`: Z, Promise, Matte and Shotgun declare both, Viz an output only, matching each app's `Config::join(SLUG, takes_input)`. The slug is the file name without `zyme-`.
+- The reading code lives in a new `zyme_io::installed` module (the XDG walk, `[Desktop Entry]` parsing, `declared()`); the shell's `apps.rs` now uses its walk and parser, so both read the same files. One small shift: an earlier directory's `.desktop` file now shadows a later one of the same name even if it isn't a Zyme app, which is the freedesktop rule.
+- Possible is drawn in the theme's quieter tokens, not with opacity: no wash, `Theme.line` border, `Theme.muted` text and port rings, wires in `Theme.line`. A folder only possible apps use is possible when absent and real when it exists; any folder a real app uses that's absent stays in the alarm hue.
+- Declarations are read once when Nodes opens; `io.json` is still followed every second. An app installed while Nodes is open shows next time.
+- Versions: `zyme-io` 0.10.0 → 0.11.0 (new `installed` API), `zyme-nodes` 0.3.0 → 0.4.0. `zyme-shell` isn't bumped: same behaviour.
+Files: crates/zyme-io/src/installed.rs, crates/zyme-io/src/lib.rs, crates/zyme-nodes/src/{graph,main,layout}.rs, crates/zyme-nodes/ui/app.slint, crates/zyme-shell/src/apps.rs, crates/zyme-{z,promise,matte,shotgun,viz}/*.desktop, apps/nodes.md, core/shell.md, components.md, Cargo.toml versions, Cargo.lock
+
 ## [255] #436 — Connections is renamed Nodes (2026-11-17)
 What: Connections becomes Nodes throughout: crate, binary and package `zyme-nodes`, start-menu entry and window title Nodes, piece file `apps/nodes.md`; `zyme-desktop` depends on it, and the package Replaces and Conflicts `zyme-connections`. No behaviour changes, no alias. Closes #436.
 Where: fix/255-rename-nodes

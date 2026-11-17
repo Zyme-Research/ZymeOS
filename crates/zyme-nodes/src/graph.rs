@@ -2,6 +2,14 @@
 //! one per folder however many apps use it, and a wire for each input
 //! (folder → app) and each output (app → folder).
 //!
+//! Every installed app that declares a folder in its `.desktop` file
+//! (`zyme_io::installed`) is a node too, before it has joined `io.json`:
+//! a **possible** node, wired to the default folders it would get (`~/Zyme`
+//! in, `~/<App>` out). Possible is a property of the model, not of drawing,
+//! so wiring by hand can commit a possible app (write its entry) as it does
+//! a real one. A folder only possible apps use, and that isn't on disk, is
+//! possible too rather than missing: nothing is made until an app is used.
+//!
 //! Wires leave a node by its right-hand port and arrive at the next one's
 //! left-hand port. Ports are named things here ([`Port`]) rather than just
 //! where a wire happens to end, so wiring by hand can later start from one
@@ -11,8 +19,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use zyme_io::Role;
 use zyme_io::config::Entries;
+use zyme_io::installed::Declared;
+use zyme_io::{Config, Role};
 
 /// What a node stands for. Saved positions are keyed by it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -50,8 +59,13 @@ pub struct Node {
     pub inlet: bool,
     /// A port on the right: an app with an output, a folder that's an input.
     pub outlet: bool,
-    /// A folder whose path doesn't exist (drawn in the alarm hue).
+    /// A folder a real app uses whose path doesn't exist (drawn in the
+    /// alarm hue).
     pub missing: bool,
+    /// An app installed but not in `io.json`, or a folder only such apps
+    /// would use that isn't there yet: shown as what would be, written
+    /// nowhere.
+    pub possible: bool,
 }
 
 impl Node {
@@ -70,6 +84,8 @@ pub struct Wire {
     pub app: String,
     /// Which of its folders.
     pub role: Role,
+    /// The app is possible: this is the default it would get on joining.
+    pub possible: bool,
 }
 
 impl Wire {
@@ -89,50 +105,82 @@ pub struct Graph {
     pub wires: Vec<Wire>,
 }
 
+/// One app's folders as the graph draws them: its entry, or for a possible
+/// app the defaults its declaration would give it.
+struct App {
+    input: Option<PathBuf>,
+    output: Option<PathBuf>,
+    possible: bool,
+}
+
 impl Graph {
-    /// The graph of `entries`. `home` is the folder shown as `~` under a
-    /// folder's name.
-    pub fn new(entries: &Entries, home: Option<&Path>) -> Graph {
-        let mut nodes: Vec<Node> = entries
+    /// The graph of `entries`, with every app in `declared` that isn't in
+    /// them as a possible node on `config`'s default folders. `home` is the
+    /// folder shown as `~` under a folder's name.
+    pub fn new(entries: &Entries, declared: &[Declared], config: &Config, home: Option<&Path>) -> Graph {
+        let mut apps: BTreeMap<&str, App> = entries
             .iter()
-            .map(|(slug, folders)| Node {
-                key: NodeKey::App(slug.clone()),
+            .map(|(slug, folders)| {
+                let app = App { input: folders.input.clone(), output: Some(folders.output.clone()), possible: false };
+                (slug.as_str(), app)
+            })
+            .collect();
+        for app in declared {
+            apps.entry(&app.slug).or_insert_with(|| App {
+                input: app.input.then(|| config.default_input()),
+                output: app.output.then(|| config.default_output(&app.slug)),
+                possible: true,
+            });
+        }
+
+        let mut nodes: Vec<Node> = apps
+            .iter()
+            .map(|(slug, app)| Node {
+                key: NodeKey::App((*slug).to_owned()),
                 title: app_name(slug),
                 detail: String::new(),
-                inlet: folders.input.is_some(),
-                outlet: true,
+                inlet: app.input.is_some(),
+                outlet: app.output.is_some(),
                 missing: false,
+                possible: app.possible,
             })
             .collect();
 
         // One node per folder, however many apps use it, and whichever way.
-        let mut folders: BTreeMap<&Path, (bool, bool)> = BTreeMap::new();
-        for entry in entries.values() {
-            if let Some(input) = &entry.input {
-                folders.entry(input).or_default().1 = true;
+        let mut folders: BTreeMap<&Path, Use> = BTreeMap::new();
+        for app in apps.values() {
+            if let Some(input) = &app.input {
+                folders.entry(input).or_default().add(false, app.possible);
             }
-            folders.entry(&entry.output).or_default().0 = true;
+            if let Some(output) = &app.output {
+                folders.entry(output).or_default().add(true, app.possible);
+            }
         }
         let first_folder = nodes.len();
         let mut index = BTreeMap::new();
-        for (i, (path, (is_output, is_input))) in folders.into_iter().enumerate() {
+        for (i, (path, used)) in folders.into_iter().enumerate() {
             index.insert(path, first_folder + i);
+            let absent = !path.is_dir();
             nodes.push(Node {
                 key: NodeKey::Folder(path.to_owned()),
                 title: folder_name(path),
                 detail: pretty(path, home),
-                inlet: is_output,
-                outlet: is_input,
-                missing: !path.is_dir(),
+                inlet: used.as_output,
+                outlet: used.as_input,
+                missing: absent && used.by_real,
+                possible: absent && !used.by_real,
             });
         }
 
         let mut wires = Vec::new();
-        for (app, (slug, entry)) in entries.iter().enumerate() {
-            if let Some(input) = &entry.input {
-                wires.push(Wire { from: index[input.as_path()], to: app, app: slug.clone(), role: Role::Input });
+        for (node, (slug, app)) in apps.iter().enumerate() {
+            let wire = |from, to, role| Wire { from, to, app: (*slug).to_owned(), role, possible: app.possible };
+            if let Some(input) = &app.input {
+                wires.push(wire(index[input.as_path()], node, Role::Input));
             }
-            wires.push(Wire { from: app, to: index[entry.output.as_path()], app: slug.clone(), role: Role::Output });
+            if let Some(output) = &app.output {
+                wires.push(wire(node, index[output.as_path()], Role::Output));
+            }
         }
         Graph { nodes, wires }
     }
@@ -140,9 +188,29 @@ impl Graph {
     /// Whether any folder's existence differs from when the graph was made.
     pub fn missing_changed(&self) -> bool {
         self.nodes.iter().any(|node| match &node.key {
-            NodeKey::Folder(path) => node.missing == path.is_dir(),
+            NodeKey::Folder(path) => (node.missing || node.possible) == path.is_dir(),
             NodeKey::App(_) => false,
         })
+    }
+}
+
+/// How a folder is used: as some app's output, some app's input, and
+/// whether by any real app (one in `io.json`).
+#[derive(Default)]
+struct Use {
+    as_output: bool,
+    as_input: bool,
+    by_real: bool,
+}
+
+impl Use {
+    fn add(&mut self, output: bool, possible: bool) {
+        if output {
+            self.as_output = true;
+        } else {
+            self.as_input = true;
+        }
+        self.by_real |= !possible;
     }
 }
 
@@ -178,6 +246,21 @@ pub(crate) mod tests {
             .collect()
     }
 
+    /// `entries` alone: no app declared beyond them.
+    pub(crate) fn real(entries: &Entries, home: Option<&Path>) -> Graph {
+        Graph::new(entries, &[], &config("/h"), home)
+    }
+
+    /// A config whose Home is `home`: `~/Zyme` in, `~/<App>` out.
+    fn config(home: &str) -> Config {
+        let home = Path::new(home);
+        Config::at(home.join(".config/zyme/io.json"), home.join("Zyme"))
+    }
+
+    fn declared(slug: &str, input: bool, output: bool) -> Declared {
+        Declared { slug: slug.to_owned(), input, output }
+    }
+
     pub(crate) fn find(graph: &Graph, key: &NodeKey) -> Option<usize> {
         graph.nodes.iter().position(|node| node.key == *key)
     }
@@ -192,7 +275,7 @@ pub(crate) mod tests {
 
     #[test]
     fn promise_by_default() {
-        let graph = Graph::new(&entries(&[("promise", Some("/h/Zyme"), "/h/Zyme/Promise")]), Some(Path::new("/h")));
+        let graph = real(&entries(&[("promise", Some("/h/Zyme"), "/h/Zyme/Promise")]), Some(Path::new("/h")));
         let titles: Vec<_> = graph.nodes.iter().map(|node| node.title.as_str()).collect();
         assert_eq!(titles, ["Promise", "Zyme", "Promise"]);
         assert_eq!(graph.nodes[1].detail, "~/Zyme");
@@ -202,8 +285,8 @@ pub(crate) mod tests {
         let promise = &graph.nodes[0];
         assert!(promise.inlet && promise.outlet);
         // ~/Zyme → Promise → ~/Zyme/Promise.
-        assert_eq!(graph.wires[0], Wire { from: 1, to: 0, app: "promise".into(), role: Role::Input });
-        assert_eq!(graph.wires[1], Wire { from: 0, to: 2, app: "promise".into(), role: Role::Output });
+        assert_eq!(graph.wires[0], Wire { from: 1, to: 0, app: "promise".into(), role: Role::Input, possible: false });
+        assert_eq!(graph.wires[1], Wire { from: 0, to: 2, app: "promise".into(), role: Role::Output, possible: false });
         assert_eq!(graph.wires[0].end(), Port { node: 0, side: Side::Left });
         assert_eq!(graph.wires[1].start(), Port { node: 0, side: Side::Right });
         // ~/Zyme only feeds; ~/Zyme/Promise only receives.
@@ -213,7 +296,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_app_with_no_input_has_no_left_port() {
-        let graph = Graph::new(&entries(&[("brush-designer", None, "/o")]), None);
+        let graph = real(&entries(&[("brush-designer", None, "/o")]), None);
         let app = &graph.nodes[0];
         assert_eq!(app.title, "Brush designer");
         assert!(!app.inlet && app.outlet);
@@ -223,7 +306,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_shared_folder_is_one_node() {
-        let graph = Graph::new(
+        let graph = real(
             &entries(&[("a", Some("/in"), "/a_out"), ("b", Some("/in"), "/a_out"), ("c", Some("/a_out"), "/c_out")]),
             None,
         );
@@ -237,5 +320,80 @@ pub(crate) mod tests {
         assert!(graph.nodes[a_out].inlet && graph.nodes[a_out].outlet);
         assert_eq!(graph.wires.iter().filter(|wire| wire.to == a_out).count(), 2);
         assert_eq!(graph.wires.iter().filter(|wire| wire.from == a_out).count(), 1);
+    }
+
+    #[test]
+    fn installed_apps_are_possible_on_their_defaults() {
+        // A fresh home: nothing in io.json, nothing on disk.
+        let installed = [declared("promise", true, true), declared("viz", false, true)];
+        let graph = Graph::new(&Entries::new(), &installed, &config("/h"), Some(Path::new("/h")));
+        let shown: Vec<_> = graph.nodes.iter().map(|node| (node.title.as_str(), node.detail.as_str())).collect();
+        assert_eq!(
+            shown,
+            [("Promise", ""), ("Viz", ""), ("Promise", "~/Promise"), ("Viz", "~/Viz"), ("Zyme", "~/Zyme")]
+        );
+        assert!(graph.nodes.iter().all(|node| node.possible), "every node is what would be");
+        assert!(graph.nodes.iter().all(|node| !node.missing), "a default not made yet isn't an alarm");
+        assert!(graph.wires.iter().all(|wire| wire.possible));
+        // Viz has no input: no left port and one wire; Promise has both.
+        assert!(!graph.nodes[1].inlet && graph.nodes[1].outlet);
+        assert!(graph.nodes[0].inlet && graph.nodes[0].outlet);
+        let wires: Vec<_> = graph.wires.iter().map(|wire| (wire.from, wire.to, wire.role)).collect();
+        assert_eq!(wires, [(4, 0, Role::Input), (0, 2, Role::Output), (1, 3, Role::Output)]);
+    }
+
+    #[test]
+    fn declarations_beside_a_partial_io_json() {
+        // Promise has joined and been pointed at /in; Z and Viz are only
+        // installed. Brush designer is in io.json without being declared.
+        let installed = [declared("promise", true, true), declared("viz", false, true), declared("z", true, true)];
+        let joined = entries(&[("promise", Some("/in"), "/h/Promise"), ("brush-designer", None, "/h/Brushes")]);
+        let graph = Graph::new(&joined, &installed, &config("/h"), Some(Path::new("/h")));
+        let apps: Vec<_> =
+            graph.nodes.iter().filter(|node| node.is_app()).map(|node| (node.title.as_str(), node.possible)).collect();
+        assert_eq!(apps, [("Brush designer", false), ("Promise", false), ("Viz", true), ("Z", true)]);
+
+        let node = |path: &str| &graph.nodes[find(&graph, &NodeKey::Folder(path.into())).expect(path)];
+        // Real apps' folders that aren't there are missing, as before.
+        assert!(node("/in").missing && !node("/in").possible);
+        assert!(node("/h/Promise").missing && !node("/h/Promise").possible);
+        // Only possible apps use these: possible, not missing.
+        for path in ["/h/Zyme", "/h/Z", "/h/Viz"] {
+            assert!(node(path).possible && !node(path).missing, "{path}");
+        }
+        // Promise's entry wins over its declaration: no wire from ~/Zyme to it.
+        let promise = find(&graph, &NodeKey::App("promise".into())).expect("promise");
+        let zyme = find(&graph, &NodeKey::Folder("/h/Zyme".into())).expect("~/Zyme");
+        assert!(!graph.wires.iter().any(|wire| wire.from == zyme && wire.to == promise));
+        let possible: Vec<_> = graph.wires.iter().filter(|wire| wire.possible).map(|wire| wire.app.as_str()).collect();
+        assert_eq!(possible, ["viz", "z", "z"]);
+    }
+
+    #[test]
+    fn a_default_folder_used_by_a_real_app_is_real() {
+        // Z has joined with the defaults; Promise would share its input.
+        let installed = [declared("promise", true, true), declared("z", true, true)];
+        let joined = entries(&[("z", Some("/h/Zyme"), "/h/Z")]);
+        let graph = Graph::new(&joined, &installed, &config("/h"), None);
+        let index = find(&graph, &NodeKey::Folder("/h/Zyme".into())).expect("~/Zyme");
+        let zyme = &graph.nodes[index];
+        assert!(!zyme.possible && zyme.missing, "Z reads it, so its absence is an alarm");
+        let feeds: Vec<_> = graph.wires.iter().filter(|wire| wire.from == index).map(|wire| wire.possible).collect();
+        assert_eq!(feeds, [true, false], "a possible wire to Promise beside Z's real one");
+    }
+
+    #[test]
+    fn a_folder_made_is_seen_whether_missing_or_possible() {
+        let dir = std::env::temp_dir().join(format!("zyme-nodes-graph-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = dir.to_string_lossy().into_owned();
+        let graph = Graph::new(&Entries::new(), &[declared("viz", false, true)], &config(&home), None);
+        assert!(!graph.missing_changed());
+        std::fs::create_dir_all(dir.join("Viz")).expect("make ~/Viz");
+        assert!(graph.missing_changed(), "a possible folder made on disk is redrawn");
+        let again = Graph::new(&Entries::new(), &[declared("viz", false, true)], &config(&home), None);
+        let viz = &again.nodes[1];
+        assert!(!viz.possible && !viz.missing, "there now, though Viz hasn't joined");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

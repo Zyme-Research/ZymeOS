@@ -196,7 +196,7 @@ pub fn curve(points: &[Point], start: Port, end: Port) -> Curve {
 mod tests {
     use super::*;
     use crate::graph::NodeKey;
-    use crate::graph::tests::{entries, find};
+    use crate::graph::tests::{entries, find, real};
 
     fn column_of(graph: &Graph, layers: &[usize], key: NodeKey) -> usize {
         layers[find(graph, &key).expect("a node")]
@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn a_chain_reads_left_to_right() {
-        let graph = Graph::new(
+        let graph = real(
             &entries(&[
                 ("promise", Some("/Zyme"), "/Zyme/Promise"),
                 ("other", Some("/Zyme/Promise"), "/Zyme/Other"),
@@ -249,13 +249,13 @@ mod tests {
     #[test]
     fn a_cycle_is_broken_not_hung() {
         // Promise reads its own output.
-        let graph = Graph::new(&entries(&[("promise", Some("/loop"), "/loop")]), None);
+        let graph = real(&entries(&[("promise", Some("/loop"), "/loop")]), None);
         let layers = columns(&graph);
         assert_eq!(column_of(&graph, &layers, folder("/loop")), 0);
         assert_eq!(column_of(&graph, &layers, app("promise")), 1);
 
         // A longer loop, with a way in, and the rest still laid out.
-        let graph = Graph::new(
+        let graph = real(
             &entries(&[
                 ("a", Some("/start"), "/x"),
                 ("b", Some("/x"), "/y"),

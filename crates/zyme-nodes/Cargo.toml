@@ -1,6 +1,6 @@
 [package]
 name = "zyme-nodes"
-version = "0.3.0"
+version = "0.4.0"
 description = "Zyme OS nodes: every app's input and output folders, drawn as a node graph"
 edition.workspace = true
 license.workspace = true

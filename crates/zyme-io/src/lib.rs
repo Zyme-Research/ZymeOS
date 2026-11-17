@@ -23,6 +23,9 @@
 //! folder's `.zyme-library.json` ([`record_derived`]), so an app that writes
 //! them needs only this crate.
 //!
+//! Which apps are installed, and the folders each declares in its
+//! `.desktop` file, is [`installed`]: the start menu and Nodes read it.
+//!
 //! Behind the `pull` feature, `pull` reads a pull server's list of pictures,
 //! for Files' Pull and Settings' Test; it's the one part that links an HTTP
 //! client.
@@ -34,6 +37,7 @@ use std::path::{Path, PathBuf};
 
 pub mod config;
 mod derived;
+pub mod installed;
 #[cfg(feature = "pull")]
 pub mod pull;
 pub mod settings;

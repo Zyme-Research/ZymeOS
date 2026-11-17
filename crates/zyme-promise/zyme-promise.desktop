@@ -5,3 +5,5 @@ Exec=zyme-promise %f
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Pr
+X-Zyme-Input=true
+X-Zyme-Output=true

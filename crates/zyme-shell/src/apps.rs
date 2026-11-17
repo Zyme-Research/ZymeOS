@@ -2,14 +2,13 @@
 //!
 //! Apps are found the freedesktop way, through `.desktop` files in
 //! `applications/` under the XDG data directories, so a `.deb` makes an app
-//! appear by installing one file. Only entries carrying `X-Zyme-Glyph` count:
-//! the start menu offers Zyme apps, not everything the host has installed.
+//! appear by installing one file (`zyme_io::installed` finds them). Only
+//! entries carrying `X-Zyme-Glyph` count: the start menu offers Zyme apps,
+//! not everything the host has installed.
 
-use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command};
 
 pub struct AppInfo {
@@ -46,77 +45,22 @@ fn resolve(program: &str) -> PathBuf {
     PathBuf::from(program)
 }
 
-/// Every Zyme app the session can see, sorted by name.
+/// Every Zyme app the session can see, sorted by name. The `.desktop`
+/// files are found by `zyme_io::installed`, which Nodes reads too.
 pub fn discover() -> Vec<AppInfo> {
-    let mut seen = HashSet::new();
-    let mut apps = Vec::new();
-    for dir in search_dirs() {
-        let Ok(entries) = fs::read_dir(&dir) else { continue };
-        let mut files: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "desktop"))
-            .collect();
-        files.sort();
-        for path in files {
-            // The file name is the app's id; an earlier directory wins.
-            let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else { continue };
-            if seen.contains(id) {
-                continue;
-            }
-            if let Some(app) = fs::read_to_string(&path).ok().and_then(|text| parse(id, &text)) {
-                seen.insert(id.to_owned());
-                apps.push(app);
-            }
-        }
-    }
+    let mut apps: Vec<AppInfo> =
+        zyme_io::installed::desktop_files().iter().filter_map(|(id, text)| parse(id, text)).collect();
     apps.sort_by(|a, b| a.name.cmp(&b.name));
     apps
-}
-
-/// XDG data dirs in priority order. Debug builds look at the workspace's
-/// crates first, so `cargo run` offers apps straight from source.
-fn search_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if cfg!(debug_assertions) {
-        dirs.extend(workspace_crates());
-    }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let data_home =
-        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| home.map(|home| home.join(".local/share")));
-    dirs.extend(data_home.map(|dir| dir.join("applications")));
-    let data_dirs = std::env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|dirs| !dirs.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
-    dirs.extend(data_dirs.split(':').map(|dir| Path::new(dir).join("applications")));
-    dirs
-}
-
-fn workspace_crates() -> Vec<PathBuf> {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let Ok(entries) = fs::read_dir(crates) else { return Vec::new() };
-    let mut dirs: Vec<PathBuf> = entries.filter_map(Result::ok).map(|entry| entry.path()).collect();
-    dirs.sort();
-    dirs
 }
 
 /// Reads the `[Desktop Entry]` group. Returns `None` for anything that is
 /// not a visible Zyme application.
 fn parse(id: &str, text: &str) -> Option<AppInfo> {
-    let mut in_entry = false;
     let (mut name, mut glyph, mut exec, mut window) = (None, None, None, None);
     let mut application = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            in_entry = line == "[Desktop Entry]";
-            continue;
-        }
-        if !in_entry {
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else { continue };
-        match (key.trim(), value.trim()) {
+    for (key, value) in zyme_io::installed::desktop_entry(text) {
+        match (key, value) {
             ("Type", value) => application = value == "Application",
             ("Name", value) => name = Some(value.to_owned()),
             ("Exec", value) => exec = Some(exec_args(value)),

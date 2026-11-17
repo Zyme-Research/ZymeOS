@@ -6,3 +6,5 @@ Exec=zyme-matte
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Ma
+X-Zyme-Input=true
+X-Zyme-Output=true
