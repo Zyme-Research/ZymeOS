@@ -1,17 +1,20 @@
-//! Where nodes were put by hand: `<config>/zyme/nodes.json`, the app's
-//! own setting. Moving a node changes how the graph is drawn, never what it
-//! says, so this is never `io.json`.
+//! Where nodes were put by hand, and the zoom and pan they were last seen
+//! at: `<config>/zyme/nodes.json`, the app's own setting. Moving a node or
+//! the view changes how the graph is drawn, never what it says, so this is
+//! never `io.json`.
 //!
 //! ```json
 //! {
 //!   "apps": { "promise": [320.0, 124.0] },
-//!   "folders": { "/home/user/Zyme": [40.0, 124.0] }
+//!   "folders": { "/home/user/Zyme": [40.0, 124.0] },
+//!   "view": { "zoom": 0.8, "pan": [-120.0, 40.0] }
 //! }
 //! ```
 //!
-//! Apps are keyed by slug and folders by path, as `io.json` names them. A
-//! position whose node has gone is kept, so the node comes back where it
-//! was if it returns.
+//! Apps are keyed by slug and folders by path, as `io.json` names them,
+//! at the graph's own coordinates (100%), so a place is the same at any
+//! zoom. A position whose node has gone is kept, so the node comes back
+//! where it was if it returns.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -20,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::camera::Camera;
 use crate::graph::NodeKey;
 use crate::layout::Point;
 
@@ -29,6 +33,9 @@ pub struct Positions {
     apps: BTreeMap<String, [f32; 2]>,
     #[serde(default)]
     folders: BTreeMap<PathBuf, [f32; 2]>,
+    /// The zoom and pan as the window was closed; none before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    view: Option<Camera>,
 }
 
 impl Positions {
@@ -81,10 +88,20 @@ impl Positions {
         before != Some(at)
     }
 
-    /// Forgets every position: Re-arrange.
+    /// Forgets every position: Re-arrange. The view is kept.
     pub fn clear(&mut self) {
         self.apps.clear();
         self.folders.clear();
+    }
+
+    /// The zoom and pan last kept, if they can be used.
+    pub fn view(&self) -> Option<Camera> {
+        self.view.map(Camera::sane)
+    }
+
+    /// Keeps `camera` as the view. Returns whether that changed it.
+    pub fn set_view(&mut self, camera: Camera) -> bool {
+        self.view.replace(camera) != Some(camera)
     }
 }
 
@@ -115,9 +132,17 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).expect("file")).expect("json");
         assert_eq!(json["folders"]["/home/user/Zyme"][0], -40.0);
 
+        // The view, kept beside the positions and through a clear.
         let mut cleared = loaded;
+        assert_eq!(cleared.view(), None);
+        let camera = Camera { zoom: 0.5, pan: [-20.0, 30.0] };
+        assert!(cleared.set_view(camera));
+        assert!(!cleared.set_view(camera), "the same view");
+        cleared.save(&path).expect("save");
+        assert_eq!(Positions::load(&path).view(), Some(camera));
         cleared.clear();
-        assert_eq!(cleared, Positions::default());
+        assert_eq!(cleared.get(&promise), None);
+        assert_eq!(cleared.view(), Some(camera));
 
         // A spoilt file places everything automatically.
         fs::write(&path, "{ nope").expect("spoil");

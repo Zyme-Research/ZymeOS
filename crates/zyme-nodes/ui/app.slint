@@ -4,13 +4,17 @@
 // right-hand port to the next one's left. Rust lays the graph out, keeps
 // where nodes were put and decides what a wire drawn by hand means; this
 // file only draws it and reports the pointer: a node dragged, a node let go,
-// empty space dragged to pan, a wire pressed out of a port, moved and let go.
+// a wire pressed out of a port, moved and let go, and the view's own
+// gestures (the wheel, a pinch, a drag of empty space, the middle button or
+// Space). Rust keeps the camera; this file draws the graph's own
+// coordinates through it (`zoom`, `pan-x`, `pan-y`), so a pan or a zoom
+// touches no model.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZField } from "@zyme/controls.slint";
+import { ZButton, ZField, ZMenuBar } from "@zyme/controls.slint";
 
-// A node, at its place in the graph (before the pan).
+// A node, at its place in the graph (before the camera).
 export struct NodeView {
     title: string,
     // A folder's path, under its name; empty for an app.
@@ -33,7 +37,8 @@ export struct NodeView {
     refuses: bool,
 }
 
-// A wire: a cubic from port to port, as path commands inside its own box.
+// A wire: a cubic from port to port, as path commands inside its own box,
+// all in the graph's coordinates.
 export struct WireView {
     x: length,
     y: length,
@@ -46,22 +51,25 @@ export struct WireView {
 
 // A port: a small hollow circle on a node's edge, and a hit target of its
 // own: a wire is drawn out of it by hand. It reports the pointer's offset
-// from where it was pressed; Rust knows where the port is in the graph.
+// from where it was pressed, on the screen; Rust knows where the port is in
+// the graph, and the zoom. The middle button pans the view from here too:
+// it reports where the pointer is in the window.
 component Port inherits Rectangle {
     in property <bool> missing;
     in property <bool> possible;
     callback pressed();
     callback moved(dx: length, dy: length);
     callback released();
+    callback hand-down(x: length, y: length);
+    callback hand-moved(x: length, y: length);
+    callback hand-up();
 
-    width: 9px;
-    height: 9px;
     border-radius: self.width / 2;
     background: Theme.ground;
     border-width: Theme.hairline;
     border-color: root.missing ? Theme.alarm : root.possible ? Theme.muted : Theme.ink;
 
-    TouchArea {
+    touch := TouchArea {
         mouse-cursor: MouseCursor.crosshair;
         pointer-event(event) => {
             if event.button == PointerEventButton.left {
@@ -70,24 +78,41 @@ component Port inherits Rectangle {
                 } else if event.kind == PointerEventKind.up {
                     root.released();
                 }
+            } else if event.button == PointerEventButton.middle {
+                if event.kind == PointerEventKind.down {
+                    root.hand-down(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                } else if event.kind == PointerEventKind.up {
+                    root.hand-up();
+                }
             }
         }
         moved => {
             if self.pressed {
                 root.moved(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+            } else {
+                root.hand-moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
     }
 }
 
+// A node, drawn at the camera's zoom: its type, padding and ports scale
+// with it (ports no smaller than 5px, so they stay targets), its hairlines
+// don't. A folder's path hides where it can't be read (`paths`).
 component NodeBox inherits Rectangle {
     in property <NodeView> node;
+    in property <float> zoom: 1;
+    in property <bool> paths: true;
     // Moved by this much under the pointer since the last report.
     callback dragged(dx: length, dy: length);
     callback dropped();
     callback port-pressed(right: bool);
     callback port-moved(dx: length, dy: length);
     callback port-released();
+    // The middle button, pressed on the node or a port: the view pans.
+    callback hand-down(x: length, y: length);
+    callback hand-moved(x: length, y: length);
+    callback hand-up();
 
     background: Theme.ground;
 
@@ -104,63 +129,82 @@ component NodeBox inherits Rectangle {
         moved => {
             if self.pressed {
                 root.dragged(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+            } else {
+                root.hand-moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
         pointer-event(event) => {
             if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
                 root.dropped();
+            } else if event.button == PointerEventButton.middle {
+                if event.kind == PointerEventKind.down {
+                    root.hand-down(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                } else if event.kind == PointerEventKind.up {
+                    root.hand-up();
+                }
             }
         }
     }
 
     if root.node.is-app: Text {
-        x: 16px;
-        width: parent.width - 32px;
+        x: 16px * root.zoom;
+        width: parent.width - 32px * root.zoom;
         text: root.node.title;
-        font-size: Theme.text-md;
+        font-size: Theme.text-md * root.zoom;
         color: root.node.possible ? Theme.muted : Theme.ink;
         vertical-alignment: center;
         overflow: elide;
     }
 
     if !root.node.is-app: VerticalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
+        padding-left: 16px * root.zoom;
+        padding-right: 16px * root.zoom;
         alignment: center;
-        spacing: 3px;
+        spacing: 3px * root.zoom;
 
         Text {
             text: root.node.title;
-            font-size: Theme.text-base;
+            font-size: Theme.text-base * root.zoom;
             color: root.node.missing ? Theme.alarm : root.node.possible ? Theme.muted : Theme.ink;
             overflow: elide;
         }
-        Text {
+        if root.paths: Text {
             text: root.node.detail;
             font-family: Theme.mono;
-            font-size: Theme.text-xs;
+            font-size: Theme.text-xs * root.zoom;
             color: root.node.missing ? Theme.alarm : Theme.muted;
             overflow: elide;
         }
     }
 
+    property <length> port: max(5px, 9px * root.zoom);
     if root.node.inlet: Port {
         x: -self.width / 2;
         y: (parent.height - self.height) / 2;
+        width: root.port;
+        height: root.port;
         missing: root.node.missing;
         possible: root.node.possible;
         pressed => { root.port-pressed(false); }
         moved(dx, dy) => { root.port-moved(dx, dy); }
         released => { root.port-released(); }
+        hand-down(x, y) => { root.hand-down(x, y); }
+        hand-moved(x, y) => { root.hand-moved(x, y); }
+        hand-up => { root.hand-up(); }
     }
     if root.node.outlet: Port {
         x: parent.width - self.width / 2;
         y: (parent.height - self.height) / 2;
+        width: root.port;
+        height: root.port;
         missing: root.node.missing;
         possible: root.node.possible;
         pressed => { root.port-pressed(true); }
         moved(dx, dy) => { root.port-moved(dx, dy); }
         released => { root.port-released(); }
+        hand-down(x, y) => { root.hand-down(x, y); }
+        hand-moved(x, y) => { root.hand-moved(x, y); }
+        hand-up => { root.hand-up(); }
     }
 }
 
@@ -181,11 +225,22 @@ export component App inherits AppWindow {
     in property <string> naming-error;
     in property <length> node-width;
     in property <length> node-height;
-    // Where the graph's origin is in the canvas: dragging empty space moves it.
-    in-out property <length> pan-x;
-    in-out property <length> pan-y;
-    property <length> pan-from-x;
-    property <length> pan-from-y;
+    // The camera, kept by Rust: screen pixels per graph pixel, where the
+    // graph's origin is in the view, and whether paths can be read.
+    in property <float> zoom: 1;
+    in property <length> pan-x;
+    in property <length> pan-y;
+    in property <bool> paths: true;
+    // The graph view's size, which a fit frames the nodes in.
+    out property <length> view-width: canvas.width;
+    out property <length> view-height: canvas.height;
+
+    // Space is held: a press anywhere pans, nodes and ports stand down.
+    property <bool> hand;
+    // A drag of the view under way, and where it was pressed in the window.
+    property <bool> handing;
+    property <length> hand-press-x;
+    property <length> hand-press-y;
 
     callback node-dragged(index: int, dx: length, dy: length);
     callback node-dropped(index: int);
@@ -197,147 +252,295 @@ export component App inherits AppWindow {
     callback name-accepted(string);
     callback name-cancelled();
     callback rearrange();
+    // The view: the `0` key or View ▸ Fit, the `1` key or View ▸ Actual
+    // size, a wheel step at (x, y) by (dx, dy) with Ctrl/Cmd or Shift held,
+    // a drag of the view from its press, a pinch at (x, y) by a scale.
+    callback fit();
+    callback actual-size();
+    callback wheel(x: float, y: float, dx: float, dy: float, control: bool, shift: bool);
+    callback pan-started();
+    callback panned(dx: float, dy: float);
+    callback pinch-started();
+    callback pinched(x: float, y: float, scale: float);
 
-    VerticalLayout {
-        HorizontalLayout {
-            height: 44px;
-            padding-left: 16px;
-            padding-right: 16px;
-            spacing: 8px;
+    // A drag of the view, wherever it was pressed (empty space, the middle
+    // button anywhere, anything with Space held), in window coordinates.
+    function hand-down(x: length, y: length) {
+        root.handing = true;
+        root.hand-press-x = x;
+        root.hand-press-y = y;
+        root.pan-started();
+    }
+    function hand-moved(x: length, y: length) {
+        if root.handing {
+            root.panned((x - root.hand-press-x) / 1px, (y - root.hand-press-y) / 1px);
+        }
+    }
+    function hand-up() {
+        root.handing = false;
+    }
 
-            Text {
-                text: "NODES";
-                font-size: Theme.text-xs;
-                letter-spacing: Theme.tracking-label;
-                color: Theme.muted;
-                vertical-alignment: center;
+    keys := FocusScope {
+        init => { self.focus(); }
+        // Losing the keys (Alt-Tab) swallows Space's key-up: disarmed.
+        focus-lost(reason) => {
+            root.hand = false;
+        }
+        key-pressed(event) => {
+            // F10 opens the menu bar from the keyboard.
+            if event.text == Key.F10 {
+                menubar.open-by-keys(0);
+                return accept;
             }
-            Rectangle { }
-            VerticalLayout {
-                alignment: center;
-                ZButton {
-                    text: "Re-arrange";
-                    enabled: root.nodes.length > 0;
-                    clicked => {
-                        root.pan-x = 0;
-                        root.pan-y = 0;
-                        root.rearrange();
-                    }
-                }
+            // Not while the new folder's name is being typed.
+            if !self.has-focus || event.modifiers.control || event.modifiers.alt {
+                return reject;
             }
+            if event.text == " " {
+                root.hand = true;
+                return accept;
+            }
+            if event.text == "0" {
+                root.fit();
+                return accept;
+            }
+            if event.text == "1" {
+                root.actual-size();
+                return accept;
+            }
+            reject
+        }
+        key-released(event) => {
+            if event.text == " " {
+                root.hand = false;
+                return accept;
+            }
+            reject
         }
 
-        Rectangle { height: Theme.hairline; background: Theme.line; }
-
-        // Asks for the new folder's name in a fixed place; nothing floats.
-        if root.naming != "": VerticalLayout {
+        VerticalLayout {
             HorizontalLayout {
                 height: 44px;
                 padding-left: 16px;
                 padding-right: 16px;
-                spacing: 10px;
+                spacing: 8px;
 
                 Text {
-                    text: "NEW FOLDER";
+                    text: "NODES";
                     font-size: Theme.text-xs;
                     letter-spacing: Theme.tracking-label;
                     color: Theme.muted;
                     vertical-alignment: center;
                 }
-                Text {
-                    text: root.naming-error != "" ? root.naming-error : "for " + root.naming + ", in Home";
-                    font-size: Theme.text-base;
-                    color: root.naming-error != "" ? Theme.alarm : Theme.muted;
-                    vertical-alignment: center;
-                }
+                Rectangle { width: 4px; }
                 VerticalLayout {
                     alignment: center;
-                    horizontal-stretch: 1;
-                    ZField {
-                        text <=> root.naming-text;
-                        init => { self.focus-input(); }
-                        accepted(text) => { root.name-accepted(text); }
+                    slot := Rectangle {
+                        width: menubar.bar-width;
+                        height: menubar.bar-height;
                     }
                 }
+                Rectangle { }
                 VerticalLayout {
                     alignment: center;
-                    ZButton { text: "create"; clicked => { root.name-accepted(root.naming-text); } }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    ZButton { text: "cancel"; clicked => { root.name-cancelled(); } }
+                    ZButton {
+                        text: "Re-arrange";
+                        enabled: root.nodes.length > 0;
+                        clicked => { root.rearrange(); }
+                    }
                 }
             }
+
             Rectangle { height: Theme.hairline; background: Theme.line; }
+
+            // Asks for the new folder's name in a fixed place; nothing floats.
+            if root.naming != "": VerticalLayout {
+                HorizontalLayout {
+                    height: 44px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 10px;
+
+                    Text {
+                        text: "NEW FOLDER";
+                        font-size: Theme.text-xs;
+                        letter-spacing: Theme.tracking-label;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.naming-error != "" ? root.naming-error : "for " + root.naming + ", in Home";
+                        font-size: Theme.text-base;
+                        color: root.naming-error != "" ? Theme.alarm : Theme.muted;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        ZField {
+                            text <=> root.naming-text;
+                            init => { self.focus-input(); }
+                            accepted(text) => { root.name-accepted(text); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "create"; clicked => { root.name-accepted(root.naming-text); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        ZButton { text: "cancel"; clicked => { root.name-cancelled(); keys.focus(); } }
+                    }
+                }
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+            }
+
+            canvas := Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+
+                // A pinch zooms toward its middle (touchscreens, and the
+                // trackpad where Slint reports it: macOS).
+                ScaleRotateGestureHandler {
+                    started => { root.pinch-started(); }
+                    updated => { root.pinched(self.center.x / 1px, self.center.y / 1px, self.scale); }
+
+                    // Empty space: a drag (left or middle) pans, the wheel
+                    // pans and Ctrl/Cmd + wheel zooms toward the cursor. The
+                    // wheel over a node or a port comes through to here.
+                    TouchArea {
+                        mouse-cursor: root.handing ? MouseCursor.grabbing : MouseCursor.default;
+                        pointer-event(event) => {
+                            if event.button == PointerEventButton.left || event.button == PointerEventButton.middle {
+                                if event.kind == PointerEventKind.down {
+                                    if root.naming == "" {
+                                        keys.focus();
+                                    }
+                                    root.hand-down(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                } else if event.kind == PointerEventKind.up {
+                                    root.hand-up();
+                                }
+                            }
+                        }
+                        moved => {
+                            root.hand-moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                        scroll-event(event) => {
+                            root.wheel(self.mouse-x / 1px, self.mouse-y / 1px, event.delta-x / 1px, event.delta-y / 1px, event.modifiers.control, event.modifiers.shift);
+                            accept
+                        }
+                    }
+
+                    // In the graph's coordinates inside their boxes; the
+                    // box is zoomed, the stroke stays a hairline.
+                    for wire in root.wires: Path {
+                        x: root.pan-x + wire.x * root.zoom;
+                        y: root.pan-y + wire.y * root.zoom;
+                        width: wire.width * root.zoom;
+                        height: wire.height * root.zoom;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: wire.width / 1px;
+                        viewbox-height: wire.height / 1px;
+                        commands: wire.commands;
+                        stroke: wire.possible ? Theme.line : Theme.muted;
+                        stroke-width: Theme.hairline;
+                    }
+
+                    for node[index] in root.nodes: NodeBox {
+                        x: root.pan-x + node.x * root.zoom;
+                        y: root.pan-y + node.y * root.zoom;
+                        width: root.node-width * root.zoom;
+                        height: root.node-height * root.zoom;
+                        node: node;
+                        zoom: root.zoom;
+                        paths: root.paths;
+                        dragged(dx, dy) => { root.node-dragged(index, dx, dy); }
+                        dropped => { root.node-dropped(index); }
+                        port-pressed(right) => { root.wire-started(index, right); }
+                        port-moved(dx, dy) => { root.wire-moved(dx, dy); }
+                        port-released => { root.wire-dropped(); }
+                        hand-down(x, y) => { root.hand-down(x, y); }
+                        hand-moved(x, y) => { root.hand-moved(x, y); }
+                        hand-up => { root.hand-up(); }
+                    }
+
+                    // Over the nodes, so it's seen wherever the pointer is.
+                    for wire in root.flight: Path {
+                        x: root.pan-x + wire.x * root.zoom;
+                        y: root.pan-y + wire.y * root.zoom;
+                        width: wire.width * root.zoom;
+                        height: wire.height * root.zoom;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: wire.width / 1px;
+                        viewbox-height: wire.height / 1px;
+                        commands: wire.commands;
+                        stroke: Theme.ink;
+                        stroke-width: Theme.hairline;
+                    }
+
+                    // Space held: over everything, so a press pans and
+                    // nothing else takes it.
+                    if root.hand || root.handing: TouchArea {
+                        mouse-cursor: root.handing ? MouseCursor.grabbing : MouseCursor.grab;
+                        pointer-event(event) => {
+                            if event.button == PointerEventButton.left || event.button == PointerEventButton.middle {
+                                if event.kind == PointerEventKind.down {
+                                    root.hand-down(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                } else if event.kind == PointerEventKind.up {
+                                    root.hand-up();
+                                }
+                            }
+                        }
+                        moved => {
+                            root.hand-moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                        scroll-event(event) => {
+                            root.wheel(self.mouse-x / 1px, self.mouse-y / 1px, event.delta-x / 1px, event.delta-y / 1px, event.modifiers.control, event.modifiers.shift);
+                            accept
+                        }
+                    }
+
+                    if root.nodes.length == 0: Text {
+                        text: "No apps have declared their folders yet.";
+                        color: Theme.muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
         }
+    }
 
-        Rectangle {
-            vertical-stretch: 1;
-            clip: true;
-
-            pan := TouchArea {
-                mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.default;
-                pointer-event(event) => {
-                    if event.kind == PointerEventKind.down {
-                        root.pan-from-x = root.pan-x;
-                        root.pan-from-y = root.pan-y;
-                    }
-                }
-                moved => {
-                    if self.pressed {
-                        root.pan-x = root.pan-from-x + self.mouse-x - self.pressed-x;
-                        root.pan-y = root.pan-from-y + self.mouse-y - self.pressed-y;
-                    }
-                }
-            }
-
-            for wire in root.wires: Path {
-                x: root.pan-x + wire.x;
-                y: root.pan-y + wire.y;
-                width: wire.width;
-                height: wire.height;
-                viewbox-x: 0;
-                viewbox-y: 0;
-                viewbox-width: self.width / 1px;
-                viewbox-height: self.height / 1px;
-                commands: wire.commands;
-                stroke: wire.possible ? Theme.line : Theme.muted;
-                stroke-width: Theme.hairline;
-            }
-
-            for node[index] in root.nodes: NodeBox {
-                x: root.pan-x + node.x;
-                y: root.pan-y + node.y;
-                width: root.node-width;
-                height: root.node-height;
-                node: node;
-                dragged(dx, dy) => { root.node-dragged(index, dx, dy); }
-                dropped => { root.node-dropped(index); }
-                port-pressed(right) => { root.wire-started(index, right); }
-                port-moved(dx, dy) => { root.wire-moved(dx, dy); }
-                port-released => { root.wire-dropped(); }
-            }
-
-            // Over the nodes, so it's seen wherever the pointer is.
-            for wire in root.flight: Path {
-                x: root.pan-x + wire.x;
-                y: root.pan-y + wire.y;
-                width: wire.width;
-                height: wire.height;
-                viewbox-x: 0;
-                viewbox-y: 0;
-                viewbox-width: self.width / 1px;
-                viewbox-height: self.height / 1px;
-                commands: wire.commands;
-                stroke: Theme.ink;
-                stroke-width: Theme.hairline;
-            }
-
-            if root.nodes.length == 0: Text {
-                text: "No apps have declared their folders yet.";
-                color: Theme.muted;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+    // Last, so its menus draw over everything; its titles sit in the top
+    // bar's room for them.
+    menubar := ZMenuBar {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        bar-x: slot.absolute-position.x;
+        bar-y: slot.absolute-position.y;
+        menus: [
+            {
+                title: "View",
+                items: [
+                    { id: "view.fit", label: "Fit the graph", shortcut: "0", enabled: root.nodes.length > 0 },
+                    { id: "view.actual-size", label: "Actual size", shortcut: "1", enabled: root.zoom != 1 },
+                    { separator: true },
+                    { id: "view.rearrange", label: "Re-arrange", enabled: root.nodes.length > 0 },
+                ],
+            },
+        ];
+        closed => { keys.focus(); }
+        chosen(id) => {
+            if id == "view.fit" {
+                root.fit();
+            } else if id == "view.actual-size" {
+                root.actual-size();
+            } else if id == "view.rearrange" {
+                root.rearrange();
             }
         }
     }

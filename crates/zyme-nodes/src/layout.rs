@@ -1,6 +1,6 @@
 //! Where nodes go when nobody has put them anywhere, and where a wire's
-//! ends are. Coordinates are the graph's own, in logical pixels; the
-//! window adds its pan.
+//! ends are. Coordinates are the graph's own, in logical pixels at 100%;
+//! the window's camera (`camera`) zooms and pans them onto the screen.
 //!
 //! The automatic layout is layered left to right by the longest path:
 //! a folder that only feeds apps is in the first column, each app one
@@ -167,15 +167,17 @@ pub struct Curve {
     pub commands: String,
 }
 
-/// How far past a node's edge a pointer still counts as over it: a port
-/// sticks out by half its width.
+/// How far past a node's edge a pointer still counts as over it at 100%:
+/// a port sticks out by half its width.
 pub const PORT_REACH: f32 = 8.0;
 
 /// The node under `at`, the topmost (last drawn) where they overlap: where
-/// a wire in flight would land.
-pub fn hit(points: &[Point], at: Point) -> Option<usize> {
+/// a wire in flight would land. `reach` is how far past its left and right
+/// edges still counts, in graph pixels (`Camera::reach`, which keeps a
+/// port a target zoomed out).
+pub fn hit(points: &[Point], at: Point, reach: f32) -> Option<usize> {
     points.iter().rposition(|node| {
-        (node.x - PORT_REACH..=node.x + NODE_WIDTH + PORT_REACH).contains(&at.x)
+        (node.x - reach..=node.x + NODE_WIDTH + reach).contains(&at.x)
             && (node.y..=node.y + NODE_HEIGHT).contains(&at.y)
     })
 }
@@ -293,11 +295,11 @@ mod tests {
     #[test]
     fn a_pointer_hits_the_topmost_node_ports_included() {
         let points = [Point { x: 0.0, y: 0.0 }, Point { x: 100.0, y: 20.0 }];
-        assert_eq!(hit(&points, Point { x: 10.0, y: 10.0 }), Some(0));
-        assert_eq!(hit(&points, Point { x: 120.0, y: 30.0 }), Some(1), "the later one is drawn on top");
-        assert_eq!(hit(&points, Point { x: -6.0, y: NODE_HEIGHT / 2.0 }), Some(0), "on its left port");
-        assert_eq!(hit(&points, Point { x: 10.0, y: NODE_HEIGHT + 1.0 }), None);
-        assert_eq!(hit(&points, Point { x: 500.0, y: 10.0 }), None);
+        assert_eq!(hit(&points, Point { x: 10.0, y: 10.0 }, PORT_REACH), Some(0));
+        assert_eq!(hit(&points, Point { x: 120.0, y: 30.0 }, PORT_REACH), Some(1), "the later one is drawn on top");
+        assert_eq!(hit(&points, Point { x: -6.0, y: NODE_HEIGHT / 2.0 }, PORT_REACH), Some(0), "on its left port");
+        assert_eq!(hit(&points, Point { x: 10.0, y: NODE_HEIGHT + 1.0 }, PORT_REACH), None);
+        assert_eq!(hit(&points, Point { x: 500.0, y: 10.0 }, PORT_REACH), None);
     }
 
     #[test]

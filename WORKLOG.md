@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [258] #439 — Nodes: zoom and pan (2026-11-17)
+What: Nodes gets a camera: Ctrl + wheel or a pinch zooms to the cursor, a plain wheel, empty-space drag, middle drag or Space + drag pans, `0` / View ▸ Fit the graph frames it; nodes drag and wires drop at any zoom, folder paths hide below 70%, and the view is kept in `nodes.json`. Closes #439.
+Where: feature/258-nodes-zoom-pan
+Choices:
+- Camera local (`src/camera.rs`, Viz's shape: no clamp, fit never past 100%) on `zyme_canvas::camera`'s shared core (`wheel_zoom`, `zoomed_origin`, `panned`), as Look and Viz do; `zyme-canvas` is a new dependency. Rust keeps the camera; Slint draws graph coordinates through `zoom`, `pan-x`, `pan-y`, so a pan or zoom touches no model.
+- Range 20%–200%, wheel steps at the canvases' rate; keys `0` (fit) and `1` (100% about the window's middle); a menu bar with one View menu (Fit the graph, Actual size, Re-arrange). Shift turns a mouse wheel sideways. Re-arrange now fits instead of resetting the pan.
+- Paths hide below 70% (mono 11px under 8px); type, padding and ports scale with the zoom (ports no smaller than 5px, a port reaching at least 4 screen px for a dropped wire), hairlines and wires don't.
+- The view is saved as `"view": {"zoom", "pan"}` in `nodes.json` when the window closes and with any position written; the first run opens at 100% as before. Positions stay in 100% graph coordinates.
+- Middle-button pan over a node or port is forwarded from their TouchAreas (Slint gives the press to the topmost one); Space shows a pan overlay over everything until let go. Pinch through Slint's `ScaleRotateGestureHandler` (touch, and macOS trackpads). `zyme-nodes` 0.5.0 → 0.6.0.
+Files: crates/zyme-nodes/src/{camera,main,layout,positions}.rs, crates/zyme-nodes/ui/app.slint, crates/zyme-nodes/Cargo.toml, Cargo.lock, apps/nodes.md, components.md
+
 ## [257] #438 — Nodes: wiring by hand, written as the wire is dropped (2026-11-17)
 What: Nodes is editable: a wire dragged out of a port onto a folder, another app or empty space (a new folder, named in a strip, made in Home) writes `io.json` as it is let go, through `Watch::set`; wiring a possible app commits it, and refused wires snap back. Closes #438.
 Where: feature/257-nodes-wiring

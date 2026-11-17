@@ -14,16 +14,19 @@
 //! space (`wiring`) is written to `io.json` there and then through
 //! `Watch::set`, with no Apply, and every app follows as it already does.
 //! Wiring a possible app commits it: its entry is written. Dragging a node
-//! moves it and dragging empty space pans; where nodes were put is the
-//! app's own setting (`positions`), and a node never put anywhere is placed
-//! by the automatic layout (`layout`). The graph itself (`graph`) knows
-//! nothing of drawing.
+//! moves it; where nodes were put is the app's own setting (`positions`),
+//! and a node never put anywhere is placed by the automatic layout
+//! (`layout`). The view zooms and pans over the graph (`camera`): the
+//! pointer is read through it, so dragging and wiring work at any zoom,
+//! and it's kept beside the positions when the window closes. The graph
+//! itself (`graph`) knows nothing of drawing.
 //!
 //! `io.json` is followed once a second through `zyme_io::Watch`, as
 //! Files does: a change made in Promise or Files shows within one.
 
 slint::include_modules!();
 
+mod camera;
 mod graph;
 mod layout;
 mod positions;
@@ -40,6 +43,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use zyme_io::installed::{self, Declared};
 use zyme_io::{Config, Role, Watch};
 
+use camera::Camera;
 use graph::{Graph, Node, NodeKey, Port, Side, Wire};
 use layout::Point;
 use positions::Positions;
@@ -80,8 +84,14 @@ struct Nodes {
     /// Shown as `~` under a folder's name.
     home: Option<PathBuf>,
     graph: Graph,
-    /// Each node's top left, as drawn (before the window's pan).
+    /// Each node's top left, in the graph's coordinates (before the camera).
     points: Vec<Point>,
+    /// The zoom and pan.
+    camera: Camera,
+    /// Where the pan was when a drag of the view started.
+    pan_from: [f32; 2],
+    /// The zoom when a pinch started.
+    pinch_from: f32,
     /// Where nodes were put by hand, and the file that keeps them.
     saved: Positions,
     file: Option<PathBuf>,
@@ -99,12 +109,16 @@ struct Nodes {
 impl Nodes {
     fn new(watch: Option<Watch>, declared: Vec<Declared>, file: Option<PathBuf>, home: Option<PathBuf>) -> Nodes {
         let saved = file.as_deref().map(Positions::load).unwrap_or_default();
+        let camera = saved.view().unwrap_or_default();
         let mut view = Nodes {
             watch,
             declared,
             home,
             graph: Graph::default(),
             points: Vec::new(),
+            camera,
+            pan_from: camera.pan,
+            pinch_from: camera.zoom,
             saved,
             file,
             dragging: None,
@@ -151,8 +165,11 @@ impl Nodes {
         }
     }
 
-    /// Node `index` moved by (`dx`, `dy`) under the pointer; its wires follow.
+    /// Node `index` moved by (`dx`, `dy`) screen pixels under the pointer;
+    /// its wires follow. It moves the zoom's share of that in the graph, so
+    /// it stays under the hand.
     fn drag(&mut self, index: usize, dx: f32, dy: f32) {
+        let (dx, dy) = self.camera.to_graph_distance(dx, dy);
         let (Some(node), Some(at)) = (self.graph.nodes.get(index), self.points.get_mut(index)) else { return };
         at.x += dx;
         at.y += dy;
@@ -174,12 +191,66 @@ impl Nodes {
         }
     }
 
-    /// Re-arrange: every saved position forgotten, everything laid out again.
-    fn rearrange(&mut self) {
+    /// Re-arrange: every saved position forgotten, everything laid out
+    /// again, and fitted to a view `view` in size.
+    fn rearrange(&mut self, view: (f32, f32)) {
         self.dragging = None;
         self.saved.clear();
-        self.save();
         self.rebuild();
+        self.fit(view);
+        self.save();
+    }
+
+    /// Every node framed in a view `view` in size: the `0` key, View ▸ Fit.
+    fn fit(&mut self, view: (f32, f32)) {
+        self.camera.fit(&self.points, view);
+    }
+
+    /// 100%, keeping the middle of a view `view` in size where it is: the
+    /// `1` key, View ▸ Actual size.
+    fn actual_size(&mut self, view: (f32, f32)) {
+        self.camera.zoom_at(Point { x: view.0 / 2.0, y: view.1 / 2.0 }, 1.0);
+    }
+
+    /// A wheel step over the graph at `at`, by (`dx`, `dy`) as Slint gives
+    /// it: with Ctrl/Cmd it zooms toward the cursor, else it pans (Shift
+    /// turns a mouse's vertical wheel sideways).
+    fn wheel(&mut self, at: Point, dx: f32, dy: f32, control: bool, shift: bool) {
+        if control {
+            self.camera.wheel(at, dy);
+        } else if shift && dx == 0.0 {
+            self.camera.scroll(dy, 0.0);
+        } else {
+            self.camera.scroll(dx, dy);
+        }
+    }
+
+    /// A drag of the view starts (empty space, the middle button, Space).
+    fn start_pan(&mut self) {
+        self.pan_from = self.camera.pan;
+    }
+
+    /// The view dragged (`dx`, `dy`) from where it was pressed.
+    fn pan(&mut self, dx: f32, dy: f32) {
+        self.camera.pan(self.pan_from, dx, dy);
+    }
+
+    fn start_pinch(&mut self) {
+        self.pinch_from = self.camera.zoom;
+    }
+
+    /// A pinch at `at`, `scale` times since it started.
+    fn pinch(&mut self, at: Point, scale: f32) {
+        if scale.is_finite() && scale > 0.0 {
+            self.camera.zoom_at(at, self.pinch_from * scale);
+        }
+    }
+
+    /// The window closing: the zoom and pan are kept for the next run.
+    fn close(&mut self) {
+        if self.saved.set_view(self.camera) {
+            self.save();
+        }
     }
 
     /// A wire pressed out of node `index`'s right port (else its left).
@@ -192,12 +263,15 @@ impl Nodes {
         self.flight = Some(flight);
     }
 
-    /// The pointer is (`dx`, `dy`) from where the wire was pressed out: the
-    /// wire follows it, and the node under it shows whether it would take it.
+    /// The pointer is (`dx`, `dy`) screen pixels from where the wire was
+    /// pressed out: the wire follows it, and the node under it shows whether
+    /// it would take it. The camera is the only thing between the two.
     fn move_wire(&mut self, dx: f32, dy: f32) {
         let Some(flight) = self.flight.as_mut() else { return };
-        flight.at = Point { x: flight.start.x + dx, y: flight.start.y + dy };
-        let onto = layout::hit(&self.points, flight.at);
+        // The pointer on the screen: the port's place there, plus the offset.
+        let port = self.camera.to_screen(flight.start);
+        flight.at = self.camera.to_graph(Point { x: port.x + dx, y: port.y + dy });
+        let onto = layout::hit(&self.points, flight.at, self.camera.reach());
         let before = std::mem::replace(&mut flight.onto, onto);
         self.flights.set_row_data(0, flight_view(flight));
         if before != onto {
@@ -249,20 +323,20 @@ impl Nodes {
         let name = zyme_filing::ops::check_name(name)?;
         let home = watch.config().home();
         let folder = home.parent().unwrap_or(home).join(name);
-        wiring::check(&self.graph, &naming.app, naming.role, &folder).map_err(|refusal| refusal.to_string())?;
+        let (app, role, at) = (naming.app.clone(), naming.role, naming.at);
+        wiring::check(&self.graph, &app, role, &folder).map_err(|refusal| refusal.to_string())?;
         // Put where the wire was let go of: an input's right port there,
         // an output's left, unless the folder is on the graph already.
         let key = NodeKey::Folder(folder.clone());
         if !self.graph.nodes.iter().any(|node| node.key == key) {
-            let left = match naming.role {
-                Role::Input => naming.at.x - layout::NODE_WIDTH,
-                Role::Output => naming.at.x,
+            let left = match role {
+                Role::Input => at.x - layout::NODE_WIDTH,
+                Role::Output => at.x,
             };
-            if self.saved.set(&key, Point { x: left, y: naming.at.y - layout::NODE_HEIGHT / 2.0 }) {
+            if self.saved.set(&key, Point { x: left, y: at.y - layout::NODE_HEIGHT / 2.0 }) {
                 self.save();
             }
         }
-        let (app, role) = (naming.app.clone(), naming.role);
         self.wire(&app, role, &folder).map_err(|e| e.to_string())?;
         self.naming = None;
         Ok(())
@@ -292,7 +366,9 @@ impl Nodes {
         Ok(())
     }
 
-    fn save(&self) {
+    /// Writes the positions, and the view as it is now.
+    fn save(&mut self) {
+        self.saved.set_view(self.camera);
         let Some(file) = &self.file else { return };
         if let Err(e) = self.saved.save(file) {
             eprintln!("zyme-nodes: can't save {}: {e}", file.display());
@@ -352,6 +428,35 @@ fn wire_view(points: &[Point], wire: &Wire) -> WireView {
     }
 }
 
+/// The camera onto the window: Slint zooms and pans the graph's own
+/// coordinates with these, so a pan or a zoom touches no model.
+fn show_camera(app: &App, camera: &Camera) {
+    app.set_zoom(camera.zoom);
+    app.set_pan_x(camera.pan[0]);
+    app.set_pan_y(camera.pan[1]);
+    app.set_paths(camera.paths());
+}
+
+/// The graph view's size, as Slint last laid it out.
+fn view_size(app: &App) -> (f32, f32) {
+    (app.get_view_width(), app.get_view_height())
+}
+
+/// A change to the camera, made through the view with the window at hand.
+type CameraChange<'a> = &'a dyn Fn(&mut Nodes, &App);
+
+/// What a callback that changes the camera calls: the change, then the
+/// camera shown.
+fn camera_change(app: &App, view: &Rc<RefCell<Nodes>>) -> impl Fn(CameraChange) + use<> {
+    let (weak, view) = (app.as_weak(), Rc::clone(view));
+    move |change| {
+        let Some(app) = weak.upgrade() else { return };
+        let mut view = view.borrow_mut();
+        change(&mut view, &app);
+        show_camera(&app, &view.camera);
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
@@ -367,6 +472,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.set_nodes(ModelRc::from(Rc::clone(&view.nodes)));
     app.set_wires(ModelRc::from(Rc::clone(&view.wires)));
     app.set_flight(ModelRc::from(Rc::clone(&view.flights)));
+    show_camera(&app, &view.camera);
     let view = Rc::new(RefCell::new(view));
 
     let c = Rc::clone(&view);
@@ -381,8 +487,24 @@ fn main() -> Result<(), slint::PlatformError> {
             c.borrow_mut().put(index);
         }
     });
+    let change = camera_change(&app, &view);
+    app.on_rearrange(move || change(&|view, app| view.rearrange(view_size(app))));
+    let change = camera_change(&app, &view);
+    app.on_fit(move || change(&|view, app| view.fit(view_size(app))));
+    let change = camera_change(&app, &view);
+    app.on_actual_size(move || change(&|view, app| view.actual_size(view_size(app))));
+    let change = camera_change(&app, &view);
+    app.on_wheel(move |x, y, dx, dy, control, shift| {
+        change(&|view, _| view.wheel(Point { x, y }, dx, dy, control, shift));
+    });
     let c = Rc::clone(&view);
-    app.on_rearrange(move || c.borrow_mut().rearrange());
+    app.on_pan_started(move || c.borrow_mut().start_pan());
+    let change = camera_change(&app, &view);
+    app.on_panned(move |dx, dy| change(&|view, _| view.pan(dx, dy)));
+    let c = Rc::clone(&view);
+    app.on_pinch_started(move || c.borrow_mut().start_pinch());
+    let change = camera_change(&app, &view);
+    app.on_pinched(move |x, y, scale| change(&|view, _| view.pinch(Point { x, y }, scale)));
 
     let c = Rc::clone(&view);
     app.on_wire_started(move |index, right| {
@@ -425,7 +547,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let c = Rc::clone(&view);
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || c.borrow_mut().follow());
 
-    app.run()
+    app.run()?;
+    view.borrow_mut().close();
+    Ok(())
 }
 
 #[cfg(test)]
@@ -542,9 +666,11 @@ mod tests {
         assert_eq!(at(&again, &promise), moved);
         assert_eq!(again.graph.nodes.len(), 5);
 
-        again.rearrange();
+        again.rearrange((1040.0, 556.0));
         assert_eq!(at(&again, &promise), layout::arrange(&again.graph)[1], "promise is after other");
-        assert_eq!(Positions::load(&scratch.dir.join("config/zyme/nodes.json")), Positions::default());
+        let saved = Positions::load(&scratch.dir.join("config/zyme/nodes.json"));
+        assert_eq!((saved.get(&promise), saved.get(&default)), (None, None));
+        assert_eq!(saved.view(), Some(again.camera), "fitted, and the fit kept");
         let _ = fs::remove_dir_all(&scratch.dir);
     }
 
@@ -622,14 +748,16 @@ mod tests {
     }
 
     /// A wire drawn out of `from`'s right port (else its left) and let go
-    /// of at `to`.
+    /// of at `to`, in the graph: the pointer's offsets are on the screen,
+    /// at the camera's zoom.
     fn draw_wire(view: &mut Nodes, from: &NodeKey, right: bool, to: Point) -> Option<String> {
         let node = index(view, from);
         view.start_wire(node, right);
         let side = if right { Side::Right } else { Side::Left };
         let start = layout::port_point(view.points[node], side);
-        view.move_wire((to.x - start.x) / 2.0, (to.y - start.y) / 2.0);
-        view.move_wire(to.x - start.x, to.y - start.y);
+        let zoom = view.camera.zoom;
+        view.move_wire((to.x - start.x) * zoom / 2.0, (to.y - start.y) * zoom / 2.0);
+        view.move_wire((to.x - start.x) * zoom, (to.y - start.y) * zoom);
         view.drop_wire()
     }
 
@@ -765,6 +893,89 @@ mod tests {
         assert_eq!(draw_wire(&mut view, &app("promise"), true, own), None);
         assert_eq!(fs::read_to_string(scratch.config.file()).expect("io.json"), io);
         assert_eq!(view.flights.row_count(), 0);
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    /// Zoomed out and panned: a node dragged stays under the hand, a wire
+    /// lands where the pointer is, and both are kept at 100% coordinates.
+    #[test]
+    fn dragging_and_wiring_at_another_zoom() {
+        let scratch = Scratch::new("zoomed");
+        let _ = scratch.config.join("promise", true);
+        let _ = scratch.config.join("shotgun", true);
+        let mut view = scratch.open();
+        let promise = index(&view, &app("promise"));
+        let before = view.points[promise];
+
+        // Ctrl + wheel, twice, toward a point; then a plain wheel pans.
+        view.wheel(Point { x: 300.0, y: 200.0 }, 0.0, -120.0, true, false);
+        view.wheel(Point { x: 300.0, y: 200.0 }, 0.0, -120.0, true, false);
+        let zoom = view.camera.zoom;
+        assert!(zoom < 0.7, "{zoom}");
+        let pan = view.camera.pan;
+        view.wheel(Point { x: 300.0, y: 200.0 }, 0.0, 40.0, false, false);
+        assert_eq!(view.camera.pan, [pan[0], pan[1] + 40.0]);
+        assert_eq!(view.camera.zoom, zoom, "a plain wheel doesn't zoom");
+
+        // 30 screen pixels is 30 / zoom in the graph: the node stays under
+        // the hand, and is saved where it is at 100%.
+        let screen = view.camera.to_screen(before);
+        view.drag(promise, 30.0, -12.0);
+        let moved = view.points[promise];
+        let under = view.camera.to_screen(moved);
+        assert!((under.x - screen.x - 30.0).abs() < 1e-3 && (under.y - screen.y + 12.0).abs() < 1e-3);
+        view.put(promise);
+        let saved = Positions::load(&scratch.dir.join("config/zyme/nodes.json"));
+        assert_eq!(saved.get(&app("promise")), Some(Point { x: moved.x.round(), y: moved.y.round() }));
+
+        // Shotgun's input onto Promise, the pointer moved in screen pixels.
+        let shotgun = index(&view, &app("shotgun"));
+        view.start_wire(shotgun, false);
+        let port = view.camera.to_screen(layout::port_point(view.points[shotgun], Side::Left));
+        let over = view.camera.to_screen(middle(&view, &app("promise")));
+        view.move_wire(over.x - port.x, over.y - port.y);
+        assert_eq!(view.flight.as_ref().and_then(|flight| flight.onto), Some(promise));
+        assert!(view.nodes.row_data(promise).expect("promise").takes);
+        assert_eq!(view.drop_wire(), None);
+        assert_eq!(scratch.config.read().expect("io.json")["shotgun"].input, Some(scratch.dir.join("Promise")));
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    #[test]
+    fn the_view_is_fitted_and_kept_between_runs() {
+        let scratch = Scratch::new("view");
+        for slug in ["promise", "shotgun", "matte", "z", "viz"] {
+            let _ = scratch.config.join(slug, slug != "viz");
+        }
+        let mut view = scratch.open();
+        assert_eq!(view.camera, Camera::default(), "nothing kept yet");
+
+        // A window smaller than the graph: fitted, every node inside it.
+        let window = (480.0, 300.0);
+        view.fit(window);
+        assert!(view.camera.zoom < 1.0);
+        for &at in &view.points {
+            let a = view.camera.to_screen(at);
+            let b = view.camera.to_screen(Point { x: at.x + layout::NODE_WIDTH, y: at.y + layout::NODE_HEIGHT });
+            assert!(a.x >= 0.0 && a.y >= 0.0 && b.x <= window.0 && b.y <= window.1, "{a:?} {b:?}");
+        }
+        view.actual_size(window);
+        assert_eq!(view.camera.zoom, 1.0);
+
+        // A pinch from where it started, then closed: the next run opens
+        // there, with nothing written to io.json.
+        view.start_pinch();
+        view.pinch(Point { x: 100.0, y: 100.0 }, 0.5);
+        view.pinch(Point { x: 100.0, y: 100.0 }, 0.6);
+        assert!((view.camera.zoom - 0.6).abs() < 1e-6);
+        view.start_pan();
+        view.pan(-40.0, 25.0);
+        view.pan(-50.0, 20.0);
+        let camera = view.camera;
+        let io = fs::read_to_string(scratch.config.file()).expect("io.json");
+        view.close();
+        assert_eq!(scratch.open().camera, camera);
+        assert_eq!(fs::read_to_string(scratch.config.file()).expect("io.json"), io);
         let _ = fs::remove_dir_all(&scratch.dir);
     }
 }
