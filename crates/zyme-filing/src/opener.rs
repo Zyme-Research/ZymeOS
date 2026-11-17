@@ -4,7 +4,7 @@
 //! On Linux the session's defaults are the freedesktop MIME apps lists: a
 //! person's own `mimeapps.list` first, then the session's
 //! `/etc/xdg/zyme-mimeapps.list` (shipped by `zyme-session`: pictures in
-//! Look, text in mousepad, `.zyme` pieces in Z). Files reads them itself, with the same `.desktop`
+//! Look, text in Write, `.zyme` pieces in Z). Files reads them itself, with the same `.desktop`
 //! files the shell's start menu reads, because the ISO has no `xdg-utils`
 //! (`decisions-log.md`, 13 October 2026: opening goes through Zyme's own
 //! registry). A file's type comes from its extension, and a file with none
@@ -311,15 +311,15 @@ mod tests {
     #[test]
     fn reads_lists_and_exec_lines() {
         use super::freedesktop::{command, defaults, exec_line};
-        let list = "# comment\n[Added Associations]\ntext/plain=other.desktop;\n[Default Applications]\nimage/png=zyme-look.desktop\ntext/plain=org.xfce.mousepad.desktop;b.desktop;\n";
-        assert_eq!(defaults(list, "text/plain"), ["org.xfce.mousepad.desktop", "b.desktop"]);
+        let list = "# comment\n[Added Associations]\ntext/plain=other.desktop;\n[Default Applications]\nimage/png=zyme-look.desktop\ntext/plain=zyme-write.desktop;b.desktop;\n";
+        assert_eq!(defaults(list, "text/plain"), ["zyme-write.desktop", "b.desktop"]);
         assert_eq!(defaults(list, "image/png"), ["zyme-look.desktop"]);
         assert!(defaults(list, "text/markdown").is_empty());
 
         let entry =
-            "[Desktop Entry]\nName=Mousepad\nExec=mousepad %U\n[Desktop Action window]\nExec=mousepad --new-window\n";
+            "[Desktop Entry]\nName=Write\nExec=zyme-write %F\n[Desktop Action window]\nExec=zyme-write --new-window\n";
         let exec = exec_line(entry).expect("an Exec line");
-        assert_eq!(command(&exec, Path::new("/a b.md")), ["mousepad", "/a b.md"]);
+        assert_eq!(command(&exec, Path::new("/a b.md")), ["zyme-write", "/a b.md"]);
         assert_eq!(command("viewer --x", Path::new("/p")), ["viewer", "--x", "/p"]);
         assert_eq!(command("viewer %i %f", Path::new("/p")), ["viewer", "/p"]);
     }

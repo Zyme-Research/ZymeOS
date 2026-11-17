@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [262] #443 — Write replaces mousepad in the image (2026-11-17)
+What: `zyme-desktop` 0.10.0 depends on `zyme-write`, not `mousepad`; the session's `zyme-mimeapps.list` sends text to Write, and mousepad's start-menu entry, the `Zyme` GTK theme, GTK settings and gsettings defaults leave. Closes #443.
+Where: fix/262-write-replaces-mousepad
+Choices:
+- Write takes mousepad's four types: `text/plain`, `text/markdown`, `application/json`, `application/toml`, as the session's defaults and in `zyme-write.desktop`'s `MimeType` (Look's and Viz's entries name exactly the types the list gives them). Files' opener still falls back to `text/plain` for other textual types.
+- GTK theming removed outright: nothing else in the image is GTK (foot is the terminal, Calamares is Qt, `zyme-tools` is command-line). `zyme-desktop` now ships no files; its `conffiles` went with `settings.ini` (an upgraded system keeps that file as an obsolete conffile, harmless).
+- The live build's `no-aspell` pin stays, its comment rewritten: it cost nothing, and without an ISO build it can't be shown that nothing else pulls enchant's aspell back in.
+- `zyme-session` 0.13.0 → 0.13.1 (its shipped default for text changed); `zyme-write` stays 0.2.0. The Text editor row moved to components.md's Retired list.
+- Tests and docs that used mousepad as an example now use Write or a neutral `org.example.Viewer`. The fresh-image check (no mousepad, a `.txt` opening in Write) was not run on a booted image.
+Files: build/meta/zyme-desktop/, crates/zyme-session/{Cargo.toml,zyme-mimeapps.list,wayfire.ini}, crates/zyme-write/zyme-write.desktop, crates/zyme-{shell,filing}/src/, build/live/config/archives/no-aspell.pref.chroot, components.md, core/distro.md, apps/write.md
+
 ## [261] #442 — Write: find and replace, line numbers, word wrap (2026-11-17)
 What: Write gets a find bar (Ctrl + F find next/previous, Ctrl + H replace and replace all, case switch), a line-number gutter and word wrap, both switched from a new View menu, on by default and remembered in `write.json`; with wrap on a wrapped line has one number. Closes #442.
 Where: feature/261-write-find-gutter-wrap

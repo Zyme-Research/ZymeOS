@@ -15,7 +15,7 @@ pub struct AppInfo {
     /// The `.desktop` file name without its extension, or its
     /// `StartupWMClass` when it has one: a Wayland window's app_id names its
     /// app the same way. A packaged app whose app_id can't be chosen
-    /// (mousepad's is `org.xfce.mousepad`) names it there.
+    /// (a packaged one's often is reverse-DNS, `org.example.Viewer`) names it there.
     pub id: String,
     pub name: String,
     pub glyph: String,
@@ -102,10 +102,10 @@ mod tests {
     #[test]
     fn a_window_class_names_the_app() {
         let app = parse(
-            "zyme-text-editor",
-            "[Desktop Entry]\nType=Application\nName=Text\nExec=mousepad\nStartupWMClass=org.xfce.mousepad\nX-Zyme-Glyph=Tx\n",
+            "zyme-viewer",
+            "[Desktop Entry]\nType=Application\nName=Viewer\nExec=viewer\nStartupWMClass=org.example.Viewer\nX-Zyme-Glyph=Vw\n",
         );
-        assert_eq!(app.expect("a Zyme app").id, "org.xfce.mousepad");
+        assert_eq!(app.expect("a Zyme app").id, "org.example.Viewer");
     }
 
     #[test]

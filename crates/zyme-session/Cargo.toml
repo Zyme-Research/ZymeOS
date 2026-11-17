@@ -1,6 +1,6 @@
 [package]
 name = "zyme-session"
-version = "0.13.0"
+version = "0.13.1"
 description = "Zyme OS session: Wayfire manages the windows, zyme-shell draws the desktop"
 edition.workspace = true
 license.workspace = true
@@ -18,7 +18,7 @@ zyme-filing.workspace = true
 
 # The launcher, Wayfire's base config (the user's is made from it), the session entry a display manager would
 # list, the hook that starts the session on the first console, and the
-# session's default apps (pictures open in Look, text in mousepad).
+# session's default apps (pictures open in Look, text in Write).
 # procps provides the pkill behind the start-menu shortcut; fonts-inter the
 # title bars' font (the apps embed theirs, Wayfire needs it installed).
 # Drives ([192]): udisks2 (trixie 2.10.1) mounts them for the person, through

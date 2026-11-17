@@ -341,14 +341,14 @@ mod tests {
             view(7, "zyme-z", 3 * 1920 + 100, false),
             view(3, "foot", 400, true),
             view(5, "zyme-files", -1920 + 1500, false),
-            view(9, "mousepad", -1920 + 1500 + 300, false),
+            view(9, "zyme-write", -1920 + 1500 + 300, false),
         ]);
         let desk = Desk::read(&output(1), &views).expect("a desk");
         let shown = desk.shown();
         assert_eq!(shown.current, 1);
-        // Files' middle is 20px short of the current one; mousepad's is on it.
+        // Files' middle is 20px short of the current one; Write's is on it.
         assert_eq!(shown.occupied, [true, true, false, false, true]);
-        assert_eq!(app_ids(&shown), ["foot", "mousepad"], "the current workspace's, oldest first");
+        assert_eq!(app_ids(&shown), ["foot", "zyme-write"], "the current workspace's, oldest first");
         assert!(shown.windows[0].activated);
         assert_eq!(desk.newest("zyme-z"), None, "Z is on another workspace");
         assert_eq!(desk.newest("foot"), Some(3));

@@ -5,5 +5,5 @@ Comment=Plain text, several files as tabs
 Exec=zyme-write %F
 Terminal=false
 Categories=Utility;TextEditor;
-MimeType=text/plain;
+MimeType=text/plain;text/markdown;application/json;application/toml;
 X-Zyme-Glyph=Wr

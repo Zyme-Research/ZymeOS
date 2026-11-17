@@ -6,7 +6,7 @@
 //! holds, how a name is made free and where a file goes when it's thrown
 //! away. `look` hands a picture to Look (`zyme-look`), with the pictures to
 //! step through in order; `opener` opens any other file in its default app
-//! (text in mousepad, on Zyme OS). `clipboard` is the cut-and-copy both
+//! (text in Write, on Zyme OS). `clipboard` is the cut-and-copy both
 //! share, across processes, so a file cut in one pastes in the other.
 //!
 //! And what Files knows about pictures: their `tags` (`.zyme-library.json`

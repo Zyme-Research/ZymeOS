@@ -81,7 +81,7 @@ updated: 2026-11-11
 - **Desktop icons.** The launcher first (the folder icon with Files' glyph `Fi` inside its body, in the glyphs' mono type and the ink, labelled Files; Open runs `zyme-files ~/Zyme`; saved under `"library"` in the layout, an old `"pool"` cell read in its place), the Trash after it (a hairline bin, empty or full; Open runs `zyme-files --trash`; Empty trash asked first), then the platform's Desktop folder (`~/Desktop` or the XDG user dir, dot-files hidden) on a snapping grid of 104px cells (96px tiles, 24px margin). Thumbnails from `zyme-thumbs`, a folder glyph, or the kind as type.
 - **Arranging.** Icons drag where you want them (a selection moves together, keeping its shape) and snap to the nearest free cell; they never overlap. A saved cell off a smaller screen is drawn at the nearest free one that fits. A band on bare wallpaper selects (Ctrl adds).
 - **Moving files.** Dragging onto a folder lights it and moves into it (Ctrl held before dragging copies); onto the Trash, to the trash. A folder into itself is refused; across disks it copies then deletes.
-- **Opening.** Double-click opens folders in Files and files in their default app (`zyme_filing::opener`: pictures in Look, text in mousepad, a `.zyme`, which is an icon and never a folder, in Z, a Viz board in Viz).
+- **Opening.** Double-click opens folders in Files and files in their default app (`zyme_filing::opener`: pictures in Look, text in Write, a `.zyme`, which is an icon and never a folder, in Z, a Viz board in Viz).
 - **Menus and keys.** The shared `ZMenu`. On wallpaper: New folder (made at the cell nearest the right-click, renamed inline) and Paste. On icons: Open, Rename, Copy, Cut, Move to trash. Enter, Ctrl+C/X/V, F2 and Delete do the same while the desktop has the keyboard. The file clipboard is Files' (`zyme_filing::clipboard`).
 - **Drops from other programs** (`--panels`, #34): the wallpaper takes `text/uri-list` drags through the Wayland data device; the folder or Trash under the pointer lights, else the landing cell is boxed. It moves when the source allows, else copies.
 - **Drags out** (`--panels`, #44, 0.7.0): an icon drag past its threshold becomes a real Wayland drag of the files (never the launcher or Trash); back over the wallpaper it carries on as a desktop drag; refused or called off, the icons snap back.
@@ -92,7 +92,7 @@ updated: 2026-11-11
 - Desktop icons, arranging, menus, rename and the shared clipboard (October 2026).
 - Drops from other programs (#34); drags out (#44, 0.7.0).
 - The Pool's folder on the desktop, then the library's launcher, then Files' (#50; #74, 0.9.0).
-- Files opens pictures in Look and text in mousepad through `zyme_filing::opener` (#184); `StartupWMClass` read as the app's id (0.9.1).
+- Files opens pictures in Look and text in Write ([262]; mousepad before, #184) through `zyme_filing::opener`; `StartupWMClass` read as the app's id (0.9.1).
 - The wallpaper follows Settings ▸ Background (#222, 0.10.0).
 - Power off and Restart in the start menu, asked first, windows closed first (#253, 0.11.0).
 - Five workspaces: the top bar's cells live and clickable, the taskbar on the current workspace, through Wayfire's IPC (#323, 0.12.0).

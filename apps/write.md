@@ -29,7 +29,7 @@ updated: 2026-11-17
 - **No input or output folder:** it isn't in `io.json`.
 - **Find (Ctrl + F) and Replace (Ctrl + H)** in a bar inside the window: find next and previous, replace and replace all; plain text, case-insensitive unless the bar's case switch is on. **Replace all is one undo step.**
 - **Line numbers** in a gutter and **word wrap**, each switched from the View menu, both on by default and remembered between runs. Off, long lines scroll sideways; on, a wrapped line has one number.
-- Write replaces mousepad (the menu, `zyme-desktop`'s depends, the session's default for text) in [262].
+- **The image's text editor** ([262], #443): in `zyme-desktop`'s depends and the start menu (`Wr`), and the session's default (`zyme-mimeapps.list`) for plain text, Markdown, JSON and TOML, so Files and the desktop open them in Write. mousepad, and the GTK theming shipped for it, left the image.
 
 ## 3. Leaning
 
@@ -60,7 +60,7 @@ updated: 2026-11-17
 
 ## 6. Research
 
-- mousepad (#184), which it replaces: the shape of a small editor with tabs.
+- mousepad (#184), which it replaced in [262]: the shape of a small editor with tabs.
 - Slint's `TextEdit` (`std-widgets`), whose caret-following scroll the page's follows.
 
 ## 7. MVP

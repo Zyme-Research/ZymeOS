@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Text Editor
-Comment=Plain text, in mousepad
-Exec=mousepad
-Terminal=false
-Categories=Utility;TextEditor;
-StartupWMClass=org.xfce.mousepad
-X-Zyme-Glyph=Tx
