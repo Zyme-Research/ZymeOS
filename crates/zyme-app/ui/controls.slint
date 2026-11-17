@@ -1208,9 +1208,13 @@ export component ZKeysSheet inherits TouchArea {
 // over the middle of whatever it's placed in, and modal: a press outside
 // it does nothing, Enter saves and Esc cancels. `app` names the app in its
 // line ("Save it before Z closes?"). Each button asks the app to close the
-// sheet first (`cancel`), then saves or lets the window go.
+// sheet first (`cancel`), then saves or lets the window go. An app whose
+// work isn't a piece (Write's text, [260]) names it in its own `heading`
+// and `line`.
 export component ZCloseSheet inherits TouchArea {
     in property <string> app;
+    in property <string> heading: "UNSAVED PIECE";
+    in property <string> line: "This piece isn't saved. Save it before " + root.app + " closes?";
     callback cancel();
     callback save();
     callback discard();
@@ -1248,7 +1252,7 @@ export component ZCloseSheet inherits TouchArea {
                 spacing: 8px;
 
                 Text {
-                    text: "UNSAVED PIECE";
+                    text: root.heading;
                     font-size: Theme.text-xs;
                     letter-spacing: Theme.tracking-label;
                     color: Theme.muted;
@@ -1259,7 +1263,7 @@ export component ZCloseSheet inherits TouchArea {
                     background: Theme.line;
                 }
                 Text {
-                    text: "This piece isn't saved. Save it before " + root.app + " closes?";
+                    text: root.line;
                     wrap: word-wrap;
                     font-size: Theme.text-sm;
                     color: Theme.ink;

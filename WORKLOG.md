@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [260] #441 — Write: a plain-text editor of our own, several files as tabs (2026-11-17)
+What: A new app, Write (`zyme-write`, glyph `Wr`): plain UTF-8 text in tabs (Ctrl + T / W / Tab, one tab per file, a changed tab marked), New, Open…, Save, Save as… and `zyme-write FILE…`, refusing non-UTF-8, binary or over-1 MiB files; unsaved changes go through `@zyme`'s close sheet, tab by tab on window close. Not in `zyme-desktop` yet ([262]). Closes #441.
+Where: feature/260-write-editor
+Choices:
+- Widget: Slint's own multi-line `TextInput` in a `Flickable`, drawn in `@zyme`'s tokens, not std-widgets' `TextEdit` (which takes Qt's style on Qt). A page per tab, kept while it's open, so each keeps its undo, caret and scroll; rows follow the tabs by id. It carries [261]: `set-selection-offsets` for find, a gutter in the same `Flickable`; a gutter beside *wrapped* text can't know where lines wrap.
+- Size limit 1 MiB (the whole text is laid out again per edit; cheap hardware). A NUL counts as not text. Line endings: an all-CRLF file is edited as LF and written back CRLF, anything else as it is; a BOM is kept; so an untouched file saves byte for byte.
+- `ZCloseSheet` takes its own `heading` and `line` (defaults unchanged for Z and Promise): Write says UNSAVED TEXT and names the file. `zyme-app` 0.27.0 → 0.28.0. Window close asks each changed tab in turn; Cancel stops; the last tab closed leaves an untitled one (Ctrl + W never closes the window).
+- Menus: File (New Ctrl + T, Open…, Save, Save as…, Close tab), Edit (Undo, Redo, Cut, Copy, Paste, Select all, Keys…), Tabs (Next, Previous); a middle-click closes a tab. No wrap until [261]. A blank untitled tab is taken over by the next file opened; a command-line path not there yet opens empty and Save makes it.
+- Save as offers `untitled.txt` (or the file itself) through Files' save picker, which keeps that extension. The `.desktop` is `Exec=zyme-write %F`, `Utility;TextEditor;`, `MimeType=text/plain;` (a candidate only; `zyme-mimeapps.list` is untouched).
+Files: crates/zyme-write/{Cargo.toml,build.rs,zyme-write.desktop,src/{main,doc,tabs,tests}.rs,ui/app.slint}, crates/zyme-app/ui/controls.slint, crates/zyme-app/Cargo.toml, Cargo.lock, apps/write.md, components.md
+
 ## [259] #440 — Nodes: a folder node opens in Files and shows its picture count (2026-11-17)
 What: A double-click on a folder node opens it in Files (a missing one does nothing), and each real folder shows its picture count at the end of its path line, counted off the UI thread and followed on the one-second tick. Closes #440.
 Where: fix/259-nodes-folder-open-count

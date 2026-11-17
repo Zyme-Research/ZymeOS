@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Write
+Comment=Plain text, several files as tabs
+Exec=zyme-write %F
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;
+X-Zyme-Glyph=Wr

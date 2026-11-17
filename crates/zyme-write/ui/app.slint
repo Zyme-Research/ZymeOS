@@ -1,0 +1,462 @@
+// Write: plain text, several files in one window as tabs ([260]).
+//
+// The top bar has the WRITE mark, the menu bar's titles, the file's name (a
+// dot while changed) and Save; under it the tabs; then the text; along the
+// bottom the status line and how the file is written.
+//
+// Each tab is a page of its own, a `TextInput` in a `Flickable`, made once
+// and kept while the tab is open (only the one shown is visible), so every
+// tab keeps its own undo, caret and scroll. Rust keeps the files; a page
+// reports each edit (`edited`), and the menu bar's Edit items reach the page
+// shown through `command` and `command-serial`.
+import { Theme, AppWindow } from "@zyme/theme.slint";
+import { KeyRow } from "@zyme/canvas.slint";
+import { ZButton, ZMenuBar, ZCloseSheet, ZKeysSheet } from "@zyme/controls.slint";
+
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
+
+// A tab: `text` is what its page starts with; the page owns it after.
+export struct TabRow {
+    id: int,
+    name: string,
+    // Where it's saved, or "" for an untitled one.
+    path: string,
+    changed: bool,
+    text: string,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component HRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+// One tab's text. `keys` is offered every key first (the window's keys);
+// what it doesn't take, the text does.
+component Page inherits Rectangle {
+    in property <TabRow> tab;
+    in property <bool> active;
+    in property <string> command;
+    in property <int> command-serial;
+    callback edited(int, string);
+    callback keys(KeyEvent) -> bool;
+
+    // The text's margin inside the page.
+    property <length> margin: 16px;
+    property <length> line-height: input.font-metrics.ascent - input.font-metrics.descent;
+
+    visible: root.active;
+    clip: true;
+
+    init => {
+        if root.active {
+            input.focus();
+        }
+    }
+    changed active => {
+        if root.active {
+            input.focus();
+        }
+    }
+    // The menu bar's Edit items, and the keys handed back after a sheet or
+    // menu, reach only the page shown.
+    changed command-serial => {
+        if !root.active {
+            return;
+        }
+        if root.command == "undo" {
+            input.undo();
+        } else if root.command == "redo" {
+            input.redo();
+        } else if root.command == "cut" {
+            input.cut();
+        } else if root.command == "copy" {
+            input.copy();
+        } else if root.command == "paste" {
+            input.paste();
+        } else if root.command == "select-all" {
+            input.select-all();
+        }
+        input.focus();
+    }
+
+    flick := Flickable {
+        content-width: max(self.width, input.preferred-width + 2 * root.margin);
+        content-height: max(self.height, input.preferred-height + 2 * root.margin);
+
+        // A press below or beside the text puts the caret in it.
+        TouchArea {
+            width: flick.content-width;
+            height: flick.content-height;
+            mouse-cursor: text;
+            clicked => { input.focus(); }
+        }
+
+        input := TextInput {
+            x: root.margin;
+            y: root.margin;
+            width: flick.content-width - 2 * root.margin;
+            height: flick.content-height - 2 * root.margin;
+            text: root.tab.text;
+            single-line: false;
+            wrap: no-wrap;
+            font-family: Theme.mono;
+            font-size: Theme.text-base;
+            color: Theme.ink;
+            // Selected text inverts, rather than taking the platform's hue.
+            selection-background-color: Theme.ink;
+            selection-foreground-color: Theme.ground;
+            page-height: flick.height;
+            accessible-label: root.tab.name;
+
+            edited => { root.edited(root.tab.id, self.text); }
+            key-pressed(event) => {
+                if root.keys(event) {
+                    return accept;
+                }
+                reject
+            }
+
+            // The caret kept in view, as Slint's own TextEdit keeps it.
+            cursor-position-changed(caret) => {
+                let left = caret.x + self.x;
+                let top = caret.y + self.y;
+                if left + flick.content-x < root.margin {
+                    flick.content-x = min(0px, root.margin - left);
+                } else if left + flick.content-x > flick.width - root.margin {
+                    flick.content-x = max(flick.width - flick.content-width, flick.width - root.margin - left);
+                }
+                if top + flick.content-y < 0px {
+                    flick.content-y = min(0px, -top);
+                } else if top + root.line-height + flick.content-y > flick.height {
+                    flick.content-y = max(flick.height - flick.content-height, flick.height - top - root.line-height);
+                }
+            }
+        }
+    }
+}
+
+export component App inherits AppWindow {
+    in property <[TabRow]> tabs;
+    in-out property <int> current;
+    in property <string> status;
+    // How the file shown is written: "UTF-8 · LF".
+    in property <string> format;
+    // The close sheet, about the tab shown.
+    in-out property <bool> closing-open;
+    in-out property <bool> keys-open;
+    // The menu bar's Edit items, for the page shown.
+    in-out property <string> command;
+    in-out property <int> command-serial;
+
+    callback edited(int, string);
+    callback menu-chosen(string);
+    callback tab-chosen(int);
+    callback tab-closed(int);
+    callback closing-save();
+    callback closing-discard();
+
+    property <TabRow> shown: root.tabs[root.current];
+
+    title: (root.shown.changed ? "• " : "") + root.shown.name + " · Write";
+    preferred-width: 760px;
+    preferred-height: 560px;
+
+    // Hands the keys back to the page shown (after a menu or a sheet).
+    public function refocus() {
+        root.command = "";
+        root.command-serial += 1;
+    }
+
+    function edit(what: string) {
+        root.command = what;
+        root.command-serial += 1;
+    }
+
+    // The window's keys, offered first by the page that has the caret.
+    function keys(event: KeyEvent) -> bool {
+        // F10 opens the menu bar from the keyboard.
+        if event.text == Key.F10 {
+            menubar.open-by-keys(0);
+            return true;
+        }
+        if !event.modifiers.control {
+            return false;
+        }
+        // Ctrl+Tab cycles the tabs, with Shift backwards (some platforms
+        // send Shift+Tab as Backtab).
+        if event.text == Key.Tab || event.text == Key.Backtab {
+            root.menu-chosen(event.modifiers.shift || event.text == Key.Backtab ? "tab.previous" : "tab.next");
+            return true;
+        }
+        if event.text == "t" || event.text == "T" {
+            root.menu-chosen("file.new");
+            return true;
+        }
+        if event.text == "o" || event.text == "O" {
+            root.menu-chosen("file.open");
+            return true;
+        }
+        if event.text == "w" || event.text == "W" {
+            root.menu-chosen("file.close");
+            return true;
+        }
+        if event.text == "s" || event.text == "S" {
+            root.menu-chosen(event.modifiers.shift ? "file.save-as" : "file.save");
+            return true;
+        }
+        false
+    }
+
+    function chosen(id: string) {
+        if id == "edit.undo" {
+            root.edit("undo");
+        } else if id == "edit.redo" {
+            root.edit("redo");
+        } else if id == "edit.cut" {
+            root.edit("cut");
+        } else if id == "edit.copy" {
+            root.edit("copy");
+        } else if id == "edit.paste" {
+            root.edit("paste");
+        } else if id == "edit.select-all" {
+            root.edit("select-all");
+        } else if id == "edit.keys" {
+            root.keys-open = true;
+        } else {
+            root.menu-chosen(id);
+        }
+    }
+
+    VerticalLayout {
+        // The top bar: the mark, the menu bar's titles, the name, Save.
+        HorizontalLayout {
+            height: 44px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
+
+            Label {
+                text: "WRITE";
+            }
+            Rectangle { width: 4px; }
+            VerticalLayout {
+                alignment: center;
+                slot := Rectangle {
+                    width: menubar.bar-width;
+                    height: menubar.bar-height;
+                }
+            }
+            Rectangle { }
+            Text {
+                text: root.shown.name + (root.shown.changed ? " •" : "");
+                font-size: Theme.text-sm;
+                color: Theme.ink;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            VerticalLayout {
+                alignment: center;
+                ZButton {
+                    text: "Save";
+                    clicked => { root.menu-chosen("file.save"); }
+                }
+            }
+        }
+        HRule { }
+
+        // The tabs: each its name, a dot while changed, and its ×.
+        // Placed by hand rather than in a layout: their width follows the
+        // bar's, which a layout's would make a loop of.
+        tab-bar := Rectangle {
+            height: 30px;
+            property <length> tab-width: min(180px, self.width / max(1, root.tabs.length));
+
+            for tab[index] in root.tabs: Rectangle {
+                x: index * tab-bar.tab-width;
+                width: tab-bar.tab-width;
+                background: index == root.current ? Theme.wash : transparent;
+
+                TouchArea {
+                    clicked => { root.tab-chosen(index); }
+                    pointer-event(event) => {
+                        // The middle button closes a tab, as in a browser.
+                        if event.kind == PointerEventKind.up && event.button == PointerEventButton.middle {
+                            root.tab-closed(index);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 4px;
+                    spacing: 4px;
+                    Text {
+                        text: tab.name;
+                        font-size: Theme.text-sm;
+                        color: index == root.current ? Theme.ink : Theme.muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if tab.changed: Text {
+                        text: "•";
+                        font-size: Theme.text-sm;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 22px;
+                        close := TouchArea {
+                            clicked => { root.tab-closed(index); }
+                        }
+                        Text {
+                            text: "×";
+                            font-size: Theme.text-md;
+                            color: close.has-hover ? Theme.ink : Theme.muted;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                // The tab shown is underlined in ink.
+                Rectangle {
+                    y: parent.height - self.height;
+                    height: index == root.current ? Theme.rule : 0;
+                    background: Theme.ink;
+                }
+                Rectangle {
+                    x: parent.width - self.width;
+                    width: Theme.hairline;
+                    background: Theme.line;
+                }
+            }
+        }
+        HRule { }
+
+        // The text: every tab's page, the one shown visible.
+        Rectangle {
+            vertical-stretch: 1;
+            for tab[index] in root.tabs: Page {
+                tab: tab;
+                active: index == root.current;
+                command: root.command;
+                command-serial: root.command-serial;
+                edited(id, text) => { root.edited(id, text); }
+                keys(event) => { root.keys(event) }
+            }
+        }
+
+        HRule { }
+        // The status line, and how the file shown is written.
+        HorizontalLayout {
+            height: 26px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 12px;
+            Text {
+                text: root.status;
+                font-size: Theme.text-xs;
+                color: Theme.muted;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.format;
+                font-family: Theme.mono;
+                font-size: Theme.text-xs;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // The close sheet: modal, Enter saves, Esc keeps the tab (`@zyme`'s,
+    // shared with Z and Promise).
+    if root.closing-open: ZCloseSheet {
+        app: "Write";
+        heading: "UNSAVED TEXT";
+        line: root.shown.name + " has changes that aren't saved. Save them before it closes?";
+        cancel => { root.closing-open = false; }
+        save => { root.closing-save(); }
+        discard => { root.closing-discard(); }
+    }
+
+    // The Keys sheet: every binding, modal; a click anywhere closes it.
+    if root.keys-open: ZKeysSheet {
+        rows: [
+            { keys: Theme.mod-name + "+T", what: "New tab" },
+            { keys: Theme.mod-name + "+O", what: "Open…" },
+            { keys: Theme.mod-name + "+S", what: "Save" },
+            { keys: Theme.mod-name + "+Shift+S", what: "Save as…" },
+            { keys: Theme.mod-name + "+W", what: "Close the tab" },
+            { keys: Theme.mod-name + "+Tab", what: "Next tab (with Shift, the one before)" },
+            { keys: Theme.mod-name + "+Z", what: "Undo" },
+            { keys: Theme.mod-name + "+Shift+Z", what: "Redo" },
+            { keys: Theme.mod-name + "+X / C / V", what: "Cut, copy, paste" },
+            { keys: Theme.mod-name + "+A", what: "Select all" },
+            { keys: "F10", what: "The menu bar" },
+        ];
+        note: "Esc or a click closes this.";
+        closed => {
+            root.keys-open = false;
+            root.refocus();
+        }
+    }
+
+    // Last, so its menus draw over everything; its titles sit in the top
+    // bar's room for them.
+    menubar := ZMenuBar {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        bar-x: slot.absolute-position.x;
+        bar-y: slot.absolute-position.y;
+        menus: [
+            {
+                title: "File",
+                items: [
+                    { id: "file.new", label: "New", shortcut: Theme.mod-name + "+T", enabled: true },
+                    { id: "file.open", label: "Open…", shortcut: Theme.mod-name + "+O", enabled: true },
+                    { separator: true },
+                    { id: "file.save", label: "Save", shortcut: Theme.mod-name + "+S", enabled: true },
+                    { id: "file.save-as", label: "Save as…", shortcut: Theme.mod-name + "+Shift+S", enabled: true },
+                    { separator: true },
+                    { id: "file.close", label: "Close tab", shortcut: Theme.mod-name + "+W", enabled: true },
+                ],
+            },
+            {
+                title: "Edit",
+                items: [
+                    { id: "edit.undo", label: "Undo", shortcut: Theme.mod-name + "+Z", enabled: true },
+                    { id: "edit.redo", label: "Redo", shortcut: Theme.mod-name + "+Shift+Z", enabled: true },
+                    { separator: true },
+                    { id: "edit.cut", label: "Cut", shortcut: Theme.mod-name + "+X", enabled: true },
+                    { id: "edit.copy", label: "Copy", shortcut: Theme.mod-name + "+C", enabled: true },
+                    { id: "edit.paste", label: "Paste", shortcut: Theme.mod-name + "+V", enabled: true },
+                    { separator: true },
+                    { id: "edit.select-all", label: "Select all", shortcut: Theme.mod-name + "+A", enabled: true },
+                    { separator: true },
+                    { id: "edit.keys", label: "Keys…", enabled: true },
+                ],
+            },
+            {
+                title: "Tabs",
+                items: [
+                    { id: "tab.next", label: "Next tab", shortcut: Theme.mod-name + "+Tab", enabled: root.tabs.length > 1 },
+                    { id: "tab.previous", label: "Previous tab", shortcut: Theme.mod-name + "+Shift+Tab", enabled: root.tabs.length > 1 },
+                ],
+            },
+        ];
+        closed => { root.refocus(); }
+        chosen(id) => { root.chosen(id); }
+    }
+}
