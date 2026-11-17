@@ -12,7 +12,7 @@
 //! `zyme_canvas::canvas_glue!`). The Rust side is
 //! [`init`] and the theme it reads ([`ground`], [`theme`]), the windows'
 //! transparency ([`transparency`]), and [`pick_file`],
-//! [`pick_folder`] and [`save_file`], which open Zyme's file browser
+//! [`pick_folder`] (or [`pick_folder_in`] a given folder) and [`save_file`], which open Zyme's file browser
 //! (`zyme-files`) to choose, and [`docs`], which finds documentation pages
 //! and opens Docs at one ([`docs::show`]).
 //!
@@ -199,6 +199,23 @@ pub async fn pick_folder(title: &str) -> Option<PathBuf> {
         Err(_) => {
             rfd::AsyncFileDialog::new().set_title(title).pick_folder().await.map(|folder| folder.path().to_owned())
         }
+    }
+}
+
+/// Asks for a folder as [`pick_folder`] does, the browser opening in
+/// `start` rather than its own default: Nodes' Add folder… starts in Home,
+/// where a folder anywhere on disk is a few steps away.
+pub async fn pick_folder_in(title: &str, start: &Path) -> Option<PathBuf> {
+    let args: [&OsStr; 5] =
+        ["--pick".as_ref(), "--folder".as_ref(), "--title".as_ref(), title.as_ref(), start.as_os_str()];
+    match pick_with_zyme_files(&args) {
+        Ok(picked) => picked.await.ok().flatten(),
+        Err(_) => rfd::AsyncFileDialog::new()
+            .set_title(title)
+            .set_directory(start)
+            .pick_folder()
+            .await
+            .map(|folder| folder.path().to_owned()),
     }
 }
 

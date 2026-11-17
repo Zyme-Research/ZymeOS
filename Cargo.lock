@@ -7010,7 +7010,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "arboard",
  "crossbeam-utils",
@@ -7190,7 +7190,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-nodes"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "dirs",
  "serde",

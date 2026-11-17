@@ -1,12 +1,14 @@
-//! Where nodes were put by hand, and the zoom and pan they were last seen
-//! at: `<config>/zyme/nodes.json`, the app's own setting. Moving a node or
-//! the view changes how the graph is drawn, never what it says, so this is
-//! never `io.json`.
+//! Where nodes were put by hand, the zoom and pan they were last seen at,
+//! and the folders added from empty space: `<config>/zyme/nodes.json`, the
+//! app's own setting. Moving a node or the view changes how the graph is
+//! drawn, never what it says, and a folder added is on the map without any
+//! app using it, so none of this is ever `io.json`.
 //!
 //! ```json
 //! {
 //!   "apps": { "promise": [320.0, 124.0] },
 //!   "folders": { "/home/user/Zyme": [40.0, 124.0] },
+//!   "added": ["/home/user/Pictures/refs"],
 //!   "view": { "zoom": 0.8, "pan": [-120.0, 40.0] }
 //! }
 //! ```
@@ -14,9 +16,11 @@
 //! Apps are keyed by slug and folders by path, as `io.json` names them,
 //! at the graph's own coordinates (100%), so a place is the same at any
 //! zoom. A position whose node has gone is kept, so the node comes back
-//! where it was if it returns.
+//! where it was if it returns. `added` lists the folders put on the graph
+//! by Add folder… ([271]): each stays a node, wired or not, until it's
+//! removed from Nodes; the folder on disk is never touched.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -33,6 +37,9 @@ pub struct Positions {
     apps: BTreeMap<String, [f32; 2]>,
     #[serde(default)]
     folders: BTreeMap<PathBuf, [f32; 2]>,
+    /// The folders added from empty space, on the graph wired or not.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    added: BTreeSet<PathBuf>,
     /// The zoom and pan as the window was closed; none before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<Camera>,
@@ -88,7 +95,23 @@ impl Positions {
         before != Some(at)
     }
 
-    /// Forgets every position: Re-arrange. The view is kept.
+    /// The folders added from empty space.
+    pub fn added(&self) -> &BTreeSet<PathBuf> {
+        &self.added
+    }
+
+    /// Lists `folder` as added. Returns whether it wasn't already.
+    pub fn add(&mut self, folder: PathBuf) -> bool {
+        self.added.insert(folder)
+    }
+
+    /// Takes `folder` off the added list. Returns whether it was on it.
+    pub fn remove(&mut self, folder: &Path) -> bool {
+        self.added.remove(folder)
+    }
+
+    /// Forgets every position: Re-arrange. The view and the folders added
+    /// are kept: Re-arrange moves nodes, it doesn't take any away.
     pub fn clear(&mut self) {
         self.apps.clear();
         self.folders.clear();
@@ -143,6 +166,22 @@ mod tests {
         cleared.clear();
         assert_eq!(cleared.get(&promise), None);
         assert_eq!(cleared.view(), Some(camera));
+
+        // Folders added, kept through a clear and between runs; none
+        // writes no key, so a file from before reads the same.
+        assert!(!fs::read_to_string(&path).expect("file").contains("added"));
+        let refs = PathBuf::from("/home/user/Pictures/refs");
+        assert!(cleared.add(refs.clone()));
+        assert!(!cleared.add(refs.clone()), "listed once");
+        cleared.clear();
+        cleared.save(&path).expect("save");
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).expect("file")).expect("json");
+        assert_eq!(json["added"][0], "/home/user/Pictures/refs");
+        let mut loaded = Positions::load(&path);
+        assert_eq!(loaded.added().iter().collect::<Vec<_>>(), [&refs]);
+        assert!(loaded.remove(&refs));
+        assert!(!loaded.remove(&refs), "gone already");
+        assert!(loaded.added().is_empty());
 
         // A spoilt file places everything automatically.
         fs::write(&path, "{ nope").expect("spoil");

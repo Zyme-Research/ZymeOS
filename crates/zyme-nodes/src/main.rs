@@ -22,7 +22,11 @@
 //! Remove wire takes that folder out of the app's entry through
 //! `Watch::unset`, leaving the app unlinked, its port free to be wired
 //! again. Nodes is a map that can be rewired: nothing runs in
-//! it. Dragging a node
+//! it. A folder can be put on it from empty space too ([271]): a double-click
+//! there, its right-click menu or the toolbar's Add folder… opens Files'
+//! folder picker in Home, and the folder chosen is a node where the click
+//! was, wired to nothing, listed in `nodes.json` so it stays between runs
+//! until its right-click Remove from Nodes. Dragging a node
 //! moves it; where nodes were put is the app's own setting (`positions`),
 //! and a node never put anywhere is placed by the automatic layout
 //! (`layout`). The view zooms and pans over the graph (`camera`): the
@@ -121,6 +125,8 @@ struct Nodes {
     /// stays picked when the graph is rebuilt around it.
     selected: Option<(String, Role)>,
     naming: Option<Naming>,
+    /// The added folder whose right-click menu (Remove from Nodes) is open.
+    menu_folder: Option<PathBuf>,
     /// The status line: what a wire in flight would do, what one let go of
     /// did, or why it was refused.
     status: String,
@@ -150,6 +156,7 @@ impl Nodes {
             flight: None,
             selected: None,
             naming: None,
+            menu_folder: None,
             status: String::new(),
             nodes: Rc::new(VecModel::default()),
             wires: Rc::new(VecModel::default()),
@@ -170,10 +177,11 @@ impl Nodes {
         // Its ports may have gone or moved: the wire in flight snaps back.
         self.flight = None;
         self.flights.set_vec(Vec::new());
+        let added = self.saved.added().iter().map(PathBuf::as_path);
         self.graph = self
             .watch
             .as_ref()
-            .map(|watch| Graph::new(watch.entries(), &self.declared, watch.config(), self.home.as_deref()))
+            .map(|watch| Graph::new(watch.entries(), &self.declared, watch.config(), added, self.home.as_deref()))
             .unwrap_or_default();
         let auto = layout::arrange(&self.graph);
         self.points =
@@ -579,15 +587,42 @@ impl Nodes {
     /// default outputs are) and wired. A name that can't be, or a folder
     /// the wire would be refused, is the error and the question stays.
     fn name_folder(&mut self, name: &str) -> Result<(), String> {
-        let (Some(naming), Some(watch)) = (&self.naming, &self.watch) else { return Ok(()) };
+        let (Some(_), Some(watch)) = (&self.naming, &self.watch) else { return Ok(()) };
         let name = zyme_filing::ops::check_name(name)?;
         let home = watch.config().home();
         let folder = home.parent().unwrap_or(home).join(name);
+        self.wire_new(&folder)
+    }
+
+    /// What the strip's Choose a folder… asks for: the picker's title, and
+    /// the wire it's for, so a folder chosen after the question changed
+    /// wires nothing.
+    fn choosing(&self) -> Option<(String, (String, Role))> {
+        let naming = self.naming.as_ref()?;
+        let title = format!("A folder for {}'s {}", graph::app_name(&naming.app), naming.role.name());
+        Some((title, (naming.app.clone(), naming.role)))
+    }
+
+    /// The folder chosen in Files for the wire let go of over empty space,
+    /// anywhere on disk: wired, and put where the wire was let go of, as a
+    /// named one is. Nothing if the question is no longer `asked`.
+    fn choose_folder(&mut self, asked: &(String, Role), folder: &Path) -> Result<(), String> {
+        match &self.naming {
+            Some(naming) if naming.app == asked.0 && naming.role == asked.1 => self.wire_new(folder),
+            _ => Ok(()),
+        }
+    }
+
+    /// The question's wire to `folder`, named or chosen: put where the
+    /// wire was let go of, and wired. A refused one is the error and the
+    /// question stays.
+    fn wire_new(&mut self, folder: &Path) -> Result<(), String> {
+        let Some(naming) = &self.naming else { return Ok(()) };
         let (app, role, at) = (naming.app.clone(), naming.role, naming.at);
         wiring::check(&self.graph, &app, role).map_err(|refusal| refusal.to_string())?;
         // Put where the wire was let go of: an input's right port there,
         // an output's left, unless the folder is on the graph already.
-        let key = NodeKey::Folder(folder.clone());
+        let key = NodeKey::Folder(folder.to_owned());
         if !self.graph.nodes.iter().any(|node| node.key == key) {
             let left = match role {
                 Role::Input => at.x - layout::NODE_WIDTH,
@@ -597,9 +632,75 @@ impl Nodes {
                 self.save();
             }
         }
-        self.wire(&app, role, &folder).map_err(|e| e.to_string())?;
+        self.wire(&app, role, folder).map_err(|e| e.to_string())?;
         self.naming = None;
         Ok(())
+    }
+
+    /// Add folder…: `folder`, chosen in Files, put on the graph with its
+    /// middle at `at` (in the graph) and listed in `nodes.json`, so it stays
+    /// between runs, wired or not. Both its ports are free, to be wired to
+    /// any app. A folder already on the graph isn't added twice: the view
+    /// moves to show it, in the middle of a view `view` in size.
+    fn add_folder(&mut self, folder: PathBuf, at: Point, view: (f32, f32)) {
+        let shown = self.pretty(&folder);
+        let key = NodeKey::Folder(folder);
+        if let Some(index) = self.graph.nodes.iter().position(|node| node.key == key) {
+            let top_left = self.points[index];
+            let middle = Point { x: top_left.x + layout::NODE_WIDTH / 2.0, y: top_left.y + layout::NODE_HEIGHT / 2.0 };
+            self.camera.centre_on(middle, view);
+            self.status = format!("{shown} is on the graph already");
+            return;
+        }
+        if self.watch.is_none() {
+            return;
+        }
+        self.saved.set(&key, Point { x: at.x - layout::NODE_WIDTH / 2.0, y: at.y - layout::NODE_HEIGHT / 2.0 });
+        let NodeKey::Folder(folder) = key else { return };
+        self.saved.add(folder);
+        self.save();
+        self.status = format!("Added {shown}: wire it to an app");
+        self.rebuild();
+    }
+
+    /// A right-click on node `index`: an added folder no wire uses gets its
+    /// menu (Remove from Nodes); one an app uses says why it has none.
+    /// False for every other node, which has no menu.
+    fn node_menu(&mut self, index: usize) -> bool {
+        self.menu_folder = None;
+        let Some(NodeKey::Folder(folder)) = self.graph.nodes.get(index).map(|node| &node.key) else { return false };
+        if !self.saved.added().contains(folder) {
+            return false;
+        }
+        let wired = [Side::Left, Side::Right].into_iter().any(|side| self.graph.wired(Port { node: index, side }));
+        if wired {
+            self.status = format!("{} is used by an app, so it stays while it's wired", self.pretty(folder));
+            return false;
+        }
+        self.menu_folder = Some(folder.clone());
+        true
+    }
+
+    /// Remove from Nodes: the folder whose menu was open is taken off the
+    /// added list and leaves the graph. The folder on disk is untouched,
+    /// and its place is kept, as every place whose node has gone is. One an
+    /// app has started using meanwhile stays.
+    fn remove_folder(&mut self) {
+        let Some(folder) = self.menu_folder.take() else { return };
+        let key = NodeKey::Folder(folder.clone());
+        let used = self.graph.nodes.iter().position(|node| node.key == key).is_some_and(|index| {
+            [Side::Left, Side::Right].into_iter().any(|side| self.graph.wired(Port { node: index, side }))
+        });
+        let shown = self.pretty(&folder);
+        if used {
+            self.status = format!("{shown} is used by an app, so it stays while it's wired");
+            return;
+        }
+        if self.saved.remove(&folder) {
+            self.save();
+        }
+        self.status = format!("{shown} removed from Nodes; the folder itself is untouched");
+        self.rebuild();
     }
 
     fn cancel_naming(&mut self) {
@@ -864,6 +965,23 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     let c = Rc::clone(&view);
     let weak = app.as_weak();
+    app.on_choose_folder(move || {
+        let (Some((title, asked)), Some(home)) = (c.borrow().choosing(), c.borrow().home.clone()) else { return };
+        let (c, weak) = (Rc::clone(&c), weak.clone());
+        let _ = slint::spawn_local(async move {
+            let Some(folder) = zyme_app::pick_folder_in(&title, &home).await else { return };
+            let chosen = c.borrow_mut().choose_folder(&asked, &folder);
+            show_status(&weak, &c);
+            let Some(app) = weak.upgrade() else { return };
+            match chosen {
+                Ok(()) if c.borrow().naming.is_none() => app.set_naming("".into()),
+                Ok(()) => {}
+                Err(e) => app.set_naming_error(e.into()),
+            }
+        });
+    });
+    let c = Rc::clone(&view);
+    let weak = app.as_weak();
     app.on_name_cancelled(move || {
         c.borrow_mut().cancel_naming();
         if let Some(app) = weak.upgrade() {
@@ -888,6 +1006,37 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = app.as_weak();
     app.on_remove_wire(move || {
         c.borrow_mut().remove_selected();
+        show_status(&weak, &c);
+    });
+    let c = Rc::clone(&view);
+    let weak = app.as_weak();
+    app.on_add_folder(move |x, y| {
+        let (at, home) = {
+            let view = c.borrow();
+            (view.camera.to_graph(Point { x, y }), view.home.clone())
+        };
+        let Some(home) = home else { return };
+        let (c, weak) = (Rc::clone(&c), weak.clone());
+        let _ = slint::spawn_local(async move {
+            let Some(folder) = zyme_app::pick_folder_in("Add a folder to Nodes", &home).await else { return };
+            let Some(app) = weak.upgrade() else { return };
+            let mut view = c.borrow_mut();
+            view.add_folder(folder, at, view_size(&app));
+            show_camera(&app, &view.camera);
+            app.set_status(view.status.as_str().into());
+        });
+    });
+    let c = Rc::clone(&view);
+    let weak = app.as_weak();
+    app.on_node_menu(move |index| {
+        let open = usize::try_from(index).is_ok_and(|index| c.borrow_mut().node_menu(index));
+        show_status(&weak, &c);
+        open
+    });
+    let c = Rc::clone(&view);
+    let weak = app.as_weak();
+    app.on_remove_folder(move || {
+        c.borrow_mut().remove_folder();
         show_status(&weak, &c);
     });
     let c = Rc::clone(&view);
@@ -1521,6 +1670,129 @@ mod tests {
         assert_eq!(draw_wire(&mut view, &app("promise"), true, empty).as_deref(), Some("Promise's output"));
         view.name_folder("Prints").expect("named");
         assert_eq!(scratch.config.read().expect("io.json")["promise"].output, Some(scratch.dir.join("Prints")));
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    /// The issue's own case: ~/Pictures/refs chosen from empty space is a
+    /// node there with no wires, still there after Nodes is reopened, and
+    /// a wire from it to Z sets Z's input. Added again, it isn't doubled.
+    #[test]
+    fn a_folder_added_from_empty_space() {
+        let scratch = Scratch::new("add-folder");
+        let z = Declared { slug: "z".into(), input: true, output: true };
+        let _ = scratch.config.join("z", true);
+        let mut view = scratch.open_with(vec![z.clone()]);
+        let io = fs::read_to_string(scratch.config.file()).expect("io.json");
+        let refs = scratch.dir.join("Pictures/refs");
+        fs::create_dir_all(&refs).expect("refs");
+        let key = NodeKey::Folder(refs.clone());
+
+        let there = Point { x: 900.0, y: 400.0 };
+        view.add_folder(refs.clone(), there, (1040.0, 556.0));
+        assert_eq!(view.status, "Added ~/Pictures/refs: wire it to an app");
+        let node = index(&view, &key);
+        assert_eq!(middle(&view, &key), there, "where the click was");
+        let row = view.nodes.row_data(node).expect("refs");
+        assert!(row.inlet && row.outlet && !row.inlet_wired && !row.outlet_wired && !row.missing);
+        assert_eq!(wires(&view), ["Zyme → Z", "Z → Z"], "no wires");
+        assert_eq!(fs::read_to_string(scratch.config.file()).expect("io.json"), io, "never io.json");
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(scratch.dir.join("config/zyme/nodes.json")).expect("nodes.json"))
+                .expect("json");
+        assert_eq!(json["added"][0].as_str(), refs.to_str());
+
+        // Kept between runs, and through a tick.
+        let mut view = scratch.open_with(vec![z]);
+        view.follow();
+        assert_eq!(middle(&view, &key), there);
+        let nodes = view.graph.nodes.len();
+
+        // Added again: not twice; the view moves to show it.
+        view.add_folder(refs.clone(), Point { x: -800.0, y: -800.0 }, (1000.0, 600.0));
+        assert_eq!(view.graph.nodes.len(), nodes);
+        assert_eq!(view.camera.to_screen(middle(&view, &key)), Point { x: 500.0, y: 300.0 });
+        assert_eq!(middle(&view, &key), there, "not moved");
+        assert_eq!(view.status, "~/Pictures/refs is on the graph already");
+        // So is a folder an app already uses.
+        let before = view.graph.nodes.len();
+        view.add_folder(scratch.dir.join("Zyme"), there, (1000.0, 600.0));
+        assert_eq!(view.graph.nodes.len(), before);
+        assert!(Positions::load(&scratch.dir.join("config/zyme/nodes.json")).added().len() == 1);
+
+        // A wire from its right port to Z sets Z's input.
+        let to = middle(&view, &app("z"));
+        assert_eq!(draw_wire(&mut view, &key, true, to), None);
+        assert_eq!(scratch.config.read().expect("io.json")["z"].input, Some(refs.clone()));
+        assert_eq!(view.status, "Z now reads from ~/Pictures/refs, not ~/Zyme");
+
+        // Wired, it can't be removed from Nodes; its menu says why.
+        let node = index(&view, &key);
+        assert!(!view.node_menu(node));
+        assert_eq!(view.status, "~/Pictures/refs is used by an app, so it stays while it's wired");
+        // An app has no menu, nor a folder that wasn't added.
+        assert!(!view.node_menu(index(&view, &app("z"))));
+        assert!(!view.node_menu(index(&view, &NodeKey::Folder(scratch.dir.join("Z")))));
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    #[test]
+    fn an_added_folder_removed_from_nodes() {
+        let scratch = Scratch::new("remove-folder");
+        let _ = scratch.config.join("promise", true);
+        let mut view = scratch.open();
+        let refs = scratch.dir.join("refs");
+        fs::create_dir_all(&refs).expect("refs");
+        fs::write(refs.join("a.png"), b"").expect("picture");
+        view.add_folder(refs.clone(), Point { x: 600.0, y: 300.0 }, (1040.0, 556.0));
+        let key = NodeKey::Folder(refs.clone());
+
+        // Unwired: its menu opens, and Remove from Nodes takes it off.
+        assert!(view.node_menu(index(&view, &key)));
+        view.remove_folder();
+        assert!(view.graph.nodes.iter().all(|node| node.key != key));
+        assert_eq!(view.status, "~/refs removed from Nodes; the folder itself is untouched");
+        assert!(refs.join("a.png").is_file(), "the folder on disk is untouched");
+        let saved = Positions::load(&scratch.dir.join("config/zyme/nodes.json"));
+        assert!(saved.added().is_empty());
+        assert!(scratch.open().graph.nodes.iter().all(|node| node.key != key), "gone after a reopen too");
+
+        // Deleted on disk while added: drawn missing, in the alarm hue.
+        view.add_folder(refs.clone(), Point { x: 600.0, y: 300.0 }, (1040.0, 556.0));
+        fs::remove_dir_all(&refs).expect("delete");
+        view.follow();
+        assert!(view.nodes.row_data(index(&view, &key)).expect("refs").missing);
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    /// A wire let go of over empty space, its folder chosen in Files rather
+    /// than named: wired, and put where the wire was let go of.
+    #[test]
+    fn a_wire_dropped_on_empty_space_wired_to_a_chosen_folder() {
+        let scratch = Scratch::new("choose-folder");
+        let _ = scratch.config.join("promise", true);
+        let mut view = scratch.open();
+        let promise = middle(&view, &app("promise"));
+        let empty = Point { x: promise.x + 600.0, y: promise.y + 300.0 };
+        assert_eq!(draw_wire(&mut view, &app("promise"), false, empty).as_deref(), Some("Promise's input"));
+        let (title, asked) = view.choosing().expect("asking");
+        assert_eq!(title, "A folder for Promise's input");
+
+        // Anywhere on disk, not only in Home's top.
+        let chosen = scratch.dir.join("Pictures/refs");
+        fs::create_dir_all(&chosen).expect("refs");
+        // A folder chosen for a question since cancelled wires nothing.
+        assert_eq!(view.choose_folder(&("other".into(), Role::Input), &chosen), Ok(()));
+        assert!(view.naming.is_some());
+        view.choose_folder(&asked, &chosen).expect("wired");
+        assert!(view.naming.is_none());
+        assert_eq!(scratch.config.read().expect("io.json")["promise"].input, Some(chosen.clone()));
+        assert_eq!(view.status, "Promise now reads from ~/Pictures/refs, not ~/Zyme");
+        // An input's right port where the wire was let go of.
+        let key = NodeKey::Folder(chosen);
+        assert_eq!(at(&view, &key), Point { x: empty.x - layout::NODE_WIDTH, y: empty.y - layout::NODE_HEIGHT / 2.0 });
+        assert!(view.choosing().is_none());
+        // Not added to Nodes' list: it's on the graph because Promise uses it.
+        assert!(Positions::load(&scratch.dir.join("config/zyme/nodes.json")).added().is_empty());
         let _ = fs::remove_dir_all(&scratch.dir);
     }
 

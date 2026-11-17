@@ -20,6 +20,12 @@
 //! role whose wire was removed is unlinked, its port free and no wire to
 //! it (17 November 2026), so it can be wired again.
 //!
+//! A folder can be on the graph with no app using it: one added from empty
+//! space (Add folder…, [271]), listed in Nodes' own `nodes.json`. It's a
+//! real folder node, both ports free, until it's wired or removed; one that
+//! has since gone from disk is missing, in the alarm hue, as a real app's
+//! folder that isn't there is.
+//!
 //! Wires leave a node by its right-hand port and arrive at the next one's
 //! left-hand port. Ports are named things here ([`Port`]) rather than just
 //! where a wire happens to end, so a wire drawn by hand starts from one
@@ -128,9 +134,16 @@ struct App {
 
 impl Graph {
     /// The graph of `entries`, with every app in `declared` that isn't in
-    /// them as a possible node on `config`'s default folders. `home` is the
-    /// folder shown as `~` under a folder's name.
-    pub fn new(entries: &Entries, declared: &[Declared], config: &Config, home: Option<&Path>) -> Graph {
+    /// them as a possible node on `config`'s default folders, and a node
+    /// for every folder in `added` whether or not an app uses it. `home` is
+    /// the folder shown as `~` under a folder's name.
+    pub fn new<'a>(
+        entries: &Entries,
+        declared: &[Declared],
+        config: &Config,
+        added: impl IntoIterator<Item = &'a Path>,
+        home: Option<&Path>,
+    ) -> Graph {
         let declares_input = |slug: &str| declared.iter().any(|app| app.slug == slug && app.input);
         let mut apps: BTreeMap<&str, App> = entries
             .iter()
@@ -175,6 +188,11 @@ impl Graph {
             for folder in [&app.input, &app.output].into_iter().flatten() {
                 *folders.entry(folder).or_default() |= !app.possible;
             }
+        }
+        // A folder added by hand is real: the person chose it, so if it has
+        // gone from disk that's an alarm, not something that would be.
+        for folder in added {
+            folders.insert(folder, true);
         }
         let first_folder = nodes.len();
         let mut index = BTreeMap::new();
@@ -255,7 +273,7 @@ pub(crate) mod tests {
 
     /// `entries` alone: no app declared beyond them.
     pub(crate) fn real(entries: &Entries, home: Option<&Path>) -> Graph {
-        Graph::new(entries, &[], &config("/h"), home)
+        Graph::new(entries, &[], &config("/h"), [], home)
     }
 
     /// A config whose Home is `home`: `~/Zyme` in, `~/<App>` out.
@@ -324,7 +342,7 @@ pub(crate) mod tests {
         let mut joined = entries(&[("z", Some("/in"), "/h/Z"), ("promise", Some("/in"), "/h/Promise")]);
         joined.get_mut("z").expect("z").input = None;
         joined.get_mut("promise").expect("promise").output = None;
-        let graph = Graph::new(&joined, &installed, &config("/h"), None);
+        let graph = Graph::new(&joined, &installed, &config("/h"), [], None);
         let z = find(&graph, &NodeKey::App("z".into())).expect("z");
         let promise = find(&graph, &NodeKey::App("promise".into())).expect("promise");
         assert!(graph.nodes[z].inlet && graph.nodes[z].outlet, "both ports still there");
@@ -358,7 +376,7 @@ pub(crate) mod tests {
     fn installed_apps_are_possible_on_their_defaults() {
         // A fresh home: nothing in io.json, nothing on disk.
         let installed = [declared("promise", true, true), declared("viz", false, true)];
-        let graph = Graph::new(&Entries::new(), &installed, &config("/h"), Some(Path::new("/h")));
+        let graph = Graph::new(&Entries::new(), &installed, &config("/h"), [], Some(Path::new("/h")));
         let shown: Vec<_> = graph.nodes.iter().map(|node| (node.title.as_str(), node.detail.as_str())).collect();
         assert_eq!(
             shown,
@@ -380,7 +398,7 @@ pub(crate) mod tests {
         // installed. Brush designer is in io.json without being declared.
         let installed = [declared("promise", true, true), declared("viz", false, true), declared("z", true, true)];
         let joined = entries(&[("promise", Some("/in"), "/h/Promise"), ("brush-designer", None, "/h/Brushes")]);
-        let graph = Graph::new(&joined, &installed, &config("/h"), Some(Path::new("/h")));
+        let graph = Graph::new(&joined, &installed, &config("/h"), [], Some(Path::new("/h")));
         let apps: Vec<_> =
             graph.nodes.iter().filter(|node| node.is_app()).map(|node| (node.title.as_str(), node.possible)).collect();
         assert_eq!(apps, [("Brush designer", false), ("Promise", false), ("Viz", true), ("Z", true)]);
@@ -406,7 +424,7 @@ pub(crate) mod tests {
         // Z has joined with the defaults; Promise would share its input.
         let installed = [declared("promise", true, true), declared("z", true, true)];
         let joined = entries(&[("z", Some("/h/Zyme"), "/h/Z")]);
-        let graph = Graph::new(&joined, &installed, &config("/h"), None);
+        let graph = Graph::new(&joined, &installed, &config("/h"), [], None);
         let index = find(&graph, &NodeKey::Folder("/h/Zyme".into())).expect("~/Zyme");
         let zyme = &graph.nodes[index];
         assert!(!zyme.possible && zyme.missing, "Z reads it, so its absence is an alarm");
@@ -415,15 +433,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_folder_added_is_a_node_with_no_wires() {
+        let joined = entries(&[("z", Some("/h/Zyme"), "/h/Z")]);
+        let added = [Path::new("/h/Pictures/refs"), Path::new("/h/Zyme")];
+        let graph = Graph::new(&joined, &[], &config("/h"), added, Some(Path::new("/h")));
+        let folders: Vec<_> =
+            graph.nodes.iter().filter(|node| !node.is_app()).map(|node| node.detail.as_str()).collect();
+        assert_eq!(folders, ["~/Pictures/refs", "~/Z", "~/Zyme"], "one node for ~/Zyme, added and used");
+        let refs = find(&graph, &NodeKey::Folder("/h/Pictures/refs".into())).expect("refs");
+        let node = &graph.nodes[refs];
+        assert!(node.inlet && node.outlet, "both ports, to be wired to any app");
+        assert!(
+            !graph.wired(Port { node: refs, side: Side::Left }) && !graph.wired(Port { node: refs, side: Side::Right })
+        );
+        assert!(node.missing && !node.possible, "not on disk: an alarm, as a real app's folder");
+        assert_eq!(graph.wires.len(), 2);
+    }
+
+    #[test]
     fn a_folder_made_is_seen_whether_missing_or_possible() {
         let dir = std::env::temp_dir().join(format!("zyme-nodes-graph-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.to_string_lossy().into_owned();
-        let graph = Graph::new(&Entries::new(), &[declared("viz", false, true)], &config(&home), None);
+        let graph = Graph::new(&Entries::new(), &[declared("viz", false, true)], &config(&home), [], None);
         assert!(!graph.missing_changed());
         std::fs::create_dir_all(dir.join("Viz")).expect("make ~/Viz");
         assert!(graph.missing_changed(), "a possible folder made on disk is redrawn");
-        let again = Graph::new(&Entries::new(), &[declared("viz", false, true)], &config(&home), None);
+        let again = Graph::new(&Entries::new(), &[declared("viz", false, true)], &config(&home), [], None);
         let viz = &again.nodes[1];
         assert!(!viz.possible && !viz.missing, "there now, though Viz hasn't joined");
         let _ = std::fs::remove_dir_all(&dir);

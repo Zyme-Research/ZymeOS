@@ -115,6 +115,13 @@ impl Camera {
         self.pan = [x, y];
     }
 
+    /// Pans so the graph point `at` is in the middle of a `view` that
+    /// size, at the zoom it has: a folder added that was already on the
+    /// graph is shown rather than added twice.
+    pub fn centre_on(&mut self, at: Point, view: (f32, f32)) {
+        self.pan = [view.0 / 2.0 - at.x * self.zoom, view.1 / 2.0 - at.y * self.zoom];
+    }
+
     /// Frames every node (`points`, their top lefts) at 0.9 of a `view`
     /// that size, centred, never past 100%: the `0` key, View ▸ Fit and
     /// Re-arrange. No nodes, or no view yet, is the graph's origin at the

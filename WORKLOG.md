@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [271] #471 — Nodes: add a folder from empty space, chosen in the file browser (2026-11-17)
+What: In Nodes a double-click on empty space, its right-click ▸ Add folder… or the toolbar's Add folder… opens Files' folder picker in Home; the folder chosen is a node there with no wires, listed in `nodes.json` so it stays between runs until its right-click ▸ Remove from Nodes. The new-folder strip gains Choose a folder…, which wires a folder chosen anywhere. Closes #471.
+Where: fix/271-nodes-add-folder
+Choices:
+- `nodes.json` lists added folders under `"added": [path, …]` (a set, written only when non-empty, so older files read the same); Re-arrange keeps it. A folder added that has gone from disk is drawn missing, in the alarm hue, as a real app's missing folder is.
+- Starting the picker in Home needed a new `zyme_app::pick_folder_in(title, start)` (passes Files' `[PATH]`; `pick_folder` starts in Files' own default). zyme-app 0.31.0, zyme-nodes 0.10.0.
+- Toolbar button "Add folder…", left of Re-arrange. Adding a folder already on the graph (added, or used by an app) adds nothing: the view centres on it and the status line says so.
+- Remove from Nodes is offered only for an added folder no wire uses; right-clicking a wired added folder says why on the status line. A folder chosen from the wire strip is wired but not added to the list (it's there because an app uses it).
+- The strip's picker is titled "A folder for Promise's output" and starts in Home; a folder chosen after the question changed or was cancelled wires nothing.
+Files: crates/zyme-nodes/{src/{main,graph,positions,camera}.rs,ui/app.slint,docs/nodes/index.md,Cargo.toml}, crates/zyme-app/{src/lib.rs,Cargo.toml}, apps/nodes.md, components.md
+
 ## [270] #470 — Nodes and I/O config: a wire can be removed, leaving the app unlinked (2026-11-17)
 What: In Nodes a click picks a wire (in ink); Delete, Backspace or right-click ▸ Remove wire takes that folder out of the app's `io.json` entry (`Watch::unset`), leaving it unlinked with its port free. `join` no longer refills a missing input; an unlinked input draws nothing, an unlinked output saves from Home. Closes #470.
 Where: feature/270-unlink-wire
