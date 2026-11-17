@@ -469,6 +469,34 @@ impl Panes {
         self.roles.borrow().own(&target).then_some(target)
     }
 
+    /// The Docs entry "Show documentation" opens, when the menu is for one
+    /// of Zyme's kinds of file (`zyme_filing::kinds`) with a page: the one
+    /// selected thing, or with nothing selected the open folder. Never in
+    /// the trash, nor while picking.
+    pub(crate) fn docs_entry(&self) -> Option<&'static str> {
+        let pane = self.active();
+        if pane.picking.is_some() || pane.in_trash {
+            return None;
+        }
+        let target = match pane.selection.len() {
+            0 if pane.in_folder() => pane.dir.clone(),
+            1 => pane.single_selection()?,
+            _ => return None,
+        };
+        let roles = self.roles.borrow();
+        let none = zyme_io::config::Entries::new();
+        let entries = roles.watch.as_ref().map_or(&none, Watch::entries);
+        kinds::docs(&target, entries, roles.zyme.as_deref()).filter(|entry| zyme_app::docs::exists(entry))
+    }
+
+    /// "Show documentation" chosen: Docs opens at the entry, or the status
+    /// line says why it couldn't.
+    pub(crate) fn show_docs(&mut self, entry: &str) {
+        if let Err(err) = zyme_app::docs::show(entry) {
+            self.active_mut().error = format!("can't open Docs: {err}");
+        }
+    }
+
     /// The apps "Use as input (or output) for ▸" lists, as it opens.
     pub(crate) fn app_items(&self, role: Role) -> Vec<ZMenuItem> {
         self.io_target().map(|dir| self.roles.borrow().apps(&dir, role)).unwrap_or_default()
@@ -663,10 +691,12 @@ impl Panes {
         app.set_places_default(self.places.is_default());
     }
 
-    /// The badges' menus, the inspector's input and output with nothing
-    /// selected, and the sidebar's app folders outside `~/Zyme`.
+    /// The badges' menus and "Show documentation", the inspector's input
+    /// and output with nothing selected, and the sidebar's app folders
+    /// outside `~/Zyme`.
     pub(crate) fn present_roles(&mut self, app: &App) {
         let target = self.io_target();
+        app.set_docs_entry(self.docs_entry().unwrap_or_default().into());
         let roles = self.roles.borrow();
         app.set_io_menu(target.is_some());
         app.set_has_apps(roles.has_apps(Role::Output));

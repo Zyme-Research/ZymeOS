@@ -469,6 +469,7 @@ impl Shell {
         // a cut or copy in a zyme-files window enables Paste here.
         let can_paste = self.desktop.borrow().can_paste();
         let trash_full = self.desktop.borrow().trash_full();
+        let docs = self.desktop_docs();
         self.surfaces.each(|state| {
             state.set_desktop_selected(selected);
             state.set_desktop_launcher_selected(summary.launcher);
@@ -476,7 +477,20 @@ impl Shell {
             state.set_desktop_trash_full(trash_full);
             state.set_desktop_renaming(summary.renaming);
             state.set_desktop_can_paste(can_paste);
+            state.set_desktop_docs(docs.into());
         });
+    }
+
+    /// "Show documentation" in the icon menu ([266]): the one selected
+    /// icon's entry, when it's one of Zyme's kinds of file with a page; ""
+    /// otherwise.
+    fn desktop_docs(&self) -> &'static str {
+        let roles = || zyme_io::Config::open().and_then(|config| config.read().ok()).unwrap_or_default();
+        self.desktop
+            .borrow()
+            .docs_entry(roles, zyme_io::home().as_deref())
+            .filter(|entry| zyme_app::docs::exists(entry))
+            .unwrap_or_default()
     }
 
     fn press_icon(&self, index: usize, toggle: bool, extend: bool) {

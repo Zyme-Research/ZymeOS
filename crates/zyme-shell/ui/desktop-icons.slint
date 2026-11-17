@@ -8,7 +8,9 @@
 // Paste; on an icon (selecting it first if it wasn't), Open, Copy, Cut,
 // Rename and Move to trash for the selection, or only Open for the launcher, or
 // Open and Empty trash for the Trash (asked first, in a second menu standing
-// where the first one was: "Empty trash" or Cancel).
+// where the first one was: "Empty trash" or Cancel). One of Zyme's kinds of
+// file alone (a piece, a board, a brush, a folder with a role, a cutout
+// library) adds "Show documentation", last, under a line ([266]).
 // Enter, Ctrl+C, Ctrl+X, Ctrl+V, F2 and Delete do the same while the desktop
 // has the keyboard. The clipboard is the one every Zyme process shares, so
 // a cut in a zyme-files window pastes here.
@@ -35,7 +37,7 @@
 // they'd land in (`desktop-drop-col`, `desktop-drop-row`), boxed in ink.
 import { Theme, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
-import { ZMenu, ZMenuItem } from "@zyme/controls.slint";
+import { ZDocs, ZMenu, ZMenuItem } from "@zyme/controls.slint";
 
 // An icon's name, edited in place: where the label was, boxed in ink, the
 // whole name selected so typing replaces it. Enter confirms, Escape keeps
@@ -442,6 +444,21 @@ export component DesktopIcons inherits Rectangle {
         { separator: true },
         { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: true },
     ];
+    // One of Zyme's kinds of file: the same, "Show documentation" last,
+    // under a line ([266]). Slint can't append to an array, so it's written
+    // out again.
+    property <[ZMenuItem]> icon-docs-items: [
+        { id: "open", label: "Open", shortcut: "Enter", enabled: true },
+        { separator: true },
+        { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: true },
+        { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: true },
+        { separator: true },
+        { id: "rename", label: "Rename", shortcut: "F2", enabled: ShellState.desktop-selected == 1 },
+        { separator: true },
+        { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: true },
+        ZDocs.line,
+        ZDocs.item,
+    ];
     // The launcher isn't a file here: it only opens. Nor is the
     // Trash, which also empties, once there's something in it.
     property <[ZMenuItem]> launcher-items: [
@@ -650,6 +667,7 @@ export component DesktopIcons inherits Rectangle {
         items: !root.on-icon ? root.wallpaper-items
             : root.pinned-only && !ShellState.desktop-launcher-selected ? root.trash-items
             : root.pinned-only ? root.launcher-items
+            : ShellState.desktop-docs != "" ? root.icon-docs-items
             : root.icon-items;
         closed => { keys.focus(); }
         chosen(id) => {
@@ -670,6 +688,8 @@ export component DesktopIcons inherits Rectangle {
                 ShellState.desktop-trash();
             } else if id == "empty-trash" {
                 confirm.open(root.menu-x, root.menu-y);
+            } else if id == ZDocs.id {
+                ShellState.show-docs(ShellState.desktop-docs);
             }
         }
     }

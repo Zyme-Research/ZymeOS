@@ -171,6 +171,7 @@ use slint::{
 
 use zyme_filing::clipboard::{self, Clip, Clipboard, Pasted};
 use zyme_filing::drives::{self, Drive};
+use zyme_filing::kinds;
 use zyme_filing::listing::{self, Column, Entry, Stamp};
 use zyme_filing::look;
 use zyme_filing::ops::{self, Paste, TrashItem};

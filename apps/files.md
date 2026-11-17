@@ -4,8 +4,8 @@ status: building
 priority: unranked
 constraint: other
 platforms: linux, mac, windows
-connects: [file-format, io-config, thumbnails, app-template, shell, look, drag-and-drop]
-updated: 2026-11-10
+connects: [file-format, io-config, thumbnails, app-template, shell, look, drag-and-drop, docs]
+updated: 2026-11-17
 ---
 
 # Files
@@ -33,6 +33,7 @@ updated: 2026-11-10
 - **No `xdg-utils` in the core.** Opening a file goes through Files' own freedesktop lookup (#184): the person's `mimeapps.list`, then the session's `zyme-mimeapps.list`. *The ISO has no `xdg-utils`, and `xdg-open` would find nothing there.*
 - **Pictures open in Look** (#172, [111]) on a double-click or Enter; Space keeps the large view, the quick look.
 - **It runs on Slint's Qt backend**, as every app does since #176, so drags leave the window and arrive from other programs (`core/drag-and-drop.md`).
+- **"Show documentation" on Zyme's own kinds of file** ([266], #447; the author's ruling of 16 November 2026, `apps/docs.md`): a `.zyme` piece, a Viz board, a `.zb` brush, a folder that is some app's input or output, and a cutout library. Last in the right-click menu, under a line, labelled exactly so, in Files and on the desktop alike; it opens Docs at the kind's entry under `files/` (`piece`, `board`, `brush`, `input-output-folders`, `cutout-library`), which Files ships. Anything else doesn't offer it.
 
 ## 3. Leaning
 
@@ -42,6 +43,7 @@ updated: 2026-11-10
 - **One cross-process file clipboard** (`zyme_filing::clipboard`, `$XDG_RUNTIME_DIR/zyme/clipboard.json`, the per-user temp folder on macOS and Windows): the newest cut or copy from any Zyme process wins, written atomically.
 - **Settings in `<config>/zyme/files.json`**: views, the grid size, the split and its folders, folded sections, kept places. Fields Files doesn't know are kept.
 - **The library half is a crate of its own,** `zyme-filing` ([149]): `zyme_filing::{listing, ops, clipboard, tags, provenance, lineage, look, opener, metadata}`, used by the shell's desktop, Look, Viz and Z, which link no app. `pull` stays in the app (`src/pull.rs`); the server's list is read through `zyme_io::pull` (zyme-io's `pull` feature), which Settings' Pull server Test reads it with too, so Files and Settings are the programs that link an HTTP client (#288).
+- **Kinds are told once, in `zyme_filing::kinds`**, for Files and the desktop alike, from what Files already knows: a bundle's extension (`.zb` a brush), a `.zyme`'s manifest through `opener::mime_type` (a board or a piece), `io.json`'s entries (an input or output), and a folder directly in `~/Zyme/cutouts` (Matte's libraries). A folder that is both an app's folder and a library is the former, the badge it shows; a link to one counts as the folder. The menu has the item for the one thing selected, or with nothing selected for the open folder, as "Use as … for ▸"; only where `zyme_app::docs::exists` finds the page, never in the trash or the pickers. *Slint can't append to an array, so each menu that can end with it is written out a second time with `ZDocs.line, ZDocs.item`.*
 - **Writability is asked of the system** (a hidden probe file), not read from mode bits.
 - **Drives through a thin layer** ([192], #324): `zyme_filing::drives` lists them from `lsblk --json` and mounts, unmounts and powers them off through udisks' `udisksctl` (a subprocess, as Settings drives `nmcli` and `wpctl`, so no D-Bus in the crate); udisks' own mount options (the person's uid on FAT, exFAT and NTFS; NTFS on the kernel's ntfs3, ntfs-3g after). The session, not Files, mounts a removable drive as it arrives, so it's there for a terminal and a picker as much as for Files (`core/distro.md`). Files and the session follow the drives by reading `/proc/partitions` and the mount table each tick, asking `lsblk` only when either changed and for 5 s after, while udev reads a new disk.
 
@@ -79,7 +81,7 @@ updated: 2026-11-10
 
 ## 7. MVP
 
-**As shipped: `zyme-files` 0.24.0, in `zyme-desktop`.**
+**As shipped: `zyme-files` 0.27.0, in `zyme-desktop`.**
 
 - **Browsing.** Places (`Zyme`, Home, Desktop…, the trash), breadcrumbs, back/forward/up, list and grid, sorting, filter, multi-select, keyboard navigation, hidden files (Ctrl+H). `.zyme` and `.zb` bundles are single files, never gone into. Right-click opens the shared `ZMenu` (new folder, rename, copy, cut, paste, move to trash), on an item or empty space; with the keys it's the one place the actions live.
 - **Pickers.** `--pick` and `--folder` choose; `--save` shows folders and files of the suggested name's extension with a name field along the bottom (selected up to its extension, the extension added if missing, "Replace <name>?" asked in the bar, a clicked file lending its name).
@@ -96,6 +98,7 @@ updated: 2026-11-10
 - **Input and output.** `in`/`out` badges on folders that are some app's input or output in `io.json`; **Use as input/output for ▸** in the menu and as inspector buttons, writing one field through `zyme_io::Watch::set`; ELSEWHERE lists `io.json` folders outside `~/Zyme`, so every app's default output (`~/Promise`, `~/Z`, in Home since [241]) is there with its `out` badge, as are the Home listing's rows for them.
 - **Editable places.** PLACES, ELSEWHERE and TAGS fold; Add to Places, Remove from Places, Restore default places; places drag into order; a gone place shows muted.
 - **Split view** (F3): two panes, each with its own folder, history, selection, sort and view; Tab switches; a drag into the other pane moves there.
+- **Show documentation** ([266]): right-click a piece, a board, a brush, an input or output folder or a cutout library (or empty space in one of those folders) and the menu ends with it; Docs opens at `files/<kind>`. A failure to start Docs says so on the status line.
 - **Drives** (§3b): DRIVES lists the drives plugged in, mounted by the session as they arrive (internal disks on a click), with Eject; a read-only one marked, with Make writable for a freshly made one; in the pickers too. Linux only for now.
 
 **Built** (one line each; the detail is in the WORKLOG entry):
@@ -114,6 +117,7 @@ updated: 2026-11-10
 - The hidden-files button removed; Ctrl+H alone ([161], #268).
 - Drives: DRIVES, Eject, mounting on arrival in the session ([192], #324, 0.24.0). Checked by tests; not yet in the VM with a `usb-storage` disk.
 - Drives: nothing changed by plugging one in; read-only marked, Make writable in its menu ([211], #352, 0.25.0). Checked by tests with a stand-in for udisks and `sudo`; not yet with a real ext4 drive.
+- Show documentation on Zyme's kinds of file, five `files/` pages, `zyme_filing::kinds` shared with the desktop ([266], #447, 0.27.0). Checked headless; not yet seen on a booted image.
 - Measured: 5000 pictures on Qt offscreen, release, no frame over 33 ms scrolling top to bottom (median tick 0.36 ms at size 120, 1.9 ms at size 64).
 
 ## 8. Connects to
@@ -125,3 +129,4 @@ updated: 2026-11-10
 - **look:** opens pictures in Look with the order.
 - **app-template:** the pickers behind `zyme_app::pick_file`, `pick_folder` and `save_file`.
 - **drag-and-drop:** the first app on Qt; `core/drag-and-drop.md`.
+- **docs:** ships the `files/` group (Files' own page and one per kind of file), opened by "Show documentation" here and on the desktop (`apps/docs.md`).

@@ -22,9 +22,14 @@
 //! And the drives plugged in (`drives`, [192]): listed, mounted and ejected
 //! through udisks on Linux, the platform's thin layer, so Files and the
 //! session's automounter (`zyme-session --follow`) share it.
+//!
+//! And which things are Zyme's own kinds of file (`kinds`, [266]): a piece,
+//! a board, a brush, a folder with a role, so Files and the desktop both
+//! offer "Show documentation" on exactly those.
 
 pub mod clipboard;
 pub mod drives;
+pub mod kinds;
 pub mod lineage;
 pub mod listing;
 pub mod look;

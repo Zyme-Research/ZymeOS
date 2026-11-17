@@ -136,6 +136,12 @@ export global ShellState {
     // desktop asks first.
     in property <bool> desktop-trash-full;
     callback desktop-empty-trash();
+    // The one selected icon's Docs entry when it's one of Zyme's kinds of
+    // file with a page (`files/piece`, `files/board`, `files/brush`,
+    // `files/input-output-folders`, `files/cutout-library`), "" otherwise
+    // ([266]): the icon menu then ends with "Show documentation", which
+    // asks `show-docs` for it.
+    in property <string> desktop-docs;
 
     // Rust to Rust: how the compositor's window list, read on its own
     // thread, reaches the shell's state on the UI thread.

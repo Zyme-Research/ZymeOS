@@ -2452,6 +2452,84 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     assert!(!ui.ctx.panes.borrow_mut().follow_disk(), "nothing more changed");
 }
 
+/// The menu items labelled `label` on screen: how many, and the first's y.
+fn shown(ui: &Window, label: &str) -> (usize, f32) {
+    let found: Vec<_> = ElementHandle::find_by_accessible_label(&ui.app, label)
+        .filter(|e| {
+            e.size().width > 0.0 && e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button)
+        })
+        .collect();
+    (found.len(), found.first().map_or(f32::NAN, |e| e.absolute_position().y))
+}
+
+/// "Show documentation" ([266]): the menu ends with it for each of Zyme's
+/// kinds of file (a piece, a board, a brush, a folder with a role, a cutout
+/// library), naming its entry under `files/`, and never for a plain PNG,
+/// an ordinary folder or several things.
+#[test]
+fn zymes_kinds_of_file_offer_their_documentation() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new(
+        "docs",
+        &["home/Zyme/scan.png"],
+        &["home/Zyme/pics", "home/Zyme/photos", "home/Zyme/cutouts/fox", "home/Desktop"],
+    );
+    let home = scratch.0.join("home");
+    let zyme = home.join("Zyme");
+    for (name, manifest) in [
+        ("collage.zyme", r#"{"zyme":1,"width":8,"height":8,"layers":[]}"#),
+        ("refs.zyme", r#"{"zyme":1,"width":8,"height":8,"board":{},"layers":[]}"#),
+        ("torn.zb", r#"{"zyme_brush":1,"name":"torn","width":8,"height":8}"#),
+    ] {
+        fs::create_dir_all(zyme.join(name)).expect("bundle");
+        fs::write(zyme.join(name).join("manifest.json"), manifest).expect("manifest");
+    }
+    let (ui, config) = io_window(&zyme, &home, &scratch.0);
+    config.join("promise", true).0.set_input(zyme.join("pics")).expect("set");
+    assert!(ui.ctx.panes.borrow_mut().follow_disk());
+
+    let entry_of = |path: PathBuf| {
+        ui.ctx.act(|b| b.select_only(path));
+        ui.app.get_docs_entry().to_string()
+    };
+    assert_eq!(entry_of(zyme.join("collage.zyme")), "files/piece");
+    assert_eq!(entry_of(zyme.join("refs.zyme")), "files/board");
+    assert_eq!(entry_of(zyme.join("torn.zb")), "files/brush");
+    assert_eq!(entry_of(zyme.join("pics")), "files/input-output-folders");
+    assert_eq!(entry_of(zyme.join("scan.png")), "", "a plain PNG");
+    assert_eq!(entry_of(zyme.join("photos")), "", "an ordinary folder");
+    ui.ctx.act(Browser::select_all);
+    assert_eq!(ui.app.get_docs_entry(), "", "several things");
+    // In the libraries' folder, a library; with nothing selected in an
+    // input, the open folder's.
+    ui.ctx.act(|b| _ = b.open_dir(&zyme.join("cutouts"), true));
+    assert_eq!(entry_of(zyme.join("cutouts/fox")), "files/cutout-library");
+    ui.ctx.act(|b| _ = b.open_dir(&zyme.join("pics"), true));
+    assert_eq!(ui.app.get_docs_entry(), "files/input-output-folders");
+
+    // Right-clicked, the item is last, under Move to trash; a PNG's menu
+    // hasn't got it.
+    ui.ctx.act(|b| _ = b.open_dir(&zyme, true));
+    ui.ctx.act(|b| b.set_layout(false));
+    let right_click = |label: &str| {
+        let position = LogicalPosition::new(ui.grip(label).0, ui.grip(label).1);
+        ui.send(WindowEvent::PointerMoved { position });
+        ui.send(WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+        ui.send(WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+    };
+    right_click("collage.zyme");
+    assert_eq!(ui.app.get_docs_entry(), "files/piece");
+    let (count, at) = shown(&ui, "Show documentation");
+    assert_eq!(count, 1);
+    assert!(at > shown(&ui, "Move to trash").1, "last in the menu");
+    ui.send(WindowEvent::KeyPressed { text: Key::Escape.into() });
+    ui.send(WindowEvent::KeyReleased { text: Key::Escape.into() });
+    assert_eq!(shown(&ui, "Show documentation").0, 0);
+    right_click("scan.png");
+    assert_eq!(shown(&ui, "Move to trash").0, 1);
+    assert_eq!(shown(&ui, "Show documentation").0, 0, "a plain PNG offers nothing");
+}
+
 #[test]
 fn roles_are_only_in_your_own_folders_and_never_in_the_pickers() {
     i_slint_backend_testing::init_no_event_loop();

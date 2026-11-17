@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [266] #447 — Files and desktop: Show documentation for Zyme's kinds of file (2026-11-17)
+What: Right-click a `.zyme` piece, a Viz board, a `.zb` brush, an input or output folder or a cutout library, in Files or on the desktop: **Show documentation**, last under a line, opens Docs at `files/<kind>`. Five new `files/` pages, linked from `files/index`. Closes #447.
+Where: fix/266-files-show-documentation
+Choices:
+- Kinds are told in `zyme_filing::kinds` (zyme-filing 0.6.0), shared by Files and the desktop, from what Files already knows: `.zb` bundles are brushes, a `.zyme` is a board or a piece by `opener::mime_type`, a folder named in `io.json` has a role, and a folder directly in `~/Zyme/cutouts` is a cutout library. A folder that is both is "input-output" (the badge Files shows); a link to one counts as the folder.
+- Files offers it for the one thing selected, or with nothing selected for the open folder (as "Use as … for ▸" does), never in the trash or the pickers; the desktop for one icon selected alone. Both offer it only where `zyme_app::docs::exists` finds the page; a failure to start Docs goes on Files' status line.
+- Menus reuse `@zyme`'s `ZDocs.line, ZDocs.item`. Slint can't append to an array, so Files' folder and own-folder menus and the desktop's icon menu each have a second copy ending with it, chosen while Rust names an entry (`docs-entry`, `ShellState.desktop-docs`).
+- The desktop works the entry out on each selection change and reads `io.json` only when the icon is a folder (not a bundle).
+- Pages say what each thing is, what opens it and where it comes from, from the piece files; a brush says nothing opens it with a double-click, which is so today. zyme-files 0.27.0, zyme-shell 0.21.0.
+Files: crates/zyme-filing/src/{kinds,lib}.rs, crates/zyme-files/{src/{panes,wire,main,tests}.rs,ui/app.slint,docs/files/}, crates/zyme-shell/{src/{desktop,main,ui_tests}.rs,ui/{desktop-icons,state}.slint}, crates/*/Cargo.toml, apps/{files,docs}.md, core/shell.md, components.md
+
 ## [265] #446 — Z and Promise: Show documentation on a tool's right-click (2026-11-17)
 What: Right-click any tile on Z's or Promise's tool bar: **Show documentation** opens Docs at that tool's entry (`z/<tool>`, `promise/<tool>`). A page per tool (what it does, its options, its keys; Promise's say what is permanent), linked from each app's index. Closes #446.
 Where: feature/265-tools-show-documentation

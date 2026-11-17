@@ -641,3 +641,36 @@ fn the_bars_own_surfaces_show_documentation_too() {
     assert!(click_label(&taskbar, "Show documentation"));
     assert_eq!(*asked.borrow(), ["shell/start-menu"]);
 }
+
+/// "Show documentation" on a desktop icon ([266]): offered, last and under
+/// a line, only while Rust names the selection's entry (one of Zyme's kinds
+/// of file), and choosing it asks for that entry. A plain file's menu
+/// doesn't have it.
+#[test]
+fn a_zyme_kind_of_file_on_the_desktop_shows_its_documentation() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let rows = VecModel::from(vec![icon("Files", 0, 0, false), icon("collage.zyme", 0, 1, true)]);
+    let state = ui.global::<ShellState>();
+    state.set_desktop(ModelRc::new(rows));
+    state.set_desktop_selected(1);
+    let asked = docs_asked(&state);
+    let (x, y) = cell_centre(0, 1);
+
+    // A plain file: Open, Copy, Cut, Rename, Move to trash, and nothing more.
+    right_click(ui.window(), x, y);
+    assert_eq!(shown_labels(&ui, "Move to trash").0, 1);
+    assert_eq!(shown_labels(&ui, "Show documentation").0, 0, "a plain file offers nothing");
+    send(&ui, WindowEvent::KeyPressed { text: Key::Escape.into() });
+    send(&ui, WindowEvent::KeyReleased { text: Key::Escape.into() });
+
+    // A piece: the item, below Move to trash.
+    state.set_desktop_docs("files/piece".into());
+    right_click(ui.window(), x, y);
+    let (count, below) = shown_labels(&ui, "Show documentation");
+    assert_eq!(count, 1);
+    assert!(below > shown_labels(&ui, "Move to trash").1, "last in the menu");
+    assert!(click_label(&ui, "Show documentation"));
+    assert_eq!(*asked.borrow(), ["files/piece"]);
+}

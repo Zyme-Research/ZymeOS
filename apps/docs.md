@@ -14,7 +14,7 @@ updated: 2026-11-17
 
 ## 1. Purpose
 
-**Documentation for people, opened from the thing itself.** An offline reader for the pages each package ships: what an app is for, how to start it, its keys. The right-click "Show documentation" item opens it at a thing's own page: on the start menu and the desktop's pieces since [264], Z's and Promise's tools since [265]; Files ([266]) follows.
+**Documentation for people, opened from the thing itself.** An offline reader for the pages each package ships: what an app is for, how to start it, its keys. The right-click "Show documentation" item opens it at a thing's own page: on the start menu and the desktop's pieces since [264], Z's and Promise's tools since [265], and Zyme's kinds of file in Files and on the desktop since [266].
 
 ## 2. Decided
 
@@ -50,7 +50,6 @@ updated: 2026-11-17
 ## 5. Ideas
 
 - Search inside pages, not only their titles.
-- A page per tool or kind of file, from [264]–[266].
 
 ## 6. Research
 
@@ -71,4 +70,4 @@ updated: 2026-11-17
 - **app-template:** made with `zbuild new docs`; `zyme_app::docs` is how other apps open it.
 - **shell:** "Show documentation" on the start menu's apps and the desktop's pieces, entries under `shell/` (built, [264], `core/shell.md`).
 - **z, promise:** "Show documentation" on their toolbar tools, entries `z/<tool>` and `promise/<tool>` ([265]).
-- **files:** "Show documentation" on Zyme's kinds of file, entries under `files/` ([266]).
+- **files:** "Show documentation" on Zyme's kinds of file in Files and on the desktop, entries `files/piece`, `files/board`, `files/brush`, `files/input-output-folders` and `files/cutout-library` ([266]).

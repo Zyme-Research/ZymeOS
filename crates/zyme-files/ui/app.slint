@@ -31,7 +31,7 @@
 import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZDocs, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 
 // One entry in the folder, labelled by the Rust side.
 export struct Row {
@@ -2016,6 +2016,12 @@ export component App inherits AppWindow {
     in property <bool> info-io;
     in property <string> info-inputs;
     in property <string> info-outputs;
+    // The menu ends with "Show documentation" (`@zyme`'s ZDocs, last, under
+    // a line) when it's for one of Zyme's kinds of file with a page: this
+    // entry (`files/piece`…), "" otherwise ([266]). Choosing it reports
+    // `show-docs(entry)`, which opens Docs there.
+    in property <string> docs-entry;
+    callback show-docs(string);
 
     // Where the folder menu opened, so the app list stands where it was;
     // what the app list sets ("input" or "output").
@@ -2736,7 +2742,9 @@ export component App inherits AppWindow {
         y: 0;
         width: parent.width;
         height: parent.height;
-        items: root.in-trash ? root.trash-items : root.io-menu ? root.own-items : root.folder-items;
+        items: root.in-trash ? root.trash-items
+            : root.docs-entry != "" ? (root.io-menu ? root.own-docs-items : root.folder-docs-items)
+            : root.io-menu ? root.own-items : root.folder-items;
         closed => { keys.focus(); }
         chosen(id) => {
             if id == "new-folder" {
@@ -2760,6 +2768,8 @@ export component App inherits AppWindow {
             } else if id == "use-input" || id == "use-output" {
                 // The apps, in a second menu standing where this one was.
                 root.open-apps(id == "use-input" ? "input" : "output", root.menu-x, root.menu-y);
+            } else if id == ZDocs.id {
+                root.show-docs(root.docs-entry);
             }
         }
     }
@@ -2858,6 +2868,40 @@ export component App inherits AppWindow {
         { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: root.can-paste },
         { separator: true },
         { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: root.selected-count > 0 },
+    ];
+    // The same two, for one of Zyme's kinds of file: "Show documentation"
+    // last, under a line. Slint can't append to an array, so each is
+    // written out again.
+    property <[ZMenuItem]> folder-docs-items: [
+        { id: "new-folder", label: "New folder", shortcut: "Ctrl+Shift+N", enabled: !root.in-tag },
+        { separator: true },
+        { id: "rename", label: "Rename", shortcut: "F2", enabled: root.selected-count == 1 },
+        { id: "add-place", label: "Add to Places", enabled: root.can-add-place },
+        { separator: true },
+        { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: root.selected-count > 0 },
+        { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: root.selected-count > 0 },
+        { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: root.can-paste },
+        { separator: true },
+        { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: root.selected-count > 0 },
+        ZDocs.line,
+        ZDocs.item,
+    ];
+    property <[ZMenuItem]> own-docs-items: [
+        { id: "new-folder", label: "New folder", shortcut: "Ctrl+Shift+N", enabled: !root.in-tag },
+        { separator: true },
+        { id: "rename", label: "Rename", shortcut: "F2", enabled: root.selected-count == 1 },
+        { id: "add-place", label: "Add to Places", enabled: root.can-add-place },
+        { separator: true },
+        { id: "use-input", label: "Use as input for", shortcut: "▸", enabled: root.has-input-apps },
+        { id: "use-output", label: "Use as output for", shortcut: "▸", enabled: root.has-apps },
+        { separator: true },
+        { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: root.selected-count > 0 },
+        { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: root.selected-count > 0 },
+        { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: root.can-paste },
+        { separator: true },
+        { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: root.selected-count > 0 },
+        ZDocs.line,
+        ZDocs.item,
     ];
     property <[ZMenuItem]> place-items: [
         { id: "remove-place", label: "Remove from Places", enabled: true },

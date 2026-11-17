@@ -15,8 +15,9 @@ You see the places down the left (`Zyme`, Home, Desktop and the others, drives, 
 - **The grid** scales with the SIZE slider.
 - **The inspector** (`I`) shows the selection's tags, where a picture came from, and a picture's metadata. With nothing selected, it can **pull** a number of random pictures from the server into the folder.
 - **Tags:** a tag in the sidebar shows its pictures from every folder.
-- **Input and output:** folders marked `in` or `out` feed or receive some app's pictures; **Use as input for** and **Use as output for** in the right-click menu change that.
+- **Input and output:** folders marked `in` or `out` feed or receive some app's pictures ([more](files/input-output-folders)); **Use as input for** and **Use as output for** in the right-click menu change that.
 - **Move and copy** by dragging onto a folder, a place or a step of the path; hold `Ctrl` to copy instead.
+- **Zyme's own kinds of file:** right-click one and choose **Show documentation** to read about it: a [piece](files/piece), a [board](files/board), a [brush](files/brush), a folder that is some app's [input or output](files/input-output-folders), and a [cutout library](files/cutout-library).
 - **Drives** plugged in show under DRIVES, with Eject.
 - Right-click an item or empty space for the menu: new folder, rename, copy, cut, paste, move to trash.
 

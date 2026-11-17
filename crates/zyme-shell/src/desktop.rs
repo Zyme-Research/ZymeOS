@@ -68,8 +68,10 @@ use std::time::SystemTime;
 
 use slint::{Image, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 use zyme_filing::clipboard::{self, Clip, Clipboard};
+use zyme_filing::kinds;
 use zyme_filing::listing::{self, Entry, Stamp};
 use zyme_filing::ops::{self, Paste};
+use zyme_io::config::Entries;
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 use crate::DesktopItem;
@@ -652,6 +654,20 @@ impl Icons {
             row.full = full;
             self.rows.set_row_data(1, row);
         }
+    }
+
+    /// The Docs entry the icon menu's "Show documentation" opens ([266]):
+    /// when the one thing selected is one of Zyme's kinds of file
+    /// (`zyme_filing::kinds`: a piece, a board, a brush, a folder some app
+    /// reads or writes, a cutout library). `roles` reads `io.json`'s
+    /// entries, asked only for a folder (not a bundle), the one kind they
+    /// decide; `zyme` is
+    /// `~/Zyme`. Whether the page is there is the caller's to ask.
+    pub fn docs_entry(&self, roles: impl FnOnce() -> Entries, zyme: Option<&Path>) -> Option<&'static str> {
+        let path = self.folder.renamable()?;
+        let folder = path.is_dir() && !listing::is_bundle(path);
+        let roles = if folder { roles() } else { Entries::new() };
+        kinds::docs(path, &roles, zyme)
     }
 
     /// Whether the trash holds anything, as of the last check.
@@ -1501,6 +1517,60 @@ mod tests {
             assert!(dir.join("a.txt").exists());
             assert!(icons.folder.contains(&dir.join("a.txt")));
         }
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// "Show documentation" ([266]): offered for one of Zyme's kinds of
+    /// file selected alone, never for a plain picture, several things or
+    /// the pinned icons. A folder's role is asked of `io.json` only for a
+    /// folder.
+    #[test]
+    fn zymes_kinds_of_file_name_their_documentation() {
+        let dir = scratch("docs");
+        let piece = dir.join("collage.zyme");
+        let board = dir.join("refs.zyme");
+        let brush = dir.join("torn.zb");
+        for (bundle, manifest) in [
+            (&piece, r#"{"zyme":1,"width":8,"height":8,"layers":[]}"#),
+            (&board, r#"{"zyme":1,"width":8,"height":8,"board":{},"layers":[]}"#),
+            (&brush, r#"{"zyme_brush":1,"name":"torn","width":8,"height":8}"#),
+        ] {
+            fs::create_dir_all(bundle).expect("bundle");
+            fs::write(bundle.join("manifest.json"), manifest).expect("manifest");
+        }
+        let input = dir.join("in");
+        fs::create_dir_all(&input).expect("folder");
+        fs::write(dir.join("scan.png"), b"").expect("file");
+        let mut icons = icons(&dir);
+        icons.tick();
+        let mut roles = Entries::new();
+        roles.insert(
+            "promise".to_owned(),
+            zyme_io::config::Folders { input: Some(input.clone()), output: dir.join("out") },
+        );
+        let asked = std::cell::Cell::new(0);
+        let entry_of = |icons: &mut Icons, path: &Path| {
+            let at = index(icons, path);
+            icons.press(at, false, false);
+            icons.docs_entry(
+                || {
+                    asked.set(asked.get() + 1);
+                    roles.clone()
+                },
+                None,
+            )
+        };
+        assert_eq!(entry_of(&mut icons, &piece), Some("files/piece"));
+        assert_eq!(entry_of(&mut icons, &board), Some("files/board"));
+        assert_eq!(entry_of(&mut icons, &brush), Some("files/brush"));
+        assert_eq!(asked.get(), 0, "io.json isn't read for a file");
+        assert_eq!(entry_of(&mut icons, &input), Some("files/input-output-folders"));
+        assert_eq!(asked.get(), 1);
+        assert_eq!(entry_of(&mut icons, &dir.join("scan.png")), None, "a plain PNG");
+        icons.press(index(&icons, &piece), true, false);
+        assert_eq!(icons.docs_entry(Entries::new, None), None, "several things");
+        icons.press(0, false, false);
+        assert_eq!(icons.docs_entry(Entries::new, None), None, "the launcher");
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 }
