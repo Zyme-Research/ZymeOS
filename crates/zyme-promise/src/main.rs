@@ -1494,7 +1494,7 @@ impl Studio {
 
     /// The size sheet made a new piece `size` ([223]): the old one ends, a
     /// clear ground the new size is laid, the camera fits it, and New
-    /// offers this size next time, kept in `promise.json`. The size is the
+    /// offers this size next time, kept in `canvas.json` with Z's. The size is the
     /// piece's for good: there's no Canvas size.
     fn make_new(&mut self, size: (u32, u32)) {
         self.canvas.clear(size);
@@ -1596,9 +1596,19 @@ fn export_png(app: &App, studio: &Rc<RefCell<Studio>>, picture: bool) {
     });
 }
 
-/// Opens New's size sheet ([223]) at the size New last made, as Z's.
+/// A size as the sheet offers it: its name and its sides as the fields
+/// write them.
+fn size_row(name: &str, (width, height): (u32, u32)) -> SizePreset {
+    SizePreset { name: name.into(), width: width.to_string().into(), height: height.to_string().into() }
+}
+
+/// Opens New's size sheet ([223]) at the size last made from New in
+/// Promise or Z, offering the recent ones beside it ([248]), as Z's.
 fn open_size_sheet(app: &App, studio: &Studio) {
-    let (width, height) = studio.sizes.size();
+    let recent = studio.sizes.recent();
+    let (width, height) = recent.first().copied().unwrap_or(size::DEFAULT);
+    let rows: Vec<SizePreset> = recent.iter().map(|&size| size_row(&size::label(size), size)).collect();
+    app.set_size_recent(ModelRc::new(VecModel::from(rows)));
     app.set_size_width(width.to_string().into());
     app.set_size_height(height.to_string().into());
     app.set_size_note(SharedString::new());
@@ -2304,14 +2314,7 @@ fn main() -> Result<(), slint::PlatformError> {
         keys::sheet().into_iter().map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() }).collect();
     app.set_key_rows(ModelRc::new(VecModel::from(rows)));
     // New's presets ([223]), Z's.
-    let presets: Vec<SizePreset> = size::PRESETS
-        .iter()
-        .map(|&(name, (width, height))| SizePreset {
-            name: name.into(),
-            width: width.to_string().into(),
-            height: height.to_string().into(),
-        })
-        .collect();
+    let presets: Vec<SizePreset> = size::PRESETS.iter().map(|&(name, size)| size_row(name, size)).collect();
     app.set_presets(ModelRc::new(VecModel::from(presets)));
     // Joining adds Promise's entry at the defaults the first time, and makes
     // its folders.
@@ -2326,9 +2329,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let file = io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG));
     let toolbar = Toolbar::open(file.clone());
     // And each brush's tip and spacing ([205]).
-    let brushes = brushes::Brushes::open(file.clone(), &KINDS);
-    // And the size New last made ([223]): the first piece opens at it.
-    let sizes = Remembered::open(file);
+    let brushes = brushes::Brushes::open(file, &KINDS);
+    // And the sizes New made lately, shared with Z in canvas.json beside
+    // io.json ([248]): the first piece opens at the newest.
+    let sizes = Remembered::open(io.as_ref().and_then(|io| Remembered::shared(io.config().file())));
     let studio = Rc::new(RefCell::new(Studio { toolbar, brushes, ..Studio::new(io, sizes) }));
     if let Some(e) = error {
         eprintln!("zyme-promise: {e}");
@@ -2786,21 +2790,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The size New last made is kept in `promise.json` ([223]): after a
-    /// restart the first piece opens at it, and New offers it. Nothing in
-    /// Promise changes a piece's size afterwards: there's no Canvas size.
+    /// The sizes New made are kept in `canvas.json`, shared with Z ([223],
+    /// [248]): after a restart the first piece opens at the newest, and New
+    /// offers it. Nothing in Promise changes a piece's size afterwards:
+    /// there's no Canvas size.
     #[test]
     fn the_size_survives_a_restart_and_nothing_resizes_the_piece() {
         let (config, dir) = scratch("sizes");
-        let file = settings::beside(config.file(), SLUG).expect("beside");
+        let file = Remembered::shared(config.file()).expect("beside");
         let studio = Studio::new(None, Remembered::open(Some(file.clone())));
         assert_eq!(studio.canvas.piece.size(), SIZE, "nothing remembered yet");
+        assert!(studio.sizes.recent().is_empty(), "and no recent list");
         let mut studio = studio;
         assert!(studio.new_piece());
         studio.make_new((777, 333));
-        let stored = settings::read(&file).expect("promise.json");
-        assert_eq!(stored["new"]["width"], 777);
-        assert_eq!(file.file_name().and_then(|name| name.to_str()), Some("promise.json"));
+        let stored = settings::read(&file).expect("canvas.json");
+        assert_eq!(stored["recent"][0][0], 777);
+        assert_eq!(file.file_name().and_then(|name| name.to_str()), Some("canvas.json"));
 
         // A restart.
         let mut again = Studio::new(None, Remembered::open(Some(file)));
@@ -2820,6 +2826,22 @@ mod tests {
         assert_eq!(again.menu("edit.clear"), Then::Show);
         assert_eq!(again.canvas.piece.size(), (777, 333));
         assert_eq!(ground(&again).pixels().dimensions(), (777, 333), "what hung off cropped at the commit");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A size made from New in Z is the one Promise's New opens on, at the
+    /// top of its recent list, while Promise runs ([248]).
+    #[test]
+    fn a_size_made_in_z_is_offered_in_promise() {
+        let (config, dir) = scratch("shared-sizes");
+        let file = Remembered::shared(config.file()).expect("beside");
+        let mut studio = Studio::new(None, Remembered::open(Some(file.clone())));
+        assert!(studio.new_piece());
+        studio.make_new((2560, 1440));
+        // Z, with the same file, makes a 2256 × 1504 piece.
+        Remembered::open(Some(file)).remember((2256, 1504)).expect("written");
+        assert_eq!(studio.sizes.size(), (2256, 1504), "New opens on it");
+        assert_eq!(studio.sizes.recent(), [(2256, 1504), (2560, 1440)], "at the top of the list");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

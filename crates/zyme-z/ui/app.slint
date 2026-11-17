@@ -561,6 +561,9 @@ export component App inherits AppWindow {
     in-out property <int> size-anchor: 4;
     in property <string> size-note;
     in property <[SizePreset]> presets;
+    // And New's recent sizes, newest first ([248]), shared with the other
+    // app with a New sheet.
+    in property <[SizePreset]> size-recent;
     // Select ▸ Feather…'s sheet (and Shift+F6): the radius is `feather`.
     in-out property <bool> feather-open;
     // The close sheet: the window was asked to close (its close button, or
@@ -2021,6 +2024,7 @@ export component App inherits AppWindow {
             anchor <=> root.size-anchor;
             note: root.size-note;
             presets: root.presets;
+            recent: root.size-recent;
             make => { root.accept-size(); }
             cancel => { root.close-size-sheet(); }
         }

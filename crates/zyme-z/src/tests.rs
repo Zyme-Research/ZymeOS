@@ -331,15 +331,17 @@ fn undo_and_redo_every_gesture_through_the_keys() {
 }
 
 /// New asks twice on an unsaved piece before the size sheet opens, makes
-/// the piece at the size chosen, and remembers it in Z's own `z.json`
-/// (never `io.json`) for the next New and the next start.
+/// the piece at the size chosen, and remembers it in `canvas.json`, shared
+/// with Promise ([248]; never `io.json`), for the next New and the next
+/// start, the sizes before it offered beside it.
 #[test]
 fn new_asks_for_the_size_and_remembers_it() {
     let (config, dir) = scratch("new-size");
     let (io, _) = config.join(SLUG, true);
-    let file = Remembered::beside(config.file(), SLUG).expect("beside");
+    let file = Remembered::shared(config.file()).expect("beside");
     let mut studio = Studio::new(Some(io), Remembered::open(Some(file.clone())));
     assert_eq!(studio.canvas.piece.size(), size::DEFAULT, "nothing remembered yet");
+    assert!(studio.sizes.recent().is_empty(), "and no recent list");
     assert!(studio.new_piece(), "an empty piece asks for the size at once");
     studio.make_new((2560, 1440));
     assert_eq!(studio.canvas.piece.size(), (2560, 1440));
@@ -350,7 +352,8 @@ fn new_asks_for_the_size_and_remembers_it() {
     studio.make_new((777, 333));
     assert_eq!(studio.canvas.piece.size(), (777, 333));
     assert!(studio.canvas.piece.doc.layers.is_empty());
-    assert_eq!(Remembered::open(Some(file.clone())).size(), (777, 333), "remembered in z.json");
+    assert_eq!(Remembered::open(Some(file.clone())).size(), (777, 333), "remembered in canvas.json");
+    assert_eq!(studio.sizes.recent(), [(777, 333), (2560, 1440)], "newest first");
     let entries = std::fs::read_to_string(config.file()).expect("io.json");
     assert!(!entries.contains("777"), "io.json holds folders only");
     // The next start opens at it.

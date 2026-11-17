@@ -301,6 +301,9 @@ export component App inherits AppWindow {
     in-out property <string> size-height;
     in property <string> size-note;
     in property <[SizePreset]> presets;
+    // And New's recent sizes, newest first ([248]), shared with the other
+    // app with a New sheet.
+    in property <[SizePreset]> size-recent;
     // The sheet's Make, with the fields: true when the size was taken, and
     // the sheet closes.
     callback size-accepted(string, string) -> bool;
@@ -995,6 +998,7 @@ export component App inherits AppWindow {
             size-height <=> root.size-height;
             note: root.size-note;
             presets: root.presets;
+            recent: root.size-recent;
             make => { root.accept-size(); }
             cancel => { root.close-size-sheet(); }
         }

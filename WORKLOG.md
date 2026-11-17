@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [248] #429 — Z and Promise: New opens on the last canvas size and offers the recent ones (2026-11-17)
+What: New's sheet opens on the last size made from New in Z or Promise and lists the five most recent distinct sizes beside the fields (RECENT, newest first, a click fills them), one list kept in `<config>/zyme/canvas.json`. Closes #429.
+Where: fix/248-recent-canvas-sizes
+Choices:
+- The list is `zyme_canvas::size::Remembered`'s, in a new shared `canvas.json` beside `io.json` under `recent`, rather than in either app's own file: the size sheet and sizes are already `zyme-canvas`'s and `@zyme`'s. The old per-app `new` key is no longer read, so the first New after updating opens on 1600 × 2000 once.
+- The file is read again each time the sheet opens, and before each size is added, so a size made in Z shows in an already running Promise without a restart, and neither app's write drops the other's.
+- The list is a column of buttons to the right of the fields, as the presets are buttons, the one matching the fields marked; with nothing remembered there's no column.
+- Canvas size… (Z's resize) neither offers nor records the sizes: the spec's list is of canvases made from New, and a resize is usually relative to the piece in hand.
+- `zyme-canvas` 0.42.0 → 0.43.0: `Remembered::beside` became `Remembered::shared`, with `recent()` and `pushed` added. Z and Promise not bumped.
+Files: crates/zyme-canvas/src/size.rs, crates/zyme-app/ui/controls.slint, crates/zyme-z/src/main.rs, crates/zyme-z/src/tests.rs, crates/zyme-z/ui/app.slint, crates/zyme-promise/src/main.rs, crates/zyme-promise/ui/app.slint, core/canvas.md, apps/z.md, apps/promise.md, components.md, WORKLOG.md
+
 ## [247] #428 — Files: Pull has no upper limit on the count (2026-11-17)
 What: Files' Pull takes any whole number from 1 up; the 500 cap (`pull::MAX_COUNT`) is gone. A test pulls 1200 from the fake server and gets all of them. Closes #428.
 Where: fix/247-pull-no-cap

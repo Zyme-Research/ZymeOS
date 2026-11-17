@@ -2042,10 +2042,25 @@ fn show(app: &App, studio: &mut Studio) {
     show_folders(app, studio);
 }
 
+/// A size as the sheet offers it: its name and its sides as the fields
+/// write them.
+fn size_row(name: &str, (width, height): (u32, u32)) -> SizePreset {
+    SizePreset { name: name.into(), width: width.to_string().into(), height: height.to_string().into() }
+}
+
+/// The recent sizes, each named as the fields write it.
+fn size_rows(sizes: &[(u32, u32)]) -> Vec<SizePreset> {
+    sizes.iter().map(|&size| size_row(&size::label(size), size)).collect()
+}
+
 /// Opens the size sheet: for Canvas size (`anchored`), at the piece's size
-/// with the anchor in the middle; for New, at the size New last made.
+/// with the anchor in the middle; for New, at the size last made from New
+/// in Z or Promise, offering the recent ones beside it ([248]).
 fn open_size_sheet(app: &App, studio: &Studio, anchored: bool) {
-    let (width, height) = if anchored { studio.canvas.piece.size() } else { studio.sizes.size() };
+    let recent = if anchored { Vec::new() } else { studio.sizes.recent() };
+    let (width, height) =
+        if anchored { studio.canvas.piece.size() } else { recent.first().copied().unwrap_or(size::DEFAULT) };
+    app.set_size_recent(ModelRc::new(VecModel::from(size_rows(&recent))));
     app.set_size_anchored(anchored);
     app.set_size_width(width.to_string().into());
     app.set_size_height(height.to_string().into());
@@ -2635,14 +2650,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let rows: Vec<KeyRow> =
         keys::sheet().into_iter().map(|(keys, what)| KeyRow { keys: keys.into(), what: what.into() }).collect();
     app.set_key_rows(ModelRc::new(VecModel::from(rows)));
-    let presets: Vec<SizePreset> = size::PRESETS
-        .iter()
-        .map(|&(name, (width, height))| SizePreset {
-            name: name.into(),
-            width: width.to_string().into(),
-            height: height.to_string().into(),
-        })
-        .collect();
+    let presets: Vec<SizePreset> = size::PRESETS.iter().map(|&(name, size)| size_row(name, size)).collect();
     app.set_presets(ModelRc::new(VecModel::from(presets)));
     // Joining adds Z's entry at the defaults the first time, and makes its
     // folders.
@@ -2655,8 +2663,9 @@ fn main() -> Result<(), slint::PlatformError> {
         None if bench.is_some() => (None, None),
         None => (None, Some("No home folder: nothing to import.".to_owned())),
     };
-    // The size New offers is Z's own, in z.json beside io.json.
-    let sizes = Remembered::open(io.as_ref().and_then(|io| Remembered::beside(io.config().file(), SLUG)));
+    // The sizes New made lately, shared with Promise in canvas.json beside
+    // io.json ([248]).
+    let sizes = Remembered::open(io.as_ref().and_then(|io| Remembered::shared(io.config().file())));
     // So is the tool bar's arrangement ([105]).
     let toolbar = Toolbar::open(io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG)));
     // And each brush's tip and spacing ([185]).

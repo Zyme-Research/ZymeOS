@@ -1711,6 +1711,9 @@ export component ZSizeSheet inherits TouchArea {
     in-out property <int> anchor: 4;
     in property <string> note;
     in property <[SizePreset]> presets;
+    // New's recent sizes ([248]), newest first, named as the fields write
+    // them; none shows no list. Canvas size doesn't offer them.
+    in property <[SizePreset]> recent;
     callback make();
     callback cancel();
 
@@ -1757,34 +1760,59 @@ export component ZSizeSheet inherits TouchArea {
                         }
                     }
                 }
+                // The size, and beside it New's recent sizes ([248]),
+                // newest first; a click fills the fields.
                 HorizontalLayout {
-                    spacing: 10px;
-                    SheetLabel {
-                        width: 52px;
-                        text: "SIZE";
+                    spacing: 24px;
+                    VerticalLayout {
+                        alignment: start;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            SheetLabel {
+                                width: 52px;
+                                text: "SIZE";
+                            }
+                            width-field := ZField {
+                                width: 72px;
+                                mono: true;
+                                text <=> root.size-width;
+                                placeholder: "width";
+                                accepted => { root.make(); }
+                            }
+                            Text {
+                                text: "×";
+                                font-family: Theme.mono;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            ZField {
+                                width: 72px;
+                                mono: true;
+                                text <=> root.size-height;
+                                placeholder: "height";
+                                accepted => { root.make(); }
+                            }
+                            SheetLabel {
+                                text: "PX";
+                            }
+                        }
                     }
-                    width-field := ZField {
-                        width: 72px;
-                        mono: true;
-                        text <=> root.size-width;
-                        placeholder: "width";
-                        accepted => { root.make(); }
-                    }
-                    Text {
-                        text: "×";
-                        font-family: Theme.mono;
-                        color: Theme.muted;
-                        vertical-alignment: center;
-                    }
-                    ZField {
-                        width: 72px;
-                        mono: true;
-                        text <=> root.size-height;
-                        placeholder: "height";
-                        accepted => { root.make(); }
-                    }
-                    SheetLabel {
-                        text: "PX";
+                    if !root.anchored && root.recent.length > 0: VerticalLayout {
+                        alignment: start;
+                        spacing: 4px;
+                        SheetLabel {
+                            height: Theme.control;
+                            text: "RECENT";
+                        }
+                        for size in root.recent: ZButton {
+                            text: size.name;
+                            active: root.size-width == size.width && root.size-height == size.height;
+                            clicked => {
+                                root.size-width = size.width;
+                                root.size-height = size.height;
+                                width-field.focus-input();
+                            }
+                        }
                     }
                 }
                 if root.anchored: HorizontalLayout {
