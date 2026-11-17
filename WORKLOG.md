@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [269] #469 — Nodes: every folder has both ports, and Nodes is a map (2026-11-17)
+What: Every folder node has both ports (a free one ringed in `Theme.muted`), so an output folder's right port feeds the next app; ports say what they do on a new status line, a replaced wire is drawn quieter in flight and named after ("Shotgun now reads from ~/Promise, not ~/Zyme"), and the `OwnInput` refusal is gone. Records the ruling that Nodes is a map that runs nothing. zyme-nodes 0.8.0. Closes #469.
+Where: fix/269-nodes-both-ports
+Choices:
+- An unused port is ringed in `Theme.muted`, as a possible node's ports are; whether a port is used comes from the wires (`Graph::wired`), not new fields on `Node`. An app's ports are unchanged (only the roles it has).
+- The port hover words and the in-flight/after words share one status line along the bottom, Viz's (24px, `text-xs`, `Theme.muted`); a hovered port's words show unless a wire is in flight, which shows Rust's. No tooltip control was added.
+- The status line also says a refusal's reason ("Refused: …"), a new-folder drop ("A new folder for Z's output"), and "already reads from" when the wire changes nothing; naming a new folder reports what it replaced too.
+- A replaced wire reuses the possible wires' `Theme.line` via a new `WireView.replaced`. `wiring::check` drops its folder argument now that no folder is refused.
+- No layout change: an app saving into its own input is the same two-node cycle as reading its own output, which the layout already breaks.
+Files: crates/zyme-nodes/src/{graph,wiring,main}.rs, crates/zyme-nodes/ui/app.slint, crates/zyme-nodes/docs/nodes/index.md, crates/zyme-nodes/Cargo.toml, apps/nodes.md, decisions-log.md, components.md
+
 ## [267] #466 — Docs: Promise's constraint is forward motion, not fewer features (2026-11-17)
 What: Records the author's ruling: Promise's constraint is forward motion (commitment, no going backwards), not the removal of features. Copy and Paste aren't against it; only undoing a paste would be. No code changes. Closes #466.
 Where: fix/267-promise-forward-motion

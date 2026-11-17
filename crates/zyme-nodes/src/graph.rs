@@ -10,6 +10,12 @@
 //! a real one. A folder only possible apps use, and that isn't on disk, is
 //! possible too rather than missing: nothing is made until an app is used.
 //!
+//! Every folder has both ports, whichever way apps use it so far: a folder
+//! is somewhere a wire can start or end either way (its right port feeds an
+//! app, its left takes one's output), so an output folder can be pulled
+//! straight on into the next app. A port no wire uses is drawn quieter
+//! ([`Graph::wired`]). An app has a port only for a folder it has.
+//!
 //! Wires leave a node by its right-hand port and arrive at the next one's
 //! left-hand port. Ports are named things here ([`Port`]) rather than just
 //! where a wire happens to end, so a wire drawn by hand starts from one
@@ -55,9 +61,9 @@ pub struct Node {
     /// Under a folder's name, its path (`~` for the home folder). Empty for
     /// an app.
     pub detail: String,
-    /// A port on the left: an app with an input, a folder that's an output.
+    /// A port on the left: an app with an input, and every folder.
     pub inlet: bool,
-    /// A port on the right: an app with an output, a folder that's an input.
+    /// A port on the right: an app with an output, and every folder.
     pub outlet: bool,
     /// A folder a real app uses whose path doesn't exist (drawn in the
     /// alarm hue).
@@ -146,29 +152,28 @@ impl Graph {
             })
             .collect();
 
-        // One node per folder, however many apps use it, and whichever way.
-        let mut folders: BTreeMap<&Path, Use> = BTreeMap::new();
+        // One node per folder, however many apps use it, and whichever way;
+        // whether any real app (one in `io.json`) uses it.
+        let mut folders: BTreeMap<&Path, bool> = BTreeMap::new();
         for app in apps.values() {
-            if let Some(input) = &app.input {
-                folders.entry(input).or_default().add(false, app.possible);
-            }
-            if let Some(output) = &app.output {
-                folders.entry(output).or_default().add(true, app.possible);
+            for folder in [&app.input, &app.output].into_iter().flatten() {
+                *folders.entry(folder).or_default() |= !app.possible;
             }
         }
         let first_folder = nodes.len();
         let mut index = BTreeMap::new();
-        for (i, (path, used)) in folders.into_iter().enumerate() {
+        for (i, (path, by_real)) in folders.into_iter().enumerate() {
             index.insert(path, first_folder + i);
             let absent = !path.is_dir();
             nodes.push(Node {
                 key: NodeKey::Folder(path.to_owned()),
                 title: folder_name(path),
                 detail: pretty(path, home),
-                inlet: used.as_output,
-                outlet: used.as_input,
-                missing: absent && used.by_real,
-                possible: absent && !used.by_real,
+                // Both ports, used or not ([269], #469).
+                inlet: true,
+                outlet: true,
+                missing: absent && by_real,
+                possible: absent && !by_real,
             });
         }
 
@@ -185,32 +190,18 @@ impl Graph {
         Graph { nodes, wires }
     }
 
+    /// Whether a wire starts or ends at `port`: one that doesn't is drawn
+    /// in the quieter token.
+    pub fn wired(&self, port: Port) -> bool {
+        self.wires.iter().any(|wire| wire.start() == port || wire.end() == port)
+    }
+
     /// Whether any folder's existence differs from when the graph was made.
     pub fn missing_changed(&self) -> bool {
         self.nodes.iter().any(|node| match &node.key {
             NodeKey::Folder(path) => (node.missing || node.possible) == path.is_dir(),
             NodeKey::App(_) => false,
         })
-    }
-}
-
-/// How a folder is used: as some app's output, some app's input, and
-/// whether by any real app (one in `io.json`).
-#[derive(Default)]
-struct Use {
-    as_output: bool,
-    as_input: bool,
-    by_real: bool,
-}
-
-impl Use {
-    fn add(&mut self, output: bool, possible: bool) {
-        if output {
-            self.as_output = true;
-        } else {
-            self.as_input = true;
-        }
-        self.by_real |= !possible;
     }
 }
 
@@ -225,7 +216,7 @@ fn folder_name(path: &Path) -> String {
 }
 
 /// A path as shown: the home folder as `~`, as Promise's settings show it.
-fn pretty(path: &Path, home: Option<&Path>) -> String {
+pub fn pretty(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Some(rest) => format!("~/{}", rest.display()),
@@ -289,9 +280,14 @@ pub(crate) mod tests {
         assert_eq!(graph.wires[1], Wire { from: 0, to: 2, app: "promise".into(), role: Role::Output, possible: false });
         assert_eq!(graph.wires[0].end(), Port { node: 0, side: Side::Left });
         assert_eq!(graph.wires[1].start(), Port { node: 0, side: Side::Right });
-        // ~/Zyme only feeds; ~/Zyme/Promise only receives.
-        assert!(!graph.nodes[1].inlet && graph.nodes[1].outlet);
-        assert!(graph.nodes[2].inlet && !graph.nodes[2].outlet);
+        // ~/Zyme only feeds and ~/Zyme/Promise only receives, but every
+        // folder has both ports; the one no wire uses is drawn quieter.
+        assert!(graph.nodes[1].inlet && graph.nodes[1].outlet);
+        assert!(graph.nodes[2].inlet && graph.nodes[2].outlet);
+        assert!(graph.wired(Port { node: 1, side: Side::Right }));
+        assert!(!graph.wired(Port { node: 1, side: Side::Left }));
+        assert!(graph.wired(Port { node: 2, side: Side::Left }));
+        assert!(!graph.wired(Port { node: 2, side: Side::Right }), "an output folder's right port is free");
     }
 
     #[test]

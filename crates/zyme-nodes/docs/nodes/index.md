@@ -8,7 +8,10 @@ Open **Nodes** from the start menu, or run `zyme-nodes`. You see the graph, laid
 
 ## Using it
 
-- **Rewire** by pressing on a port and dragging a wire to another node. From an app's left port to a folder makes it the app's input; from its right port, its output. Let go on another app to read that app's output. The change takes effect at once, in every app.
+Nodes is a map: it shows where each app reads and saves, and lets you change that. Nothing runs inside it, and a wire never moves a picture.
+
+- **Rewire** by pressing on a port and dragging a wire to another node. From an app's left port to a folder makes it the app's input; from its right port, its output. Every folder has both ports: drag from its right port to an app and the app reads from it; from its left port, the app saves into it. Let go on another app to read that app's output. The change takes effect at once, in every app.
+- **Hover a port** to see what it does; while you drag, the line at the bottom says what letting go would do. An app reads from one folder and saves into one, so a new wire replaces the old one, and Nodes says so.
 - **A new folder:** drag a wire from an app into empty space, then name it. It is made in your Home folder.
 - A wire that can't be made snaps back. Rewiring has no undo; just draw the wire again.
 - **Drag a node** to move it; Nodes remembers where you put it. **View ▸ Re-arrange** lays the graph out again.

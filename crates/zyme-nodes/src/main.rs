@@ -13,7 +13,12 @@
 //! dragged out of a port and let go of over a folder, another app or empty
 //! space (`wiring`) is written to `io.json` there and then through
 //! `Watch::set`, with no Apply, and every app follows as it already does.
-//! Wiring a possible app commits it: its entry is written. Dragging a node
+//! Wiring a possible app commits it: its entry is written. An app has one
+//! input and one output, so a new wire replaces the old one: while it's in
+//! flight the wire it would replace is drawn quieter and the status line
+//! says what letting go would do, and once it's let go, what changed and
+//! what it replaced. Nodes is a map that can be rewired: nothing runs in
+//! it. Dragging a node
 //! moves it; where nodes were put is the app's own setting (`positions`),
 //! and a node never put anywhere is placed by the automatic layout
 //! (`layout`). The view zooms and pans over the graph (`camera`): the
@@ -63,6 +68,8 @@ struct Flight {
     at: Point,
     /// The node under the pointer, marked as taking the wire or refusing it.
     onto: Option<usize>,
+    /// The wire letting go would replace, drawn quieter meanwhile.
+    replacing: Option<usize>,
 }
 
 /// A wire let go of over empty space, waiting for its new folder's name.
@@ -107,6 +114,9 @@ struct Nodes {
     /// The wire being drawn by hand, dropped if the graph changes under it.
     flight: Option<Flight>,
     naming: Option<Naming>,
+    /// The status line: what a wire in flight would do, what one let go of
+    /// did, or why it was refused.
+    status: String,
     nodes: Rc<VecModel<NodeView>>,
     wires: Rc<VecModel<WireView>>,
     /// The wire in flight: none, or one.
@@ -132,6 +142,7 @@ impl Nodes {
             dragging: None,
             flight: None,
             naming: None,
+            status: String::new(),
             nodes: Rc::new(VecModel::default()),
             wires: Rc::new(VecModel::default()),
             flights: Rc::new(VecModel::default()),
@@ -162,7 +173,7 @@ impl Nodes {
         let nodes: Vec<NodeView> =
             (0..self.graph.nodes.len()).filter_map(|index| self.view(index, Mark::None)).collect();
         self.nodes.set_vec(nodes);
-        let wires: Vec<WireView> = self.graph.wires.iter().map(|wire| wire_view(&self.points, wire)).collect();
+        let wires: Vec<WireView> = self.graph.wires.iter().map(|wire| wire_view(&self.points, wire, false)).collect();
         self.wires.set_vec(wires);
     }
 
@@ -173,7 +184,8 @@ impl Nodes {
             NodeKey::Folder(path) if !node.missing && !node.possible => self.counts.get(path),
             _ => None,
         };
-        Some(node_view(node, at, mark, count))
+        let wired = |side| self.graph.wired(Port { node: index, side });
+        Some(node_view(node, at, mark, count, [wired(Side::Left), wired(Side::Right)]))
     }
 
     /// The folders whose pictures are counted: the real ones, there on disk.
@@ -249,7 +261,7 @@ impl Nodes {
         }
         for (row, wire) in self.graph.wires.iter().enumerate() {
             if wire.from == index || wire.to == index {
-                self.wires.set_row_data(row, wire_view(&self.points, wire));
+                self.wires.set_row_data(row, wire_view(&self.points, wire, false));
             }
         }
     }
@@ -330,9 +342,10 @@ impl Nodes {
         let side = if right { Side::Right } else { Side::Left };
         let Some(&node) = self.points.get(index) else { return };
         let start = layout::port_point(node, side);
-        let flight = Flight { from: Port { node: index, side }, start, at: start, onto: None };
+        let flight = Flight { from: Port { node: index, side }, start, at: start, onto: None, replacing: None };
         self.flights.set_vec(vec![flight_view(&flight)]);
         self.flight = Some(flight);
+        self.status.clear();
     }
 
     /// The pointer is (`dx`, `dy`) screen pixels from where the wire was
@@ -346,14 +359,67 @@ impl Nodes {
         let onto = layout::hit(&self.points, flight.at, self.camera.reach());
         let before = std::mem::replace(&mut flight.onto, onto);
         self.flights.set_row_data(0, flight_view(flight));
-        if before != onto {
-            let mark = match wiring::plan(&self.graph, flight.from, onto) {
-                Plan::Set { .. } => Mark::Takes,
-                Plan::Refused(_) => Mark::Refuses,
-                Plan::NewFolder { .. } | Plan::Nothing => Mark::None,
-            };
-            self.mark(before, Mark::None);
-            self.mark(onto, mark);
+        if before == onto {
+            return;
+        }
+        let (from, unmark) = (flight.from, flight.replacing);
+        let plan = wiring::plan(&self.graph, from, onto);
+        let mark = match plan {
+            Plan::Set { .. } => Mark::Takes,
+            Plan::Refused(_) => Mark::Refuses,
+            Plan::NewFolder { .. } | Plan::Nothing => Mark::None,
+        };
+        let replacing = match &plan {
+            Plan::Set { app, role, folder } => self.replaced(app, *role, folder),
+            _ => None,
+        };
+        if let Some(flight) = self.flight.as_mut() {
+            flight.replacing = replacing;
+        }
+        self.status = self.would(&plan);
+        self.mark(before, Mark::None);
+        self.mark(onto, mark);
+        self.quiet(unmark, false);
+        self.quiet(replacing, true);
+    }
+
+    /// The wire `app`'s `role` has now, if pointing it at `folder` would
+    /// replace it: an app has one input and one output.
+    fn replaced(&self, app: &str, role: Role, folder: &Path) -> Option<usize> {
+        let index = self.graph.wires.iter().position(|wire| wire.app == app && wire.role == role)?;
+        (wiring::folder_of(&self.graph, app, role) != Some(folder)).then_some(index)
+    }
+
+    /// Wire `index` drawn quieter (the one a wire in flight would replace),
+    /// or as it is.
+    fn quiet(&self, index: Option<usize>, replaced: bool) {
+        let Some((index, wire)) = index.and_then(|index| Some((index, self.graph.wires.get(index)?))) else {
+            return;
+        };
+        self.wires.set_row_data(index, wire_view(&self.points, wire, replaced));
+    }
+
+    /// `path` as a folder node shows it: the home folder as `~`.
+    fn pretty(&self, path: &Path) -> String {
+        graph::pretty(path, self.home.as_deref())
+    }
+
+    /// What letting go of the wire here would do, in the ports' words.
+    fn would(&self, plan: &Plan) -> String {
+        match plan {
+            Plan::Set { app, role, folder } => {
+                let (name, shown) = (graph::app_name(app), self.pretty(folder));
+                if wiring::folder_of(&self.graph, app, *role) == Some(folder.as_path()) {
+                    format!("{name} already {} {shown}", says(*role).1)
+                } else {
+                    format!("{name} will {} {shown}", says(*role).0)
+                }
+            }
+            Plan::NewFolder { app, role } => {
+                format!("A new folder for {}'s {}", graph::app_name(app), role_name(*role))
+            }
+            Plan::Refused(refusal) => format!("Refused: {refusal}"),
+            Plan::Nothing => String::new(),
         }
     }
 
@@ -371,10 +437,13 @@ impl Nodes {
         let flight = self.flight.take()?;
         self.flights.set_vec(Vec::new());
         self.mark(flight.onto, Mark::None);
+        self.quiet(flight.replacing, false);
+        self.status.clear();
         match wiring::plan(&self.graph, flight.from, flight.onto) {
             Plan::Set { app, role, folder } => {
                 if let Err(e) = self.wire(&app, role, &folder) {
                     eprintln!("zyme-nodes: can't wire {app} to {}: {e}", folder.display());
+                    self.status = format!("Can't wire {}: {e}", graph::app_name(&app));
                 }
                 None
             }
@@ -383,7 +452,11 @@ impl Nodes {
                 self.naming = Some(Naming { app, role, at: flight.at });
                 Some(ask)
             }
-            Plan::Refused(_) | Plan::Nothing => None,
+            Plan::Refused(refusal) => {
+                self.status = format!("Refused: {refusal}");
+                None
+            }
+            Plan::Nothing => None,
         }
     }
 
@@ -396,7 +469,7 @@ impl Nodes {
         let home = watch.config().home();
         let folder = home.parent().unwrap_or(home).join(name);
         let (app, role, at) = (naming.app.clone(), naming.role, naming.at);
-        wiring::check(&self.graph, &app, role, &folder).map_err(|refusal| refusal.to_string())?;
+        wiring::check(&self.graph, &app, role).map_err(|refusal| refusal.to_string())?;
         // Put where the wire was let go of: an input's right port there,
         // an output's left, unless the folder is on the graph already.
         let key = NodeKey::Folder(folder.clone());
@@ -421,9 +494,13 @@ impl Nodes {
     /// Points `app`'s `role` at `folder`, making the folder if it isn't
     /// there. A possible app is committed first: its entry is written at
     /// the defaults it was drawn on. Its other default folder is left to be
-    /// made when it first runs, as it always is.
+    /// made when it first runs, as it always is. The status line says what
+    /// changed, and what the new wire replaced ("Z now reads from
+    /// ~/Promise, not ~/Zyme").
     fn wire(&mut self, app: &str, role: Role, folder: &Path) -> io::Result<()> {
-        wiring::check(&self.graph, app, role, folder).map_err(|refusal| io::Error::other(refusal.to_string()))?;
+        wiring::check(&self.graph, app, role).map_err(|refusal| io::Error::other(refusal.to_string()))?;
+        let was = wiring::folder_of(&self.graph, app, role).map(|was| (was == folder, self.pretty(was)));
+        let (name, now) = (graph::app_name(app), self.pretty(folder));
         let Some(watch) = self.watch.as_mut() else { return Ok(()) };
         let commit = wiring::app_node(&self.graph, app).filter(|node| node.possible).map(|node| node.inlet);
         fs::create_dir_all(folder)?;
@@ -434,6 +511,11 @@ impl Nodes {
             })?;
         }
         watch.set(app, role, folder.to_owned())?;
+        self.status = match was {
+            Some((true, _)) => format!("{name} already {} {now}", says(role).1),
+            Some((false, was)) => format!("{name} now {} {now}, not {was}", says(role).1),
+            None => format!("{name} now {} {now}", says(role).1),
+        };
         self.rebuild();
         Ok(())
     }
@@ -445,6 +527,15 @@ impl Nodes {
         if let Err(e) = self.saved.save(file) {
             eprintln!("zyme-nodes: can't save {}: {e}", file.display());
         }
+    }
+}
+
+/// What a wire for `role` does, as the ports say it: "read from" and
+/// "reads from" for an input, "save into" and "saves into" for an output.
+fn says(role: Role) -> (&'static str, &'static str) {
+    match role {
+        Role::Input => ("read from", "reads from"),
+        Role::Output => ("save into", "saves into"),
     }
 }
 
@@ -477,7 +568,9 @@ fn count_label(count: Option<usize>) -> String {
     count.map(|n| n.to_string()).unwrap_or_default()
 }
 
-fn node_view(node: &Node, at: Point, mark: Mark, count: Option<usize>) -> NodeView {
+/// Node `node` as drawn; `wired` says whether a wire uses its left and its
+/// right port (one that's unused is drawn quieter).
+fn node_view(node: &Node, at: Point, mark: Mark, count: Option<usize>, wired: [bool; 2]) -> NodeView {
     NodeView {
         title: node.title.as_str().into(),
         detail: node.detail.as_str().into(),
@@ -487,6 +580,8 @@ fn node_view(node: &Node, at: Point, mark: Mark, count: Option<usize>) -> NodeVi
         is_app: node.is_app(),
         inlet: node.inlet,
         outlet: node.outlet,
+        inlet_wired: wired[0],
+        outlet_wired: wired[1],
         missing: node.missing,
         possible: node.possible,
         takes: mark == Mark::Takes,
@@ -508,10 +603,12 @@ fn flight_view(flight: &Flight) -> WireView {
         height: curve.height,
         commands: curve.commands.into(),
         possible: false,
+        replaced: false,
     }
 }
 
-fn wire_view(points: &[Point], wire: &Wire) -> WireView {
+/// `wire` as drawn; `replaced` while a wire in flight would replace it.
+fn wire_view(points: &[Point], wire: &Wire, replaced: bool) -> WireView {
     let curve = layout::curve(points, wire.start(), wire.end());
     WireView {
         x: curve.at.x,
@@ -520,6 +617,7 @@ fn wire_view(points: &[Point], wire: &Wire) -> WireView {
         height: curve.height,
         commands: curve.commands.into(),
         possible: wire.possible,
+        replaced,
     }
 }
 
@@ -530,6 +628,13 @@ fn show_camera(app: &App, camera: &Camera) {
     app.set_pan_x(camera.pan[0]);
     app.set_pan_y(camera.pan[1]);
     app.set_paths(camera.paths());
+}
+
+/// The status line, as the view last left it.
+fn show_status(app: &slint::Weak<App>, view: &RefCell<Nodes>) {
+    if let Some(app) = app.upgrade() {
+        app.set_status(view.borrow().status.as_str().into());
+    }
 }
 
 /// The graph view's size, as Slint last laid it out.
@@ -608,17 +713,24 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_pinched(move |x, y, scale| change(&|view, _| view.pinch(Point { x, y }, scale)));
 
     let c = Rc::clone(&view);
+    let weak = app.as_weak();
     app.on_wire_started(move |index, right| {
         if let Ok(index) = usize::try_from(index) {
             c.borrow_mut().start_wire(index, right);
+            show_status(&weak, &c);
         }
     });
     let c = Rc::clone(&view);
-    app.on_wire_moved(move |dx, dy| c.borrow_mut().move_wire(dx, dy));
+    let weak = app.as_weak();
+    app.on_wire_moved(move |dx, dy| {
+        c.borrow_mut().move_wire(dx, dy);
+        show_status(&weak, &c);
+    });
     let c = Rc::clone(&view);
     let weak = app.as_weak();
     app.on_wire_dropped(move || {
         let ask = c.borrow_mut().drop_wire();
+        show_status(&weak, &c);
         if let (Some(ask), Some(app)) = (ask, weak.upgrade()) {
             app.set_naming_text("New folder".into());
             app.set_naming_error("".into());
@@ -629,6 +741,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = app.as_weak();
     app.on_name_accepted(move |name| {
         let named = c.borrow_mut().name_folder(&name);
+        show_status(&weak, &c);
         let Some(app) = weak.upgrade() else { return };
         match named {
             Ok(()) => app.set_naming("".into()),
@@ -917,12 +1030,12 @@ mod tests {
         assert_eq!(draw_wire(&mut view, &app("promise"), true, empty).as_deref(), Some("Promise's output"));
         let before = scratch.config.read().expect("io.json");
 
-        // A name that can't be, or Promise's own input, keeps the question.
+        // A name that can't be keeps the question.
         assert_eq!(view.name_folder("a/b"), Err("a name can't contain a slash".to_owned()));
-        assert!(view.name_folder("Zyme").is_err(), "Promise reads ~/Zyme");
         assert_eq!(scratch.config.read().expect("io.json"), before);
 
         view.name_folder(" Prints ").expect("named");
+        assert_eq!(view.status, "Promise now saves into ~/Prints, not ~/Promise");
         let prints = scratch.dir.join("Prints");
         assert!(prints.is_dir(), "made in Home, beside ~/Zyme");
         assert_eq!(scratch.config.read().expect("io.json")["promise"].output, prints);
@@ -986,14 +1099,74 @@ mod tests {
         assert_eq!(view.drop_wire(), None);
         assert!(!view.nodes.row_data(viz).expect("viz").refuses);
 
-        // Promise's output onto the folder it reads.
-        let zyme = middle(&view, &NodeKey::Folder(scratch.dir.join("Zyme")));
-        assert_eq!(draw_wire(&mut view, &app("promise"), true, zyme), None);
+        assert_eq!(view.status, "Refused: that app takes no input");
+
+        // Folder to folder: a wire never copies or moves a file.
+        let zyme = NodeKey::Folder(scratch.dir.join("Zyme"));
+        let promise_out = middle(&view, &NodeKey::Folder(scratch.dir.join("Promise")));
+        assert_eq!(draw_wire(&mut view, &zyme, true, promise_out), None);
+        assert_eq!(view.status, "Refused: a wire joins an app and a folder");
         // Let go of over the node it started from.
         let own = middle(&view, &app("promise"));
         assert_eq!(draw_wire(&mut view, &app("promise"), true, own), None);
         assert_eq!(fs::read_to_string(scratch.config.file()).expect("io.json"), io);
         assert_eq!(view.flights.row_count(), 0);
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    /// On a fresh home, the output folder Promise would get has a right
+    /// port of its own, and a wire pulled from it onto Shotgun makes
+    /// Shotgun read it, saying what it replaced.
+    #[test]
+    fn an_output_folder_feeds_the_next_app() {
+        let scratch = Scratch::new("both-ports");
+        let declared = |slug: &str| Declared { slug: slug.to_owned(), input: true, output: true };
+        let mut view = scratch.open_with(vec![declared("promise"), declared("shotgun")]);
+        let promise_out = NodeKey::Folder(scratch.dir.join("Promise"));
+        let out = index(&view, &promise_out);
+        let row = view.nodes.row_data(out).expect("~/Promise");
+        assert!(row.inlet && row.outlet, "both ports, though only Promise's output uses it");
+        assert!(row.inlet_wired && !row.outlet_wired, "the free one is drawn quieter");
+
+        // Pressed out of its right port and held over Shotgun: Shotgun would
+        // read from it, and its input wire from ~/Zyme is drawn quieter.
+        let shotgun = index(&view, &app("shotgun"));
+        view.start_wire(out, true);
+        let start = layout::port_point(view.points[out], Side::Right);
+        let over = middle(&view, &app("shotgun"));
+        view.move_wire(over.x - start.x, over.y - start.y);
+        assert!(view.nodes.row_data(shotgun).expect("shotgun").takes);
+        assert_eq!(view.status, "Shotgun will read from ~/Promise");
+        let old = view.graph.wires.iter().position(|wire| wire.app == "shotgun" && wire.role == Role::Input);
+        let old = old.expect("Shotgun's input wire");
+        assert!(view.wires.row_data(old).expect("wire").replaced);
+        assert_eq!(view.wires.iter().filter(|wire| wire.replaced).count(), 1);
+
+        // Let go: written to io.json, and the replaced wire said out loud.
+        assert_eq!(view.drop_wire(), None);
+        let entries = scratch.config.read().expect("io.json");
+        assert_eq!(entries["shotgun"].input, Some(scratch.dir.join("Promise")));
+        assert_eq!(view.status, "Shotgun now reads from ~/Promise, not ~/Zyme");
+        assert!(view.wires.iter().all(|wire| !wire.replaced));
+        let row = view.nodes.row_data(index(&view, &promise_out)).expect("~/Promise");
+        assert!(row.inlet_wired && row.outlet_wired);
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    /// An app's output set to its own input is allowed, as its input set to
+    /// its own output always was.
+    #[test]
+    fn an_app_saves_into_the_folder_it_reads() {
+        let scratch = Scratch::new("own-input");
+        let _ = scratch.config.join("promise", true);
+        let mut view = scratch.open();
+        let zyme = middle(&view, &NodeKey::Folder(scratch.dir.join("Zyme")));
+        assert_eq!(draw_wire(&mut view, &app("promise"), true, zyme), None);
+        let entries = scratch.config.read().expect("io.json");
+        assert_eq!(entries["promise"].output, scratch.dir.join("Zyme"));
+        assert_eq!(entries["promise"].input, Some(scratch.dir.join("Zyme")));
+        assert_eq!(view.status, "Promise now saves into ~/Zyme, not ~/Promise");
+        assert_eq!(wires(&view), ["Zyme → Promise", "Promise → Zyme"]);
         let _ = fs::remove_dir_all(&scratch.dir);
     }
 

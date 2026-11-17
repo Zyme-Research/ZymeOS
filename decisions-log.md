@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-11-17 — Nodes is a map, and runs nothing
+
+*The author's ruling of 17 November 2026, recorded in [269] (#469), which built what follows from it.*
+
+- **[decided]** **Nodes is a map of the file system's input and output folders that can be rewired, and nothing runs inside it.** Running chains is a separate idea (#84), not part of Nodes. *A wire is where an app reads or saves; it moves no picture.*
+- **[decided]** **Every folder node has both ports,** used or not, so an app's output folder can be pulled straight on into the next app. Folder to folder stays refused: a wire never copies or moves a file. One rule for an app using one folder both ways: allowed whichever wire made it so (`apps/nodes.md` §2).
+
+---
+
 ## 2026-11-17 — Promise's constraint is forward motion
 
 *The author's ruling of 17 November 2026 ([267], #466), after [250] narrowed "No Copy, no Paste". No code changes.*

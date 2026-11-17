@@ -11,10 +11,15 @@
 //!   port (as an input) or its left (as an output).
 //! - **App → nothing:** a new folder, named first, for that input or output.
 //!
-//! Refused, so the wire snaps back: an input for an app with no input, an
-//! app's output set to the folder that's its own input, and folder → folder.
-//! Let go of over the node it started from, or a folder's wire let go of
-//! over nothing, isn't a wire at all.
+//! Refused, so the wire snaps back: an input for an app with no input, and
+//! folder → folder (a wire never copies or moves a file). Let go of over the
+//! node it started from, or a folder's wire let go of over nothing, isn't a
+//! wire at all.
+//!
+//! An app may use one folder both ways, whichever wire made it so: its
+//! input pointed at its own output, or its output at its own input, end in
+//! the same state, so one rule allows both ([269], #469; the layout breaks
+//! the cycle).
 //!
 //! An app has one input and one output, so a new wire is a new value for
 //! the entry, and the old wire goes. Whether the app is possible doesn't
@@ -47,8 +52,6 @@ pub enum Refusal {
     NoInput,
     /// An app that has no output to read from.
     NoOutput,
-    /// An app's output set to the folder it reads.
-    OwnInput,
     /// A folder wired to a folder: no app to change.
     FolderToFolder,
 }
@@ -58,7 +61,6 @@ impl fmt::Display for Refusal {
         f.write_str(match self {
             Refusal::NoInput => "that app takes no input",
             Refusal::NoOutput => "that app has no output",
-            Refusal::OwnInput => "an app can't save into the folder it reads",
             Refusal::FolderToFolder => "a wire joins an app and a folder",
         })
     }
@@ -101,20 +103,20 @@ pub fn plan(graph: &Graph, from: Port, onto: Option<usize>) -> Plan {
         (NodeKey::Folder(folder), NodeKey::App(app), Side::Left) => (app, Role::Output, folder.clone()),
         (NodeKey::Folder(_), NodeKey::Folder(_), _) => return Plan::Refused(Refusal::FolderToFolder),
     };
-    match check(graph, app, role, &folder) {
+    match check(graph, app, role) {
         Ok(()) => Plan::Set { app: app.clone(), role, folder },
         Err(refusal) => Plan::Refused(refusal),
     }
 }
 
-/// Whether `app`'s `role` may be pointed at `folder`: checked when a wire
-/// is let go of, and again for a new folder once it's named.
-pub fn check(graph: &Graph, app: &str, role: Role, folder: &Path) -> Result<(), Refusal> {
+/// Whether `app`'s `role` may be pointed at a folder: checked when a wire
+/// is let go of, and again for a new folder once it's named. Any folder
+/// will do for a role the app has, its own other folder included.
+pub fn check(graph: &Graph, app: &str, role: Role) -> Result<(), Refusal> {
     let node = app_node(graph, app);
     match role {
         Role::Input if !node.is_some_and(|node| node.inlet) => Err(Refusal::NoInput),
         Role::Output if !node.is_some_and(|node| node.outlet) => Err(Refusal::NoOutput),
-        Role::Output if folder_of(graph, app, Role::Input) == Some(folder) => Err(Refusal::OwnInput),
         _ => Ok(()),
     }
 }
@@ -125,7 +127,7 @@ pub fn app_node<'a>(graph: &'a Graph, app: &str) -> Option<&'a Node> {
 }
 
 /// The folder `app`'s `role` is wired to, as drawn (a possible app's default).
-fn folder_of<'a>(graph: &'a Graph, app: &str, role: Role) -> Option<&'a Path> {
+pub fn folder_of<'a>(graph: &'a Graph, app: &str, role: Role) -> Option<&'a Path> {
     let wire = graph.wires.iter().find(|wire| wire.app == app && wire.role == role)?;
     let folder = match role {
         Role::Input => wire.from,
@@ -225,14 +227,22 @@ mod tests {
         // An input wire to Viz, which takes none: from Promise's output, or a folder's.
         assert_eq!(plan(&g, port(promise, Side::Right), Some(viz)), Plan::Refused(Refusal::NoInput));
         assert_eq!(plan(&g, port(folder(&g, "/Zyme"), Side::Right), Some(viz)), Plan::Refused(Refusal::NoInput));
-        // Promise's output into the folder it reads.
+        assert_eq!(check(&g, "viz", Role::Input), Err(Refusal::NoInput));
+        // Folder to folder, either way round.
         let zyme = folder(&g, "/Zyme");
-        assert_eq!(plan(&g, port(promise, Side::Right), Some(zyme)), Plan::Refused(Refusal::OwnInput));
-        assert_eq!(plan(&g, port(zyme, Side::Left), Some(promise)), Plan::Refused(Refusal::OwnInput));
-        assert_eq!(check(&g, "promise", Role::Output, Path::new("/Zyme")), Err(Refusal::OwnInput));
-        assert_eq!(check(&g, "viz", Role::Input, Path::new("/new")), Err(Refusal::NoInput));
         assert_eq!(plan(&g, port(zyme, Side::Right), Some(folder(&g, "/Viz"))), Plan::Refused(Refusal::FolderToFolder));
-        // Reading its own output is allowed: the layout breaks the cycle.
+        assert_eq!(plan(&g, port(zyme, Side::Left), Some(folder(&g, "/Viz"))), Plan::Refused(Refusal::FolderToFolder));
+    }
+
+    #[test]
+    fn an_app_may_use_one_folder_both_ways() {
+        let g = graph();
+        let promise = app(&g, "promise");
+        let zyme = folder(&g, "/Zyme");
+        // Its output set to its own input, from either end of the wire.
+        assert_eq!(plan(&g, port(promise, Side::Right), Some(zyme)), set("promise", Role::Output, "/Zyme"));
+        assert_eq!(plan(&g, port(zyme, Side::Left), Some(promise)), set("promise", Role::Output, "/Zyme"));
+        // And its input set to its own output: the same state, the same rule.
         assert_eq!(
             plan(&g, port(promise, Side::Left), Some(folder(&g, "/Promise"))),
             set("promise", Role::Input, "/Promise")

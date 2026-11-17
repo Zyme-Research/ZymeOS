@@ -8,7 +8,8 @@
 // gestures (the wheel, a pinch, a drag of empty space, the middle button or
 // Space). Rust keeps the camera; this file draws the graph's own
 // coordinates through it (`zoom`, `pan-x`, `pan-y`), so a pan or a zoom
-// touches no model.
+// touches no model. Along the bottom, the status line: what a port does
+// while it's hovered, what a wire in flight would do, what one let go of did.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
@@ -25,10 +26,13 @@ export struct NodeView {
     x: length,
     y: length,
     is-app: bool,
-    // Ports: on the left for an input (or a folder some app writes to), on
-    // the right for an output (or a folder some app reads).
+    // Ports: on an app's left for an input, its right for an output; every
+    // folder has both, whether or not an app uses them yet.
     inlet: bool,
     outlet: bool,
+    // Whether a wire uses each port: one that's free is ringed quieter.
+    inlet-wired: bool,
+    outlet-wired: bool,
     // A folder a real app uses that isn't there: drawn in the alarm hue.
     missing: bool,
     // An app not in io.json yet, or a folder only such apps would use that
@@ -50,16 +54,24 @@ export struct WireView {
     commands: string,
     // A possible app's wire to a default it would get: in the line colour.
     possible: bool,
+    // The wire one in flight would replace (an app has one input and one
+    // output): in the line colour too, until it's let go of.
+    replaced: bool,
 }
 
 // A port: a small hollow circle on a node's edge, and a hit target of its
 // own: a wire is drawn out of it by hand. It reports the pointer's offset
 // from where it was pressed, on the screen; Rust knows where the port is in
 // the graph, and the zoom. The middle button pans the view from here too:
-// it reports where the pointer is in the window.
+// it reports where the pointer is in the window. Hovered, it says what it
+// does (`says`) for the status line, and "" when the pointer leaves.
 component Port inherits Rectangle {
     in property <bool> missing;
     in property <bool> possible;
+    // No wire uses it: ringed in the quieter token, as a possible node's is.
+    in property <bool> wired: true;
+    in property <string> says;
+    callback hovered(says: string);
     callback pressed();
     callback moved(dx: length, dy: length);
     callback released();
@@ -70,10 +82,11 @@ component Port inherits Rectangle {
     border-radius: self.width / 2;
     background: Theme.ground;
     border-width: Theme.hairline;
-    border-color: root.missing ? Theme.alarm : root.possible ? Theme.muted : Theme.ink;
+    border-color: root.missing ? Theme.alarm : root.possible || !root.wired ? Theme.muted : Theme.ink;
 
     touch := TouchArea {
         mouse-cursor: MouseCursor.crosshair;
+        changed has-hover => { root.hovered(self.has-hover ? root.says : ""); }
         pointer-event(event) => {
             if event.button == PointerEventButton.left {
                 if event.kind == PointerEventKind.down {
@@ -114,6 +127,8 @@ component NodeBox inherits Rectangle {
     callback port-pressed(right: bool);
     callback port-moved(dx: length, dy: length);
     callback port-released();
+    // A port hovered says what it does; "" when the pointer leaves it.
+    callback port-hovered(says: string);
     // The middle button, pressed on the node or a port: the view pans.
     callback hand-down(x: length, y: length);
     callback hand-moved(x: length, y: length);
@@ -206,6 +221,9 @@ component NodeBox inherits Rectangle {
         height: root.port;
         missing: root.node.missing;
         possible: root.node.possible;
+        wired: root.node.inlet-wired;
+        says: root.node.is-app ? "Reads from" : "Save into here";
+        hovered(says) => { root.port-hovered(says); }
         pressed => { root.port-pressed(false); }
         moved(dx, dy) => { root.port-moved(dx, dy); }
         released => { root.port-released(); }
@@ -220,6 +238,9 @@ component NodeBox inherits Rectangle {
         height: root.port;
         missing: root.node.missing;
         possible: root.node.possible;
+        wired: root.node.outlet-wired;
+        says: root.node.is-app ? "Saves into" : "Read from here";
+        hovered(says) => { root.port-hovered(says); }
         pressed => { root.port-pressed(true); }
         moved(dx, dy) => { root.port-moved(dx, dy); }
         released => { root.port-released(); }
@@ -244,6 +265,10 @@ export component App inherits AppWindow {
     in property <string> naming;
     in-out property <string> naming-text;
     in property <string> naming-error;
+    // What a wire in flight would do, or what the last one did, from Rust;
+    // a port hovered says what it does instead, unless a wire is in flight.
+    in property <string> status;
+    property <string> hovered;
     in property <length> node-width;
     in property <length> node-height;
     // The camera, kept by Rust: screen pixels per graph pixel, where the
@@ -465,7 +490,7 @@ export component App inherits AppWindow {
                         viewbox-width: wire.width / 1px;
                         viewbox-height: wire.height / 1px;
                         commands: wire.commands;
-                        stroke: wire.possible ? Theme.line : Theme.muted;
+                        stroke: wire.possible || wire.replaced ? Theme.line : Theme.muted;
                         stroke-width: Theme.hairline;
                     }
 
@@ -483,6 +508,7 @@ export component App inherits AppWindow {
                         port-pressed(right) => { root.wire-started(index, right); }
                         port-moved(dx, dy) => { root.wire-moved(dx, dy); }
                         port-released => { root.wire-dropped(); }
+                        port-hovered(says) => { root.hovered = says; }
                         hand-down(x, y) => { root.hand-down(x, y); }
                         hand-moved(x, y) => { root.hand-moved(x, y); }
                         hand-up => { root.hand-up(); }
@@ -531,6 +557,21 @@ export component App inherits AppWindow {
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
+                }
+            }
+
+            Rectangle { height: Theme.hairline; background: Theme.line; }
+            // The status line, as Viz's.
+            HorizontalLayout {
+                height: 24px;
+                padding-left: 16px;
+                padding-right: 16px;
+                Text {
+                    text: root.flight.length > 0 || root.hovered == "" ? root.status : root.hovered;
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
             }
         }
