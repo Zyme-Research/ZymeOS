@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [245] #421 — Build: zbuild check keeps target/ under a size cap, without incremental caches (2026-11-12)
+What: `zbuild check` builds with `CARGO_INCREMENTAL=0` and, on exit, pass or fail, trims `target/` to `ZBUILD_TARGET_MAX` (default 50GB) with `cargo sweep --maxsize`. `target/debug` had reached 825 GB, mostly abandoned incremental caches. Closes #421.
+Where: fix/245-target-size-cap
+Choices:
+- Incremental off for the check only, not in `[profile.dev]`: the author's own `cargo run` loop keeps fast rebuilds. Switching between the two rebuilds the workspace crates (not the dependencies) once each way.
+- The trim is an `EXIT` trap, so a failing check still trims; the check's own exit status is kept. Without cargo-sweep installed it says so and goes on.
+- 50GB default: a cold `zbuild check` now leaves `target/` at 8.6 GB with no incremental caches (agent worktrees held 13–21 GB each with them), so the cap keeps several builds' worth before the oldest go.
+- Left alone: the version-bump habit (223 `version =` bumps from 1 to 12 November, each rehashing every crate downstream) is a rule for the author, and worktree cleanup.
+Files: build/zbuild, core/distro.md, WORKLOG.md
+
 ## [254] #435 — Short commands for every app (matte, z), matching the name people see (2026-11-16)
 What: Rumination, closed with a rule and no work: an app's command is `zyme-<name>`, always, and its name and command change together. No short aliases or symlinks.
 Where: closed-no-action

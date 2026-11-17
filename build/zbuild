@@ -9,7 +9,8 @@
 #   zbuild new SLUG [NAME] [GLYPH]
 #                    start a new app: crates/zyme-SLUG from build/template, on zyme-app
 #   zbuild check [--fix]
-#                    run the four lines CI runs (--fix: cargo fmt and clippy --fix first)
+#                    run the four lines CI runs (--fix: cargo fmt and clippy --fix first),
+#                    without incremental caches, then trim target/ to ZBUILD_TARGET_MAX (50GB)
 #   zbuild sweep     drop target/ artefacts older than 7 days, and target/ dirs no build makes
 #   zbuild prune     keep the newest 2 ISOs and the newest .deb of each package in dist/repo
 #
@@ -57,6 +58,16 @@ stamp() {
 # or cargo-deb's own VERSION-1 for a release.
 deb_version() {
   if [[ -n "$ZBUILD_STAMP" ]]; then echo "$1$ZBUILD_STAMP"; else echo "$1-1"; fi
+}
+
+# Trim target/ to ZBUILD_TARGET_MAX (50GB by default), oldest artefacts first,
+# as cargo sweep dates them (the fingerprints' access times, see sweep below).
+trim_target() {
+  if command -v cargo-sweep >/dev/null; then
+    cargo sweep --maxsize "${ZBUILD_TARGET_MAX:-50GB}" >/dev/null || echo "cargo sweep failed; target/ wasn't trimmed" >&2
+  else
+    echo "cargo-sweep isn't installed, so target/ wasn't trimmed: cargo install --locked cargo-sweep" >&2
+  fi
 }
 
 image() {
@@ -166,6 +177,14 @@ case "${1:-}" in
     # The same four lines as .github/workflows/check.yml, in its order, so a
     # pass here is a pass there. --fix first applies what the tools can fix.
     cd "$REPO"
+    # target/ once reached 825 GB in two weeks (#421), most of it incremental
+    # caches: a new one each time a crate's build hash changed (a version bump,
+    # a Cargo.lock change, test against clippy), about 1 GB each, and cargo
+    # never removes the old ones. A check is a one-off build, so it makes none;
+    # and on the way out, pass or fail, the oldest artefacts go until target/
+    # is under ZBUILD_TARGET_MAX.
+    export CARGO_INCREMENTAL=0
+    trap trim_target EXIT
     case "${2:-}" in
       --fix)
         cargo fmt --all
