@@ -1,0 +1,23 @@
+# Nodes
+
+Nodes shows how the apps feed each other. Every app that reads pictures from an input folder or saves to an output folder is a node, every folder is a node, and a wire runs from each folder to the app that reads it and from each app to the folder it writes. You can see a chain like `~/Zyme` → Promise → `~/Promise` at a glance, and rewire it by hand.
+
+## Starting
+
+Open **Nodes** from the start menu, or run `zyme-nodes`. You see the graph, laid out left to right. Apps you have not opened yet are drawn fainter, at the folders they would use. A folder that does not exist is drawn in the alarm colour. Each folder shows how many pictures are in it.
+
+## Using it
+
+- **Rewire** by pressing on a port and dragging a wire to another node. From an app's left port to a folder makes it the app's input; from its right port, its output. Let go on another app to read that app's output. The change takes effect at once, in every app.
+- **A new folder:** drag a wire from an app into empty space, then name it. It is made in your Home folder.
+- A wire that can't be made snaps back. Rewiring has no undo; just draw the wire again.
+- **Drag a node** to move it; Nodes remembers where you put it. **View ▸ Re-arrange** lays the graph out again.
+- **Double-click a folder** to open it in [Files](files).
+- Changes made elsewhere, in an app's settings or in Files' **Use as input for**, show within a second.
+
+## Keys
+
+- `Ctrl + scroll` zooms toward the cursor; a plain scroll pans.
+- `Space + drag` pans.
+- `0` fits the graph; `1` shows it at actual size.
+- `F10` reaches the menu bar.

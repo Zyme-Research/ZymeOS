@@ -1,0 +1,246 @@
+// Docs: the documentation each package ships, read offline ([263]).
+//
+// Down the left, a FIND field and the entries, grouped by app: each group's
+// heading opens its own page, the entries under it theirs. On the right, the
+// page shown, as the blocks Rust cut it into (`src/page.rs`): headings,
+// paragraphs and lists (drawn by `StyledText`, which does bold, italic,
+// inline code and links), code blocks and pictures. A link names another
+// entry (`z/brush`); Rust opens it.
+import { Theme, AppWindow } from "@zyme/theme.slint";
+import { ZField } from "@zyme/controls.slint";
+
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
+
+// A line of the list: a group's heading, or an entry under it. `id` is ""
+// for a heading with no page of its own.
+export struct Line {
+    id: string,
+    title: string,
+    heading: bool,
+}
+
+// A block of the page. `kind` is "heading" (with `level` 1–3), "text",
+// "code" or "picture"; `text` is the heading's or text's, `code` the code
+// block's lines, `picture` the picture (`alt` if it couldn't be read).
+export struct Block {
+    kind: string,
+    level: int,
+    text: styled-text,
+    code: string,
+    picture: image,
+    alt: string,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component ListLine inherits Rectangle {
+    in property <Line> line;
+    in property <bool> current;
+    callback clicked();
+
+    height: root.line.heading ? 30px : 24px;
+    background: root.current ? Theme.wash : touch.has-hover && root.line.id != "" ? Theme.wash.with-alpha(0.04) : transparent;
+
+    Text {
+        x: root.line.heading ? 12px : 24px;
+        width: parent.width - self.x - 8px;
+        height: parent.height;
+        vertical-alignment: root.line.heading ? bottom : center;
+        text: root.line.heading ? root.line.title.to-uppercase() : root.line.title;
+        font-size: root.line.heading ? Theme.text-xs : Theme.text-base;
+        letter-spacing: root.line.heading ? Theme.tracking-label : 0;
+        color: root.line.heading && !root.current ? Theme.muted : Theme.ink;
+        overflow: elide;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: root.line.id != "" ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component App inherits AppWindow {
+    in property <[Line]> lines;
+    in property <[Block]> blocks;
+    // The entry shown, `group/entry`, or "".
+    in property <string> current;
+    // What's said instead of a page: an entry that wasn't found.
+    in property <string> notice;
+    // The entry's title, for the window's.
+    in property <string> page-title;
+    in-out property <string> filter;
+    // Bumped by Rust to scroll the page back to its top.
+    in property <int> page-serial;
+
+    callback open(string);
+    callback filter-edited(string);
+    callback link(string);
+
+    title: root.page-title == "" ? "Docs" : root.page-title + " · Docs";
+    preferred-width: 920px;
+    preferred-height: 640px;
+    min-width: 480px;
+    min-height: 320px;
+
+    changed page-serial => { page.content-y = 0; }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.control && (event.text == "f" || event.text == "F") {
+                find.focus-input();
+                return accept;
+            }
+            reject
+        }
+
+        // Placed by hand rather than in a layout: the page's width comes
+        // from the window, and its blocks' height from that width.
+        list-pane := Rectangle {
+            x: 0;
+            width: 240px;
+            height: parent.height;
+
+            VerticalLayout {
+                padding-top: 16px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+
+                    Label {
+                        text: "FIND";
+                        horizontal-stretch: 0;
+                    }
+
+                    find := ZField {
+                        text <=> root.filter;
+                        placeholder: "Entries";
+                        edited(text) => { root.filter-edited(text); }
+                        accepted => { keys.focus(); }
+                    }
+                }
+
+                list := Flickable {
+                    content-height: max(self.height, column.preferred-height);
+
+                    column := VerticalLayout {
+                        width: list.width;
+                        padding-bottom: 16px;
+                        alignment: start;
+
+                        for line in root.lines: ListLine {
+                            line: line;
+                            current: line.id != "" && line.id == root.current;
+                            clicked => {
+                                if line.id != "" {
+                                    root.open(line.id);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.lines.length == 0: Label {
+                    x: 12px;
+                    text: root.filter == "" ? "NO ENTRIES INSTALLED" : "NOTHING FOUND";
+                }
+            }
+
+            Rectangle {
+                x: parent.width - self.width;
+                width: Theme.hairline;
+                background: Theme.line;
+            }
+        }
+
+        // The page.
+        page := Flickable {
+            x: list-pane.width;
+            width: parent.width - self.x;
+            height: parent.height;
+            content-height: max(self.height, blocks.preferred-height);
+
+            blocks := VerticalLayout {
+                width: page.width;
+                padding: 32px;
+                padding-top: 24px;
+                spacing: 12px;
+                alignment: start;
+
+                if root.notice != "": VerticalLayout {
+                    spacing: 8px;
+
+                    Label { text: "NOT FOUND"; }
+
+                    Text {
+                        text: root.notice;
+                        font-size: Theme.text-md;
+                        color: Theme.ink;
+                        wrap: word-wrap;
+                    }
+                }
+
+                for block in root.blocks: VerticalLayout {
+                    // Room above a heading, as a section starts.
+                    padding-top: block.kind == "heading" && block.level > 1 ? 12px : 0;
+
+                    if block.kind == "heading": StyledText {
+                        text: block.text;
+                        default-font-family: Theme.sans;
+                        default-font-size: block.level == 1 ? 22px : block.level == 2 ? 16px : Theme.text-md;
+                        default-color: Theme.ink;
+                        link-color: Theme.ink;
+                    }
+
+                    if block.kind == "text": StyledText {
+                        text: block.text;
+                        default-font-family: Theme.sans;
+                        default-font-size: Theme.text-md;
+                        default-color: Theme.ink;
+                        link-color: Theme.alarm;
+                        link-clicked(link) => { root.link(link); }
+                    }
+
+                    if block.kind == "code": Rectangle {
+                        background: Theme.wash;
+
+                        HorizontalLayout {
+                            padding: 12px;
+
+                            Text {
+                                text: block.code;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: Theme.ink;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if block.kind == "picture": HorizontalLayout {
+                        alignment: start;
+
+                        if block.picture.width > 0: Image {
+                            source: block.picture;
+                            // Its own size, or narrower to fit the page.
+                            width: min(block.picture.width * 1px, page.width - 64px);
+                            height: self.width * block.picture.height / max(1, block.picture.width);
+                        }
+
+                        if block.picture.width == 0: Label {
+                            text: block.alt == "" ? "PICTURE MISSING" : block.alt.to-uppercase();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

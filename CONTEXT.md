@@ -322,6 +322,7 @@ Blender isn't a Zyme app. *It's a known quantity and integrates in interesting w
 
 - **[decided]** *13 October 2026:* `components.md` is the single registry of what needs building. Folders are created when work on a component starts, never in advance. *An empty folder can't say "in progress" versus "done", git doesn't track empty folders, and an empty directory in `crates/` breaks the Cargo workspace.*
 - **[decided]** This file is the master map. *One top-level document to keep from drifting.*
+- **[decided]** **Documentation for people lives with the package that ships it** ([263], `decisions-log.md` 2026-11-16): hand-written Markdown entries installed at `/usr/share/zyme/docs/<group>/<entry>.md` and read in Docs (`apps/docs.md`). In source, a crate keeps them in its `docs/` folder laid out as they install (`crates/zyme-z/docs/z/index.md`), a `build/meta` package at their installed path. *They are for people using Zyme; the piece files here are design records for building it, and are never shipped.*
 - **[decided]** **Code goes in a monorepo** (13 October 2026). These docs sit alongside a Cargo workspace (`crates/zyme-<slug>`). The alternative was a docs repo plus separate code repos. *The shared crates (format, canvas, brush) are consumed by every app, and agents can then grep the specs and the code together.* The shipped TypeScript and Swift apps stay in their own repos until they're migrated or adopt `.zyme`.
 
 ### Piece files

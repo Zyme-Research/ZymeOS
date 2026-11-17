@@ -62,4 +62,5 @@ section = "utils"
 assets = [
     ["target/release/zyme-files", "usr/bin/", "755"],
     ["zyme-files.desktop", "usr/share/applications/", "644"],
+    ["docs/files/*", "usr/share/zyme/docs/files/", "644"],
 ]

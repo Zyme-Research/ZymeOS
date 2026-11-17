@@ -31,4 +31,5 @@ section = "graphics"
 assets = [
     ["target/release/zyme-hello", "usr/bin/", "755"],
     ["zyme-hello.desktop", "usr/share/applications/", "644"],
+    ["docs/hello/*", "usr/share/zyme/docs/hello/", "644"],
 ]

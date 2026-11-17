@@ -7010,7 +7010,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "arboard",
  "crossbeam-utils",
@@ -7064,6 +7064,17 @@ dependencies = [
  "zyme-brush",
  "zyme-format",
  "zyme-io",
+]
+
+[[package]]
+name = "zyme-docs"
+version = "0.1.0"
+dependencies = [
+ "i-slint-backend-testing",
+ "pulldown-cmark",
+ "slint",
+ "slint-build",
+ "zyme-app",
 ]
 
 [[package]]

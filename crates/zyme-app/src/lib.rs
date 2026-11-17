@@ -13,7 +13,8 @@
 //! [`init`] and the theme it reads ([`ground`], [`theme`]), the windows'
 //! transparency ([`transparency`]), and [`pick_file`],
 //! [`pick_folder`] and [`save_file`], which open Zyme's file browser
-//! (`zyme-files`) to choose.
+//! (`zyme-files`) to choose, and [`docs`], which finds documentation pages
+//! and opens Docs at one ([`docs::show`]).
 //!
 //! # The right-click menu
 //!
@@ -124,6 +125,7 @@ use futures_channel::oneshot;
 use slint::PlatformError;
 
 #[cfg(feature = "qt")]
+pub mod docs;
 mod qt;
 pub mod theme;
 pub mod transparency;

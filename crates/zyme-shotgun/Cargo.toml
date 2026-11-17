@@ -37,4 +37,5 @@ section = "graphics"
 assets = [
     ["target/release/zyme-shotgun", "usr/bin/", "755"],
     ["zyme-shotgun.desktop", "usr/share/applications/", "644"],
+    ["docs/shotgun/*", "usr/share/zyme/docs/shotgun/", "644"],
 ]

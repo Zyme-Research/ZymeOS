@@ -28,4 +28,5 @@ section = "editors"
 assets = [
     ["target/release/zyme-write", "usr/bin/", "755"],
     ["zyme-write.desktop", "usr/share/applications/", "644"],
+    ["docs/write/*", "usr/share/zyme/docs/write/", "644"],
 ]

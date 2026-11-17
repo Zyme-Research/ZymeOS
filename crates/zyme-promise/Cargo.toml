@@ -47,4 +47,5 @@ section = "graphics"
 assets = [
     ["target/release/zyme-promise", "usr/bin/", "755"],
     ["zyme-promise.desktop", "usr/share/applications/", "644"],
+    ["docs/promise/*", "usr/share/zyme/docs/promise/", "644"],
 ]

@@ -41,4 +41,5 @@ conflicts = "zyme-connections"
 assets = [
     ["target/release/zyme-nodes", "usr/bin/", "755"],
     ["zyme-nodes.desktop", "usr/share/applications/", "644"],
+    ["docs/nodes/*", "usr/share/zyme/docs/nodes/", "644"],
 ]

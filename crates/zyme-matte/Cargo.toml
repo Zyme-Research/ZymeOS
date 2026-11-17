@@ -52,4 +52,5 @@ section = "graphics"
 assets = [
     ["target/release/zyme-matte", "usr/bin/", "755"],
     ["zyme-matte.desktop", "usr/share/applications/", "644"],
+    ["docs/matte/*", "usr/share/zyme/docs/matte/", "644"],
 ]

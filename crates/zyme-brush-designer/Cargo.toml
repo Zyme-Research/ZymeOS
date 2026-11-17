@@ -37,5 +37,6 @@ section = "graphics"
 assets = [
     ["target/release/zyme-brush-designer", "usr/bin/", "755"],
     ["zyme-brush-designer.desktop", "usr/share/applications/", "644"],
+    ["docs/brush-designer/*", "usr/share/zyme/docs/brush-designer/", "644"],
     ["brushes/**/*", "usr/share/zyme/brushes/", "644"],
 ]

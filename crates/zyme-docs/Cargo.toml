@@ -1,0 +1,33 @@
+[package]
+name = "zyme-docs"
+version = "0.1.0"
+description = "Docs: the documentation each package ships, read offline"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+slint.workspace = true
+zyme-app.workspace = true
+# Finds a page's blocks and its title. Already in the tree through Slint's
+# StyledText (i-slint-common's markdown), which draws the paragraphs.
+pulldown-cmark = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+# The window driven headless in tests.
+i-slint-backend-testing.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+
+# Qt loads its Wayland plugin (qt6-wayland), and the winit fallback EGL,
+# Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
+# The .desktop file is how the shell's start menu finds it.
+[package.metadata.deb]
+depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+section = "graphics"
+assets = [
+    ["target/release/zyme-docs", "usr/bin/", "755"],
+    ["zyme-docs.desktop", "usr/share/applications/", "644"],
+    ["docs/docs/*", "usr/share/zyme/docs/docs/", "644"],
+]

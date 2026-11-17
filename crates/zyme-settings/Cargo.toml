@@ -69,5 +69,6 @@ section = "utils"
 assets = [
     ["target/release/zyme-settings", "usr/bin/", "755"],
     ["zyme-settings.desktop", "usr/share/applications/", "644"],
+    ["docs/settings/*", "usr/share/zyme/docs/settings/", "644"],
     ["50-zyme-datetime.rules", "usr/share/polkit-1/rules.d/", "644"],
 ]

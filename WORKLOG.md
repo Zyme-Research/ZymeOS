@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [263] #444 — Docs: a reader app, and the Markdown entries each app ships (2026-11-17)
+What: A new app, Docs (`zyme-docs`, glyph `Do`, in `zyme-desktop` 0.11.0): entries grouped by app beside the page, a FIND filter, `zyme-docs <group>[/<entry>]` opening at an entry (an unknown one at the list, saying so); `zyme_app::docs` (`show`, `exists`, `find`) for [264]–[266]; an `index.md` for every start-menu app. Closes #444.
+Where: feature/263-docs-reader
+Choices:
+- Rendering: pulldown-cmark (already in the lock through Slint's `StyledText`; `default-features = false`) cuts a page into blocks; headings, code blocks and lone pictures are drawn as blocks, every paragraph and list goes to Slint's `StyledText` (bold, italic, inline code, lists, links). What it can't take shows as plain text; a test fails if a shipped page would.
+- Ids: `<group>/<entry>`, `<group>` alone = `<group>/index`, parts `[a-z0-9_-]`, `.md` dropped; links in pages are ids (`[Files](files)`), web links go nowhere. Found in `$XDG_DATA_HOME` then `$XDG_DATA_DIRS` `zyme/docs`, and in debug builds first in `crates/*/docs` and `build/meta/*/usr/share/zyme/docs`.
+- Source layout: a crate's pages in `docs/<group>/`, installed by one cargo-deb asset line per group (`["docs/z/*", "usr/share/zyme/docs/z/", "644"]`); `build/meta` packages at their installed path (terminal 0.1.3, installer 0.1.1 bumped for the new file).
+- One window per call: under Wayland a Docs window already open can't bring itself forward, so handing it the entry could look like nothing happened; no IPC. Search is a title/id filter on the list, `Ctrl + F`.
+- Pages for Hello (in the start menu), Terminal and Install Zyme OS too. `zyme-app` 0.28.0 → 0.29.0.
+Files: crates/zyme-docs/, crates/zyme-app/src/{docs,lib}.rs, crates/*/docs/, crates/*/Cargo.toml (assets), build/meta/{zyme-desktop,zyme-terminal,zyme-installer}/, apps/docs.md, components.md, CONTEXT.md
+
 ## [262] #443 — Write replaces mousepad in the image (2026-11-17)
 What: `zyme-desktop` 0.10.0 depends on `zyme-write`, not `mousepad`; the session's `zyme-mimeapps.list` sends text to Write, and mousepad's start-menu entry, the `Zyme` GTK theme, GTK settings and gsettings defaults leave. Closes #443.
 Where: fix/262-write-replaces-mousepad

@@ -41,4 +41,5 @@ section = "graphics"
 assets = [
     ["target/release/zyme-look", "usr/bin/", "755"],
     ["zyme-look.desktop", "usr/share/applications/", "644"],
+    ["docs/look/*", "usr/share/zyme/docs/look/", "644"],
 ]
