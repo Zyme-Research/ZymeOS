@@ -1,6 +1,6 @@
 [package]
 name = "zyme-io"
-version = "0.11.0"
+version = "0.12.0"
 description = "Where Zyme apps take pictures from and save to: the central input/output config and the random draw"
 edition.workspace = true
 license.workspace = true

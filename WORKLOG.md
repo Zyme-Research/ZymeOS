@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [270] #470 — Nodes and I/O config: a wire can be removed, leaving the app unlinked (2026-11-17)
+What: In Nodes a click picks a wire (in ink); Delete, Backspace or right-click ▸ Remove wire takes that folder out of the app's `io.json` entry (`Watch::unset`), leaving it unlinked with its port free. `join` no longer refills a missing input; an unlinked input draws nothing, an unlinked output saves from Home. Closes #470.
+Where: feature/270-unlink-wire
+Choices:
+- `Folders::output` is `Option<PathBuf>` like the input (absent key = unlinked). `AppIo::output()` still returns a `PathBuf`, Home when unlinked; a new `AppIo::export_folder()` (the output as set, else Home) serves Z's, Promise's, Shotgun's and Matte's exports. Viz, with no settings panel, just saves from Home.
+- What an app takes: `AppIo` keeps `join`'s `takes_input`; `Watch` carries the `.desktop` declarations (`Watch::new` reads them, `Watch::declaring` takes them) and `Watch::takes` says input = entry has one or declared, output = any app with an entry (every join gives one). Nodes and Files' menus use it, so an unlinked role keeps its port and its "Use as … for ▸" item.
+- An entry written before this with no input for an input-taking app reads as unlinked: the file can't tell the two apart, and the declaration-not-fields rule says so.
+- Hit distance 6 screen pixels at any zoom (`layout::WIRE_REACH`), the cubic measured as 32 straight steps, nearest wire wins; a press moving under 4px is a click, else a pan. The pick is kept by (app, role) across rebuilds. A possible wire can't be picked; the status line says why.
+- Settings panels show "not set" with an alarm note; app → app wiring from an unlinked output is refused ("that app saves into no folder"). Bumped zyme-io 0.12.0, zyme-nodes 0.9.0, zyme-files 0.28.0, zyme-canvas 0.44.0, zyme-z 0.51.0, zyme-promise 0.29.0, zyme-shotgun 0.5.0, zyme-matte 0.8.0.
+Files: crates/zyme-io/src/config.rs, crates/zyme-nodes/{src/{main,graph,wiring,layout}.rs,ui/app.slint,docs/nodes/index.md}, crates/zyme-files/src/{roles,tests}.rs, crates/zyme-canvas/src/glue.rs, crates/zyme-{z,promise,shotgun,matte}/src/, crates/zyme-filing/src/kinds.rs, crates/*/Cargo.toml, apps/nodes.md, components.md, decisions-log.md
+
 ## [269] #469 — Nodes: every folder has both ports, and Nodes is a map (2026-11-17)
 What: Every folder node has both ports (a free one ringed in `Theme.muted`), so an output folder's right port feeds the next app; ports say what they do on a new status line, a replaced wire is drawn quieter in flight and named after ("Shotgun now reads from ~/Promise, not ~/Zyme"), and the `OwnInput` refusal is gone. Records the ruling that Nodes is a map that runs nothing. zyme-nodes 0.8.0. Closes #469.
 Where: fix/269-nodes-both-ports

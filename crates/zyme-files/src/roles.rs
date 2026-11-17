@@ -7,7 +7,9 @@
 //! sidebar; hovering one lists the apps. Its right-click menu, and the
 //! inspector with nothing selected, offer "Use as input for ▸" and "Use as
 //! output for ▸": every app in the file (only those that take an input, for
-//! input), the one already there checked. Choosing one writes that one field
+//! input: whose entry has one, or whose `.desktop` file declares one, so an
+//! input unlinked in Nodes can be set again here; [`Watch::takes`]), the one
+//! already there checked. Choosing one writes that one field
 //! through [`Watch::set`], read afresh, so whatever else changed meanwhile
 //! is kept. Under the places, the folders the file names that aren't inside
 //! `~/Zyme` are listed, each with its badge, so an input on the Desktop is
@@ -62,7 +64,7 @@ impl Roles {
             .iter()
             .filter(|(_, folders)| match role {
                 Role::Input => folders.input.as_deref() == Some(dir),
-                Role::Output => folders.output == dir,
+                Role::Output => folders.output.as_deref() == Some(dir),
             })
             .map(|(slug, _)| format!("{word} for {}", app_name(slug)))
             .collect::<Vec<_>>()
@@ -71,10 +73,7 @@ impl Roles {
 
     /// Whether "Use as input (or output) for ▸" has any app to list.
     pub fn has_apps(&self, role: Role) -> bool {
-        self.watch.as_ref().is_some_and(|watch| match role {
-            Role::Input => watch.entries().values().any(|folders| folders.input.is_some()),
-            Role::Output => !watch.entries().is_empty(),
-        })
+        self.watch.as_ref().is_some_and(|watch| watch.entries().keys().any(|slug| watch.takes(slug, role)))
     }
 
     /// The apps "Use as input for ▸" (only those that take one) or "Use as
@@ -85,18 +84,20 @@ impl Roles {
         watch
             .entries()
             .iter()
-            .filter_map(|(slug, folders)| {
-                let here = match role {
-                    Role::Input => folders.input.as_deref()? == dir,
-                    Role::Output => folders.output == dir,
+            .filter(|(slug, _)| watch.takes(slug, role))
+            .map(|(slug, folders)| {
+                let folder = match role {
+                    Role::Input => &folders.input,
+                    Role::Output => &folders.output,
                 };
-                Some(ZMenuItem {
+                let here = folder.as_deref() == Some(dir);
+                ZMenuItem {
                     id: slug.as_str().into(),
                     label: app_name(slug).into(),
                     shortcut: if here { "✓".into() } else { Default::default() },
                     enabled: true,
                     ..Default::default()
-                })
+                }
             })
             .collect()
     }
@@ -115,7 +116,7 @@ impl Roles {
         let mut folders: Vec<PathBuf> = watch
             .entries()
             .values()
-            .flat_map(|folders| folders.input.iter().chain(std::iter::once(&folders.output)))
+            .flat_map(|folders| folders.input.iter().chain(&folders.output))
             .filter(|dir| self.zyme.as_deref().is_none_or(|zyme| !dir.starts_with(zyme)))
             .cloned()
             .collect();
@@ -165,6 +166,38 @@ mod tests {
         assert_eq!(roles.elsewhere(), [desktop.clone(), dir.join("Promise")]);
         assert_eq!(roles.said(&desktop, Role::Input), "Input for Promise");
         assert_eq!(roles.said(&desktop, Role::Output), "Output for Brush designer");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An entry with a folder taken out (Nodes' wire removed): its badge
+    /// goes, the menus still list the app, unchecked, and choosing one
+    /// sets it again.
+    #[test]
+    fn an_unlinked_folder_can_be_set_again() {
+        let dir = std::env::temp_dir().join(format!("zyme-files-roles-unlinked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let zyme = dir.join("Zyme");
+        let config = zyme_io::Config::at(dir.join("config/zyme/io.json"), zyme.clone());
+        assert!(config.join("z", true).1.is_none());
+        let declared = vec![zyme_io::installed::Declared { slug: "z".into(), input: true, output: true }];
+        let mut watch = Watch::declaring(config, declared);
+        watch.unset("z", Role::Input).expect("unset");
+        watch.unset("z", Role::Output).expect("unset");
+        let mut roles = Roles::new(Some(zyme.clone()));
+        roles.watch = Some(watch);
+        assert_eq!(roles.said(&zyme, Role::Input), "", "no badge");
+        assert!(roles.elsewhere().is_empty());
+        for role in [Role::Input, Role::Output] {
+            assert!(roles.has_apps(role));
+            let items = roles.apps(&zyme, role);
+            assert_eq!(items.iter().map(|item| item.label.as_str()).collect::<Vec<_>>(), ["Z"]);
+            assert!(items[0].shortcut.is_empty(), "not checked: it's set nowhere");
+        }
+        roles.set("z", Role::Input, zyme.clone()).expect("set again");
+        roles.set("z", Role::Output, dir.join("Out")).expect("set again");
+        assert_eq!(roles.said(&zyme, Role::Input), "Input for Z");
+        assert_eq!(roles.apps(&zyme, Role::Input)[0].shortcut, "✓");
+        assert_eq!(roles.elsewhere(), [dir.join("Out")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

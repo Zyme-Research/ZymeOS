@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-11-17 — A wire can be removed, leaving the app unlinked
+
+*The author's ruling of 17 November 2026, built in [270] (#470). Answers `apps/nodes.md`'s open question on cutting a wire.*
+
+- **[decided]** **A wire in Nodes can be removed,** and the app is then simply unlinked: no folder for that role, exactly as if none had been chosen in its settings. The app says so when the folder is needed (an input: "no input folder" on a random draw; an output: Save opens in Home). *Every app no longer needs its entry's folders; it needs to say when one is missing.*
+- **[decided]** **An `io.json` entry may lack its input or its output,** and joining no longer puts a missing one back. Whether an app takes an input is its declaration (what it passes to `join`, `X-Zyme-Input`), never which fields its entry has.
+
+---
+
 ## 2026-11-17 — Nodes is a map, and runs nothing
 
 *The author's ruling of 17 November 2026, recorded in [269] (#469), which built what follows from it.*

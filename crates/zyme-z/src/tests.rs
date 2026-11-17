@@ -248,6 +248,27 @@ fn save_opens_in_its_own_output_folder() {
     assert_eq!(Some(io.output()), std::env::home_dir());
 }
 
+/// Z's wires removed in Nodes (17 November 2026): with no output, Save
+/// opens in Home; with no input, the draw says there's none, and Z started
+/// again doesn't put either back.
+#[test]
+fn an_unlinked_z_saves_from_home_and_draws_nothing() {
+    let (config, dir) = scratch("unlinked");
+    let _ = config.join(SLUG, true);
+    let mut watch = zyme_io::Watch::declaring(config.clone(), Vec::new());
+    watch.unset(SLUG, zyme_io::Role::Output).expect("unset");
+    watch.unset(SLUG, zyme_io::Role::Input).expect("unset");
+    let (io, error) = config.join(SLUG, true);
+    assert!(error.is_none());
+    let home = std::env::home_dir().expect("a home");
+    assert_eq!(Piece::new(1600, 2000).suggested(Some(&io.output())), home.join("untitled.zyme"));
+    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    assert_eq!(studio.draw().err().as_deref(), Some("no input folder"));
+    let entry = &config.read().expect("read")[SLUG];
+    assert_eq!((entry.input.as_ref(), entry.output.as_ref()), (None, None));
+    assert!(dir.join("Z").is_dir(), "the folder itself is let be");
+}
+
 /// The preview stands in the layer while a node is dragged, so a save then
 /// would keep it: Save waits for the release.
 #[test]

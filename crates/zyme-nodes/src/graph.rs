@@ -14,7 +14,11 @@
 //! is somewhere a wire can start or end either way (its right port feeds an
 //! app, its left takes one's output), so an output folder can be pulled
 //! straight on into the next app. A port no wire uses is drawn quieter
-//! ([`Graph::wired`]). An app has a port only for a folder it has.
+//! ([`Graph::wired`]). An app has a port for each folder it takes, linked
+//! or not: an input if its entry has one or its declaration says so, an
+//! output always once it has an entry (joining gives every app one). A
+//! role whose wire was removed is unlinked, its port free and no wire to
+//! it (17 November 2026), so it can be wired again.
 //!
 //! Wires leave a node by its right-hand port and arrive at the next one's
 //! left-hand port. Ports are named things here ([`Port`]) rather than just
@@ -112,10 +116,13 @@ pub struct Graph {
 }
 
 /// One app's folders as the graph draws them: its entry, or for a possible
-/// app the defaults its declaration would give it.
+/// app the defaults its declaration would give it; and which it takes,
+/// linked or not.
 struct App {
     input: Option<PathBuf>,
     output: Option<PathBuf>,
+    takes_input: bool,
+    has_output: bool,
     possible: bool,
 }
 
@@ -124,10 +131,17 @@ impl Graph {
     /// them as a possible node on `config`'s default folders. `home` is the
     /// folder shown as `~` under a folder's name.
     pub fn new(entries: &Entries, declared: &[Declared], config: &Config, home: Option<&Path>) -> Graph {
+        let declares_input = |slug: &str| declared.iter().any(|app| app.slug == slug && app.input);
         let mut apps: BTreeMap<&str, App> = entries
             .iter()
             .map(|(slug, folders)| {
-                let app = App { input: folders.input.clone(), output: Some(folders.output.clone()), possible: false };
+                let app = App {
+                    input: folders.input.clone(),
+                    output: folders.output.clone(),
+                    takes_input: folders.input.is_some() || declares_input(slug),
+                    has_output: true,
+                    possible: false,
+                };
                 (slug.as_str(), app)
             })
             .collect();
@@ -135,6 +149,8 @@ impl Graph {
             apps.entry(&app.slug).or_insert_with(|| App {
                 input: app.input.then(|| config.default_input()),
                 output: app.output.then(|| config.default_output(&app.slug)),
+                takes_input: app.input,
+                has_output: app.output,
                 possible: true,
             });
         }
@@ -145,8 +161,8 @@ impl Graph {
                 key: NodeKey::App((*slug).to_owned()),
                 title: app_name(slug),
                 detail: String::new(),
-                inlet: app.input.is_some(),
-                outlet: app.output.is_some(),
+                inlet: app.takes_input,
+                outlet: app.has_output,
                 missing: false,
                 possible: app.possible,
             })
@@ -232,7 +248,7 @@ pub(crate) mod tests {
     pub(crate) fn entries(list: &[(&str, Option<&str>, &str)]) -> Entries {
         list.iter()
             .map(|(slug, input, output)| {
-                ((*slug).to_owned(), Folders { input: input.map(PathBuf::from), output: PathBuf::from(output) })
+                ((*slug).to_owned(), Folders { input: input.map(PathBuf::from), output: Some(PathBuf::from(output)) })
             })
             .collect()
     }
@@ -298,6 +314,26 @@ pub(crate) mod tests {
         assert!(!app.inlet && app.outlet);
         assert_eq!(graph.wires.len(), 1);
         assert_eq!(graph.nodes[1].detail, "/o");
+    }
+
+    #[test]
+    fn an_unlinked_app_keeps_its_ports_and_has_no_wire() {
+        // Z declares an input and its entry has none: unlinked, not an app
+        // that takes none. Promise's output was taken out.
+        let installed = [declared("z", true, true)];
+        let mut joined = entries(&[("z", Some("/in"), "/h/Z"), ("promise", Some("/in"), "/h/Promise")]);
+        joined.get_mut("z").expect("z").input = None;
+        joined.get_mut("promise").expect("promise").output = None;
+        let graph = Graph::new(&joined, &installed, &config("/h"), None);
+        let z = find(&graph, &NodeKey::App("z".into())).expect("z");
+        let promise = find(&graph, &NodeKey::App("promise".into())).expect("promise");
+        assert!(graph.nodes[z].inlet && graph.nodes[z].outlet, "both ports still there");
+        assert!(!graph.wired(Port { node: z, side: Side::Left }), "free, to be wired again");
+        assert!(graph.nodes[promise].inlet && graph.nodes[promise].outlet);
+        assert!(!graph.wired(Port { node: promise, side: Side::Right }));
+        let wires: Vec<_> = graph.wires.iter().map(|wire| (wire.app.as_str(), wire.role)).collect();
+        assert_eq!(wires, [("promise", Role::Input), ("z", Role::Output)]);
+        assert!(find(&graph, &NodeKey::Folder("/h/Promise".into())).is_none(), "no one uses it now");
     }
 
     #[test]

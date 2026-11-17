@@ -76,7 +76,7 @@ pub fn of(path: &Path, roles: &Entries, zyme: Option<&Path>) -> Option<Kind> {
     // A link to the folder (on the desktop, say) is the folder.
     let real = path.canonicalize().ok();
     let named = |dir: &Path| dir == path || real.as_deref().is_some_and(|real| dir == real);
-    if roles.values().any(|folders| folders.input.as_deref().is_some_and(named) || named(&folders.output)) {
+    if roles.values().any(|folders| folders.input.iter().chain(&folders.output).any(|dir| named(dir))) {
         return Some(Kind::Io);
     }
     let cutouts: Option<PathBuf> = zyme.map(|zyme| zyme.join(CUTOUTS));
@@ -128,7 +128,7 @@ mod tests {
         fs::create_dir_all(&not_a_piece).expect("folder");
 
         let mut roles = Entries::new();
-        roles.insert("promise".to_owned(), Folders { input: Some(input.clone()), output: output.clone() });
+        roles.insert("promise".to_owned(), Folders { input: Some(input.clone()), output: Some(output.clone()) });
         let kind = |path: &Path| of(path, &roles, Some(&zyme));
         assert_eq!(kind(&piece), Some(Kind::Piece));
         assert_eq!(kind(&board), Some(Kind::Board));

@@ -162,7 +162,7 @@ fn exports_the_blast_into_its_own_output_folder() {
     let entry = &config.read().expect("read")[SLUG];
     assert_eq!(entry.input, Some(dir.join("Zyme")));
     let output = dir.join("Shotgun");
-    assert_eq!(entry.output, output);
+    assert_eq!(entry.output, Some(output.clone()));
     assert!(output.is_dir(), "joining makes the output folder");
 
     let mut piece = zyme_format::Document::new(320, 240);

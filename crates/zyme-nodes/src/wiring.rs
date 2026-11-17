@@ -11,8 +11,10 @@
 //!   port (as an input) or its left (as an output).
 //! - **App → nothing:** a new folder, named first, for that input or output.
 //!
-//! Refused, so the wire snaps back: an input for an app with no input, and
-//! folder → folder (a wire never copies or moves a file). Let go of over the
+//! Refused, so the wire snaps back: an input for an app with no input, an
+//! app → app wire from an app whose output is unlinked (there's no folder
+//! to read), and folder → folder (a wire never copies or moves a file).
+//! Let go of over the
 //! node it started from, or a folder's wire let go of over nothing, isn't a
 //! wire at all.
 //!
@@ -22,7 +24,8 @@
 //! the cycle).
 //!
 //! An app has one input and one output, so a new wire is a new value for
-//! the entry, and the old wire goes. Whether the app is possible doesn't
+//! the entry, and the old wire goes. A wire selected and removed takes the
+//! value out instead, unlinking the app (`main.rs`; not a dragged wire). Whether the app is possible doesn't
 //! change what a wire means; it only changes how it's written (`main.rs`).
 
 use std::fmt;
@@ -50,7 +53,8 @@ pub enum Plan {
 pub enum Refusal {
     /// An input wire to an app that takes none.
     NoInput,
-    /// An app that has no output to read from.
+    /// An app that has no output to read from, or whose output is
+    /// unlinked.
     NoOutput,
     /// A folder wired to a folder: no app to change.
     FolderToFolder,
@@ -60,7 +64,7 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Refusal::NoInput => "that app takes no input",
-            Refusal::NoOutput => "that app has no output",
+            Refusal::NoOutput => "that app saves into no folder",
             Refusal::FolderToFolder => "a wire joins an app and a folder",
         })
     }

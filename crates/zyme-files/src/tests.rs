@@ -2412,7 +2412,7 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     assert_eq!(ui.app.get_error(), "");
     let entries = config.read().expect("read");
     assert_eq!(entries["promise"].input.as_deref(), Some(refs.as_path()));
-    assert_eq!(entries["promise"].output, home.join("Promise"), "only the input changed");
+    assert_eq!(entries["promise"].output, Some(home.join("Promise")), "only the input changed");
     assert_eq!(badges_of(&ui, "refs"), ("Input for Promise".to_owned(), String::new()));
     assert_eq!(elsewhere(&ui)[1], ("refs".to_owned(), "Input for Promise".to_owned(), String::new()));
     // Its output too: one row, both badges.
@@ -2441,7 +2441,7 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     let mut promise = config.join("promise", true).0;
     promise.set_input(pics.clone()).expect("set");
     config
-        .change(|entries| entries.get_mut("brush-designer").expect("joined").output = zyme.join("Brush designer"))
+        .change(|entries| entries.get_mut("brush-designer").expect("joined").output = Some(zyme.join("Brush designer")))
         .expect("change");
     assert!(ui.ctx.panes.borrow_mut().follow_disk());
     ui.ctx.with(|_| {});

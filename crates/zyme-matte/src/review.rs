@@ -333,7 +333,7 @@ impl Review {
     /// its small copy. A picture already in the grid isn't taken twice.
     pub fn add(&mut self, paths: &[PathBuf]) -> Vec<Job> {
         // A library not named yet leaves out the output folder instead.
-        let out = self.folder().ok().or_else(|| self.io.as_ref().map(|io| io.folders().output.clone()));
+        let out = self.folder().ok().or_else(|| self.io.as_ref().map(zyme_io::AppIo::export_folder));
         let skip = self.io.as_ref().map(|io| io.config().skipped()).unwrap_or_default();
         let mut found = Vec::new();
         let mut problems = Vec::new();
@@ -622,7 +622,7 @@ impl Review {
         match self.target {
             Target::Output => {
                 io.refresh();
-                Ok(io.folders().output.clone())
+                Ok(io.export_folder())
             }
             Target::Library if self.library.trim().is_empty() => Err("Name the cutout library first.".to_owned()),
             Target::Library => crate::library_folder(io.config().home(), &self.library)

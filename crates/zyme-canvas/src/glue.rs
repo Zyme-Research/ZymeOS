@@ -445,19 +445,24 @@ macro_rules! studio_glue {
             };
             let folders = io.folders();
             let input = io.input();
-            app.set_input_folder(folders.input.as_deref().map(pretty).unwrap_or_default().into());
+            // An input or output unlinked in Nodes reads as not set
+            // (17 November 2026), and Choose… sets it again.
+            app.set_input_folder(folders.input.as_deref().map_or_else(|| "not set".to_owned(), pretty).into());
             app.set_input_note(match &input {
                 Some(::zyme_io::Input { folder, missing: Some(_) }) => {
                     format!("Missing: drawing from {}", pretty(folder)).into()
                 }
+                None if io.takes_input() => "Not set: Import has nothing to draw from.".into(),
                 _ => ::slint::SharedString::new(),
             });
-            app.set_draws_from(input.map(|input| pretty(&input.folder)).unwrap_or_default().into());
-            app.set_output_folder(pretty(&folders.output).into());
-            app.set_output_note(if folders.output.is_dir() {
-                "Save opens here.".into()
-            } else {
-                "Missing: Save opens in the home folder.".into()
+            app.set_draws_from(
+                input.map_or_else(|| "an input folder, once one is set".to_owned(), |input| pretty(&input.folder)).into(),
+            );
+            app.set_output_folder(folders.output.as_deref().map_or_else(|| "not set".to_owned(), pretty).into());
+            app.set_output_note(match &folders.output {
+                Some(output) if output.is_dir() => "Save opens here.".into(),
+                Some(_) => "Missing: Save opens in the home folder.".into(),
+                None => "Not set: Save opens in the home folder.".into(),
             });
         }
 

@@ -17,7 +17,11 @@
 //! input and one output, so a new wire replaces the old one: while it's in
 //! flight the wire it would replace is drawn quieter and the status line
 //! says what letting go would do, and once it's let go, what changed and
-//! what it replaced. Nodes is a map that can be rewired: nothing runs in
+//! what it replaced. A wire can be removed too (17 November 2026): a click
+//! picks it (drawn in ink), and Delete, Backspace or its right-click menu's
+//! Remove wire takes that folder out of the app's entry through
+//! `Watch::unset`, leaving the app unlinked, its port free to be wired
+//! again. Nodes is a map that can be rewired: nothing runs in
 //! it. Dragging a node
 //! moves it; where nodes were put is the app's own setting (`positions`),
 //! and a node never put anywhere is placed by the automatic layout
@@ -113,6 +117,9 @@ struct Nodes {
     dragging: Option<usize>,
     /// The wire being drawn by hand, dropped if the graph changes under it.
     flight: Option<Flight>,
+    /// The wire picked by a click, by the app and role it stands for, so it
+    /// stays picked when the graph is rebuilt around it.
+    selected: Option<(String, Role)>,
     naming: Option<Naming>,
     /// The status line: what a wire in flight would do, what one let go of
     /// did, or why it was refused.
@@ -141,6 +148,7 @@ impl Nodes {
             counts: Counts::default(),
             dragging: None,
             flight: None,
+            selected: None,
             naming: None,
             status: String::new(),
             nodes: Rc::new(VecModel::default()),
@@ -173,8 +181,115 @@ impl Nodes {
         let nodes: Vec<NodeView> =
             (0..self.graph.nodes.len()).filter_map(|index| self.view(index, Mark::None)).collect();
         self.nodes.set_vec(nodes);
-        let wires: Vec<WireView> = self.graph.wires.iter().map(|wire| wire_view(&self.points, wire, false)).collect();
+        // A picked wire whose app no longer has it is let go of.
+        if self.selected_wire().is_none() {
+            self.selected = None;
+        }
+        let wires: Vec<WireView> = self.graph.wires.iter().map(|wire| self.wire_view(wire, false)).collect();
         self.wires.set_vec(wires);
+    }
+
+    /// `wire` as drawn at its nodes' places; `replaced` while a wire in
+    /// flight would replace it.
+    fn wire_view(&self, wire: &Wire, replaced: bool) -> WireView {
+        let selected = self.selected.as_ref().is_some_and(|(app, role)| wire.app == *app && wire.role == *role);
+        wire_view(&self.points, wire, replaced, selected)
+    }
+
+    /// The picked wire's index, while the graph still has it.
+    fn selected_wire(&self) -> Option<usize> {
+        let (app, role) = self.selected.as_ref()?;
+        self.graph.wires.iter().position(|wire| wire.app == *app && wire.role == *role && !wire.possible)
+    }
+
+    /// The real wire nearest `at` on the screen, within reach of a click
+    /// (`layout::WIRE_REACH` screen pixels at any zoom), or a possible
+    /// one there: `Err` with its app, which has nothing written to remove.
+    fn wire_at(&self, at: Point) -> Option<Result<usize, String>> {
+        let at = self.camera.to_graph(at);
+        let reach = layout::WIRE_REACH / self.camera.zoom;
+        let (index, wire) = self
+            .graph
+            .wires
+            .iter()
+            .enumerate()
+            .map(|(index, wire)| (index, wire, layout::wire_distance(&self.points, wire.start(), wire.end(), at)))
+            .filter(|(_, _, distance)| *distance <= reach)
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(index, wire, _)| (index, wire))?;
+        Some(if wire.possible { Err(wire.app.clone()) } else { Ok(index) })
+    }
+
+    /// A click at `at` on the screen, off every node: the wire there is
+    /// picked, or, with none there, whatever was picked is let go of. A
+    /// possible app's wire can't be picked: nothing is written to remove.
+    fn click(&mut self, at: Point) {
+        let before = self.selected_wire();
+        self.selected = None;
+        match self.wire_at(at) {
+            Some(Ok(index)) => {
+                let wire = &self.graph.wires[index];
+                self.selected = Some((wire.app.clone(), wire.role));
+                let (name, role) = (graph::app_name(&wire.app), wire.role.name());
+                self.status = format!("{name}'s {role} wire: Delete or Backspace removes it");
+            }
+            Some(Err(app)) => {
+                self.status = format!("{} hasn't joined: there's no wire written to remove", graph::app_name(&app));
+            }
+            None => self.status.clear(),
+        }
+        self.redraw_wire(before);
+        self.redraw_wire(self.selected_wire());
+    }
+
+    /// Escape: the picked wire let go of.
+    fn deselect(&mut self) {
+        let before = self.selected_wire();
+        if self.selected.take().is_some() {
+            self.status.clear();
+        }
+        self.redraw_wire(before);
+    }
+
+    /// A right-click at `at` on the screen, off every node: the wire there
+    /// is picked and its menu (Remove wire) should open. False with no
+    /// real wire there.
+    fn menu_at(&mut self, at: Point) -> bool {
+        self.click(at);
+        self.selected.is_some()
+    }
+
+    /// Delete, Backspace or Remove wire: the picked wire's folder is taken
+    /// out of its app's entry, written there and then with no Apply. The
+    /// app is unlinked for that role, as if none had been chosen; its port
+    /// stays, free, to be wired again.
+    fn remove_selected(&mut self) {
+        let Some(index) = self.selected_wire() else { return };
+        let wire = &self.graph.wires[index];
+        let (app, role) = (wire.app.clone(), wire.role);
+        let was = wiring::folder_of(&self.graph, &app, role).map(|folder| self.pretty(folder));
+        self.selected = None;
+        let Some(watch) = self.watch.as_mut() else { return };
+        let name = graph::app_name(&app);
+        self.status = match watch.unset(&app, role) {
+            Ok(()) => match was {
+                Some(was) => format!("{name} no longer {} {was}", says(role).1),
+                None => format!("{name}'s {} is unlinked", role.name()),
+            },
+            Err(e) => {
+                eprintln!("zyme-nodes: can't unlink {app}'s {}: {e}", role.name());
+                format!("Can't remove {name}'s wire: {e}")
+            }
+        };
+        self.rebuild();
+    }
+
+    /// Wire `index` drawn again, picked or not.
+    fn redraw_wire(&self, index: Option<usize>) {
+        let Some((index, wire)) = index.and_then(|index| Some((index, self.graph.wires.get(index)?))) else {
+            return;
+        };
+        self.wires.set_row_data(index, self.wire_view(wire, false));
     }
 
     /// Node `index` as drawn, at its place, with its count.
@@ -261,7 +376,7 @@ impl Nodes {
         }
         for (row, wire) in self.graph.wires.iter().enumerate() {
             if wire.from == index || wire.to == index {
-                self.wires.set_row_data(row, wire_view(&self.points, wire, false));
+                self.wires.set_row_data(row, self.wire_view(wire, false));
             }
         }
     }
@@ -396,7 +511,7 @@ impl Nodes {
         let Some((index, wire)) = index.and_then(|index| Some((index, self.graph.wires.get(index)?))) else {
             return;
         };
-        self.wires.set_row_data(index, wire_view(&self.points, wire, replaced));
+        self.wires.set_row_data(index, self.wire_view(wire, replaced));
     }
 
     /// `path` as a folder node shows it: the home folder as `~`.
@@ -416,7 +531,7 @@ impl Nodes {
                 }
             }
             Plan::NewFolder { app, role } => {
-                format!("A new folder for {}'s {}", graph::app_name(app), role_name(*role))
+                format!("A new folder for {}'s {}", graph::app_name(app), role.name())
             }
             Plan::Refused(refusal) => format!("Refused: {refusal}"),
             Plan::Nothing => String::new(),
@@ -448,7 +563,7 @@ impl Nodes {
                 None
             }
             Plan::NewFolder { app, role } => {
-                let ask = format!("{}'s {}", graph::app_name(&app), role_name(role));
+                let ask = format!("{}'s {}", graph::app_name(&app), role.name());
                 self.naming = Some(Naming { app, role, at: flight.at });
                 Some(ask)
             }
@@ -539,13 +654,6 @@ fn says(role: Role) -> (&'static str, &'static str) {
     }
 }
 
-fn role_name(role: Role) -> &'static str {
-    match role {
-        Role::Input => "input",
-        Role::Output => "output",
-    }
-}
-
 /// `zyme-files` on `folder`, as the desktop's launcher opens it: the one
 /// beside this executable (`/usr/bin` when installed, `target/debug` in
 /// development), or else wherever `PATH` finds it. Waited for on a thread of
@@ -604,11 +712,13 @@ fn flight_view(flight: &Flight) -> WireView {
         commands: curve.commands.into(),
         possible: false,
         replaced: false,
+        selected: false,
     }
 }
 
-/// `wire` as drawn; `replaced` while a wire in flight would replace it.
-fn wire_view(points: &[Point], wire: &Wire, replaced: bool) -> WireView {
+/// `wire` as drawn; `replaced` while a wire in flight would replace it,
+/// `selected` while it's picked.
+fn wire_view(points: &[Point], wire: &Wire, replaced: bool, selected: bool) -> WireView {
     let curve = layout::curve(points, wire.start(), wire.end());
     WireView {
         x: curve.at.x,
@@ -618,6 +728,7 @@ fn wire_view(points: &[Point], wire: &Wire, replaced: bool) -> WireView {
         commands: curve.commands.into(),
         possible: wire.possible,
         replaced,
+        selected,
     }
 }
 
@@ -665,8 +776,11 @@ fn main() -> Result<(), slint::PlatformError> {
     zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
     // And the windows' transparency, the same way (`zyme_app::transparency`).
     zyme_app::transparency::follow(&app, |app, opacity| app.global::<Theme>().set_windows_opacity(opacity));
-    let view =
-        Nodes::new(Config::open().map(Watch::new), installed::declared(), Positions::path(), std::env::home_dir());
+    // The declarations, read once: the graph's possible apps, and which
+    // apps take an input whose entry has none (unlinked) for the watch.
+    let declared = installed::declared();
+    let watch = Config::open().map(|config| Watch::declaring(config, declared.clone()));
+    let view = Nodes::new(watch, declared, Positions::path(), std::env::home_dir());
     app.set_node_width(layout::NODE_WIDTH);
     app.set_node_height(layout::NODE_HEIGHT);
     app.set_nodes(ModelRc::from(Rc::clone(&view.nodes)));
@@ -757,6 +871,32 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    let c = Rc::clone(&view);
+    let weak = app.as_weak();
+    app.on_canvas_clicked(move |x, y| {
+        c.borrow_mut().click(Point { x, y });
+        show_status(&weak, &c);
+    });
+    let c = Rc::clone(&view);
+    let weak = app.as_weak();
+    app.on_wire_menu(move |x, y| {
+        let open = c.borrow_mut().menu_at(Point { x, y });
+        show_status(&weak, &c);
+        open
+    });
+    let c = Rc::clone(&view);
+    let weak = app.as_weak();
+    app.on_remove_wire(move || {
+        c.borrow_mut().remove_selected();
+        show_status(&weak, &c);
+    });
+    let c = Rc::clone(&view);
+    let weak = app.as_weak();
+    app.on_deselect(move || {
+        c.borrow_mut().deselect();
+        show_status(&weak, &c);
+    });
+
     let timer = slint::Timer::default();
     let c = Rc::clone(&view);
     timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || c.borrow_mut().follow());
@@ -794,7 +934,7 @@ mod tests {
         /// Opened with `declared` installed.
         fn open_with(&self, declared: Vec<Declared>) -> Nodes {
             Nodes::new(
-                Some(Watch::new(self.config.clone())),
+                Some(Watch::declaring(self.config.clone(), declared.clone())),
                 declared,
                 Some(self.dir.join("config/zyme/nodes.json")),
                 Some(self.dir.clone()),
@@ -1004,7 +1144,7 @@ mod tests {
         // Shotgun's old input wire has gone.
         let entries = scratch.config.read().expect("io.json");
         assert_eq!(entries["shotgun"].input, Some(scratch.dir.join("Promise")));
-        assert_eq!(entries["shotgun"].output, scratch.dir.join("Shotgun"));
+        assert_eq!(entries["shotgun"].output, Some(scratch.dir.join("Shotgun")));
         assert_eq!(entries["promise"].input, Some(scratch.dir.join("Zyme")), "Promise is let be");
         assert_eq!(wires(&view), ["Zyme → Promise", "Promise → Promise", "Promise → Shotgun", "Shotgun → Shotgun"]);
         // Shotgun follows as it does any change: its own view of io.json.
@@ -1015,7 +1155,7 @@ mod tests {
         let zyme = NodeKey::Folder(scratch.dir.join("Zyme"));
         let to = middle(&view, &NodeKey::Folder(scratch.dir.join("Shotgun")));
         assert_eq!(draw_wire(&mut view, &app("promise"), true, to), None);
-        assert_eq!(scratch.config.read().expect("io.json")["promise"].output, scratch.dir.join("Shotgun"));
+        assert_eq!(scratch.config.read().expect("io.json")["promise"].output, Some(scratch.dir.join("Shotgun")));
         assert!(view.graph.nodes.iter().any(|node| node.key == zyme));
         let _ = fs::remove_dir_all(&scratch.dir);
     }
@@ -1038,7 +1178,7 @@ mod tests {
         assert_eq!(view.status, "Promise now saves into ~/Prints, not ~/Promise");
         let prints = scratch.dir.join("Prints");
         assert!(prints.is_dir(), "made in Home, beside ~/Zyme");
-        assert_eq!(scratch.config.read().expect("io.json")["promise"].output, prints);
+        assert_eq!(scratch.config.read().expect("io.json")["promise"].output, Some(prints.clone()));
         assert_eq!(wires(&view), ["Zyme → Promise", "Promise → Prints"]);
         // Put where the wire was let go of, its left port under the pointer.
         let key = NodeKey::Folder(prints);
@@ -1067,7 +1207,7 @@ mod tests {
         let entries = scratch.config.read().expect("io.json");
         assert_eq!(entries.keys().collect::<Vec<_>>(), ["promise"], "Viz stays possible");
         assert_eq!(entries["promise"].input, Some(scratch.dir.join("Viz")));
-        assert_eq!(entries["promise"].output, scratch.dir.join("Promise"), "its default output");
+        assert_eq!(entries["promise"].output, Some(scratch.dir.join("Promise")), "its default output");
         assert!(scratch.dir.join("Viz").is_dir(), "the folder it's wired to is made");
         assert!(!scratch.dir.join("Promise").exists(), "the other waits until Promise runs");
         assert!(!scratch.dir.join("Zyme").exists());
@@ -1163,7 +1303,7 @@ mod tests {
         let zyme = middle(&view, &NodeKey::Folder(scratch.dir.join("Zyme")));
         assert_eq!(draw_wire(&mut view, &app("promise"), true, zyme), None);
         let entries = scratch.config.read().expect("io.json");
-        assert_eq!(entries["promise"].output, scratch.dir.join("Zyme"));
+        assert_eq!(entries["promise"].output, Some(scratch.dir.join("Zyme")));
         assert_eq!(entries["promise"].input, Some(scratch.dir.join("Zyme")));
         assert_eq!(view.status, "Promise now saves into ~/Zyme, not ~/Promise");
         assert_eq!(wires(&view), ["Zyme → Promise", "Promise → Zyme"]);
@@ -1293,6 +1433,131 @@ mod tests {
         view.close();
         assert_eq!(scratch.open().camera, camera);
         assert_eq!(fs::read_to_string(scratch.config.file()).expect("io.json"), io);
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    /// The screen point a click lands on to pick `app`'s `role` wire: the
+    /// middle of its curve.
+    fn on_wire(view: &Nodes, app: &str, role: Role) -> Point {
+        let wire = view.graph.wires.iter().find(|wire| wire.app == app && wire.role == role).expect("the wire");
+        let (a, b) = (
+            layout::port_point(view.points[wire.from], Side::Right),
+            layout::port_point(view.points[wire.to], Side::Left),
+        );
+        view.camera.to_screen(Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 })
+    }
+
+    /// The issue's own case: Z's input wire picked and Deleted takes the
+    /// input out of Z's entry; Z started again doesn't put it back and its
+    /// draw has nothing; Z's input port wired to a folder sets it again.
+    #[test]
+    fn a_wire_removed_leaves_the_app_unlinked() {
+        let scratch = Scratch::new("remove");
+        let z = Declared { slug: "z".into(), input: true, output: true };
+        let _ = scratch.config.join("z", true);
+        let mut view = scratch.open_with(vec![z]);
+        assert_eq!(wires(&view), ["Zyme → Z", "Z → Z"]);
+
+        // A click on the wire picks it, drawn in ink.
+        view.click(on_wire(&view, "z", Role::Input));
+        let picked = view.selected_wire().expect("picked");
+        assert!(view.wires.row_data(picked).expect("wire").selected);
+        assert_eq!(view.wires.iter().filter(|wire| wire.selected).count(), 1);
+        assert_eq!(view.status, "Z's input wire: Delete or Backspace removes it");
+
+        // Delete: written at once, the output let be.
+        view.remove_selected();
+        let entries = scratch.config.read().expect("io.json");
+        assert_eq!(entries["z"].input, None);
+        assert_eq!(entries["z"].output, Some(scratch.dir.join("Z")));
+        assert_eq!(view.status, "Z no longer reads from ~/Zyme");
+        assert_eq!(wires(&view), ["Z → Z"], "~/Zyme has gone with its last wire");
+        // Its port is still there, free.
+        let row = view.nodes.row_data(index(&view, &app("z"))).expect("z");
+        assert!(row.inlet && !row.inlet_wired);
+        assert!(view.selected.is_none() && view.wires.iter().all(|wire| !wire.selected));
+
+        // Z started again doesn't put it back; its random draw has nothing.
+        let (z_io, error) = scratch.config.join("z", true);
+        assert!(error.is_none());
+        assert_eq!(z_io.input(), None, "Z says it has no input folder");
+        assert_eq!(scratch.config.read().expect("io.json")["z"].input, None);
+
+        // Wired again from its free port onto a folder.
+        let refs = scratch.dir.join("Refs");
+        let _ = scratch.config.join("other", true);
+        Watch::new(scratch.config.clone()).set("other", Role::Output, refs.clone()).expect("set");
+        view.follow();
+        let to = middle(&view, &NodeKey::Folder(refs.clone()));
+        assert_eq!(draw_wire(&mut view, &app("z"), false, to), None);
+        assert_eq!(scratch.config.read().expect("io.json")["z"].input, Some(refs));
+        assert_eq!(view.status, "Z now reads from ~/Refs");
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    #[test]
+    fn an_output_wire_removed_by_its_menu_and_set_again() {
+        let scratch = Scratch::new("remove-output");
+        let _ = scratch.config.join("promise", true);
+        let mut view = scratch.open();
+        // A right-click on the wire picks it and opens the menu; Remove wire.
+        assert!(view.menu_at(on_wire(&view, "promise", Role::Output)));
+        view.remove_selected();
+        assert_eq!(scratch.config.read().expect("io.json")["promise"].output, None);
+        assert_eq!(view.status, "Promise no longer saves into ~/Promise");
+        assert_eq!(wires(&view), ["Zyme → Promise"]);
+        let row = view.nodes.row_data(index(&view, &app("promise"))).expect("promise");
+        assert!(row.outlet && !row.outlet_wired, "its output port stays, free");
+
+        // Nothing to read from it now: an app → app wire is refused.
+        let _ = scratch.config.join("shotgun", true);
+        view.follow();
+        let shotgun = middle(&view, &app("shotgun"));
+        assert_eq!(draw_wire(&mut view, &app("promise"), true, shotgun), None);
+        assert_eq!(view.status, "Refused: that app saves into no folder");
+
+        // Its port dropped on empty space asks for a new folder, as always.
+        let empty = Point { x: shotgun.x + 600.0, y: shotgun.y + 300.0 };
+        assert_eq!(draw_wire(&mut view, &app("promise"), true, empty).as_deref(), Some("Promise's output"));
+        view.name_folder("Prints").expect("named");
+        assert_eq!(scratch.config.read().expect("io.json")["promise"].output, Some(scratch.dir.join("Prints")));
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    #[test]
+    fn a_click_off_every_wire_lets_go_and_a_possible_wire_cant_be_picked() {
+        let scratch = Scratch::new("pick");
+        let _ = scratch.config.join("promise", true);
+        let viz = Declared { slug: "viz".into(), input: false, output: true };
+        let mut view = scratch.open_with(vec![viz]);
+        let io = fs::read_to_string(scratch.config.file()).expect("io.json");
+
+        view.click(on_wire(&view, "promise", Role::Input));
+        assert!(view.selected.is_some());
+        // Escape, or a click on empty space, lets it go.
+        view.deselect();
+        assert!(view.selected.is_none());
+        view.click(on_wire(&view, "promise", Role::Input));
+        view.click(Point { x: -5000.0, y: -5000.0 });
+        assert!(view.selected.is_none() && view.wires.iter().all(|wire| !wire.selected));
+        // Delete with nothing picked does nothing.
+        view.remove_selected();
+
+        // Viz hasn't joined: its wire is what it would get, not written.
+        view.click(on_wire(&view, "viz", Role::Output));
+        assert!(view.selected.is_none());
+        assert_eq!(view.status, "Viz hasn't joined: there's no wire written to remove");
+        assert!(!view.menu_at(on_wire(&view, "viz", Role::Output)));
+        view.remove_selected();
+        assert_eq!(fs::read_to_string(scratch.config.file()).expect("io.json"), io);
+
+        // Picked, it stays picked when io.json changes around it.
+        view.click(on_wire(&view, "promise", Role::Input));
+        let _ = scratch.config.join("shotgun", true);
+        view.follow();
+        let picked = view.selected_wire().expect("still picked");
+        assert_eq!(view.graph.wires[picked].app, "promise");
+        assert!(view.wires.row_data(picked).expect("wire").selected);
         let _ = fs::remove_dir_all(&scratch.dir);
     }
 }

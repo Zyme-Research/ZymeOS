@@ -172,23 +172,25 @@ fn show_folders(app: &App, review: &Review) {
     };
     let folders = io.folders();
     let input = io.input();
-    app.set_input_folder(folders.input.as_deref().map(pretty).unwrap_or_default().into());
+    // An input or output unlinked in Nodes reads as not set (17 November
+    // 2026), and Choose… sets it again.
+    app.set_input_folder(folders.input.as_deref().map_or_else(|| "not set".to_owned(), pretty).into());
     app.set_input_note(match &input {
         Some(zyme_io::Input { folder, missing: Some(_) }) => format!("Missing: drawing from {}", pretty(folder)).into(),
+        None if io.takes_input() => "Not set: Import has nothing to draw from.".into(),
         _ => SharedString::new(),
     });
-    app.set_draws_from(input.map(|input| pretty(&input.folder)).unwrap_or_default().into());
-    app.set_output_folder(pretty(&folders.output).into());
-    let there = folders.output.is_dir();
-    app.set_output_alarm(!there);
-    app.set_output_note(
-        if there {
-            "Export writes the cutouts here, unless a library is chosen."
-        } else {
-            "Missing: Export makes it again."
-        }
-        .into(),
+    app.set_draws_from(
+        input.map_or_else(|| "an input folder, once one is set".to_owned(), |input| pretty(&input.folder)).into(),
     );
+    app.set_output_folder(folders.output.as_deref().map_or_else(|| "not set".to_owned(), pretty).into());
+    let (alarm, note) = match &folders.output {
+        Some(output) if output.is_dir() => (false, "Export writes the cutouts here, unless a library is chosen."),
+        Some(_) => (true, "Missing: Export makes it again."),
+        None => (true, "Not set: Export writes into the home folder, unless a library is chosen."),
+    };
+    app.set_output_alarm(alarm);
+    app.set_output_note(note.into());
 }
 
 type Shared = Rc<RefCell<Window>>;

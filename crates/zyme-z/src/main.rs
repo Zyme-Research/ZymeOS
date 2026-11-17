@@ -1564,9 +1564,10 @@ impl Studio {
             return None;
         };
         // The output folder as set, made if it's missing: never the home
-        // folder `AppIo::output` falls back to for a save dialog.
+        // folder `AppIo::output` falls back to for a save dialog. Unlinked,
+        // it's Home, where Save opens too.
         io.refresh();
-        let folder = io.folders().output.clone();
+        let folder = io.export_folder();
         self.exporting = true;
         self.status = format!("Exporting {name}…");
         Some(export::Job { what, folder, name, stamp })

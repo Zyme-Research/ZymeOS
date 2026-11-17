@@ -12,13 +12,25 @@
 //! ```
 //!
 //! An app with no image input has no `input` key. Each app adds its entry,
-//! at the defaults, the first time it runs ([`Config::join`]): `~/Zyme` in,
+//! at the defaults, the first time it runs ([`Config::join`]), and only
+//! then: `~/Zyme` in,
 //! `~/<App>` out, in Home beside `~/Zyme` (`decisions-log.md`, 12 November
 //! 2026; `~/Zyme/<App>` from 3 November). Only the defaults moved: an entry
 //! already in the file, under `~/Zyme` or anywhere, is kept as it is, and
 //! no folder is moved. An input left at
 //! the old default, `~/Zyme/Default`, reads as `~/Zyme` and is written so
 //! with the next change; the folder itself is let be.
+//!
+//! Either folder can be taken out of an entry ([`Watch::unset`], Nodes'
+//! wire removed; `decisions-log.md`, 17 November 2026): the app is then
+//! unlinked for that role, exactly as if none had been chosen. A missing
+//! `input` or `output` key says nothing about what the app takes: that is
+//! its declaration (what it passes to [`Config::join`], and its `.desktop`
+//! file's `X-Zyme-Input` for a view that can't ask it, [`Watch::takes`]).
+//! An unlinked input draws nothing ([`AppIo::input`] is `None`); an
+//! unlinked output saves from Home ([`AppIo::output`]). An entry written
+//! before this with no input for an app that takes one reads the same way,
+//! unlinked: the file can't tell the two apart.
 //!
 //! Every write reads the file afresh, changes one entry (or, for a rename,
 //! the entries that point into the renamed folder) and replaces the file in
@@ -34,15 +46,19 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::installed::{self, Declared};
+
 /// One app's folders, as stored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Folders {
-    /// Where its random draw comes from. Absent for an app with no image input.
+    /// Where its random draw comes from. Absent for an app with no image
+    /// input, or one whose input was unlinked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<PathBuf>,
     /// Where Save and Save As open by default. Nothing is written there on
-    /// the app's own.
-    pub output: PathBuf,
+    /// the app's own. Absent when its wire was removed: Save opens in Home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<PathBuf>,
 }
 
 /// The whole file: app slug → its folders. Sorted, so the file reads the
@@ -99,7 +115,7 @@ impl Config {
     /// leaves only the shapes.
     pub fn skipped(&self) -> Vec<PathBuf> {
         let mut skipped: Vec<PathBuf> =
-            self.read().unwrap_or_default().into_values().map(|folders| folders.output).collect();
+            self.read().unwrap_or_default().into_values().filter_map(|folders| folders.output).collect();
         skipped.push(self.home.join(crate::SHAPES));
         skipped.sort();
         skipped.dedup();
@@ -108,7 +124,7 @@ impl Config {
 
     /// An app's entry at the defaults.
     pub fn defaults(&self, slug: &str, takes_input: bool) -> Folders {
-        Folders { input: takes_input.then(|| self.default_input()), output: self.default_output(slug) }
+        Folders { input: takes_input.then(|| self.default_input()), output: Some(self.default_output(slug)) }
     }
 
     /// Every entry. A file that isn't there yet holds none; one that can't
@@ -171,24 +187,25 @@ impl Config {
     }
 
     /// The app `slug` joins: its entry is added at the defaults if it has
-    /// none (an input added if it takes one and has none), and the default
-    /// folders are made if they're missing. A file that can't be read
-    /// leaves the app on the defaults, unwritten, and is the error.
+    /// none, and the default folders are made if they're missing. An entry
+    /// already there is kept as it is, a folder taken out of it included
+    /// (17 November 2026; before, a missing input was put back on every
+    /// start). `takes_input` is the app's declaration. A file that can't be
+    /// read leaves the app on the defaults, unwritten, and is the error.
     pub fn join(&self, slug: &str, takes_input: bool) -> (AppIo, Option<io::Error>) {
         let defaults = self.defaults(slug, takes_input);
         let joined = self.change(|entries| {
-            let entry = entries.entry(slug.to_owned()).or_insert_with(|| defaults.clone());
-            if takes_input && entry.input.is_none() {
-                entry.input = defaults.input.clone();
-            }
+            entries.entry(slug.to_owned()).or_insert_with(|| defaults.clone());
         });
-        let mut app = AppIo { config: self.clone(), slug: slug.to_owned(), folders: defaults, stamp: None };
+        let mut app =
+            AppIo { config: self.clone(), slug: slug.to_owned(), takes_input, folders: defaults, stamp: None };
         let error = joined.err().or_else(|| app.reload().err());
         // The fallback input always exists; a default output is made, a
         // chosen one is let be.
         let mut made = vec![self.default_input()];
-        if app.folders.output == self.default_output(slug) {
-            made.push(app.folders.output.clone());
+        let default_output = self.default_output(slug);
+        if app.folders.output.as_ref() == Some(&default_output) {
+            made.push(default_output);
         }
         let error = error.or_else(|| made.iter().find_map(|dir| fs::create_dir_all(dir).err()));
         (app, error)
@@ -203,7 +220,7 @@ impl Config {
         }
         self.change(|entries| {
             for folders in entries.values_mut() {
-                for path in folders.input.iter_mut().chain(std::iter::once(&mut folders.output)) {
+                for path in folders.input.iter_mut().chain(folders.output.iter_mut()) {
                     if let Ok(rest) = path.strip_prefix(from) {
                         *path = if rest.as_os_str().is_empty() { to.to_owned() } else { to.join(rest) };
                     }
@@ -249,6 +266,9 @@ pub struct Input {
 pub struct AppIo {
     config: Config,
     slug: String,
+    /// What the app declared on joining: whether it draws from an input,
+    /// set or not.
+    takes_input: bool,
     folders: Folders,
     stamp: Option<Stamp>,
 }
@@ -261,6 +281,13 @@ impl AppIo {
 
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Whether the app draws from an input, as it declared on joining:
+    /// true for one whose input is unlinked too, so its settings show the
+    /// input as not set rather than not at all.
+    pub fn takes_input(&self) -> bool {
+        self.takes_input
     }
 
     /// Re-reads the file if it changed since it was last read. Returns
@@ -277,6 +304,8 @@ impl AppIo {
 
     fn reload(&mut self) -> io::Result<()> {
         self.stamp = stamp(&self.config.file);
+        // An entry gone from the file (taken out by hand) leaves the app on
+        // what it last read.
         if let Some(folders) = self.config.read()?.remove(&self.slug) {
             self.folders = folders;
         }
@@ -286,7 +315,7 @@ impl AppIo {
     /// Where to draw from now: the input folder, or `~/Zyme` (made
     /// if it's missing) when the chosen one is missing. The setting is
     /// kept, so it comes back with the folder. `None` for an app with no
-    /// input.
+    /// input, and for one whose input is unlinked: it draws nothing.
     pub fn input(&self) -> Option<Input> {
         let chosen = self.folders.input.as_ref()?;
         if chosen.is_dir() {
@@ -299,13 +328,19 @@ impl AppIo {
     }
 
     /// Where Save opens: the output folder, or the home folder when it's
-    /// missing.
+    /// missing or unlinked.
     pub fn output(&self) -> PathBuf {
-        let output = &self.folders.output;
-        if output.is_dir() {
-            return output.clone();
+        match &self.folders.output {
+            Some(output) if output.is_dir() => output.clone(),
+            output => std::env::home_dir().or_else(|| output.clone()).unwrap_or_else(|| self.config.home.clone()),
         }
-        std::env::home_dir().unwrap_or_else(|| output.clone())
+    }
+
+    /// Where an export writes: the output folder as set, whether or not
+    /// it's there (the export makes it again), or Home when it's unlinked,
+    /// as Save opens there.
+    pub fn export_folder(&self) -> PathBuf {
+        self.folders.output.clone().unwrap_or_else(|| self.output())
     }
 
     pub fn set_input(&mut self, folder: PathBuf) -> io::Result<()> {
@@ -313,7 +348,7 @@ impl AppIo {
     }
 
     pub fn set_output(&mut self, folder: PathBuf) -> io::Result<()> {
-        self.set(|folders| folders.output = folder)
+        self.set(|folders| folders.output = Some(folder))
     }
 
     /// Changes this app's entry, and only it, in the file.
@@ -339,6 +374,9 @@ pub struct Watch {
     config: Config,
     entries: Entries,
     stamp: Option<Stamp>,
+    /// The installed apps' declarations: which take an input, whether or
+    /// not their entry has one now.
+    declared: Vec<Declared>,
 }
 
 /// Which of an app's folders.
@@ -348,11 +386,28 @@ pub enum Role {
     Output,
 }
 
+impl Role {
+    /// "input" or "output", as messages say it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Input => "input",
+            Role::Output => "output",
+        }
+    }
+}
+
 impl Watch {
-    /// Reads the file now. One that's missing or can't be read shows no
-    /// entries until it can.
+    /// Reads the file now, and the installed apps' declarations
+    /// ([`installed::declared`]). A file that's missing or can't be read
+    /// shows no entries until it can.
     pub fn new(config: Config) -> Watch {
-        let mut watch = Watch { config, entries: Entries::new(), stamp: None };
+        Watch::declaring(config, installed::declared())
+    }
+
+    /// As [`Watch::new`], with the declarations given: Nodes reads them
+    /// once itself, and tests name their own.
+    pub fn declaring(config: Config, declared: Vec<Declared>) -> Watch {
+        let mut watch = Watch { config, entries: Entries::new(), stamp: None, declared };
         watch.reload();
         watch
     }
@@ -387,26 +442,64 @@ impl Watch {
         }
     }
 
+    /// Whether app `slug` has a `role` to set, linked or not: an output
+    /// for every app in the file (joining always gives one), an input for
+    /// one whose entry has an input or whose `.desktop` file declares one
+    /// (an unlinked input is still the app's). Never for an app with no
+    /// entry: only the app itself joins.
+    pub fn takes(&self, slug: &str, role: Role) -> bool {
+        let Some(folders) = self.entries.get(slug) else { return false };
+        match role {
+            Role::Input => folders.input.is_some() || self.declared.iter().any(|app| app.slug == slug && app.input),
+            Role::Output => true,
+        }
+    }
+
     /// Points app `slug`'s input or output at `folder`, and changes nothing
-    /// else. An app with no entry, or an input for an app with none, is
-    /// refused: only the app itself says what it takes.
+    /// else; an unlinked one is linked again. An app with no entry, or an
+    /// input for an app that takes none ([`Watch::takes`]), is refused:
+    /// only the app itself says what it takes.
     pub fn set(&mut self, slug: &str, role: Role, folder: PathBuf) -> io::Result<()> {
+        let takes_input = self.takes(slug, Role::Input);
         let mut found = false;
         self.config.change(|entries| {
             let Some(folders) = entries.get_mut(slug) else { return };
             match role {
-                Role::Input if folders.input.is_some() => folders.input = Some(folder),
+                Role::Input if folders.input.is_some() || takes_input => folders.input = Some(folder),
                 Role::Input => return,
-                Role::Output => folders.output = folder,
+                Role::Output => folders.output = Some(folder),
             }
             found = true;
         })?;
         if !found {
-            let role = match role {
-                Role::Input => "input",
-                Role::Output => "output",
-            };
-            return Err(io::Error::new(io::ErrorKind::NotFound, format!("{slug} has no {role} folder to set")));
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{slug} has no {} folder to set", role.name()),
+            ));
+        }
+        self.reload();
+        Ok(())
+    }
+
+    /// Takes app `slug`'s input or output out of its entry: the app is
+    /// unlinked for that role, as if none had been chosen, and changes
+    /// nothing else (Nodes' wire removed). An app with no entry has
+    /// nothing written to take out, and is refused.
+    pub fn unset(&mut self, slug: &str, role: Role) -> io::Result<()> {
+        let mut found = false;
+        self.config.change(|entries| {
+            let Some(folders) = entries.get_mut(slug) else { return };
+            match role {
+                Role::Input => folders.input = None,
+                Role::Output => folders.output = None,
+            }
+            found = true;
+        })?;
+        if !found {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{slug} isn't in {}", self.config.file.display()),
+            ));
         }
         self.reload();
         Ok(())
@@ -434,7 +527,7 @@ mod tests {
     fn a_new_app_gets_the_defaults_and_its_folders() {
         let (config, dir) = scratch("defaults");
         let app = joined(&config, "promise", true);
-        let expected = Folders { input: Some(dir.join("Zyme")), output: dir.join("Promise") };
+        let expected = Folders { input: Some(dir.join("Zyme")), output: Some(dir.join("Promise")) };
         assert_eq!(app.folders(), &expected);
         assert_eq!(config.read().expect("read").get("promise"), Some(&expected));
         assert!(dir.join("Zyme").is_dir());
@@ -461,6 +554,76 @@ mod tests {
     }
 
     #[test]
+    fn an_unlinked_input_stays_unlinked_and_draws_nothing() {
+        let (config, dir) = scratch("unlinked-input");
+        joined(&config, "z", true);
+        let mut watch = Watch::declaring(config.clone(), Vec::new());
+        watch.unset("z", Role::Input).expect("unset");
+        let text = fs::read_to_string(config.file()).expect("file");
+        let json: serde_json::Value = serde_json::from_str(&text).expect("json");
+        assert!(json["z"].get("input").is_none(), "taken out of the entry");
+        assert_eq!(json["z"]["output"], dir.join("Z").to_string_lossy().as_ref(), "the output is let be");
+
+        // Started again: the join doesn't put it back.
+        let mut z = joined(&config, "z", true);
+        assert_eq!(z.folders().input, None);
+        assert!(z.takes_input(), "still an app that takes one");
+        assert_eq!(z.input(), None, "nothing to draw from");
+        assert_eq!(config.read().expect("read")["z"].input, None);
+
+        // Set again from its own settings.
+        z.set_input(dir.join("Zyme")).expect("set");
+        assert_eq!(config.read().expect("read")["z"].input, Some(dir.join("Zyme")));
+    }
+
+    #[test]
+    fn an_unlinked_output_saves_from_home_and_can_be_set_again() {
+        let (config, dir) = scratch("unlinked-output");
+        let mut promise = joined(&config, "promise", true);
+        let mut watch = Watch::declaring(config.clone(), Vec::new());
+        watch.unset("promise", Role::Output).expect("unset");
+        assert!(promise.refresh());
+        assert_eq!(promise.folders().output, None);
+        assert_eq!(Some(promise.output()), std::env::home_dir(), "Save opens in Home");
+        assert_eq!(Some(promise.export_folder()), std::env::home_dir());
+        assert_eq!(promise.folders().input, Some(dir.join("Zyme")), "the input is let be");
+        assert!(!config.skipped().contains(&dir.join("Promise")), "no output, nothing skipped for it");
+
+        // Joining again keeps it unlinked; no default output is made.
+        fs::remove_dir_all(dir.join("Promise")).expect("remove");
+        let again = joined(&config, "promise", true);
+        assert_eq!(again.folders().output, None);
+        assert!(!dir.join("Promise").exists());
+
+        // Linked again, from Files' or Nodes' side.
+        assert!(watch.takes("promise", Role::Output));
+        watch.set("promise", Role::Output, dir.join("Prints")).expect("set");
+        assert!(promise.refresh());
+        assert_eq!(promise.folders().output, Some(dir.join("Prints")));
+        assert_eq!(promise.export_folder(), dir.join("Prints"));
+    }
+
+    #[test]
+    fn an_unlinked_input_is_set_again_through_its_declaration() {
+        let (config, dir) = scratch("relink");
+        joined(&config, "z", true);
+        let declared = vec![Declared { slug: "z".into(), input: true, output: true }];
+        let mut watch = Watch::declaring(config.clone(), declared);
+        watch.unset("z", Role::Input).expect("unset");
+        assert!(watch.takes("z", Role::Input), "declared, though its entry has none");
+        watch.set("z", Role::Input, dir.join("Refs")).expect("set again");
+        assert_eq!(config.read().expect("read")["z"].input, Some(dir.join("Refs")));
+
+        // Without the declaration, the file alone can't say it takes one.
+        let mut blind = Watch::declaring(config.clone(), Vec::new());
+        blind.unset("z", Role::Input).expect("unset");
+        assert!(!blind.takes("z", Role::Input));
+        assert!(blind.set("z", Role::Input, dir.join("Refs")).is_err());
+        // Nothing to take out of an app with no entry.
+        assert!(blind.unset("nobody", Role::Output).is_err());
+    }
+
+    #[test]
     fn a_write_changes_one_entry_and_keeps_the_others() {
         let (config, dir) = scratch("entries");
         let mut promise = joined(&config, "promise", true);
@@ -469,7 +632,7 @@ mod tests {
         // Promise's view is stale; its write must not undo the other's.
         promise.set_input(dir.join("refs")).expect("promise");
         let entries = config.read().expect("read");
-        assert_eq!(entries["other"].output, dir.join("elsewhere"));
+        assert_eq!(entries["other"].output, Some(dir.join("elsewhere")));
         assert_eq!(entries["promise"].input, Some(dir.join("refs")));
         assert_eq!(entries.len(), 2);
         // Replaced whole: nothing left beside it.
@@ -501,8 +664,8 @@ mod tests {
         let entries = config.read().expect("read");
         assert_eq!(entries["promise"].input, Some(dir.join("Zyme/Old/Refs/faces")));
         assert_eq!(entries["other"].input, Some(dir.join("Zyme/Old/Refs")));
-        assert_eq!(entries["other"].output, dir.join("Zyme/Refsy"), "a name that only starts the same stays");
-        assert_eq!(entries["promise"].output, dir.join("Promise"));
+        assert_eq!(entries["other"].output, Some(dir.join("Zyme/Refsy")), "a name that only starts the same stays");
+        assert_eq!(entries["promise"].output, Some(dir.join("Promise")));
         assert!(!config.follow_rename(&dir.join("unrelated"), &dir.join("x")).expect("follow"));
 
         // No file: a rename writes none.
@@ -554,9 +717,9 @@ mod tests {
         watch.set("promise", Role::Input, dir.join("Zyme/Refs")).expect("set");
         assert!(promise.refresh());
         assert_eq!(promise.folders().input, Some(dir.join("Zyme/Refs")));
-        assert_eq!(promise.folders().output, dir.join("Promise"));
+        assert_eq!(promise.folders().output, Some(dir.join("Promise")));
         watch.set("outputs-only", Role::Output, dir.join("Zyme/Out")).expect("set");
-        assert_eq!(config.read().expect("read")["outputs-only"].output, dir.join("Zyme/Out"));
+        assert_eq!(config.read().expect("read")["outputs-only"].output, Some(dir.join("Zyme/Out")));
 
         // Only the app says what it takes; an unknown app is refused.
         assert!(watch.set("outputs-only", Role::Input, dir.join("x")).is_err());
@@ -583,7 +746,7 @@ mod tests {
         let old = dir.join("Zyme/Promise");
         fs::create_dir_all(old.join("made")).expect("old output");
         fs::write(old.join("made/a.png"), b"").expect("a picture");
-        let stored = Folders { input: Some(dir.join("Zyme")), output: old.clone() };
+        let stored = Folders { input: Some(dir.join("Zyme")), output: Some(old.clone()) };
         fs::create_dir_all(config.file().parent().expect("dir")).expect("dir");
         fs::write(
             config.file(),
@@ -598,7 +761,7 @@ mod tests {
         assert!(!dir.join("Promise").exists(), "no default is made beside a chosen one");
         // A new app still gets the new default, and the walk skips both.
         joined(&config, "z", true);
-        assert_eq!(config.read().expect("read")["z"].output, dir.join("Z"));
+        assert_eq!(config.read().expect("read")["z"].output, Some(dir.join("Z")));
         assert_eq!(config.skipped(), [dir.join("Z"), old, dir.join("Zyme/shapes")]);
     }
 
@@ -607,13 +770,13 @@ mod tests {
         let (config, dir) = scratch("old-default");
         let old = dir.join("Zyme/Default");
         fs::create_dir_all(&old).expect("old folder");
-        let stored = Folders { input: Some(old.clone()), output: dir.join("Zyme/promise_output") };
+        let stored = Folders { input: Some(old.clone()), output: Some(dir.join("Zyme/promise_output")) };
         fs::create_dir_all(config.file().parent().expect("dir")).expect("dir");
         fs::write(config.file(), serde_json::to_vec(&Entries::from([("promise".to_owned(), stored)])).expect("json"))
             .expect("write");
         let read = &config.read().expect("read")["promise"];
         assert_eq!(read.input, Some(dir.join("Zyme")));
-        assert_eq!(read.output, dir.join("Zyme/promise_output"), "outputs aren't changed");
+        assert_eq!(read.output, Some(dir.join("Zyme/promise_output")), "outputs aren't changed");
         // Joining writes it so; the folder stays, and so does anything else.
         let app = joined(&config, "promise", true);
         assert_eq!(app.folders().input, Some(dir.join("Zyme")));

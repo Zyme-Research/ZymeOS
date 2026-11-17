@@ -10,10 +10,12 @@
 // coordinates through it (`zoom`, `pan-x`, `pan-y`), so a pan or a zoom
 // touches no model. Along the bottom, the status line: what a port does
 // while it's hovered, what a wire in flight would do, what one let go of did.
+// A click off every node reports where it was: Rust picks the wire there,
+// drawn in ink, which Delete, Backspace or its right-click menu removes.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZField, ZMenuBar } from "@zyme/controls.slint";
+import { ZButton, ZField, ZMenu, ZMenuBar } from "@zyme/controls.slint";
 
 // A node, at its place in the graph (before the camera).
 export struct NodeView {
@@ -57,6 +59,8 @@ export struct WireView {
     // The wire one in flight would replace (an app has one input and one
     // output): in the line colour too, until it's let go of.
     replaced: bool,
+    // Picked by a click, to be removed: in ink.
+    selected: bool,
 }
 
 // A port: a small hollow circle on a node's edge, and a hit target of its
@@ -287,6 +291,10 @@ export component App inherits AppWindow {
     property <bool> handing;
     property <length> hand-press-x;
     property <length> hand-press-y;
+    // Where the left button went down on empty space, in the canvas: let go
+    // of near there, it was a click, not a pan.
+    property <length> click-x;
+    property <length> click-y;
 
     callback node-dragged(index: int, dx: length, dy: length);
     callback node-dropped(index: int);
@@ -298,6 +306,14 @@ export component App inherits AppWindow {
     callback wire-dropped();
     callback name-accepted(string);
     callback name-cancelled();
+    // A click off every node, at (x, y) in the canvas: Rust picks the wire
+    // there, or lets the picked one go. A right-click there asks whether a
+    // wire is under it, picking it, to open its menu.
+    callback canvas-clicked(x: float, y: float);
+    callback wire-menu(x: float, y: float) -> bool;
+    // Delete, Backspace or Remove wire; Escape lets the picked wire go.
+    callback remove-wire();
+    callback deselect();
     callback rearrange();
     // The view: the `0` key or View ▸ Fit, the `1` key or View ▸ Actual
     // size, a wheel step at (x, y) by (dx, dy) with Ctrl/Cmd or Shift held,
@@ -353,6 +369,14 @@ export component App inherits AppWindow {
             }
             if event.text == "1" {
                 root.actual-size();
+                return accept;
+            }
+            if event.text == Key.Delete || event.text == Key.Backspace {
+                root.remove-wire();
+                return accept;
+            }
+            if event.text == Key.Escape {
+                root.deselect();
                 return accept;
             }
             reject
@@ -463,9 +487,25 @@ export component App inherits AppWindow {
                                     if root.naming == "" {
                                         keys.focus();
                                     }
+                                    if event.button == PointerEventButton.left {
+                                        root.click-x = self.mouse-x;
+                                        root.click-y = self.mouse-y;
+                                    }
                                     root.hand-down(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                                 } else if event.kind == PointerEventKind.up {
                                     root.hand-up();
+                                    // Let go of where it was pressed: a click,
+                                    // which picks a wire or lets one go.
+                                    if event.button == PointerEventButton.left && abs(self.mouse-x - root.click-x) < 4px && abs(self.mouse-y - root.click-y) < 4px {
+                                        root.canvas-clicked(self.mouse-x / 1px, self.mouse-y / 1px);
+                                    }
+                                }
+                            } else if event.button == PointerEventButton.right && event.kind == PointerEventKind.down {
+                                if root.naming == "" {
+                                    keys.focus();
+                                }
+                                if root.wire-menu(self.mouse-x / 1px, self.mouse-y / 1px) {
+                                    wire-menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                                 }
                             }
                         }
@@ -490,7 +530,7 @@ export component App inherits AppWindow {
                         viewbox-width: wire.width / 1px;
                         viewbox-height: wire.height / 1px;
                         commands: wire.commands;
-                        stroke: wire.possible || wire.replaced ? Theme.line : Theme.muted;
+                        stroke: wire.selected ? Theme.ink : wire.possible || wire.replaced ? Theme.line : Theme.muted;
                         stroke-width: Theme.hairline;
                     }
 
@@ -573,6 +613,21 @@ export component App inherits AppWindow {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+            }
+        }
+    }
+
+    // A picked wire's right-click menu: over everything, filling the window.
+    wire-menu := ZMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: [{ id: "remove-wire", label: "Remove wire", enabled: true }];
+        closed => { keys.focus(); }
+        chosen(id) => {
+            if id == "remove-wire" {
+                root.remove-wire();
             }
         }
     }

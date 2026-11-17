@@ -190,10 +190,7 @@ pub fn curve(points: &[Point], start: Port, end: Port) -> Curve {
 /// The curve leaving `from` rightwards and arriving at `to` from the left:
 /// between two ports, or a wire in flight between a port and the pointer.
 pub fn curve_between(from: Point, to: Point) -> Curve {
-    // Bends at least a little even when the ends are close or the wire runs
-    // backwards (a broken cycle, or a node dragged past another).
-    let pull = ((to.x - from.x).abs() / 2.0).max(48.0);
-    let ends = [from, Point { x: from.x + pull, y: from.y }, Point { x: to.x - pull, y: to.y }, to];
+    let ends = controls(from, to);
     // A cubic stays inside its four points; a pixel more for the stroke.
     let left = ends.iter().map(|p| p.x).fold(f32::INFINITY, f32::min) - 1.0;
     let top = ends.iter().map(|p| p.y).fold(f32::INFINITY, f32::min) - 1.0;
@@ -209,6 +206,48 @@ pub fn curve_between(from: Point, to: Point) -> Curve {
             a.0, a.1, b.0, b.1, c.0, c.1, d.0, d.1
         ),
     }
+}
+
+/// The cubic's four points from `from` to `to`, leaving and arriving level.
+fn controls(from: Point, to: Point) -> [Point; 4] {
+    // Bends at least a little even when the ends are close or the wire runs
+    // backwards (a broken cycle, or a node dragged past another).
+    let pull = ((to.x - from.x).abs() / 2.0).max(48.0);
+    [from, Point { x: from.x + pull, y: from.y }, Point { x: to.x - pull, y: to.y }, to]
+}
+
+/// How far a click may land from a wire, on the screen, and still pick it:
+/// a hairline is too thin to hit exactly.
+pub const WIRE_REACH: f32 = 6.0;
+
+/// How far `at` is from the wire between `start` and `end` on nodes placed
+/// at `points`, in graph pixels: the cubic walked as 32 straight steps,
+/// which a hairline at any zoom can't tell from the curve.
+pub fn wire_distance(points: &[Point], start: Port, end: Port, at: Point) -> f32 {
+    let [a, b, c, d] = controls(port_point(points[start.node], start.side), port_point(points[end.node], end.side));
+    let along = |t: f32| {
+        let u = 1.0 - t;
+        let (w0, w1, w2, w3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+        Point { x: w0 * a.x + w1 * b.x + w2 * c.x + w3 * d.x, y: w0 * a.y + w1 * b.y + w2 * c.y + w3 * d.y }
+    };
+    const STEPS: u16 = 32;
+    let mut nearest = f32::INFINITY;
+    let mut last = a;
+    for step in 1..=STEPS {
+        let next = along(f32::from(step) / f32::from(STEPS));
+        nearest = nearest.min(segment_distance(last, next, at));
+        last = next;
+    }
+    nearest
+}
+
+/// How far `at` is from the straight segment `a`–`b`.
+fn segment_distance(a: Point, b: Point, at: Point) -> f32 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let length = dx * dx + dy * dy;
+    let t = if length > 0.0 { (((at.x - a.x) * dx + (at.y - a.y) * dy) / length).clamp(0.0, 1.0) } else { 0.0 };
+    let (x, y) = (a.x + t * dx - at.x, a.y + t * dy - at.y);
+    (x * x + y * y).sqrt()
 }
 
 #[cfg(test)]
@@ -316,5 +355,22 @@ mod tests {
         assert_eq!(curve.height, 102.0);
         assert!(curve.commands.starts_with("M 1.0 1.0 C "), "{}", curve.commands);
         assert!(curve.commands.ends_with(&format!("{:.1} 101.0", 300.0 - NODE_WIDTH + 1.0)), "{}", curve.commands);
+    }
+
+    #[test]
+    fn a_click_near_a_wire_is_measured_along_its_curve() {
+        let points = [Point { x: 0.0, y: 0.0 }, Point { x: 400.0, y: 200.0 }];
+        let (start, end) = (Port { node: 0, side: Side::Right }, Port { node: 1, side: Side::Left });
+        let (a, b) = (port_point(points[0], Side::Right), port_point(points[1], Side::Left));
+        // Its ends and its middle are on it; the middle of the straight
+        // line between the ends is too, the curve being symmetrical.
+        for on in [a, b, Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 }] {
+            assert!(wire_distance(&points, start, end, on) < 0.5, "{on:?}");
+        }
+        // Leaving level: just past the start, it's still at the port's height.
+        let level = Point { x: a.x + 10.0, y: a.y + WIRE_REACH - 1.0 };
+        assert!(wire_distance(&points, start, end, level) < WIRE_REACH);
+        // Off to the side: far.
+        assert!(wire_distance(&points, start, end, Point { x: a.x + 10.0, y: a.y + 60.0 }) > WIRE_REACH);
     }
 }

@@ -1546,7 +1546,7 @@ mod tests {
         let mut roles = Entries::new();
         roles.insert(
             "promise".to_owned(),
-            zyme_io::config::Folders { input: Some(input.clone()), output: dir.join("out") },
+            zyme_io::config::Folders { input: Some(input.clone()), output: Some(dir.join("out")) },
         );
         let asked = std::cell::Cell::new(0);
         let entry_of = |icons: &mut Icons, path: &Path| {

@@ -118,7 +118,7 @@ fn output(options: &Options) -> Result<PathBuf, String> {
     if let Some(e) = error {
         eprintln!("zyme-matte: io.json: {e}");
     }
-    Ok(io.folders().output.clone())
+    Ok(io.export_folder())
 }
 
 fn main() -> ExitCode {
