@@ -12,6 +12,15 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [267] #466 — Docs: Promise's constraint is forward motion, not fewer features (2026-11-17)
+What: Records the author's ruling: Promise's constraint is forward motion (commitment, no going backwards), not the removal of features. Copy and Paste aren't against it; only undoing a paste would be. No code changes. Closes #466.
+Where: fix/267-promise-forward-motion
+Choices:
+- The principle is [decided]; Copy and Paste of Promise's own pixels is a leaning in §3, since nothing is built.
+- "No Copy; Paste only from Files" stays in §2 marked "as built, not as intended", so the piece file still describes the app.
+- The old reason for No Copy (a copy before a risky gesture is a way back) is kept as the thing to weigh, not dropped.
+Files: apps/promise.md, decisions-log.md
+
 ## [266] #447 — Files and desktop: Show documentation for Zyme's kinds of file (2026-11-17)
 What: Right-click a `.zyme` piece, a Viz board, a `.zb` brush, an input or output folder or a cutout library, in Files or on the desktop: **Show documentation**, last under a line, opens Docs at `files/<kind>`. Five new `files/` pages, linked from `files/index`. Closes #447.
 Where: fix/266-files-show-documentation

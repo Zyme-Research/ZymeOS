@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-11-17 — Promise's constraint is forward motion
+
+*The author's ruling of 17 November 2026 ([267], #466), after [250] narrowed "No Copy, no Paste". No code changes.*
+
+- **[decided]** **The constraint that matters in Promise is forward motion: commitment, no going backwards.** A rule that only removes a feature, with no bearing on going back, is a constraint for constraint's sake. *Some of the rebuild's rules leaked in that way, without direction on which constraints matter.* Promise's design should look for meaningful ways to engage with commitment to a destructive, forward-moving workflow.
+- **[leaning]** **Copy and Paste are not against Promise;** only undoing a paste would be. "No Copy; Paste only from Files" stays as built until an issue takes it up (`apps/promise.md` §3).
+
+---
+
 ## 2026-11-17 — Promise pastes a picture copied in Files
 
 *The author's ruling in [250] (#431, approved): a picture copied in Files or on the desktop pastes into Z, Promise and Viz. Built by [250].*
