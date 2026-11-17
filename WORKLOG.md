@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [246] #427 — Z and Promise: brushes work when the stroke starts outside the picture's bounds (2026-11-17)
+What: A brush stroke only spends a use and leaves the piece unsaved once a dab reaches the layer's bounds as the press found them (`Canvas::touched`). Tests show every brush pressed off the picture works from where it crosses in, in `zyme-canvas` and in Promise. Closes #427.
+Where: fix/246-stroke-from-outside
+Choices:
+- Could not reproduce the reported fault. A stroke pressed off the layer and dragged on already erased in `zyme-canvas`, in Z's studio through `pointer_down`, and in Z's window driven headless. Promise shares the same code and shows the same. What was wrong was that a stroke that never reached the picture still spent a use and marked the piece unsaved. The fix is that, plus regression tests for the crossing-in case.
+- The fix is in `zyme-canvas`, so Z and Promise get it together. "Reaching" is checked against the layer's bounds before Smudge and Blur grow it to the canvas. A blur's spread past the bounds counts (`Reveal::spread`), since a blur near the edge does change the margin.
+- A stroke that leaves the picture and comes back on is still one stroke: dabs keep falling along the whole path, one use and one undo step, as before.
+- What a press does at the start is unchanged even if the stroke then misses: an adjustment is still baked in and a kept warp still ends.
+- No version bump: this is a fix within the existing contract (`Canvas::release` already promised "a stroke that marked pixels").
+Files: crates/zyme-canvas/src/canvas.rs, crates/zyme-canvas/src/reveal.rs, crates/zyme-canvas/src/canvas/tests.rs, crates/zyme-promise/src/main.rs, core/canvas.md, WORKLOG.md
+
 ## [245] #421 — Build: zbuild check keeps target/ under a size cap, without incremental caches (2026-11-12)
 What: `zbuild check` builds with `CARGO_INCREMENTAL=0` and, on exit, pass or fail, trims `target/` to `ZBUILD_TARGET_MAX` (default 50GB) with `cargo sweep --maxsize`. `target/debug` had reached 825 GB, mostly abandoned incremental caches. Closes #421.
 Where: fix/245-target-size-cap

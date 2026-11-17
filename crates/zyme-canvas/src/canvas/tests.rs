@@ -5197,3 +5197,90 @@ fn confine_keeps_a_change_by_how_selected_it_is() {
     assert_eq!(after.get_pixel(1, 0).0, [100, 50, 25, 255], "half selected: half");
     assert_eq!(after.get_pixel(2, 0).0, [0, 0, 0, 255], "not selected: put back");
 }
+
+/// Every brush in hand at `size` on the test layer, shaded across so a
+/// smudge or a blur shows, with undo on; the mask Brush on a mask of its
+/// own (it paints nothing else, [153]).
+fn every_brush(size: f32) -> impl Iterator<Item = (Kind, Studio)> {
+    Kind::ALL.into_iter().filter(|tool| tool.is_brush()).map(move |tool| {
+        let mut studio = studio_with_a_layer();
+        if let Some(layer) = studio.piece.layer_mut() {
+            for (x, _, pixel) in layer.pixels_mut().enumerate_pixels_mut() {
+                let shade = (x * 255 / 199) as u8;
+                *pixel = image::Rgba([shade, 255 - shade, 90, 255]);
+            }
+        }
+        if tool == Kind::Brush {
+            assert!(studio.piece.add_mask(None, false) && studio.piece.target_mask(true));
+        }
+        studio.piece.set_undo(Some(crate::history::Cap::DEFAULT));
+        brush(&mut studio, tool, size);
+        (tool, studio)
+    })
+}
+
+/// The current layer's pixels and mask, to tell whether a stroke changed
+/// either.
+fn layer_state(studio: &Studio) -> (RgbaImage, Option<GrayImage>, Rect) {
+    let layer = studio.piece.layer().expect("a layer");
+    (layer.pixels().clone(), layer.mask.as_ref().map(|mask| mask.pixels().clone()), studio.piece.layer_rect())
+}
+
+/// [246]: a stroke pressed off the picture and dragged onto it works from
+/// where it crosses in, as one pressed on it: Erase all but clears the path inside
+/// the layer (700..900 × 900..1100) up to where it stops, every brush
+/// changes the picture, and the stroke is one use and one undo step. One
+/// that leaves and comes back on is still that one stroke.
+#[test]
+fn a_stroke_pressed_off_the_picture_works_where_it_crosses_in() {
+    for (tool, mut studio) in every_brush(20.0) {
+        let name = name(tool);
+        let before = layer_state(&studio);
+        let marked = {
+            studio.press(600.0, 1000.0);
+            for i in 1..=20 {
+                studio.moved(600.0 + 10.0 * i as f32, 1000.0);
+                studio.frame();
+            }
+            studio.release()
+        };
+        assert!(marked, "{name}: the stroke marked");
+        assert!(layer_state(&studio) != before, "{name} changed the picture");
+        assert_eq!(studio.budget.spent(tool), 1, "{name}: one use");
+        assert!(studio.piece.unsaved && studio.piece.can_undo(), "{name}: unsaved, one step");
+        assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc), "{name}: shown as saved");
+        if tool == Kind::Erase {
+            for x in (710..=790).step_by(10) {
+                assert!(alpha_at(&studio, x, 1000) < 16, "erased at {x}");
+            }
+            assert_eq!(alpha_at(&studio, 860, 1000), 255, "past where it stopped");
+        }
+        assert!(studio.piece.undo());
+        assert!(layer_state(&studio) == before, "{name}: undone in one step");
+        // Off, on, off and back on again: one stroke all the same.
+        studio.press(650.0, 960.0);
+        for x in [720.0, 650.0, 600.0, 760.0] {
+            studio.drag(x, 960.0);
+        }
+        assert!(studio.release(), "{name}: re-entered");
+        assert_eq!(studio.budget.spent(tool), 2, "{name}: one more use");
+        if tool == Kind::Erase {
+            assert!(alpha_at(&studio, 740, 960) < 16, "erased after coming back on");
+        }
+    }
+}
+
+/// [246]: a press and drag that never reach the picture change nothing:
+/// no pixels, no use spent, no undo step, nothing unsaved.
+#[test]
+fn a_stroke_that_never_reaches_the_picture_changes_nothing() {
+    for (tool, mut studio) in every_brush(20.0) {
+        let name = name(tool);
+        let (before, unsaved) = (layer_state(&studio), studio.piece.unsaved);
+        drag_stroke(&mut studio, (300.0, 300.0), (500.0, 1000.0), 30);
+        assert!(layer_state(&studio) == before, "{name}: the picture as it was");
+        assert_eq!(studio.budget.spent(tool), 0, "{name}: nothing spent");
+        assert!(!studio.piece.can_undo(), "{name}: no step");
+        assert_eq!(studio.piece.unsaved, unsaved, "{name}: nothing to save");
+    }
+}

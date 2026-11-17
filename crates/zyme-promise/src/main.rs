@@ -3115,6 +3115,33 @@ mod tests {
         assert_eq!(ground(&studio).pixels().dimensions(), SIZE, "the ground stays the canvas's size");
     }
 
+    /// [246]: Erase pressed off the picture in hand and dragged onto it
+    /// erases from where it crosses in, as Z's does (`zyme_canvas`); one
+    /// that never reaches it marks nothing.
+    #[test]
+    fn erase_pressed_off_the_picture_erases_where_it_crosses_in() {
+        let mut studio = studio_with_a_layer();
+        assert!(studio.choose_tool(Tool::Erase));
+        let at = studio.canvas.piece.layer_rect();
+        let y = (at.y0 + at.y1) as f32 / 2.0;
+        let alpha = |studio: &Studio, x: i32| {
+            let layer = studio.canvas.piece.layer().expect("in hand");
+            layer.pixels().get_pixel((x - layer.props.x) as u32, (y as i32 - layer.props.y) as u32)[3]
+        };
+        let before = studio.canvas.piece.layer().map(|layer| layer.pixels().clone());
+        studio.press(at.x0 as f32 - 300.0, y - 300.0);
+        studio.canvas.drag(at.x0 as f32 - 200.0, y - 200.0);
+        assert!(!studio.canvas.release(), "a stroke off the picture marks nothing");
+        assert!(studio.canvas.piece.layer().map(|layer| layer.pixels().clone()) == before);
+        studio.press(at.x0 as f32 - 80.0, y);
+        for step in 1..=20 {
+            studio.canvas.drag(at.x0 as f32 - 80.0 + step as f32 * 9.0, y);
+        }
+        assert!(studio.canvas.release(), "it marked");
+        assert!(alpha(&studio, at.x0 + 5) < 16 && alpha(&studio, at.x0 + 80) < 16, "erased from the edge in");
+        assert_eq!(alpha(&studio, at.x0 + 150), 255, "past where it stopped");
+    }
+
     fn png(dir: &std::path::Path, name: &str, colour: [u8; 4]) -> PathBuf {
         let path = dir.join(name);
         RgbaImage::from_pixel(100, 100, image::Rgba(colour)).save(&path).expect("png");

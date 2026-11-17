@@ -370,6 +370,14 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// A confined stroke's layer as the press found it (`confined`), put
     /// back wherever the stroke reaches outside the selection.
     held_outside: Option<RgbaImage>,
+    /// Where a brush stroke meets the picture, on the canvas: the current
+    /// layer's bounds as the press found them (before Smudge and Blur grow
+    /// it), a blur's spread past them too. Wherever the press lands, the
+    /// stroke works from the first dab that reaches them ([246]).
+    meets: Rect,
+    /// A dab of the brush stroke under way has reached `meets`: only then
+    /// does its release spend a use and leave the piece unsaved.
+    touched: bool,
     /// Move's handles are put away ([129]): a click where no layer shows
     /// hides them, the current layer staying current; a press on a
     /// selected layer's pixels, a double-click's pick, or taking Move up
@@ -439,6 +447,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             clip: true,
             mask_stroke: None,
             held_outside: None,
+            meets: Rect::sized(0, 0, 0, 0),
+            touched: false,
             handles_hidden: false,
         }
     }
@@ -1260,6 +1270,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         } else {
             self.piece.begin_step();
         }
+        // Where the stroke meets the picture, before a grow covers the
+        // canvas: a press off it still works once a dab reaches it ([246]).
+        self.meets = self.piece.layer_rect();
+        self.touched = false;
         // A brush on the pixels paints what shows: the layer's own
         // adjustment goes into them first, so the stroke never runs on an
         // adjusted layer ([172]). A mask stroke leaves it live.
@@ -1310,6 +1324,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         if self.stroke.is_none() {
             self.piece.end_step();
             return Pressed::Missed;
+        }
+        // A blur reaches as far past the picture as it spreads its edge.
+        if let Some(Stroke::Reveal(reveal)) = &self.stroke {
+            self.meets = self.meets.grown(reveal.spread());
         }
         // A press on a selected layer's pixels brings Move's handles back
         // ([129]); the hidden handles took no part in what it started.
@@ -1401,7 +1419,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
         let Some(stroke) = &mut self.stroke else { return };
         let Some(layer) = self.piece.layer_mut() else { return };
-        let (lx, ly) = (x - layer.props.x as f32, y - layer.props.y as f32);
+        let origin = (layer.props.x, layer.props.y);
+        let (lx, ly) = (x - origin.0 as f32, y - origin.1 as f32);
         match stroke {
             // On a mask, the stroke works its stand-in, and what changed
             // is copied into the mask.
@@ -1418,6 +1437,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                         changed
                     }
                 };
+                self.touched |= !changed.offset(origin.0, origin.1).intersect(self.meets).is_empty();
                 self.piece.touch_layer(changed);
             }
             Stroke::Smudge(smudge) => {
@@ -1433,6 +1453,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                         changed
                     }
                 };
+                self.touched |= !changed.offset(origin.0, origin.1).intersect(self.meets).is_empty();
                 self.piece.touch_layer(changed);
             }
             // Every layer it moves, by the same amount.
@@ -1583,9 +1604,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     }
 
     /// Ends the gesture; it takes no point, the last `drag` is where it
-    /// ends. A stroke that marked pixels (a brush stroke, or a
-    /// warp that bent) leaves the piece unsaved and spends one of its tool's;
-    /// true for one.
+    /// ends. A stroke that marked pixels (a brush stroke that reached the
+    /// picture, wherever it was pressed, or a warp that bent) leaves the
+    /// piece unsaved and spends one of its tool's; true for one.
     pub fn release(&mut self) -> bool {
         // An outline's press touched nothing of the piece: a marquee or a
         // freehand is done; a polygon stays open for its next click.
@@ -1624,7 +1645,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.held_outside = None;
         let Some(stroke) = self.stroke.take() else { return false };
         let marked = match stroke {
-            Stroke::Reveal(_) | Stroke::Smudge(_) => true,
+            // A stroke whose dabs never reached the picture changed nothing,
+            // and spends nothing ([246]).
+            Stroke::Reveal(_) | Stroke::Smudge(_) => std::mem::take(&mut self.touched),
             Stroke::Warp { bent, bend, at, .. } => {
                 if bent {
                     self.commit_warp(bend, at);

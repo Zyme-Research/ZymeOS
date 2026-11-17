@@ -88,6 +88,15 @@ impl Reveal {
         changed
     }
 
+    /// How far past what it reaches a dab can change pixels: a blur's
+    /// reach (it spreads an edge out), none for the rest.
+    pub(crate) fn spread(&self) -> i32 {
+        match self.effect {
+            Effect::Blur(sigma) => box_radii(sigma).iter().sum::<usize>() as i32,
+            _ => 0,
+        }
+    }
+
     /// The bounding box of what the stroke has reached, and `layer` (the
     /// one it works) there as the press found it: for undo to compare
     /// with at the release, instead of a copy of the whole layer made at
