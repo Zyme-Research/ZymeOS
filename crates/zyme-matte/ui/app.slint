@@ -1,12 +1,13 @@
 // Matte: cuts the subject out of pictures, reviewed before they're written
 // (apps/matte.md). Shotgun's window, a grid where its picture is: every
-// picture taken in shows as a tile as soon as it's cut, its cutout on a
+// picture taken in waits as a tile, uncut, until Cut is clicked (a click
+// takes a waiting one out of the queue); once cut, its cutout shows on a
 // checkerboard with the source's name under it, and a click leaves one out
 // of the export (or puts it back). The options are on the right: Trim, the
 // mask written too, the mask's edge, and where Export writes (Matte's
 // output folder or a cutout library). Along the top: Import (a random
 // picture from the input folder), Open image… and Open folder… (Files'
-// picker), Export, Clear, the status line and Settings, which opens the
+// picker), Cut, Export, Clear, the status line and Settings, which opens the
 // input and output folders, Matte's entry in the central io.json. Files
 // dropped on the window are taken in as the open does. Every key-down goes
 // to Rust (`Review::key` in src/window.rs).
@@ -21,10 +22,15 @@ export struct Tile {
     picture: image,
     has-picture: bool,
     name: string,
-    // Under the name when there's no cutout to show: being cut, no
-    // subject, or couldn't be cut.
+    // What the tile is: waiting, being cut, no subject, or couldn't be cut.
+    // Over the tile when there's no picture to show; above the name while
+    // it's uncut.
     note: string,
     kept: bool,
+    // The picture shown is the uncut one: waiting, or being cut.
+    uncut: bool,
+    // In the queue: a click takes it out.
+    waiting: bool,
 }
 
 component Label inherits Text {
@@ -98,6 +104,9 @@ export component App inherits AppWindow {
     // How many tiles there are, and how many Export would write.
     in property <int> count;
     in property <int> kept;
+    // How many wait for Cut.
+    in property <int> waiting;
+    in property <bool> can-cut;
     // The options.
     in property <bool> trim: true;
     in property <bool> write-mask;
@@ -125,10 +134,11 @@ export component App inherits AppWindow {
     callback import();
     callback open-image();
     callback open-folder();
+    callback cut();
     callback export();
     callback clear();
-    // A click on a tile.
-    callback toggle(int);
+    // A click on a tile: a waiting one taken out, a cutout left out or kept.
+    callback tile-clicked(int);
     callback trim-chosen(bool);
     callback mask-chosen(bool);
     callback edge-changed(float);
@@ -188,6 +198,14 @@ export component App inherits AppWindow {
                 VerticalLayout {
                     alignment: center;
                     ZButton {
+                        text: root.waiting > 0 ? "Cut " + root.waiting : "Cut";
+                        enabled: root.can-cut;
+                        clicked => { root.cut(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
                         text: "Export";
                         enabled: root.can-export;
                         clicked => { root.export(); keys.focus(); }
@@ -232,7 +250,7 @@ export component App inherits AppWindow {
                         y: (parent.height - self.height) / 2;
                         width: min(parent.width - 48px, 440px);
                         horizontal-alignment: center;
-                        text: "Drop pictures or folders here, Import (I) one at random from " + root.draws-from + ", or Open image… (" + root.mod-name + "+O) or Open folder… (" + root.mod-name + "+Shift+O). Nothing is written until Export.";
+                        text: "Drop pictures or folders here, Import (I) one at random from " + root.draws-from + ", or Open image… (" + root.mod-name + "+O) or Open folder… (" + root.mod-name + "+Shift+O). They wait until Cut, and nothing is written until Export.";
                     }
 
                     grid := Flickable {
@@ -248,7 +266,8 @@ export component App inherits AppWindow {
                             width: grid.cell-width - 12px;
                             height: grid.cell-height - 12px;
                             border-width: Theme.hairline;
-                            border-color: touch.has-hover && tile.has-picture ? Theme.ink : Theme.line;
+                            property <bool> clickable: tile.waiting || (tile.has-picture && !tile.uncut);
+                            border-color: touch.has-hover && self.clickable ? Theme.ink : Theme.line;
 
                             VerticalLayout {
                                 padding: 8px;
@@ -260,7 +279,7 @@ export component App inherits AppWindow {
                                         height: parent.height;
                                         source: tile.picture;
                                         image-fit: contain;
-                                        opacity: tile.kept ? 1 : 0.25;
+                                        opacity: !tile.kept || (tile.waiting && touch.has-hover) ? 0.25 : tile.uncut ? 0.6 : 1;
                                     }
                                     if !tile.has-picture: Text {
                                         width: parent.width;
@@ -273,6 +292,16 @@ export component App inherits AppWindow {
                                         vertical-alignment: center;
                                         wrap: word-wrap;
                                     }
+                                    if tile.waiting && touch.has-hover: Text {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        text: "TAKE OUT";
+                                        font-size: Theme.text-xs;
+                                        letter-spacing: Theme.tracking-label;
+                                        color: Theme.ink;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
                                     if tile.has-picture && !tile.kept: Text {
                                         width: parent.width;
                                         height: parent.height;
@@ -284,19 +313,23 @@ export component App inherits AppWindow {
                                         vertical-alignment: center;
                                     }
                                 }
+                                if tile.uncut && tile.has-picture: Label {
+                                    text: tile.note;
+                                    horizontal-alignment: center;
+                                }
                                 Text {
                                     text: tile.name;
                                     font-family: Theme.mono;
                                     font-size: Theme.text-xs;
-                                    color: tile.kept && tile.has-picture ? Theme.ink : Theme.muted;
+                                    color: tile.kept && tile.has-picture && !tile.uncut ? Theme.ink : Theme.muted;
                                     horizontal-alignment: center;
                                     overflow: elide;
                                 }
                             }
 
                             touch := TouchArea {
-                                mouse-cursor: tile.has-picture ? pointer : default;
-                                clicked => { root.toggle(index); keys.focus(); }
+                                mouse-cursor: parent.clickable ? pointer : default;
+                                clicked => { root.tile-clicked(index); keys.focus(); }
                             }
                         }
                     }
@@ -319,7 +352,7 @@ export component App inherits AppWindow {
                     alignment: start;
 
                     Label {
-                        text: root.count == 0 ? "NO PICTURES" : root.count + (root.count == 1 ? " PICTURE · " : " PICTURES · ") + root.kept + " KEPT";
+                        text: root.count == 0 ? "NO PICTURES" : root.count + (root.count == 1 ? " PICTURE · " : " PICTURES · ") + (root.waiting > 0 ? root.waiting + " WAITING · " : "") + root.kept + " KEPT";
                         overflow: elide;
                     }
                     Rectangle { height: 6px; }
@@ -398,7 +431,7 @@ export component App inherits AppWindow {
                     }
                     HRule { }
                     Text {
-                        text: "I  import at random\n" + root.mod-name + "+O  open image…\n" + root.mod-name + "+Shift+O  open folder…\n" + root.mod-name + "+E  export\nclick  leave out · keep";
+                        text: "I  import at random\n" + root.mod-name + "+O  open image…\n" + root.mod-name + "+Shift+O  open folder…\n" + root.mod-name + "+Return  cut\n" + root.mod-name + "+E  export\nclick  take out · leave out · keep";
                         font-family: Theme.mono;
                         font-size: Theme.text-xs;
                         color: Theme.muted;

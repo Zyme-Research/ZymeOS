@@ -1,6 +1,6 @@
 [package]
 name = "zyme-matte"
-version = "0.6.0"
+version = "0.7.0"
 description = "Zyme OS Matte: cuts the subject out of pictures on-device, as a library, a window to review and export the cutouts, and a headless --run"
 edition.workspace = true
 license.workspace = true

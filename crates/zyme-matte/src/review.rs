@@ -1,10 +1,14 @@
-//! Matte's window without the window: the pictures taken in, their cut-outs
-//! as they come back from the worker, which are kept, the options, and the
-//! export ([227], `apps/matte.md`). Nothing is written until Export, as
-//! Shotgun's firing is free.
+//! Matte's window without the window: the pictures taken in, waiting until
+//! Cut is clicked ([249]), their cut-outs as they come back from the
+//! worker, which are kept, the options, and the export ([227],
+//! `apps/matte.md`). Nothing is cut until Cut and nothing is written until
+//! Export, as Shotgun's firing is free.
 //!
-//! The worker cuts one picture after another on a thread of its own
-//! ([`work`]) and keeps each one's mask at the picture's full size, so the
+//! A picture taken in waits in the queue, shown uncut: a second thread
+//! ([`look`]) reads its small copy, so a big folder dropped in doesn't hold
+//! the window up. Cut sends every waiting one to the worker, which cuts one
+//! picture after another on a thread of its own ([`work`]) and keeps each
+//! one's mask at the picture's full size, so the
 //! edge can be moved and every cut-out redrawn without running the model
 //! again. The picture itself isn't kept: a small copy draws the grid, and
 //! Export reads it again from its file, writing through `run`'s
@@ -105,11 +109,21 @@ fn checkered(cut: &RgbaImage) -> RgbaImage {
     })
 }
 
+/// The small uncut copy of the picture at `path`, as a waiting tile shows
+/// it.
+pub fn uncut(path: &Path) -> Result<RgbaImage, String> {
+    let image = run::read(path)?;
+    let (width, height) = small(image.width(), image.height());
+    Ok(imageops::resize(&image, width, height, FilterType::Triangle))
+}
+
 /// Where a picture is.
 #[derive(Debug, Clone)]
 pub enum State {
-    /// Queued, or being cut.
+    /// In the queue, uncut, until Cut is clicked.
     Waiting,
+    /// Sent to the worker by a Cut.
+    Cutting,
     Cut(Cutout),
     /// It couldn't be read, or the model couldn't run.
     Failed(String),
@@ -118,33 +132,44 @@ pub enum State {
 /// One picture taken in.
 #[derive(Debug, Clone)]
 pub struct Item {
+    /// Its own number, which the worker's word names: indices move when a
+    /// waiting picture is taken out.
+    pub id: u64,
     pub path: PathBuf,
     /// Its file's name without the extension, as its cut-out is named.
     pub name: String,
     pub state: State,
     /// Kept for the export: every cut-out is, until it's clicked.
     pub kept: bool,
-    /// The tile's picture at the options as they are ([`Cutout::shown`]).
+    /// The picture uncut and small, once [`look`] has read it: what its
+    /// tile shows until it's cut.
+    pub picture: Option<RgbaImage>,
+    /// The tile's picture: the uncut one while it waits or is being cut,
+    /// then the cut-out at the options as they are ([`Cutout::shown`]).
     pub shown: Option<RgbaImage>,
     /// Goes up whenever the tile changes, so the window redraws only those.
     pub revision: u64,
 }
 
-/// A picture for the worker to cut: the `index`th of `batch`.
+/// A picture for a thread to read or cut: the one numbered `id` in
+/// `batch`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
     pub batch: u64,
-    pub index: usize,
+    pub id: u64,
     pub path: PathBuf,
 }
 
-/// What the worker says.
+/// What the threads say.
 #[derive(Debug)]
 pub enum Event {
     /// A line for the status line: the model's first download.
     Notice(String),
+    /// A waiting picture's small uncut copy, `None` if it couldn't be read
+    /// (Cut will say why).
+    Looked { batch: u64, id: u64, picture: Option<RgbaImage> },
     /// A picture cut, or why not.
-    Cut { batch: u64, index: usize, result: Result<Cutout, String> },
+    Cut { batch: u64, id: u64, result: Result<Cutout, String> },
 }
 
 /// Reads the picture at `path` and cuts it out with `mask` (the model, or a
@@ -161,6 +186,19 @@ pub fn cut_one(path: &Path, mask: impl FnOnce(&RgbaImage) -> Result<GrayImage, S
     Ok(Cutout::new(&image, found))
 }
 
+/// The looker: reads each picture taken in and sends its small uncut copy,
+/// for its waiting tile. A job from a batch that's been cleared since is
+/// skipped. Runs until the window goes.
+pub fn look(jobs: &Receiver<Job>, current: &AtomicU64, send: impl Fn(Event)) {
+    for job in jobs {
+        if job.batch != current.load(Ordering::Relaxed) {
+            continue;
+        }
+        let picture = uncut(&job.path).ok();
+        send(Event::Looked { batch: job.batch, id: job.id, picture });
+    }
+}
+
 /// The worker: cuts every job sent, one after another, with the model
 /// loaded once (`zyme_matte::subject::matte`, its download's line sent as a
 /// [`Event::Notice`]). A job from a batch that's been cleared since
@@ -172,7 +210,7 @@ pub fn work(jobs: &Receiver<Job>, current: &AtomicU64, send: impl Fn(Event)) {
         }
         let result = zyme_matte::subject::matte(|line| send(Event::Notice(line.to_owned())))
             .and_then(|matte| cut_one(&job.path, |image| matte.mask(image).map_err(|e| e.to_string())));
-        send(Event::Cut { batch: job.batch, index: job.index, result });
+        send(Event::Cut { batch: job.batch, id: job.id, result });
     }
 }
 
@@ -256,6 +294,11 @@ pub struct Review {
     pub exporting: bool,
     pub status: String,
     revision: u64,
+    /// The number the next picture taken in gets.
+    next: u64,
+    /// How many pictures the Cuts under way sent: what "Cutting 3 of 10"
+    /// counts to. Back to 0 once nothing is being cut.
+    run: usize,
 }
 
 impl Review {
@@ -274,6 +317,8 @@ impl Review {
             exporting: false,
             status: String::new(),
             revision: 0,
+            next: 0,
+            run: 0,
         }
     }
 
@@ -283,8 +328,9 @@ impl Review {
 
     /// Takes in what was opened, dropped or drawn: each picture or piece,
     /// or every one in a folder (subfolders too, every app's output and
-    /// the export folder left out, as `--run` walks one). Returns what the
-    /// worker should cut. A picture already in the grid isn't taken twice.
+    /// the export folder left out, as `--run` walks one). Each waits in the
+    /// queue, uncut, until Cut; what's returned is for [`look`] to read
+    /// its small copy. A picture already in the grid isn't taken twice.
     pub fn add(&mut self, paths: &[PathBuf]) -> Vec<Job> {
         // A library not named yet leaves out the output folder instead.
         let out = self.folder().ok().or_else(|| self.io.as_ref().map(|io| io.folders().output.clone()));
@@ -309,13 +355,17 @@ impl Review {
             if self.items.iter().any(|item| item.path == path) || jobs.iter().any(|job: &Job| job.path == path) {
                 continue;
             }
-            jobs.push(Job { batch, index: self.items.len(), path: path.clone() });
+            let id = self.next;
+            self.next += 1;
+            jobs.push(Job { batch, id, path: path.clone() });
             self.revision += 1;
             self.items.push(Item {
+                id,
                 name: run::source_name(&path),
                 path,
                 state: State::Waiting,
                 kept: true,
+                picture: None,
                 shown: None,
                 revision: self.revision,
             });
@@ -325,7 +375,7 @@ impl Review {
             (None, true) if paths.len() == 1 && paths[0].is_dir() => {
                 format!("No pictures in {}.", pretty(&paths[0]))
             }
-            (None, true) => "Nothing new to cut.".to_owned(),
+            (None, true) => "Nothing new to take in.".to_owned(),
             (None, false) => self.progress(),
         };
         jobs
@@ -370,16 +420,30 @@ impl Review {
         jobs
     }
 
-    /// The worker's word: a cut-out lands in its tile, or a line on the
-    /// status line.
+    /// The `index` of the picture numbered `id` in `batch`, if it's still
+    /// in the grid.
+    fn find(&self, batch: u64, id: u64) -> Option<usize> {
+        if batch != self.batch() {
+            return None;
+        }
+        self.items.iter().position(|item| item.id == id)
+    }
+
+    /// The threads' word: a waiting picture's uncut copy or a cut-out lands
+    /// in its tile, or a line on the status line.
     pub fn heard(&mut self, event: Event) {
         match event {
             Event::Notice(line) => self.status = line,
-            Event::Cut { batch, index, result } => {
-                if batch != self.batch() {
-                    return;
-                }
-                let Some(item) = self.items.get_mut(index) else { return };
+            Event::Looked { batch, id, picture } => {
+                let Some(index) = self.find(batch, id) else { return };
+                self.items[index].picture = picture;
+                self.redraw(index);
+            }
+            Event::Cut { batch, id, result } => {
+                let Some(index) = self.find(batch, id) else { return };
+                let item = &mut self.items[index];
+                // The cut-out has its own small copy now.
+                item.picture = None;
                 item.state = match result {
                     Ok(cutout) => State::Cut(cutout),
                     Err(e) => {
@@ -392,25 +456,89 @@ impl Review {
                     _ => None,
                 };
                 self.redraw(index);
+                if self.cutting() == 0 {
+                    self.run = 0;
+                }
                 self.status = failed.unwrap_or_else(|| self.progress());
             }
         }
     }
 
+    /// How many pictures wait for Cut.
+    pub fn waiting(&self) -> usize {
+        self.items.iter().filter(|item| matches!(item.state, State::Waiting)).count()
+    }
+
+    /// How many are with the worker.
+    fn cutting(&self) -> usize {
+        self.items.iter().filter(|item| matches!(item.state, State::Cutting)).count()
+    }
+
     /// How far the cutting is: "Cutting 3 of 10…", or what's there once
-    /// it's done.
+    /// it's done, and how many wait for the next Cut.
     pub fn progress(&self) -> String {
-        let waiting = self.items.iter().filter(|item| matches!(item.state, State::Waiting)).count();
-        if waiting > 0 {
-            let done = self.items.len() - waiting;
-            return format!("Cutting {} of {}…", done + 1, self.items.len());
+        let waiting = self.waiting();
+        let cutting = self.cutting();
+        let then = match waiting {
+            0 => String::new(),
+            1 => " 1 waits for Cut.".to_owned(),
+            n => format!(" {n} wait for Cut."),
+        };
+        if cutting > 0 {
+            let run = self.run.max(cutting);
+            return format!("Cutting {} of {run}…{then}", run - cutting + 1);
         }
         let cut = self.items.iter().filter(|item| matches!(item.state, State::Cut(_))).count();
-        match cut {
-            0 => String::new(),
-            1 => "1 cutout. Click one to leave it out of the export.".to_owned(),
-            n => format!("{n} cutouts. Click one to leave it out of the export."),
+        match (cut, waiting) {
+            (0, 0) => String::new(),
+            (0, 1) => "1 waiting. Click it to take it out, or Cut.".to_owned(),
+            (0, n) => format!("{n} waiting. Click one to take it out, or Cut them."),
+            (1, _) => format!("1 cutout. Click one to leave it out of the export.{then}"),
+            (n, _) => format!("{n} cutouts. Click one to leave it out of the export.{then}"),
         }
+    }
+
+    /// Whether Cut has anything to do.
+    pub fn can_cut(&self) -> bool {
+        self.waiting() > 0
+    }
+
+    /// Cut: every waiting picture sent to the worker, in the grid's order.
+    /// What's taken in after waits for the next Cut.
+    pub fn cut(&mut self) -> Vec<Job> {
+        let batch = self.batch();
+        let mut jobs = Vec::new();
+        for index in 0..self.items.len() {
+            let item = &mut self.items[index];
+            if !matches!(item.state, State::Waiting) {
+                continue;
+            }
+            item.state = State::Cutting;
+            jobs.push(Job { batch, id: item.id, path: item.path.clone() });
+            self.redraw(index);
+        }
+        self.run += jobs.len();
+        if !jobs.is_empty() {
+            self.status = self.progress();
+        }
+        jobs
+    }
+
+    /// A waiting picture taken out of the queue. Only a waiting one can
+    /// be: one being cut, or cut, stays.
+    pub fn remove(&mut self, index: usize) -> bool {
+        if !self.items.get(index).is_some_and(|item| matches!(item.state, State::Waiting)) {
+            return false;
+        }
+        self.items.remove(index);
+        self.status = self.progress();
+        true
+    }
+
+    /// A click on a tile: a waiting picture taken out of the queue, or a
+    /// cut-out left out of the export, or back in.
+    pub fn click(&mut self, index: usize) -> bool {
+        self.remove(index) || self.toggle(index)
     }
 
     /// Redraws the `index`th tile at the options as they are.
@@ -418,8 +546,9 @@ impl Review {
         let (trim, edge) = (self.trim, self.edge);
         let Some(item) = self.items.get_mut(index) else { return };
         item.shown = match &item.state {
+            State::Waiting | State::Cutting => item.picture.clone(),
             State::Cut(cutout) => cutout.shown(trim, edge),
-            _ => None,
+            State::Failed(_) => None,
         };
         self.revision += 1;
         item.revision = self.revision;
@@ -464,11 +593,12 @@ impl Review {
         true
     }
 
-    /// Clear: the grid emptied, nothing written; what's still being cut is
-    /// dropped.
+    /// Clear: the grid emptied, the queue too, nothing written; what's
+    /// still being cut is dropped.
     pub fn clear(&mut self) {
         self.batch.fetch_add(1, Ordering::Relaxed);
         self.items.clear();
+        self.run = 0;
         self.status = String::new();
     }
 
@@ -517,6 +647,8 @@ impl Review {
         if kept.is_empty() {
             self.status = if self.items.is_empty() {
                 "Open, drop or import pictures first: nothing is written until there are cutouts.".to_owned()
+            } else if self.items.iter().all(|item| matches!(item.state, State::Waiting | State::Cutting)) {
+                "Nothing cut yet: Cut first.".to_owned()
             } else {
                 "Nothing kept to export.".to_owned()
             };

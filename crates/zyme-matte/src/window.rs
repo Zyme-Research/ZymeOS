@@ -1,9 +1,11 @@
 //! Matte's window (`apps/matte.md`): [`Review`] on screen. Pictures come in
 //! by Import (I, at random from the input folder), Open image… (Mod + O),
-//! Open folder… (Mod + Shift + O) or a drop; the worker thread cuts them
-//! one after another and each tile shows as it's done; a click leaves a
-//! cutout out of the export; Export (Mod + E) writes the kept ones on a
-//! thread of its own. Its folders are its own entry in `io.json` (`matte`),
+//! Open folder… (Mod + Shift + O) or a drop, and wait in the queue, shown
+//! uncut, where a click takes one out ([249]); Cut (Mod + Return) sends
+//! every waiting one to the worker thread, which cuts them one after
+//! another, each tile showing as it's done; a click leaves a cutout out of
+//! the export; Export (Mod + E) writes the kept ones on a thread of its
+//! own. Its folders are its own entry in `io.json` (`matte`),
 //! followed within a second, as Shotgun's.
 //!
 //! Only `zyme-matte` with no arguments comes here: `--run` never starts
@@ -43,29 +45,32 @@ enum Then {
     Import,
     OpenImage,
     OpenFolder,
+    Cut,
     Export,
     CloseSettings,
     Nothing,
 }
 
 /// The keys: I imports, Mod + O opens a picture, Mod + Shift + O a folder,
-/// Mod + E exports, Esc closes Settings. Clear is click only: it throws
+/// Mod + Return cuts what waits, Mod + E exports, Esc closes Settings. Clear is click only: it throws
 /// the cuts away.
 fn key(text: &str, command: bool, shift: bool, settings: bool) -> Then {
     match (text.to_lowercase().as_str(), command, shift) {
         ("\u{1b}", _, _) if settings => Then::CloseSettings,
         ("o", true, false) => Then::OpenImage,
         ("o", true, true) => Then::OpenFolder,
+        ("\n" | "\r", true, _) => Then::Cut,
         ("e", true, _) => Then::Export,
         ("i", false, false) => Then::Import,
         _ => Then::Nothing,
     }
 }
 
-/// The window's side of things: the review, the worker's queue, and the
-/// tiles as shown.
+/// The window's side of things: the review, the looker's and the worker's
+/// queues, and the tiles as shown.
 struct Window {
     review: Review,
+    looks: mpsc::Sender<Job>,
     jobs: mpsc::Sender<Job>,
     tiles: Rc<VecModel<Tile>>,
     /// Each tile's revision as shown.
@@ -73,6 +78,13 @@ struct Window {
 }
 
 impl Window {
+    /// Hands the looker what was taken in, for the waiting tiles.
+    fn look(&self, looks: Vec<Job>) {
+        for job in looks {
+            let _ = self.looks.send(job);
+        }
+    }
+
     /// Hands the worker what to cut.
     fn queue(&self, jobs: Vec<Job>) {
         for job in jobs {
@@ -99,10 +111,11 @@ fn show(app: &App, w: &mut Window) {
         if w.shown.get(index) == Some(&item.revision) {
             continue;
         }
-        let note = match &item.state {
-            State::Waiting => "CUTTING…",
-            State::Cut(_) => "NO SUBJECT",
-            State::Failed(_) => "COULDN'T CUT",
+        let (note, uncut) = match &item.state {
+            State::Waiting => ("WAITING", true),
+            State::Cutting => ("CUTTING…", true),
+            State::Cut(_) => ("NO SUBJECT", false),
+            State::Failed(_) => ("COULDN'T CUT", false),
         };
         let tile = Tile {
             picture: item.shown.as_ref().map(image).unwrap_or_default(),
@@ -110,6 +123,8 @@ fn show(app: &App, w: &mut Window) {
             name: item.name.as_str().into(),
             note: note.into(),
             kept: item.kept,
+            uncut,
+            waiting: matches!(item.state, State::Waiting),
         };
         if index < w.shown.len() {
             w.tiles.set_row_data(index, tile);
@@ -121,6 +136,8 @@ fn show(app: &App, w: &mut Window) {
     }
     app.set_count(review.items.len() as i32);
     app.set_kept(review.kept().len() as i32);
+    app.set_waiting(review.waiting() as i32);
+    app.set_can_cut(review.can_cut());
     app.set_trim(review.trim);
     app.set_write_mask(review.mask);
     app.set_edge(f32::from(review.edge));
@@ -176,17 +193,26 @@ fn show_folders(app: &App, review: &Review) {
 
 type Shared = Rc<RefCell<Window>>;
 
-/// Takes in `paths` and queues them for the worker.
+/// Takes in `paths`: they wait for Cut, and the looker reads their small
+/// copies.
 fn take(app: &App, shared: &Shared, paths: &[PathBuf]) {
     let mut w = shared.borrow_mut();
-    let jobs = w.review.add(paths);
-    w.queue(jobs);
+    let looks = w.review.add(paths);
+    w.look(looks);
     show(app, &mut w);
 }
 
 fn import(app: &App, shared: &Shared) {
     let mut w = shared.borrow_mut();
-    let jobs = w.review.import();
+    let looks = w.review.import();
+    w.look(looks);
+    show(app, &mut w);
+}
+
+/// Cut: every waiting picture to the worker.
+fn cut(app: &App, shared: &Shared) {
+    let mut w = shared.borrow_mut();
+    let jobs = w.review.cut();
     w.queue(jobs);
     show(app, &mut w);
 }
@@ -306,9 +332,19 @@ fn window() -> Result<(), slint::PlatformError> {
     }
 
     // The worker: one thread, one picture after another, its word coming
-    // back to the UI thread through `heard`.
+    // back to the UI thread through `heard`. The looker beside it reads the
+    // waiting pictures' small copies, so they show while a Cut runs.
     let (jobs, queue) = mpsc::channel::<Job>();
+    let (looks, looking) = mpsc::channel::<Job>();
     let (events, mut heard) = futures_channel::mpsc::unbounded::<Event>();
+    {
+        let (batch, events) = (Arc::clone(&review.batch), events.clone());
+        std::thread::spawn(move || {
+            crate::review::look(&looking, &batch, |event| {
+                let _ = events.unbounded_send(event);
+            });
+        });
+    }
     let batch = Arc::clone(&review.batch);
     std::thread::spawn(move || {
         crate::review::work(&queue, &batch, |event| {
@@ -318,7 +354,7 @@ fn window() -> Result<(), slint::PlatformError> {
 
     let tiles = Rc::new(VecModel::<Tile>::default());
     app.set_tiles(ModelRc::from(Rc::clone(&tiles)));
-    let shared = Rc::new(RefCell::new(Window { review, jobs, tiles, shown: Vec::new() }));
+    let shared = Rc::new(RefCell::new(Window { review, looks, jobs, tiles, shown: Vec::new() }));
     show(&app, &mut shared.borrow_mut());
 
     {
@@ -336,6 +372,7 @@ fn window() -> Result<(), slint::PlatformError> {
     app.on_import(on(&app, &shared, import));
     app.on_open_image(on(&app, &shared, |app, shared| open(app, shared, false)));
     app.on_open_folder(on(&app, &shared, |app, shared| open(app, shared, true)));
+    app.on_cut(on(&app, &shared, cut));
     app.on_export(on(&app, &shared, export));
     app.on_clear(on(&app, &shared, |app, shared| {
         let mut w = shared.borrow_mut();
@@ -344,9 +381,9 @@ fn window() -> Result<(), slint::PlatformError> {
     }));
     app.on_choose_input(on(&app, &shared, |app, shared| choose_folder(app, shared, true)));
     app.on_choose_output(on(&app, &shared, |app, shared| choose_folder(app, shared, false)));
-    app.on_toggle(change(&app, &shared, |review, index: i32| {
+    app.on_tile_clicked(change(&app, &shared, |review, index: i32| {
         if let Ok(index) = usize::try_from(index) {
-            review.toggle(index);
+            review.click(index);
         }
     }));
     app.on_trim_chosen(change(&app, &shared, |review, trim| {
@@ -380,6 +417,7 @@ fn window() -> Result<(), slint::PlatformError> {
                 Then::Import => import(&app, &shared),
                 Then::OpenImage => open(&app, &shared, false),
                 Then::OpenFolder => open(&app, &shared, true),
+                Then::Cut => cut(&app, &shared),
                 Then::Export => export(&app, &shared),
                 Then::CloseSettings => app.set_settings_open(false),
                 Then::Nothing => return false,
@@ -417,6 +455,8 @@ mod tests {
         assert_eq!(key("o", true, false, false), Then::OpenImage);
         assert_eq!(key("O", true, true, false), Then::OpenFolder);
         assert_eq!(key("e", true, false, false), Then::Export);
+        assert_eq!(key("\n", true, false, false), Then::Cut);
+        assert_eq!(key("\n", false, false, false), Then::Nothing, "Return alone isn't Cut");
         assert_eq!(key("\u{1b}", false, false, true), Then::CloseSettings);
         assert_eq!(key("\u{1b}", false, false, false), Then::Nothing);
         assert_eq!(key("x", false, false, false), Then::Nothing);
@@ -430,34 +470,47 @@ mod tests {
         i_slint_backend_testing::init_no_event_loop();
         let app = App::new().expect("window");
         let (jobs, _queue) = mpsc::channel();
+        let (looks, _looking) = mpsc::channel();
         let tiles = Rc::new(VecModel::<Tile>::default());
         app.set_tiles(ModelRc::from(Rc::clone(&tiles)));
-        let mut w = Window { review: Review::new(None), jobs, tiles, shown: Vec::new() };
+        let mut w = Window { review: Review::new(None), looks, jobs, tiles, shown: Vec::new() };
         let dir = std::env::temp_dir().join(format!("zyme-matte-window-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch");
         let picture = RgbaImage::from_pixel(40, 30, image::Rgba([200, 20, 20, 255]));
         for name in ["a.png", "b.png"] {
             picture.save(dir.join(name)).expect("a picture");
         }
-        let queued = w.review.add(&[dir.join("a.png"), dir.join("b.png")]);
+        let looks = w.review.add(&[dir.join("a.png"), dir.join("b.png")]);
         show(&app, &mut w);
-        assert_eq!((app.get_count(), app.get_kept(), w.tiles.row_count()), (2, 0, 2));
+        assert_eq!((app.get_count(), app.get_kept(), app.get_waiting(), w.tiles.row_count()), (2, 0, 2, 2));
         let tile = |w: &Window, index: usize| w.tiles.row_data(index).expect("a tile");
-        assert_eq!(tile(&w, 0).note, "CUTTING…");
-        assert!(!app.get_can_export());
+        assert_eq!(tile(&w, 0).note, "WAITING");
+        assert!(tile(&w, 0).waiting && !tile(&w, 0).has_picture, "not read yet");
+        assert!(!app.get_can_export() && app.get_can_cut());
+        // The looker's small copy shows, uncut.
+        let small = crate::review::uncut(&looks[0].path).expect("read");
+        w.review.heard(Event::Looked { batch: 0, id: looks[0].id, picture: Some(small) });
+        show(&app, &mut w);
+        assert!(tile(&w, 0).has_picture && tile(&w, 0).uncut && tile(&w, 0).waiting);
 
+        let cuts = w.review.cut();
+        show(&app, &mut w);
+        assert_eq!(tile(&w, 0).note, "CUTTING…");
+        assert!(tile(&w, 0).uncut && !tile(&w, 0).waiting);
+        assert!(!app.get_can_cut(), "nothing waits");
         let mask = GrayImage::from_pixel(40, 30, Luma([255]));
-        w.review.heard(Event::Cut { batch: 0, index: 0, result: Ok(Cutout::new(&picture, mask.clone())) });
-        w.review.heard(Event::Cut { batch: 0, index: 1, result: Ok(Cutout::new(&picture, mask)) });
+        for job in &cuts {
+            w.review.heard(Event::Cut { batch: 0, id: job.id, result: Ok(Cutout::new(&picture, mask.clone())) });
+        }
         w.review.toggle(1);
         show(&app, &mut w);
-        assert!(tile(&w, 0).has_picture && tile(&w, 0).kept);
+        assert!(tile(&w, 0).has_picture && tile(&w, 0).kept && !tile(&w, 0).uncut);
         assert_eq!(tile(&w, 0).name, "a");
         assert!(!tile(&w, 1).kept, "left out");
         assert_eq!((app.get_count(), app.get_kept()), (2, 1));
         assert!(app.get_can_export() && app.get_can_clear());
         assert!(app.get_destination_alarm(), "no home folder here");
-        assert_eq!(queued.len(), 2);
+        assert_eq!(cuts.len(), 2);
 
         w.review.clear();
         show(&app, &mut w);

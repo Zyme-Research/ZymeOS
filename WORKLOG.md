@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [249] #430 — Matte: pictures wait in a queue until Cut is clicked (2026-11-17)
+What: In Matte's window every way in adds waiting tiles, shown uncut, which a click takes out of the queue; Cut sends every waiting one to the worker, and what comes in during a run waits for the next Cut. `--run` is unchanged. Closes #430.
+Where: feature/249-matte-cut-gate
+Choices:
+- Cut sits in the top bar between Open folder… and Export, its label counting what waits ("Cut 4"), with Mod + Return as its key; disabled when nothing waits, but clickable during a run to send what came in since.
+- A waiting tile shows its picture uncut, at 0.6 opacity, without the checkerboard, with "WAITING" (then "CUTTING…") above its name; on hover "TAKE OUT", and a click removes it. The small uncut copy is read on a second thread (`review::look`) so a big folder doesn't hold the window up.
+- Items now carry an id the threads' word names, rather than an index, since taking a tile out moves the indices.
+- Status: "3 waiting. Click one to take it out, or Cut them.", "Cutting 2 of 5…" counted over the run under way, "1 waits for Cut." appended when more came in. Export with nothing cut says "Nothing cut yet: Cut first."
+- Clear empties the queue too (it already threw away everything in the grid). `zyme-matte` 0.6.0 → 0.7.0.
+Files: crates/zyme-matte/src/review.rs, crates/zyme-matte/src/review/tests.rs, crates/zyme-matte/src/window.rs, crates/zyme-matte/ui/app.slint, crates/zyme-matte/Cargo.toml, apps/matte.md, components.md, WORKLOG.md
+
 ## [248] #429 — Z and Promise: New opens on the last canvas size and offers the recent ones (2026-11-17)
 What: New's sheet opens on the last size made from New in Z or Promise and lists the five most recent distinct sizes beside the fields (RECENT, newest first, a click fills them), one list kept in `<config>/zyme/canvas.json`. Closes #429.
 Where: fix/248-recent-canvas-sizes
