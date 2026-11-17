@@ -8,6 +8,8 @@ component WorkspaceCell inherits Rectangle {
     in property <bool> current;
     in property <bool> occupied;
     callback clicked;
+    // A right-click, at the pointer in window coordinates.
+    callback right-clicked(length, length);
 
     width: Metrics.micro-cell;
     height: Metrics.micro-cell;
@@ -27,6 +29,11 @@ component WorkspaceCell inherits Rectangle {
 
     touch := TouchArea {
         clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.right-clicked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -62,6 +69,10 @@ export component TopBar inherits Rectangle {
     in property <[bool]> occupied;
     // Cell n clicked.
     callback pick(int);
+    // A right-click asking for "Show documentation" ([264]): the entry
+    // (`shell/workspaces` on a cell, `shell/top-bar` anywhere else), at the
+    // pointer in window coordinates.
+    callback docs(string, length, length);
     // The ground's opacity, 0.5 to 1 (Settings' TRANSPARENCY, [243]): the
     // wallpaper shows through the ground alone; the text, the cells and
     // the hairline stay opaque.
@@ -76,6 +87,15 @@ export component TopBar inherits Rectangle {
         y: parent.height - self.height;
         height: Theme.hairline;
         background: Theme.ink.mix(Theme.ground, 0.22);
+    }
+
+    // Under the cells: a right-click anywhere else on the bar.
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.docs("shell/top-bar", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 
     HorizontalLayout {
@@ -94,6 +114,7 @@ export component TopBar inherits Rectangle {
                     current: n == root.workspace;
                     occupied: root.occupied[n - 1];
                     clicked => { root.pick(n); }
+                    right-clicked(x, y) => { root.docs("shell/workspaces", x, y); }
                 }
             }
         }

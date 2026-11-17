@@ -761,6 +761,71 @@ export component ZMenu inherits Rectangle {
     }
 }
 
+// "Show documentation" ([264]): the right-click item that opens Docs at a
+// thing's own entry (`zyme_app::docs::show`). The label is the same
+// everywhere. Where a right-click menu already exists, its items end with
+// `ZDocs.line, ZDocs.item` (the item last, under a line) and its `chosen`
+// takes `ZDocs.id`; where none exists, ZDocsMenu is the menu, holding that
+// one item.
+export global ZDocs {
+    out property <string> id: "show-documentation";
+    out property <string> label: "Show documentation";
+    out property <ZMenuItem> item: { id: "show-documentation", label: "Show documentation", enabled: true };
+    out property <ZMenuItem> line: { separator: true };
+}
+
+// A right-click menu holding "Show documentation" alone, for a thing with
+// no menu of its own. A ZMenu underneath, so the same overlay rules: place it
+// last, filling the window (or the part of it that takes input), and call
+// `open(entry, x, y)` with the entry's id and the pointer in window
+// coordinates. Choosing the item reports `show(entry)`.
+//
+// `close-on-leave` closes it when the pointer leaves it, for a surface that
+// gets no keyboard and doesn't hear presses elsewhere (the shell's bars on
+// their own layer-shell surfaces), where Escape and a press outside can't.
+export component ZDocsMenu inherits Rectangle {
+    in property <bool> close-on-leave;
+    out property <bool> is-open: menu.is-open;
+    // The entry it was opened for.
+    out property <string> entry;
+    callback show(entry: string);
+    callback closed();
+
+    public function open(entry: string, x: length, y: length) {
+        root.entry = entry;
+        menu.open(x, y);
+    }
+
+    public function close() {
+        menu.close();
+    }
+
+    // Enabled only while open, so it never takes a press from what's under.
+    // Before its children, it hears the pointer leave even over the menu.
+    leave := TouchArea {
+        enabled: root.close-on-leave && menu.is-open;
+        changed has-hover => {
+            if !self.has-hover && menu.is-open {
+                menu.close();
+            }
+        }
+
+        menu := ZMenu {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            items: [ZDocs.item];
+            closed => { root.closed(); }
+            chosen(id) => {
+                if id == ZDocs.id {
+                    root.show(root.entry);
+                }
+            }
+        }
+    }
+}
+
 // One menu of a ZMenuBar: its title on the bar, and its items.
 export struct ZMenuBarMenu {
     title: string,

@@ -20,6 +20,8 @@ component ResultRow inherits Rectangle {
     in property <AppEntry> app;
     in property <bool> selected;
     callback clicked;
+    // A right-click, at the pointer in window coordinates.
+    callback right-clicked(length, length);
 
     height: Theme.control;
     border-width: Theme.hairline;
@@ -74,6 +76,11 @@ component ResultRow inherits Rectangle {
 
     touch := TouchArea {
         clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.right-clicked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -121,6 +128,15 @@ export component StartMenu inherits Rectangle {
     callback query-changed(string);
     callback launch(string);
     callback power(string);
+    // A right-click on an app with a documentation entry ([264]): the
+    // entry, at the pointer in window coordinates. One without isn't
+    // offered "Show documentation", so a right-click on it does nothing.
+    callback docs(string, length, length);
+
+    // The keyboard back to the field, once a menu over it closes.
+    public function refocus() {
+        input.focus();
+    }
 
     public function reset() {
         input.text = "";
@@ -228,6 +244,11 @@ export component StartMenu inherits Rectangle {
                 app: app;
                 selected: i == root.selected;
                 clicked => { root.launch(app.id); }
+                right-clicked(x, y) => {
+                    if app.docs != "" {
+                        root.docs(app.docs, x, y);
+                    }
+                }
             }
 
             if root.results.length == 0: Text {

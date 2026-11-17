@@ -14,7 +14,7 @@ updated: 2026-11-17
 
 ## 1. Purpose
 
-**Documentation for people, opened from the thing itself.** An offline reader for the pages each package ships: what an app is for, how to start it, its keys. The right-click "Show documentation" items that open it at a thing's own page follow in [264]–[266].
+**Documentation for people, opened from the thing itself.** An offline reader for the pages each package ships: what an app is for, how to start it, its keys. The right-click "Show documentation" item opens it at a thing's own page: on the start menu and the desktop's pieces since [264]; Z's and Promise's tools ([265]) and Files ([266]) follow.
 
 ## 2. Decided
 
@@ -28,6 +28,7 @@ updated: 2026-11-17
 - **The subset shown:** headings, paragraphs, lists, bold, italic, inline code, code blocks, links between entries and pictures.
 - **`zyme_app::docs`** is the API for other apps: `show(id)` starts `zyme-docs <id>`, `exists(id)` says whether there is such an entry (a few file checks), `find(id)` gives its file, `normalize(id)` checks an id, `roots()` and `entries_in(roots)` list what's installed.
 - **Every app in the start menu ships an `index.md`**, and Docs one of its own.
+- **The item is "Show documentation" everywhere**, from `@zyme` ([264]): an existing right-click menu ends with `ZDocs.line, ZDocs.item` (last, under a line) and its `chosen` takes `ZDocs.id`; a thing with no menu gets `ZDocsMenu`, a ZMenu holding that one item (`open(entry, x, y)`, `show(entry)`, which the app hands to `zyme_app::docs::show`). Offer it only where `exists(entry)`.
 
 ## 3. Leaning
 
@@ -68,6 +69,6 @@ updated: 2026-11-17
 ## 8. Connects to
 
 - **app-template:** made with `zbuild new docs`; `zyme_app::docs` is how other apps open it.
-- **shell:** "Show documentation" on the start menu and the desktop's pieces, entries under `shell/` ([264]).
+- **shell:** "Show documentation" on the start menu's apps and the desktop's pieces, entries under `shell/` (built, [264], `core/shell.md`).
 - **z, promise:** "Show documentation" on their toolbar tools, entries `z/<tool>` and `promise/<tool>` ([265]).
 - **files:** "Show documentation" on Zyme's kinds of file, entries under `files/` ([266]).

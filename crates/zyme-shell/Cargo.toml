@@ -1,6 +1,6 @@
 [package]
 name = "zyme-shell"
-version = "0.19.0"
+version = "0.20.0"
 description = "Zyme OS desktop shell: desktop, top bar, taskbar and start menu"
 edition.workspace = true
 license.workspace = true
@@ -61,3 +61,8 @@ slint-build.workspace = true
 [package.metadata.deb]
 depends = "$auto, libwayland-client0, libwayland-cursor0, libxkbcommon0, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, fonts-dejavu-core"
 section = "x11"
+# The desktop's own documentation entries ([264]): `shell/top-bar` and the rest.
+assets = [
+    ["target/release/zyme-shell", "usr/bin/", "755"],
+    ["docs/shell/*", "usr/share/zyme/docs/shell/", "644"],
+]

@@ -5,6 +5,10 @@
 //! appear by installing one file (`zyme_io::installed` finds them). Only
 //! entries carrying `X-Zyme-Glyph` count: the start menu offers Zyme apps,
 //! not everything the host has installed.
+//!
+//! An app's documentation entry ([264]) is named by its `.desktop` file the
+//! way Docs' own test names it: `zyme-z.desktop` is entry `z`, Docs'
+//! `z/index`. It's offered only where that entry is there.
 
 use std::ffi::OsStr;
 use std::io;
@@ -19,6 +23,9 @@ pub struct AppInfo {
     pub id: String,
     pub name: String,
     pub glyph: String,
+    /// Its documentation entry (`z`), where Docs has one: the start menu's
+    /// "Show documentation" opens `zyme-docs <docs>`.
+    pub docs: Option<String>,
     exec: Vec<String>,
 }
 
@@ -50,6 +57,9 @@ fn resolve(program: &str) -> PathBuf {
 pub fn discover() -> Vec<AppInfo> {
     let mut apps: Vec<AppInfo> =
         zyme_io::installed::desktop_files().iter().filter_map(|(id, text)| parse(id, text)).collect();
+    for app in &mut apps {
+        app.docs = offered(app.docs.take());
+    }
     apps.sort_by(|a, b| a.name.cmp(&b.name));
     apps
 }
@@ -71,8 +81,23 @@ fn parse(id: &str, text: &str) -> Option<AppInfo> {
         }
     }
     let exec = exec.filter(|args| !args.is_empty())?;
+    let docs = docs_entry(id);
     let id = window.unwrap_or_else(|| id.to_owned());
-    application.then_some(AppInfo { id, name: name?, glyph: glyph?, exec })
+    application.then_some(AppInfo { id, name: name?, glyph: glyph?, docs, exec })
+}
+
+/// The entry, where Docs has it (a few file checks, at discovery).
+fn offered(entry: Option<String>) -> Option<String> {
+    entry.filter(|entry| zyme_app::docs::exists(entry))
+}
+
+/// The documentation entry a `.desktop` file names, whether or not it's
+/// there: its name without `zyme-` (`zyme-brush-designer` →
+/// `brush-designer`), as Docs' groups are. `None` for a name that isn't a
+/// Zyme package's or isn't an entry's.
+fn docs_entry(desktop_id: &str) -> Option<String> {
+    let slug = desktop_id.strip_prefix("zyme-")?;
+    zyme_app::docs::normalize(slug).map(|_| slug.to_owned())
 }
 
 /// Splits an Exec line into arguments and drops field codes (`%f`, `%U`…),
@@ -97,6 +122,33 @@ mod tests {
         assert_eq!(app.name, "Zyme Hello");
         assert_eq!(app.glyph, "He");
         assert_eq!(app.exec, ["zyme-hello", "--window"]);
+        assert_eq!(app.docs.as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn the_desktop_file_names_the_documentation_entry() {
+        assert_eq!(docs_entry("zyme-z").as_deref(), Some("z"));
+        assert_eq!(docs_entry("zyme-brush-designer").as_deref(), Some("brush-designer"));
+        assert_eq!(docs_entry("firefox"), None, "not a Zyme package");
+        assert_eq!(docs_entry("zyme-Odd.App"), None, "not an entry's name");
+    }
+
+    /// Every app the start menu lists (here the source tree's `.desktop`
+    /// files, as a debug build finds them) has its page, and an app without
+    /// one isn't offered it.
+    #[test]
+    fn start_menu_apps_know_their_documentation() {
+        let apps = discover();
+        let z = apps.iter().find(|app| app.id == "zyme-z").expect("Z is in the start menu");
+        assert_eq!(z.docs.as_deref(), Some("z"));
+        for app in &apps {
+            assert!(app.docs.as_deref().is_some_and(zyme_app::docs::exists), "{} has no page", app.id);
+        }
+        let mut stray =
+            parse("zyme-nothing-here", "[Desktop Entry]\nType=Application\nName=N\nExec=n\nX-Zyme-Glyph=Nn\n")
+                .expect("a Zyme app");
+        assert_eq!(stray.docs.as_deref(), Some("nothing-here"));
+        assert_eq!(offered(stray.docs.take()), None);
     }
 
     #[test]

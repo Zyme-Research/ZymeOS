@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [264] #445 — Start menu and desktop: Show documentation on right-click (2026-11-17)
+What: Right-click an app in the start menu (one with a page), the top bar, a workspace cell, the taskbar or the start-menu logo: **Show documentation** opens Docs at its entry. The shell ships `shell/` entries (index, top-bar, workspaces, taskbar, start-menu). Closes #445.
+Where: feature/264-shell-show-documentation
+Choices:
+- Shared in `@zyme` (zyme-app 0.30.0) for [265]/[266]: `ZDocs` (`ZDocs.item`, `ZDocs.line`, `ZDocs.id`, `ZDocs.label`) to end an existing menu's items, and `ZDocsMenu` (a ZMenu holding that one item; `open(entry, x, y)`, `show(entry)`, `close-on-leave`) where no menu exists.
+- How the shell knows an app has a page: its `.desktop` file's name without `zyme-` is the entry (`zyme-z` → `z`), as Docs' own start-menu test names it, checked once with `zyme_app::docs::exists` at discovery; `AppEntry.docs` is "" without one, and a right-click then opens nothing.
+- In the session the bars' menu lives inside the bar's own surface (one item fits in 44px; the taskbar's in its input region, not the headroom) and closes when the pointer leaves it, since those surfaces get no keyboard and hear no press elsewhere. Right-clicks on taskbar cells ask for `shell/taskbar`; choosing from the start menu closes it.
+- A `shell/index` page ("The desktop") as the group's own, linking the four and covering the wallpaper's icons.
+- `zyme-shell` 0.20.0 gains a cargo-deb `assets` list (the binary plus `docs/shell/*`).
+Files: crates/zyme-app/ui/controls.slint, crates/zyme-shell/ui/{bar,taskbar,start-menu,desktop,panels,state,theme}.slint, crates/zyme-shell/src/{apps,main,ui_tests}.rs, crates/zyme-shell/docs/shell/, crates/zyme-shell/Cargo.toml, core/shell.md, apps/docs.md, components.md
+
 ## [263] #444 — Docs: a reader app, and the Markdown entries each app ships (2026-11-17)
 What: A new app, Docs (`zyme-docs`, glyph `Do`, in `zyme-desktop` 0.11.0): entries grouped by app beside the page, a FIND filter, `zyme-docs <group>[/<entry>]` opening at an entry (an unknown one at the list, saying so); `zyme_app::docs` (`show`, `exists`, `find`) for [264]–[266]; an `index.md` for every start-menu app. Closes #444.
 Where: feature/263-docs-reader

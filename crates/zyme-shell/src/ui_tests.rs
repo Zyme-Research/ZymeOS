@@ -9,7 +9,7 @@ use std::rc::Rc;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, ModelRc, VecModel};
 
-use crate::{Desktop, DesktopItem, ShellState, Theme};
+use crate::{AppEntry, BarPanel, Desktop, DesktopItem, ShellState, TaskbarPanel, Theme};
 
 fn icon(name: &str, col: i32, row: i32, selected: bool) -> DesktopItem {
     DesktopItem { name: name.into(), col, row, selected, ..Default::default() }
@@ -481,4 +481,163 @@ fn the_logo_is_centred_sized_and_switched_on_and_off() {
     assert!(logo().is_none(), "glass is the wallpaper's own");
     state.set_wallpaper_logo_look("light".into());
     assert!(logo().is_some(), "light again");
+}
+
+/// A right-click at (x, y), in the window's coordinates.
+fn right_click(window: &slint::Window, x: f32, y: f32) {
+    let position = LogicalPosition::new(x, y);
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    window.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+    window.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+}
+
+/// A left click on the shown element labelled `label`, if there is one.
+fn click_label(component: &impl ComponentHandle, label: &str) -> bool {
+    use i_slint_backend_testing::ElementHandle;
+
+    let Some(found) = ElementHandle::find_by_accessible_label(component, label).find(|e| e.size().width > 0.0) else {
+        return false;
+    };
+    let (at, size) = (found.absolute_position(), found.size());
+    let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+    let window = component.window();
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    window.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+    window.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+    true
+}
+
+/// The shown menu items (buttons) labelled `label`: how many, and the first
+/// one's top.
+fn shown_labels(component: &impl ComponentHandle, label: &str) -> (usize, f32) {
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+
+    let shown: Vec<_> = ElementHandle::find_by_accessible_label(component, label)
+        .filter(|e| e.size().width > 0.0 && e.accessible_role() == Some(AccessibleRole::Button))
+        .collect();
+    (shown.len(), shown.first().map_or(f32::NAN, |e| e.absolute_position().y))
+}
+
+fn docs_asked(state: &ShellState<'_>) -> Rc<RefCell<Vec<String>>> {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&asked);
+    state.on_show_docs(move |entry| log.borrow_mut().push(entry.to_string()));
+    asked
+}
+
+fn app(id: &str, name: &str, docs: &str) -> AppEntry {
+    AppEntry { id: id.into(), name: name.into(), glyph: "Ap".into(), docs: docs.into() }
+}
+
+/// "Show documentation" ([264]): a right-click on the top bar, a workspace
+/// cell, the taskbar (a cell or its empty stretch) and the logo each offer
+/// that one item, labelled exactly so, and choosing it asks Rust for the
+/// piece's entry under `shell/`. Escape and a press elsewhere close it
+/// without asking.
+#[test]
+fn the_desktop_pieces_show_their_documentation() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    state.set_running(ModelRc::new(VecModel::from(vec![app("zyme-z", "Zed", "z")])));
+    let asked = docs_asked(&state);
+
+    // The logo is the first 52px of the taskbar; Z's cell the 44px after.
+    let pieces = [
+        ((640.0, 22.0), "shell/top-bar"),
+        ((16.0 + 25.0 + 11.0, 22.0), "shell/workspaces"),
+        ((640.0, 778.0), "shell/taskbar"),
+        ((52.0 + 22.0, 778.0), "shell/taskbar"),
+        ((26.0, 778.0), "shell/start-menu"),
+    ];
+    for ((x, y), entry) in pieces {
+        assert_eq!(shown_labels(&ui, "Show documentation").0, 0, "closed before {entry}");
+        right_click(ui.window(), x, y);
+        assert_eq!(shown_labels(&ui, "Show documentation").0, 1, "offered on {entry}");
+        assert!(click_label(&ui, "Show documentation"));
+        assert_eq!(asked.borrow().last().map(String::as_str), Some(entry));
+    }
+    assert_eq!(asked.borrow().len(), pieces.len());
+    assert!(!state.get_start_open(), "the logo's right-click doesn't open the menu");
+
+    // Escape closes it, as a press outside does, and nothing is asked.
+    right_click(ui.window(), 640.0, 22.0);
+    send(&ui, WindowEvent::KeyPressed { text: Key::Escape.into() });
+    send(&ui, WindowEvent::KeyReleased { text: Key::Escape.into() });
+    assert_eq!(shown_labels(&ui, "Show documentation").0, 0);
+    right_click(ui.window(), 640.0, 778.0);
+    press(&ui, 900.0, 400.0);
+    release(&ui, 900.0, 400.0);
+    assert_eq!(shown_labels(&ui, "Show documentation").0, 0);
+    assert_eq!(asked.borrow().len(), pieces.len());
+}
+
+/// The start menu: right-clicking an app with a page offers "Show
+/// documentation", which closes the menu and asks for the app's entry; an
+/// app without a page offers nothing.
+#[test]
+fn a_start_menu_app_shows_its_documentation_only_with_a_page() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    state.set_results(ModelRc::new(VecModel::from(vec![app("zyme-z", "Zed", "z"), app("stray", "Stray", "")])));
+    let asked = docs_asked(&state);
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&opened);
+    state.on_set_start_open(move |open| log.borrow_mut().push(open));
+    state.set_start_open(true);
+
+    // The rows' names, Z's first under APPS and Stray's below it.
+    let middle = |label: &str| {
+        use i_slint_backend_testing::ElementHandle;
+        let found = ElementHandle::find_by_accessible_label(&ui, label)
+            .find(|e| e.size().width > 0.0)
+            .unwrap_or_else(|| panic!("{label} is listed"));
+        found.absolute_position().y + found.size().height / 2.0
+    };
+    let (first, second) = (middle("Zed"), middle("Stray"));
+    assert!(first < second);
+
+    right_click(ui.window(), 100.0, second);
+    assert_eq!(shown_labels(&ui, "Show documentation").0, 0, "no page, nothing offered");
+
+    right_click(ui.window(), 100.0, first);
+    assert_eq!(shown_labels(&ui, "Show documentation").0, 1);
+    assert!(click_label(&ui, "Show documentation"));
+    assert_eq!(*asked.borrow(), ["z"]);
+    assert_eq!(*opened.borrow(), [false], "the start menu closes");
+}
+
+/// In the session the bars are surfaces of their own, which get no keyboard
+/// and hear no press on another surface: the menu fits in the bar, and
+/// closes when the pointer leaves it. The taskbar's stays in the bar itself,
+/// below the headroom that takes no input.
+#[test]
+fn the_bars_own_surfaces_show_documentation_too() {
+    i_slint_backend_testing::init_no_event_loop();
+    let bar = BarPanel::new().expect("the bar's surface");
+    bar.window().set_size(LogicalSize::new(1280.0, 44.0));
+    let asked = docs_asked(&bar.global::<ShellState>());
+    right_click(bar.window(), 16.0 + 2.0 * 25.0 + 11.0, 22.0);
+    assert_eq!(shown_labels(&bar, "Show documentation").0, 1, "fits in 44px");
+    assert!(click_label(&bar, "Show documentation"));
+    assert_eq!(*asked.borrow(), ["shell/workspaces"]);
+
+    right_click(bar.window(), 640.0, 22.0);
+    bar.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(660.0, 30.0) });
+    assert_eq!(shown_labels(&bar, "Show documentation").0, 1);
+    bar.window().dispatch_event(WindowEvent::PointerExited);
+    assert_eq!(shown_labels(&bar, "Show documentation").0, 0, "the pointer left");
+
+    let taskbar = TaskbarPanel::new().expect("the taskbar's surface");
+    taskbar.window().set_size(LogicalSize::new(1280.0, 80.0));
+    let asked = docs_asked(&taskbar.global::<ShellState>());
+    right_click(taskbar.window(), 26.0, 58.0);
+    let (count, top) = shown_labels(&taskbar, "Show documentation");
+    assert_eq!(count, 1);
+    assert!(top >= 36.0, "in the bar, not the headroom: {top}");
+    assert!(click_label(&taskbar, "Show documentation"));
+    assert_eq!(*asked.borrow(), ["shell/start-menu"]);
 }

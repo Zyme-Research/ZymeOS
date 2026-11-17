@@ -8,6 +8,7 @@ import { Taskbar } from "taskbar.slint";
 import { StartMenu } from "start-menu.slint";
 import { DesktopIcons } from "desktop-icons.slint";
 import { Wallpaper } from "wallpaper.slint";
+import { ZDocsMenu } from "@zyme/controls.slint";
 
 // Theme too, so Rust can set the theme's ground ([219]).
 export { AppEntry, DesktopItem, ShellState, Theme }
@@ -67,6 +68,7 @@ export component Desktop inherits Window {
             occupied: ShellState.occupied;
             ground-opacity: ShellState.bars-opacity;
             pick(n) => { ShellState.switch-workspace(n); }
+            docs(entry, x, y) => { docs.open(entry, x, y); }
         }
 
         // A click anywhere outside the start menu closes it. No scrim: the
@@ -85,6 +87,7 @@ export component Desktop inherits Window {
             start-open: ShellState.start-open;
             start => { ShellState.set-start-open(!ShellState.start-open); }
             activate(id) => { ShellState.activate(id); }
+            docs(entry, x, y) => { docs.open(entry, x, y); }
         }
 
         menu := StartMenu {
@@ -96,6 +99,31 @@ export component Desktop inherits Window {
             launch(id) => { ShellState.launch(id); }
             power-shown: ShellState.power-shown;
             power(id) => { ShellState.power(id); }
+            docs(entry, x, y) => { docs.open(entry, x, y); }
+        }
+
+        // "Show documentation" ([264]), last so it draws over everything:
+        // the top bar's, the workspace cells', the taskbar's, the logo's and
+        // the start menu's apps'. Chosen, the start menu closes and Docs
+        // opens at the entry.
+        docs := ZDocsMenu {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            closed => {
+                if ShellState.start-open {
+                    menu.refocus();
+                } else {
+                    keys.focus();
+                }
+            }
+            show(entry) => {
+                if ShellState.start-open {
+                    ShellState.set-start-open(false);
+                }
+                ShellState.show-docs(entry);
+            }
         }
     }
 }

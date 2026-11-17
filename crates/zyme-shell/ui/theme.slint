@@ -19,6 +19,9 @@ export struct AppEntry {
     name: string,
     // Two letters of JetBrains Mono: the iconography. Apps carry no colour.
     glyph: string,
+    // Its documentation entry (`z`, Docs' `z/index`), or "" where it has
+    // none: the start menu offers "Show documentation" only with one.
+    docs: string,
 }
 
 // One icon on the desktop. The first is always the launcher (Files) and the second the

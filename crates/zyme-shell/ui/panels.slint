@@ -9,6 +9,7 @@ import { Taskbar } from "taskbar.slint";
 import { StartMenu } from "start-menu.slint";
 import { DesktopIcons } from "desktop-icons.slint";
 import { Wallpaper } from "wallpaper.slint";
+import { ZDocsMenu } from "@zyme/controls.slint";
 
 // The background layer, under every window: the wallpaper and what sits on
 // the desktop.
@@ -58,6 +59,19 @@ export component BarPanel inherits Window {
         occupied: ShellState.occupied;
         ground-opacity: ShellState.bars-opacity;
         pick(n) => { ShellState.switch-workspace(n); }
+        docs(entry, x, y) => { docs.open(entry, x, y); }
+    }
+
+    // "Show documentation" ([264]): one item fits in the bar's 44px. The
+    // bar's surface takes no keyboard and hears no press on another, so the
+    // menu closes when the pointer leaves it.
+    docs := ZDocsMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        close-on-leave: true;
+        show(entry) => { ShellState.show-docs(entry); }
     }
 }
 
@@ -81,6 +95,19 @@ export component TaskbarPanel inherits Window {
         start-open: ShellState.start-open;
         start => { ShellState.set-start-open(!ShellState.start-open); }
         activate(id) => { ShellState.activate(id); }
+        docs(entry, x, y) => { docs.open(entry, x, y); }
+    }
+
+    // "Show documentation" ([264]), over the bar itself: the headroom
+    // above it takes no input. Closed when the pointer leaves, as the top
+    // bar's.
+    docs := ZDocsMenu {
+        x: 0;
+        y: parent.height - Metrics.taskbar;
+        width: parent.width;
+        height: Metrics.taskbar;
+        close-on-leave: true;
+        show(entry) => { ShellState.show-docs(entry); }
     }
 }
 
@@ -118,6 +145,21 @@ export component MenuPanel inherits Window {
             launch(id) => { ShellState.launch(id); }
             power-shown: ShellState.power-shown;
             power(id) => { ShellState.power(id); }
+            docs(entry, x, y) => { docs.open(entry, x, y); }
+        }
+
+        // "Show documentation" on an app ([264]); this surface holds the
+        // keyboard, so Escape and a press outside close it as anywhere.
+        docs := ZDocsMenu {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            closed => { menu.refocus(); }
+            show(entry) => {
+                ShellState.set-start-open(false);
+                ShellState.show-docs(entry);
+            }
         }
     }
 }

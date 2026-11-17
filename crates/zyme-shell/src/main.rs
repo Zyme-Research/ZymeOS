@@ -109,7 +109,12 @@ mod workspaces {
 }
 
 fn entry(app: &AppInfo) -> AppEntry {
-    AppEntry { id: app.id.as_str().into(), name: app.name.as_str().into(), glyph: app.glyph.as_str().into() }
+    AppEntry {
+        id: app.id.as_str().into(),
+        name: app.name.as_str().into(),
+        glyph: app.glyph.as_str().into(),
+        docs: app.docs.as_deref().unwrap_or_default().into(),
+    }
 }
 
 /// A window from an app without a Zyme entry still gets a cell. Its glyph
@@ -123,7 +128,7 @@ fn foreign_entry(app_id: &str) -> AppEntry {
         .into_iter()
         .chain(letters.next().map(|c| c.to_ascii_lowercase()))
         .collect();
-    AppEntry { id: app_id.into(), name: word.into(), glyph: glyph.into() }
+    AppEntry { id: app_id.into(), name: word.into(), glyph: glyph.into(), docs: SharedString::new() }
 }
 
 /// One cell per app with an open window, in order of its first window, and
@@ -882,6 +887,11 @@ impl Shell {
             state.on_desktop_rename_cancel(move || with(&shell, Shell::cancel_rename));
             let shell = Rc::downgrade(self);
             state.on_activate(move |id| with(&shell, |shell| shell.activate(&id)));
+            state.on_show_docs(|entry| {
+                if let Err(err) = zyme_app::docs::show(&entry) {
+                    eprintln!("zyme-shell: could not open Docs at {entry}: {err}");
+                }
+            });
             let shell = Rc::downgrade(self);
             state.on_query_changed(move |query| {
                 with(&shell, |shell| shell.results.set_vec(matching(&shell.registry, &query)));

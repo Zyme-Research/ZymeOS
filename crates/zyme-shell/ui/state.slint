@@ -47,6 +47,11 @@ export global ShellState {
     callback launch(string);
     callback activate(string);
     callback query-changed(string);
+    // "Show documentation" chosen ([264]): opens Docs at this entry
+    // (`zyme_app::docs::show`), an app's (`z`) or the shell's own
+    // (`shell/top-bar`, `shell/workspaces`, `shell/taskbar`,
+    // `shell/start-menu`).
+    callback show-docs(string);
     // The start menu's Power section: the Linux session's alone (`--panels`).
     // Sleep asks nothing: `power("suspend")` asks logind at once. Power off
     // and Restart's confirm sheet asks first; then `power("poweroff")` or

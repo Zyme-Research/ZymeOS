@@ -5,6 +5,8 @@ import { Theme, Metrics, AppEntry } from "theme.slint";
 component StartButton inherits Rectangle {
     in property <bool> open;
     callback clicked;
+    // A right-click, at the pointer in window coordinates.
+    callback right-clicked(length, length);
 
     width: Metrics.start;
     accessible-role: button;
@@ -20,6 +22,11 @@ component StartButton inherits Rectangle {
 
     touch := TouchArea {
         clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.right-clicked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -30,6 +37,7 @@ component TaskCell inherits Rectangle {
     in property <AppEntry> app;
     in property <bool> focused;
     callback clicked;
+    callback right-clicked(length, length);
 
     width: Metrics.task-cell;
     accessible-role: button;
@@ -72,6 +80,11 @@ component TaskCell inherits Rectangle {
 
     touch := TouchArea {
         clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.right-clicked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -83,6 +96,10 @@ export component Taskbar inherits Rectangle {
     in property <bool> start-open;
     callback start;
     callback activate(string);
+    // A right-click asking for "Show documentation" ([264]): the entry
+    // (`shell/start-menu` on the logo, `shell/taskbar` anywhere else, a
+    // cell too), at the pointer in window coordinates.
+    callback docs(string, length, length);
     // The ground's opacity, 0.5 to 1 (Settings' TRANSPARENCY, [243]): the
     // wallpaper shows through the ground alone; the logo, the cells and
     // the hairline stay opaque.
@@ -99,6 +116,15 @@ export component Taskbar inherits Rectangle {
         background: Theme.ink.mix(Theme.ground, 0.22);
     }
 
+    // Under the cells: a right-click on the bar's empty stretch.
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.docs("shell/taskbar", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
     HorizontalLayout {
         y: Theme.hairline;
         height: parent.height - Theme.hairline;
@@ -106,12 +132,14 @@ export component Taskbar inherits Rectangle {
         StartButton {
             open: root.start-open;
             clicked => { root.start(); }
+            right-clicked(x, y) => { root.docs("shell/start-menu", x, y); }
         }
 
         for app in root.apps: TaskCell {
             app: app;
             focused: app.id == root.focused;
             clicked => { root.activate(app.id); }
+            right-clicked(x, y) => { root.docs("shell/taskbar", x, y); }
         }
 
         Rectangle { horizontal-stretch: 1; }
