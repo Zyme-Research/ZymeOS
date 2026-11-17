@@ -6,8 +6,10 @@
 //! `.zyme` opens as one picture, flattened and cropped to its canvas, on a
 //! new untitled board (`incoming::read_board`). Pictures
 //! come in dropped from Files, the desktop or another program (where
-//! they're let go), pasted (Mod + V, at the cursor) and through File ▸
-//! Import…; they're moved, scaled, turned, flipped, reordered and removed,
+//! they're let go), pasted (Mod + V at the cursor, the board's right-click
+//! Paste where it was clicked; a picture copied in Files or on the desktop
+//! as much as one copied elsewhere, and Paste greys with nothing to take,
+//! [250]) and through File ▸ Import…; they're moved, scaled, turned, flipped, reordered and removed,
 //! each one undo step ([`board`]). A board saves as a `.zyme` piece: each
 //! picture a layer of its original pixels with its place and transform, so
 //! it opens again exactly as it was left, at full resolution.
@@ -75,6 +77,9 @@ struct Viz {
     /// Pictures are read on threads of their own; without (in tests),
     /// in place.
     threads: bool,
+    /// Where the board was last right-clicked, in the view: where its
+    /// menu's Paste lands ([250]).
+    menu_point: (f32, f32),
     /// The window's models, kept so a change updates their rows.
     pictures: Rc<VecModel<Shown>>,
     edges: Rc<VecModel<Edge>>,
@@ -100,6 +105,7 @@ impl Viz {
             io,
             clipboard,
             threads,
+            menu_point: (0.0, 0.0),
             pictures: Rc::new(VecModel::default()),
             edges: Rc::new(VecModel::default()),
             handles: Rc::new(VecModel::default()),
@@ -459,12 +465,15 @@ fn read_then_land(
     });
 }
 
-/// Mod + V: what the clipboard holds, at the cursor if it's over the board,
+/// Mod + V: what the clipboard holds, at the view's point `here` (the
+/// board's right-click, [250]), else at the cursor if it's over the board,
 /// else the middle of the view.
-fn paste(app: &App, viz: &Rc<RefCell<Viz>>) {
+fn paste(app: &App, viz: &Rc<RefCell<Viz>>, here: Option<(f32, f32)>) {
     let (at, clipboard, system) = {
         let v = viz.borrow();
-        let at = if app.get_pointer_in() {
+        let at = if let Some(point) = here {
+            v.board.camera.to_board(point)
+        } else if app.get_pointer_in() {
             v.board.camera.to_board((app.get_pointer_x(), app.get_pointer_y()))
         } else {
             v.board.camera.middle()
@@ -473,6 +482,33 @@ fn paste(app: &App, viz: &Rc<RefCell<Viz>>) {
         (at, v.clipboard.clone(), v.threads)
     };
     read_then_land(app, viz, at, "Pasted", move || incoming::read_clipboard(&clipboard, system));
+}
+
+/// A menu opening ([250]): Paste is on when a clipboard Viz reads holds
+/// something to paste. Files' clipboard is read now; the system's, only
+/// when that holds no pictures, on a thread (it may have to be fetched
+/// from another program), Paste catching up when it answers.
+fn paste_check(app: &App, viz: &Rc<RefCell<Viz>>) {
+    let (clipboard, system) = {
+        let v = viz.borrow();
+        (v.clipboard.clone(), v.threads)
+    };
+    let files = !clipboard.pictures().is_empty();
+    if files || !system {
+        app.set_can_paste(files);
+        return;
+    }
+    let (send, receive) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(incoming::system_pastable());
+    });
+    let weak = app.as_weak();
+    let _ = slint::spawn_local(async move {
+        let pastable = receive.await.unwrap_or(false);
+        if let Some(app) = weak.upgrade() {
+            app.set_can_paste(pastable);
+        }
+    });
 }
 
 /// Files dropped at the view's point (`x`, `y`): read, then landed there.
@@ -584,7 +620,7 @@ fn perform(app: &App, viz: &Rc<RefCell<Viz>>, action: Action) {
     match then {
         Then::Show => present(app, &viz.borrow()),
         Then::Nothing => {}
-        Then::Window(Action::Paste) => paste(app, viz),
+        Then::Window(Action::Paste) => paste(app, viz, None),
         Then::Window(Action::Open) => open(app, viz),
         Then::Window(Action::Import) => import(app, viz),
         Then::Window(Action::Save) => save(app, viz, false),
@@ -734,10 +770,24 @@ fn wire(app: &App, viz: &Rc<RefCell<Viz>>) {
             present(&app, &shared.borrow());
             return;
         }
+        // The right-click menu's Paste ([250]): where it was clicked.
+        if id == "edit.paste-here" {
+            let here = shared.borrow().menu_point;
+            paste(&app, &shared, Some(here));
+            return;
+        }
         if let Some(action) = menu_action(&id) {
             perform(&app, &shared, action);
         }
     });
+    let (weak, shared) = (app.as_weak(), Rc::clone(viz));
+    app.on_paste_check(move || {
+        if let Some(app) = weak.upgrade() {
+            paste_check(&app, &shared);
+        }
+    });
+    let shared = Rc::clone(viz);
+    app.on_board_pointed(move |x, y| shared.borrow_mut().menu_point = (x, y));
     app.on_carries_files(|data| data.has_file_paths());
     let (weak, shared) = (app.as_weak(), Rc::clone(viz));
     app.on_files_dropped(move |x, y, data| {

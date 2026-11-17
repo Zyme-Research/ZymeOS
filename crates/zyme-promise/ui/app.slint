@@ -45,7 +45,7 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenuBar, ZSizeSheet, SizePreset, ZSlider, ZJogStrip, ZToolbarList, ToolbarRow, ZBrushesMenu, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZSizeSheet, SizePreset, ZSlider, ZJogStrip, ZToolbarList, ToolbarRow, ZBrushesMenu, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -207,6 +207,8 @@ export component App inherits AppWindow {
     in property <bool> unsaved;
     // No picture is being read, so Import can start one.
     in property <bool> can-import: true;
+    // A picture copied in Files or on the desktop is there to paste ([250]).
+    in property <bool> can-paste;
     // Which settings the current tool has (whether it's a brush is
     // `CanvasState.brush`, and its size `CanvasState.size`).
     in property <bool> blur;
@@ -368,6 +370,11 @@ export component App inherits AppWindow {
     // Every menu item, and the top bar's Save, by its id (`src/menus.rs`
     // reads them): the menus tier, and what the tests go through.
     callback menu-chosen(string);
+    // A menu is opening ([250]): the file clipboard is read again, so Paste
+    // greys or not as it is now. The canvas's right-click also gives its
+    // point in the view, where a pasted picture lands.
+    callback paste-check();
+    callback canvas-pointed(float, float);
     callback blend-chosen(int);
     // The opacity slider moved, and let go.
     callback opacity-changed(float);
@@ -747,8 +754,17 @@ export component App inherits AppWindow {
                 VRule { }
 
                 // The pasteboard: the canvas in a dark void, under the camera
-                // (`@zyme/canvas.slint`, shared with Z).
-                CanvasView { }
+                // (`@zyme/canvas.slint`, shared with Z). A right-click
+                // offers Paste ([250]), a picture copied in Files landing
+                // where it was clicked.
+                CanvasView {
+                    context-menu(x, y) => {
+                        root.hover-name = "";
+                        root.canvas-pointed((x - self.absolute-position.x) / 1px, (y - self.absolute-position.y) / 1px);
+                        root.paste-check();
+                        canvas-menu.open(x, y);
+                    }
+                }
                 VRule { }
 
                 // The right side: what's left of Z's, ADJUST, then the
@@ -1031,6 +1047,20 @@ export component App inherits AppWindow {
         // `src/menus.rs` runs. Last, so its menus draw over everything; its
         // titles sit in the top bar's room for them (`menu-slot`). File,
         // Edit, Image and Select: the menus Promise has commands for.
+        // The canvas's right-click ([250]): Paste, a picture copied in
+        // Files landing where it was clicked.
+        canvas-menu := ZMenu {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            items: [
+                { id: "edit.paste-here", label: "Paste", shortcut: root.mod-name + "+V", enabled: root.can-paste },
+            ];
+            closed => { keys.focus(); }
+            chosen(id) => { root.menu-chosen(id); }
+        }
+
         // Select's kinds ([208]), dropped from the options bar.
         select-flyout := ZFlyout {
             x: 0;
@@ -1043,6 +1073,11 @@ export component App inherits AppWindow {
         }
 
         menubar := ZMenuBar {
+            changed open-menu => {
+                if self.open-menu >= 0 {
+                    root.paste-check();
+                }
+            }
             x: 0;
             y: 0;
             width: parent.width;
@@ -1072,6 +1107,9 @@ export component App inherits AppWindow {
                         // What a selection is for ([208]): Cut lifts it into
                         // hand, committing the rest; Clear deletes it.
                         { id: "edit.cut", label: "Cut", shortcut: root.mod-name + "+X", enabled: root.has-selection },
+                        // A picture copied in Files or on the desktop
+                        // ([250]); there's no Copy.
+                        { id: "edit.paste", label: "Paste", shortcut: root.mod-name + "+V", enabled: root.can-paste },
                         { id: "edit.clear", label: "Clear", shortcut: "Delete", enabled: root.has-selection },
                         { separator: true },
                         { id: "edit.flip-h", label: "Flip horizontal", shortcut: "H", enabled: root.in-hand },

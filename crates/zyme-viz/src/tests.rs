@@ -118,6 +118,36 @@ fn a_paste_lands_what_files_copied() {
     assert_eq!(v.status, "");
 }
 
+/// A PNG copied (here cut) in Files on another workspace ([250]): a menu
+/// opening turns Paste on, the board's right-click Paste lands it where it
+/// was clicked, and the source and the clipboard are untouched. A text
+/// file alone on the clipboard leaves Paste greyed.
+#[test]
+fn the_right_click_pastes_what_files_copied_where_it_was_clicked() {
+    let scratch = Scratch::new("paste-here");
+    let picture = scratch.picture("copied.png", 50, 50, [0, 120, 0, 255]);
+    let notes = scratch.0.join("notes.txt");
+    fs::write(&notes, "words").expect("text");
+    let (app, viz) = window(&scratch);
+    let clipboard = Clipboard::at(&scratch.0);
+    clipboard.write(&Clip { paths: vec![notes.clone()], how: Paste::Copy }).expect("copy");
+    app.invoke_paste_check();
+    assert!(!app.get_can_paste(), "no picture copied");
+
+    let cut = Clip { paths: vec![picture.clone()], how: Paste::Move };
+    clipboard.write(&cut).expect("cut in Files");
+    app.invoke_paste_check();
+    assert!(app.get_can_paste(), "a picture copied in Files");
+    app.invoke_board_pointed(700.0, 300.0);
+    app.invoke_menu_chosen("edit.paste-here".into());
+    let v = viz.borrow();
+    assert_eq!(v.board.pictures.len(), 1);
+    assert_eq!(v.board.pictures[0].centre(), v.board.camera.to_board((700.0, 300.0)), "where it was clicked");
+    assert_ne!(v.board.pictures[0].centre(), (0.0, 0.0));
+    assert!(picture.exists(), "a cut in Files is a copy here");
+    assert_eq!(clipboard.read(), Some(cut), "and stays on the clipboard");
+}
+
 #[test]
 fn the_pointer_and_the_keys_arrange_with_undo() {
     let scratch = Scratch::new("arrange");
@@ -489,7 +519,8 @@ fn every_menu_item_does_something() {
     let ids: Vec<&str> = ui.split("id: \"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
     assert!(ids.len() > 20, "{ids:?}");
     for id in ids {
-        assert!(id == "file.new" || menu_action(id).is_some(), "{id} isn't an item");
+        // New and the right-click's Paste ([250]) are the window's own.
+        assert!(id == "file.new" || id == "edit.paste-here" || menu_action(id).is_some(), "{id} isn't an item");
     }
     assert_eq!(menu_action("arrange.front"), Some(Action::Arrange(Arrange::Top)));
 }

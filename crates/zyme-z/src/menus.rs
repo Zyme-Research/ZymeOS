@@ -44,6 +44,9 @@ pub enum Item {
     /// Layer ▸ Rasterise ([164]): the layer's mask and its HSL and
     /// brightness/contrast baked into its pixels, one undo step.
     Rasterise,
+    /// The canvas's right-click Paste ([250]): Mod + V's, but a picture
+    /// copied in Files lands where the canvas was right-clicked.
+    PasteHere,
 }
 
 /// The item with the id `id`, or `None` for one Z doesn't have (a
@@ -66,6 +69,7 @@ pub fn item(id: &str) -> Option<Item> {
         "edit.clipboard-cut" => key(Action::Cut),
         "edit.clipboard-copy" => key(Action::Copy),
         "edit.paste" => key(Action::Paste),
+        "edit.paste-here" => Some(Item::PasteHere),
         "edit.cut" => select(SelectKey::Cut),
         "edit.copy" => select(SelectKey::Copy),
         "edit.clear" => select(SelectKey::Delete),
@@ -155,6 +159,7 @@ mod tests {
             Item::Key(Action::Copy),
             Item::Key(Action::Cut),
             Item::Key(Action::Paste),
+            Item::PasteHere,
             Item::NewAdjustment(Fresh::Blur),
             Item::NewAdjustment(Fresh::Noise),
             Item::NewAdjustment(Fresh::Hsv),

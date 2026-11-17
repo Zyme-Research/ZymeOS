@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-11-17 — Promise pastes a picture copied in Files
+
+*The author's ruling in [250] (#431, approved): a picture copied in Files or on the desktop pastes into Z, Promise and Viz. Built by [250].*
+
+- **Revised: "No Copy, no Paste"** (`apps/promise.md` §2, 10 November 2026). **No Copy; Paste only from Files.** Promise's Paste takes a picture copied in Files or on the desktop and lands it in hand as a drop would; it has no copy of its own. *The reason for no Paste was that a copy of the canvas pasted back is undo by another name; a picture from Files is another way in, as a drop already is.*
+
+---
+
 ## 2026-11-16 — Names and commands move together; Nodes edits the wiring; our own editor; documentation from the thing itself
 
 *The author's rulings of 16 November 2026, from the ruminations [251] (#432), [252] (#433), [253] (#434) and [254] (#435). Built by [255]–[266].*

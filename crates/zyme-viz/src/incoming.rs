@@ -15,6 +15,10 @@
 //! or `file://` addresses, one a line). Slint's own clipboard is text only,
 //! so the system clipboard is `arboard`'s: X11, Wayland's data-control
 //! protocol, macOS and Windows.
+//!
+//! Paste greys when none of these holds anything ([250]): Files' clipboard
+//! is read for pictures by their extension (`Clip::pictures`), the system
+//! clipboard asked, on a thread, whether it holds an image or names files.
 
 use std::path::{Path, PathBuf};
 
@@ -90,6 +94,21 @@ pub fn read_clipboard(zyme: &Clipboard, system: bool) -> (Vec<Incoming>, usize) 
     let text = clipboard.as_mut().and_then(|clipboard| clipboard.get_text().ok()).unwrap_or_default();
     let paths = named_files(&text);
     if paths.is_empty() { (Vec::new(), 0) } else { read_files(&paths) }
+}
+
+/// The system clipboard holds something a paste could take: files copied
+/// in another program, text naming files, or an image. Not decoded, so a
+/// file named that isn't a picture still counts. Slow if another program
+/// has to hand it over: on a thread of its own.
+pub fn system_pastable() -> bool {
+    let Ok(mut clipboard) = arboard::Clipboard::new() else { return false };
+    if clipboard.get().file_list().is_ok_and(|paths| !paths.is_empty()) {
+        return true;
+    }
+    if clipboard.get_text().is_ok_and(|text| !named_files(&text).is_empty()) {
+        return true;
+    }
+    clipboard.get_image().is_ok()
 }
 
 /// The files copied text names: a line each, a path that exists or a

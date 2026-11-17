@@ -2,8 +2,12 @@
 //! There's no layer stack: a picture in hand over a ground, the ground
 //! everything already committed as one layer of pixels. Pictures come in
 //! blind from its input folder (`~/Zyme` unless it's set elsewhere in its
-//! settings, which are its entry in the central `io.json`) and by drops on
-//! the canvas, as Z's ([203]); the next one in commits the last, as Enter
+//! settings, which are its entry in the central `io.json`), by drops on
+//! the canvas, as Z's ([203]), and pasted when copied in Files or on the
+//! desktop ([250]: Mod + V and Edit ▸ Paste at the view's centre, the
+//! canvas's right-click Paste where it was clicked, each as a drop there;
+//! the file clipboard `zyme_filing::clipboard` is only read, so a cut in
+//! Files stays there to move); the next one in commits the last, as Enter
 //! and Save do, and Delete throws it away. Blur,
 //! noise, erase, smudge and warp work the picture in hand, and with nothing
 //! in hand the brushes work the ground. Nothing can be taken back.
@@ -56,7 +60,8 @@
 //! All, Deselect, Reselect, Inverse and Feather… are Z's; a selection is
 //! never saved. What it's for: Delete clears what's selected, and Cut
 //! (Mod + X) lifts it out as the new picture in hand, committing what was
-//! in hand without it. No Copy, Paste or Copy to new layer, no masks. With
+//! in hand without it. No Copy or Copy to new layer (Paste takes only
+//! what Files copied), no masks. With
 //! a selection the brushes reach only inside it (the canvas's `confined`
 //! switch), and so do ADJUST and the Image sheets. Cut out subject runs
 //! `zyme-matte` on the picture in hand on a thread (`zyme_matte::subject`,
@@ -99,6 +104,7 @@ use image::GrayImage;
 use slint::{ComponentHandle, DataTransfer, ModelRc, SharedString, VecModel};
 use zyme_canvas::keys::{CanvasKey, MOD};
 use zyme_canvas::rect::Rect;
+use zyme_filing::clipboard::Clipboard;
 // Select's kinds ([166]), shared with Z ([208]).
 use zyme_canvas::select::{self, Member};
 use zyme_canvas::selection::{self, Selection};
@@ -228,6 +234,14 @@ struct Studio {
     commitment: Option<Commitment>,
     /// The ADJUST push under way, as it stands: what a bake names.
     pushed: Adjust,
+    /// The file clipboard every Zyme process shares ([250]); in tests one
+    /// that is always empty unless a test points it at a scratch folder.
+    files: Clipboard,
+    /// It held pictures when last read (`paste_check`): Paste is on.
+    files_pastable: bool,
+    /// Where the canvas was last right-clicked, in the view: where its
+    /// menu's Paste lands a picture.
+    menu_point: (f32, f32),
 }
 
 /// A cut-out that came back ([208]): the picture in hand's alpha with
@@ -291,6 +305,9 @@ enum Then {
     SizeSheet(bool),
     /// Cut out subject: the picture in hand to the model, on a thread.
     CutOut,
+    /// Pictures copied in Files to read and land in hand at the canvas
+    /// point ([250]), as dropped ones do.
+    Paste(Vec<PathBuf>, (i32, i32)),
     Nothing,
 }
 
@@ -338,6 +355,9 @@ impl Studio {
             status: String::new(),
             commitment: None,
             pushed: Adjust::default(),
+            files: if cfg!(test) { Clipboard::nowhere() } else { Clipboard::user() },
+            files_pastable: false,
+            menu_point: (0.0, 0.0),
         }
     }
 
@@ -566,6 +586,12 @@ impl Studio {
     /// lands during a press. The status line says how many were skipped.
     /// How many landed.
     fn dropped(&mut self, pictures: Vec<piece::Dropped>, skipped: usize, at: (i32, i32)) -> usize {
+        self.landed(pictures, skipped, at, "dropped")
+    }
+
+    /// Pictures read for the canvas, dropped or pasted from Files (`what`,
+    /// [250]), landing in hand as `dropped` says. How many landed.
+    fn landed(&mut self, pictures: Vec<piece::Dropped>, skipped: usize, at: (i32, i32), what: &str) -> usize {
         self.confirm_new = false;
         let read = pictures.len();
         let mut landed = 0;
@@ -587,7 +613,7 @@ impl Studio {
         self.status = match (landed, read, skipped) {
             (1.., _, 0) | (0, 0, 0) => String::new(),
             (1.., _, _) => format!("Skipped {files} Promise can't open."),
-            (0, 0, _) => format!("Nothing added: Promise can't open the {files} dropped."),
+            (0, 0, _) => format!("Nothing added: Promise can't open the {files} {what}."),
             (0, _, _) => "Nothing added: let go of the canvas first.".to_owned(),
         };
         if landed > 0 {
@@ -596,6 +622,34 @@ impl Studio {
             self.blank = false;
         }
         landed
+    }
+
+    /// Paste ([250]): the pictures copied in Files or on the desktop, which
+    /// come back as `Then::Paste` to be read and landed in hand at the
+    /// view's point `at` (the view's centre without one), as dropped ones
+    /// would. Promise has no copy of its own: with no picture copied there's
+    /// nothing to paste.
+    fn paste_at(&mut self, at: Option<(f32, f32)>) -> Then {
+        self.confirm_new = false;
+        let pictures = self.files.pictures();
+        self.files_pastable = !pictures.is_empty();
+        if pictures.is_empty() {
+            self.status = "Nothing to paste: copy a picture in Files first.".to_owned();
+            return Then::Show;
+        }
+        if self.canvas.pressing() {
+            return Then::Nothing;
+        }
+        let (width, height) = self.canvas.camera.view();
+        let (x, y) = at.unwrap_or((width / 2.0, height / 2.0));
+        Then::Paste(pictures, self.canvas.drop_point(x, y))
+    }
+
+    /// Reads the file clipboard again ([250]): true if whether it holds
+    /// pictures changed, so Paste should grey or not.
+    fn paste_check(&mut self) -> bool {
+        let pastable = !self.files.pictures().is_empty();
+        pastable != std::mem::replace(&mut self.files_pastable, pastable)
     }
 
     /// The picture Promise was opened on ([224]), read and fitted as a
@@ -1238,6 +1292,7 @@ impl Studio {
                 }
             }
             Some(Item::Settings) => Then::Settings,
+            Some(Item::PasteHere) => self.paste_at(Some(self.menu_point)),
             Some(Item::Effect(whole)) => {
                 let seed = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1414,6 +1469,7 @@ impl Studio {
                 self.cut();
                 Then::Show
             }
+            Action::Paste => self.paste_at(None),
             // Cut out subject copies the picture in hand as it is: a drag
             // lands first.
             Action::CutOut if self.canvas.pressing() => Then::Nothing,
@@ -1644,6 +1700,7 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
         Then::SizeSheet(true) => open_size_sheet(app, &studio.borrow()),
         Then::SizeSheet(false) => app.invoke_close_size_sheet(),
         Then::CutOut => cut_out(app, studio),
+        Then::Paste(paths, at) => land_files(app, studio, paths, at, "pasted"),
         Then::Show | Then::Nothing => {}
     }
 }
@@ -1729,6 +1786,7 @@ fn show(app: &App, studio: &Studio) {
     show_tips(app, studio);
 
     app.set_can_import(!studio.importing);
+    app.set_can_paste(studio.files_pastable);
     let piece = &studio.canvas.piece;
     app.set_file_name(
         piece
@@ -2203,10 +2261,14 @@ fn import(app: &App, studio: &Rc<RefCell<Studio>>) {
 /// picture, then landed in hand where they were let go (the point is turned
 /// into canvas pixels now, through the camera as it is at the drop).
 fn drop_files(app: &App, studio: &Rc<RefCell<Studio>>, x: f32, y: f32, paths: Vec<PathBuf>) {
-    let (at, size) = {
-        let s = studio.borrow();
-        (s.canvas.drop_point(x, y), s.canvas.piece.size())
-    };
+    let at = studio.borrow().canvas.drop_point(x, y);
+    land_files(app, studio, paths, at, "dropped");
+}
+
+/// Files dropped or pasted (`what`, [250]) read and fitted on a thread of
+/// their own, then landed in hand at canvas point `at`.
+fn land_files(app: &App, studio: &Rc<RefCell<Studio>>, paths: Vec<PathBuf>, at: (i32, i32), what: &'static str) {
+    let size = studio.borrow().canvas.piece.size();
     let count = paths.len();
     let (send, receive) = oneshot::channel();
     std::thread::spawn(move || {
@@ -2217,7 +2279,7 @@ fn drop_files(app: &App, studio: &Rc<RefCell<Studio>>, x: f32, y: f32, paths: Ve
         let (pictures, skipped) = receive.await.unwrap_or_else(|_| (Vec::new(), count));
         let Some(app) = app.upgrade() else { return };
         let mut s = studio.borrow_mut();
-        s.dropped(pictures, skipped, at);
+        s.landed(pictures, skipped, at, what);
         redraw(&app, &mut s.canvas);
         show(&app, &s);
         show_camera(&app, &mut s.canvas);
@@ -2390,6 +2452,21 @@ fn main() -> Result<(), slint::PlatformError> {
             follow(&app, &studio, then);
             true
         });
+    }
+    {
+        // A menu opening reads the file clipboard again ([250]), and the
+        // canvas's right-click keeps its point for its Paste.
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_paste_check(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.paste_check();
+            app.set_can_paste(s.files_pastable);
+        });
+    }
+    {
+        let studio = Rc::clone(&studio);
+        app.on_canvas_pointed(move |x, y| studio.borrow_mut().menu_point = (x, y));
     }
     {
         // Every menu item (and the top bar's Save), by its id: a key's
@@ -2627,6 +2704,10 @@ fn main() -> Result<(), slint::PlatformError> {
             if s.io.as_mut().is_some_and(AppIo::refresh) || app.get_settings_open() {
                 // Open, the panel also shows a folder that went missing or came back.
                 show_folders(&app, &s);
+            }
+            // A picture copied in Files ([250]) turns Paste on.
+            if s.paste_check() {
+                app.set_can_paste(s.files_pastable);
             }
         });
     }
@@ -3190,6 +3271,53 @@ mod tests {
         assert_eq!(studio.canvas.piece.current(), Some(1));
         assert_eq!(studio.status, "");
         assert!(path.exists(), "always a copy");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A PNG copied (here cut) in Files on another workspace pastes into
+    /// hand ([250]): Mod + V and Edit ▸ Paste at the view's centre, the
+    /// canvas's right-click Paste where it was clicked, landing as a drop
+    /// there does. A text file beside it is skipped; the source and the
+    /// clipboard are untouched; with no picture on it Paste greys and says so.
+    #[test]
+    fn a_picture_copied_in_files_pastes_into_hand() {
+        use zyme_filing::clipboard::Clip;
+        use zyme_filing::ops::Paste;
+        let (_, dir) = scratch("paste");
+        let red = png(&dir, "red.png", [255, 0, 0, 255]);
+        std::fs::write(dir.join("notes.txt"), "words").expect("text");
+        let mut studio = studio_with_a_layer();
+        studio.canvas.camera.set_view(900.0, 800.0);
+        studio.files = Clipboard::at(&dir.join("run"));
+        assert!(!studio.paste_check(), "nothing copied");
+        assert_eq!(studio.key(Action::Paste), Then::Show);
+        assert_eq!(studio.status, "Nothing to paste: copy a picture in Files first.");
+
+        let cut = Clip { paths: vec![dir.join("notes.txt"), red.clone()], how: Paste::Move };
+        studio.files.write(&cut).expect("cut in Files");
+        assert!(studio.paste_check(), "Paste is on");
+        let press = zyme_canvas::keys::KeyPress { text: "v".into(), command: true, ..Default::default() };
+        let action = keys::dispatch(&press, studio.context(false, false, false)).expect("Mod + V");
+        let centre = studio.canvas.drop_point(450.0, 400.0);
+        assert_eq!(studio.key(action), Then::Paste(vec![red.clone()], centre), "at the view's centre");
+        assert_eq!(studio.menu("edit.paste"), Then::Paste(vec![red.clone()], centre), "Edit ▸ Paste");
+        studio.menu_point = (120.0, 90.0);
+        let here = studio.canvas.drop_point(120.0, 90.0);
+        assert_ne!(here, centre);
+        assert_eq!(studio.menu("edit.paste-here"), Then::Paste(vec![red.clone()], here), "where it was clicked");
+
+        let (pictures, skipped) = piece::read_dropped(std::slice::from_ref(&red), SIZE);
+        assert_eq!(studio.landed(pictures, skipped, here, "pasted"), 1);
+        assert_eq!(ground(&studio).pixels().get_pixel(800, 1000).0, [90, 90, 90, 255], "the one before committed");
+        let hand = &studio.canvas.piece.doc.layers[1];
+        assert_eq!(hand.props.name, "red");
+        assert_eq!(hand.props.derived_from.as_deref(), red.to_str());
+        assert!(red.exists(), "a cut in Files is a copy here");
+        assert_eq!(studio.files.read(), Some(cut), "and stays on the clipboard");
+
+        let (pictures, skipped) = piece::read_dropped(&[dir.join("gone.png")], SIZE);
+        assert_eq!(studio.landed(pictures, skipped, here, "pasted"), 0);
+        assert_eq!(studio.status, "Nothing added: Promise can't open the 1 file pasted.");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

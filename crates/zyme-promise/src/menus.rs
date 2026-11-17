@@ -14,7 +14,9 @@
 //! picture in hand written as it is, never committed.
 //! Edit gains Cut (what's selected into hand) and Clear. Z's Layer menu
 //! holds what Promise doesn't have (Clip to canvas, Mirror, a layer
-//! stack). There's no Copy or Paste (`apps/promise.md` §2).
+//! stack). There's no Copy (`apps/promise.md` §2); Edit ▸ Paste and the
+//! canvas's right-click Paste take only pictures copied in Files or on the
+//! desktop ([250]).
 
 use zyme_canvas::SelectKey;
 use zyme_canvas::keys::CanvasKey;
@@ -36,6 +38,9 @@ pub enum Item {
     /// committed, then the kind's sheet over the canvas ([207]). No key:
     /// new items start in menus, as Z's adjustment layers do.
     Effect(Whole),
+    /// The canvas's right-click Paste ([250]): Mod + V's, but the picture
+    /// lands where the canvas was right-clicked.
+    PasteHere,
 }
 
 /// The item with the id `id`, or `None` for one Promise doesn't have.
@@ -52,6 +57,8 @@ pub fn item(id: &str) -> Option<Item> {
         "edit.commit" => key(Action::Commit),
         "edit.throw-away" => key(Action::ThrowAway),
         "edit.cut" => key(Action::Cut),
+        "edit.paste" => key(Action::Paste),
+        "edit.paste-here" => Some(Item::PasteHere),
         "edit.clear" => select(SelectKey::Delete),
         "edit.flip-h" => key(Action::Flip { across: true }),
         "edit.flip-v" => key(Action::Flip { across: false }),
@@ -104,6 +111,8 @@ mod tests {
             Item::Effect(Whole::Noise),
             Item::Effect(Whole::Hsv),
             Item::Key(Action::Cut),
+            Item::Key(Action::Paste),
+            Item::PasteHere,
             Item::Key(Action::CutOut),
             Item::Key(Action::Canvas(CanvasKey::Select(SelectKey::Delete))),
             Item::Key(Action::Canvas(CanvasKey::Select(SelectKey::All))),
@@ -114,8 +123,7 @@ mod tests {
         ] {
             assert!(reached.contains(&expected), "{expected:?}");
         }
-        for gone in ["file.save-as", "edit.copy", "edit.paste", "edit.clipboard-copy", "edit.undo", "select.all-layers"]
-        {
+        for gone in ["file.save-as", "edit.copy", "edit.clipboard-copy", "edit.undo", "select.all-layers"] {
             assert!(item(gone).is_none(), "{gone}");
         }
     }

@@ -5,7 +5,7 @@ priority: P1
 constraint: depth
 platforms: linux, mac, windows
 connects: [app-feel, file-format, brush-format, promise, io, app-template]
-updated: 2026-11-10
+updated: 2026-11-17
 ---
 
 # Z
@@ -124,6 +124,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 - Photoshop's layout under the four visibility tiers (`core/app-feel.md` §3.7): the top bar holds the Z mark, the menu bar's titles, the file name and Save. **File, Edit, Image, Layer, Select** (F10) hold every command with its key, each going by its id through `Studio::menu` (`src/menus.rs`) as its key's action, so a menu and its key can't drift. Right-click menus on the canvas, layer rows and mask thumbnails. The canvas's has the Select and Edit items that apply, then, with a current layer, its own by the Layer menu's ids ([164]): **Mask ▸** (Add mask, Add mask hiding and Layer ▸ Mask's items), Duplicate, Delete, Flip horizontal and vertical, Rasterise and Merge down; it acts on the current layer, whatever pixels are under the pointer. **Layer ▸ Rasterise** bakes the layer's HSL, brightness/contrast and mask into its pixels (one undo step), greyed on an adjustment layer and with nothing to bake.
 - **Copy, Cut and Paste** ([189]): **Mod + C** (Edit ▸ Copy) with nothing selected copies the selected layers whole (pixels, mask, adjust, blend, opacity, lineage, as Duplicate does); with a selection, only what it selects of the current layer, trimmed to its bounds, as Copy to new layer lifts it. **Mod + X** (Edit ▸ Cut) copies, then deletes the layers or clears the selection's pixels, one undo step. **Mod + V** (Edit ▸ Paste, greyed with nothing copied) pastes as new layers directly above the current one, in place, each named `<layer> copy` and unlinked, the pastes selected and the top one current, one undo step; twice gives two. Mod + J stays Duplicate and Copy to new layer. The clipboard is the studio's own (`Studio::clipboard`), for one window; `zyme-canvas` does the copying and pasting (`Canvas::copy`, `Canvas::paste`).
+- **Pasting a picture copied in Files** ([250]): a picture copied (or cut) in Files or on the desktop, on any workspace, pastes into Z by **Mod + V**, **Edit ▸ Paste** and the canvas's right-click **Paste**. It lands as a dropped one does: a new layer above the current one, fitted within 65% of the canvas, several cascading, selected, one undo step; Mod + V and Edit ▸ Paste centre it on the view's centre, the right-click's Paste on the point right-clicked. **Paste takes whichever was copied last**: Z's copy keeps its time, the shared file clipboard (`zyme_filing::clipboard`) its file's modification time (`Clipboard::written`), and the newer wins; a copy in Files holding no pictures doesn't count, so Z's layers still paste. Copied files that aren't pictures by their extension (`clipboard::PICTURES`: PNG, JPEG, WebP, GIF, TIFF, BMP, `.zyme`) are skipped; a `.zyme` lands flattened, as a dropped one does. The files are only read, never moved, so a cut in Files stays a cut there. Paste greys when neither clipboard holds anything: the file clipboard is read again as a menu opens and on the one-second tick.
 - **The Keys sheet** (`?`) lists every binding in `src/keys.rs`, the mask's among them: P the Brush, X swapping its black and white, D resetting them, Mod + I inverting (on an adjustment layer, Hide all with the Brush in hand), `\` viewing it alone, all only while a mask is targeted.
 - **Settings…:** the input and output folders, and a TOOLBAR list that hides tools (their keys still work) and drags them into order, with Reset, kept by name in `z.json`.
 
@@ -179,6 +180,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - Move, resize, turn, distort and warp drawn at the view's pixels while dragged, flattened at full resolution once on release (#304, [179], 0.43.0; `core/canvas.md`).
 - Brush strokes by tile and on threads: no stall at the press, Smudge at 60 fps on a 4096² canvas (#305, [180], 0.44.0; `core/canvas.md`).
 - Brush tips from the Brush Designer's masks, picked from a Brushes menu, with Spacing, kept per tool (#316, [185], 0.45.0; `core/canvas.md`, `core/brush-format.md`).
+- Pictures copied in Files or on the desktop paste as layers, by Mod + V and the canvas's right-click; Paste takes whichever was copied last (#431, [250], 0.49.0).
 
 ### Gaps
 
@@ -193,7 +195,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **Tool bar:** only the tools are arranged; no dividers; Reset asks nothing.
 - **Drops:** the layer list takes none, no hover preview of where pictures land, none taken mid-stroke.
 - **Drag out:** the cursor inside the selection with Mod still shows the hand; several layers go as several files; a crash leaves the temporary folder behind.
-- **Clipboard:** Z's own, for one window: nothing crosses between two Z windows, and a picture copied in another program can't be pasted (Slint exposes only text on the system clipboard, so it would need Qt's clipboard reached outside Slint). Copy and paste weren't driven by hand.
+- **Clipboard:** Z's own, for one window: nothing crosses between two Z windows (layers copied in one Z don't reach another), and a picture copied in another program can't be pasted, only one copied in Files or on the desktop ([250]) (Slint exposes only text on the system clipboard, so it would need Qt's clipboard reached outside Slint). Copy and paste weren't driven by hand.
 - **Menus:** no New layer or Flip canvas; Clip to canvas is the only item with a check mark; narrow option sliders; the feather sheet has no live preview.
 - **Adjust:** Master only (no ranges, Colorize or presets); no number fields, no Auto, no legacy Brightness/Contrast.
 - **Adjustment layers:** three kinds only; no key to add one; Noise's Amount and the layer's Amount (its opacity) share a name; the cursor doesn't change on one, only the options bar says so; a mask's Disable on one isn't greyed (the effect then covers the canvas); Export layer as PNG on one writes nothing; a new one's mask is the selection, not a mask the current layer already has.

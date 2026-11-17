@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [250] #431 — Copy a picture in Files or on the desktop, paste it into a canvas (Z, Promise, Viz) (2026-11-17)
+What: Z, Promise and Viz paste pictures copied or cut in Files or on the desktop (the shared `zyme_filing::clipboard`, only read) by Mod + V, Edit ▸ Paste and the canvas's right-click Paste, landing as a drop does; Paste greys with nothing pastable. Closes #431.
+Where: feature/250-paste-copied-picture
+Choices:
+- Where it lands: the drop rule at a point. The right-click's Paste uses the point right-clicked; Mod + V and Edit ▸ Paste use the view's centre in Z and Promise, and Viz keeps its cursor-or-middle rule. A `.zyme` lands flattened, as a dropped one does.
+- "Copied last" in Z compares Z's copy time with the clipboard file's modification time (`Clipboard::written`); only a clipboard holding pictures counts, so a text file copied after Z's layers leaves the layers to paste.
+- Pictures are told by extension (`clipboard::PICTURES`), cheap enough to grey Paste as a menu opens and on Z's and Promise's one-second tick; Viz also asks the system clipboard on a thread when Files' holds none.
+- Promise gains Paste (no Copy) and a canvas right-click menu holding Paste alone; `apps/promise.md` §2's "No Copy, no Paste" is revised in `decisions-log.md`.
+- Versions: `zyme-filing` 0.5.0 (`Clip::pictures`, `Clipboard::written`, `Clipboard::nowhere`), Z 0.49.0, Promise 0.27.0, Viz 0.7.0.
+Files: crates/zyme-filing/src/clipboard.rs, crates/zyme-z/src/{main,menus,keys,tests}.rs, crates/zyme-z/ui/app.slint, crates/zyme-promise/src/{main,menus,keys}.rs, crates/zyme-promise/ui/app.slint, crates/zyme-viz/src/{main,incoming,tests}.rs, crates/zyme-viz/ui/app.slint, the four Cargo.toml, apps/z.md, apps/promise.md, apps/viz.md, components.md, decisions-log.md, WORKLOG.md
+
 ## [249] #430 — Matte: pictures wait in a queue until Cut is clicked (2026-11-17)
 What: In Matte's window every way in adds waiting tiles, shown uncut, which a click takes out of the queue; Cut sends every waiting one to the worker, and what comes in during a run waits for the next Cut. `--run` is unchanged. Closes #430.
 Where: feature/249-matte-cut-gate

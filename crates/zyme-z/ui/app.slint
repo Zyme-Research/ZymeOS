@@ -446,7 +446,8 @@ export component App inherits AppWindow {
     in property <bool> cutting;
     // There's a step to undo, and one to redo.
     in property <bool> can-undo;
-    // Something is in Z's clipboard, so Edit ▸ Paste is on ([189]).
+    // Something to paste, so Edit ▸ Paste is on: Z's own clipboard
+    // ([189]) or a picture copied in Files or on the desktop ([250]).
     in property <bool> can-paste;
     in property <bool> can-redo;
     // Mirror: on, and its axis (an index into Rust's `Axis::ALL`).
@@ -620,6 +621,11 @@ export component App inherits AppWindow {
     // selection buttons, by its id (`src/menus.rs` reads them): the menus
     // tier ([119], `core/app-feel.md` §3.7), and what the tests go through.
     callback menu-chosen(string);
+    // A menu is opening ([250]): the file clipboard is read again, so Paste
+    // greys or not as it is now. The canvas's right-click also gives its
+    // point in the view, where a pasted picture lands.
+    callback paste-check();
+    callback canvas-pointed(float, float);
     // A layer row clicked, with Mod held or not (Shift is the canvas's, in
     // Rust): one layer, or added to or taken from the selection ([102]).
     callback layer-chosen(int, bool);
@@ -861,7 +867,8 @@ export component App inherits AppWindow {
         { id: "edit.keys", label: "Keys…", shortcut: "?", enabled: true },
     ];
     // A right-click on the canvas: the Select and Edit items that apply,
-    // with a selection and without one; then, with a current layer, its
+    // with a selection and without one, and Paste ([250]: Z's own layers
+    // or a picture copied in Files, landing here); then, with a current layer, its
     // own commands ([164]) by the Layer menu's ids, so they do and grey as
     // there: Mask ▸ (Add mask and Layer ▸ Mask's items), Duplicate,
     // Delete, Flip, Rasterise and Merge down. Slint can't join arrays, so
@@ -877,6 +884,8 @@ export component App inherits AppWindow {
         { separator: true },
         { id: "edit.undo", label: "Undo", shortcut: root.mod-name + "+Z", enabled: root.can-undo },
         { id: "edit.redo", label: "Redo", shortcut: root.mod-name + "+Shift+Z", enabled: root.can-redo },
+        { separator: true },
+        { id: "edit.paste-here", label: "Paste", shortcut: root.mod-name + "+V", enabled: root.can-paste },
     ];
     property <[ZMenuItem]> unselected-items: [
         { id: "select.all", label: "Select all", shortcut: root.mod-name + "+A", enabled: true },
@@ -884,6 +893,8 @@ export component App inherits AppWindow {
         { separator: true },
         { id: "edit.undo", label: "Undo", shortcut: root.mod-name + "+Z", enabled: root.can-undo },
         { id: "edit.redo", label: "Redo", shortcut: root.mod-name + "+Shift+Z", enabled: root.can-redo },
+        { separator: true },
+        { id: "edit.paste-here", label: "Paste", shortcut: root.mod-name + "+V", enabled: root.can-paste },
     ];
     property <[ZMenuItem]> selected-layer-items: [
         { id: "select.deselect", label: "Deselect", shortcut: root.mod-name + "+D", enabled: true },
@@ -896,6 +907,8 @@ export component App inherits AppWindow {
         { separator: true },
         { id: "edit.undo", label: "Undo", shortcut: root.mod-name + "+Z", enabled: root.can-undo },
         { id: "edit.redo", label: "Redo", shortcut: root.mod-name + "+Shift+Z", enabled: root.can-redo },
+        { separator: true },
+        { id: "edit.paste-here", label: "Paste", shortcut: root.mod-name + "+V", enabled: root.can-paste },
         { separator: true },
         {
             id: "layer.mask",
@@ -928,6 +941,8 @@ export component App inherits AppWindow {
         { separator: true },
         { id: "edit.undo", label: "Undo", shortcut: root.mod-name + "+Z", enabled: root.can-undo },
         { id: "edit.redo", label: "Redo", shortcut: root.mod-name + "+Shift+Z", enabled: root.can-redo },
+        { separator: true },
+        { id: "edit.paste-here", label: "Paste", shortcut: root.mod-name + "+V", enabled: root.can-paste },
         { separator: true },
         {
             id: "layer.mask",
@@ -1351,6 +1366,8 @@ export component App inherits AppWindow {
                 CanvasView {
                     context-menu(x, y) => {
                         root.hover-name = "";
+                        root.canvas-pointed((x - self.absolute-position.x) / 1px, (y - self.absolute-position.y) / 1px);
+                        root.paste-check();
                         canvas-menu.open(x, y);
                     }
                 }
@@ -2111,6 +2128,11 @@ export component App inherits AppWindow {
         }
 
         menubar := ZMenuBar {
+            changed open-menu => {
+                if self.open-menu >= 0 {
+                    root.paste-check();
+                }
+            }
             x: 0;
             y: 0;
             width: parent.width;

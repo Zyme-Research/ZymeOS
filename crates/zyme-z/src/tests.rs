@@ -2299,7 +2299,7 @@ fn a_board_with_transformed_pictures_opens_flattened_and_says_so() {
     assert_eq!(studio.status, "", "a piece with none says nothing");
 
     let (pictures, skipped) = piece::read_dropped(&[board], studio.canvas.piece.size());
-    assert!(studio.dropped(pictures, skipped, (100, 100)));
+    assert!(studio.landed(pictures, skipped, (100, 100), "dropped"));
     assert_eq!(studio.status, "Flattened: a board's scaled, turned and flipped pictures are baked in.");
 }
 
@@ -2321,7 +2321,7 @@ fn files_dropped_on_the_canvas_land_as_layers_at_the_point() {
     let at = studio.canvas.drop_point(x, y);
     assert_eq!(at, (500, 700), "the view's point, on the canvas");
     let (pictures, skipped) = piece::read_dropped(&paths, studio.canvas.piece.size());
-    assert!(studio.dropped(pictures, skipped, at));
+    assert!(studio.landed(pictures, skipped, at, "dropped"));
 
     let layers = &studio.canvas.piece.doc.layers;
     let names: Vec<&str> = layers.iter().map(|layer| layer.props.name.as_str()).collect();
@@ -2345,7 +2345,7 @@ fn files_dropped_on_the_canvas_land_as_layers_at_the_point() {
     assert_eq!(studio.canvas.piece.doc.layers.len(), before, "one undo takes the whole drop");
 
     let (pictures, skipped) = piece::read_dropped(&[dir.join("notes.txt"), dir.join("gone.png")], (1600, 2000));
-    assert!(!studio.dropped(pictures, skipped, at));
+    assert!(!studio.landed(pictures, skipped, at, "dropped"));
     assert_eq!(studio.canvas.piece.doc.layers.len(), before);
     assert_eq!(studio.status, "Nothing added: Z can't open the 2 files dropped.");
     let _ = std::fs::remove_dir_all(&dir);
@@ -3643,4 +3643,111 @@ fn the_edit_menu_copies_and_pastes() {
     assert!(app.get_can_paste(), "something to paste");
     app.invoke_menu_chosen("edit.paste".into());
     assert_eq!(studio.borrow().canvas.piece.doc.layers.len(), 2);
+}
+
+/// A studio whose file clipboard ([250]) is a scratch folder's, holding a
+/// cut of a red PNG and a text file, as Files on another workspace leaves
+/// it. The picture's path, and the clipboard's file.
+fn studio_with_a_copy_in_files(name: &str) -> (Studio, PathBuf, PathBuf, PathBuf) {
+    use zyme_filing::clipboard::{self, Clip};
+    let (_, dir) = scratch(name);
+    let red = dir.join("red.png");
+    RgbaImage::from_pixel(80, 40, image::Rgba([200, 0, 0, 255])).save(&red).expect("png");
+    std::fs::write(dir.join("notes.txt"), "words").expect("text");
+    let mut studio = studio_with_a_layer();
+    studio.files = Clipboard::at(&dir.join("run"));
+    let clip = Clip { paths: vec![dir.join("notes.txt"), red.clone()], how: zyme_filing::ops::Paste::Move };
+    studio.files.write(&clip).expect("cut in Files");
+    (studio, red, dir.join("run").join(clipboard::FILE), dir)
+}
+
+/// A PNG copied (here cut) in Files pastes as a new layer ([250]): Mod + V
+/// at the view's centre, the canvas's right-click Paste where it was
+/// right-clicked. The text file is skipped, the source and the clipboard
+/// are untouched, and with no picture on it Paste has nothing to take.
+#[test]
+fn a_picture_copied_in_files_pastes_as_a_layer() {
+    let (mut studio, red, _, dir) = studio_with_a_copy_in_files("paste-files");
+    let press = zyme_canvas::keys::KeyPress { text: "v".into(), command: true, ..Default::default() };
+    let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
+    let centre = studio.canvas.drop_point(450.0, 400.0);
+    assert_eq!(studio.key(action), Then::Paste(vec![red.clone()], centre), "at the view's centre");
+
+    let (pictures, skipped) = piece::read_dropped(std::slice::from_ref(&red), studio.canvas.piece.size());
+    assert!(studio.landed(pictures, skipped, centre, "pasted"));
+    let layers = &studio.canvas.piece.doc.layers;
+    assert_eq!(layers.len(), 2);
+    assert_eq!(layers[1].props.name, "red");
+    assert_eq!(layers[1].pixels().get_pixel(0, 0), &image::Rgba([200, 0, 0, 255]));
+    assert!(red.exists(), "a cut in Files is still a copy here");
+    assert_eq!(studio.files.pictures(), std::slice::from_ref(&red), "and stays on the clipboard");
+
+    // The canvas's right-click: where it was clicked.
+    studio.menu_point = (120.0, 90.0);
+    let here = studio.canvas.drop_point(120.0, 90.0);
+    assert_ne!(here, centre);
+    assert_eq!(studio.menu("edit.paste-here"), Then::Paste(vec![red.clone()], here));
+
+    // Only a text file copied: nothing to paste.
+    let clip = zyme_filing::clipboard::Clip { paths: vec![dir.join("notes.txt")], how: zyme_filing::ops::Paste::Copy };
+    studio.files.write(&clip).expect("copy");
+    assert!(studio.paste_check(), "Paste greys");
+    assert_eq!(studio.key(Action::Paste), Then::Show);
+    assert_eq!(studio.status, "Nothing to paste: copy first.");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Mod + V pastes whichever was copied last ([250]): Z's layers or the
+/// picture copied in Files, by Z's copy's time against the clipboard
+/// file's.
+#[test]
+fn paste_takes_whichever_was_copied_last() {
+    let (mut studio, red, file, dir) = studio_with_a_copy_in_files("newest");
+    let stamp = |when: SystemTime| {
+        std::fs::File::options().write(true).open(&file).expect("clipboard").set_modified(when).expect("time");
+    };
+    assert_eq!(studio.key(Action::Copy), Then::Show);
+    let copied = studio.copied_at.expect("Z's copy has a time");
+
+    // Files' copy came before Z's: Z's layer pastes.
+    stamp(copied - Duration::from_secs(5));
+    assert_eq!(studio.key(Action::Paste), Then::Show);
+    assert_eq!(studio.status, "Pasted a layer.");
+    assert_eq!(studio.canvas.piece.doc.layers.len(), 2);
+
+    // Files' copy came after: its picture.
+    stamp(copied + Duration::from_secs(5));
+    assert!(matches!(studio.key(Action::Paste), Then::Paste(paths, _) if paths == [red.clone()]));
+    assert_eq!(studio.canvas.piece.doc.layers.len(), 2, "nothing of Z's pasted");
+
+    // Z copies again: its layers are the newest.
+    std::thread::sleep(Duration::from_millis(10));
+    stamp(SystemTime::now());
+    std::thread::sleep(Duration::from_millis(10));
+    assert_eq!(studio.key(Action::Copy), Then::Show);
+    assert_eq!(studio.key(Action::Paste), Then::Show);
+    assert_eq!(studio.canvas.piece.doc.layers.len(), 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// In the window, a menu opening reads the file clipboard ([250]): Paste
+/// is on while a picture copied in Files is there, and the canvas's
+/// right-click keeps its point for its Paste.
+#[test]
+fn the_menus_grey_paste_by_the_file_clipboard() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    let (studio, _, file, dir) = studio_with_a_copy_in_files("menus");
+    let studio = Rc::new(RefCell::new(studio));
+    wire_menus(&app, &studio);
+    show(&app, &mut studio.borrow_mut());
+    assert!(!app.get_can_paste(), "not read yet");
+    app.invoke_paste_check();
+    assert!(app.get_can_paste(), "a picture copied in Files");
+    app.invoke_canvas_pointed(30.0, 40.0);
+    assert_eq!(studio.borrow().menu_point, (30.0, 40.0));
+    std::fs::remove_file(&file).expect("cleared");
+    app.invoke_paste_check();
+    assert!(!app.get_can_paste(), "nothing to paste");
+    let _ = std::fs::remove_dir_all(&dir);
 }

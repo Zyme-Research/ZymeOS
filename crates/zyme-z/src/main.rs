@@ -68,6 +68,14 @@
 //! pastes as new layers above the current one, in place and selected, one
 //! undo step each (`Canvas::copy`, `Canvas::paste`). The clipboard is the
 //! studio's own, for this window only.
+//! Pictures copied in Files or on the desktop paste too ([250]): the file
+//! clipboard every Zyme process shares (`zyme_filing::clipboard`), read
+//! when Paste is asked for. Its pictures land as dropped ones do, new
+//! layers fitted and centred where the canvas was right-clicked, or at
+//! the view's centre for Mod + V and Edit ▸ Paste. Paste takes whichever
+//! was copied last: Z's copy keeps its time, and the file clipboard's is
+//! its file's (`Clipboard::written`). The files are only read, so a cut
+//! in Files stays there to move.
 //! Merge ([103]): Mod + E merges the current layer down (or, with several
 //! selected, merges them), Mod + Shift + E merges the visible layers, and
 //! the Layer menu (and a layer row's right-click) has those and Flatten image; masks are
@@ -136,7 +144,7 @@ mod tools;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use futures_channel::oneshot;
 use image::RgbaImage;
@@ -145,6 +153,7 @@ use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
 use zyme_canvas::{drag, export};
+use zyme_filing::clipboard::Clipboard;
 // Select's kinds ([166]), shared with Promise ([208]).
 use zyme_canvas::select::{self, Member};
 // The size sheet's presets, limits and remembered size, shared with
@@ -239,6 +248,17 @@ struct Studio {
     /// What Copy or Cut took ([189]), bottom first, for Paste: Z's own
     /// clipboard, for this window only.
     clipboard: Vec<zyme_format::Layer>,
+    /// When Copy or Cut last filled `clipboard`, to tell it from a newer
+    /// copy in Files ([250]).
+    copied_at: Option<SystemTime>,
+    /// The file clipboard every Zyme process shares ([250]); in tests one
+    /// that is always empty unless a test points it at a scratch folder.
+    files: Clipboard,
+    /// It held pictures when last read (`paste_check`): Paste is on.
+    files_pastable: bool,
+    /// Where the canvas was last right-clicked, in the view: where its
+    /// menu's Paste lands a picture.
+    menu_point: (f32, f32),
     status: String,
 }
 
@@ -266,6 +286,9 @@ enum Then {
     FocusAdjust,
     /// The name of the row `usize` from the top, to type over ([140]).
     Rename(usize),
+    /// Pictures copied in Files to read and land at the canvas point
+    /// ([250]), as dropped ones do.
+    Paste(Vec<PathBuf>, (i32, i32)),
     /// The settings panel opened, or closed.
     Settings,
     CloseSettings,
@@ -325,6 +348,10 @@ impl Studio {
             toolbar: Toolbar::open(None),
             brush_from: Kind::Erase,
             clipboard: Vec::new(),
+            copied_at: None,
+            files: if cfg!(test) { Clipboard::nowhere() } else { Clipboard::user() },
+            files_pastable: false,
+            menu_point: (0.0, 0.0),
             status: String::new(),
         }
     }
@@ -828,10 +855,7 @@ impl Studio {
                 self.copy(true);
                 Then::Show
             }
-            Action::Paste => {
-                self.paste();
-                Then::Show
-            }
+            Action::Paste => self.paste_at(None),
         }
     }
 
@@ -854,6 +878,7 @@ impl Studio {
             Item::AllLayers => self.select_all_layers(),
             Item::NewAdjustment(fresh) => self.new_adjustment(fresh),
             Item::Rename => return self.rename_current(),
+            Item::PasteHere => return self.paste_at(Some(self.menu_point)),
             Item::Rasterise => self.rasterise(),
         };
         if done { Then::Show } else { Then::Nothing }
@@ -1163,6 +1188,7 @@ impl Studio {
         }
         let count = copied.len();
         self.clipboard = copied;
+        self.copied_at = Some(SystemTime::now());
         if cut {
             if selection {
                 self.canvas.key(CanvasKey::Select(SelectKey::Delete));
@@ -1181,9 +1207,52 @@ impl Studio {
         true
     }
 
-    /// Paste (Mod + V, Edit ▸ Paste, [189]): the clipboard as new layers
-    /// above the current one, in place, selected, one undo step. Twice
-    /// gives two copies. True if it pasted.
+    /// Paste ([189], [250]): whichever was copied last, Z's layers
+    /// (`paste`) or the pictures copied in Files, which come back as
+    /// `Then::Paste` to be read and landed at the view's point `at` (the
+    /// view's centre without one) as dropped ones would.
+    fn paste_at(&mut self, at: Option<(f32, f32)>) -> Then {
+        let Some(paths) = self.files_to_paste() else {
+            self.paste();
+            return Then::Show;
+        };
+        if self.canvas.pressing() {
+            return Then::Nothing;
+        }
+        self.confirm_new = false;
+        let (width, height) = self.canvas.camera.view();
+        let (x, y) = at.unwrap_or((width / 2.0, height / 2.0));
+        Then::Paste(paths, self.canvas.drop_point(x, y))
+    }
+
+    /// The pictures on the file clipboard, if Paste takes them: there are
+    /// some, and Z's own clipboard is empty or older than them. Only what
+    /// can paste counts, so a text file copied after Z's layers leaves
+    /// the layers to paste.
+    fn files_to_paste(&mut self) -> Option<Vec<PathBuf>> {
+        let pictures = self.files.pictures();
+        self.files_pastable = !pictures.is_empty();
+        if pictures.is_empty() {
+            return None;
+        }
+        let newer = match (self.copied_at, self.files.written()) {
+            (None, _) => true,
+            (Some(ours), Some(theirs)) => theirs > ours,
+            (Some(_), None) => false,
+        };
+        (self.clipboard.is_empty() || newer).then_some(pictures)
+    }
+
+    /// Reads the file clipboard again ([250]): true if whether it holds
+    /// pictures changed, so Paste should grey or not.
+    fn paste_check(&mut self) -> bool {
+        let pastable = !self.files.pictures().is_empty();
+        pastable != std::mem::replace(&mut self.files_pastable, pastable)
+    }
+
+    /// Paste (Mod + V, Edit ▸ Paste, [189]) of Z's own clipboard as new
+    /// layers above the current one, in place, selected, one undo step.
+    /// Twice gives two copies. True if it pasted.
     fn paste(&mut self) -> bool {
         let done = self.canvas.paste(&self.clipboard);
         self.confirm_new = false;
@@ -1697,11 +1766,12 @@ impl Studio {
             && !transformed(path)
     }
 
-    /// Pictures dropped on the canvas ([116]), read and fitted
-    /// (`piece::read_dropped`), with how many files couldn't be: they land
-    /// at canvas point `at` as new layers, one undo step, and the status
-    /// line says how many were skipped. True if any landed.
-    fn dropped(&mut self, pictures: Vec<piece::Dropped>, skipped: usize, at: (i32, i32)) -> bool {
+    /// Pictures dropped on the canvas ([116]) or pasted from Files ([250],
+    /// `what` says which), read and fitted (`piece::read_dropped`), with
+    /// how many files couldn't be: they land at canvas point `at` as new
+    /// layers, one undo step, and the status line says how many were
+    /// skipped. True if any landed.
+    fn landed(&mut self, pictures: Vec<piece::Dropped>, skipped: usize, at: (i32, i32), what: &str) -> bool {
         let read = pictures.len();
         let boards = pictures.iter().filter(|picture| transformed(Path::new(&picture.derived_from))).count();
         let landed = self.canvas.drop_layers(pictures, at);
@@ -1709,7 +1779,7 @@ impl Studio {
         self.status = match (landed, read, skipped) {
             (true, _, 0) | (false, 0, 0) => String::new(),
             (true, _, _) => format!("Skipped {files} Z can't open."),
-            (false, 0, _) => format!("Nothing added: Z can't open the {files} dropped."),
+            (false, 0, _) => format!("Nothing added: Z can't open the {files} {what}."),
             (false, _, _) => "Nothing added: let go of the canvas first.".to_owned(),
         };
         if landed && boards > 0 {
@@ -1892,7 +1962,7 @@ fn show(app: &App, studio: &mut Studio) {
     app.set_unsaved(piece.unsaved);
     app.set_can_undo(piece.can_undo());
     app.set_can_redo(piece.can_redo());
-    app.set_can_paste(!studio.clipboard.is_empty());
+    show_paste(app, studio);
     app.set_cutting(studio.cutting.is_some());
     app.set_has_selection(studio.canvas.selection().is_some());
     app.set_combine(COMBINES.iter().position(|&how| how == studio.canvas.combine).map_or(0, |i| i as i32));
@@ -2278,6 +2348,12 @@ fn open_piece(app: &App, studio: &Rc<RefCell<Studio>>, from: Drawn) {
     });
 }
 
+/// Edit ▸ Paste and the canvas's Paste are on when there's something to
+/// paste: Z's own layers, or pictures copied in Files ([250]).
+fn show_paste(app: &App, studio: &Studio) {
+    app.set_can_paste(!studio.clipboard.is_empty() || studio.files_pastable);
+}
+
 /// `path` is a `.zyme` piece some of whose layers are scaled, turned or
 /// flipped ([123], a Viz board): Z keeps pixels only, so opening it bakes
 /// that in, and says so.
@@ -2290,10 +2366,14 @@ fn transformed(path: &Path) -> bool {
 /// then landed as new layers where they were let go (the point is turned
 /// into canvas pixels now, through the camera as it is at the drop).
 fn drop_files(app: &App, studio: &Rc<RefCell<Studio>>, x: f32, y: f32, paths: Vec<PathBuf>) {
-    let (at, size) = {
-        let s = studio.borrow();
-        (s.canvas.drop_point(x, y), s.canvas.piece.size())
-    };
+    let at = studio.borrow().canvas.drop_point(x, y);
+    land_files(app, studio, paths, at, "dropped");
+}
+
+/// Files dropped or pasted (`what`, [250]) read and fitted on a thread of
+/// their own, then landed at canvas point `at` as new layers.
+fn land_files(app: &App, studio: &Rc<RefCell<Studio>>, paths: Vec<PathBuf>, at: (i32, i32), what: &'static str) {
+    let size = studio.borrow().canvas.piece.size();
     let count = paths.len();
     let (send, receive) = oneshot::channel();
     std::thread::spawn(move || {
@@ -2304,7 +2384,7 @@ fn drop_files(app: &App, studio: &Rc<RefCell<Studio>>, x: f32, y: f32, paths: Ve
         let (pictures, skipped) = receive.await.unwrap_or_else(|_| (Vec::new(), count));
         let Some(app) = app.upgrade() else { return };
         let mut s = studio.borrow_mut();
-        s.dropped(pictures, skipped, at);
+        s.landed(pictures, skipped, at, what);
         redraw(&app, &mut s.canvas);
         show(&app, &mut s);
         show_camera(&app, &mut s.canvas);
@@ -2466,6 +2546,7 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
             app.invoke_focus_adjust();
         }
         Then::Rename(row) => app.set_renaming(i32::try_from(row).unwrap_or(-1)),
+        Then::Paste(paths, at) => land_files(app, studio, paths, at, "pasted"),
         Then::Settings => app.set_settings_open(!app.get_settings_open()),
         Then::CloseSettings => app.set_settings_open(false),
         Then::MenuBar => app.invoke_open_menus(),
@@ -2542,6 +2623,20 @@ fn close_now() {
 }
 
 fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        // A menu opening reads the file clipboard again ([250]).
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_paste_check(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.paste_check();
+            show_paste(&app, &s);
+        });
+    }
+    {
+        let studio = Rc::clone(studio);
+        app.on_canvas_pointed(move |x, y| studio.borrow_mut().menu_point = (x, y));
+    }
     {
         let (weak, studio) = (app.as_weak(), Rc::clone(studio));
         app.on_adjust_changed(move || {
@@ -3068,6 +3163,10 @@ fn main() -> Result<(), slint::PlatformError> {
             if s.io.as_mut().is_some_and(AppIo::refresh) || app.get_settings_open() {
                 // Open, the panel also shows a folder that went missing or came back.
                 show_folders(&app, &s);
+            }
+            // A picture copied in Files ([250]) turns Paste on.
+            if s.paste_check() {
+                show_paste(&app, &s);
             }
         });
     }

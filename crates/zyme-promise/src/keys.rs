@@ -15,7 +15,8 @@
 //! Backspace for a polygon or magnetic lasso being clicked, Delete clearing
 //! what's selected (with nothing selected it throws the picture in hand
 //! away, Z's and Photoshop's rule), Mod + X cutting it into hand and Mod +
-//! Shift + O cutting out the subject. No Mod + C, Mod + V or Mod + J.
+//! Shift + O cutting out the subject. Mod + V pastes a picture copied in
+//! Files ([250]). No Mod + C or Mod + J.
 //!
 //! Export picture as PNG ([224]) is Z's Export layer as PNG and its key,
 //! Mod + Alt + Shift + W: Promise's one Alt key, as it is Z's.
@@ -105,6 +106,9 @@ pub enum Action {
     /// Mod + X: what's selected cut out as the new picture in hand, the
     /// one there committed without it ([208]).
     Cut,
+    /// Mod + V: the pictures copied in Files or on the desktop, in hand at
+    /// the view's centre as a drop there ([250]).
+    Paste,
     /// Mod + Shift + O: the picture in hand's subject kept, the rest
     /// erased for good ([208]).
     CutOut,
@@ -234,6 +238,9 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
         if press.text.eq_ignore_ascii_case("x") {
             return (!press.shift).then_some(Action::Cut);
         }
+        if press.text.eq_ignore_ascii_case("v") {
+            return (!press.shift).then_some(Action::Paste);
+        }
         if press.text.eq_ignore_ascii_case("o") {
             return press.shift.then_some(Action::CutOut);
         }
@@ -281,6 +288,7 @@ pub fn sheet() -> Vec<(String, String)> {
         "Clear what's selected, or with nothing selected throw the picture in hand away",
     ));
     rows.push(row(&format!("{MOD}+X"), "Cut what's selected into hand, committing the rest of the one there"));
+    rows.push(row(&format!("{MOD}+V"), "Paste a picture copied in Files, committing the one in hand"));
     rows.push(row(&format!("{MOD}+Shift+O"), "Cut out subject: the rest of the picture in hand erased for good"));
     rows.extend([
         row(&format!("{MOD}+A"), "Select all"),
@@ -392,7 +400,10 @@ mod tests {
                 .iter()
                 .any(|(keys, what)| *keys == format!("{MOD}+Alt+Shift+W") && what.starts_with("Export picture"))
         );
-        for text in ["v", "i", "0", "["] {
+        let paste = KeyPress { command: true, ..press("v") };
+        assert_eq!(dispatch(&paste, Context::default()), Some(Action::Paste), "a picture copied in Files");
+        assert_eq!(dispatch(&KeyPress { shift: true, ..paste }, Context::default()), None);
+        for text in ["i", "0", "["] {
             let modded = KeyPress { command: true, ..press(text) };
             assert_eq!(dispatch(&modded, Context { brush: true, ..Context::default() }), None, "Mod + {text}");
         }
@@ -475,7 +486,8 @@ mod tests {
     /// Mod + J, Delete clearing what's selected (with nothing selected it
     /// throws the picture away), Mod + X cutting into hand, Mod + Shift + O
     /// cutting out the subject; Enter and Backspace close and unanchor a
-    /// lasso being clicked; the feather sheet is modal. No Copy or Paste.
+    /// lasso being clicked; the feather sheet is modal. No Copy; Mod + V
+    /// pastes only what Files copied ([250]).
     #[test]
     fn selects_keys_are_zs_less_the_copies() {
         let select = |key| Some(Action::Canvas(CanvasKey::Select(key)));
@@ -489,7 +501,7 @@ mod tests {
         assert_eq!(dispatch(&modded("I", true), Context::default()), select(SelectKey::Invert));
         let f6 = KeyPress { shift: true, ..press(&char::from(Key::F6).to_string()) };
         assert_eq!(dispatch(&f6, Context::default()), select(SelectKey::Feather));
-        for gone in [modded("j", false), modded("J", true), modded("c", false), modded("v", false)] {
+        for gone in [modded("j", false), modded("J", true), modded("c", false)] {
             assert_eq!(dispatch(&gone, Context::default()), None, "{}", gone.text);
         }
         assert_eq!(dispatch(&modded("x", false), Context::default()), Some(Action::Cut));

@@ -12,14 +12,25 @@
 //! becomes a move, and once a cut has been pasted the clipboard is cleared
 //! ([`Clipboard::clear_if`], so a newer cut from elsewhere survives). Paths
 //! that have gone since are skipped, and the paste says how many ([`Clip::present`]).
+//!
+//! The canvases (Z, Promise, Viz) read it too ([250]): their Paste takes the
+//! pictures on it ([`Clip::pictures`]) as a drop would, and never moves or
+//! clears anything, so a cut in Files stays a cut there. Z compares when
+//! the clipboard was written ([`Clipboard::written`]) with its own copy's
+//! time, so its Paste takes whichever came last.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
 use crate::ops::Paste;
+
+/// The extensions a canvas's Paste takes as pictures, lowercase: what
+/// `image` and `zyme_format` read. A file without one is skipped.
+pub const PICTURES: [&str; 9] = ["png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "bmp", "zyme"];
 
 /// The format version this reads and writes.
 pub const VERSION: u32 = 1;
@@ -41,6 +52,18 @@ impl Clip {
             self.paths.iter().partition(|path| path.symlink_metadata().is_ok());
         (present.into_iter().cloned().collect(), gone.len())
     }
+
+    /// The paths that still exist and are pictures by their extension
+    /// ([`PICTURES`]), in order: what a canvas pastes ([250]). Folders,
+    /// text and anything gone are left out.
+    pub fn pictures(&self) -> Vec<PathBuf> {
+        self.present().0.into_iter().filter(|path| is_picture(path)).collect()
+    }
+}
+
+/// `path` is a picture by its extension ([`PICTURES`]).
+pub fn is_picture(path: &Path) -> bool {
+    path.extension().map(|ext| ext.to_string_lossy().to_lowercase()).is_some_and(|ext| PICTURES.contains(&ext.as_str()))
 }
 
 /// The file as written. Paths that aren't UTF-8 can't be written as JSON
@@ -89,9 +112,26 @@ impl Clipboard {
         (!paths.is_empty()).then_some(Clip { paths, how })
     }
 
+    /// A clipboard that is always empty and can't be written: a test's
+    /// studio that must never read this user's real one.
+    pub fn nowhere() -> Self {
+        Clipboard { file: None }
+    }
+
     /// Whether there's anything to paste.
     pub fn has_paths(&self) -> bool {
         self.read().is_some()
+    }
+
+    /// The pictures on it that still exist ([`Clip::pictures`]), or none.
+    pub fn pictures(&self) -> Vec<PathBuf> {
+        self.read().map(|clip| clip.pictures()).unwrap_or_default()
+    }
+
+    /// When the newest cut or copy was made: the file's modification time,
+    /// or `None` when it's empty or missing.
+    pub fn written(&self) -> Option<SystemTime> {
+        fs::metadata(self.file.as_deref()?).and_then(|meta| meta.modified()).ok()
     }
 
     /// The newest cut or copy: it replaces whatever was there.
@@ -208,6 +248,26 @@ mod tests {
         assert!(board.write(&Clip { paths: Vec::new(), how: Paste::Copy }).is_err());
         fs::write(scratch.0.join("run/zyme").join(FILE), "not json").expect("junk");
         assert_eq!(board.read(), None, "an unreadable file is an empty clipboard");
+    }
+
+    #[test]
+    fn a_canvas_takes_the_pictures_that_are_still_there() {
+        let scratch = Scratch::new("pictures");
+        let board = Clipboard::at(&scratch.0.join("run"));
+        assert!(board.pictures().is_empty());
+        assert_eq!(board.written(), None, "never written");
+        fs::write(scratch.0.join("a.PNG"), "a").expect("file");
+        fs::write(scratch.0.join("notes.txt"), "b").expect("file");
+        fs::create_dir_all(scratch.0.join("piece.zyme")).expect("bundle");
+        fs::create_dir_all(scratch.0.join("folder")).expect("folder");
+        let names = ["notes.txt", "a.PNG", "gone.jpg", "folder", "piece.zyme"];
+        let clip = Clip { paths: names.iter().map(|name| scratch.0.join(name)).collect(), how: Paste::Move };
+        board.write(&clip).expect("write");
+        assert_eq!(board.pictures(), [scratch.0.join("a.PNG"), scratch.0.join("piece.zyme")]);
+        assert!(board.written().is_some());
+        assert!(Clipboard::nowhere().pictures().is_empty());
+        assert!(Clipboard::nowhere().write(&clip).is_err());
+        assert_eq!(Clipboard::nowhere().written(), None);
     }
 
     #[test]

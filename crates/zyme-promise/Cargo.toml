@@ -1,6 +1,6 @@
 [package]
 name = "zyme-promise"
-version = "0.26.0"
+version = "0.27.0"
 description = "Zyme OS Promise: Z's destructive companion, a picture in hand over a ground, with no undo"
 edition.workspace = true
 license.workspace = true
@@ -25,6 +25,9 @@ zyme-matte.workspace = true
 # ADJUST inside a selection: the part of the layer it reaches, cropped and
 # put back ([208]); and a cut-out's alpha.
 image.workspace = true
+# The file clipboard every Zyme process shares: pictures copied in Files or
+# on the desktop paste into hand ([250]).
+zyme-filing.workspace = true
 
 [dev-dependencies]
 image = { workspace = true, features = ["png"] }

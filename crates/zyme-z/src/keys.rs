@@ -149,7 +149,8 @@ pub enum Action {
     /// selection's pixels cleared. One undo step.
     Cut,
     /// Paste (Mod + V): the clipboard as new layers above the current
-    /// one, in place, selected. One undo step.
+    /// one, in place, selected, or, if they were copied since, pictures
+    /// copied in Files ([250]) at the view's centre. One undo step.
     Paste,
 }
 
@@ -295,7 +296,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.extend(keys::history_sheet());
     rows.push(row(&format!("{MOD}+C"), "Copy: the selected layers, or what's selected of the layer"));
     rows.push(row(&format!("{MOD}+X"), "Cut: copy, then delete the layers or clear what's selected"));
-    rows.push(row(&format!("{MOD}+V"), "Paste: what was copied, as new layers in place"));
+    rows.push(row(&format!("{MOD}+V"), "Paste: what was copied last, Z's layers in place or a picture from Files"));
     rows.extend(keys::selection_sheet());
     rows.push(row("Delete  Backspace", "With nothing selected: delete the selected layers"));
     rows.extend(keys::arrange_sheet());
