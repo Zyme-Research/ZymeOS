@@ -2066,7 +2066,7 @@ fn run_pull(
 ) {
     let started = std::time::Instant::now();
     while !done(&ui.ctx.panes.borrow()) {
-        assert!(started.elapsed() < std::time::Duration::from_secs(20), "the pull didn't finish");
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "the pull didn't finish");
         match events.try_recv() {
             Ok(event) => {
                 let mut panes = ui.ctx.panes.borrow_mut();
@@ -2127,9 +2127,14 @@ fn pull_brings_new_pictures_into_the_open_folder_and_a_second_pull_skips_them() 
     assert_eq!(ui.app.get_info_pull_status(), "Pulled 4 of 20: only 4 were new");
     assert_eq!(top_level_files(&pics).iter().filter(|name| name.ends_with(".jpg")).count(), 24);
 
-    // Out of range: brought into it.
+    // No upper limit (#428): past what the server has, taken as asked;
+    // below one, brought up to it.
     ui.app.invoke_pull("900".into());
-    assert_eq!(ui.app.get_info_pull_count(), "500");
+    assert_eq!(ui.app.get_info_pull_count(), "900");
+    run_pull(&ui, &mut events, |panes| !panes.pull.running());
+    assert_eq!(ui.app.get_info_pull_status(), "Nothing new on the server");
+    ui.app.invoke_pull("0".into());
+    assert_eq!(ui.app.get_info_pull_count(), "1");
     run_pull(&ui, &mut events, |panes| !panes.pull.running());
     assert_eq!(ui.app.get_info_pull_status(), "Nothing new on the server");
 
@@ -2152,6 +2157,30 @@ fn pull_brings_new_pictures_into_the_open_folder_and_a_second_pull_skips_them() 
     // With something selected it isn't offered.
     ui.click(&landed[0]);
     assert!(!ui.app.get_info_pull());
+}
+
+/// More than the 500 Pull once stopped at (#428): all 1200 arrive, each
+/// recorded.
+#[test]
+fn a_pull_of_more_than_500_fetches_them_all() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("pull-many", &[], &["Zyme/pics"]);
+    let pics = scratch.0.join("Zyme/pics");
+    let server: Vec<String> = (0..1200).map(|i| format!("m{i:04}.png")).collect();
+    let server: Vec<&str> = server.iter().map(String::as_str).collect();
+    let (ui, mut events) = pulling_window(&pics, &scratch.0, &server);
+
+    ui.app.invoke_pull("1200".into());
+    assert_eq!(ui.app.get_info_pull_count(), "1200");
+    run_pull(&ui, &mut events, |panes| !panes.pull.running());
+    assert_eq!(ui.app.get_info_pull_status(), "Pulled 1200");
+    assert_eq!(top_level_files(&pics).iter().filter(|name| name.ends_with(".png")).count(), 1200);
+    assert_eq!(zyme_filing::tags::FolderTags::load(&pics).expect("record").fetched.len(), 1200);
+
+    // Asking for more than is new pulls what there is, said as before.
+    ui.app.invoke_pull("99999999999999999999999".into());
+    run_pull(&ui, &mut events, |panes| !panes.pull.running());
+    assert_eq!(ui.app.get_info_pull_status(), "Nothing new on the server");
 }
 
 #[test]

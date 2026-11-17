@@ -4,7 +4,7 @@
 //! own; this is what the window keeps of it.
 //!
 //! With nothing selected in any folder (never the trash or a tag view), the
-//! inspector offers a number (50 at first, 1 to 500) and **pull** (#106,
+//! inspector offers a number (50 at first, any whole number from 1 up, #428) and **pull** (#106,
 //! 3 November 2026: it was only your own folders, under home and outside
 //! hidden ones). A folder you can't write to says so in the bottom bar. A
 //! hidden folder (any part of its path starting with `.`, as `~/.config`)
@@ -100,11 +100,11 @@ impl Pull {
         if self.running.is_some() {
             return;
         }
-        let Ok(count) = typed.trim().parse::<i64>() else {
-            pane.error = format!("pull takes a number from {} to {}", pull::MIN_COUNT, pull::MAX_COUNT);
+        let Some(count) = parse_count(typed) else {
+            pane.error = format!("pull takes a whole number from {} up", pull::MIN_COUNT);
             return;
         };
-        self.count = count.clamp(pull::MIN_COUNT.into(), pull::MAX_COUNT.into()) as u32;
+        self.count = count;
         if !writable(&pane.dir) {
             pane.error = format!("can't pull into {}: permission denied", label(&pane.dir));
             return;
@@ -224,6 +224,20 @@ impl Pull {
         app.set_info_pull_status(status.into());
         app.set_info_pull_alarm(alarm);
     }
+}
+
+/// The count typed into the inspector: a whole number, brought up to
+/// [`pull::MIN_COUNT`]; one too long for any count saturates, since the
+/// pull takes what the server has anyway. `None` when it isn't a number.
+fn parse_count(typed: &str) -> Option<u32> {
+    use std::num::IntErrorKind;
+    let count = match typed.trim().parse::<i64>() {
+        Ok(count) => count,
+        Err(err) if *err.kind() == IntErrorKind::PosOverflow => i64::MAX,
+        Err(err) if *err.kind() == IntErrorKind::NegOverflow => i64::MIN,
+        Err(_) => return None,
+    };
+    Some(count.clamp(pull::MIN_COUNT.into(), u32::MAX.into()) as u32)
 }
 
 /// Whether pictures can be written into `dir`: found out by making a

@@ -34,10 +34,10 @@ use zyme_io::pull::{base, list, percent_encode};
 /// server's favourites folder, standing in for the VPS.
 pub const SERVER: &str = zyme_settings::pull::DEFAULT;
 
-/// How many a pull asks for at first, and its bounds.
+/// How many a pull asks for at first, and the fewest it takes. There is no
+/// most (#428): a count past what the server has pulls what it has.
 pub const DEFAULT_COUNT: u32 = 50;
 pub const MIN_COUNT: u32 = 1;
-pub const MAX_COUNT: u32 = 500;
 
 /// No single image larger than this is fetched.
 const MAX_IMAGE: u64 = 64 << 20;

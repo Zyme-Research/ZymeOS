@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [247] #428 — Files: Pull has no upper limit on the count (2026-11-17)
+What: Files' Pull takes any whole number from 1 up; the 500 cap (`pull::MAX_COUNT`) is gone. A test pulls 1200 from the fake server and gets all of them. Closes #428.
+Where: fix/247-pull-no-cap
+Choices:
+- A number too long to parse counts as the most a count can be (`u32::MAX`), since a pull only ever takes what the server has new. Below 1 is still brought up to 1. Text that isn't a number says "pull takes a whole number from 1 up".
+- The count field is 64px wide instead of 48px, so six digits show in the mono face. Longer numbers scroll inside the field, as any `ZField` does.
+- No batching or memory change. The pull fetches one picture at a time, and each landing re-reads the folder and its record. Over a real network the download is what takes the time; 1200 from the local fake server take about 9 s in a debug test.
+- The shared `run_pull` test guard went from 20 s to 60 s, so the 1200 test has room on a slower CI machine.
+- No version bump: a small fix to the existing feature, as in [246].
+Files: crates/zyme-files/src/pull.rs, crates/zyme-files/src/pulling.rs, crates/zyme-files/src/tests.rs, crates/zyme-files/ui/app.slint, apps/files.md, WORKLOG.md
+
 ## [246] #427 — Z and Promise: brushes work when the stroke starts outside the picture's bounds (2026-11-17)
 What: A brush stroke only spends a use and leaves the piece unsaved once a dab reaches the layer's bounds as the press found them (`Canvas::touched`). Tests show every brush pressed off the picture works from where it crosses in, in `zyme-canvas` and in Promise. Closes #427.
 Where: fix/246-stroke-from-outside
