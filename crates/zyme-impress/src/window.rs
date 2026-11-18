@@ -261,6 +261,7 @@ fn show_lobby(app: &App, game: &Game) {
             .map(|(at, seat)| SeatRow {
                 name: seat.name.as_str().into(),
                 you: seat.id == seated.view.you,
+                // Seat 0 is the host's own player (`Game::host_name`).
                 host: at == 0,
                 waiting: seat.waiting,
                 wins: i32::try_from(seat.wins).unwrap_or(i32::MAX),

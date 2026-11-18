@@ -8,7 +8,7 @@
 //! Dropping the [`Host`] ends the round for everyone: every connection
 //! closes, and each player hears that the host has gone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufReader};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::Arc;
@@ -54,11 +54,26 @@ impl Options {
 
 /// What the table's thread hears.
 enum Heard {
-    Connected { conn: u64, out: Sender<Frame<ToPlayer>> },
-    Frame { conn: u64, frame: Frame<ToHost> },
-    Gone { conn: u64 },
-    Start { deal: Deal, reply: Sender<Result<(), String>> },
-    End { reply: Sender<Result<(), String>> },
+    /// `local`: from this machine (loopback), as the host's own player is.
+    Connected {
+        conn: u64,
+        out: Sender<Frame<ToPlayer>>,
+        local: bool,
+    },
+    Frame {
+        conn: u64,
+        frame: Frame<ToHost>,
+    },
+    Gone {
+        conn: u64,
+    },
+    Start {
+        deal: Deal,
+        reply: Sender<Result<(), String>>,
+    },
+    End {
+        reply: Sender<Result<(), String>>,
+    },
     Stop,
 }
 
@@ -194,7 +209,8 @@ fn accept(listener: &TcpListener, heard: &Sender<Heard>, stop: &AtomicBool) {
 fn connect(conn: u64, stream: TcpStream, heard: Sender<Heard>) {
     let Ok(writing) = link::ready(&stream).and_then(|()| stream.try_clone()) else { return };
     let (out, frames) = mpsc::channel();
-    if heard.send(Heard::Connected { conn, out }).is_err() {
+    let local = stream.peer_addr().is_ok_and(|peer| peer.ip().is_loopback());
+    if heard.send(Heard::Connected { conn, out, local }).is_err() {
         return;
     }
     thread::spawn(move || link::writer(writing, frames, ToPlayer::Ping));
@@ -242,22 +258,40 @@ fn table(heard: Receiver<Heard>, mut table: Table, shown: &Shown) {
 }
 
 /// The connections, and which player each one seated.
+///
+/// The host's own player is seat 0, by construction: the lobby names the
+/// host by the first seat (the window's `Game::host_name`), and the wire
+/// marks no seat as the host. The listener and the beacon start before the
+/// host's own player has joined over loopback, so another machine could
+/// otherwise say hello first; a hello from off this machine while the table
+/// is empty is held until a player from this machine is seated, then
+/// answered in the order heard. One person per machine, so the only
+/// loopback player of a real round is the host's own.
 #[derive(Default)]
 struct Seats {
     out: HashMap<u64, Sender<Frame<ToPlayer>>>,
     seated: HashMap<u64, PlayerId>,
     conn_of: HashMap<PlayerId, u64>,
+    /// The connections from this machine.
+    local: HashSet<u64>,
+    /// Hellos from other machines heard before anyone was seated.
+    held: Vec<(u64, ToHost)>,
 }
 
 impl Seats {
     fn hear(&mut self, event: Heard, table: &mut Table) {
         let now = Instant::now();
         match event {
-            Heard::Connected { conn, out } => {
+            Heard::Connected { conn, out, local } => {
                 self.out.insert(conn, out);
+                if local {
+                    self.local.insert(conn);
+                }
             }
             Heard::Gone { conn } => {
                 self.out.remove(&conn);
+                self.local.remove(&conn);
+                self.held.retain(|(held, _)| *held != conn);
                 if let Some(id) = self.seated.remove(&conn) {
                     self.conn_of.remove(&id);
                     let said = table.leave(id, now);
@@ -292,6 +326,10 @@ impl Seats {
     /// A connection's first frame must say who it is; anything else, or a
     /// refusal, closes it.
     fn hello(&mut self, conn: u64, head: ToHost, table: &mut Table) {
+        if table.seats().is_empty() && !self.local.contains(&conn) {
+            self.held.push((conn, head));
+            return;
+        }
         let seated = match head {
             ToHost::Hello { version, .. } if version != VERSION => {
                 Err("This round is on another version of Impress.".to_owned())
@@ -304,6 +342,9 @@ impl Seats {
                 self.seated.insert(conn, id);
                 self.conn_of.insert(id, conn);
                 self.say(said, table);
+                for (conn, head) in std::mem::take(&mut self.held) {
+                    self.hello(conn, head, table);
+                }
             }
             Err(reason) => {
                 // Sent, then the writer finds its channel closed and hangs up.
@@ -371,5 +412,47 @@ fn announce(name: &str, port: u16, to: SocketAddr, shown: &Shown, stop: &AtomicB
             next += find::EVERY;
         }
         thread::sleep(step);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn connect(seats: &mut Seats, table: &mut Table, conn: u64, local: bool) -> Receiver<Frame<ToPlayer>> {
+        let (out, frames) = mpsc::channel();
+        seats.hear(Heard::Connected { conn, out, local }, table);
+        frames
+    }
+
+    fn hello(seats: &mut Seats, table: &mut Table, conn: u64, name: &str) {
+        let frame = Frame::bare(ToHost::Hello { name: name.to_owned(), version: VERSION });
+        seats.hear(Heard::Frame { conn, frame }, table);
+    }
+
+    fn names(table: &Table) -> Vec<String> {
+        table.seats().into_iter().map(|seat| seat.name).collect()
+    }
+
+    #[test]
+    fn the_hosts_own_player_is_seat_0_even_when_another_machine_says_hello_first() {
+        let (mut seats, mut table) = (Seats::default(), Table::new(Timing::default()));
+        // Another machine heard the beacon and got in before the host's own
+        // player's loopback join: held, not seated.
+        let _bo = connect(&mut seats, &mut table, 0, false);
+        hello(&mut seats, &mut table, 0, "bo");
+        assert!(names(&table).is_empty());
+        // A third, gone before anyone sat, is forgotten.
+        let _gone = connect(&mut seats, &mut table, 1, false);
+        hello(&mut seats, &mut table, 1, "cy");
+        seats.hear(Heard::Gone { conn: 1 }, &mut table);
+        // The host's own player sits first, then the held one.
+        let _ann = connect(&mut seats, &mut table, 2, true);
+        hello(&mut seats, &mut table, 2, "ann");
+        assert_eq!(names(&table), ["ann", "bo"]);
+        // Once seated, anyone sits in the order heard.
+        let _di = connect(&mut seats, &mut table, 3, false);
+        hello(&mut seats, &mut table, 3, "di");
+        assert_eq!(names(&table), ["ann", "bo", "di"]);
     }
 }

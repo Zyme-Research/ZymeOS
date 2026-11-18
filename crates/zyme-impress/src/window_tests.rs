@@ -378,7 +378,12 @@ fn three_machines_play_two_rounds_end_to_end() {
     host_for(&mut ann, Timing { compose: long, collect: Duration::from_secs(5), show: long });
     until(&mut [&mut ann], "the host seated", |g| g[0].seated.is_some());
     let address = ann.seated.as_ref().and_then(|s| s.host.as_ref()).map(|h| h.local()).expect("a host");
+    // One at a time: two joins at once are seated in whichever order the
+    // host hears them, and the tally below follows the seats.
     bo.join_address(&address.to_string());
+    until(&mut [&mut ann, &mut bo], "bo seated", |g| {
+        g.iter().all(|game| game.seated.as_ref().is_some_and(|s| s.view.players.len() == 2))
+    });
     cy.join_address(&address.to_string());
     let mut games = [&mut ann, &mut bo, &mut cy];
     until(&mut games, "all three seated", |g| {

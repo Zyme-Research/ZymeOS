@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [284] #497 — Impress: a test that assumes the order players were seated in fails at random (2026-11-18)
+What: `three_machines_play_two_rounds_end_to_end` now seats bo before cy joins, so its seat-ordered wins tally can't flip. The host's own player is now seat 0 by construction (the lobby's "Waiting for <host>" and host mark read seat 0), where before it was only by timing. zyme-impress 0.4.1. Closes #497.
+Where: fix/284-impress-seat-order-test
+Choices:
+- The test fix joins one at a time (wait for 2 seated, then cy joins), as the lobby test already does, rather than comparing an unordered tally: the seat order is then known, so the other assertions keep it too. No other test joins concurrently: `tests.rs`'s `Player::join` returns only once seated.
+- Host name: seat 0 was not guaranteed. `Host::open` listens and starts the beacon before the host's own player's loopback join, so a fast machine could sit first. The wire marks no seat as host (the window's `host` flag is `at == 0`), so rather than change the wire the host's table holds a hello from off this machine while the table is empty, until a loopback player is seated, then answers held hellos in order. One person per machine makes the only loopback player of a real round the host's own.
+- Covered by a unit test in `host.rs` driving `Seats` directly (a remote hello first, one gone while held, then the host's own), since a non-loopback peer can't be made in a test.
+- Version bumped to 0.4.1: what a joiner can see (the host's name) can differ from before in that race.
+Files: crates/zyme-impress/{src/{host,game,window,window_tests}.rs,Cargo.toml}, Cargo.lock, apps/impress.md, components.md
+
 ## [281] #481 — Nodes: show when one folder sits inside another, and whether it is read or skipped (2026-11-17)
 What: A folder node inside another folder node is joined to its nearest parent on the graph by a dotted containment line (not a wire, under the wires, layout untouched), barred and broken at the parent's end when the parent's readers skip it; hovering the line or either folder says "Inside ~/Zyme, and read with it" or "…but skipped: it is Promise's output". zyme-nodes 0.11.0. Closes #481.
 Where: fix/281-nodes-containment

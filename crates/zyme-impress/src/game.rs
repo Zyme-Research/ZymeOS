@@ -554,8 +554,11 @@ impl Game {
         }
     }
 
-    /// The host's name, as the lobby says it: the first seated, since the
-    /// host's own player joins its table before anyone can.
+    /// The host's name, as the lobby says it: the first seated. The host's
+    /// own player is seat 0 by construction, not by timing: its table holds
+    /// any other machine's hello until a player from the host's own machine
+    /// is seated (`host::Seats`, tested there), and the wire marks no seat as
+    /// the host's.
     pub fn host_name(&self) -> Option<&str> {
         self.seated.as_ref()?.view.players.first().map(|seat| seat.name.as_str())
     }
