@@ -47,9 +47,12 @@ pub enum Event {
     Show(Shown),
     /// A hand-in or vote the host refused.
     Refusal(String),
+    /// Every picture's stars, names revealed, and the pictures themselves,
+    /// in the order of `rows`.
     Results {
         round: u32,
         rows: Vec<Row>,
+        pictures: Vec<Blob>,
     },
     /// The round stopped early; the table is in the lobby.
     Ended(String),
@@ -149,10 +152,7 @@ impl Player {
         if !is_png(&png) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "a picture is handed in as a PNG"));
         }
-        fs::create_dir_all(keep_in)?;
-        let stamp = zyme_io::unclaimed(&zyme_io::stamp_now(), |s| keep_in.join(format!("impress-{s}.png")).exists());
-        let kept = keep_in.join(format!("impress-{stamp}.png"));
-        zyme_io::write_whole(&kept, &png)?;
+        let kept = keep(&png, keep_in, "impress")?;
         self.send(Frame::with(ToHost::Done { round }, vec![Blob::from(png)]))?;
         Ok(kept)
     }
@@ -172,6 +172,28 @@ impl Drop for Player {
         // Wakes the reader; the writer ends when `out` goes.
         let _ = self.stream.shutdown(Shutdown::Both);
     }
+}
+
+/// Keeps `png` in `keep_in` as `<prefix>-<stamp>.png`, never over a file
+/// already there.
+fn keep(png: &[u8], keep_in: &Path, prefix: &str) -> io::Result<PathBuf> {
+    fs::create_dir_all(keep_in)?;
+    let stamp = zyme_io::unclaimed(&zyme_io::stamp_now(), |s| keep_in.join(format!("{prefix}-{s}.png")).exists());
+    let kept = keep_in.join(format!("{prefix}-{stamp}.png"));
+    zyme_io::write_whole(&kept, png)?;
+    Ok(kept)
+}
+
+/// Keeps the round's winning picture (each, in a tie) in `keep_in`, every
+/// player's output folder, as `impress-win-<stamp>.png`. Your own is left
+/// out: it was kept as it was handed in ([`Player::done`]). `pictures` are
+/// the results' own, in the order of `rows`. Returns where each was kept.
+pub fn keep_winners(rows: &[Row], pictures: &[Blob], you: PlayerId, keep_in: &Path) -> io::Result<Vec<PathBuf>> {
+    rows.iter()
+        .zip(pictures)
+        .filter(|(row, png)| row.winner && row.by != you && is_png(png))
+        .map(|(_, png)| keep(png, keep_in, "impress-win"))
+        .collect()
 }
 
 fn listen(mut reading: BufReader<TcpStream>, heard: &Sender<Event>) {
@@ -198,7 +220,7 @@ fn event(frame: Frame<ToPlayer>) -> Option<Event> {
             Event::Show(Shown { round, picture, of, seconds, yours, png: blobs.next()? })
         }
         ToPlayer::Refusal { reason } => Event::Refusal(reason),
-        ToPlayer::Results { round, rows } => Event::Results { round, rows },
+        ToPlayer::Results { round, rows } => Event::Results { round, rows, pictures: blobs.collect() },
         ToPlayer::Ended { reason } => Event::Ended(reason),
         ToPlayer::Welcome { .. } | ToPlayer::Refused { .. } | ToPlayer::Ping => return None,
     })
@@ -218,6 +240,8 @@ pub struct View {
     pub left: Option<Duration>,
     pub showing: Option<Shown>,
     pub results: Vec<Row>,
+    /// The results' pictures, in the order of `results`.
+    pub result_pictures: Vec<Blob>,
     /// The last thing to tell the player: a refusal, a round ended.
     pub notice: Option<String>,
     /// The host has gone.
@@ -236,6 +260,7 @@ impl View {
             left: None,
             showing: None,
             results: Vec::new(),
+            result_pictures: Vec::new(),
             notice: None,
             over: false,
         }
@@ -260,14 +285,16 @@ impl View {
                 self.left = Some(Duration::from_secs(u64::from(*seconds)));
                 self.showing = None;
                 self.results.clear();
+                self.result_pictures.clear();
                 self.notice = None;
             }
             Event::Clock { left, .. } => self.left = Some(*left),
             Event::TimeUp { .. } => self.left = Some(Duration::ZERO),
             Event::Show(shown) => self.showing = Some(shown.clone()),
             Event::Refusal(reason) => self.notice = Some(reason.clone()),
-            Event::Results { rows, .. } => {
+            Event::Results { rows, pictures, .. } => {
                 self.results.clone_from(rows);
+                self.result_pictures.clone_from(pictures);
                 self.showing = None;
             }
             Event::Ended(reason) => {

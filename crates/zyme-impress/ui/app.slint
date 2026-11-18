@@ -17,8 +17,14 @@
 //   each placed with a click. Handed in, the canvas is shut under "Waiting
 //   for the others" and who is still working.
 //
-// [280] adds the showing and stars: one more `Screen` value and one more
-// block below.
+// - `showing` ([280]): each picture full-window, in the host's one order and
+//   without a name, its place and time left along the top, and under it
+//   five stars (a click or the keys 1 to 5, changeable until it moves on),
+//   or "Yours", which takes none.
+// - `results` ([280]): every picture with its maker and its mean, highest
+//   first, the winner marked (each in a tie) and yours marked; the table's
+//   wins so far at the right; Next round and End for the host, everyone
+//   else waiting for them. The lobby shows the wins between rounds.
 //
 // Along the top: the IMPRESS mark, the status line and Settings, which
 // opens the name and the input and output folders (Impress's entry in the
@@ -34,7 +40,25 @@ import { ZPicture } from "@zyme/theme.slint";
 import { CanvasState, CanvasView, KeyPress, Node, Bounds, Loose } from "@zyme/canvas.slint";
 export { CanvasState, KeyPress, Node, Bounds, Loose }
 
-export enum Screen { name, opening, lobby, building }
+export enum Screen { name, opening, lobby, building, showing, results }
+
+// One picture's line in the results, highest first.
+export struct ResultRow {
+    image: image,
+    name: string,
+    // "4.5", or "no stars".
+    mean: string,
+    votes: int,
+    winner: bool,
+    yours: bool,
+}
+
+// One player's wins so far, most first.
+export struct TallyRow {
+    name: string,
+    wins: int,
+    you: bool,
+}
 
 // One of the five pictures dealt, in the strip.
 export struct PictureTile {
@@ -66,6 +90,8 @@ export struct SeatRow {
     host: bool,
     // Joined while a round runs: plays from the next.
     waiting: bool,
+    // Rounds won at this table.
+    wins: int,
 }
 
 component Label inherits Text {
@@ -73,6 +99,34 @@ component Label inherits Text {
     letter-spacing: Theme.tracking-label;
     color: Theme.muted;
     vertical-alignment: center;
+}
+
+// One star: lit up to the stars given, a hairline outline otherwise. Drawn,
+// not a glyph, so it's the same in every font.
+component Star inherits Rectangle {
+    in property <bool> lit;
+    in property <bool> enabled;
+    callback clicked();
+
+    width: 40px;
+    height: 40px;
+    Path {
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        x: 4px;
+        y: 4px;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        commands: "M 50 2 L 61 36 L 97 36 L 68 57 L 79 92 L 50 71 L 21 92 L 32 57 L 3 36 L 39 36 Z";
+        fill: root.lit ? Theme.ink : touch.has-hover && root.enabled ? Theme.wash : transparent;
+        stroke: root.lit || (touch.has-hover && root.enabled) ? Theme.ink : Theme.line;
+        stroke-width: 1.5px;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
 component HRule inherits Rectangle {
@@ -194,6 +248,29 @@ export component App inherits AppWindow {
     // Who is still making their picture, as a line ("ann, bo").
     in property <string> working;
 
+    // The showing ([280]): the picture, its place ("2 of 4"), its time
+    // left, whether it's yours or could be read, the stars you gave it (0
+    // for none), whether you can give any, and whether you're waiting for
+    // the next round.
+    in property <image> show-image;
+    in property <int> show-index;
+    in property <int> show-of;
+    in property <string> show-left;
+    in property <bool> show-yours;
+    in property <bool> show-readable: true;
+    in property <int> stars;
+    in property <bool> can-rate;
+    in property <bool> show-waiting;
+
+    // The results ([280]), highest first; the wins so far; where the winner
+    // was kept; End for the host (Next round is Start, `can-start`).
+    in property <[ResultRow]> results;
+    in property <[TallyRow]> tally;
+    in property <string> results-note;
+    in property <bool> can-end;
+    // A round has been played at this table: the lobby shows the wins.
+    in property <bool> played;
+
     callback name-chosen(string);
     callback host();
     callback join-round(int);
@@ -214,11 +291,19 @@ export component App inherits AppWindow {
     callback undo();
     callback redo();
     callback hand-in();
+    // The showing: stars by a click, or a key (true if it was 1 to 5). The
+    // results: End.
+    callback rate(int);
+    callback rate-key(string) -> bool;
+    callback end-game();
 
     // The building's keys go to its own scope as it opens.
     changed screen => {
         if root.screen == Screen.building {
             keys.focus();
+        }
+        if root.screen == Screen.showing {
+            show-keys.focus();
         }
     }
 
@@ -462,6 +547,12 @@ export component App inherits AppWindow {
                         overflow: elide;
                         horizontal-stretch: 1;
                     }
+                    if root.played: Text {
+                        text: seat.wins == 1 ? "1 win" : seat.wins + " wins";
+                        font-size: Theme.text-sm;
+                        color: seat.wins > 0 ? Theme.ink : Theme.muted;
+                        vertical-alignment: center;
+                    }
                     Text {
                         text: (seat.host ? "host" : "") + (seat.host && seat.you ? " · " : "") + (seat.you ? "you" : "") + (seat.waiting ? (seat.host || seat.you ? " · " : "") + "plays the next round" : "");
                         font-size: Theme.text-sm;
@@ -506,6 +597,256 @@ export component App inherits AppWindow {
                 Hint {
                     font-size: Theme.text-xs;
                     text: root.hosting ? "Leaving closes the round for everyone." : "";
+                }
+            }
+
+            // The showing ([280]): the picture full-window, nameless, and
+            // the stars under it.
+            Rectangle {
+                visible: root.screen == Screen.showing;
+
+                show-keys := FocusScope {
+                    key-pressed(event) => {
+                        if !event.modifiers.control && root.rate-key(event.text) {
+                            return accept;
+                        }
+                        reject
+                    }
+
+                    VerticalLayout {
+                        HorizontalLayout {
+                            height: 44px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 12px;
+
+                            Label {
+                                text: "ROUND " + root.round;
+                            }
+                            Text {
+                                text: root.theme == "" ? "" : "“" + root.theme + "”";
+                                font-size: Theme.text-md;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Label {
+                                text: "PICTURE " + root.show-index + " OF " + root.show-of;
+                            }
+                            Text {
+                                text: root.show-left;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-md;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                            }
+                        }
+                        HRule { }
+
+                        Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.pasteboard;
+                            ZPicture {
+                                x: 16px;
+                                y: 16px;
+                                width: parent.width - 32px;
+                                height: parent.height - 32px;
+                                source: root.show-image;
+                            }
+                            if !root.show-readable: Hint {
+                                text: "This picture couldn't be read here.";
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        HRule { }
+
+                        // The stars, or "Yours", or a waiting player's line.
+                        VerticalLayout {
+                            height: 84px;
+                            alignment: center;
+                            spacing: 4px;
+
+                            if root.show-yours: Text {
+                                text: "Yours";
+                                font-size: Theme.text-md;
+                                color: Theme.ink;
+                                horizontal-alignment: center;
+                            }
+                            if root.show-yours: Hint {
+                                text: "Your own picture takes no stars.";
+                                horizontal-alignment: center;
+                            }
+                            if !root.show-yours && root.show-waiting: Hint {
+                                text: "You play from the next round: this one is to watch.";
+                                horizontal-alignment: center;
+                            }
+                            if !root.show-yours && !root.show-waiting: HorizontalLayout {
+                                alignment: center;
+                                spacing: 4px;
+                                for n in 5: Star {
+                                    lit: root.stars > n;
+                                    enabled: root.can-rate;
+                                    clicked => { root.rate(n + 1); show-keys.focus(); }
+                                }
+                            }
+                            if !root.show-yours && !root.show-waiting: Hint {
+                                font-size: Theme.text-xs;
+                                text: root.stars == 0 ? "Click a star, or press 1 to 5. No stars is no vote."
+                                    : "Your " + root.stars + (root.stars == 1 ? " star" : " stars") + ": change it until the picture moves on.";
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // The results ([280]): every picture with its maker and mean,
+            // highest first; the wins so far; Next round and End.
+            if root.screen == Screen.results: VerticalLayout {
+                HorizontalLayout {
+                    height: 44px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 12px;
+
+                    Label {
+                        text: "ROUND " + root.round + " · RESULTS";
+                    }
+                    Text {
+                        text: root.theme == "" ? "" : "“" + root.theme + "”";
+                        font-size: Theme.text-md;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+                HRule { }
+
+                HorizontalLayout {
+                    vertical-stretch: 1;
+
+                    list := Flickable {
+                        property <length> row-height: 112px;
+                        horizontal-stretch: 1;
+                        content-height: max(self.height, 16px + root.results.length * self.row-height);
+
+                        for result[index] in root.results: Rectangle {
+                            x: 16px;
+                            y: 8px + index * list.row-height;
+                            width: list.width - 32px;
+                            height: list.row-height - 8px;
+                            border-width: Theme.hairline;
+                            border-color: result.winner ? Theme.ink : Theme.line;
+                            background: result.winner ? Theme.wash : transparent;
+
+                            HorizontalLayout {
+                                padding: 8px;
+                                spacing: 16px;
+                                ZPicture {
+                                    width: 88px;
+                                    source: result.image;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 4px;
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: result.name;
+                                        font-size: Theme.text-md;
+                                        color: Theme.ink;
+                                        overflow: elide;
+                                    }
+                                    Label {
+                                        text: (result.winner ? "WINNER" : "") + (result.winner && result.yours ? " · " : "") + (result.yours ? "YOURS" : "");
+                                        color: result.winner ? Theme.ink : Theme.muted;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text {
+                                        text: result.mean;
+                                        font-family: Theme.mono;
+                                        font-size: Theme.text-md;
+                                        color: Theme.ink;
+                                        horizontal-alignment: right;
+                                    }
+                                    Text {
+                                        text: result.votes == 1 ? "1 vote" : result.votes + " votes";
+                                        font-size: Theme.text-xs;
+                                        color: Theme.muted;
+                                        horizontal-alignment: right;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: Theme.hairline;
+                        background: Theme.line;
+                    }
+                    // The wins so far, and what comes next.
+                    VerticalLayout {
+                        width: 240px;
+                        padding: 16px;
+                        spacing: 8px;
+                        alignment: start;
+
+                        Label {
+                            text: "WINS SO FAR";
+                        }
+                        HRule { }
+                        for entry in root.tally: HorizontalLayout {
+                            height: 24px;
+                            spacing: 8px;
+                            Text {
+                                text: entry.name + (entry.you ? " (you)" : "");
+                                font-size: Theme.text-sm;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: entry.wins;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: entry.wins > 0 ? Theme.ink : Theme.muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if root.results-note != "": Hint {
+                            font-size: Theme.text-xs;
+                            text: root.results-note;
+                        }
+                        Rectangle { height: 8px; }
+                        if root.hosting: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            ZButton {
+                                text: "Next round";
+                                enabled: root.can-start;
+                                clicked => { root.start-round(); }
+                            }
+                            ZButton {
+                                text: "End";
+                                enabled: root.can-end;
+                                clicked => { root.end-game(); }
+                            }
+                        }
+                        if root.hosting: Hint {
+                            font-size: Theme.text-xs;
+                            text: root.can-start ? "Next round deals 5 new pictures and a new theme, to everyone here."
+                                : "Next round needs 2 players.";
+                        }
+                        if !root.hosting: Hint {
+                            text: "Waiting for " + root.host-name + ": the next round, or the end.";
+                        }
+                    }
                 }
             }
 

@@ -45,7 +45,22 @@ pub const THEMES: [&str; 40] = [
     "first love",
 ];
 
-/// One theme at random.
-pub fn pick(rng: &mut fastrand::Rng) -> &'static str {
-    THEMES[rng.usize(..THEMES.len())]
+/// One theme at random, never `last` (the round before's): the next round
+/// is a new theme.
+pub fn pick(rng: &mut fastrand::Rng, last: Option<&str>) -> &'static str {
+    let others: Vec<&'static str> = THEMES.into_iter().filter(|theme| Some(*theme) != last).collect();
+    others[rng.usize(..others.len())]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_theme_is_a_new_one() {
+        let mut rng = fastrand::Rng::with_seed(3);
+        for _ in 0..200 {
+            assert_ne!(pick(&mut rng, Some("rain")), "rain");
+        }
+    }
 }

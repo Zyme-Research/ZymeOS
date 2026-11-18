@@ -47,7 +47,7 @@ fn input(dir: &Path) -> PathBuf {
 }
 
 fn dealt(draw: &mut Draw, folder: &Path) -> Deal {
-    deal::deal(draw, folder, &[], &mut fastrand::Rng::with_seed(1)).expect("deal")
+    deal::deal(draw, folder, &[], &mut fastrand::Rng::with_seed(1), None).expect("deal")
 }
 
 /// A canvas flattened: a PNG's signature, then who made it.
@@ -215,9 +215,32 @@ fn a_whole_round_between_a_host_and_two_joiners() {
         "bo" => 5,
         _ => 1,
     });
-    let rows = results(&ann);
+    let (rows, pictures) = wait(&cy, "results", |e| match e {
+        Event::Results { rows, pictures, .. } => Some((rows.clone(), pictures.clone())),
+        _ => None,
+    });
     assert_eq!(winners(&rows), ["bo"]);
     assert_eq!(means(&rows)["ann"], Some(3.0));
+    // Every picture comes with the results, in their order, and the
+    // winner's is kept in every other player's output folder.
+    assert_eq!(pictures.len(), rows.len());
+    let bo_at = rows.iter().position(|r| r.name == "bo").expect("bo's row");
+    assert_eq!(pictures[bo_at].to_vec(), png("bo"));
+    let kept = crate::join::keep_winners(&rows, &pictures, cy.you(), &dir.join("cy")).expect("kept");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(fs::read(&kept[0]).expect("kept"), png("bo"));
+    assert!(crate::join::keep_winners(&rows, &pictures, bo.you(), &dir.join("bo")).expect("none").is_empty());
+
+    // The tally: a tie gave ann and bo one each, then bo won alone. The
+    // host ends the game and every machine goes back to the lobby with it.
+    host.end_game().expect("end");
+    let tally = wait(&ann, "the lobby", |e| match e {
+        Event::Players { players, stage: Stage::Lobby, .. } => {
+            Some(players.iter().map(|s| (s.name.clone(), s.wins)).collect::<Vec<_>>())
+        }
+        _ => None,
+    });
+    assert_eq!(tally, [("ann".to_owned(), 1), ("bo".to_owned(), 2), ("cy".to_owned(), 0)]);
 }
 
 #[test]
@@ -344,10 +367,10 @@ fn a_deal_needs_five_different_pictures() {
     for n in 0..4 {
         fs::write(dir.join(format!("p{n}.jpg")), [n]).expect("picture");
     }
-    let err = deal::deal(&mut Draw::new(), &dir, &[], &mut fastrand::Rng::new()).expect_err("four");
+    let err = deal::deal(&mut Draw::new(), &dir, &[], &mut fastrand::Rng::new(), None).expect_err("four");
     assert!(err.contains("needs 5 pictures"), "{err}");
     fs::write(dir.join("p4.webp"), [4]).expect("picture");
-    let deal = deal::deal(&mut Draw::new(), &dir, &[], &mut fastrand::Rng::new()).expect("five");
+    let deal = deal::deal(&mut Draw::new(), &dir, &[], &mut fastrand::Rng::new(), None).expect("five");
     let mut names: Vec<&str> = deal.pictures.iter().map(|p| p.name.as_str()).collect();
     names.sort_unstable();
     assert_eq!(names, ["p0.jpg", "p1.jpg", "p2.jpg", "p3.jpg", "p4.webp"]);

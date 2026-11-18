@@ -97,14 +97,18 @@ pub struct Dealt {
 impl Dealt {
     fn read(picture: &Picture) -> Dealt {
         let read = image::load_from_memory(&picture.bytes).ok().map(|image| image.into_rgba8());
-        let thumb = read.as_ref().map(|pixels| {
-            let (w, h) = pixels.dimensions();
-            let long = w.max(h).max(1) as f32;
-            let side = |v: u32| ((v as f32 * THUMB as f32 / long).round() as u32).clamp(1, THUMB);
-            image::imageops::thumbnail(pixels, side(w), side(h))
-        });
+        let thumb = read.as_ref().map(|pixels| thumbnail(pixels, THUMB));
         Dealt { name: picture.name.clone(), pixels: read.map(|pixels| piece::fit(pixels, (SIDE, SIDE))), thumb }
     }
+}
+
+/// `pixels` shrunk to `long` on its longer side, its shape kept (the
+/// strip's, and the results' [280]).
+pub fn thumbnail(pixels: &RgbaImage, long: u32) -> RgbaImage {
+    let (w, h) = pixels.dimensions();
+    let longest = w.max(h).max(1) as f32;
+    let side = |v: u32| ((v as f32 * long as f32 / longest).round() as u32).clamp(1, long);
+    image::imageops::thumbnail(pixels, side(w), side(h))
 }
 
 /// This round's building: the pictures dealt, and whether yours is in.

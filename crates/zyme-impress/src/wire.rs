@@ -17,8 +17,9 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// The wire's version: a host refuses a player who speaks another.
-pub const VERSION: u32 = 1;
+/// The wire's version: a host refuses a player who speaks another. 2 since
+/// [280]: a seat carries its wins, and the results every picture.
+pub const VERSION: u32 = 2;
 
 /// The TCP port a host listens on, if it's free (else any the system
 /// gives: the host shows which).
@@ -121,7 +122,9 @@ pub enum ToPlayer {
     Refusal {
         reason: String,
     },
-    /// Every picture's stars, names revealed.
+    /// Every picture's stars, names revealed, and every picture (the
+    /// blobs, in the order of `rows`): a player who joined during the
+    /// showing missed some, and each keeps the winner.
     Results {
         round: u32,
         rows: Vec<Row>,
@@ -143,6 +146,8 @@ pub struct Seat {
     pub waiting: bool,
     /// Has handed in this round's picture.
     pub done: bool,
+    /// Rounds won at this table so far, a shared win counting for each.
+    pub wins: u32,
 }
 
 /// Where a round is.
@@ -157,7 +162,8 @@ pub enum Stage {
     Collect,
     /// The pictures shown one at a time, each voted on as it shows.
     Showing,
-    /// The stars counted; the host starts the next round from here.
+    /// The stars counted; the host starts the next round from here, or
+    /// ends the game back to the lobby.
     Results,
 }
 

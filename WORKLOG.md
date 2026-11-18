@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [280] #480 — Impress: the showing, stars, results and the next round (2026-11-17)
+What: Impress's end of a round: each picture full-window on every machine in the host's order, nameless, 1–5 stars by click or keys (none for your own), the results ranked with the winner and yours marked, the winner kept in every player's output folder, the host's Next round and End, and a wins tally in the results and the lobby. zyme-impress 0.4.0. Closes #480.
+Where: feature/280-impress-showing
+Choices:
+- The showing keeps the library's 15 s a picture, timed only (no host stepping): it already moves on once everyone has rated. Its time left is counted on each machine from when the picture came; the picture is read and put up once.
+- The library grows what the spec needed: a seat's `wins` tallied at each results (a tie a win each, gone with a player who leaves), every picture's PNG with the results (so a late joiner sees them all), `Host::end_game` back to the lobby with the tally kept, a theme never the last; wire version 2.
+- The winner is kept as `impress-win-<stamp>.png` beside your own (`join::keep_winners`), each in a tie, never your own twice; a player waiting at the table keeps it too.
+- Results layout: one row per picture (thumbnail, name, WINNER / YOURS, mean to one place or "no stars", votes), highest first, unrated last, equals in showing order; WINS SO FAR, Next round and End at the right. Stars are drawn `Path`s, not a glyph.
+- End returns everyone to the lobby with the wins shown; Start begins again from there, and Leave still closes the round.
+Files: crates/zyme-impress/{src/{rules,wire,host,join,deal,themes,tests,game,showing,building,window,window_tests,main}.rs,ui/app.slint,docs/impress/index.md,Cargo.toml}, Cargo.lock, apps/impress.md, components.md
+
 ## [279] #479 — Impress: the building phase on Z's canvas, 5 pictures and the host's clock (2026-11-17)
 What: Impress's building screen: Z's canvas (`zyme-canvas`, `canvas_glue!`) cut down to Move, Erase, layer order, delete, undo and redo, only the 5 dealt pictures placed from a strip, the theme and the host's clock. Done, or the host's time's up, hands in the flattened PNG through `Player::done`, then "Waiting for the others". zyme-impress 0.3.0. Closes #479.
 Where: feature/279-impress-building

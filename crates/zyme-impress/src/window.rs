@@ -2,7 +2,8 @@
 //! from a thread of their own (a [`Finder`] blocks while it listens); the
 //! join and the table's events are picked up on a tick, so the window never
 //! waits on the network. The building's canvas ([279]) is Z's, put on
-//! screen by `canvas_glue!` as Z and Promise put theirs.
+//! screen by `canvas_glue!` as Z and Promise put theirs; the showing and the
+//! results ([280]) are drawn from `showing`.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -20,7 +21,11 @@ use zyme_io::{AppIo, Config};
 
 use crate::building::{self, Action, Tool};
 use crate::game::{self, Game};
-use crate::{App, Bounds, CanvasState, KeyPress, LayerRow, Loose, Node, PictureTile, RoundRow, Screen, SeatRow, Theme};
+use crate::showing;
+use crate::{
+    App, Bounds, CanvasState, KeyPress, LayerRow, Loose, Node, PictureTile, ResultRow, RoundRow, Screen, SeatRow,
+    TallyRow, Theme,
+};
 
 // `redraw`, `show_camera`, `show_grips`, `ask_frame`, `wire_canvas` and the
 // rest, against this app's `App` and its `Game` (whose `canvas` they reach).
@@ -71,8 +76,8 @@ fn pretty(path: &Path) -> String {
 }
 
 /// Where the round is, for the lobby, once one has started: for a player
-/// waiting for the next round, and for everyone after time's up until the
-/// showing ([280]) has a screen of its own.
+/// waiting for the next round (who watches the showing, then comes back
+/// here if they joined after it).
 fn round_line(game: &Game) -> String {
     let Some(seated) = &game.seated else { return String::new() };
     let view = &seated.view;
@@ -97,6 +102,8 @@ pub fn show(app: &App, game: &Game) {
         game::Screen::Opening => Screen::Opening,
         game::Screen::Lobby => Screen::Lobby,
         game::Screen::Building => Screen::Building,
+        game::Screen::Showing => Screen::Showing,
+        game::Screen::Results => Screen::Results,
     });
     app.set_status(game.status.as_str().into());
     app.set_name(game.name.as_deref().unwrap_or_default().into());
@@ -116,7 +123,78 @@ pub fn show(app: &App, game: &Game) {
     app.set_rounds(ModelRc::new(VecModel::from(rounds)));
     show_lobby(app, game);
     show_building(app, game);
+    show_showing(app, game);
+    show_results(app, game);
     show_folders(app, game);
+}
+
+/// The showing's line and stars: which picture of how many, its time
+/// left, whether it's yours, and the stars you gave it. The picture itself
+/// is put up once, as it comes (`show_shown_picture`).
+fn show_showing(app: &App, game: &Game) {
+    let Some(shown) = &game.shown else { return };
+    app.set_show_index(i32::try_from(shown.picture + 1).unwrap_or(i32::MAX));
+    app.set_show_of(i32::try_from(shown.of).unwrap_or(i32::MAX));
+    app.set_show_yours(shown.yours);
+    app.set_show_readable(shown.pixels.is_some());
+    app.set_stars(shown.stars.map_or(0, i32::from));
+    app.set_can_rate(game.can_rate());
+    app.set_show_waiting(game.seated.as_ref().is_some_and(|s| s.view.waiting()));
+    show_left(app, game);
+}
+
+/// The time the picture on show has left: every tick while it shows.
+fn show_left(app: &App, game: &Game) {
+    app.set_show_left(game.show_left().map(building::clock).unwrap_or_default().into());
+}
+
+/// The picture on show, full-window: once as it comes, not on every
+/// change (it's the whole 2000 × 2000 square).
+pub fn show_shown_picture(app: &App, game: &Game) {
+    let image = game.shown.as_ref().and_then(|shown| shown.pixels.as_ref()).map(picture).unwrap_or_default();
+    app.set_show_image(image);
+}
+
+/// The results, highest first, each with its maker, its mean and its
+/// marks; the table's wins so far; where the winner was kept.
+fn show_results(app: &App, game: &Game) {
+    let Some(seated) = &game.seated else { return };
+    let you = seated.view.you;
+    let rows: Vec<ResultRow> = game
+        .results
+        .iter()
+        .map(|placed| ResultRow {
+            image: placed.thumb.as_ref().map(picture).unwrap_or_default(),
+            name: placed.row.name.as_str().into(),
+            mean: showing::mean(placed.row.mean).into(),
+            votes: i32::try_from(placed.row.votes).unwrap_or(i32::MAX),
+            winner: placed.row.winner,
+            yours: placed.row.by == you,
+        })
+        .collect();
+    app.set_results(ModelRc::new(VecModel::from(rows)));
+    let tally: Vec<TallyRow> = showing::tally(&seated.view.players)
+        .into_iter()
+        .map(|seat| TallyRow {
+            name: seat.name.as_str().into(),
+            wins: i32::try_from(seat.wins).unwrap_or(i32::MAX),
+            you: seat.id == you,
+        })
+        .collect();
+    app.set_tally(ModelRc::new(VecModel::from(tally)));
+    let note = match (&game.winner_kept, game.you_won()) {
+        (Some(folder), true) => {
+            format!("You won, in a tie: the others' winning pictures are kept in {}.", pretty(folder))
+        }
+        (Some(folder), false) => format!("The winning picture is kept in {}.", pretty(folder)),
+        (None, true) => "Yours won: it was kept as you handed it in.".to_owned(),
+        (None, false) if game.results.iter().all(|p| !p.row.winner) => {
+            "Nobody gave any stars, so nobody won.".to_owned()
+        }
+        (None, false) => String::new(),
+    };
+    app.set_results_note(note.into());
+    app.set_can_end(game.can_end());
 }
 
 /// A thumbnail for the strip.
@@ -185,10 +263,13 @@ fn show_lobby(app: &App, game: &Game) {
                 you: seat.id == seated.view.you,
                 host: at == 0,
                 waiting: seat.waiting,
+                wins: i32::try_from(seat.wins).unwrap_or(i32::MAX),
             })
             .collect()
     });
     app.set_seats(ModelRc::new(VecModel::from(seats)));
+    // The tally shows between rounds, once one has been played.
+    app.set_played(game.seated.as_ref().is_some_and(|s| s.view.round > 0));
     app.set_hosting(game.hosting());
     app.set_host_name(game.host_name().unwrap_or_default().into());
     let reachable = game.seated.as_ref().and_then(|s| s.host.as_ref()).map(|host| host.reachable().to_string());
@@ -419,6 +500,24 @@ pub fn wire(app: &App, shared: &Shared) {
     }));
     app.on_join_address(change(app, shared, |game, typed: SharedString| game.join_address(&typed)));
     app.on_start_round(on(app, shared, Game::start));
+    app.on_end_game(on(app, shared, Game::end_game));
+    app.on_rate(change(app, shared, |game, stars: i32| {
+        if let Ok(stars) = u8::try_from(stars) {
+            game.rate(stars);
+        }
+    }));
+    {
+        // The keys 1 to 5 on the showing.
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        app.on_rate_key(move |key| {
+            let Some(app) = weak.upgrade() else { return false };
+            let Ok(mut game) = shared.try_borrow_mut() else { return false };
+            let Some(stars) = showing::stars_of(&key) else { return false };
+            game.rate(stars);
+            show(&app, &game);
+            true
+        });
+    }
     app.on_leave(on(app, shared, Game::leave));
     wire_building(app, shared);
     {
@@ -470,6 +569,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
             // A deal clears the canvas: drawn afresh, fitted.
             if game.take_fresh() {
                 show_canvas(&app, &mut game);
+            }
+            // A picture came to show: up full-window, once.
+            if game.take_shown_fresh() {
+                show_shown_picture(&app, &game);
+            }
+            if game.screen() == game::Screen::Showing {
+                show_left(&app, &game);
             }
             // Only the newest list matters.
             while let Ok(rounds) = heard.try_recv() {

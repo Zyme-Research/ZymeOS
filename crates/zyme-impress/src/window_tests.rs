@@ -180,7 +180,11 @@ fn a_join_nobody_answers_says_why_on_the_opening_screen() {
 fn pictures(folder: &std::path::Path, count: u8) {
     fs::create_dir_all(folder).expect("input");
     for n in 0..count {
-        let pixels = image::RgbaImage::from_pixel(300 + u32::from(n) * 20, 200, image::Rgba([n * 40, 90, 200, 255]));
+        let pixels = image::RgbaImage::from_pixel(
+            300 + u32::from(n) * 20,
+            200,
+            image::Rgba([n.saturating_mul(25), 90, 200, 255]),
+        );
         pixels.save(folder.join(format!("p{n}.png"))).expect("picture");
     }
 }
@@ -277,4 +281,174 @@ fn a_round_is_built_from_the_deal_and_handed_in_on_the_host_s_clock() {
     }
     let _ = fs::remove_dir_all(&one);
     let _ = fs::remove_dir_all(&two);
+}
+
+/// What a game shows of the picture on show: its round, its place and its
+/// bytes as the host sent them.
+fn on_show(game: &Game) -> Option<(u32, u32, Vec<u8>)> {
+    let seated = game.seated.as_ref()?;
+    let shown = game.shown.as_ref()?;
+    let png = seated.view.showing.as_ref()?.png.to_vec();
+    Some((shown.round, shown.picture, png))
+}
+
+/// The results as a game ranks them: name, mean and the winner's mark.
+fn ranked(game: &Game) -> Vec<(String, Option<f32>, bool)> {
+    game.results.iter().map(|p| (p.row.name.clone(), p.row.mean, p.row.winner)).collect()
+}
+
+fn wins(game: &Game) -> Vec<(String, u32)> {
+    let players = &game.seated.as_ref().expect("seated").view.players;
+    players.iter().map(|s| (s.name.clone(), s.wins)).collect()
+}
+
+fn kept(dir: &std::path::Path) -> usize {
+    fs::read_dir(dir.join("Impress")).map_or(0, |files| files.count())
+}
+
+/// One round's showing on every machine: each picture, the same on every
+/// screen at once, is rated by everyone but its maker, whose stars are
+/// refused before they're sent. `stars` names each maker's stars. Returns
+/// the order each machine saw.
+fn show_and_rate(
+    app: &App,
+    games: &mut [&mut Game],
+    names: &[&str],
+    round: u32,
+    stars: impl Fn(&str) -> u8,
+) -> Vec<Vec<u8>> {
+    let mut order = Vec::new();
+    let mut picture = 0;
+    loop {
+        until(games, "every screen shows the same picture", |g| {
+            g.iter().all(|game| {
+                game.screen() == game::Screen::Showing
+                    && on_show(game).is_some_and(|(r, p, _)| r == round && p == picture)
+            })
+        });
+        let shown: Vec<Vec<u8>> = games.iter().map(|g| on_show(g).expect("on show").2).collect();
+        assert!(shown.iter().all(|png| *png == shown[0]), "picture {picture} the same on every screen");
+        order.push(shown[0].clone());
+        let makers: Vec<usize> =
+            (0..games.len()).filter(|&at| games[at].shown.as_ref().is_some_and(|s| s.yours)).collect();
+        assert_eq!(makers.len(), 1, "one maker, told only them");
+        let maker = makers[0];
+        // A self-vote is impossible: no stars on the window, and none sent.
+        window::show(app, games[maker]);
+        assert!(app.get_show_yours() && !app.get_can_rate());
+        assert!(!games[maker].rate(5), "never your own");
+        for (at, game) in games.iter_mut().enumerate().filter(|(at, _)| *at != maker) {
+            assert!(game.can_rate(), "{} can rate", names[at]);
+            assert!(game.rate(stars(names[maker])));
+        }
+        window::show(app, games[(maker + 1) % games.len()]);
+        assert!(!app.get_show_yours() && app.get_stars() > 0, "the stars given show");
+        picture += 1;
+        if picture == games[0].shown.as_ref().expect("on show").of {
+            return order;
+        }
+    }
+}
+
+/// Places one dealt picture on each canvas, each machine its own, and
+/// presses Done everywhere.
+fn build_and_hand_in(games: &mut [&mut Game]) {
+    until(games, "every machine building", |g| g.iter().all(|game| game.can_build()));
+    for (at, game) in games.iter_mut().enumerate() {
+        assert!(game.place(at));
+        game.done();
+        assert!(game.handed_in());
+    }
+}
+
+fn dealt_names(game: &Game) -> Vec<String> {
+    game.seated.as_ref().expect("seated").view.pictures.iter().map(|p| p.name.clone()).collect()
+}
+
+#[test]
+fn three_machines_play_two_rounds_end_to_end() {
+    let dirs = [scratch("three-ann"), scratch("three-bo"), scratch("three-cy")];
+    let names = ["ann", "bo", "cy"];
+    let [mut ann, mut bo, mut cy] = [0, 1, 2].map(|at| named(&dirs[at], names[at]));
+    // Ten pictures: two rounds' worth, none dealt twice.
+    pictures(&dirs[0].join("Zyme"), 10);
+    // Everyone presses Done and everyone rates, so nothing waits on the
+    // clocks; they're long enough never to cut a step short.
+    let long = Duration::from_secs(60);
+    host_for(&mut ann, Timing { compose: long, collect: Duration::from_secs(5), show: long });
+    until(&mut [&mut ann], "the host seated", |g| g[0].seated.is_some());
+    let address = ann.seated.as_ref().and_then(|s| s.host.as_ref()).map(|h| h.local()).expect("a host");
+    bo.join_address(&address.to_string());
+    cy.join_address(&address.to_string());
+    let mut games = [&mut ann, &mut bo, &mut cy];
+    until(&mut games, "all three seated", |g| {
+        g.iter().all(|game| game.seated.as_ref().is_some_and(|s| s.view.players.len() == 3))
+    });
+
+    // Round 1: ann's picture gets 5 from each, bo's 3, cy's 1.
+    games[0].start();
+    build_and_hand_in(&mut games);
+    let first = dealt_names(games[0]);
+    let theme = games[0].seated.as_ref().and_then(|s| s.view.theme.clone());
+    let app = window();
+    let order = show_and_rate(&app, &mut games, &names, 1, |maker| match maker {
+        "ann" => 5,
+        "bo" => 3,
+        _ => 1,
+    });
+    assert_eq!(order.len(), 3);
+    until(&mut games, "the results on every screen", |g| g.iter().all(|game| game.screen() == game::Screen::Results));
+    let results = ranked(games[0]);
+    assert!(games.iter().all(|game| ranked(game) == results), "the same results on every screen");
+    assert_eq!(
+        results,
+        [("ann".to_owned(), Some(5.0), true), ("bo".to_owned(), Some(3.0), false), ("cy".to_owned(), Some(1.0), false)]
+    );
+    // The results screen: highest first, the winner and yours marked.
+    window::show(&app, games[1]);
+    assert_eq!(app.get_screen(), Screen::Results);
+    let rows: Vec<ResultRow> = app.get_results().iter().collect();
+    assert_eq!((rows[0].name.as_str(), rows[0].winner, rows[0].mean.as_str()), ("ann", true, "5.0"));
+    assert!(rows[1].yours && !rows[0].yours, "bo's own marked as bo's");
+    assert!(!app.get_hosting() && !app.get_can_end(), "only the host goes on or ends");
+    assert!(app.get_results_note().contains("kept in"), "{}", app.get_results_note());
+    // The winner's picture kept by the others; ann's own was kept already.
+    assert_eq!([kept(&dirs[0]), kept(&dirs[1]), kept(&dirs[2])], [1, 2, 2]);
+    // The tally, on every machine.
+    for game in &games {
+        assert_eq!(wins(game), [("ann".to_owned(), 1), ("bo".to_owned(), 0), ("cy".to_owned(), 0)]);
+    }
+
+    // Next round: only the host can. 5 new pictures and a new theme.
+    games[1].start();
+    assert!(!games[1].can_start());
+    assert!(games[0].can_start() && games[0].can_end());
+    games[0].start();
+    build_and_hand_in(&mut games);
+    let second = dealt_names(games[0]);
+    assert!(games.iter().all(|game| dealt_names(game) == second));
+    assert!(second.iter().all(|name| !first.contains(name)), "5 different pictures: {first:?} then {second:?}");
+    assert_ne!(games[0].seated.as_ref().and_then(|s| s.view.theme.clone()), theme, "a new theme");
+    // Round 2: bo's wins.
+    show_and_rate(&app, &mut games, &names, 2, |maker| if maker == "bo" { 4 } else { 2 });
+    until(&mut games, "the second results", |g| {
+        g.iter().all(|game| {
+            game.screen() == game::Screen::Results && game.seated.as_ref().is_some_and(|s| s.view.round == 2)
+        })
+    });
+    let results = ranked(games[2]);
+    assert!(games.iter().all(|game| ranked(game) == results));
+    assert_eq!(results[0], ("bo".to_owned(), Some(4.0), true));
+    assert_eq!(results.iter().filter(|r| r.2).count(), 1);
+
+    // End: every machine back in the lobby, the wins showing.
+    games[0].end_game();
+    until(&mut games, "every machine in the lobby", |g| g.iter().all(|game| game.screen() == game::Screen::Lobby));
+    window::show(&app, games[2]);
+    assert!(app.get_played());
+    let seats: Vec<(String, i32)> = app.get_seats().iter().map(|s| (s.name.to_string(), s.wins)).collect();
+    assert_eq!(seats, [("ann".to_owned(), 1), ("bo".to_owned(), 1), ("cy".to_owned(), 0)]);
+    for dir in &dirs {
+        let _ = fs::remove_dir_all(dir);
+    }
 }

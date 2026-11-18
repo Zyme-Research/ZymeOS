@@ -7,7 +7,8 @@
 //! Lobby → deal (the host's [`crate::deal`]) → compose, on the host's clock
 //! → time up, and a moment to collect every canvas → showing, one picture
 //! at a time in a shuffled order, each voted on while it shows → results →
-//! the next round from there.
+//! the next round from there, or the end of the game, back to the lobby.
+//! Each round's winners are tallied on their seats ([`Seat::wins`]).
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -59,6 +60,9 @@ struct Sitting {
     /// In the round running (false for one who joined after it started).
     playing: bool,
     done: bool,
+    /// Rounds won at this table: kept while the player is seated, and gone
+    /// with them.
+    wins: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,7 +135,13 @@ impl Table {
         let running = self.running();
         self.seats
             .iter()
-            .map(|s| Seat { id: s.id, name: s.name.clone(), waiting: running && !s.playing, done: s.done })
+            .map(|s| Seat {
+                id: s.id,
+                name: s.name.clone(),
+                waiting: running && !s.playing,
+                done: s.done,
+                wins: s.wins,
+            })
             .collect()
     }
 
@@ -169,7 +179,7 @@ impl Table {
         let name = self.unique(name);
         let id = self.next_id;
         self.next_id += 1;
-        self.seats.push(Sitting { id, name, playing: false, done: false });
+        self.seats.push(Sitting { id, name, playing: false, done: false, wins: 0 });
         let welcome = Frame::bare(ToPlayer::Welcome { you: id, version: crate::wire::VERSION });
         Ok((id, vec![Say::One(id, welcome), self.players()]))
     }
@@ -221,6 +231,20 @@ impl Table {
         Ok(vec![Say::Round(Frame::with(head, blobs)), self.players()])
     }
 
+    /// Ends the game at the results: the table goes back to the lobby, its
+    /// seats and their wins kept, and the host can start again from there.
+    pub fn end_game(&mut self) -> Result<Vec<Say>, String> {
+        match self.phase {
+            Phase::Results => {
+                self.phase = Phase::Lobby;
+                self.handed.clear();
+                Ok(vec![self.players()])
+            }
+            Phase::Lobby => Ok(Vec::new()),
+            _ => Err("A round is running: the game ends at its results.".to_owned()),
+        }
+    }
+
     /// A player's picture, a PNG: on Done, or after time's up.
     pub fn done(&mut self, id: PlayerId, round: u32, png: Option<Blob>, now: Instant) -> Result<Vec<Say>, String> {
         if !matches!(self.phase, Phase::Compose { .. } | Phase::Collect { .. }) || round != self.round {
@@ -241,7 +265,8 @@ impl Table {
         Ok(say)
     }
 
-    /// Stars for the picture showing. Never for your own.
+    /// Stars for the picture showing. Never for your own. Given again, they
+    /// replace the last, until the picture moves on.
     pub fn vote(
         &mut self,
         id: PlayerId,
@@ -336,7 +361,9 @@ impl Table {
         say
     }
 
-    /// Each picture's mean, the highest winning, a tie sharing it.
+    /// Each picture's mean, the highest winning, a tie sharing it, and a
+    /// win on each winner's seat. A player who gave no stars gave no vote:
+    /// the mean is of the stars given, never counting a missing one as 0.
     fn results(&mut self) -> Vec<Say> {
         let means: Vec<Option<f32>> = self
             .handed
@@ -361,9 +388,16 @@ impl Table {
                 votes: h.votes.len() as u32,
                 winner: mean.is_some() && mean == best,
             })
-            .collect();
+            .collect::<Vec<Row>>();
+        for row in rows.iter().filter(|row| row.winner) {
+            // A winner who has left takes no seat to tally on.
+            if let Some(seat) = self.seats.iter_mut().find(|s| s.id == row.by) {
+                seat.wins += 1;
+            }
+        }
         self.phase = Phase::Results;
-        vec![Say::All(Frame::bare(ToPlayer::Results { round: self.round, rows })), self.players()]
+        let pictures = self.handed.iter().map(|h| h.png.clone()).collect();
+        vec![Say::All(Frame::with(ToPlayer::Results { round: self.round, rows }, pictures)), self.players()]
     }
 
     fn end(&mut self, reason: &str) -> Vec<Say> {
@@ -486,5 +520,131 @@ mod tests {
         };
         assert_eq!((rows[0].mean, rows[0].winner), (Some(3.0), true));
         assert_eq!((rows[1].mean, rows[1].winner), (None, false));
+    }
+
+    /// The results said by `say`.
+    fn rows_of(say: &[Say]) -> Vec<Row> {
+        say.iter()
+            .find_map(|s| match s {
+                Say::All(Frame { head: ToPlayer::Results { rows, .. }, .. }) => Some(rows.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no results in {say:?}"))
+    }
+
+    /// Plays a round where everyone hands in, and each picture showing is
+    /// rated by everyone else with `stars(maker, voter)` (`None`: no vote),
+    /// the clock moving each on. Returns its results.
+    fn play(table: &mut Table, now: &mut Instant, stars: impl Fn(PlayerId, PlayerId) -> Option<u8>) -> Vec<Row> {
+        table.start(&deal(), *now).expect("start");
+        let round = table.round();
+        let ids = table.playing_ids();
+        for (n, id) in ids.iter().enumerate() {
+            table.done(*id, round, png(n as u8), *now).expect("done");
+        }
+        let mut said = Vec::new();
+        for at in 0..ids.len() {
+            let maker = table.handed[at].by;
+            assert!(table.vote(maker, round, at as u32, 5, *now).is_err(), "never your own");
+            for voter in ids.iter().copied().filter(|&v| v != maker) {
+                if let Some(given) = stars(maker, voter) {
+                    said.extend(table.vote(voter, round, at as u32, given, *now).expect("vote"));
+                }
+            }
+            // Not everyone voted: the clock moves it on.
+            if matches!(table.phase, Phase::Showing { at: showing, .. } if showing == at) {
+                *now += table.timing.show;
+                said.extend(table.tick(*now));
+            }
+        }
+        assert_eq!(table.stage(), Stage::Results);
+        rows_of(&said)
+    }
+
+    fn row(rows: &[Row], by: PlayerId) -> &Row {
+        rows.iter().find(|r| r.by == by).expect("a row")
+    }
+
+    #[test]
+    fn a_missing_vote_is_no_vote_not_a_zero() {
+        let mut now = Instant::now();
+        let (mut table, ids) = table(&["ann", "bo", "cy"]);
+        let (ann, bo, cy) = (ids[0], ids[1], ids[2]);
+        // cy gives ann's picture nothing; everything else gets 4 or 2.
+        let rows = play(&mut table, &mut now, |maker, voter| match (maker, voter) {
+            (m, v) if m == ann && v == cy => None,
+            (m, _) if m == ann => Some(5),
+            _ => Some(2),
+        });
+        assert_eq!((row(&rows, ann).mean, row(&rows, ann).votes), (Some(5.0), 1), "the mean of the stars given");
+        assert_eq!((row(&rows, bo).mean, row(&rows, bo).votes), (Some(2.0), 2));
+        assert_eq!(row(&rows, cy).mean, Some(2.0));
+        assert!(row(&rows, ann).winner && !row(&rows, bo).winner);
+    }
+
+    #[test]
+    fn a_vote_changes_until_the_picture_moves_on() {
+        let now = Instant::now();
+        let (mut table, ids) = table(&["ann", "bo", "cy"]);
+        table.start(&deal(), now).expect("start");
+        for (n, id) in ids.iter().enumerate() {
+            table.done(*id, 1, png(n as u8), now).expect("done");
+        }
+        let maker = table.handed[0].by;
+        let voters: Vec<PlayerId> = ids.iter().copied().filter(|&v| v != maker).collect();
+        table.vote(voters[0], 1, 0, 1, now).expect("vote");
+        table.vote(voters[0], 1, 0, 4, now).expect("a change");
+        assert_eq!(table.handed[0].votes[&voters[0]], 4);
+        // The last voter moves it on: a vote for it now is too late.
+        table.vote(voters[1], 1, 0, 4, now).expect("vote");
+        assert!(table.vote(voters[0], 1, 0, 2, now).is_err());
+    }
+
+    #[test]
+    fn the_wins_are_tallied_across_rounds() {
+        let mut now = Instant::now();
+        let (mut table, ids) = table(&["ann", "bo", "cy"]);
+        let (ann, bo) = (ids[0], ids[1]);
+        let wins = |table: &Table| table.seats().iter().map(|s| (s.name.clone(), s.wins)).collect::<Vec<_>>();
+        // Round 1: ann's alone is the best.
+        let rows = play(&mut table, &mut now, |maker, _| Some(if maker == ann { 5 } else { 3 }));
+        assert_eq!(rows.iter().filter(|r| r.winner).count(), 1);
+        assert_eq!(wins(&table), [("ann".to_owned(), 1), ("bo".to_owned(), 0), ("cy".to_owned(), 0)]);
+        // A late joiner comes in at the results, with none; the next round
+        // deals them in. Round 2: ann and bo tie, a win each.
+        table.seat("di").expect("seat");
+        let rows = play(&mut table, &mut now, |maker, _| Some(if maker == ann || maker == bo { 4 } else { 1 }));
+        assert_eq!(rows.len(), 4, "di played");
+        assert_eq!(
+            wins(&table),
+            [("ann".to_owned(), 2), ("bo".to_owned(), 1), ("cy".to_owned(), 0), ("di".to_owned(), 0)]
+        );
+        // The end of the game: back to the lobby, the tally kept.
+        assert_eq!(table.end_game().expect("end").len(), 1);
+        assert_eq!(table.stage(), Stage::Lobby);
+        assert_eq!(wins(&table)[0], ("ann".to_owned(), 2));
+        table.start(&deal(), now).expect("again");
+        assert!(table.end_game().is_err(), "not while a round runs");
+    }
+
+    #[test]
+    fn the_results_carry_every_picture_in_their_order() {
+        let mut now = Instant::now();
+        let (mut table, _) = table(&["ann", "bo"]);
+        table.start(&deal(), now).expect("start");
+        let ids = table.playing_ids();
+        for (n, id) in ids.iter().enumerate() {
+            table.done(*id, 1, png(n as u8), now).expect("done");
+        }
+        now += Duration::from_secs(60);
+        table.tick(now);
+        let said = table.tick(now + Duration::from_secs(60));
+        let Some(Say::All(Frame { head: ToPlayer::Results { rows, .. }, blobs })) = said.first() else {
+            panic!("results: {said:?}");
+        };
+        assert_eq!(blobs.len(), rows.len());
+        for (row, blob) in rows.iter().zip(blobs) {
+            assert_eq!(*blob, table.handed[row.picture as usize].png);
+        }
     }
 }

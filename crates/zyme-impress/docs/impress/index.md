@@ -28,13 +28,33 @@ When the host starts, everyone sees the same thing: a square canvas, the five pi
 
 **Done** hands your picture in as it is. It can't be taken back: the canvas closes and shows who is still working. When the host's clock runs out, whatever is on your canvas is handed in, without asking.
 
-Rating the pictures comes next: for now, after time's up the lobby says where the round is.
+## Rating the pictures
+
+Once every picture is in, they're shown one at a time, full-window, on every machine at once and in the same order. No names: you don't know whose is whose until the results. Each shows for 15 seconds, or less if everyone has already rated it; the top says which picture it is and the time it has left.
+
+- **Give it stars**: click one of the five stars under the picture, or press **1** to **5**. You can change your mind until the picture moves on.
+- **No stars is no vote**, not a zero: a picture's average is of the stars it was given.
+- **Your own picture** says "Yours" and takes no stars.
+- If you joined during the round, you watch the showing but can't rate it; you play from the next round.
+
+## The results
+
+After the last picture, everyone sees the same results: every picture with its maker's name, its average and how many voted, highest first. The winner is marked (in a tie, each of them), and so is yours. At the right are the wins so far for everyone at the table.
+
+The winning picture is kept in your output folder (`~/Impress` at first) as `impress-win-` and the date. If yours won, it isn't kept twice: it was kept when you handed it in.
+
+Then the host chooses:
+
+- **Next round**: five new pictures and a new theme, for everyone at the table, including anyone who joined during the last round.
+- **End**: everyone goes back to the lobby, which shows each player's wins. The host can start again from there, or **Leave** to close the round.
+
+Everyone else waits for the host.
 
 ## Settings
 
 - **Your name**: press Enter to keep it. A round you're already in knows you by the old one.
 - **Input folder**: where a round you host draws its five pictures from (`~/Zyme` at first, with its subfolders).
-- **Output folder**: where your own picture is kept each round (`~/Impress` at first).
+- **Output folder**: where your own picture, and each round's winner, is kept (`~/Impress` at first).
 
 ## How a round goes
 
@@ -42,5 +62,6 @@ Rating the pictures comes next: for now, after time's up the lobby says where th
 - The host starts a round once at least two players are in. The five pictures come at random from the host's input folder (`~/Zyme` at first), and a theme comes with them.
 - Compose lasts five minutes on the host's clock, or until everyone has hit **Done**. When time's up, whatever is on your canvas is handed in.
 - Your own picture is kept in your output folder (`~/Impress` at first) when you hand it in.
-- The pictures are shown in one shuffled order for everyone. You can't rate your own.
+- The pictures are shown in one shuffled order for everyone, and rated as each shows. You can't rate your own.
+- The highest average wins, a tie shares the win, and the winner is kept on every machine. The host goes on to the next round or ends the game.
 - Someone who joins during a round waits for the next one. If a player's machine drops, the round goes on while two remain. If the host drops, the round is over for everyone.

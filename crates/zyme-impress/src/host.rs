@@ -58,6 +58,7 @@ enum Heard {
     Frame { conn: u64, frame: Frame<ToHost> },
     Gone { conn: u64 },
     Start { deal: Deal, reply: Sender<Result<(), String>> },
+    End { reply: Sender<Result<(), String>> },
     Stop,
 }
 
@@ -135,6 +136,14 @@ impl Host {
     pub fn start(&self, deal: Deal) -> Result<(), String> {
         let (reply, answer) = mpsc::channel();
         self.heard.send(Heard::Start { deal, reply }).map_err(|_| "The round has closed.".to_owned())?;
+        answer.recv().map_err(|_| "The round has closed.".to_owned())?
+    }
+
+    /// Ends the game at the results: every machine back to the lobby, the
+    /// seats and their wins kept, so the host can start again from there.
+    pub fn end_game(&self) -> Result<(), String> {
+        let (reply, answer) = mpsc::channel();
+        self.heard.send(Heard::End { reply }).map_err(|_| "The round has closed.".to_owned())?;
         answer.recv().map_err(|_| "The round has closed.".to_owned())?
     }
 }
@@ -270,6 +279,10 @@ impl Seats {
             },
             Heard::Start { deal, reply } => {
                 let answer = table.start(&deal, now).map(|said| self.say(said, table));
+                let _ = reply.send(answer);
+            }
+            Heard::End { reply } => {
+                let answer = table.end_game().map(|said| self.say(said, table));
                 let _ = reply.send(answer);
             }
             Heard::Stop => {}

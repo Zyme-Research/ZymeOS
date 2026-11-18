@@ -31,10 +31,17 @@ pub struct Deal {
     pub pictures: Vec<Picture>,
 }
 
-/// Deals from `folder`, leaving out `skip` (every app's output: [`zyme_io::Config::skipped`]).
+/// Deals from `folder`, leaving out `skip` (every app's output: [`zyme_io::Config::skipped`]),
+/// with a theme other than `last_theme`, the round before's.
 /// A folder with fewer than [`PICTURES`] pictures can't deal: five
 /// different ones is the game.
-pub fn deal(draw: &mut Draw, folder: &Path, skip: &[PathBuf], rng: &mut fastrand::Rng) -> Result<Deal, String> {
+pub fn deal(
+    draw: &mut Draw,
+    folder: &Path,
+    skip: &[PathBuf],
+    rng: &mut fastrand::Rng,
+    last_theme: Option<&str>,
+) -> Result<Deal, String> {
     let there = zyme_io::images(folder, skip).map_err(|e| format!("Couldn't read {}: {e}", folder.display()))?;
     if there.len() < PICTURES {
         return Err(format!("A deal needs {PICTURES} pictures; {} has {}.", folder.display(), there.len()));
@@ -58,7 +65,7 @@ pub fn deal(draw: &mut Draw, folder: &Path, skip: &[PathBuf], rng: &mut fastrand
         return Err(format!("Couldn't draw {PICTURES} different pictures from {}.", folder.display()));
     }
     let pictures = paths.iter().map(|path| picture(path)).collect::<Result<_, _>>()?;
-    Ok(Deal { theme: crate::themes::pick(rng).to_owned(), pictures })
+    Ok(Deal { theme: crate::themes::pick(rng, last_theme).to_owned(), pictures })
 }
 
 fn picture(path: &Path) -> Result<Picture, String> {
