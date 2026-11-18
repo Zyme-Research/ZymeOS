@@ -1,7 +1,8 @@
 //! What the window shows, with no Slint in it: which screen, the rounds
-//! heard, the join under way, and the table once seated ([278]). The window
-//! (`window.rs`) only draws a [`Game`] and hands it the clicks, so the
-//! screens' rules are tested without a display.
+//! heard, the join under way, the table once seated ([278]), and the canvas
+//! a round is built on ([279], `building`). The window (`window.rs`) only
+//! draws a [`Game`] and hands it the clicks, so the screens' rules are
+//! tested without a display.
 //!
 //! Joining never blocks the window: [`Player::join`] can wait seconds for a
 //! host that doesn't answer, so it runs on a thread of its own and
@@ -12,6 +13,7 @@ use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
+use zyme_canvas::Canvas;
 use zyme_impress::deal::{self, PICTURES};
 use zyme_impress::find::Round;
 use zyme_impress::host::{Host, Options};
@@ -20,8 +22,10 @@ use zyme_impress::rules::{MAX_NAME, MIN_PLAYERS};
 use zyme_impress::wire::{self, Stage};
 use zyme_io::{AppIo, Config, Draw};
 
-/// The screens, in the order a player meets them. [279] adds the building
-/// and [280] the showing and stars after [`Screen::Lobby`].
+use crate::building::{self, Building, Tool};
+
+/// The screens, in the order a player meets them. [280] adds the showing
+/// and stars after [`Screen::Building`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     /// First run: what the others call you.
@@ -30,6 +34,9 @@ pub enum Screen {
     Opening,
     /// Seated at a table: who is in, and Start for the host.
     Lobby,
+    /// The round's five minutes: the canvas, the five pictures, the theme
+    /// and the host's clock; once handed in, who is still working.
+    Building,
 }
 
 /// Seated at a table: the player, what it has heard, and the host when this
@@ -69,6 +76,13 @@ pub struct Game {
     /// again until the folder has been gone through (`deal`).
     draw: Draw,
     rng: fastrand::Rng,
+    /// The canvas a round is built on, cleared at each deal (`canvas` by
+    /// name: `canvas_glue!` reaches it there).
+    pub canvas: Canvas<Tool>,
+    /// This round's building, once dealt to you.
+    pub building: Option<Building>,
+    /// A deal has just cleared the canvas: the window draws it afresh.
+    fresh: bool,
 }
 
 impl Game {
@@ -98,15 +112,108 @@ impl Game {
             pictures: None,
             draw: Draw::new(),
             rng: fastrand::Rng::new(),
+            canvas: building::canvas(),
+            building: None,
+            fresh: false,
         }
     }
 
     pub fn screen(&self) -> Screen {
         match (&self.name, &self.seated) {
             (None, _) => Screen::Name,
+            (_, Some(seated)) if self.building_for(&seated.view).is_some() => Screen::Building,
             (_, Some(_)) => Screen::Lobby,
             (_, None) => Screen::Opening,
         }
+    }
+
+    /// The building, while the round it was dealt for is composing or
+    /// collecting. A waiting player was dealt nothing, so stays in the
+    /// lobby; the showing ([280]) goes back there until it has a screen.
+    fn building_for(&self, view: &View) -> Option<&Building> {
+        self.building
+            .as_ref()
+            .filter(|b| b.round == view.round && matches!(view.stage, Stage::Compose | Stage::Collect))
+    }
+
+    /// The canvas takes presses, places and keys: dealt, the clock running
+    /// on the host, and not yet handed in.
+    pub fn can_build(&self) -> bool {
+        let Some(seated) = &self.seated else { return false };
+        seated.view.stage == Stage::Compose && self.building_for(&seated.view).is_some_and(|b| !b.handed_in)
+    }
+
+    /// Whether the picture is in (on Done, or at time's up).
+    pub fn handed_in(&self) -> bool {
+        self.building.as_ref().is_some_and(|b| b.handed_in)
+    }
+
+    /// The canvas was cleared by a deal since the window last asked.
+    pub fn take_fresh(&mut self) -> bool {
+        std::mem::take(&mut self.fresh)
+    }
+
+    /// Places the dealt picture at `index` on the canvas, centred, as a new
+    /// layer above the current one (one undo step), as often as wanted.
+    /// Nothing else reaches the canvas.
+    pub fn place(&mut self, index: usize) -> bool {
+        if !self.can_build() {
+            return false;
+        }
+        let Some(layer) = self.building.as_ref().and_then(|b| b.layer_of(index)) else { return false };
+        let centre = (building::SIDE as i32 / 2, building::SIDE as i32 / 2);
+        let placed = self.canvas.drop_layers(vec![layer], centre);
+        if placed && self.canvas.tool() != Tool::Move {
+            // A picture placed is one to move: Move comes back in hand.
+            self.canvas.choose_tool(Tool::Move);
+        }
+        placed
+    }
+
+    /// Done: hands the canvas in as it stands, flattened to a PNG, and
+    /// keeps it in the output folder. It can't be taken back.
+    pub fn done(&mut self) {
+        if self.can_build() {
+            self.hand_in();
+        }
+    }
+
+    /// Hands in what's on the canvas: on Done, or at time's up without
+    /// asking. A drag under way lands first.
+    fn hand_in(&mut self) {
+        let Some(seated) = &self.seated else { return };
+        let Some(building) = self.building.as_mut() else { return };
+        if building.handed_in || building.round != seated.view.round {
+            return;
+        }
+        if self.canvas.pressing() {
+            self.canvas.pointer_up();
+        }
+        let flat = zyme_format::flatten(&self.canvas.piece.doc);
+        let png = match zyme_canvas::export::encode(&flat) {
+            Ok(png) => png,
+            Err(e) => {
+                self.status = format!("Couldn't make the picture: {e}");
+                return;
+            }
+        };
+        // Every app's export folder: the output, or Home when it's unlinked.
+        let keep_in =
+            self.io.as_ref().map(AppIo::export_folder).or_else(zyme_io::home).unwrap_or_else(std::env::temp_dir);
+        match seated.player.done(building.round, png, &keep_in) {
+            Ok(_) => {
+                building.handed_in = true;
+                self.status.clear();
+            }
+            Err(e) => self.status = format!("Couldn't hand the picture in: {e}"),
+        }
+    }
+
+    /// Who at the table is still making their picture: the round's
+    /// players who haven't handed in.
+    pub fn still_working(&self) -> Vec<String> {
+        let Some(seated) = &self.seated else { return Vec::new() };
+        seated.view.players.iter().filter(|s| !s.waiting && !s.done).map(|s| s.name.clone()).collect()
     }
 
     /// A join is under way: the opening screen's buttons wait.
@@ -191,12 +298,14 @@ impl Game {
     /// the round for everyone.
     pub fn leave(&mut self) {
         self.seated = None;
+        self.building = None;
         self.status.clear();
     }
 
     /// Back to the opening screen, saying why.
     fn back(&mut self, why: String) {
         self.seated = None;
+        self.building = None;
         self.joining = None;
         self.status.clear();
         self.notice = Some(why);
@@ -227,25 +336,34 @@ impl Game {
                 }
             }
         }
-        let mut gone = None;
-        if let Some(seated) = &mut self.seated {
-            while let Some(event) = seated.player.try_next() {
-                changed = true;
+        while let Some(event) = self.seated.as_ref().and_then(|s| s.player.try_next()) {
+            changed = true;
+            if let Some(seated) = &mut self.seated {
                 seated.view.apply(&event);
-                match event {
-                    Event::HostGone(why) => {
-                        gone = Some(why);
-                        break;
-                    }
-                    Event::Ended(why) | Event::Refusal(why) => self.status = why,
-                    _ => {}
+            }
+            match event {
+                Event::HostGone(why) => {
+                    self.back(why);
+                    break;
                 }
+                Event::Ended(why) | Event::Refusal(why) => self.status = why,
+                Event::Deal { round, pictures, .. } => self.dealt(round, &pictures),
+                // The host's clock ran out: what's on the canvas goes in as
+                // it stands. A machine never ends its round by its own time.
+                Event::TimeUp { round } if self.building.as_ref().is_some_and(|b| b.round == round) => self.hand_in(),
+                _ => {}
             }
         }
-        if let Some(why) = gone {
-            self.back(why);
-        }
         changed
+    }
+
+    /// Five pictures dealt: a fresh canvas, Move in hand.
+    fn dealt(&mut self, round: u32, pictures: &[deal::Picture]) {
+        self.building = Some(Building::new(round, pictures));
+        self.canvas.pointer_up();
+        self.canvas.clear((building::SIDE, building::SIDE));
+        self.canvas.choose_tool(Tool::Move);
+        self.fresh = true;
     }
 
     /// Takes the rounds heard, newest list.

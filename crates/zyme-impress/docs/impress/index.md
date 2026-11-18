@@ -15,7 +15,20 @@ In the lobby everyone sees who is in. Until the host starts, it says who you're 
 
 If the connection drops, the round is full, or the host can't be reached, Impress says why and goes back to the first screen.
 
-Making the picture and the stars come next: for now a started round shows in the lobby as one line, with its theme and the time left.
+## Making your picture
+
+When the host starts, everyone sees the same thing: a square canvas, the five pictures in a strip under it, the theme and the clock, which counts down the host's five minutes and turns to the alarm colour in the last 30 seconds.
+
+- **Click a picture in the strip** to place it in the middle of the canvas as a new layer. Place each as often as you like; nothing else can go on the canvas.
+- **Move** (V) moves the current layer. Drag a handle to resize it, drag just outside a corner to turn it (Shift snaps to 15°), and hold Ctrl (Cmd on a Mac) on a corner to distort it. Double-click a picture to make its layer current.
+- **Erase** (E) rubs out the current layer. `[` and `]` change its size, or Shift and drag.
+- **Layers**, at the right, top first: click one to make it current; **Up** and **Down** move it in the stack (Ctrl+] and Ctrl+[, with Shift to the top or bottom), **Delete** (or the Delete key) takes it off.
+- **Undo** and **Redo**: Ctrl+Z and Ctrl+Shift+Z.
+- Space and drag, or Ctrl and drag, moves the view; Ctrl and scroll zooms; 0 fits the canvas.
+
+**Done** hands your picture in as it is. It can't be taken back: the canvas closes and shows who is still working. When the host's clock runs out, whatever is on your canvas is handed in, without asking.
+
+Rating the pictures comes next: for now, after time's up the lobby says where the round is.
 
 ## Settings
 

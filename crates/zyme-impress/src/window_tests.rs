@@ -1,6 +1,7 @@
 //! Impress driven headless: the window made without a display, through
 //! Slint's testing backend, and two `Game`s, a host and a joiner, at one
-//! table over loopback, as two machines would be across a room.
+//! table over loopback, as two machines would be across a room: the lobby
+//! ([278]) and a round's building ([279]).
 
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -10,6 +11,8 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, Model};
 use zyme_impress::host::Options;
 use zyme_impress::join::HOST_GONE;
+use zyme_impress::rules::Timing;
+use zyme_impress::wire::Stage;
 use zyme_io::Config;
 
 use super::*;
@@ -42,9 +45,15 @@ fn named(dir: &std::path::Path, name: &str) -> Game {
 
 /// Hosting on loopback, saying nothing on the network.
 fn host(game: &mut Game) {
+    host_for(game, Timing::default());
+}
+
+/// Hosting on loopback with a clock of its own.
+fn host_for(game: &mut Game, timing: Timing) {
     let mut options = Options::new(game.name.as_deref().expect("named"));
     options.bind = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
     options.announce = None;
+    options.timing = timing;
     game.host_with(options);
 }
 
@@ -165,4 +174,107 @@ fn a_join_nobody_answers_says_why_on_the_opening_screen() {
     assert_eq!(game.screen(), game::Screen::Opening);
     assert!(game.notice.as_deref().is_some_and(|n| n.starts_with("Couldn't reach the round")), "{:?}", game.notice);
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// `count` real pictures in `folder`, each its own size and colour.
+fn pictures(folder: &std::path::Path, count: u8) {
+    fs::create_dir_all(folder).expect("input");
+    for n in 0..count {
+        let pixels = image::RgbaImage::from_pixel(300 + u32::from(n) * 20, 200, image::Rgba([n * 40, 90, 200, 255]));
+        pixels.save(folder.join(format!("p{n}.png"))).expect("picture");
+    }
+}
+
+fn layers(game: &Game) -> usize {
+    game.canvas.piece.doc.layers.len()
+}
+
+#[test]
+fn a_round_is_built_from_the_deal_and_handed_in_on_the_host_s_clock() {
+    let (one, two) = (scratch("build-host"), scratch("build-joiner"));
+    let mut ann = named(&one, "ann");
+    let mut bo = named(&two, "bo");
+    pictures(&one.join("Zyme"), 6);
+    // A short clock: long enough to place and press Done, short enough
+    // that the joiner is cut off within the test.
+    let compose = Duration::from_secs(4);
+    host_for(&mut ann, Timing { compose, collect: Duration::from_secs(5), show: Duration::from_secs(30) });
+    until(&mut [&mut ann], "the host seated", |g| g[0].seated.is_some());
+    let address = ann.seated.as_ref().and_then(|s| s.host.as_ref()).map(|h| h.local()).expect("a host");
+    bo.join_address(&address.to_string());
+    until(&mut [&mut ann, &mut bo], "both seated", |g| {
+        g.iter().all(|game| game.seated.as_ref().is_some_and(|s| s.view.players.len() == 2))
+    });
+    assert!(!bo.place(0), "nothing to place before a deal");
+
+    ann.start();
+    until(&mut [&mut ann, &mut bo], "both building", |g| g.iter().all(|game| game.can_build()));
+    for game in [&ann, &bo] {
+        assert_eq!(game.screen(), game::Screen::Building);
+    }
+    // The same five pictures and theme on both machines.
+    let dealt = |game: &Game| {
+        let view = &game.seated.as_ref().expect("seated").view;
+        let names: Vec<String> = view.pictures.iter().map(|p| p.name.clone()).collect();
+        (view.theme.clone(), names)
+    };
+    assert_eq!(dealt(&ann), dealt(&bo));
+    assert_eq!(dealt(&ann).1.len(), 5);
+    // Both clocks follow the host's and agree to within a second.
+    until(&mut [&mut ann, &mut bo], "a clock from the host", |g| {
+        g.iter().all(|game| game.seated.as_ref().is_some_and(|s| s.view.left.is_some_and(|l| l < compose)))
+    });
+    let left = |game: &Game| game.seated.as_ref().and_then(|s| s.view.left).expect("a clock");
+    let (a, b) = (left(&ann), left(&bo));
+    assert!(a.abs_diff(b) <= Duration::from_secs(1), "{a:?} against {b:?}");
+
+    // Only the five pictures can be placed, each as often as wanted.
+    assert!(ann.place(0) && ann.place(0) && ann.place(4));
+    assert!(!ann.place(5), "nothing past the deal");
+    assert_eq!(layers(&ann), 3);
+    let dealt_names = dealt(&ann).1;
+    for layer in &ann.canvas.piece.doc.layers {
+        let from = layer.props.derived_from.as_deref().expect("a lineage");
+        assert!(dealt_names.iter().any(|name| name == from), "{from} wasn't dealt");
+    }
+    assert!(ann.canvas.undo() && layers(&ann) == 2 && ann.canvas.redo() && layers(&ann) == 3);
+    assert!(bo.place(1) && bo.place(2));
+
+    // The window shows the building: the strip, the layers, the clock.
+    let app = window();
+    window::show(&app, &ann);
+    assert_eq!(app.get_screen(), Screen::Building);
+    assert_eq!(app.get_pictures_dealt().row_count(), 5);
+    assert_eq!(app.get_layers().row_count(), 3);
+    assert!(app.get_can_build() && !app.get_handed_in());
+    assert!(!app.global::<CanvasState>().get_takes_drops(), "nothing dropped reaches the canvas");
+
+    // Done: the picture goes in, can't be taken back, and the canvas shuts.
+    ann.done();
+    assert!(ann.handed_in() && !ann.can_build());
+    assert!(!ann.place(1), "the canvas is shut once handed in");
+    until(&mut [&mut ann, &mut bo], "the host hears ann's picture", |g| g[0].still_working() == ["bo"]);
+    window::show(&app, &ann);
+    assert!(app.get_handed_in() && !app.get_can_build());
+    assert_eq!(app.get_working(), "bo");
+
+    // The joiner never presses Done: the host's time's up hands it in.
+    until(&mut [&mut ann, &mut bo], "bo cut off at time's up", |g| g[1].handed_in());
+    assert!(bo.seated.as_ref().is_some_and(|s| s.view.left == Some(Duration::ZERO)));
+    // Both pictures reached the host: the showing has two.
+    until(&mut [&mut ann, &mut bo], "the showing of both pictures", |g| {
+        g.iter().all(|game| {
+            game.seated.as_ref().is_some_and(|s| s.view.showing.as_ref().is_some_and(|shown| shown.of == 2))
+        })
+    });
+    assert_eq!(bo.seated.as_ref().map(|s| s.view.stage), Some(Stage::Showing));
+    // Each kept its own, the whole square canvas.
+    for (dir, who) in [(&one, "ann"), (&two, "bo")] {
+        let kept: Vec<_> = fs::read_dir(dir.join("Impress")).expect("kept").flatten().map(|e| e.path()).collect();
+        assert_eq!(kept.len(), 1, "{who}'s picture kept once");
+        let picture = image::open(&kept[0]).expect("a png");
+        assert_eq!((picture.width(), picture.height()), (building::SIDE, building::SIDE));
+    }
+    let _ = fs::remove_dir_all(&one);
+    let _ = fs::remove_dir_all(&two);
 }

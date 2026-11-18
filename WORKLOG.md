@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [279] #479 — Impress: the building phase on Z's canvas, 5 pictures and the host's clock (2026-11-17)
+What: Impress's building screen: Z's canvas (`zyme-canvas`, `canvas_glue!`) cut down to Move, Erase, layer order, delete, undo and redo, only the 5 dealt pictures placed from a strip, the theme and the host's clock. Done, or the host's time's up, hands in the flattened PNG through `Player::done`, then "Waiting for the others". zyme-impress 0.3.0. Closes #479.
+Where: feature/279-impress-building
+Choices:
+- The canvas is 2000 × 2000, Z's default canvas's long side; a picture lands centred, fitted as Z lands one (65% at most), each click a new layer above the current one.
+- Two tools, Move (Z's with turn, distort and the double-click pick) and Erase; Z's keys that carry over are V, E, Mod+Z / Mod+Shift+Z, Mod+] / Mod+[ (Shift to top and bottom), Delete or Backspace for the layer, `[ ]`, Space/Ctrl pan, `0` fit, Esc. No drops, paste, import, open or save.
+- Layout in Z's places: round, theme, clock and Done along the top; tools at the left; LAYERS at the right (pick, Up, Down, Delete); the strip of thumbnails under the canvas. The clock is the host's last word, rounded up, alarm hue from 0:30; the building block is always there and only shown, so the view keeps its size between rounds.
+- `Game` holds the canvas (`canvas`, which `canvas_glue!` reaches), so the canvas and the round share one `RefCell`; a deal clears it, time's up hands in after letting a drag under way land, and the canvas shuts once handed in.
+- A player waiting for the next round, and everyone after time's up, still see the lobby's round line until [280] gives the showing a screen.
+Files: crates/zyme-impress/{src/{building,game,window,window_tests,main}.rs,ui/app.slint,docs/impress/index.md,Cargo.toml}, Cargo.lock, apps/impress.md, components.md
+
 ## [278] #478 — Impress: the app, hosting, finding and joining a round, and the lobby (2026-11-17)
 What: Impress's window through `zyme_app::init`: a name on first run, the opening screen (Host a round, the rounds heard on the network joined with a click, Join by address) and the lobby (who is in; the host's address, picture count and Start from 2). Settings has the name and the `io.json` folders. zyme-impress 0.2.0, in `zyme-desktop` 0.13.0. Closes #478.
 Where: feature/278-impress-lobby

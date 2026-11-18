@@ -8,9 +8,17 @@
 // - `lobby`: who is in. The host's also shows the address to give out, the
 //   input folder the pictures come from with how many it holds, and Start;
 //   everyone else's says who they're waiting for.
+// - `building` ([279]): the round's five minutes on Z's canvas
+//   (`@zyme/canvas.slint`'s `CanvasView`, filled by `canvas_glue!`). Along
+//   its top the round, the theme, the host's clock (the alarm hue in the
+//   last 30 s) and Done; Z's places for the rest: the tools at the left
+//   (Move, Erase, Undo, Redo), LAYERS at the right (pick, up, down,
+//   delete), and under the canvas the strip of the five pictures dealt,
+//   each placed with a click. Handed in, the canvas is shut under "Waiting
+//   for the others" and who is still working.
 //
-// [279] adds the building screen and [280] the showing and stars, each one
-// more `Screen` value and one more `if root.screen == …` block below.
+// [280] adds the showing and stars: one more `Screen` value and one more
+// block below.
 //
 // Along the top: the IMPRESS mark, the status line and Settings, which
 // opens the name and the input and output folders (Impress's entry in the
@@ -20,8 +28,27 @@ import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZField } from "@zyme/controls.slint";
+import { ZPicture } from "@zyme/theme.slint";
+// The canvas on screen, shared with Z and Promise; Rust fills `CanvasState`
+// through `zyme_canvas::canvas_glue!`.
+import { CanvasState, CanvasView, KeyPress, Node, Bounds, Loose } from "@zyme/canvas.slint";
+export { CanvasState, KeyPress, Node, Bounds, Loose }
 
-export enum Screen { name, opening, lobby }
+export enum Screen { name, opening, lobby, building }
+
+// One of the five pictures dealt, in the strip.
+export struct PictureTile {
+    image: image,
+    name: string,
+    // It could be read: a click places it.
+    readable: bool,
+}
+
+// A layer on the canvas, top first.
+export struct LayerRow {
+    name: string,
+    current: bool,
+}
 
 // A round heard on the network.
 export struct RoundRow {
@@ -150,6 +177,23 @@ export component App inherits AppWindow {
     in property <string> output-note;
     in property <bool> output-alarm;
 
+    // The building ([279]).
+    in property <int> round;
+    in property <string> theme;
+    // The host's clock, m:ss, and whether it's in its last 30 seconds.
+    in property <string> clock;
+    in property <bool> clock-alarm;
+    in property <[PictureTile]> pictures-dealt;
+    in property <[LayerRow]> layers;
+    // The tool in hand: 0 Move, 1 Erase.
+    in property <int> tool;
+    // The canvas takes presses: the clock is running and the picture isn't
+    // in yet.
+    in property <bool> can-build;
+    in property <bool> handed-in;
+    // Who is still making their picture, as a line ("ann, bo").
+    in property <string> working;
+
     callback name-chosen(string);
     callback host();
     callback join-round(int);
@@ -158,6 +202,25 @@ export component App inherits AppWindow {
     callback leave();
     callback choose-input();
     callback choose-output();
+    // The building: a key-down for the dispatcher, a picture placed from
+    // the strip, a tool, a layer picked, moved or deleted, undo, redo, Done.
+    callback dispatch(KeyPress) -> bool;
+    callback place(int);
+    callback choose-tool(int);
+    callback pick-layer(int);
+    callback layer-up();
+    callback layer-down();
+    callback delete-layer();
+    callback undo();
+    callback redo();
+    callback hand-in();
+
+    // The building's keys go to its own scope as it opens.
+    changed screen => {
+        if root.screen == Screen.building {
+            keys.focus();
+        }
+    }
 
     VerticalLayout {
         // The top bar.
@@ -443,6 +506,258 @@ export component App inherits AppWindow {
                 Hint {
                     font-size: Theme.text-xs;
                     text: root.hosting ? "Leaving closes the round for everyone." : "";
+                }
+            }
+
+            // The building ([279]). Always there and shown on its screen,
+            // so the canvas view keeps its size between rounds and the
+            // camera fits a new deal at once.
+            Rectangle {
+                visible: root.screen == Screen.building;
+
+                keys := FocusScope {
+                    focus-lost(reason) => { CanvasState.keys-lost(); }
+                    // Shift and Alt as the canvas keeps them, whatever then
+                    // takes the key (Z's).
+                    capture-key-pressed(event) => {
+                        CanvasState.modifier-key(event.text, true);
+                        reject
+                    }
+                    capture-key-released(event) => {
+                        CanvasState.modifier-key(event.text, false);
+                        reject
+                    }
+                    key-released(event) => {
+                        if event.text == " " { CanvasState.nav-key(true, false); return accept; }
+                        if event.text == Key.Control { CanvasState.nav-key(false, false); return accept; }
+                        reject
+                    }
+                    key-pressed(event) => {
+                        if root.dispatch({
+                            text: event.text,
+                            command: event.modifiers.control,
+                            shift: false,
+                            alt: event.modifiers.alt,
+                            repeat: event.repeat,
+                            typing: !self.has-focus,
+                        }) {
+                            return accept;
+                        }
+                        reject
+                    }
+
+                    VerticalLayout {
+                        // The round, the theme, the host's clock and Done.
+                        HorizontalLayout {
+                            height: 44px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 12px;
+
+                            Label {
+                                text: "ROUND " + root.round;
+                            }
+                            Text {
+                                text: root.theme == "" ? "" : "“" + root.theme + "”";
+                                font-size: Theme.text-md;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: root.clock;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-md;
+                                color: root.clock-alarm ? Theme.alarm : Theme.ink;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                ZButton {
+                                    text: root.handed-in ? "Handed in" : "Done";
+                                    enabled: root.can-build;
+                                    clicked => { root.hand-in(); }
+                                }
+                            }
+                        }
+                        HRule { }
+
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+
+                            // The tools, at the left as Z's bar is.
+                            VerticalLayout {
+                                width: 104px;
+                                padding: 12px;
+                                spacing: 6px;
+                                alignment: start;
+
+                                Label {
+                                    text: "TOOLS";
+                                }
+                                ZButton {
+                                    text: "Move  V";
+                                    active: root.tool == 0;
+                                    enabled: root.can-build;
+                                    clicked => { root.choose-tool(0); keys.focus(); }
+                                }
+                                ZButton {
+                                    text: "Erase  E";
+                                    active: root.tool == 1;
+                                    enabled: root.can-build;
+                                    clicked => { root.choose-tool(1); keys.focus(); }
+                                }
+                                Rectangle { height: 6px; }
+                                ZButton {
+                                    text: "Undo";
+                                    enabled: root.can-build;
+                                    clicked => { root.undo(); keys.focus(); }
+                                }
+                                ZButton {
+                                    text: "Redo";
+                                    enabled: root.can-build;
+                                    clicked => { root.redo(); keys.focus(); }
+                                }
+                            }
+                            Rectangle {
+                                width: Theme.hairline;
+                                background: Theme.line;
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+
+                                // The canvas, shut under a notice once
+                                // the picture is in.
+                                Rectangle {
+                                    vertical-stretch: 1;
+                                    CanvasView {
+                                        width: parent.width;
+                                        height: parent.height;
+                                    }
+                                    if root.handed-in: Rectangle {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        background: Theme.ground.with-alpha(0.85);
+                                        TouchArea { }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 8px;
+                                            padding: 24px;
+                                            Text {
+                                                text: "Waiting for the others";
+                                                font-size: Theme.text-md;
+                                                color: Theme.ink;
+                                                horizontal-alignment: center;
+                                            }
+                                            Hint {
+                                                text: root.working == "" ? "Everyone's picture is in."
+                                                    : "Still working: " + root.working;
+                                                horizontal-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                                HRule { }
+
+                                // The strip: the five pictures dealt, each
+                                // placed on the canvas with a click, as
+                                // often as wanted.
+                                HorizontalLayout {
+                                    height: 96px;
+                                    padding: 8px;
+                                    spacing: 8px;
+                                    alignment: center;
+                                    for tile[index] in root.pictures-dealt: Rectangle {
+                                        width: 80px;
+                                        border-width: Theme.hairline;
+                                        border-color: tile-touch.has-hover && root.can-build && tile.readable ? Theme.ink : Theme.line;
+                                        background: tile-touch.has-hover && root.can-build && tile.readable ? Theme.wash : transparent;
+                                        ZPicture {
+                                            x: 4px;
+                                            y: 4px;
+                                            width: parent.width - 8px;
+                                            height: parent.height - 8px;
+                                            source: tile.image;
+                                        }
+                                        if !tile.readable: Hint {
+                                            text: "unreadable";
+                                            font-size: Theme.text-xs;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        tile-touch := TouchArea {
+                                            enabled: root.can-build && tile.readable;
+                                            mouse-cursor: pointer;
+                                            clicked => { root.place(index); keys.focus(); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: Theme.hairline;
+                                background: Theme.line;
+                            }
+                            // LAYERS, at the right as Z's panel is: top
+                            // first, a click makes one current.
+                            VerticalLayout {
+                                width: 220px;
+                                padding: 12px;
+                                spacing: 6px;
+                                alignment: start;
+
+                                Label {
+                                    text: "LAYERS";
+                                }
+                                HRule { }
+                                if root.layers.length == 0: Hint {
+                                    text: "Click a picture below to place it.";
+                                }
+                                for layer[index] in root.layers: Rectangle {
+                                    height: 28px;
+                                    background: layer.current ? Theme.wash : row-touch.has-hover && root.can-build ? Theme.wash : transparent;
+                                    border-width: layer.current ? Theme.hairline : 0;
+                                    border-color: Theme.ink;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        Text {
+                                            text: layer.name;
+                                            font-size: Theme.text-sm;
+                                            color: Theme.ink;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    row-touch := TouchArea {
+                                        enabled: root.can-build;
+                                        clicked => { root.pick-layer(index); keys.focus(); }
+                                    }
+                                }
+                                Rectangle { height: 6px; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ZButton {
+                                        text: "Up";
+                                        enabled: root.can-build && root.layers.length > 1;
+                                        clicked => { root.layer-up(); keys.focus(); }
+                                    }
+                                    ZButton {
+                                        text: "Down";
+                                        enabled: root.can-build && root.layers.length > 1;
+                                        clicked => { root.layer-down(); keys.focus(); }
+                                    }
+                                    ZButton {
+                                        text: "Delete";
+                                        enabled: root.can-build && root.layers.length > 0;
+                                        clicked => { root.delete-layer(); keys.focus(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -1,9 +1,10 @@
 //! Impress's window ([278]): the name on first run, the opening screen
-//! (host a round, or join one heard on the network or by address), and the
-//! lobby. The game itself is the library (`zyme_impress`, src/lib.rs), which
+//! (host a round, or join one heard on the network or by address), the
+//! lobby, and the building on Z's canvas ([279], `building`). The game itself is the library (`zyme_impress`, src/lib.rs), which
 //! needs no window; what the window shows is `game::Game`, with no Slint in
 //! it, and `window` draws it.
 
+mod building;
 mod game;
 mod window;
 

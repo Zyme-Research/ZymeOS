@@ -1,7 +1,8 @@
 //! Impress's window ([278]): a [`Game`] on screen. The rounds heard come
 //! from a thread of their own (a [`Finder`] blocks while it listens); the
 //! join and the table's events are picked up on a tick, so the window never
-//! waits on the network.
+//! waits on the network. The building's canvas ([279]) is Z's, put on
+//! screen by `canvas_glue!` as Z and Promise put theirs.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -10,13 +11,20 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use zyme_canvas::Arrange;
+use zyme_canvas::keys::CanvasKey;
 use zyme_impress::find::{Finder, Round};
 use zyme_impress::wire::Stage;
 use zyme_io::{AppIo, Config};
 
+use crate::building::{self, Action, Tool};
 use crate::game::{self, Game};
-use crate::{App, RoundRow, Screen, SeatRow, Theme};
+use crate::{App, Bounds, CanvasState, KeyPress, LayerRow, Loose, Node, PictureTile, RoundRow, Screen, SeatRow, Theme};
+
+// `redraw`, `show_camera`, `show_grips`, `ask_frame`, `wire_canvas` and the
+// rest, against this app's `App` and its `Game` (whose `canvas` they reach).
+zyme_canvas::canvas_glue!(App, Game);
 
 /// How often the join and the table are looked at: often enough that a
 /// player list or a clock never lags.
@@ -62,9 +70,9 @@ fn pretty(path: &Path) -> String {
     }
 }
 
-/// Where the round is, for the lobby, once one has started. The building
-/// ([279]) and the showing ([280]) get screens of their own; until then the
-/// lobby says it in a line.
+/// Where the round is, for the lobby, once one has started: for a player
+/// waiting for the next round, and for everyone after time's up until the
+/// showing ([280]) has a screen of its own.
 fn round_line(game: &Game) -> String {
     let Some(seated) = &game.seated else { return String::new() };
     let view = &seated.view;
@@ -88,6 +96,7 @@ pub fn show(app: &App, game: &Game) {
         game::Screen::Name => Screen::Name,
         game::Screen::Opening => Screen::Opening,
         game::Screen::Lobby => Screen::Lobby,
+        game::Screen::Building => Screen::Building,
     });
     app.set_status(game.status.as_str().into());
     app.set_name(game.name.as_deref().unwrap_or_default().into());
@@ -106,7 +115,62 @@ pub fn show(app: &App, game: &Game) {
         .collect();
     app.set_rounds(ModelRc::new(VecModel::from(rounds)));
     show_lobby(app, game);
+    show_building(app, game);
     show_folders(app, game);
+}
+
+/// A thumbnail for the strip.
+fn picture(pixels: &image::RgbaImage) -> slint::Image {
+    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height());
+    slint::Image::from_rgba8(buffer)
+}
+
+/// The building's panels: the round, the theme, the clock, the strip, the
+/// layers, the tool, and who is still working. The canvas itself is
+/// `show_canvas`'s.
+fn show_building(app: &App, game: &Game) {
+    let Some(seated) = &game.seated else { return };
+    let view = &seated.view;
+    app.set_round(i32::try_from(view.round).unwrap_or(i32::MAX));
+    app.set_theme(view.theme.as_deref().unwrap_or_default().into());
+    let left = view.left.unwrap_or_default();
+    app.set_clock(building::clock(left).into());
+    app.set_clock_alarm(left <= Duration::from_secs(building::ALARM_SECS));
+    let tiles: Vec<PictureTile> = game.building.as_ref().map_or_else(Vec::new, |b| {
+        b.pictures
+            .iter()
+            .map(|dealt| PictureTile {
+                image: dealt.thumb.as_ref().map(picture).unwrap_or_default(),
+                name: dealt.name.as_str().into(),
+                readable: dealt.pixels.is_some(),
+            })
+            .collect()
+    });
+    app.set_pictures_dealt(ModelRc::new(VecModel::from(tiles)));
+    let piece = &game.canvas.piece;
+    let current = piece.current();
+    let layers: Vec<LayerRow> = piece
+        .doc
+        .layers
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(at, layer)| LayerRow { name: layer.props.name.as_str().into(), current: Some(at) == current })
+        .collect();
+    app.set_layers(ModelRc::new(VecModel::from(layers)));
+    app.set_tool(game.canvas.tool().index());
+    app.set_can_build(game.can_build());
+    app.set_handed_in(game.handed_in());
+    app.set_working(game.still_working().join(", ").into());
+}
+
+/// The canvas drawn afresh, with its handles, its camera and its tool.
+fn show_canvas(app: &App, game: &mut Game) {
+    redraw(app, &mut game.canvas);
+    show_camera(app, &mut game.canvas);
+    show_grips(app, &game.canvas);
+    show_tool(app, &game.canvas);
+    show_size(app, &game.canvas);
 }
 
 fn show_lobby(app: &App, game: &Game) {
@@ -196,6 +260,132 @@ fn change<T: 'static>(app: &App, shared: &Shared, act: fn(&mut Game, T)) -> impl
     }
 }
 
+/// Wires a callback that works the canvas: only while it can be built on,
+/// then the canvas and the game shown.
+fn build<T: 'static>(app: &App, shared: &Shared, act: fn(&mut Game, T) -> bool) -> impl Fn(T) + 'static {
+    let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+    move |value| {
+        let Some(app) = weak.upgrade() else { return };
+        let Ok(mut game) = shared.try_borrow_mut() else { return };
+        if !game.can_build() {
+            return;
+        }
+        if act(&mut game, value) {
+            show_canvas(&app, &mut game);
+        }
+        show(&app, &game);
+    }
+}
+
+/// `build` for a callback with nothing to say.
+fn build_bare(app: &App, shared: &Shared, act: fn(&mut Game) -> bool) -> impl Fn() + 'static {
+    let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+    move || {
+        let Some(app) = weak.upgrade() else { return };
+        let Ok(mut game) = shared.try_borrow_mut() else { return };
+        if game.can_build() && act(&mut game) {
+            show_canvas(&app, &mut game);
+        }
+        show(&app, &game);
+    }
+}
+
+/// A key's action on the building screen. True if it changed the canvas.
+fn act(game: &mut Game, action: Action) -> bool {
+    match action {
+        Action::Canvas(key) => game.canvas.key(key),
+        Action::Tool(tool) => game.canvas.choose_tool(tool),
+        Action::Delete => game.canvas.delete_layers(),
+    }
+}
+
+/// Wires the building: the canvas's presses and keys, the strip, the
+/// tools, the layers and Done.
+fn wire_building(app: &App, shared: &Shared) {
+    let state = app.global::<CanvasState>();
+    {
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        state.on_pressed(move |x, y, control| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(mut game) = shared.try_borrow_mut() else { return };
+            if !game.can_build() {
+                return;
+            }
+            game.canvas.pointer_down(x, y, control);
+            show_canvas(&app, &mut game);
+        });
+    }
+    {
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        state.on_released(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(mut game) = shared.try_borrow_mut() else { return };
+            // A press ends even if the clock ran out under it.
+            game.canvas.pointer_up();
+            show_canvas(&app, &mut game);
+            show(&app, &game);
+        });
+    }
+    {
+        // Move's double-click picks the layer under it (Z's, [129]).
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        state.on_double_clicked(move |x, y| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(mut game) = shared.try_borrow_mut() else { return };
+            if game.can_build() && game.canvas.double_click(x, y) {
+                show_canvas(&app, &mut game);
+                show(&app, &game);
+            }
+        });
+    }
+    // The view's own callbacks: a drag's move, zoom, its size, the
+    // navigation keys going up, focus loss, Shift and Alt held. No drops:
+    // `takes-drops` stays off, so nothing but the five pictures lands.
+    wire_canvas(app, shared);
+    {
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        app.on_dispatch(move |press| {
+            let Some(app) = weak.upgrade() else { return false };
+            let Ok(mut game) = shared.try_borrow_mut() else { return false };
+            if !game.can_build() {
+                return false;
+            }
+            let mut press = key_press(press);
+            // Shift is the canvas's own, never Slint's.
+            press.shift = game.canvas.shift.held();
+            let context = building::Context {
+                pressing: game.canvas.pressing(),
+                brush: zyme_canvas::Tool::kind(game.canvas.tool()).is_brush(),
+            };
+            let Some(action) = building::dispatch(&press, &context) else { return false };
+            if act(&mut game, action) {
+                show_canvas(&app, &mut game);
+            } else {
+                show_camera(&app, &mut game.canvas);
+            }
+            show(&app, &game);
+            true
+        });
+    }
+    app.on_place(build(app, shared, |game, index: i32| usize::try_from(index).is_ok_and(|index| game.place(index))));
+    app.on_choose_tool(build(app, shared, |game, index: i32| {
+        Tool::from_index(index).is_some_and(|tool| game.canvas.choose_tool(tool))
+    }));
+    app.on_pick_layer(build(app, shared, |game, row: i32| {
+        // The rows are top first; the stack bottom first.
+        let count = game.canvas.piece.doc.layers.len();
+        let Some(index) = usize::try_from(row).ok().and_then(|row| count.checked_sub(row + 1)) else { return false };
+        game.canvas.piece.choose(index);
+        true
+    }));
+    app.on_layer_up(build_bare(app, shared, |game| game.canvas.key(CanvasKey::Arrange(Arrange::Up))));
+    app.on_layer_down(build_bare(app, shared, |game| game.canvas.key(CanvasKey::Arrange(Arrange::Down))));
+    app.on_delete_layer(build_bare(app, shared, |game| game.canvas.delete_layers()));
+    app.on_undo(build_bare(app, shared, |game| game.canvas.undo()));
+    app.on_redo(build_bare(app, shared, |game| game.canvas.redo()));
+    app.on_hand_in(on(app, shared, Game::done));
+}
+
 /// Asks for a folder and sets it as the input (`input`) or the output, in
 /// `io.json` at once.
 fn choose_folder(app: &App, shared: &Shared, input: bool) {
@@ -230,6 +420,7 @@ pub fn wire(app: &App, shared: &Shared) {
     app.on_join_address(change(app, shared, |game, typed: SharedString| game.join_address(&typed)));
     app.on_start_round(on(app, shared, Game::start));
     app.on_leave(on(app, shared, Game::leave));
+    wire_building(app, shared);
     {
         let (weak, shared) = (app.as_weak(), Rc::clone(shared));
         app.on_choose_input(move || {
@@ -276,6 +467,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let Ok(mut game) = shared.try_borrow_mut() else { return };
             ticks = ticks.wrapping_add(1);
             let mut changed = game.poll();
+            // A deal clears the canvas: drawn afresh, fitted.
+            if game.take_fresh() {
+                show_canvas(&app, &mut game);
+            }
             // Only the newest list matters.
             while let Ok(rounds) = heard.try_recv() {
                 changed |= match rounds {

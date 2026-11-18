@@ -1,6 +1,6 @@
 [package]
 name = "zyme-impress"
-version = "0.2.0"
+version = "0.3.0"
 description = "Zyme OS Impress: the LAN collage game, one host and its joiners, the same 5 pictures, theme and clock, then stars"
 edition.workspace = true
 license.workspace = true
@@ -19,9 +19,14 @@ fastrand.workspace = true
 # the player's name is kept in `impress.json` beside it, and their own picture
 # saved into the output folder, stamped.
 zyme-io.workspace = true
-# A `.zyme` piece drawn into a deal is flattened and sent as a PNG.
+# A `.zyme` piece drawn into a deal is flattened and sent as a PNG, and so
+# is the canvas handed in. A dealt picture is a PNG, JPEG or WebP as it was
+# in the host's folder, decoded on every machine.
 zyme-format.workspace = true
-image = { workspace = true, features = ["png"] }
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
+# The building ([279]): Z's canvas, its glue to `@zyme/canvas.slint`, and
+# its keys, with a cut-down tool set (`src/building.rs`).
+zyme-canvas.workspace = true
 # The window, on Slint's Qt backend through zyme-app like every app. The
 # library never touches them.
 slint.workspace = true
