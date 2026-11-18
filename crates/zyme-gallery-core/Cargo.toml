@@ -1,0 +1,24 @@
+[package]
+name = "zyme-gallery-core"
+version = "0.1.0"
+description = "Zyme OS Gallery's room: the level, the player, physics, canvases and saved state, with no window, GPU or disk (stewratt/zymeGallery's gallery-core, an experiment)"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# An experiment ([283], apps/gallery.md §2.2): stewratt/zymeGallery's
+# `gallery-core`, its code copied unchanged. The other two port crates name it
+# `gallery-core` (a renamed path dependency), so its `use gallery_core::…`
+# lines stand as written.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+
+[dependencies]
+glam = "0.33"
+# The physics: the player's capsule and the canvases' bodies.
+rapier3d = "0.36"
+serde.workspace = true
+serde_json.workspace = true

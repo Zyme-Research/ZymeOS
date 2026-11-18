@@ -2,7 +2,7 @@
 
 Gallery (web) is a room you walk around in. The pictures in a folder arrive as canvases piled on the floor; you pick them up, carry them, hang them on the walls and resize them there. The room remembers where everything is, so the next time you open it your wall is as you left it.
 
-It is an experiment. It's the author's 3D gallery, written for a web browser, running here in a plain window with its web code unchanged. It may run slowly on a modest machine, and it may move to the extras or go away.
+It is an experiment. It's the author's 3D gallery, written for a web browser, running here in a plain window with its web code unchanged. It may run slowly on a modest machine, and it may move to the extras or go away. **Gallery**, the same room rewritten in Rust, ships beside it for now, so the two can be compared.
 
 ## Moving
 

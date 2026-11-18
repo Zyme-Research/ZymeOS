@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [283] #491 — Gallery: the Rust port of the walkable gallery, beside the web version (2026-11-18)
+What: stewratt/zymeGallery's three Rust crates (at e1e2ae70b7) copied unchanged as `zyme-gallery-core`, `zyme-gallery-render` and `zyme-gallery` ("Gallery"), its own winit/wgpu window showing the io.json input `gallery`, followed live; in `zyme-desktop` 0.15.0 beside Gallery (web). An experiment, and the portability rule's accepted exception as [282] is. Closes #491.
+Where: experiment/283-gallery-rust
+Choices:
+- Lints: the port's two (`unsafe_code` forbid, `clippy::unwrap_used` deny) as each crate's own `[lints]`, since the workspace has none; a `rustfmt.toml` with rustfmt's defaults in each crate keeps the port's formatting byte for byte; the crates reach each other as renamed path dependencies (`gallery-core = { package = "zyme-gallery-core" }`), so no `use` line changed. `pollster` is the workspace's 1 (the port had 0.4).
+- The folder: `src/zyme.rs`'s `ZymeSource` reads io.json (entry written with `~/Zyme` in and no output, as [282]'s) and hands the folder to the port's own `FolderSource`; io.json is looked at every 500 ms and a rewire reports the old pictures removed and the new ones added. A FOLDER on the command line (`--bench ~/Zyme` included) is the port as it was.
+- The room is not shared with Gallery (web): it's `<config>/zyme/gallery-room.json` through the port's `FileStateStore` (the same version-1 document, but the web wrap nests it in `gallery-web.json` and two apps open at once would overwrite each other). Copies in `<cache>/zyme/gallery`.
+- Glyph `Ga`, app_id `zyme-gallery` (winit's Wayland `with_name`), title "Gallery"; the textures copied into the crate (`textures/`, not shared with the web crate, so either can be reverted alone); `floorplan.webp` isn't copied, since the port doesn't load it.
+- Measured on the build host only (RTX 3090 Ti, Vulkan): GL found no adapter there; the VM, the Surface Laptop 3 and every web-side frame time stay owed (`apps/gallery.md` §6).
+Files: crates/zyme-gallery{,-core,-render}/ (src/, Cargo.toml, rustfmt.toml), crates/zyme-gallery/{src/{zyme,main,window,args,assets}.rs,textures/,docs/gallery/index.md,zyme-gallery.desktop}, crates/zyme-gallery-web/docs/gallery-web/index.md, Cargo.lock, build/meta/zyme-desktop/DEBIAN/control, apps/gallery.md, components.md
+
 ## [282] #482 — Gallery: the walkable 3D gallery wrapped as an app, its web code unchanged (2026-11-17)
 What: A new crate `zyme-gallery-web`, "Gallery (web)": zymeGallery's web code copied unchanged into `web/` (at e1e2ae70b7), built by `vite build` in zbuild's container, served by a small Rust server (the Vite plugin's four routes) in one bare WebKitGTK window; in `zyme-desktop` 0.14.0. An experiment, and the portability rule's accepted exception. Closes #482.
 Where: experiment/282-gallery-web

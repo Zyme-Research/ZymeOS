@@ -1,0 +1,2 @@
+# The port's code is kept as zymeGallery formats it, rustfmt's defaults,
+# rather than rewrapped to the workspace's 120 columns (apps/gallery.md §2.2).

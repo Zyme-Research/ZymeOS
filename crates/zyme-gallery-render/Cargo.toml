@@ -1,0 +1,24 @@
+[package]
+name = "zyme-gallery-render"
+version = "0.1.0"
+description = "Zyme OS Gallery's renderer: wgpu, drawing the room into a texture view it is handed, on Vulkan or OpenGL (stewratt/zymeGallery's gallery-render, an experiment)"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# An experiment ([283], apps/gallery.md §2.2): stewratt/zymeGallery's
+# `gallery-render`, its code copied unchanged.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+
+[dependencies]
+gallery-core = { package = "zyme-gallery-core", path = "../zyme-gallery-core" }
+glam = "0.33"
+# The workspace's wgpu, with the two backends the port runs on named.
+wgpu = { workspace = true, features = ["vulkan", "gles", "wgsl"] }
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
+bytemuck = { version = "1", features = ["derive"] }
+log = "0.4"

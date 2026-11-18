@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Gallery
+Comment=Walk a 3D room and hang a folder's pictures on its walls (an experiment)
+Exec=zyme-gallery
+Terminal=false
+Categories=Graphics;
+X-Zyme-Glyph=Ga
+X-Zyme-Input=true

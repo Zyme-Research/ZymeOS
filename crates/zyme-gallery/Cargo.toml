@@ -1,0 +1,47 @@
+[package]
+name = "zyme-gallery"
+version = "0.1.0"
+description = "Zyme OS Gallery: walk a 3D room and hang a folder's pictures on its walls, in a wgpu window of its own (stewratt/zymeGallery's Rust port, an experiment)"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# An experiment ([283], apps/gallery.md §2.2) and, as Gallery (web) is, an
+# accepted exception to the portability rule: no Slint, no zyme-app. The
+# window is the port's own winit window drawn with wgpu. stewratt/zymeGallery's
+# `gallery` binary, copied unchanged but for `src/zyme.rs` (the folder from
+# io.json, the room in <config>/zyme) and the few lines that reach it.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+
+[dependencies]
+gallery-core = { package = "zyme-gallery-core", path = "../zyme-gallery-core" }
+gallery-render = { package = "zyme-gallery-render", path = "../zyme-gallery-render" }
+glam = "0.33"
+wgpu = { workspace = true, features = ["vulkan", "gles", "wgsl"] }
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
+bytemuck = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+winit = "0.30"
+pollster.workspace = true
+log = "0.4"
+# The folder shown is the io.json input `gallery`; the room and the cached
+# copies go in <config>/zyme and <cache>/zyme.
+zyme-io.workspace = true
+dirs.workspace = true
+
+# The .desktop file is how the shell's start menu finds it. winit opens
+# Wayland and xkbcommon, and wgpu Vulkan and EGL, at run time, so $auto can't
+# see them: they're named, with Mesa's drivers (GL on virtio-gpu in the VM;
+# Vulkan on Intel and AMD), as the Slint apps name them.
+[package.metadata.deb]
+depends = "$auto, libwayland-client0, libwayland-cursor0, libxkbcommon0, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri"
+section = "graphics"
+assets = [
+    ["target/release/zyme-gallery", "usr/bin/", "755"],
+    ["zyme-gallery.desktop", "usr/share/applications/", "644"],
+    ["docs/gallery/*", "usr/share/zyme/docs/gallery/", "644"],
+]
