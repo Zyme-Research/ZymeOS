@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [273] #473 — zyme-io: read and swap an app's folders from the terminal (2026-11-17)
+What: A `zyme-io` command (the zyme-io crate's binary, no window, no new dependencies) lists, gets, sets, unsets and resets each app's folders in `io.json` through `Watch`, as Files and Nodes write them, so open windows follow within a second. Packaged as `zyme-io` and in `zyme-desktop`'s depends. Closes #473.
+Where: fix/273-zyme-io-command
+Choices:
+- The binary is `src/main.rs` beside the library, packaged by giving the crate `[package.metadata.deb]` (only `usr/bin/zyme-io`); apps that link the library never build it. zyme-io 0.13.0, zyme-desktop 0.12.0.
+- `in`/`out` also accept `input`/`output`. `list` pads the app and input columns (`z    in ~/Zyme  out ~/Z`), says Home as `~`, and shows only the apps in `io.json`; `-` is an unlinked folder or an input the app doesn't take. `--json` prints the entries exactly as `io.json` has them.
+- `get` of an unlinked folder prints nothing on stdout and exits 1 with a line on stderr; `get`/`unset` of an installed app that never ran, and `get`/`unset` of an input an app doesn't take, are refusals too (exit 1). Only `set` and `reset` commit a never-run app, at its declared defaults.
+- `reset` writes both defaults in one change (not two `Watch::set`s), so a window never sees half of it, and makes the default folders as joining does.
+- A relative folder is joined to the current directory as given (no `..` folding, no `~` expansion of a quoted path: the shell does that).
+Files: crates/zyme-io/{src/main.rs,src/lib.rs,Cargo.toml}, Cargo.lock, build/meta/zyme-desktop/DEBIAN/control, components.md, core/distro.md
+
 ## [272] #472 — Nodes: wires stop short of their ports until a node is clicked (2026-11-17)
 What: Reproduced on master: a level wire (app and output in one row, a 2px-tall box) was drawn half length, centred, because Slint fits a Path's viewbox into its box less the stroke with `contain`. Each wire's box is now a hairline bigger, half each side, fitted with `fill`: scaled by exactly the zoom, ends on the ports' middles from the first frame. Closes #472.
 Where: fix/272-nodes-wire-gap

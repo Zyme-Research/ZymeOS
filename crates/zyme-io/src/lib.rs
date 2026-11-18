@@ -29,6 +29,9 @@
 //! Behind the `pull` feature, `pull` reads a pull server's list of pictures,
 //! for Files' Pull and Settings' Test; it's the one part that links an HTTP
 //! client.
+//!
+//! The crate's binary, `zyme-io` (`src/main.rs`), reads and changes every
+//! app's folders from the terminal, through [`Watch`] as Files and Nodes do.
 
 use std::collections::HashSet;
 use std::fs;

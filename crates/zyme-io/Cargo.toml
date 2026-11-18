@@ -1,6 +1,6 @@
 [package]
 name = "zyme-io"
-version = "0.12.0"
+version = "0.13.0"
 description = "Where Zyme apps take pictures from and save to: the central input/output config and the random draw"
 edition.workspace = true
 license.workspace = true
@@ -26,4 +26,14 @@ chrono = { workspace = true, optional = true }
 [features]
 pull = ["dep:ureq", "dep:rustls", "dep:chrono"]
 
-# A library, not a package: zbuild only packages crates with [package.metadata.deb].
+# The library, which apps link, and `zyme-io`, the command that reads and
+# changes io.json from the terminal (src/main.rs). Packaged for the command
+# alone: the apps carry the library inside them, and linking it never builds
+# the binary, so no app gains anything from this. No window, no toolkit, so
+# no runtime depends beyond $auto.
+[package.metadata.deb]
+depends = "$auto"
+section = "utils"
+assets = [
+    ["target/release/zyme-io", "usr/bin/", "755"],
+]
