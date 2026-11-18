@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [277] #477 — Impress: a round's rules and how machines talk, playable with no window (2026-11-17)
+What: A new app crate `zyme-impress` whose round is a Slint-free library: the table's rules (`rules`), length-prefixed frames over plain TCP (`wire`), a host that plays (`host`), players (`join`, with a `View` for the window), UDP beacons (`find`) and the deal (`deal`, `zyme_io::Draw`). Tests play whole rounds over loopback. Closes #477.
+Where: feature/277-impress-round
+Choices:
+- Frames are `u32 head length | JSON head | u32 count | (u32 length | bytes)…`, pictures as raw bytes beside the JSON; TCP port 47277 (any free one if taken), beacons a JSON datagram broadcast once a second on UDP 47278 (std only, no mDNS crate). Ping every 2 s, gone after 10 s quiet.
+- Stars are given while each picture shows (15 s, or until all who can rate it have); after time's up the host waits up to 10 s for every canvas; at most 12 players; 40 themes. A `.zyme` dealt is flattened to a PNG; a folder with under 5 pictures can't deal.
+- The host's own player joins over loopback like any other (`Host::local`), so one code path serves every player; dropping the `Host` closes every connection and each player hears "The host has gone, so the round is over."
+- A late joiner sees the showing but is dealt nothing and can't hand in or rate; a name already seated gets a number (`ann 2`); the name lives under `name` in `impress.json`; the own picture is kept as `impress-<stamp>.png` before it's sent.
+- The window stays the template's; the crate is packaged like every app but not in `zyme-desktop`, so the start menu doesn't list it until [278]. Its components row replaces "Social time-attack".
+Files: crates/zyme-impress/ (new, with its Docs page), Cargo.lock, apps/impress.md, components.md, CONTEXT.md, decisions-log.md
+
 ## [275] #475 — Docs: a Command line page, and each tool's flags on its own page (2026-11-17)
 What: A Docs page "Command line" (`shell/command-line`): the three ways to chain tools (Files and settings, Nodes, the terminal), `zyme-io`'s commands, each tool's `--run` line, and two worked examples, both run as written. Look's `--fullscreen` moved under the same "From the command line" heading Matte and Shotgun use. No behaviour changes. Closes #475.
 Where: fix/275-docs-command-line

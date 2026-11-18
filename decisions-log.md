@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-11-17 — The social layer is Impress, and the LAN round comes first
+
+*The author's ruling of 17 November 2026, recorded in [277] (#477), which built the round. Changes `CONTEXT.md` §4.8's build order, which was [decided].*
+
+- **[decided]** **The LAN round comes before single-player time-attack.** A live event one to three months out is the people §4.8 was waiting for, so the shared deck, the shared clock and the stars are built first, across machines on one network. Single-player time-attack follows. *§4.8 had "single-player time-attack first, then voting once there are people".*
+- **[decided]** **The game is its own app, Impress** (`zyme-impress`), built on Z's canvas architecture (`zyme-canvas`), not a mode of Z. One machine hosts and plays; the others join it over plain TCP on the local network: no internet, no server, no accounts.
+
+---
+
 ## 2026-11-17 — A wire can be removed, leaving the app unlinked
 
 *The author's ruling of 17 November 2026, built in [270] (#470). Answers `apps/nodes.md`'s open question on cutting a wire.*

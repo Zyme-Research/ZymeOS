@@ -182,9 +182,10 @@ These are the tests every new idea is measured against. If an idea conflicts wit
 
 ### 4.8 Social layer
 
-- **[decided]** It's deferred, because it needs a user base, but it's worth designing toward.
+- **[decided]** It's deferred, because it needs a user base, but it's worth designing toward. *Revised 17 November 2026: a live event (one to three months out) is the user base, so it's built now, first across machines on one network.*
 - **[decided]** The format is a **shared deck and a shared clock**, modelled on *Dress to Impress* (Roblox). Everyone gets the same deck of source images, the same clock and a per-round theme. Everyone makes a collage, then rates everyone else's from **one to five stars** (never their own). *Identical source material makes the comparison about seeing, not about who has better images, the same reason chess puzzles work.* The pacing is blitz chess.
-- **[decided]** Build order: single-player time-attack first, then voting once there are people.
+- **[decided]** Build order: **the LAN round first**, voting and all, then single-player time-attack. *The author's ruling, 17 November 2026 ([277], #477): the live event is the people. Until then the order was single-player time-attack first, then voting once there are people.*
+- **[decided]** It's **its own app, Impress** (`zyme-impress`, `apps/impress.md`; the author's name for it, 17 November 2026), built on Z's canvas architecture (`zyme-canvas`). One machine hosts the round and also plays; the others join it over plain TCP on the local network, with no internet, no server and no accounts.
 - **[leaning]** Infrastructure:
   - **Peer-to-peer** for images. One player's machine hosts the round, LAN-game style, so the bill stays flat.
   - A **minimal always-on matchmaking service**, which is just a list of open rounds, on a roughly $5/month VPS or a free tier.

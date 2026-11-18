@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Impress
+Comment=The LAN collage game: the same 5 pictures, 5 minutes, then stars
+Exec=zyme-impress
+Terminal=false
+Categories=Graphics;
+X-Zyme-Glyph=Im
+X-Zyme-Input=true
+X-Zyme-Output=true

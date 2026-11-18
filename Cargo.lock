@@ -7139,6 +7139,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "zyme-impress"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "i-slint-backend-testing",
+ "image",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "zyme-app",
+ "zyme-format",
+ "zyme-io",
+]
+
+[[package]]
 name = "zyme-io"
 version = "0.13.0"
 dependencies = [

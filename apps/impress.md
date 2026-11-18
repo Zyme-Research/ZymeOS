@@ -1,0 +1,65 @@
+---
+type: app
+status: building
+priority: P2
+constraint: social
+platforms: linux, mac, windows
+connects: [io, canvas, app-template, file-format]
+updated: 2026-11-17
+---
+
+# Impress
+
+*Named by the author 17 November 2026. The social layer of `CONTEXT.md` §4.8, built for a live event one to three months out: first across machines on one network. Issues [277] (the round, no window), [278] (the window and lobby), [279] (the building phase on `zyme-canvas`), [280] (the showing and stars).*
+
+## 1. Purpose
+
+**A collage game for a room of people.** Everyone gets the same 5 pictures, the same theme and the same 5 minutes, and makes one picture from them. Then every picture is shown, one after another and without its maker's name, and rated 1 to 5 stars by everyone else. The highest mean wins; the next round deals 5 new pictures. *Identical source material makes the comparison about seeing, not about who has better images* (§4.8, after *Dress to Impress*).
+
+## 2. Decided
+
+*17 November 2026 ([277], #477), the issue's spec.*
+
+- **Its own app, `zyme-impress`, built on Z's canvas architecture (`zyme-canvas`)**, not a mode of Z. The round is a library (`zyme_impress`, `src/lib.rs`) with no Slint in it, so the window ([278]), the building ([279]) and the showing ([280]) drive it rather than hold it.
+- **The LAN round comes first**, ahead of single-player time-attack (the author's ruling, `decisions-log.md` 17 November 2026): the live event is the people.
+- **One machine hosts and also plays.** The host owns the round's state and the clock; every other machine joins it. Plain TCP on the local network, messages length-prefixed; no internet, no server, no accounts. The host's own player joins it over loopback like anyone else, so there is one path for every player.
+- **A player is a name**, typed once and kept in the app's settings: `name` in `<config>/zyme/impress.json` (`zyme_impress::player_name`, `keep_player_name`). Names are trimmed to 24 characters; a name already at the table gets a number after it (`ann 2`).
+- **A round's phases, in order:** lobby (players listed; the host starts with at least 2) → deal (the host draws 5 different pictures at random from its input folder, `io.json` entry `impress`, `~/Zyme` by default, with `zyme_io::Draw`, and one theme from the built-in list, and sends both to every player) → compose (5 minutes on the host's clock; it says the time left every second) → time's up (each machine hands in whatever is on its canvas, flattened to a PNG) → showing (every picture handed in, to everyone, in one shuffled order, without names, one at a time) → vote (1 to 5 stars each, never your own: the host refuses it) → results (each picture's mean, names revealed, the highest mean wins, a tie shares the win) → the host starts the next round from there.
+- **Compose ends early when every player has hit Done.**
+- **People coming and going.** Someone who joins mid-round waits in the lobby for the next one (listed as waiting, dealt nothing, their hand-in and stars refused, though they see the showing). A player whose machine drops is taken off the list; a picture they had already handed in still shows, with their name in the results; the round goes on while at least 2 of its players remain, and ends for all ("Too few players are left") below that. If the host drops, the round ends for everyone with a plain message ("The host has gone, so the round is over.").
+- **Finding a round:** the host says itself on the local network and joining machines list the rounds they hear (`find`); a round can also be joined by the host's address and port, which the host shows (`Host::reachable`).
+- **Each player's own picture is kept** in their output folder (`~/Impress` by default; Home when unlinked, as every app's export) as `impress-<stamp>.png` when it's handed in, even if the host has gone.
+
+## 3. How it's built
+
+*[277]. Constants and limits are the code's; this section says why.*
+
+- **`rules`: the table, with no sockets and no clock.** Every call is given the time and answers with what to say to whom (`Say::All`, `Say::Round` for the round's players only, `Say::One`), so the rules are tested alone and the host only carries the words.
+- **`wire`: one frame per message.** `u32 head length | JSON head | u32 picture count | (u32 length | bytes)…`, big-endian. The head is tagged by `kind`; pictures ride beside it as bytes, so a scan isn't sent as JSON numbers. A frame claiming more than 1 MB of head, 16 pictures or 256 MB a picture is refused before anything is allocated. A player of another wire version is refused at hello.
+- **Threads, no async runtime.** The host has an accepting thread, a reader and a writer per connection, and one table thread through which everything that changes the round passes, in order, woken by the clock. A writer is fed by a channel, so a slow machine taking a deal never holds up the table.
+- **Quiet means gone.** A writer with nothing to send pings every 2 s; a reader that hears nothing for 10 s takes the other end as gone. That catches a machine switched off, whose connection never says it closed.
+- **The deal:** raw file bytes for a PNG, JPEG or WebP; a `.zyme` piece flattened to a PNG, so a player's machine needn't open layers. A folder with fewer than 5 pictures can't deal. The host keeps one `Draw` for its run, so a round's pictures aren't seen again until the folder has been gone through.
+- **Time's up waits a moment:** after the clock, the host waits up to 10 s for every canvas before it shows what it has. Each picture shows for 15 s, or until everyone who can rate it has. A round where nothing was handed in ends.
+- **Ports:** TCP 47277 (any free port if it's taken; the host shows which), UDP 47278 for the beacon: a small JSON datagram broadcast once a second (`game`, `version`, the host's name, its port, how many are seated, whether joining now plays the next round). A round not heard for 5 s leaves the list. Plain broadcast needs only std; mDNS would need a crate and a responder.
+- **At most 12 players**, so a showing takes about three minutes.
+- **The themes:** 40 plain words and short phrases (`themes.rs`), open enough that five unrelated pictures can answer them.
+
+## 4. Leaning
+
+- **Stars are given while a picture shows**, not after them all: each picture is one beat of the showing, as on a runway. A vote can be changed while its picture shows.
+- **A waiting player watches the showing.** They can't rate it, but seeing it is the best lobby.
+
+## 5. Open questions
+
+- Only one program on a machine can listen for beacons (std can't share the UDP port), so a second window on one machine joins by address. Enough for a room of machines; worth a look if it bites.
+- Whether a dropped player can come back into the round they left (today they rejoin as a new player, waiting).
+- The online form: the matchmaking list and peer-to-peer images of §4.8, after the event.
+
+## 6. Ideas
+
+- Single-player time-attack: the same deal and clock with nobody to rate it (§4.8's first step, now after the LAN round).
+- The showing as a slideshow on one big screen for the room, the host's.
+
+## 7. MVP
+
+**[277], 17 November 2026** (`crates/zyme-impress/` 0.1.0): the round as a library, played end to end between a host and two joiners over loopback in its tests (the deal, a time's up, the showing in one order, a refused self-vote, a winner and a tie; a late joiner, a dropped player and a dropped host). A Docs page (`docs/impress/index.md`) says how a round goes, since every app with a start-menu glyph needs one. The window is still the app template's; Impress isn't in `zyme-desktop` or the start menu yet (it ships once [278] gives it a window).
