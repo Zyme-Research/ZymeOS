@@ -560,16 +560,25 @@ export component App inherits AppWindow {
                     }
 
                     // In the graph's coordinates inside their boxes; the
-                    // box is zoomed, the stroke stays a hairline.
+                    // box is zoomed, the stroke stays a hairline. Slint
+                    // fits a Path's viewbox into its box less the stroke
+                    // (half a stroke in from each edge), so the box is a
+                    // stroke bigger than the wire's, half on each side,
+                    // and the fit is `fill`: the scale is then exactly the
+                    // zoom both ways and the ends land on the ports' middles.
+                    // With the box the wire's own size and `contain`, a
+                    // level wire's box (2px tall) scaled by half and the
+                    // wire stopped short of both ports, centred ([272]).
                     for wire in root.wires: Path {
-                        x: root.pan-x + wire.x * root.zoom;
-                        y: root.pan-y + wire.y * root.zoom;
-                        width: wire.width * root.zoom;
-                        height: wire.height * root.zoom;
+                        x: root.pan-x + wire.x * root.zoom - Theme.hairline / 2;
+                        y: root.pan-y + wire.y * root.zoom - Theme.hairline / 2;
+                        width: wire.width * root.zoom + Theme.hairline;
+                        height: wire.height * root.zoom + Theme.hairline;
                         viewbox-x: 0;
                         viewbox-y: 0;
                         viewbox-width: wire.width / 1px;
                         viewbox-height: wire.height / 1px;
+                        fit: fill;
                         commands: wire.commands;
                         stroke: wire.selected ? Theme.ink : wire.possible || wire.replaced ? Theme.line : Theme.muted;
                         stroke-width: Theme.hairline;
@@ -604,15 +613,17 @@ export component App inherits AppWindow {
                     }
 
                     // Over the nodes, so it's seen wherever the pointer is.
+                    // Boxed and fitted as the wires are, for the same reason.
                     for wire in root.flight: Path {
-                        x: root.pan-x + wire.x * root.zoom;
-                        y: root.pan-y + wire.y * root.zoom;
-                        width: wire.width * root.zoom;
-                        height: wire.height * root.zoom;
+                        x: root.pan-x + wire.x * root.zoom - Theme.hairline / 2;
+                        y: root.pan-y + wire.y * root.zoom - Theme.hairline / 2;
+                        width: wire.width * root.zoom + Theme.hairline;
+                        height: wire.height * root.zoom + Theme.hairline;
                         viewbox-x: 0;
                         viewbox-y: 0;
                         viewbox-width: wire.width / 1px;
                         viewbox-height: wire.height / 1px;
+                        fit: fill;
                         commands: wire.commands;
                         stroke: Theme.ink;
                         stroke-width: Theme.hairline;

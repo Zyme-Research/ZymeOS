@@ -357,6 +357,64 @@ mod tests {
         assert!(curve.commands.ends_with(&format!("{:.1} 101.0", 300.0 - NODE_WIDTH + 1.0)), "{}", curve.commands);
     }
 
+    /// Where Slint 1.18 draws the point (`x`, `y`) of a Path's viewbox
+    /// (`vw` by `vh`, at 0, 0) in a box `w` by `h` with a `stroke`-wide
+    /// line: `Path::fitted_path_events` fits the viewbox into the box less
+    /// the stroke, then moves it half a stroke in; lyon's `fit_box` scales
+    /// by the smaller ratio both ways for `contain` (else each its own,
+    /// `fill`) and centres it.
+    fn drawn(x: f32, y: f32, (vw, vh): (f32, f32), (w, h): (f32, f32), stroke: f32, contain: bool) -> Point {
+        let (bw, bh) = ((w - stroke).max(0.0), (h - stroke).max(0.0));
+        let (mut sx, mut sy) = (bw / vw, bh / vh);
+        if contain {
+            sx = sx.min(sy);
+            sy = sx;
+        }
+        Point { x: (x - vw / 2.0) * sx + bw / 2.0 + stroke / 2.0, y: (y - vh / 2.0) * sy + bh / 2.0 + stroke / 2.0 }
+    }
+
+    /// A curve's two ends, in its box, read back from its path commands.
+    fn ends(curve: &Curve) -> [Point; 2] {
+        let numbers: Vec<f32> = curve.commands.split(' ').filter_map(|word| word.parse().ok()).collect();
+        let (n, last) = (numbers.len(), numbers.len() - 2);
+        assert_eq!(n, 8, "{}", curve.commands);
+        [Point { x: numbers[0], y: numbers[1] }, Point { x: numbers[last], y: numbers[last + 1] }]
+    }
+
+    #[test]
+    fn a_wire_is_drawn_from_port_middle_to_port_middle_at_any_zoom() {
+        // As `ui/app.slint` boxes a wire: its own box zoomed, a hairline
+        // more each way, half before it, the viewbox the wire's, `fill`.
+        let stroke = 1.0;
+        // Level (an app and its output in one row: the box is 2px tall),
+        // a little off level, and steep.
+        for to in [Point { x: 280.0, y: 0.0 }, Point { x: 280.0, y: 3.0 }, Point { x: 280.0, y: 336.0 }] {
+            let points = [Point { x: 0.0, y: 0.0 }, to];
+            let (start, end) = (Port { node: 0, side: Side::Right }, Port { node: 1, side: Side::Left });
+            let wire = curve(&points, start, end);
+            let ports = [port_point(points[0], Side::Right), port_point(points[1], Side::Left)];
+            for zoom in [0.25, 0.6, 1.0, 1.5, 3.0] {
+                let at = Point { x: wire.at.x * zoom - stroke / 2.0, y: wire.at.y * zoom - stroke / 2.0 };
+                let size = (wire.width * zoom + stroke, wire.height * zoom + stroke);
+                for (end, port) in ends(&wire).into_iter().zip(ports) {
+                    let on = drawn(end.x, end.y, (wire.width, wire.height), size, stroke, false);
+                    let screen = Point { x: at.x + on.x, y: at.y + on.y };
+                    let (dx, dy) = (screen.x - port.x * zoom, screen.y - port.y * zoom);
+                    assert!(dx.abs() < 0.06 && dy.abs() < 0.06, "zoom {zoom}, to {to:?}: {dx}, {dy} off");
+                }
+            }
+        }
+
+        // The gap [272] saw: boxed at the wire's own size and `contain`,
+        // a level wire at 100% scales by half and stops a quarter of its
+        // length short of each port.
+        let points = [Point { x: 0.0, y: 0.0 }, Point { x: 280.0, y: 0.0 }];
+        let wire = curve(&points, Port { node: 0, side: Side::Right }, Port { node: 1, side: Side::Left });
+        let [start, _] = ends(&wire);
+        let on = drawn(start.x, start.y, (wire.width, wire.height), (wire.width, wire.height), stroke, true);
+        assert!(on.x - start.x > 20.0, "{on:?}");
+    }
+
     #[test]
     fn a_click_near_a_wire_is_measured_along_its_curve() {
         let points = [Point { x: 0.0, y: 0.0 }, Point { x: 400.0, y: 200.0 }];

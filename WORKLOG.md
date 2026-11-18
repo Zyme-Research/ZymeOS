@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [272] #472 — Nodes: wires stop short of their ports until a node is clicked (2026-11-17)
+What: Reproduced on master: a level wire (app and output in one row, a 2px-tall box) was drawn half length, centred, because Slint fits a Path's viewbox into its box less the stroke with `contain`. Each wire's box is now a hairline bigger, half each side, fitted with `fill`: scaled by exactly the zoom, ends on the ports' middles from the first frame. Closes #472.
+Where: fix/272-nodes-wire-gap
+Choices:
+- Fixed in `ui/app.slint` (the box and `fit`), not the model: the 1px margin `layout::curve_between` adds stays, and no Rust model changes, so pan and zoom still touch no model. The wire in flight gets the same box.
+- The test models Slint 1.18's Path fit (`fitted_path_events` and lyon's `fit_box`) over `curve`'s own commands, level, off level and steep at 25% to 300%, and shows the old box leaving the gap; Slint's testing backend can't read a drawn path's points.
+- Checked by eye on this machine with a copy of `io.json` in a scratch config: the gap before, the level wire touching both ports after.
+- No version bump: a drawing fix, nothing to name.
+Files: crates/zyme-nodes/{ui/app.slint,src/layout.rs}, apps/nodes.md
+
 ## [271] #471 — Nodes: add a folder from empty space, chosen in the file browser (2026-11-17)
 What: In Nodes a double-click on empty space, its right-click ▸ Add folder… or the toolbar's Add folder… opens Files' folder picker in Home; the folder chosen is a node there with no wires, listed in `nodes.json` so it stays between runs until its right-click ▸ Remove from Nodes. The new-folder strip gains Choose a folder…, which wires a folder chosen anywhere. Closes #471.
 Where: fix/271-nodes-add-folder
