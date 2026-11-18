@@ -4,7 +4,24 @@ Impress is a collage game for a room of people on one network. Everyone gets the
 
 ## Starting
 
-Impress isn't finished: its window comes next. The rules of a round and how machines talk to each other are in place underneath it.
+The first time Impress opens it asks your name: what the others at the table see you as. It's kept, and you can change it in **Settings**.
+
+Then there are two ways in:
+
+- **Host a round**: your machine holds the round and you play in it too. Your lobby shows the address to give out, the folder the pictures will come from and how many it holds. A round needs at least five pictures there; under five, the count shows in the alarm colour. **Start** opens once two players are in.
+- **Join one**: rounds hosted on your network are listed with the host's name and how many are in, usually within a few seconds. Click one to join. If none shows (some networks hide machines from each other, and only one Impress per machine can listen for rounds), type the host's address under **Join by address**, as the host's lobby shows it.
+
+In the lobby everyone sees who is in. Until the host starts, it says who you're waiting for. **Leave** takes you back; if the host leaves, the round closes for everyone.
+
+If the connection drops, the round is full, or the host can't be reached, Impress says why and goes back to the first screen.
+
+Making the picture and the stars come next: for now a started round shows in the lobby as one line, with its theme and the time left.
+
+## Settings
+
+- **Your name**: press Enter to keep it. A round you're already in knows you by the old one.
+- **Input folder**: where a round you host draws its five pictures from (`~/Zyme` at first, with its subfolders).
+- **Output folder**: where your own picture is kept each round (`~/Impress` at first).
 
 ## How a round goes
 

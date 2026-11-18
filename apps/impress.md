@@ -44,6 +44,16 @@ updated: 2026-11-17
 - **At most 12 players**, so a showing takes about three minutes.
 - **The themes:** 40 plain words and short phrases (`themes.rs`), open enough that five unrelated pictures can answer them.
 
+### The window ([278])
+
+- **One window, one screen at a time**, a Slint `Screen` enum (`name`, `opening`, `lobby`): [279] adds the building and [280] the showing, each one more value and one more block in `ui/app.slint`. What it shows is `src/game.rs`'s `Game`, with no Slint, so the screens' rules are tested without a display; `src/window.rs` draws it and hands it the clicks.
+- **First run asks a name**, kept under `name` in `impress.json`; Settings changes it (a table already joined keeps the old one). Settings also has the input and output folders, Impress's `io.json` entry, as every app's panel.
+- **The opening screen:** Host a round; the rounds heard (the host's name, how many are in, "a round is on" when joining now waits for the next), each joined with a click; Join by address, an address alone taking port 47277. *The list refreshes twice a second:* the finder listens on a thread of its own, half a second at a time, and hands each list to the window. If the beacon port is taken (another Impress on this machine), the list says so and points at Join by address.
+- **Joining never blocks the window.** A join can wait seconds on a host that doesn't answer, so it runs on a thread and the window's tick (every 100 ms) picks up how it went, and the table's events after it. Hosting opens the `Host`, then seats this machine's player at it over loopback.
+- **The lobby** lists who is in, the host first (its own player is always seated first) and marked, you marked. The host's also shows the address to give out (`Host::reachable`), the input folder and how many pictures it holds (counted on entering, when `io.json` changes, and every 2 s while the lobby shows; in the alarm hue under 5, which Start would refuse) and **Start**, enabled from 2 players; everyone else's says "Waiting for <host> to start". Leave goes back to the opening screen; the host leaving closes the round for all.
+- **Going back with a reason:** a lost connection ("The host has gone, so the round is over."), a full round, another version or a host that can't be reached is said on the opening screen in the alarm hue, in the library's own words.
+- **Until [279]**, a started round shows in the lobby as one line (the round, its theme, the time left or the phase), so a round can be started and watched run out; with nothing handed in it ends back in the lobby.
+
 ## 4. Leaning
 
 - **Stars are given while a picture shows**, not after them all: each picture is one beat of the showing, as on a runway. A vote can be changed while its picture shows.
@@ -62,4 +72,6 @@ updated: 2026-11-17
 
 ## 7. MVP
 
-**[277], 17 November 2026** (`crates/zyme-impress/` 0.1.0): the round as a library, played end to end between a host and two joiners over loopback in its tests (the deal, a time's up, the showing in one order, a refused self-vote, a winner and a tie; a late joiner, a dropped player and a dropped host). A Docs page (`docs/impress/index.md`) says how a round goes, since every app with a start-menu glyph needs one. The window is still the app template's; Impress isn't in `zyme-desktop` or the start menu yet (it ships once [278] gives it a window).
+**[277], 17 November 2026** (`crates/zyme-impress/` 0.1.0): the round as a library, played end to end between a host and two joiners over loopback in its tests (the deal, a time's up, the showing in one order, a refused self-vote, a winner and a tie; a late joiner, a dropped player and a dropped host). A Docs page (`docs/impress/index.md`) says how a round goes, since every app with a start-menu glyph needs one.
+
+**[278], 17 November 2026** (0.2.0): the window up to the start of a round, through `zyme_app::init` in `@zyme`, in `zyme-desktop` (0.13.0) and the start menu with the glyph `Im`. Its tests seat a host and a joiner by address over loopback and check both lobbies list both, the host's picture warning, and the joiner sent back with the host's reason when it leaves. Not yet tried across two machines (two VMs, or the VM and the host): that is [278]'s Done-when, for the author.

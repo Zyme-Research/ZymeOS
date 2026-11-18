@@ -1,15 +1,16 @@
 Package: zyme-desktop
-Version: 0.12.0
+Version: 0.13.0
 Architecture: all
 Section: metapackages
 Priority: optional
 Maintainer: stewrat
-Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-look, zyme-viz, zyme-hello, zyme-brush-designer, zyme-promise, zyme-z, zyme-shotgun, zyme-matte, zyme-nodes, zyme-settings, zyme-write, zyme-docs, zyme-io, systemd-timesyncd, cups, ipp-usb, sane-utils, sane-airscan
+Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-look, zyme-viz, zyme-hello, zyme-brush-designer, zyme-promise, zyme-z, zyme-shotgun, zyme-matte, zyme-nodes, zyme-impress, zyme-settings, zyme-write, zyme-docs, zyme-io, systemd-timesyncd, cups, ipp-usb, sane-utils, sane-airscan
 Description: Zyme OS desktop (metapackage)
  Installs the Zyme session (Wayfire with the Zyme shell), the Zyme apps,
- Settings, the terminal (foot, themed), Write, Zyme's text editor, and
- Docs, which reads the documentation each package ships; zyme-io, the
- command that reads and changes each app's folders from the terminal;
+ Settings, the terminal (foot, themed), Write, Zyme's text editor, Impress,
+ the LAN collage game, and Docs, which reads the documentation each
+ package ships; zyme-io, the command that reads and changes each app's
+ folders from the terminal;
  systemd-timesyncd, which sets the clock from the network, and printing and
  scanning: CUPS and SANE with driverless support for modern USB and network
  printers and scanners (ipp-usb, sane-airscan).

@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [278] #478 — Impress: the app, hosting, finding and joining a round, and the lobby (2026-11-17)
+What: Impress's window through `zyme_app::init`: a name on first run, the opening screen (Host a round, the rounds heard on the network joined with a click, Join by address) and the lobby (who is in; the host's address, picture count and Start from 2). Settings has the name and the `io.json` folders. zyme-impress 0.2.0, in `zyme-desktop` 0.13.0. Closes #478.
+Where: feature/278-impress-lobby
+Choices:
+- The screens are a Slint `Screen` enum drawn from `src/game.rs` (`Game`, no Slint, tested with a host and a joiner over loopback); [279] and [280] add a value and a block each. The glyph stays `Im`, already in the `.desktop` file from [277].
+- Layout after Matte: the IMPRESS mark, the status line and Settings along the top, the settings panel at the right (name, then the folders); each screen a single column, the rounds and seats as rows, the host first in the lobby (its own player is always seated first) and marked.
+- The finder listens on its own thread and hands over the list twice a second; joining runs on a thread too, and a 100 ms tick picks up the join and the table's events, so the window never waits on the network. The host's picture count is redone on entering, on an `io.json` change and every 2 s in its lobby.
+- Join by address takes `ip:port`, a bare address (port 47277) or a host name; a refusal, a lost connection or an unreachable host goes back to the opening screen with the library's own words in the alarm hue. A Leave button, which for the host closes the round for all.
+- Until [279], a started round shows in the lobby as one line (round, theme, time left or phase); Start reads the deal's own refusal into the status line when the folder has under 5 pictures.
+Files: crates/zyme-impress/{src/{main,game,window,window_tests}.rs,ui/app.slint,docs/impress/index.md,Cargo.toml}, Cargo.lock, build/meta/zyme-desktop/DEBIAN/control, apps/impress.md, components.md
+
 ## [277] #477 — Impress: a round's rules and how machines talk, playable with no window (2026-11-17)
 What: A new app crate `zyme-impress` whose round is a Slint-free library: the table's rules (`rules`), length-prefixed frames over plain TCP (`wire`), a host that plays (`host`), players (`join`, with a `View` for the window), UDP beacons (`find`) and the deal (`deal`, `zyme_io::Draw`). Tests play whole rounds over loopback. Closes #477.
 Where: feature/277-impress-round

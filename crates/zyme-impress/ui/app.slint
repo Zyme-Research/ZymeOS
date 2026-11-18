@@ -1,24 +1,503 @@
+// Impress: the LAN collage game (apps/impress.md). One window, one screen
+// at a time ([278]):
+//
+// - `name`, on first run: what the others call you, kept in impress.json.
+// - `opening`: Host a round, the rounds heard on the network (the host's
+//   name and how many are in, each joined with a click), and under them Join
+//   by address, for networks that hide machines from each other.
+// - `lobby`: who is in. The host's also shows the address to give out, the
+//   input folder the pictures come from with how many it holds, and Start;
+//   everyone else's says who they're waiting for.
+//
+// [279] adds the building screen and [280] the showing and stars, each one
+// more `Screen` value and one more `if root.screen == …` block below.
+//
+// Along the top: the IMPRESS mark, the status line and Settings, which
+// opens the name and the input and output folders (Impress's entry in the
+// central io.json), as every app's panel has them. Rust keeps everything
+// (src/game.rs) and polls the table on a tick; this file only draws.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
+import { ZButton, ZField } from "@zyme/controls.slint";
+
+export enum Screen { name, opening, lobby }
+
+// A round heard on the network.
+export struct RoundRow {
+    host: string,
+    players: int,
+    // Between rounds: joining now plays the next one.
+    open: bool,
+    address: string,
+}
+
+// A seat in the lobby.
+export struct SeatRow {
+    name: string,
+    you: bool,
+    host: bool,
+    // Joined while a round runs: plays from the next.
+    waiting: bool,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component HRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+component Hint inherits Text {
+    font-size: Theme.text-sm;
+    color: Theme.muted;
+    wrap: word-wrap;
+}
+
+// What went wrong, in the alarm hue.
+component Notice inherits Text {
+    font-size: Theme.text-sm;
+    color: Theme.alarm;
+    wrap: word-wrap;
+}
+
+// One folder in the settings panel: its name, the path and Choose…, and a
+// line under them (Matte's, Shotgun's).
+component FolderSetting inherits VerticalLayout {
+    in property <string> label;
+    in property <string> path;
+    in property <string> note;
+    in property <bool> alarm;
+    callback choose();
+
+    spacing: 6px;
+    Label {
+        text: root.label;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.path;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            ZButton {
+                text: "Choose…";
+                clicked => { root.choose(); }
+            }
+        }
+    }
+    Text {
+        text: root.note;
+        font-size: Theme.text-xs;
+        color: root.alarm ? Theme.alarm : Theme.muted;
+        wrap: word-wrap;
+    }
+}
 
 export component App inherits AppWindow {
     title: "Impress";
-    preferred-width: 640px;
-    preferred-height: 400px;
+    preferred-width: 720px;
+    preferred-height: 560px;
+
+    in property <Screen> screen: Screen.opening;
+    in property <string> status;
+    // The player's name, as kept.
+    in property <string> name;
+    // Why the opening screen was come back to, or a name refused.
+    in property <string> notice;
+
+    // The opening screen.
+    in property <[RoundRow]> rounds;
+    // Why no rounds can be heard here, if they can't.
+    in property <string> deaf;
+    // A join is under way: the buttons wait.
+    in property <bool> joining;
+    in-out property <string> address;
+
+    // The lobby.
+    in property <[SeatRow]> seats;
+    in property <bool> hosting;
+    in property <string> host-name;
+    // Where another machine joins this round, to give out.
+    in property <string> reachable;
+    // The input folder the deal draws from, shown with ~, how many pictures
+    // it holds ("12 pictures"), and whether that's under five.
+    in property <string> deals-from;
+    in property <string> pictures;
+    in property <bool> pictures-alarm;
+    in property <bool> can-start;
+    // Where the round is, once one has started ("Round 1 · …"); empty in
+    // the lobby before the first.
+    in property <string> round-line;
+
+    // The settings panel: the folders as set, shown with ~, and what to say
+    // under each.
+    in-out property <bool> settings-open;
+    in property <string> input-folder;
+    in property <string> input-note;
+    in property <string> output-folder;
+    in property <string> output-note;
+    in property <bool> output-alarm;
+
+    callback name-chosen(string);
+    callback host();
+    callback join-round(int);
+    callback join-address(string);
+    callback start-round();
+    callback leave();
+    callback choose-input();
+    callback choose-output();
 
     VerticalLayout {
-        padding: 24px;
-        spacing: 12px;
-        alignment: start;
+        // The top bar.
+        HorizontalLayout {
+            height: 44px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
 
-        Text {
-            text: "IMPRESS";
-            font-size: Theme.text-xs;
-            letter-spacing: Theme.tracking-label;
-            color: Theme.muted;
+            Label {
+                text: "IMPRESS";
+            }
+            Rectangle { }
+            Text {
+                text: root.status;
+                font-size: Theme.text-sm;
+                color: Theme.muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            VerticalLayout {
+                alignment: center;
+                ZButton {
+                    text: "Settings";
+                    active: root.settings-open;
+                    clicked => { root.settings-open = !root.settings-open; }
+                }
+            }
         }
+        HRule { }
 
-        Rectangle { height: Theme.hairline; background: Theme.line; }
+        Rectangle {
+            vertical-stretch: 1;
+
+            // First run: the name.
+            if root.screen == Screen.name: VerticalLayout {
+                padding: 32px;
+                spacing: 12px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    VerticalLayout {
+                        width: min(360px, root.width - 64px);
+                        spacing: 12px;
+
+                        Label {
+                            text: "YOUR NAME";
+                        }
+                        Hint {
+                            text: "What the others at the table see you as. It's kept, and can be changed in Settings.";
+                        }
+                        typed := ZField {
+                            placeholder: "a name";
+                            init => { self.focus-input(); }
+                            accepted(text) => { root.name-chosen(text); }
+                        }
+                        if root.notice != "": Notice {
+                            text: root.notice;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            ZButton {
+                                text: "Continue";
+                                enabled: typed.text != "";
+                                clicked => { root.name-chosen(typed.text); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Host a round, or join one.
+            if root.screen == Screen.opening: VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                alignment: start;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    ZButton {
+                        text: "Host a round";
+                        enabled: !root.joining;
+                        clicked => { root.host(); }
+                    }
+                    Hint {
+                        text: "as " + root.name;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.notice != "": Notice {
+                    text: root.notice;
+                }
+
+                Rectangle { height: 8px; }
+                Label {
+                    text: "ROUNDS ON THIS NETWORK";
+                }
+                HRule { }
+                if root.deaf != "": Hint {
+                    text: root.deaf;
+                }
+                if root.deaf == "" && root.rounds.length == 0: Hint {
+                    text: "None heard yet. A round hosted on this network shows here within a few seconds.";
+                }
+                for round[index] in root.rounds: Rectangle {
+                    height: 36px;
+                    background: row.has-hover && !root.joining ? Theme.wash : transparent;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 12px;
+                        Text {
+                            text: round.host;
+                            font-size: Theme.text-md;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: round.players + " in" + (round.open ? "" : " · a round is on");
+                            font-size: Theme.text-sm;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: round.address;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "Join";
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: row.has-hover && !root.joining ? Theme.ink : Theme.muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                    row := TouchArea {
+                        enabled: !root.joining;
+                        mouse-cursor: pointer;
+                        clicked => { root.join-round(index); }
+                    }
+                }
+
+                Rectangle { height: 8px; }
+                Label {
+                    text: "JOIN BY ADDRESS";
+                }
+                HRule { }
+                HorizontalLayout {
+                    spacing: 8px;
+                    ZField {
+                        text <=> root.address;
+                        mono: true;
+                        placeholder: "192.168.1.20:47277";
+                        accepted(text) => { root.join-address(text); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        ZButton {
+                            text: "Join";
+                            enabled: !root.joining && root.address != "";
+                            clicked => { root.join-address(root.address); }
+                        }
+                    }
+                }
+                Hint {
+                    font-size: Theme.text-xs;
+                    text: "For a network that hides machines from each other, or a second window on one machine: the host's lobby shows its address.";
+                }
+            }
+
+            // Who is in.
+            if root.screen == Screen.lobby: VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                alignment: start;
+
+                Label {
+                    text: root.hosting ? "YOUR ROUND" : root.host-name == "" ? "THE ROUND" : root.host-name + "'S ROUND";
+                }
+                HRule { }
+                if root.hosting: VerticalLayout {
+                    spacing: 6px;
+                    Label {
+                        text: "THE ADDRESS TO GIVE OUT";
+                    }
+                    Text {
+                        text: root.reachable;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-md;
+                        color: Theme.ink;
+                    }
+                    Rectangle { height: 4px; }
+                    Label {
+                        text: "THE PICTURES COME FROM";
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: root.deals-from;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.pictures;
+                            font-size: Theme.text-sm;
+                            color: root.pictures-alarm ? Theme.alarm : Theme.muted;
+                            horizontal-alignment: right;
+                        }
+                    }
+                    if root.pictures-alarm: Notice {
+                        font-size: Theme.text-xs;
+                        text: "A deal needs 5 different pictures: add some, or choose another input folder in Settings.";
+                    }
+                }
+
+                Rectangle { height: 8px; }
+                Label {
+                    text: root.seats.length == 1 ? "1 IN" : root.seats.length + " IN";
+                }
+                HRule { }
+                for seat in root.seats: HorizontalLayout {
+                    height: 28px;
+                    spacing: 12px;
+                    Text {
+                        text: seat.name;
+                        font-size: Theme.text-md;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: (seat.host ? "host" : "") + (seat.host && seat.you ? " · " : "") + (seat.you ? "you" : "") + (seat.waiting ? (seat.host || seat.you ? " · " : "") + "plays the next round" : "");
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if root.round-line != "": Text {
+                    text: root.round-line;
+                    font-size: Theme.text-sm;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+
+                Rectangle { height: 8px; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    if root.hosting: ZButton {
+                        text: "Start";
+                        enabled: root.can-start;
+                        clicked => { root.start-round(); }
+                    }
+                    if root.hosting && !root.can-start && root.round-line == "": Hint {
+                        text: "Start opens once 2 players are in.";
+                        vertical-alignment: center;
+                    }
+                    if !root.hosting && root.round-line == "": Hint {
+                        text: "Waiting for " + root.host-name + " to start";
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { height: 8px; }
+                HorizontalLayout {
+                    alignment: start;
+                    ZButton {
+                        text: "Leave";
+                        clicked => { root.leave(); }
+                    }
+                }
+                Hint {
+                    font-size: Theme.text-xs;
+                    text: root.hosting ? "Leaving closes the round for everyone." : "";
+                }
+            }
+        }
+    }
+
+    // The settings panel, under the top bar at the right. A press inside it
+    // stays inside it.
+    if root.settings-open: Rectangle {
+        x: parent.width - self.width - 16px;
+        y: 44px + 8px;
+        width: min(420px, parent.width - 32px);
+        height: panel.preferred-height;
+        background: Theme.ground;
+        border-width: Theme.hairline;
+        border-color: Theme.line;
+
+        TouchArea { }
+
+        panel := VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+
+            Label {
+                text: "SETTINGS";
+            }
+            HRule { }
+            Label {
+                text: "YOUR NAME";
+            }
+            ZField {
+                text: root.name;
+                accepted(text) => { root.name-chosen(text); }
+            }
+            Text {
+                text: "Enter keeps it. A table you're at already knows you by the old one.";
+                font-size: Theme.text-xs;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+            Rectangle { height: 4px; }
+            FolderSetting {
+                label: "INPUT FOLDER";
+                path: root.input-folder;
+                note: root.input-note != "" ? root.input-note : "A round you host deals its 5 pictures from here and its subfolders.";
+                alarm: root.input-note != "";
+                choose => { root.choose-input(); }
+            }
+            Rectangle { height: 4px; }
+            FolderSetting {
+                label: "OUTPUT FOLDER";
+                path: root.output-folder;
+                note: root.output-note;
+                alarm: root.output-alarm;
+                choose => { root.choose-output(); }
+            }
+        }
     }
 }
