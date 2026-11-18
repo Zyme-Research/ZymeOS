@@ -27,3 +27,7 @@ Thumbs.db
 
 # Private journal (/journal), kept out of the repo.
 /swb_journal.md
+
+# Gallery (web)'s page: npm's packages and vite build's output (zbuild makes both).
+/crates/zyme-gallery-web/web/node_modules/
+/crates/zyme-gallery-web/web/dist/

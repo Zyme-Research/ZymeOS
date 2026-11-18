@@ -1,0 +1,8 @@
+stewratt/zymeGallery master e1e2ae70b738448fdd054de671b8109b0ae41e58
+("Rust port of zymeGallery, shaped for Zyme OS", #62), copied 2026-11-17 ([282], #482).
+
+Copied unchanged: index.html, src/ (the JavaScript and style.css), public/textures/,
+package.json, package-lock.json. Not copied: vite.gallery-plugin.js and
+vite.derivatives.js (the dev server's plugin, replaced by zyme-gallery-web's
+server), vite.config.js (vite.config.js here is Zyme's), floorplan.webp (unused
+by the page), the Rust crates, docs/, node_modules. See apps/gallery.md §2.1.

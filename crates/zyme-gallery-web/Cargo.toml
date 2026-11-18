@@ -1,0 +1,41 @@
+[package]
+name = "zyme-gallery-web"
+version = "0.1.0"
+description = "Zyme OS Gallery (web): the walkable 3D gallery's web code, unchanged, in a bare web view with a small server for its folder (an experiment)"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# An experiment ([282], apps/gallery.md) and an accepted exception to the
+# portability rule: no Slint, no zyme-app. The page is web/ (stewratt/zymeGallery,
+# copied unchanged), built by `vite build` at package time; this crate is the
+# server that replaced Vite's dev server, and the bare window around it.
+[dependencies]
+# The folder's list, the room and the event frames are JSON.
+serde_json.workspace = true
+# The folder is the io.json input `gallery-web`; the room is kept in its
+# settings file beside io.json.
+zyme-io.workspace = true
+# The WebP copies (`?tier=`): decoded with their EXIF orientation, fitted and
+# written lossless, named by an MD5 of the source's path, time and size, in
+# <cache>/zyme/gallery-web.
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
+md-5 = "0.10"
+dirs.workspace = true
+# WebKitGTK is opened at run time, so the workspace builds without it.
+libloading = "0.8"
+
+# WebKitGTK is opened with dlopen, so $auto can't see it: it's named here,
+# with the Mesa drivers WebGL draws through. The .desktop file is how the
+# shell's start menu finds it. The page (web/dist, made by zbuild with
+# `npm ci && npx vite build` before this is packaged) goes to
+# /usr/share/zyme-gallery-web/web, where the binary looks first.
+[package.metadata.deb]
+depends = "$auto, libwebkit2gtk-4.1-0, libgl1-mesa-dri, libegl1"
+section = "graphics"
+assets = [
+    ["target/release/zyme-gallery-web", "usr/bin/", "755"],
+    ["zyme-gallery-web.desktop", "usr/share/applications/", "644"],
+    ["docs/gallery-web/*", "usr/share/zyme/docs/gallery-web/", "644"],
+    ["web/dist/**/*", "usr/share/zyme-gallery-web/web/", "644"],
+]

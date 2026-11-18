@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [282] #482 — Gallery: the walkable 3D gallery wrapped as an app, its web code unchanged (2026-11-17)
+What: A new crate `zyme-gallery-web`, "Gallery (web)": zymeGallery's web code copied unchanged into `web/` (at e1e2ae70b7), built by `vite build` in zbuild's container, served by a small Rust server (the Vite plugin's four routes) in one bare WebKitGTK window; in `zyme-desktop` 0.14.0. An experiment, and the portability rule's accepted exception. Closes #482.
+Where: experiment/282-gallery-web
+Choices:
+- The engine is WebKitGTK 4.1 (GTK 3), opened at run time with `libloading` (about twenty C calls) rather than linked, so cargo, CI and `zbuild check` need neither it nor Node; weighed against WebKitGTK 6.0, Qt WebEngine, Cog and a kiosk browser by size and by having a say over the window (`apps/gallery.md` §2.1, §6).
+- HTTP by hand on std's `TcpListener` (a thread per connection, `Connection: close`) and the folder looked at every 400 ms rather than inotify: no HTTP or watcher crate. The tiers are lossless WebP (all the `image` crate writes), cached by an MD5 of path, time, size and tier, at most four made at once.
+- The room is kept as `room` in `<config>/zyme/gallery-web.json` (`zyme_io::settings`). The app writes its own `io.json` entry (input `~/Zyme`, no output) instead of `Config::join`, which would make it an output folder.
+- Closing the window sends the page to `about:blank` first (so `pagehide` beacons the last save), then quits 1.5 s later; the right-click menu and any navigation off the server are refused; pointer lock is allowed, other permissions refused. `--serve` runs the server alone for a browser. Glyph `Gw`.
+- `web/vite.config.js` is Zyme's own (only `build.target: 'esnext'`, for Rapier's top-level await), since zymeGallery's loaded the plugin. Measured here: the package (6.1 MB) and engine (293 MB with recommends) from the trixie container; frame times are owed (`apps/gallery.md` §6).
+Files: crates/zyme-gallery-web/{src/{lib,main,server,http,folder,tiers,watch,state,window,tests}.rs,web/ (and web/SOURCE),docs/gallery-web/index.md,zyme-gallery-web.desktop,Cargo.toml}, Cargo.lock, build/{zbuild,Containerfile}, build/meta/zyme-desktop/DEBIAN/control, apps/gallery.md, core/distro.md, components.md, .gitignore
+
 ## [284] #497 — Impress: a test that assumes the order players were seated in fails at random (2026-11-18)
 What: `three_machines_play_two_rounds_end_to_end` now seats bo before cy joins, so its seat-ordered wins tally can't flip. The host's own player is now seat 0 by construction (the lobby's "Waiting for <host>" and host mark read seat 0), where before it was only by timing. zyme-impress 0.4.1. Closes #497.
 Where: fix/284-impress-seat-order-test

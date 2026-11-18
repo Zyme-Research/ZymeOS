@@ -7127,6 +7127,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zyme-gallery-web"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "image",
+ "libloading",
+ "md-5",
+ "serde_json",
+ "zyme-io",
+]
+
+[[package]]
 name = "zyme-hello"
 version = "0.5.0"
 dependencies = [
