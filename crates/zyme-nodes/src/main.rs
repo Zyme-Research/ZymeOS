@@ -29,7 +29,10 @@
 //! until its right-click Remove from Nodes. Dragging a node
 //! moves it; where nodes were put is the app's own setting (`positions`),
 //! and a node never put anywhere is placed by the automatic layout
-//! (`layout`). The view zooms and pans over the graph (`camera`): the
+//! (`layout`). A folder inside another on the graph is joined to it by a
+//! dotted containment line ([281]), broken at the parent's end when the
+//! parent's readers skip it; hovering the line or either folder says which.
+//! The view zooms and pans over the graph (`camera`): the
 //! pointer is read through it, so dragging and wiring work at any zoom,
 //! and it's kept beside the positions when the window closes. The graph
 //! itself (`graph`) knows nothing of drawing.
@@ -62,7 +65,7 @@ use zyme_io::{Config, Role, Watch};
 
 use camera::Camera;
 use counts::Counts;
-use graph::{Graph, Node, NodeKey, Port, Side, Wire};
+use graph::{Graph, Inside, Node, NodeKey, Port, Side, Wire};
 use layout::Point;
 use positions::Positions;
 use wiring::Plan;
@@ -132,6 +135,9 @@ struct Nodes {
     status: String,
     nodes: Rc<VecModel<NodeView>>,
     wires: Rc<VecModel<WireView>>,
+    /// Each folder's containment line to the folder holding it, as
+    /// `graph.inside`.
+    lines: Rc<VecModel<LineView>>,
     /// The wire in flight: none, or one.
     flights: Rc<VecModel<WireView>>,
 }
@@ -160,6 +166,7 @@ impl Nodes {
             status: String::new(),
             nodes: Rc::new(VecModel::default()),
             wires: Rc::new(VecModel::default()),
+            lines: Rc::new(VecModel::default()),
             flights: Rc::new(VecModel::default()),
         };
         view.rebuild();
@@ -195,6 +202,23 @@ impl Nodes {
         }
         let wires: Vec<WireView> = self.graph.wires.iter().map(|wire| self.wire_view(wire, false)).collect();
         self.wires.set_vec(wires);
+        let lines: Vec<LineView> = self.graph.inside.iter().map(|inside| line_view(&self.points, inside)).collect();
+        self.lines.set_vec(lines);
+    }
+
+    /// What the containment line nearest `at` on the screen says, within a
+    /// wire's reach (`layout::WIRE_REACH` screen pixels), or "".
+    fn line_at(&self, at: Point) -> String {
+        let at = self.camera.to_graph(at);
+        let reach = layout::WIRE_REACH / self.camera.zoom;
+        self.graph
+            .inside
+            .iter()
+            .filter_map(|inside| Some((inside, layout::containment_distance(&self.points, inside, at)?)))
+            .filter(|(_, distance)| *distance <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(inside, _)| inside.says(&self.graph))
+            .unwrap_or_default()
     }
 
     /// `wire` as drawn at its nodes' places; `replaced` while a wire in
@@ -308,7 +332,8 @@ impl Nodes {
             _ => None,
         };
         let wired = |side| self.graph.wired(Port { node: index, side });
-        Some(node_view(node, at, mark, count, [wired(Side::Left), wired(Side::Right)]))
+        let view = node_view(node, at, mark, count, [wired(Side::Left), wired(Side::Right)]);
+        Some(NodeView { inside: self.graph.hover(index).into(), ..view })
     }
 
     /// The folders whose pictures are counted: the real ones, there on disk.
@@ -385,6 +410,11 @@ impl Nodes {
         for (row, wire) in self.graph.wires.iter().enumerate() {
             if wire.from == index || wire.to == index {
                 self.wires.set_row_data(row, self.wire_view(wire, false));
+            }
+        }
+        for (row, inside) in self.graph.inside.iter().enumerate() {
+            if inside.child == index || inside.parent == index {
+                self.lines.set_row_data(row, line_view(&self.points, inside));
             }
         }
     }
@@ -795,7 +825,19 @@ fn node_view(node: &Node, at: Point, mark: Mark, count: Option<usize>, wired: [b
         possible: node.possible,
         takes: mark == Mark::Takes,
         refuses: mark == Mark::Refuses,
+        inside: Default::default(),
     }
+}
+
+/// `inside`'s containment line as drawn; nothing while its boxes overlap.
+fn line_view(points: &[Point], inside: &Inside) -> LineView {
+    layout::containment(points, inside).map_or_else(LineView::default, |line| LineView {
+        x: line.at.x,
+        y: line.at.y,
+        width: line.width,
+        height: line.height,
+        commands: line.commands.into(),
+    })
 }
 
 /// The wire in flight, from its port to the pointer: an output's leaves
@@ -886,6 +928,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.set_node_height(layout::NODE_HEIGHT);
     app.set_nodes(ModelRc::from(Rc::clone(&view.nodes)));
     app.set_wires(ModelRc::from(Rc::clone(&view.wires)));
+    app.set_lines(ModelRc::from(Rc::clone(&view.lines)));
     app.set_flight(ModelRc::from(Rc::clone(&view.flights)));
     show_camera(&app, &view.camera);
     let view = Rc::new(RefCell::new(view));
@@ -995,6 +1038,8 @@ fn main() -> Result<(), slint::PlatformError> {
         c.borrow_mut().click(Point { x, y });
         show_status(&weak, &c);
     });
+    let c = Rc::clone(&view);
+    app.on_line_at(move |x, y| c.borrow().line_at(Point { x, y }).into());
     let c = Rc::clone(&view);
     let weak = app.as_weak();
     app.on_wire_menu(move |x, y| {
@@ -1670,6 +1715,60 @@ mod tests {
         assert_eq!(draw_wire(&mut view, &app("promise"), true, empty).as_deref(), Some("Promise's output"));
         view.name_folder("Prints").expect("named");
         assert_eq!(scratch.config.read().expect("io.json")["promise"].output, Some(scratch.dir.join("Prints")));
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+
+    /// [281]'s case: Z reads ~/Zyme and Promise saves into ~/Zyme/Promise,
+    /// so a dotted line marked skipped joins the two folders and its hover
+    /// names Promise; a folder added inside ~/Zyme that's no app's output is
+    /// joined and read with it. Nothing moves for either.
+    #[test]
+    fn a_folder_inside_another_is_joined_and_says_whether_its_read() {
+        let scratch = Scratch::new("inside");
+        let _ = scratch.config.join("z", true);
+        let _ = scratch.config.join("promise", true);
+        let promise_out = scratch.dir.join("Zyme/Promise");
+        Watch::new(scratch.config.clone()).set("promise", Role::Output, promise_out.clone()).expect("set");
+        let mut view = scratch.open();
+        let zyme = NodeKey::Folder(scratch.dir.join("Zyme"));
+        let promise = NodeKey::Folder(promise_out);
+        let laid_out = view.points.clone();
+        assert_eq!(view.lines.row_count(), 1);
+        let line = &view.graph.inside[0];
+        assert_eq!((line.child, line.parent), (index(&view, &promise), index(&view, &zyme)));
+        assert!(line.skipped);
+        assert_eq!(laid_out, layout::arrange(&view.graph), "the layout is the wires' alone");
+        let says = "Inside ~/Zyme, but skipped: it is Promise's output";
+        assert!(!view.lines.row_data(0).expect("line").commands.is_empty(), "drawn");
+        assert_eq!(view.nodes.row_data(index(&view, &promise)).expect("row").inside, says);
+        assert_eq!(
+            view.nodes.row_data(index(&view, &zyme)).expect("row").inside,
+            "~/Zyme/Promise is inside ~/Zyme, but skipped: it is Promise's output".to_string()
+        );
+        // Hovered on the line itself, halfway along, at another zoom.
+        view.camera.zoom_at(Point { x: 100.0, y: 100.0 }, 0.5);
+        let (from, to) = layout::containment_ends(&view.points, &view.graph.inside[0]).expect("drawn");
+        let half = view.camera.to_screen(Point { x: (from.x + to.x) / 2.0, y: (from.y + to.y) / 2.0 });
+        assert_eq!(view.line_at(half), says);
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let across = 40.0 / (dx * dx + dy * dy).sqrt();
+        assert_eq!(view.line_at(Point { x: half.x - dy * across, y: half.y + dx * across }), "", "off the line");
+
+        // A folder added inside ~/Zyme, no app's output: read with it.
+        let refs = scratch.dir.join("Zyme/refs");
+        fs::create_dir_all(&refs).expect("refs");
+        view.add_folder(refs.clone(), Point { x: 300.0, y: 700.0 }, (1040.0, 556.0));
+        let refs = NodeKey::Folder(refs);
+        assert_eq!(view.lines.row_count(), 2);
+        assert_eq!(view.nodes.row_data(index(&view, &refs)).expect("row").inside, "Inside ~/Zyme, and read with it");
+        let ends = |view: &Nodes| {
+            let row = view.graph.inside.iter().position(|inside| inside.child == index(view, &refs)).expect("line");
+            view.lines.row_data(row).expect("line")
+        };
+        // Dragged, its line follows.
+        let before = ends(&view);
+        view.drag(index(&view, &refs), 40.0, 0.0);
+        assert_ne!(ends(&view), before);
         let _ = fs::remove_dir_all(&scratch.dir);
     }
 

@@ -11,8 +11,12 @@
 //! folders keep to columns of their own. A cycle (an app reading its own
 //! output) is broken where a depth-first walk first comes back on itself,
 //! and the rest is laid out as usual.
+//!
+//! A folder inside another on the graph is joined to it by a containment
+//! line ([`containment`]), which the layering never sees: only wires place
+//! nodes, so the columns are the same with the lines or without.
 
-use crate::graph::{Graph, Port, Side};
+use crate::graph::{Graph, Inside, Port, Side};
 
 /// A node's size, the same for apps and folders.
 pub const NODE_WIDTH: f32 = 184.0;
@@ -216,6 +220,83 @@ fn controls(from: Point, to: Point) -> [Point; 4] {
     [from, Point { x: from.x + pull, y: from.y }, Point { x: to.x - pull, y: to.y }, to]
 }
 
+/// A containment line's dots, along it: 2px drawn in every 6px, in the
+/// graph's pixels, so they scale with the zoom as a wire's bends do.
+const DOT: f32 = 2.0;
+const DOT_PITCH: f32 = 6.0;
+/// A skipped child's line is broken at the parent's end: it stops this far
+/// short of the parent's box, at a bar across it this long, so skipped and
+/// read can be told apart without hovering.
+const BREAK: f32 = 8.0;
+const BAR: f32 = 8.0;
+
+/// The middle of a node whose top left is at `node`.
+fn middle(node: Point) -> Point {
+    Point { x: node.x + NODE_WIDTH / 2.0, y: node.y + NODE_HEIGHT / 2.0 }
+}
+
+/// Where the straight line from `from`, a node's middle, toward `toward`
+/// leaves that node's box; None if `toward` is inside the box.
+fn leaving(from: Point, toward: Point) -> Option<Point> {
+    let (dx, dy) = (toward.x - from.x, toward.y - from.y);
+    let across = |half: f32, d: f32| if d == 0.0 { f32::INFINITY } else { half / d.abs() };
+    let t = across(NODE_WIDTH / 2.0, dx).min(across(NODE_HEIGHT / 2.0, dy));
+    (t < 1.0).then_some(Point { x: from.x + t * dx, y: from.y + t * dy })
+}
+
+/// Where `inside`'s containment line runs, between its nodes' middles but
+/// only where no box covers it: from the parent's edge to the child's.
+/// None while the boxes overlap: there's nothing between them to draw.
+pub fn containment_ends(points: &[Point], inside: &Inside) -> Option<(Point, Point)> {
+    let (parent, child) = (middle(points[inside.parent]), middle(points[inside.child]));
+    let (from, to) = (leaving(parent, child)?, leaving(child, parent)?);
+    // Boxes that overlap with neither middle inside the other: the two
+    // edges cross over, and the line would run backwards.
+    let forwards = (to.x - from.x) * (child.x - parent.x) + (to.y - from.y) * (child.y - parent.y);
+    (forwards > 0.0).then_some((from, to))
+}
+
+/// `inside`'s containment line as drawn: a dotted hairline, straight from
+/// the parent's edge to the child's, broken and barred at the parent's end
+/// when the parent's readers skip the child. Boxed as a wire is, its
+/// commands relative to its box. None while the boxes overlap.
+pub fn containment(points: &[Point], inside: &Inside) -> Option<Curve> {
+    let (from, to) = containment_ends(points, inside)?;
+    let length = ((to.x - from.x).powi(2) + (to.y - from.y).powi(2)).sqrt();
+    let (ux, uy) = ((to.x - from.x) / length, (to.y - from.y) / length);
+    let along = |d: f32| Point { x: from.x + d * ux, y: from.y + d * uy };
+    let mut strokes = Vec::new();
+    let mut d = 0.0;
+    if inside.skipped {
+        let mark = along(BREAK);
+        let (px, py) = (-uy * BAR / 2.0, ux * BAR / 2.0);
+        strokes.push((Point { x: mark.x - px, y: mark.y - py }, Point { x: mark.x + px, y: mark.y + py }));
+        d = BREAK + DOT_PITCH / 2.0;
+    }
+    while d < length {
+        strokes.push((along(d), along((d + DOT).min(length))));
+        d += DOT_PITCH;
+    }
+    let ends = strokes.iter().flat_map(|&(a, b)| [a, b]);
+    let left = ends.clone().map(|p| p.x).fold(f32::INFINITY, f32::min) - 1.0;
+    let top = ends.clone().map(|p| p.y).fold(f32::INFINITY, f32::min) - 1.0;
+    let right = ends.clone().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max) + 1.0;
+    let bottom = ends.map(|p| p.y).fold(f32::NEG_INFINITY, f32::max) + 1.0;
+    let commands = strokes
+        .iter()
+        .map(|(a, b)| format!("M {:.1} {:.1} L {:.1} {:.1}", a.x - left, a.y - top, b.x - left, b.y - top))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(Curve { at: Point { x: left, y: top }, width: right - left, height: bottom - top, commands })
+}
+
+/// How far `at` is from `inside`'s containment line, in graph pixels, for
+/// hovering it; None while it isn't drawn.
+pub fn containment_distance(points: &[Point], inside: &Inside, at: Point) -> Option<f32> {
+    let (from, to) = containment_ends(points, inside)?;
+    Some(segment_distance(from, to, at))
+}
+
 /// How far a click may land from a wire, on the screen, and still pick it:
 /// a hairline is too thin to hit exactly.
 pub const WIRE_REACH: f32 = 6.0;
@@ -413,6 +494,40 @@ mod tests {
         let [start, _] = ends(&wire);
         let on = drawn(start.x, start.y, (wire.width, wire.height), (wire.width, wire.height), stroke, true);
         assert!(on.x - start.x > 20.0, "{on:?}");
+    }
+
+    #[test]
+    fn a_containment_line_runs_edge_to_edge_and_a_skipped_one_is_broken() {
+        // The parent above, the child below in the same column.
+        let points = [Point { x: 0.0, y: 0.0 }, Point { x: 0.0, y: 2.0 * ROW_PITCH }];
+        let read = Inside { child: 1, parent: 0, skipped: false, why: String::new() };
+        let (from, to) = containment_ends(&points, &read).expect("drawn");
+        assert_eq!(from, Point { x: NODE_WIDTH / 2.0, y: NODE_HEIGHT }, "the parent's bottom edge");
+        assert_eq!(to, Point { x: NODE_WIDTH / 2.0, y: 2.0 * ROW_PITCH }, "the child's top edge");
+        let line = containment(&points, &read).expect("drawn");
+        assert!(line.commands.starts_with("M 1.0 1.0 L 1.0 3.0"), "dotted from the parent's edge: {}", line.commands);
+        // Skipped: a bar across it, a break short of the parent's edge.
+        let skipped = Inside { skipped: true, why: "it is Promise's output".into(), ..read.clone() };
+        let line = containment(&points, &skipped).expect("drawn");
+        let bar = format!("M {:.1} 1.0 L 1.0 1.0 M {:.1} {:.1} ", BAR + 1.0, BAR / 2.0 + 1.0, DOT_PITCH / 2.0 + 1.0);
+        assert!(line.commands.starts_with(&bar), "the bar, then the dots after a break: {}", line.commands);
+        assert_eq!(line.at, Point { x: NODE_WIDTH / 2.0 - BAR / 2.0 - 1.0, y: NODE_HEIGHT + BREAK - 1.0 });
+        // Hovered along it, not off to the side.
+        let half = Point { x: NODE_WIDTH / 2.0 + 3.0, y: ROW_PITCH };
+        assert!(containment_distance(&points, &read, half).expect("drawn") < WIRE_REACH);
+        assert!(containment_distance(&points, &read, Point { x: 0.0, y: ROW_PITCH }).expect("drawn") > WIRE_REACH);
+        // Boxes overlapping: nothing between them to draw.
+        let over = [Point { x: 0.0, y: 0.0 }, Point { x: 20.0, y: 10.0 }];
+        assert!(containment(&over, &read).is_none());
+    }
+
+    #[test]
+    fn containment_lines_leave_the_layout_alone() {
+        let joined = entries(&[("z", Some("/h/Zyme"), "/h/Z"), ("promise", Some("/h/Zyme"), "/h/Zyme/Promise")]);
+        let graph = real(&joined, None);
+        assert_eq!(graph.inside.len(), 1);
+        let bare = Graph { inside: Vec::new(), ..graph.clone() };
+        assert_eq!(arrange(&graph), arrange(&bare));
     }
 
     #[test]

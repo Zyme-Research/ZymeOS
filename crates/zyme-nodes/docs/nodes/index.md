@@ -18,6 +18,7 @@ Nodes is a map: it shows where each app reads and saves, and lets you change tha
 - **Remove a wire** by clicking it (it turns dark) and pressing `Delete` or `Backspace`, or by right-clicking it and choosing **Remove wire**. The app is then unlinked: it has no folder for that, as if none had been chosen. Its port stays, so you can wire it again. An unlinked app says so when it needs the folder: Import has nothing to draw from, and Save opens in your Home folder. A faint wire (an app you haven't opened yet) can't be removed.
 - A wire that can't be made snaps back. Rewiring has no undo; just draw the wire again.
 - **Drag a node** to move it; Nodes remembers where you put it. **View ▸ Re-arrange** lays the graph out again.
+- **A folder inside another** is joined to it by a dotted line. An app reading the outer folder also reads the folders inside it, except any that is some app's output (and Z's shape library, and hidden folders): those are skipped, so an app never draws its own results back in. A skipped folder's line has a small bar and a break where it meets the outer folder. Hover the line, or either folder, and the line at the bottom says which: "Inside ~/Zyme, and read with it", or "Inside ~/Zyme, but skipped: it is Promise's output". Only folders already on the graph are joined, and a folder reached through a link counts as a different folder.
 - **Double-click a folder** to open it in [Files](files).
 - Changes made elsewhere, in an app's settings or in Files' **Use as input for**, show within a second.
 

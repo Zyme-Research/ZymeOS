@@ -15,7 +15,10 @@
 // A double-click on empty space, its right-click menu or the toolbar's Add
 // folder… asks Rust to add a folder there (Files' picker chooses it); an
 // added folder no wire uses has a right-click menu of its own, Remove from
-// Nodes.
+// Nodes. A folder inside another on the graph is joined to it by a dotted
+// containment line under the wires, broken and barred at the parent's end
+// when the parent's readers skip it; hovering it, or either folder, puts
+// what it does on the status line.
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
@@ -48,6 +51,9 @@ export struct NodeView {
     // (alarm border, and the wire snaps back if let go of).
     takes: bool,
     refuses: bool,
+    // A folder inside another, or holding one: what that does, for the
+    // status line while it's hovered ("Inside ~/Zyme, and read with it").
+    inside: string,
 }
 
 // A wire: a cubic from port to port, as path commands inside its own box,
@@ -65,6 +71,17 @@ export struct WireView {
     replaced: bool,
     // Picked by a click, to be removed: in ink.
     selected: bool,
+}
+
+// A containment line: dotted, straight, as path commands inside its own
+// box, in the graph's coordinates. Not a wire: it can't be picked or
+// dragged, and has no ports. Empty commands while its boxes overlap.
+export struct LineView {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    commands: string,
 }
 
 // A port: a small hollow circle on a node's edge, and a hit target of its
@@ -139,6 +156,8 @@ component NodeBox inherits Rectangle {
     callback port-released();
     // A port hovered says what it does; "" when the pointer leaves it.
     callback port-hovered(says: string);
+    // The node itself hovered, or left.
+    callback node-hovered(on: bool);
     // The middle button, pressed on the node or a port: the view pans.
     callback hand-down(x: length, y: length);
     callback hand-moved(x: length, y: length);
@@ -156,6 +175,7 @@ component NodeBox inherits Rectangle {
     // Moving the node moves this too, so each report is the step since the last.
     touch := TouchArea {
         mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        changed has-hover => { root.node-hovered(self.has-hover); }
         moved => {
             if self.pressed {
                 root.dragged(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
@@ -269,6 +289,7 @@ export component App inherits AppWindow {
 
     in property <[NodeView]> nodes;
     in property <[WireView]> wires;
+    in property <[LineView]> lines;
     // The wire being drawn by hand, port to pointer: none, or one.
     in property <[WireView]> flight;
     // A wire let go of over empty space asks its new folder's name, in a
@@ -281,6 +302,10 @@ export component App inherits AppWindow {
     // a port hovered says what it does instead, unless a wire is in flight.
     in property <string> status;
     property <string> hovered;
+    // The node under the pointer (-1 for none), whose containment lines
+    // the status line says, and what the line under the pointer says.
+    property <int> hovered-node: -1;
+    property <string> line-says;
     in property <length> node-width;
     in property <length> node-height;
     // The camera, kept by Rust: screen pixels per graph pixel, where the
@@ -333,6 +358,8 @@ export component App inherits AppWindow {
     // wire is under it, picking it, to open its menu.
     callback canvas-clicked(x: float, y: float);
     callback wire-menu(x: float, y: float) -> bool;
+    // What the containment line at (x, y) in the canvas says, or "".
+    callback line-at(x: float, y: float) -> string;
     // Delete, Backspace or Remove wire; Escape lets the picked wire go.
     callback remove-wire();
     callback deselect();
@@ -553,10 +580,39 @@ export component App inherits AppWindow {
                         moved => {
                             root.hand-moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                         }
+                        // Hovering empty space: a containment line under
+                        // the pointer says what it does.
+                        changed mouse-x => { root.line-says = root.line-at(self.mouse-x / 1px, self.mouse-y / 1px); }
+                        changed mouse-y => { root.line-says = root.line-at(self.mouse-x / 1px, self.mouse-y / 1px); }
+                        changed has-hover => {
+                            if !self.has-hover {
+                                root.line-says = "";
+                            }
+                        }
                         scroll-event(event) => {
                             root.wheel(self.mouse-x / 1px, self.mouse-y / 1px, event.delta-x / 1px, event.delta-y / 1px, event.modifiers.control, event.modifiers.shift);
                             accept
                         }
+                    }
+
+                    // Under the wires, boxed and fitted as they are (below)
+                    // for the same reason ([272]): a dotted hairline in the
+                    // line colour, its dots and the skipped bar in its
+                    // commands.
+                    for line in root.lines: Path {
+                        visible: line.commands != "";
+                        x: root.pan-x + line.x * root.zoom - Theme.hairline / 2;
+                        y: root.pan-y + line.y * root.zoom - Theme.hairline / 2;
+                        width: line.width * root.zoom + Theme.hairline;
+                        height: line.height * root.zoom + Theme.hairline;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: line.width / 1px;
+                        viewbox-height: line.height / 1px;
+                        fit: fill;
+                        commands: line.commands;
+                        stroke: Theme.line;
+                        stroke-width: Theme.hairline;
                     }
 
                     // In the graph's coordinates inside their boxes; the
@@ -607,6 +663,13 @@ export component App inherits AppWindow {
                         port-moved(dx, dy) => { root.wire-moved(dx, dy); }
                         port-released => { root.wire-dropped(); }
                         port-hovered(says) => { root.hovered = says; }
+                        node-hovered(on) => {
+                            if on {
+                                root.hovered-node = index;
+                            } else if root.hovered-node == index {
+                                root.hovered-node = -1;
+                            }
+                        }
                         hand-down(x, y) => { root.hand-down(x, y); }
                         hand-moved(x, y) => { root.hand-moved(x, y); }
                         hand-up => { root.hand-up(); }
@@ -667,7 +730,14 @@ export component App inherits AppWindow {
                 padding-left: 16px;
                 padding-right: 16px;
                 Text {
-                    text: root.flight.length > 0 || root.hovered == "" ? root.status : root.hovered;
+                    // A wire in flight says what it would do; else a port
+                    // hovered, a folder's containment, a containment line
+                    // under the pointer, then what was last done.
+                    text: root.flight.length > 0 ? root.status
+                        : root.hovered != "" ? root.hovered
+                        : root.hovered-node >= 0 && root.nodes[root.hovered-node].inside != "" ? root.nodes[root.hovered-node].inside
+                        : root.line-says != "" ? root.line-says
+                        : root.status;
                     font-size: Theme.text-xs;
                     color: Theme.muted;
                     vertical-alignment: center;

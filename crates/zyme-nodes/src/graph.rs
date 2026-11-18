@@ -31,6 +31,17 @@
 //! where a wire happens to end, so a wire drawn by hand starts from one
 //! (`crate::wiring`): a wire knows which app and which of its folders
 //! ([`Role`]) it stands for, which is all `zyme_io::Watch::set` needs.
+//!
+//! Folders nest, and nesting changes what an app reads ([281]): an input is
+//! read with its subfolders, except any the walk leaves out
+//! (`zyme_io::Config::skipped`: every app's output and Z's shape library,
+//! and a dot folder, as `zyme_io::images` walks). So a folder on the graph
+//! that lies inside another folder on it is joined to its nearest such
+//! parent ([`Inside`]), saying whether the parent's readers draw its
+//! pictures or skip them. That's not a wire: nothing is written by it, and
+//! it has no ports. Only folders already on the graph are joined; paths are
+//! compared as `io.json` writes them, so a folder reached by two spellings
+//! (a symlink) is two nodes and not joined.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -114,11 +125,50 @@ impl Wire {
     }
 }
 
+/// A folder node inside another folder node: a containment line from the
+/// child to its nearest parent on the graph, never a wire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inside {
+    pub child: usize,
+    pub parent: usize,
+    /// The parent's readers leave the child's pictures out.
+    pub skipped: bool,
+    /// Why, as the line says it ("it is Promise's output"); empty when
+    /// it's read with its parent.
+    pub why: String,
+}
+
+impl Inside {
+    /// What the line says, hovered or the child hovered: "Inside ~/Zyme,
+    /// and read with it", or "Inside ~/Zyme, but skipped: it is Promise's
+    /// output".
+    pub fn says(&self, graph: &Graph) -> String {
+        self.line(graph, "Inside")
+    }
+
+    /// The same from the parent's side, naming the child: "~/Zyme/Promise
+    /// is inside ~/Zyme, but skipped: …".
+    fn held(&self, graph: &Graph) -> String {
+        self.line(graph, &format!("{} is inside", graph.nodes[self.child].detail))
+    }
+
+    fn line(&self, graph: &Graph, lead: &str) -> String {
+        let parent = &graph.nodes[self.parent].detail;
+        if self.skipped {
+            format!("{lead} {parent}, but skipped: {}", self.why)
+        } else {
+            format!("{lead} {parent}, and read with it")
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Graph {
     /// Apps first, by slug, then folders, by path.
     pub nodes: Vec<Node>,
     pub wires: Vec<Wire>,
+    /// Each folder inside another on the graph, joined to its nearest.
+    pub inside: Vec<Inside>,
 }
 
 /// One app's folders as the graph draws them: its entry, or for a possible
@@ -221,7 +271,22 @@ impl Graph {
                 wires.push(wire(node, index[output.as_path()], Role::Output));
             }
         }
-        Graph { nodes, wires }
+        // What an input walk leaves out, as `Config::skipped` has it: the
+        // real apps' outputs (a possible app's isn't in io.json yet) and
+        // the shape library.
+        let outputs: Vec<(&str, &Path)> =
+            entries.iter().filter_map(|(slug, folders)| Some((slug.as_str(), folders.output.as_deref()?))).collect();
+        let shapes = config.home().join(zyme_io::SHAPES);
+        let inside = nesting(&nodes, &outputs, &shapes, home);
+        Graph { nodes, wires, inside }
+    }
+
+    /// What hovering node `index` says: its own containment line, then
+    /// each of the folders inside it, naming them; "" for none.
+    pub fn hover(&self, index: usize) -> String {
+        let own = self.inside.iter().filter(|inside| inside.child == index).map(|inside| inside.says(self));
+        let held = self.inside.iter().filter(|inside| inside.parent == index).map(|inside| inside.held(self));
+        own.chain(held).collect::<Vec<_>>().join("; ")
     }
 
     /// Whether a wire starts or ends at `port`: one that doesn't is drawn
@@ -237,6 +302,60 @@ impl Graph {
             NodeKey::App(_) => false,
         })
     }
+}
+
+/// Every folder node lying inside another, joined to the nearest (the
+/// longest path that holds it), and whether the walk from there skips it.
+fn nesting(nodes: &[Node], outputs: &[(&str, &Path)], shapes: &Path, home: Option<&Path>) -> Vec<Inside> {
+    let folders: Vec<(usize, &Path)> = nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, node)| match &node.key {
+            NodeKey::Folder(path) => Some((index, path.as_path())),
+            NodeKey::App(_) => None,
+        })
+        .collect();
+    folders
+        .iter()
+        .filter_map(|&(child, path)| {
+            let (parent, holder) = folders
+                .iter()
+                .filter(|(_, holder)| *holder != path && path.starts_with(holder))
+                .max_by_key(|(_, holder)| holder.components().count())?;
+            let why = skipped_by(holder, path, outputs, shapes, home);
+            Some(Inside { child, parent: *parent, skipped: why.is_some(), why: why.unwrap_or_default() })
+        })
+        .collect()
+}
+
+/// Why a walk of `parent` leaves `child` out, or None if it reads it: the
+/// first folder on the way down (the child included) that is hidden, an
+/// app's output or the shape library, as `zyme_io::images` checks them.
+fn skipped_by(
+    parent: &Path,
+    child: &Path,
+    outputs: &[(&str, &Path)],
+    shapes: &Path,
+    home: Option<&Path>,
+) -> Option<String> {
+    let mut at = parent.to_path_buf();
+    for part in child.strip_prefix(parent).ok()?.components() {
+        at.push(part);
+        let owners: Vec<String> =
+            outputs.iter().filter(|(_, output)| *output == at).map(|(slug, _)| app_name(slug)).collect();
+        let reason = if part.as_os_str().to_string_lossy().starts_with('.') {
+            "hidden".to_owned()
+        } else if !owners.is_empty() {
+            format!("{}'s output", owners.join("'s and "))
+        } else if at == shapes {
+            "Z's shape library".to_owned()
+        } else {
+            continue;
+        };
+        let what = if at == child { "it".to_owned() } else { pretty(&at, home) };
+        return Some(format!("{what} is {reason}"));
+    }
+    None
 }
 
 /// An app's name from its slug, as Files' menus show it: `promise`
@@ -448,6 +567,77 @@ pub(crate) mod tests {
         );
         assert!(node.missing && !node.possible, "not on disk: an alarm, as a real app's folder");
         assert_eq!(graph.wires.len(), 2);
+    }
+
+    /// Each containment as "child in parent", by path, and what it says.
+    fn nested(graph: &Graph) -> Vec<(String, String)> {
+        let path = |index: usize| graph.nodes[index].detail.clone();
+        graph
+            .inside
+            .iter()
+            .map(|inside| (format!("{} in {}", path(inside.child), path(inside.parent)), inside.says(graph)))
+            .collect()
+    }
+
+    #[test]
+    fn a_folder_is_joined_to_its_nearest_parent_on_the_graph() {
+        // Three nested: ~/Zyme, ~/Zyme/a, ~/Zyme/a/b; and ~/Zyme2 beside,
+        // which only shares a prefix of letters, not a folder.
+        let joined = entries(&[("z", Some("/h/Zyme"), "/h/Z")]);
+        let added = [Path::new("/h/Zyme/a"), Path::new("/h/Zyme/a/b"), Path::new("/h/Zyme2")];
+        let graph = Graph::new(&joined, &[], &config("/h"), added, Some(Path::new("/h")));
+        assert_eq!(
+            nested(&graph),
+            [
+                ("~/Zyme/a in ~/Zyme".to_owned(), "Inside ~/Zyme, and read with it".to_owned()),
+                ("~/Zyme/a/b in ~/Zyme/a".to_owned(), "Inside ~/Zyme/a, and read with it".to_owned()),
+            ],
+            "b to a, its nearest, not to ~/Zyme"
+        );
+        assert!(graph.inside.iter().all(|inside| !inside.skipped));
+        // The middle one says both its own line and the one it holds.
+        let a = find(&graph, &NodeKey::Folder("/h/Zyme/a".into())).expect("a");
+        assert_eq!(graph.hover(a), "Inside ~/Zyme, and read with it; ~/Zyme/a/b is inside ~/Zyme/a, and read with it");
+        let z = find(&graph, &NodeKey::Folder("/h/Z".into())).expect("~/Z");
+        assert_eq!(graph.hover(z), "", "nothing holds it and it holds nothing");
+    }
+
+    #[test]
+    fn an_apps_output_inside_an_input_is_skipped() {
+        // Z reads ~/Zyme, Promise saves into ~/Zyme/Promise.
+        let joined = entries(&[("z", Some("/h/Zyme"), "/h/Z"), ("promise", Some("/h/Zyme"), "/h/Zyme/Promise")]);
+        let added = [Path::new("/h/Zyme/refs"), Path::new("/h/Zyme/shapes"), Path::new("/h/Zyme/.cache/x")];
+        let graph = Graph::new(&joined, &[], &config("/h"), added, Some(Path::new("/h")));
+        assert_eq!(
+            nested(&graph),
+            [
+                (
+                    "~/Zyme/.cache/x in ~/Zyme".to_owned(),
+                    "Inside ~/Zyme, but skipped: ~/Zyme/.cache is hidden".to_owned()
+                ),
+                (
+                    "~/Zyme/Promise in ~/Zyme".to_owned(),
+                    "Inside ~/Zyme, but skipped: it is Promise's output".to_owned()
+                ),
+                ("~/Zyme/refs in ~/Zyme".to_owned(), "Inside ~/Zyme, and read with it".to_owned()),
+                (
+                    "~/Zyme/shapes in ~/Zyme".to_owned(),
+                    "Inside ~/Zyme, but skipped: it is Z's shape library".to_owned()
+                ),
+            ]
+        );
+        let skipped: Vec<bool> = graph.inside.iter().map(|inside| inside.skipped).collect();
+        assert_eq!(skipped, [true, true, false, true]);
+        // An output two apps share names both.
+        let shared = entries(&[("z", Some("/h/Zyme"), "/h/Zyme/out"), ("promise", None, "/h/Zyme/out")]);
+        let graph = real(&shared, Some(Path::new("/h")));
+        assert_eq!(nested(&graph)[0].1, "Inside ~/Zyme, but skipped: it is Promise's and Z's output");
+    }
+
+    #[test]
+    fn unrelated_folders_have_no_line() {
+        let graph = real(&entries(&[("promise", Some("/h/Zyme"), "/h/Promise"), ("z", Some("/in"), "/h/Z")]), None);
+        assert!(graph.inside.is_empty(), "{:?}", graph.inside);
     }
 
     #[test]

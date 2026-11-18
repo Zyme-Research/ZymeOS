@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [281] #481 — Nodes: show when one folder sits inside another, and whether it is read or skipped (2026-11-17)
+What: A folder node inside another folder node is joined to its nearest parent on the graph by a dotted containment line (not a wire, under the wires, layout untouched), barred and broken at the parent's end when the parent's readers skip it; hovering the line or either folder says "Inside ~/Zyme, and read with it" or "…but skipped: it is Promise's output". zyme-nodes 0.11.0. Closes #481.
+Where: fix/281-nodes-containment
+Choices:
+- The skipped mark: the line stops 8px short of the parent's box at an 8px bar across it; a read child's dots run right up to the edge. Dots are 2px every 6px in the graph's pixels, drawn as `M … L …` strokes in one boxed, `fill`-fitted `Path` as a wire is ([272]); the line runs straight between the boxes' middles, only between their edges, and isn't drawn while the boxes overlap.
+- The hover is the status line, as [269]'s ports use: the child (and the line, within a wire's 6 screen pixels, measured in Rust from the canvas's hover position) says the spec's line; the parent says each folder inside it named ("~/Zyme/Promise is inside ~/Zyme, but skipped: …"), joined by semicolons. A port's words, then a folder's, then a line's, win over the last status.
+- Skipped follows the walk exactly: the first folder on the way down (child included) that is a real app's output in `io.json`, `~/Zyme/shapes`, or a dot folder; a folder between the two is named ("~/Zyme/.cache is hidden"), a shared output names both apps. A possible app's default output isn't skipped, as `Config::skipped` doesn't skip it.
+- Nesting is `Path::starts_with` on the paths as written, so it's by component (`~/Zyme2` isn't inside `~/Zyme`); the messages are built in `graph.rs` from the nodes' `~` paths, so the model carries them and tests need no window.
+Files: crates/zyme-nodes/{src/{graph,layout,main}.rs,ui/app.slint,docs/nodes/index.md,Cargo.toml}, Cargo.lock, apps/nodes.md, components.md
+
 ## [280] #480 — Impress: the showing, stars, results and the next round (2026-11-17)
 What: Impress's end of a round: each picture full-window on every machine in the host's order, nameless, 1–5 stars by click or keys (none for your own), the results ranked with the winner and yours marked, the winner kept in every player's output folder, the host's Next round and End, and a wins tally in the results and the lobby. zyme-impress 0.4.0. Closes #480.
 Where: feature/280-impress-showing
