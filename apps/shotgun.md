@@ -5,7 +5,7 @@ priority: unranked
 constraint: chance
 platforms: linux, mac, windows
 connects: [io, file-format, app-template, files]
-updated: 2026-11-03
+updated: 2026-11-17
 ---
 
 # Shotgun
@@ -28,6 +28,7 @@ updated: 2026-11-03
 - **Export:** every crop resampled to one square size (512, 1024 or 2048; default 1024) and written as a PNG straight into its output folder (`zyme-io`, `~/Shotgun` by default), named from the source and the blast so they sort together.
 - **Seeded:** one seed per blast lays the holes on screen and the crops exported, so the export is exactly what's shown.
 - **Crops record their lineage in the folder's sidecar** *(3 November 2026, [114], #175; it was "no lineage for now")*. Crops stay plain PNGs; Export adds a `derived` entry per crop to the output folder's `.zyme-library.json`, `{"from": <the picture shot>, "how": "zyme-shotgun crop <x>,<y> <side>px"}` (`core/file-format.md` §2), so Files' lineage leads from a crop back to its picture. A record that can't be written is said in the status line; the crops are there.
+- **Headless with `--run`** *(17 November 2026, [274], #474)*. `zyme-shotgun --run <file|folder|->` blasts every picture given (a folder's as `zyme_io::images` walks it, `-` the paths on stdin, one a line) and exports its crops with no window and no Slint started, in Matte's shape (`src/run.rs`). Every setting the window has is a flag with the window's default and limits (`--count` 1–64, `--min`/`--max` 2–100 % of the short side, `--size` 512/1024/2048, `--aim <x%>,<y%>` and `--choke` 0–1), and `--seed` repeats a blast exactly; without it each picture takes a fresh seed, said on stderr. `--out` or the output `io.json` has, read and never written. Each crop's path goes to stdout, one a line, so it pipes into `zyme-matte --run -`; lineage as Export records it. Exits 0, 1 if any picture failed (the rest still run), 2 on a usage error. *The terminal half of Relay (#84), with nothing run automatically.*
 - **Plain Slint, on its Qt backend** (every app's since #176; winit before). The picture is a Slint `Image` and the holes rectangles over it; there's nothing to paint, so no `zyme-canvas` (`CONTEXT.md` §4.5).
 
 ## 3. Leaning
@@ -61,6 +62,7 @@ updated: 2026-11-03
 - **Loading:** read on a thread of its own, a `.zyme` flattened with `zyme_format::flatten`; one at a time. A new picture takes a new seed and isn't fired yet.
 - **Export** runs on a thread of its own and writes `<source>-<YYYYMMDD-HHMMSS>-NN.png` (UTC, NN from 01) into the output folder as `io.json` names it, making it again if it's gone. A stamp already taken there (two exports in one second) becomes `<stamp>-2`, so nothing is overwritten.
 - **Tested without a window** (`src/tests.rs`): holes always fit at every size, aim and choke; the seed lays the same blast and settings re-lay it; aiming clusters and choke tightens it; crops are exactly what each hole covers; Import draws a `.zyme` from its input and flattens it; Export writes exactly the blast on screen, sorted, at the chosen size, into `~/Shotgun`.
+- **Headless** (0.6.0, [274]): `--run` as §2 has it, tested without a window: the parse and the limits, `io.json` read and never written, and a run over a file (four 512 px crops, the same four again from `--seed 7`), a folder (its own output inside it left out) and stdin (a bad line fails, the rest run).
 - **Gaps:** no drag-in (the Qt backend could take drops since #176, but nothing does yet; §4); no lineage (§2); the window hasn't been driven by hand yet.
 
 ## 8. Connects to

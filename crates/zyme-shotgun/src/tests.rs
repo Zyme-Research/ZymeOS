@@ -240,3 +240,146 @@ fn a_file_that_wont_read_says_so() {
     assert!(studio.source.is_none());
     assert!(studio.status.starts_with("Couldn't read at-all"), "{}", studio.status);
 }
+
+/// Parses `args` as the command line.
+fn parse(args: &[&str]) -> Result<Option<run::Options>, String> {
+    run::parse(args.iter().map(|arg| (*arg).to_owned()))
+}
+
+#[test]
+fn the_command_line_takes_the_windows_settings() {
+    let options = parse(&["--run", "in"]).expect("parsed").expect("options");
+    assert_eq!(
+        options,
+        run::Options { from: "in".into(), out: None, blast: Aim::default(), aim: None, size: 1024, seed: None },
+        "the window's defaults"
+    );
+    let options = parse(&[
+        "--run", "-", "--out", "o", "--count", "4", "--min", "5%", "--max", "60", "--size", "512", "--aim", "25,75",
+        "--choke", "0.9", "--seed", "7",
+    ])
+    .expect("parsed")
+    .expect("options");
+    assert_eq!(options.from, Path::new(run::STDIN));
+    assert_eq!(options.out.as_deref(), Some(Path::new("o")));
+    assert_eq!(
+        options.blast,
+        Aim { count: 4, min_size: 5.0, max_size: 60.0, at: None, choke: 0.9 },
+        "the aim's point waits for the picture"
+    );
+    assert_eq!((options.aim, options.size, options.seed), (Some((25.0, 75.0)), 512, Some(7)));
+    assert_eq!(options.aim(400, 200).at, Some((100.0, 150.0)), "percent of the picture's width and height");
+    assert_eq!(parse(&["--help"]), Ok(None));
+    assert_eq!(parse(&["--run", "in", "-h"]), Ok(None));
+    for bad in [&[][..], &["--run"], &["in"], &["--run", "in", "--bogus"], &["--run", "in", "--count"]] {
+        assert!(parse(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn the_command_line_keeps_to_the_windows_limits() {
+    let refused = |flag: &str, value: &str| parse(&["--run", "in", flag, value]).is_err();
+    for (flag, good, bad) in [
+        ("--count", &["1", "64"][..], &["0", "65", "4.5", "x", "-1"][..]),
+        ("--min", &["2", "100", "12.5"], &["1.9", "101", "x"]),
+        ("--max", &["2", "100%"], &["0", "200"]),
+        ("--size", &["512", "1024", "2048"], &["256", "1000", "4096"]),
+        ("--choke", &["0", "1", "0.25"], &["-0.1", "1.1"]),
+        ("--aim", &["0,0", "100,100", "50.5,3"], &["50", "101,0", "0,-1", "a,b", "1,2,3"]),
+        ("--seed", &["0", "18446744073709551615"], &["-1", "1.5", "seven"]),
+    ] {
+        for value in good {
+            assert!(!refused(flag, value), "{flag} {value}");
+        }
+        for value in bad {
+            assert!(refused(flag, value), "{flag} {value}");
+        }
+    }
+}
+
+/// No `--out`: Shotgun's output as io.json has it, read and never written.
+#[test]
+fn a_run_writes_where_io_json_says_without_changing_it() {
+    let (config, dir) = scratch("run-output");
+    assert_eq!(run::output(Some(Path::new("o")), None), Ok(PathBuf::from("o")), "--out wins");
+    assert!(run::output(None, None).is_err(), "no home folder: it says so");
+    assert_eq!(run::output(None, Some(&config)), Ok(dir.join("Shotgun")), "no entry yet: the default");
+    assert!(!config.file().exists(), "io.json isn't written");
+    config.join(SLUG, true).0.set_output(dir.join("blasts")).expect("set");
+    let before = std::fs::read(config.file()).expect("io.json");
+    assert_eq!(run::output(None, Some(&config)), Ok(dir.join("blasts")));
+    assert_eq!(std::fs::read(config.file()).expect("io.json"), before, "read, not written");
+    config.change(|entries| entries.get_mut(SLUG).expect("entry").output = None).expect("unlinked");
+    let home = std::env::home_dir().expect("a home");
+    assert_eq!(run::output(None, Some(&config)), Ok(home), "unlinked: Home, as Export");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The Done-when line, without a window: four 512 px crops, the same four
+/// again from the same seed, their paths printed; a folder and stdin.
+#[test]
+fn a_run_blasts_a_file_a_folder_and_stdin() {
+    let (_, dir) = scratch("run");
+    let picture = dir.join("picture.png");
+    gradient(640, 480).save(&picture).expect("a picture");
+    let out = dir.join("x");
+    let options = parse(&["--run", &picture.display().to_string(), "--count", "4", "--size", "512", "--seed", "7"])
+        .expect("parsed")
+        .expect("options");
+    let mut runs = Vec::new();
+    for _ in 0..2 {
+        let mut printed = Vec::new();
+        assert_eq!(run::run(&options, &out, &[], std::io::empty(), |file| printed.push(file.to_owned())), 0);
+        assert_eq!(printed.len(), 4);
+        let crops: Vec<RgbaImage> = printed.iter().map(|path| image::open(path).expect("png").to_rgba8()).collect();
+        assert!(crops.iter().all(|crop| crop.dimensions() == (512, 512)));
+        assert!(printed.iter().all(|path| path.starts_with(&out)));
+        runs.push((printed, crops));
+    }
+    assert_ne!(runs[0].0, runs[1].0, "nothing overwritten");
+    assert_eq!(runs[0].1, runs[1].1, "the seed repeats the blast");
+    let holes = fire(640, 480, &Aim { count: 4, ..Aim::default() }, 7);
+    assert_eq!(runs[0].1[0], blast::crop(&gradient(640, 480), holes[0], 512), "the window's blast from seed 7");
+    // Recorded as the window's Export records it.
+    let sidecar: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(out.join(zyme_io::LIBRARY_FILE)).expect("sidecar")).expect("json");
+    let name = runs[0].0[0].file_name().and_then(|n| n.to_str()).expect("name");
+    let hole = holes[0];
+    assert_eq!(
+        sidecar["derived"][name]["how"],
+        format!("zyme-shotgun crop {},{} {}px", hole.x, hole.y, hole.side).as_str()
+    );
+    assert_eq!(sidecar["derived"].as_object().map(serde_json::Map::len), Some(8));
+
+    // A folder, its own output (inside it) left out.
+    let folder = dir.join("in");
+    std::fs::create_dir_all(folder.join("sub")).expect("folders");
+    gradient(300, 200).save(folder.join("a.png")).expect("a picture");
+    gradient(200, 300).save(folder.join("sub/b.png")).expect("a picture");
+    let inside = folder.join("out");
+    let options = parse(&["--run", &folder.display().to_string(), "--count", "2", "--size", "512"])
+        .expect("parsed")
+        .expect("options");
+    let mut printed = Vec::new();
+    assert_eq!(run::run(&options, &inside, &[], std::io::empty(), |file| printed.push(file.to_owned())), 0);
+    assert_eq!(printed.len(), 4);
+    printed.clear();
+    assert_eq!(run::run(&options, &inside, &[], std::io::empty(), |file| printed.push(file.to_owned())), 0);
+    assert_eq!(printed.len(), 4, "its own crops aren't shot again");
+
+    // Stdin, one a line: a line that's no picture fails, the rest still run.
+    let options = parse(&["--run", "-", "--count", "1", "--size", "512"]).expect("parsed").expect("options");
+    let lines = format!("{}\n{}\r\n\n", picture.display(), dir.join("nowhere.png").display());
+    let mut printed = Vec::new();
+    let code =
+        run::run(&options, &dir.join("z"), &[], std::io::Cursor::new(lines), |file| printed.push(file.to_owned()));
+    assert_eq!((code, printed.len()), (1, 1));
+    // A file that won't read is a failure too; a --run that's neither file
+    // nor folder is a usage error.
+    std::fs::write(dir.join("broken.png"), b"not a png").expect("a file");
+    let broken = parse(&["--run", &dir.join("broken.png").display().to_string()]).expect("parsed").expect("options");
+    assert_eq!(run::run(&broken, &dir.join("z"), &[], std::io::empty(), |_| ()), 1);
+    let missing = parse(&["--run", &dir.join("nowhere").display().to_string()]).expect("parsed").expect("options");
+    assert_eq!(run::run(&missing, &dir.join("z"), &[], std::io::empty(), |_| ()), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}

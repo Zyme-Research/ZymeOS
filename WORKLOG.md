@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [274] #474 — Shotgun: run without the window, its parameters as flags (2026-11-17)
+What: `zyme-shotgun --run <file|folder|->` blasts every picture and exports its crops with no window and no Slint, in Matte's shape (`src/run.rs`); every window setting is a flag with its default and limits, `--seed` repeats a blast, each crop's path goes to stdout, `io.json` is only read. zyme-shotgun 0.6.0. Closes #474.
+Where: feature/274-shotgun-run
+Choices:
+- Flags named after the window's labels: `--min`/`--max` in percent of the short side (2–100, a trailing `%` allowed), `--choke` 0–1, and `--aim <x>,<y>` in percent of the picture's width and height (a pixel point wouldn't carry across a folder of different sizes). `--choke` without `--aim` does nothing, as in the window. A value out of range is a usage error (exit 2), not clamped.
+- `--seed n` lays every picture's blast from that one seed; without it each picture's fresh seed is printed on stderr (`zyme-shotgun: a.png: --seed N`) so a good blast can be repeated. Crops keep the window's names (`<source>-<stamp>-NN.png`), so a repeated run writes the same pixels under a new stamp, never overwriting.
+- No `--out`: Shotgun's output read from `io.json` without joining (no entry yet is `~/Shotgun`, made on write; unlinked is Home, as `export_folder`), so a run never writes `io.json`. Matte's run joins; it was left as is.
+- `inputs` and `listed` are copied from Matte's run rather than moved into `zyme-io`, to keep the issue to one crate. Matte's `--run` already prints its written paths one a line, so the two pipe with no change to Matte.
+- The window's `main` became `window()`; `main` returns an `ExitCode` and dispatches on any argument, as Matte's.
+Files: crates/zyme-shotgun/{src/{run,main,tests}.rs,docs/shotgun/index.md,Cargo.toml}, Cargo.lock, apps/shotgun.md, components.md
+
 ## [273] #473 — zyme-io: read and swap an app's folders from the terminal (2026-11-17)
 What: A `zyme-io` command (the zyme-io crate's binary, no window, no new dependencies) lists, gets, sets, unsets and resets each app's folders in `io.json` through `Watch`, as Files and Nodes write them, so open windows follow within a second. Packaged as `zyme-io` and in `zyme-desktop`'s depends. Closes #473.
 Where: fix/273-zyme-io-command

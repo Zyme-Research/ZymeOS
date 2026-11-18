@@ -14,11 +14,17 @@
 //!
 //! The picture is a plain Slint `Image` with the holes as rectangles over
 //! it: there's nothing to paint, so it doesn't need `zyme-canvas`.
+//!
+//! With arguments it's headless (`run`, `zyme-shotgun --run <file|folder|->`
+//! and the window's settings as flags) and never starts Slint: the window's
+//! code is linked in but sits idle, as Matte's does under `--run`.
 
 mod blast;
+mod run;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -534,7 +540,22 @@ fn change(app: &App, studio: &Rc<RefCell<Studio>>, act: fn(&mut Studio) -> bool)
     }
 }
 
-fn main() -> Result<(), slint::PlatformError> {
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        return run::headless(args);
+    }
+    match window() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("zyme-shotgun: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// No arguments: the window.
+fn window() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
     // The theme, before the window shows and whenever Settings changes it
