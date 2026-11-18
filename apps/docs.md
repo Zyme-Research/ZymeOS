@@ -61,7 +61,7 @@ updated: 2026-11-17
 **Built 17 November 2026** (`crates/zyme-docs/` 0.1.0, `zyme-app` 0.29.0; #444):
 
 - **The window:** the list grouped by app with FIND, the page beside it, links followed, a line when an entry isn't there.
-- **The pages:** Brush Designer, Docs, Files, Install Zyme OS, Look, Matte, Nodes, Promise, Settings, Shotgun, Terminal, Viz, Write, Z and Zyme Hello.
+- **The pages:** Brush Designer, Docs, Files, Install Zyme OS, Look, Matte, Nodes, Promise, Settings, Shotgun, Terminal, Viz, Write, Z and Zyme Hello. **Command line** (`shell/command-line`, [275]) is the system's page for the terminal: the three ways to chain tools (Files and the apps' settings, Nodes, the terminal), `zyme-io`, each tool's `--run` line and two worked examples, linked from the desktop's page. An app whose flags are for people (Matte, Shotgun, Look) lists them under **From the command line** on its own page; flags that are plumbing between apps (`zyme-files --pick`, `zyme-look --order`, Settings') aren't listed.
 - **Tested** (`src/tests.rs`, `zyme-app`'s `docs`): ids (a group alone, `.md` dropped, nothing that climbs out); a page cut into blocks and its title; entries found in two roots, the first winning, grouped and filtered; opening at an entry, following a link, a web link going nowhere; an unknown entry and a path that climbs out opening the list with the line; every app with a start-menu `.desktop` having a page; every shipped page read whole, its links all there.
 - **Gaps:** not yet seen on the reference machine or a booted image; cargo-deb's handling of the `docs/<group>/*` asset lines not yet seen in a `zbuild` run.
 

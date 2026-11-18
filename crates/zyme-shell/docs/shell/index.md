@@ -9,6 +9,7 @@ Right-click any piece of it and choose **Show documentation** to read about that
 - [The top bar](shell/top-bar): the [workspaces](shell/workspaces), the battery and the clock.
 - [The taskbar](shell/taskbar): the apps with open windows.
 - [The start menu](shell/start-menu): every app, and Sleep, Power off and Restart.
+- [The command line](shell/command-line): the tools driven from a Terminal, and chaining them.
 
 ## The wallpaper
 

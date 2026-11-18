@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [275] #475 — Docs: a Command line page, and each tool's flags on its own page (2026-11-17)
+What: A Docs page "Command line" (`shell/command-line`): the three ways to chain tools (Files and settings, Nodes, the terminal), `zyme-io`'s commands, each tool's `--run` line, and two worked examples, both run as written. Look's `--fullscreen` moved under the same "From the command line" heading Matte and Shotgun use. No behaviour changes. Closes #475.
+Where: fix/275-docs-command-line
+Choices:
+- In the `shell` group (the system's own pages, "The desktop"), id `shell/command-line`, shipped by `zyme-shell`'s existing `docs/shell/*` asset line; linked from `shell/index`'s pieces and from Matte's and Shotgun's command-line sections.
+- The heading stays "From the command line", as Matte and Shotgun already had it; Look gains it with its usage line (`zyme-look [--fullscreen] [<picture>]`), `--order` left out as plumbing.
+- The page lists Shotgun's `--run` line shortened (`...`) and points to the tool's page for every flag, so the flags live in one place.
+- The loop example uses Shotgun (no model needed) with `--count` left at its default; the `zyme-io set` version ends with `zyme-io reset shotgun` so the folders end at their defaults.
+- Examples run on the host's debug build against a scratch HOME and XDG_CONFIG_HOME (Matte's model from the real cache), not in the VM.
+Files: crates/zyme-shell/docs/shell/{command-line,index}.md, crates/zyme-{look,matte,shotgun}/docs/*/index.md, apps/docs.md, core/shell.md
+
 ## [274] #474 — Shotgun: run without the window, its parameters as flags (2026-11-17)
 What: `zyme-shotgun --run <file|folder|->` blasts every picture and exports its crops with no window and no Slint, in Matte's shape (`src/run.rs`); every window setting is a flag with its default and limits, `--seed` repeats a blast, each crop's path goes to stdout, `io.json` is only read. zyme-shotgun 0.6.0. Closes #474.
 Where: feature/274-shotgun-run

@@ -25,7 +25,7 @@ Matte also cuts without a window, for scripts:
 zyme-matte --run <file|folder|-> [--out <folder> | --library <name>] [--mask] [--no-trim]
 ```
 
-`-` reads file and folder names from standard input, one a line.
+`-` reads file and folder names from standard input, one a line. Each cutout's path is printed on its own line. [Command line](shell/command-line) shows how to chain Matte with the other tools.
 
 ## Keys
 

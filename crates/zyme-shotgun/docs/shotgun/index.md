@@ -32,6 +32,8 @@ Each flag is one of the window's settings, with the same default: **Count** (1â€
 zyme-shotgun --run picture.png --count 4 | zyme-matte --run -
 ```
 
+[Command line](shell/command-line) has more ways to chain the tools.
+
 ## Keys
 
 - `I` imports a picture at random.
