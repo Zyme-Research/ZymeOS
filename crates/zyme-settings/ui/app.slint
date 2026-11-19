@@ -903,6 +903,10 @@ export component App inherits AppWindow {
     in property <bool> transparency-blur-shown;
     in property <bool> transparency-blur;
     callback transparency-blur-set(on: bool);
+    // And whether Zyme's apps draw their own title bars ([317]): off until
+    // switched on; a window takes it as it opens.
+    in property <bool> title-bars-own;
+    callback title-bars-own-set(on: bool);
     // "fill", "fit", "centre" or "tile".
     callback background-fit-chosen(name: string);
     // A colour typed or picked (Rust takes it if it's one).
@@ -1810,6 +1814,20 @@ export component App inherits AppWindow {
                             label: "WINDOWS BLUR";
                             OnOff { on: root.transparency-blur; toggled(on) => { root.transparency-blur-set(on); } }
                         }
+                        // Zyme's apps draw their own title bars ([317]),
+                        // beside the blur switches; off until switched on.
+                        ControlRow {
+                            label: "OWN TITLE BARS";
+                            OnOff { on: root.title-bars-own; toggled(on) => { root.title-bars-own-set(on); } }
+                        }
+                        Text {
+                            min-height: 22px;
+                            text: "Zyme's apps draw their title bars themselves, in the theme. A window keeps the bar it opened with until it's opened again.";
+                            font-size: Theme.text-sm;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
                     }
                 }
             }
@@ -2143,7 +2161,7 @@ export component App inherits AppWindow {
     // narrow for it.
     if root.pull-tip != "": Rectangle {
         x: clamp(root.pull-tip-x, 0, max(root.width - self.width, 0));
-        y: clamp(root.pull-tip-y, 0, max(root.height - self.height, 0));
+        y: clamp(root.pull-tip-y - root.bar-height, 0, max(root.height - root.bar-height - self.height, 0));
         width: min(pull-tip-text.preferred-width + 16px, root.width - 16px);
         height: pull-tip-text.preferred-height + 10px;
         background: Theme.ground;

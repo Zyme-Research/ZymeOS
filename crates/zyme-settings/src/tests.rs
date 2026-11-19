@@ -1464,6 +1464,54 @@ mod background {
     }
 
     #[test]
+    fn the_own_title_bars_switch_is_off_until_set_and_tells_the_apps_and_wayfire() {
+        use i_slint_backend_testing::ElementHandle;
+        use zyme_settings::title_bars::{self, TitleBars};
+        let scratch = Scratch::new("title-bars");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        let stored = || -> TitleBars { scratch.store().read().expect("read").area(title_bars::AREA) };
+        let base = include_str!("../../zyme-session/wayfire.ini");
+        let ini = || zyme_settings::wayfire::generate(base, &scratch.store().read().unwrap_or_default());
+        let decoration = |ini: &str| {
+            let start = ini.find("\n[decoration]\n").expect("the base's [decoration]");
+            let end = ini[start + 1..].find("\n[").map_or(ini.len(), |end| start + 1 + end);
+            ini[start..end].to_owned()
+        };
+        assert!(!app.get_title_bars_own(), "nothing saved: off");
+        assert!(!scratch.store().file().exists(), "opening the page writes nothing");
+        let off = decoration(&ini());
+
+        app.invoke_title_bars_own_set(true);
+        assert!(app.get_title_bars_own());
+        assert!(stored().own());
+        assert_eq!(Page::new(Some(scratch.store())).title_bars, stored(), "it reads back as written");
+        // What every app reads as its window opens.
+        assert!(zyme_app::title_bar::stored(scratch.store().file()), "the field zyme_app reads");
+        // What the session makes of it: Wayfire's bar off for Zyme's apps.
+        let on = decoration(&ini());
+        assert!(on.contains(&format!("\nignore_views = {}\n", title_bars::ignore_views())), "{on}");
+
+        app.invoke_title_bars_own_set(false);
+        assert!(!app.get_title_bars_own());
+        assert!(!stored().own());
+        assert!(!zyme_app::title_bar::stored(scratch.store().file()));
+        assert_eq!(decoration(&ini()), off, "off: Wayfire's bar for every window, as before");
+
+        let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
+        app.show().expect("show");
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+        ElementHandle::find_by_element_id(&app, "App::background-scroll")
+            .next()
+            .expect("the page")
+            .scroll(0.0, -1000.0);
+        assert!(ElementHandle::find_by_accessible_label(&app, "OWN TITLE BARS").next().is_some());
+        app.hide().expect("hide");
+        fits_page(&app, "background");
+    }
+
+    #[test]
     fn the_bars_blur_switch_is_off_until_set_and_keeps_the_rest() {
         use i_slint_backend_testing::ElementHandle;
         use zyme_settings::transparency::{self, Transparency};
@@ -2706,7 +2754,7 @@ mod keys {
         send(WindowEvent::KeyReleased { text: Key::Meta.into() });
         assert_eq!(app.get_capturing(), "");
         assert_eq!(stored(&scratch).binds.get("terminal").map(String::as_str), Some("<super> KEY_ENTER"));
-        assert!(scratch.ini().contains("\nbinding_terminal = <super> KEY_ENTER\ncommand_terminal = foot\n"));
+        assert!(scratch.ini().contains("\nbinding_terminal = <super> KEY_ENTER\ncommand_terminal = zyme-terminal\n"));
         app.hide().expect("hide");
         fits_page(&app, "keys");
     }

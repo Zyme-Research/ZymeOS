@@ -12,11 +12,13 @@
 //! solid down to half, over the wallpaper; under the bars' slider a Blur
 //! switch ([304]) that frosts the wallpaper behind them, and in the Linux
 //! session one under the windows' ([305]) that frosts what shows through
-//! them.
+//! them; and OWN TITLE BARS ([317]), Zyme's apps drawing their title bars
+//! themselves, which a window takes as it opens.
 //!
-//! Each change is written to `settings.json`'s `"background"`, `"theme"`
-//! or `"transparency"` area at once (`zyme_settings::background`,
-//! `zyme_settings::theme`, `zyme_settings::transparency`), read
+//! Each change is written to `settings.json`'s `"background"`, `"theme"`,
+//! `"transparency"` or `"title_bars"` area at once (`zyme_settings::background`,
+//! `zyme_settings::theme`, `zyme_settings::transparency`,
+//! `zyme_settings::title_bars`), read
 //! afresh so a hand edit isn't lost; `zyme-shell` follows the file and
 //! redraws, every app follows the theme and the windows' opacity, and
 //! Settings' own window takes both at once. Choosing
@@ -35,6 +37,7 @@ use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecM
 use zyme_settings::Store;
 use zyme_settings::background::{AREA, Background, Fit, Kind, LogoLook, LogoSize, Rgb, hex, parse_hex};
 use zyme_settings::theme::{self, CUSTOM, CUSTOM_INDEX, THEMES, Theme};
+use zyme_settings::title_bars::{self, TitleBars};
 use zyme_settings::transparency::{self, Transparency};
 
 use crate::{App, RecentPicture, Swatch, ThemeChoice};
@@ -54,6 +57,7 @@ pub struct Page {
     pub background: Background,
     pub theme: Theme,
     pub transparency: Transparency,
+    pub title_bars: TitleBars,
     /// A change that couldn't be written; "" for none.
     pub notice: String,
 }
@@ -68,6 +72,7 @@ impl Page {
             background: settings.area(AREA),
             theme: Theme::read(&settings),
             transparency: Transparency::read(&settings),
+            title_bars: TitleBars::read(&settings),
             notice: String::new(),
         }
     }
@@ -222,6 +227,19 @@ impl Page {
         Ok(())
     }
 
+    /// Whether Zyme's apps draw their own title bars ([317]): each app's
+    /// window takes it as it opens, and the session's follower makes
+    /// `wayfire.ini` again, Wayfire's bar off for them.
+    pub fn own_title_bars(&mut self, on: bool) -> io::Result<()> {
+        let set = |bars: &mut TitleBars| bars.set_own(on);
+        if self.store.is_none() {
+            set(&mut self.title_bars);
+        } else if let Some(bars) = self.write(title_bars::AREA, "title bars", set)? {
+            self.title_bars = bars;
+        }
+        Ok(())
+    }
+
     /// A picture again, by its place among the recent ones.
     pub fn recent(&mut self, index: usize) -> io::Result<()> {
         let Some(path) = self.background.recent.get(index).cloned() else { return Ok(()) };
@@ -348,6 +366,7 @@ pub fn show(app: &App, page: &Page, thumbs: &Thumbs) {
     app.set_transparency_windows(f32::from(page.transparency.windows()));
     app.set_transparency_blur_shown(BLUR_HERE);
     app.set_transparency_blur(page.transparency.blur());
+    app.set_title_bars_own(page.title_bars.own());
     // And its windows' opacity at once, where a window can be see-through.
     if zyme_app::transparency::SEE_THROUGH {
         app.global::<crate::Theme>().set_windows_opacity(page.transparency.windows_alpha());
@@ -454,6 +473,10 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>) {
     app.on_transparency_blur_set({
         let change = Rc::clone(&change);
         move |on| change(&|page| page.blur(on))
+    });
+    app.on_title_bars_own_set({
+        let change = Rc::clone(&change);
+        move |on| change(&|page| page.own_title_bars(on))
     });
     app.on_background_recent({
         let change = Rc::clone(&change);

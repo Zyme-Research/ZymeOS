@@ -1,0 +1,237 @@
+// Terminal's window: the grid the emulator keeps (`alacritty_terminal`),
+// drawn as Slint elements, one row of runs a line (`apps/terminal.md`,
+// "Drawing the grid"). Rust builds the runs and sets only the lines that
+// changed; everything here is placing and painting them, and handing keys,
+// the pointer and the wheel back.
+import { Theme, AppWindow } from "@zyme/theme.slint";
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
+
+// Neighbouring cells with one look: their text, where they start, how many
+// cells they cover and how they're painted. `fg-theme` and `bg-theme` say
+// whose colour: 0 the run's own (`fg`, `bg`), 1 the theme's ink, 2 its
+// ground, 3 none (the window's own ground shows, see-through or not), so a
+// new theme repaints the defaults live.
+export struct Run {
+    column: int,
+    cells: int,
+    text: string,
+    fg: color,
+    fg-theme: int,
+    bg: color,
+    bg-theme: int,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strike: bool,
+    dim: bool,
+}
+
+// One line of the screen.
+export struct GridLine {
+    runs: [Run],
+}
+
+// The modifiers held with a key, a click or the wheel.
+export struct Held {
+    shift: bool,
+    control: bool,
+    alt: bool,
+    meta: bool,
+}
+
+// What the pointer did: `kind` 0 a press, 1 a release, 2 a move, 3 lost
+// (another took it); `button` 0 left, 1 middle, 2 right, -1 none or another.
+export struct Pointer {
+    kind: int,
+    button: int,
+    held: Held,
+}
+
+export component App inherits AppWindow {
+    // The screen, top line first.
+    in property <[GridLine]> lines;
+    // The cursor where the runs don't draw it (a focused block cursor is
+    // its cell inverted, in the runs): 0 none, 1 a bar, 2 a line under the
+    // cell, 3 a box.
+    in property <int> cursor-line;
+    in property <int> cursor-column;
+    in property <int> cursor-mark;
+    // The type: JetBrains Mono, as foot's 10.5 pt was at 96 dpi; Ctrl+= and
+    // Ctrl+- change it.
+    in-out property <length> font-size: 14px;
+    // A cell: a digit's advance (the face is monospaced) and a line's height.
+    out property <length> cell-width: measure.preferred-width / 10;
+    out property <length> cell-height: measure.preferred-height;
+    // The room the grid has, for the emulator's size.
+    out property <length> grid-width: grid.width;
+    out property <length> grid-height: grid.height;
+    // Whether the grid has the keyboard (the cursor is a box without it).
+    out property <bool> focused: keys.has-focus;
+
+    // The emulator has something: Rust looks at its inbox and redraws.
+    callback wake();
+    // The room, the type or the focus changed.
+    callback resized();
+    callback focus-changed();
+    // A key's text (`Key`'s private-use characters for the special keys),
+    // accepted when it was sent or acted on.
+    callback key(string, Held) -> bool;
+    // The pointer, at a point in the grid's coordinates.
+    callback pointer(Pointer, length, length);
+    callback double-clicked(length, length);
+    // The wheel's movement (up positive), accepted when it did something.
+    callback wheel(length, Held, length, length) -> bool;
+    // The shell's title (OSC 0, 2), or Terminal.
+    in property <string> heading: "Terminal";
+
+    // The clipboard, through a text field nobody sees: Slint's only way to
+    // it (`copy`, `paste`), the same on every backend.
+    public function copy-text(text: string) {
+        board.text = text;
+        board.select-all();
+        board.copy();
+        board.text = "";
+    }
+    public function paste-text() -> string {
+        board.text = "";
+        board.paste();
+        return board.text;
+    }
+
+    pure function paint(own: color, theme: int) -> color {
+        theme == 1 ? Theme.ink : theme == 2 ? Theme.ground : theme == 3 ? transparent : own
+    }
+
+    title: root.heading;
+    // 100 × 30 cells, as foot opened.
+    preferred-width: 100 * root.cell-width + 24px;
+    preferred-height: 30 * root.cell-height + 24px;
+
+    measure := Text {
+        visible: false;
+        text: "0000000000";
+        font-family: Theme.mono;
+        font-size: root.font-size;
+    }
+
+    // The window is built from layouts, so its minimum size is what they
+    // need and it stops there (`core/app-feel.md` §3.15): 20 × 4 cells
+    // here, which no shell is comfortable in but nothing is cut off at.
+    VerticalLayout {
+        padding: 12px;
+
+        grid := Rectangle {
+            min-width: 20 * root.cell-width;
+            min-height: 4 * root.cell-height;
+            clip: true;
+            changed width => { root.resized(); }
+            changed height => { root.resized(); }
+
+            keys := FocusScope {
+                init => { self.focus(); }
+                changed has-focus => { root.focus-changed(); }
+                key-pressed(event) => {
+                    if root.key(event.text, {
+                        shift: event.modifiers.shift,
+                        control: event.modifiers.control,
+                        alt: event.modifiers.alt,
+                        meta: event.modifiers.meta,
+                    }) {
+                        return accept;
+                    }
+                    reject
+                }
+
+                for line[index] in root.lines: Rectangle {
+                    y: index * root.cell-height;
+                    height: root.cell-height;
+
+                    for run in line.runs: Rectangle {
+                        x: run.column * root.cell-width;
+                        width: run.cells * root.cell-width;
+                        background: root.paint(run.bg, run.bg-theme);
+
+                        Text {
+                            x: 0;
+                            // A cell's room to spare, so a glyph a hair
+                            // wider than its cell isn't cut.
+                            width: parent.width + root.cell-width;
+                            text: run.text;
+                            font-family: Theme.mono;
+                            font-size: root.font-size;
+                            font-weight: run.bold ? 700 : 400;
+                            font-italic: run.italic;
+                            color: run.dim ? root.paint(run.fg, run.fg-theme).with-alpha(0.6) : root.paint(run.fg, run.fg-theme);
+                            vertical-alignment: center;
+                            wrap: no-wrap;
+                        }
+
+                        if run.underline: Rectangle {
+                            y: parent.height - 2px;
+                            height: 1px;
+                            background: root.paint(run.fg, run.fg-theme);
+                        }
+                        if run.strike: Rectangle {
+                            y: parent.height / 2;
+                            height: 1px;
+                            background: root.paint(run.fg, run.fg-theme);
+                        }
+                    }
+                }
+
+                if root.cursor-mark != 0: Rectangle {
+                    x: root.cursor-column * root.cell-width;
+                    y: root.cursor-line * root.cell-height + (root.cursor-mark == 2 ? root.cell-height - 2px : 0);
+                    width: root.cursor-mark == 1 ? 2px : root.cell-width;
+                    height: root.cursor-mark == 2 ? 2px : root.cell-height;
+                    background: root.cursor-mark == 3 ? transparent : Theme.ink;
+                    border-width: root.cursor-mark == 3 ? Theme.hairline : 0;
+                    border-color: Theme.ink;
+                }
+
+                TouchArea {
+                    mouse-cursor: text;
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.down {
+                            keys.focus();
+                        }
+                        root.pointer({
+                            kind: event.kind == PointerEventKind.down ? 0
+                                : event.kind == PointerEventKind.up ? 1
+                                : event.kind == PointerEventKind.move ? 2 : 3,
+                            button: event.button == PointerEventButton.left ? 0
+                                : event.button == PointerEventButton.middle ? 1
+                                : event.button == PointerEventButton.right ? 2 : -1,
+                            held: {
+                                shift: event.modifiers.shift,
+                                control: event.modifiers.control,
+                                alt: event.modifiers.alt,
+                                meta: event.modifiers.meta,
+                            },
+                        }, self.mouse-x, self.mouse-y);
+                    }
+                    double-clicked => { root.double-clicked(self.mouse-x, self.mouse-y); }
+                    scroll-event(event) => {
+                        if root.wheel(event.delta-y, {
+                            shift: event.modifiers.shift,
+                            control: event.modifiers.control,
+                            alt: event.modifiers.alt,
+                            meta: event.modifiers.meta,
+                        }, self.mouse-x, self.mouse-y) {
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+            }
+
+            board := TextInput {
+                width: 0;
+                height: 0;
+                visible: false;
+                single-line: false;
+            }
+        }
+    }
+}

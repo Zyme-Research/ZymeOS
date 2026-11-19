@@ -11,7 +11,9 @@
 //! (`CanvasView`, filled through its `CanvasState` by
 //! `zyme_canvas::canvas_glue!`). The Rust side is
 //! [`init`] and the theme it reads ([`ground`], [`theme`]), the windows'
-//! transparency ([`transparency`]), and [`pick_file`],
+//! transparency ([`transparency`]), the title bar an app draws for itself
+//! while Settings' switch says so ([`title_bar`], put on each window by
+//! [`theme::follow`]), and [`pick_file`],
 //! [`pick_folder`] (or [`pick_folder_in`] a given folder) and [`save_file`], which open Zyme's file browser
 //! (`zyme-files`) to choose, and [`docs`], which finds documentation pages
 //! and opens Docs at one ([`docs::show`]). For an app's tests, behind the
@@ -118,6 +120,10 @@
 //! // From the slot: flyout.open(slot.absolute-position.x + slot.width + 4px, slot.absolute-position.y);
 //! ```
 
+// The `cpp!` macro walks its C++ a token at a time (`title_bar`'s filter),
+// past the default 128; Slint's Qt backend raises it the same way.
+#![recursion_limit = "512"]
+
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -132,6 +138,7 @@ mod qt;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod theme;
+pub mod title_bar;
 pub mod transparency;
 
 pub use theme::ground;

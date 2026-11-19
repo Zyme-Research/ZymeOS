@@ -1,4 +1,4 @@
-# zyme-tools: foot's shell is a non-login bash, which reads ~/.bashrc but not
+# zyme-tools: Terminal's shell is a non-login bash, which reads ~/.bashrc but not
 # /etc/profile.d. ~/.bashrc loads bash-completion, and bash-completion reads
 # this directory, so the set-up rides in here (zyme-tools.sh guards itself).
 [ -r /etc/profile.d/zyme-tools.sh ] && . /etc/profile.d/zyme-tools.sh

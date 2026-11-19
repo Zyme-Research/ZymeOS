@@ -12,6 +12,45 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [316] #556 — Terminal: Zyme's own terminal in Slint on alacritty_terminal, replacing foot (19 November 2026)
+
+**What:** `zyme-terminal` is now a Slint `AppWindow` app (0.2.0): `alacritty_terminal` 0.26 does the emulation, PTY and history, and the crate draws the grid as runs of text in the theme's ground and ink and foot's 16 greys. It handles 256 colours and truecolor, the alternate screen, mouse reporting, resizing, wheel scrollback, mouse selection and Ctrl+Shift+C/V. foot's package (`build/meta/zyme-terminal/`) is gone, Super+T runs `zyme-terminal`, and Wayfire's bar is no longer kept on it. **Not seen in a booted session:** the `zvm` done criteria are owed (`apps/terminal.md` §6).
+
+**Where:** burn/2026-11-19-slint-chrome via PR #568
+
+**Choices:**
+- **The grid is Slint elements, one row of runs per line.** Neighbouring cells with the same look share one `Text`, blank stretches cost nothing, and only changed rows are set. A glyph JetBrains Mono lacks (braille, CJK) gets its own run, so a fallback font can't shift the columns. Measured with the new `--bench`: a full-screen paint takes 15 ms for a log, 20 ms for btop and 133 ms for the worst case (a colour per cell). A flood runs at about 50 MB/s. Painting into an image is the recorded next step if the VM lags.
+- **`TERM=xterm-256color`, with xterm's key encoding.** Backspace sends DEL. Alt sends a leading Escape. Super's combos send nothing. Kitty keyboard protocol is off. The terminal keeps foot's own keys (Shift+PgUp/PgDn, Ctrl+Shift+N, Ctrl+= / - / 0). The wheel moves three lines a notch and sends arrows on the alternate screen.
+- **The clipboard goes through a hidden `TextInput`** (`copy()`/`paste()`), because that is Slint's only public route to it. The cursor is a block, not blinking. It becomes a box only when the grid itself loses the keyboard, because Slint exposes no window-activation state.
+- **`--bench`, `--screenshot FILE [--after S]` and `-e COMMAND` were added** (`src/bench.rs`), following Z's `--bench` and Gallery's `--screenshot`. They work offscreen, so the VM and the Surface can produce their own numbers.
+- **Outside the footprint:** `crates/zyme-session/wayfire.ini`'s `command_terminal` changes from bare `foot` to `zyme-terminal` (zyme-session 0.16.0). `apps/settings.md` gets two stale lines fixed. `zyme-tools`' two comments and the `zbuild` comment no longer name foot. Versions: zyme-settings goes to 0.26.0. `zyme-desktop` stays at 0.16.0 because its package list is unchanged. zyme-terminal is 0.2.0, above foot's package 0.1.3.
+
+**Files:**
+- `crates/zyme-terminal/` (new): `src/{main,screen,palette,keys,mouse,session,bench,tests}.rs`, `ui/app.slint`, `zyme-terminal.desktop`, `docs/terminal/index.md` (moved from the foot package, rewritten), `Cargo.toml`, `build.rs`
+- `build/meta/zyme-terminal/` (removed), `build/meta/zyme-desktop/DEBIAN/control` (description), `build/meta/zyme-tools/etc/…` (comments), `build/zbuild` (comment)
+- `crates/zyme-settings/src/title_bars.rs`, `src/tests.rs`, `Cargo.toml` (0.26.0); `crates/zyme-session/wayfire.ini`
+- `apps/terminal.md` (new), `core/distro.md`, `core/title-bar.md`, `apps/settings.md`, `components.md`, `decisions-log.md`, `Cargo.lock`
+
+## [317] #557 — App: Zyme apps draw their own title bar in Slint, behind a switch; Wayfire's bar off for them (19 November 2026)
+
+**What:** `@zyme`'s `AppWindow` draws the title bar itself when Settings ▸ Background & Themes' new OWN TITLE BARS switch is on (`"title_bars": {"apps_draw": true}`, off by default): title and minimise/maximise/close in the desktop language, washed while unfocused, a 1px border, moved through Slint's `WindowMoveArea`, resized from a 4px margin through a few lines of C++ calling `QWindow::startSystemResize`; the generated `wayfire.ini` then sets `[decoration] ignore_views` for Zyme's apps. **Not seen in a booted session:** tested headless, and Files opened once on a Hyprland host with the switch on (the bar drew: mono uppercase title, three flat glyphs); moving, resizing and the `zvm` checks are owed (`core/title-bar.md` §4, §7).
+
+**Where:** burn/2026-11-19-slint-chrome via PR #560
+
+**Choices:**
+- **No per-app code: `theme::follow` turns the bar on** as each window opens, and Rust reaches the window through a hidden `TouchArea`, `AppWindow`'s first (`pressed` = the bar is on, `has-hover` = the window has the focus, bound to Slint's own record via `i-slint-core`). A property nothing in the markup sets is folded into a constant (setting `no-frame` from Rust panicked "Constant property being changed"); a touch area's outputs never are. `i-slint-core` is now a normal dependency of `zyme-app`, not only `testing`'s.
+- **Resizing finds its window through Qt, not Slint:** one event filter on the application takes a left (or pen) press inside the margin of a frameless, non-maximised top-level window and calls `startSystemResize` on the window the press came to. Which edges a point is on is Rust (`title_bar::edges`, tested). On winit Slint's own `resize-border-width` does it.
+- **The bar is 20px** (what Wayfire's 4px border plus 16px title took), the title JetBrains Mono `text-xs` uppercase, buttons 28 × 20 with 10px glyphs; margin 4px, corners 12px; the sizes live in a `TitleBar` global in `theme.slint`. The app's elements sit under it via `@children` in a layout, so the bar counts in the minimum, and `assert_fits_at_minimum` now checks every window with the bar and without.
+- **`ignore_views` excludes the strays with Zyme ids:** `app_id contains "zyme-" & !(app_id is "zyme-gallery" | app_id is "zyme-orb" | app_id is "zyme-terminal")`, since the spec's plain `contains "zyme-"` would have left Gallery, Orb and the terminal with no bar at all. The base `wayfire.ini` gains `ignore_views = none` (so `zyme-session` 0.15.0).
+- **Edits outside `zyme-app`:** an app's coordinates now start under the bar, so the four hover tips placed at a window coordinate subtract `root.bar-height` (Files, Settings, Z, Promise), and Z's and Promise's brush-list limits too. Slint resolves `parent` where it's written, so an app's top-level element sized `parent.width/height` gets the whole window: Files' main `keys` FocusScope now takes its size by default (its minimum test caught it, 3px cut off with the bar on); the menus and pickers sized so stay, centred on the app's room, noted as open in the piece file.
+
+**Files:**
+- `crates/zyme-app/`: `ui/theme.slint` (`AppWindow`, `TitleBarRow`, `TitleButton`, `TitleBar`), `src/title_bar.rs` (new), `src/theme.rs`, `src/testing.rs`, `src/lib.rs`, `build.rs`, `Cargo.toml` (0.35.0)
+- `crates/zyme-settings/`: `src/title_bars.rs` (new), `src/wayfire.rs`, `src/background_page.rs`, `src/tests.rs`, `src/lib.rs`, `ui/app.slint`, `Cargo.toml` (0.25.0)
+- `crates/zyme-session/wayfire.ini`, `Cargo.toml` (0.15.0)
+- `crates/zyme-{files,z,promise}/ui/app.slint` (the hover tips; Files' `keys` size)
+- `core/title-bar.md` (new), `core/distro.md`, `decisions-log.md`, `components.md`, `Cargo.lock`
+
 ## [303] #520 — The other apps: each window stops at its minimum size, nothing cut off (2026-11-18)
 
 **What:** Look, Shotgun, Matte, Docs, Write, Nodes, Viz, Brush Designer, Hello, Impress and Settings each report a minimum from their layouts, and each crate's tests ask `zyme_app::testing::assert_fits_at_minimum` in every state that shows more (Impress on every screen and in each of the three toolsets, Settings on every page). The two hand-set minimums are gone (Settings' 520 × 320, Docs' 480 × 320), and what could outgrow a window now scrolls: Shotgun's and Matte's right columns, Write's tab bar, Brush Designer's BRUSHES, Impress's opening, lobby and tally.

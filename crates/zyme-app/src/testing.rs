@@ -55,6 +55,8 @@ use i_slint_core::lengths::{LogicalRect, LogicalSize as Size};
 use i_slint_core::window::WindowInner;
 use slint::{Brush, ComponentHandle, LogicalSize};
 
+use crate::title_bar;
+
 /// How far past the window's edge still counts as inside: under a pixel,
 /// which is the rounding of the minimum to the whole pixels a window has.
 const SLACK: f32 = 1.0;
@@ -134,23 +136,37 @@ pub fn outside_at_minimum(app: &impl ComponentHandle) -> Vec<Outside> {
 }
 
 /// Fails unless the window has a minimum size and, sized to it, paints
-/// nothing outside itself ([`outside_at_minimum`]). The window is left at its
-/// minimum size.
+/// nothing outside itself ([`outside_at_minimum`]), both as it is and with
+/// Zyme's own title bar switched the other way ([`title_bar`], [317]), so
+/// the bar's height is counted in every app's minimum whichever way
+/// Settings has it. The window is left as it was, at its minimum size.
 ///
 /// Call it on a window made on Slint's testing backend, once for each state
 /// that shows more (the module's example).
 #[track_caller]
-pub fn assert_fits_at_minimum(app: &impl ComponentHandle) {
+pub fn assert_fits_at_minimum(app: &(impl ComponentHandle + 'static)) {
+    let bar = title_bar::shown(app);
+    assert_fits(app, bar);
+    title_bar::show(app, !bar);
+    assert_fits(app, !bar);
+    title_bar::show(app, bar);
+    app.window().set_size(minimum_size(app));
+}
+
+/// [`assert_fits_at_minimum`] as the window is now, with or without the bar.
+#[track_caller]
+fn assert_fits(app: &(impl ComponentHandle + 'static), bar: bool) {
+    let with = if bar { ", with Zyme's title bar" } else { "" };
     let LogicalSize { width, height } = minimum_size(app);
     assert!(
         width >= 1.0 && height >= 1.0,
-        "the window reports no minimum size ({width} × {height}), so it can be dragged smaller than its contents: \
-         build its root from layouts, on AppWindow"
+        "the window reports no minimum size{with} ({width} × {height}), so it can be dragged smaller than its \
+         contents: build its root from layouts, on AppWindow"
     );
     let outside: Vec<String> = outside_at_minimum(app).iter().map(|outside| format!("  {outside}")).collect();
     assert!(
         outside.is_empty(),
-        "at its minimum size, {width} × {height}, the window cuts off:\n{}\n\
+        "at its minimum size{with}, {width} × {height}, the window cuts off:\n{}\n\
          Put each in the window's layouts, or in something that scrolls, so the minimum takes it in.",
         outside.join("\n")
     );
@@ -235,6 +251,8 @@ fn named(item: &ItemRc, what: String) -> String {
 mod tests {
     use slint::ComponentHandle;
 
+    use slint::LogicalSize;
+
     use super::{assert_fits_at_minimum, minimum_size, outside_at_minimum};
 
     slint::slint! {
@@ -303,6 +321,21 @@ mod tests {
             VerticalLayout {
                 Rectangle { min-width: 50px; min-height: 20px; background: #333; }
             }
+        }
+
+        // A layout, something sized by default, and an overlay sized to
+        // `parent` as a menu is.
+        export component Overlaid inherits AppWindow {
+            out property <length> filler-y: filler.absolute-position.y;
+            out property <length> filler-height: filler.height;
+            out property <length> overlay-y: overlay.absolute-position.y;
+            out property <length> overlay-height: overlay.height;
+            out property <length> app-height: root.bar-height;
+            VerticalLayout {
+                Rectangle { min-width: 300px; min-height: 200px; background: #333; }
+            }
+            filler := Rectangle { }
+            overlay := Rectangle { width: parent.width; height: parent.height; }
         }
 
         // The same as NoLayout, not on AppWindow: nothing holds it.
@@ -383,6 +416,55 @@ mod tests {
         let minimum = minimum_size(&app);
         assert_eq!((minimum.width, minimum.height), (240.0, 160.0));
         assert_fits_at_minimum(&app);
+    }
+
+    #[test]
+    fn the_title_bar_sits_over_the_app_and_counts_in_the_minimum() {
+        let app = window(Overlaid::new);
+        assert!(!crate::title_bar::shown(&app), "off until Settings says");
+        let without = minimum_size(&app);
+        assert_eq!((without.width, without.height), (300.0, 200.0));
+        assert_eq!(app.get_app_height(), 0.0);
+
+        crate::title_bar::show(&app, true);
+        assert!(crate::title_bar::shown(&app));
+        let with = minimum_size(&app);
+        assert_eq!((with.width, with.height), (300.0, 220.0), "the bar's 20px on top");
+        assert_eq!(app.get_app_height(), 20.0);
+        app.window().set_size(LogicalSize::new(400.0, 300.0));
+        assert_eq!(app.get_filler_y(), 20.0, "the app's own elements start under the bar");
+        assert_eq!(app.get_filler_height(), 280.0, "and fill what's left of the window");
+        // `parent` is resolved where it's written, so in an app's own
+        // top-level element it's the whole window: sized so, the overlay is
+        // centred on the app's room, the bar's height taller.
+        assert_eq!((app.get_overlay_y(), app.get_overlay_height()), (10.0, 300.0));
+        assert_fits_at_minimum(&app);
+        assert!(crate::title_bar::shown(&app), "left as it was");
+
+        crate::title_bar::show(&app, false);
+        assert_eq!(minimum_size(&app), without, "off again: as it was made");
+        assert_eq!(app.get_overlay_y(), 0.0);
+    }
+
+    #[test]
+    fn the_title_bar_follows_the_focus() {
+        use slint::platform::WindowEvent;
+        let app = window(Overlaid::new);
+        crate::title_bar::show(&app, true);
+        let focused = || crate::title_bar::with_state(&app, |state| state.has_hover()).expect("on AppWindow");
+        app.window().dispatch_event(WindowEvent::WindowActiveChanged(true));
+        assert!(focused());
+        app.window().dispatch_event(WindowEvent::WindowActiveChanged(false));
+        assert!(!focused(), "washed while another window has the focus");
+        app.window().dispatch_event(WindowEvent::WindowActiveChanged(true));
+        assert!(focused());
+    }
+
+    #[test]
+    fn a_window_not_on_app_window_is_left_alone() {
+        let app = window(Bare::new);
+        crate::title_bar::show(&app, true);
+        assert!(!crate::title_bar::shown(&app));
     }
 
     #[test]

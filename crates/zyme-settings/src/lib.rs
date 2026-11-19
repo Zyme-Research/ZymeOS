@@ -5,7 +5,8 @@
 //! follow have their own typed sections: [`displays`], [`input`], [`keys`],
 //! [`background`] (which `zyme-shell` draws), [`theme`] (the ground every
 //! Zyme window, the shell and the title bars take), [`transparency`] (how
-//! much of the desktop shows through the shell's bars), [`taskbar`] (the apps
+//! much of the desktop shows through the shell's bars), [`title_bars`]
+//! (whether Zyme's apps draw their own title bars, [317]), [`taskbar`] (the apps
 //! pinned to the shell's taskbar, which the shell writes and follows),
 //! [`pull`] (where Files' Pull fetches from, which Files reads), and
 //! [`gallery`] (Gallery's Quality, which Gallery follows: the one area that
@@ -26,6 +27,7 @@ pub mod pull;
 pub mod store;
 pub mod taskbar;
 pub mod theme;
+pub mod title_bars;
 pub mod transparency;
 pub mod wayfire;
 

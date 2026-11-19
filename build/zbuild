@@ -106,7 +106,7 @@ case "${1:-}" in
           cargo deb --locked --manifest-path "$manifest" --output dist/repo/ "${stamped[@]}"
         done
         # Packages with no code: a control file naming what to install, plus any
-        # files they ship (zyme-terminal: a launcher and a foot config).
+        # files they ship (zyme-tools: its shell set-up).
         for meta in build/meta/*/; do
           dpkg-deb --root-owner-group --build "$meta" dist/repo/
         done

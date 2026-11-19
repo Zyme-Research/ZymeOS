@@ -95,6 +95,106 @@ export global Theme {
     }
 }
 
+// One of the title bar's three buttons ([317]): a flat ink glyph (SVG path
+// commands in a 10 × 10 box), washed under the pointer, never red, green or
+// yellow.
+component TitleButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> name;
+    callback clicked();
+
+    width: TitleBar.button;
+    background: touch.has-hover ? Theme.wash : transparent;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+
+    Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        commands: root.glyph;
+        stroke: Theme.ink;
+        stroke-width: 1px;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// The title bar's sizes, which `zyme_app::title_bar` (Rust and its C++) uses
+// too: keep the two in step.
+export global TitleBar {
+    // The bar's height: what Wayfire's bar took above an app (`wayfire.ini`
+    // [decoration]: a 4px border over a 16px title), so an app sits where
+    // it sat.
+    out property <length> height: 20px;
+    // Each button's width; the buttons are the bar's height.
+    out property <length> button: 28px;
+    // The invisible resize margin inside each edge (`title_bar::MARGIN`),
+    // and how far along an edge a corner reaches from it
+    // (`title_bar::CORNER`).
+    out property <length> margin: 4px;
+    out property <length> corner: 12px;
+}
+
+// The bar a Zyme app draws for itself when Settings' switch says so ([317]):
+// the title, then minimise, maximise (restore while maximised) and close, in
+// Wayfire's `button_order`. Dragging it moves the window (`WindowMoveArea`,
+// which asks Qt to start the move); a double-click maximises and restores.
+// The focused window's bar is its ground, so it runs into the app beneath;
+// another's is washed, as Wayfire's `inactive_color` was.
+component TitleBarRow inherits Rectangle {
+    in property <string> title;
+    in property <bool> active;
+    in property <bool> maximized;
+    callback minimise();
+    callback maximise();
+    callback close();
+
+    height: TitleBar.height;
+    background: root.active ? transparent : Theme.wash;
+    accessible-role: none;
+
+    WindowMoveArea {
+        TouchArea {
+            double-clicked => { root.maximise(); }
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            Text {
+                text: root.title.to-uppercase();
+                color: root.active ? Theme.ink : Theme.muted;
+                font-family: Theme.mono;
+                font-size: Theme.text-xs;
+                letter-spacing: Theme.tracking-label;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0;
+            }
+            TitleButton {
+                name: "Minimise";
+                glyph: "M 1 5.5 L 9 5.5";
+                clicked => { root.minimise(); }
+            }
+            TitleButton {
+                name: root.maximized ? "Restore" : "Maximise";
+                glyph: root.maximized ? "M 1 3 L 7 3 L 7 9 L 1 9 Z M 3 3 L 3 1 L 9 1 L 9 7 L 7 7" : "M 1 1 L 9 1 L 9 9 L 1 9 Z";
+                clicked => { root.maximise(); }
+            }
+            TitleButton {
+                name: "Close";
+                glyph: "M 1 1 L 9 9 M 9 1 L 1 9";
+                clicked => { root.close(); }
+            }
+        }
+    }
+}
+
 // The base of every app window: the ground and the house font. An app's own
 // window is `export component MyApp inherits AppWindow { ... }`, and its main
 // .slint file exports `Theme` so Rust can set the theme's ground, and the
@@ -110,14 +210,98 @@ export global Theme {
 // layout that needs more wins; an app that sets `min-width` or `min-height`
 // itself replaces both, the layouts' and the floor's, so don't.
 // `zyme_app::testing::assert_fits_at_minimum` is the check.
+//
+// **The title bar** ([317], `core/title-bar.md`): while Settings ▸
+// Background & Themes' "Apps draw their own title bars" is on, the window is
+// frameless (`no-frame`, from `zyme_app::theme::follow` before the window
+// shows, never by an app) and draws `TitleBarRow` over the app, a 1px
+// border round it, and a resize margin inside each edge; off, none of it is
+// there and the app fills the window as it always did. The app's own
+// elements sit under the bar (`@children`, in a layout under it, so the bar
+// counts in the window's minimum). Their coordinates start under the bar:
+// something placed at a window coordinate (an `absolute-position`, as a
+// hover tip is) takes off `bar-height` first. `ZMenu` and the other
+// overlays in `@zyme/controls.slint` already work from their own place.
 export component AppWindow inherits Window {
     background: Theme.window-ground;
     default-font-family: Theme.sans;
     default-font-size: Theme.text-base;
 
+    // How far the app's own coordinates sit below the window's: the bar's
+    // height while it's drawn, else 0.
+    out property <length> bar-height: root.drawn ? TitleBar.height : 0;
+    // On winit (the fallback where Qt can't start) Slint resizes a
+    // frameless window from this margin itself; Qt ignores it.
+    resize-border-width: root.framed ? TitleBar.margin : 0;
+
+    // What `zyme_app::title_bar` tells the window, which no app sets and
+    // the markup has no name for: `pressed` is whether the bar is on (the
+    // switch, read as the window opens), `has-hover` whether the window has
+    // the focus (Slint's own record of it, bound). A hidden touch area,
+    // 0 × 0 and disabled, so nothing but Rust ever changes the two, and
+    // Slint can't fold them into constants as it does a property nothing in
+    // the markup sets. The window's first touch area: keep it first.
+    state := TouchArea {
+        width: 0;
+        height: 0;
+        enabled: false;
+    }
+
+    // Whether this window draws its own bar: on, and not full screen.
+    property <bool> drawn: state.pressed && !root.full-screen;
+    // The border and the resize margins: off while maximised, as Wayfire's.
+    property <bool> framed: root.drawn && !root.maximized;
+    // Frameless only while the bar is on, never by an app.
+    no-frame: state.pressed;
+
     Rectangle {
         min-width: 240px;
         min-height: 160px;
+    }
+
+    VerticalLayout {
+        if root.drawn: TitleBarRow {
+            title: root.title;
+            active: state.has-hover;
+            maximized: root.maximized;
+            minimise => {
+                // Set afresh: Wayland never says a window came back, so
+                // Slint may still think it's minimised.
+                root.minimized = false;
+                root.minimized = true;
+            }
+            maximise => { root.maximized = !root.maximized; }
+            close => { root.close(); }
+        }
+        Rectangle {
+            @children
+        }
+    }
+
+    // The border, over the app's edge pixel so the app keeps its
+    // coordinates across.
+    if root.framed: Rectangle {
+        border-width: Theme.hairline;
+        border-color: Theme.line;
+    }
+
+    // The resize margins: only the cursors are Slint's. A press in one is
+    // taken by `zyme_app::title_bar`'s Qt filter before Slint sees it, and
+    // Qt starts the resize from the matching edge.
+    if root.framed: Rectangle {
+        TouchArea { x: TitleBar.corner; width: parent.width - 2 * TitleBar.corner; height: TitleBar.margin; mouse-cursor: ns-resize; }
+        TouchArea { x: TitleBar.corner; y: parent.height - TitleBar.margin; width: parent.width - 2 * TitleBar.corner; height: TitleBar.margin; mouse-cursor: ns-resize; }
+        TouchArea { y: TitleBar.corner; width: TitleBar.margin; height: parent.height - 2 * TitleBar.corner; mouse-cursor: ew-resize; }
+        TouchArea { x: parent.width - TitleBar.margin; y: TitleBar.corner; width: TitleBar.margin; height: parent.height - 2 * TitleBar.corner; mouse-cursor: ew-resize; }
+        // The corners: an L along each edge, as far as `corner` from it.
+        TouchArea { width: TitleBar.corner; height: TitleBar.margin; mouse-cursor: nwse-resize; }
+        TouchArea { width: TitleBar.margin; height: TitleBar.corner; mouse-cursor: nwse-resize; }
+        TouchArea { x: parent.width - TitleBar.corner; width: TitleBar.corner; height: TitleBar.margin; mouse-cursor: nesw-resize; }
+        TouchArea { x: parent.width - TitleBar.margin; width: TitleBar.margin; height: TitleBar.corner; mouse-cursor: nesw-resize; }
+        TouchArea { y: parent.height - TitleBar.margin; width: TitleBar.corner; height: TitleBar.margin; mouse-cursor: nesw-resize; }
+        TouchArea { y: parent.height - TitleBar.corner; width: TitleBar.margin; height: TitleBar.corner; mouse-cursor: nesw-resize; }
+        TouchArea { x: parent.width - TitleBar.corner; y: parent.height - TitleBar.margin; width: TitleBar.corner; height: TitleBar.margin; mouse-cursor: nwse-resize; }
+        TouchArea { x: parent.width - TitleBar.margin; y: parent.height - TitleBar.corner; width: TitleBar.margin; height: TitleBar.corner; mouse-cursor: nwse-resize; }
     }
 }
 

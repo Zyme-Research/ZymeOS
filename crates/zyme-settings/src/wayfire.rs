@@ -11,12 +11,14 @@
 //!
 //! Each area contributes to an [`Overlay`]: **single keys** merged into a
 //! section (`[core] close_top_view`), or **whole sections** that replace the
-//! base's or are added (`[output:HDMI-A-1]`). Five areas do: `"displays"`,
+//! base's or are added (`[output:HDMI-A-1]`). Six areas do: `"displays"`,
 //! one whole `[output:NAME]` section per output (`crate::displays`);
 //! `"input"`, single `[input]` keys (`crate::input`); `"keys"`, the binds as
 //! single keys where Wayfire reads each (`[command] binding_start`,
 //! `[core] close_top_view`…) and `[place] mode` (`crate::keys`); `"theme"`,
-//! the title bars' colours and `[core] background_color` (`crate::theme`); and
+//! the title bars' colours and `[core] background_color` (`crate::theme`);
+//! `"title_bars"`, Wayfire's bar off for Zyme's apps while they draw their
+//! own (`[decoration] ignore_views`, `crate::title_bars`, [317]); and
 //! `"wayfire"`, the raw passthrough, `{"<section>": {"<key>": value}}`, key
 //! by key. A new area adds its own in [`Overlay::from_settings`].
 //!
@@ -44,6 +46,7 @@ use crate::input::Input;
 use crate::keys::Keys;
 use crate::store::{Follow, Settings, Stamp, Store};
 use crate::theme::Theme;
+use crate::title_bars::TitleBars;
 use crate::transparency::Transparency;
 
 /// The area whose section is laid over the ini as it stands.
@@ -94,6 +97,7 @@ impl Overlay {
         Input::read(settings).contribute(&mut overlay);
         Keys::read(settings).contribute(&mut overlay);
         Theme::read(settings).contribute(&mut overlay);
+        TitleBars::read(settings).contribute(&mut overlay);
         overlay.passthrough(settings);
         overlay
     }
@@ -522,6 +526,26 @@ mod tests {
         let blur = section(BASE, "blur");
         assert!(blur.contains("\nblur_by_default = app_id contains \"zyme-\"\n"), "{blur}");
         assert!(blur.contains("\nmethod = kawase\n"), "{blur}");
+    }
+
+    #[test]
+    fn the_own_title_bars_switch_turns_wayfires_bar_off_for_the_apps_only() {
+        let switched = |on: bool| {
+            let mut settings = Settings::default();
+            let mut bars = TitleBars::default();
+            bars.set_own(on);
+            settings.set_area(crate::title_bars::AREA, &bars).expect("serialise");
+            generate(BASE, &settings)
+        };
+        assert!(section(BASE, "decoration").contains("\nignore_views = none\n"), "the base: every window");
+        assert_eq!(switched(false), format!("{HEADER}{BASE}"), "off: the base, line for line");
+        let on = switched(true);
+        let line = format!("ignore_views = {}\n", crate::title_bars::ignore_views());
+        assert_eq!(on, format!("{HEADER}{}", BASE.replace("ignore_views = none\n", &line)), "on: that line alone");
+        assert!(
+            section(&on, "workarounds").contains("\nforce_preferred_decoration_mode = true\n"),
+            "every window is still told \"server\""
+        );
     }
 
     #[test]

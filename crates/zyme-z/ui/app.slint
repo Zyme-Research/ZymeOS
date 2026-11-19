@@ -1973,7 +1973,7 @@ export component App inherits AppWindow {
             tips: root.tips;
             menu-x: root.tips-x;
             menu-y: 44px + 41px + 4px;
-            list-limit: root.height - 44px - 41px - 160px;
+            list-limit: root.height - root.bar-height - 44px - 41px - 160px;
             closed => { root.tips-open = false; keys.focus(); }
             chosen(index) => {
                 root.tip-chosen(index);
@@ -2075,7 +2075,7 @@ export component App inherits AppWindow {
         // tool's line) wraps.
         if root.hover-name != "" && !root.keys-open: Rectangle {
             x: max(8px, min(root.hover-x, root.width - self.width - 8px));
-            y: root.hover-y;
+            y: root.hover-y - root.bar-height;
             width: min(tip-width.preferred-width, 480px) + 16px;
             height: tip.preferred-height + 10px;
             background: Theme.ground;

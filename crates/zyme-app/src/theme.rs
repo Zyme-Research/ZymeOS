@@ -156,11 +156,17 @@ pub fn follow<C: ComponentHandle + 'static>(window: &C, paint: impl Fn(&C, Color
 
 /// [`follow`], watching `file` instead of the user's `settings.json`: for a
 /// test, which mustn't touch the real one.
+///
+/// It also gives the window the title bar the file asks for
+/// ([`title_bar`](crate::title_bar)), once, before the window shows: every
+/// app calls this for its window, so every app gets the bar with no code of
+/// its own.
 pub fn follow_file<C: ComponentHandle + 'static>(
     window: &C,
     file: Option<PathBuf>,
     paint: impl Fn(&C, Color) + 'static,
 ) {
+    crate::title_bar::fit(window, file.as_deref());
     follow_value(window, file, ground_or_grey, GREY, paint);
 }
 

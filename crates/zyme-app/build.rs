@@ -41,7 +41,30 @@ fn qt() {
     if let Some(plugins) = qmake_query("QT_INSTALL_PLUGINS") {
         println!("cargo::rustc-env=ZYME_QT_PLUGINS={plugins}");
     }
+    cpp();
 }
+
+// The title bar's C++ (src/title_bar.rs), compiled as Slint's Qt backend
+// compiles its own: Qt's flags and headers as qttypes found them.
+#[cfg(feature = "qt")]
+fn cpp() {
+    let mut config = cpp_build::Config::new();
+    for flag in env::var("DEP_QT_COMPILE_FLAGS").unwrap_or_default().split_terminator(';') {
+        config.flag(flag);
+    }
+    config.flag_if_supported("-std=c++17");
+    config.flag_if_supported("/std:c++17");
+    // As Slint's: Qt's headers can pull in GL/gl.h, which isn't needed.
+    config.define("QT_NO_OPENGL", None);
+    if let Ok(include) = env::var("DEP_QT_INCLUDE_PATH") {
+        config.include(include);
+    }
+    config.build("src/lib.rs");
+    println!("cargo::rerun-if-changed=src/title_bar.rs");
+}
+
+#[cfg(not(feature = "qt"))]
+fn cpp() {}
 
 // Asks qmake as qttypes does: $QMAKE, else qmake6, else qmake.
 fn qmake_query(var: &str) -> Option<String> {

@@ -2157,9 +2157,9 @@ export component App inherits AppWindow {
         menu.open(x, y);
     }
 
+    // Sized by default, so it fills the room under Zyme's own title bar
+    // ([317]); `parent.width` here would be the whole window's.
     keys := FocusScope {
-        width: parent.width;
-        height: parent.height;
         init => { self.focus(); }
 
         // Keys a focused field doesn't use (arrows up and down, Escape)
@@ -2744,7 +2744,7 @@ export component App inherits AppWindow {
     // menus.
     if root.tip-text != "": Rectangle {
         x: clamp(root.tip-x, 0, max(root.width - self.width, 0));
-        y: clamp(root.tip-y, 0, max(root.height - self.height, 0));
+        y: clamp(root.tip-y - root.bar-height, 0, max(root.height - root.bar-height - self.height, 0));
         width: tip.preferred-width + 16px;
         height: tip.preferred-height + 10px;
         background: Theme.ground;

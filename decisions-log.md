@@ -6,6 +6,25 @@
 
 ---
 
+## 2026-11-19 — The terminal is built in-house, on alacritty_terminal
+
+*The author's issue [316] (#556), built there. Reverses `components.md`'s Terminal row, "Not built in-house" (Debian's foot with Zyme's colours, `build/meta/zyme-terminal/`).*
+
+- **[decided]** **Zyme's terminal is its own Slint app, `zyme-terminal`,** on `AppWindow` and Slint's Qt backend like every app, so it follows the theme live, draws the Slint title bar and is the same on macOS and Windows. *foot was the main foreign window left in the image, and one that only Linux has.* It took over foot's package name, app id, start-menu entry and Super+T; foot is no longer installed.
+- **[decided]** **The emulation is `alacritty_terminal`**, Alacritty's core as a library (Apache-2.0; Zed's terminal is built on it): escape codes, the grid, the history, the PTY. What Zyme writes is the front end. *The hard, well-trodden part is borrowed; the part that makes it Zyme's is ours.* Routed to `apps/terminal.md`.
+
+---
+
+## 2026-11-19 — Zyme's apps draw their own title bar, behind a switch
+
+*From [315] (#555), built in [317] (#557). Reverses #216 ([142]) "one title bar for every window, drawn by Wayfire" (`core/distro.md`); supersedes [314] (#554, `zyme-decor`, a decoration plugin of our own), closed.*
+
+- **[decided]** **A Zyme app's title bar is ordinary Slint UI, drawn by `zyme-app`'s `AppWindow`,** and Wayfire draws none on it (`[decoration] ignore_views`). *Wayfire 0.9's stock plugin can't take the desktop language (white titles, its own coloured buttons), and a plugin of our own is C++ against one compositor; a bar in the app themes live with everything else and is the same on macOS and Windows.* Wayfire's restyled bar stays for every other window: a Debian app, Calamares, and Zyme's own windows that aren't `AppWindow` (Gallery, Orb, the terminal).
+- **[decided]** **It ships behind a switch, off by default** (Settings ▸ Background & Themes ▸ OWN TITLE BARS), so it can be tried on a booted ISO before it becomes the default. Off is exactly the old behaviour.
+- **[decided]** **`zyme-app` carries its first C++**, a few lines calling Qt (`QWindow::startSystemResize`), because Slint's Qt backend has no resize call. The portability rule holds: the call goes through Qt, never Wayland (`CONTEXT.md` §4.5). Routed to `core/title-bar.md`.
+
+---
+
 ## 2026-11-18 — A window stops at its minimum size
 
 *The author's ruling of 18 November 2026, from [293] (#510), recorded in [299] (#516), which laid the rule and the shared tools. Replaces `core/app-feel.md` §3.8's line on scrolling instead of shrinking, which was Zyme Draw's only.*

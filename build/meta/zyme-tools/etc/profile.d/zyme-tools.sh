@@ -1,6 +1,6 @@
 # zyme-tools: the interactive-shell set-up for the image's command-line tools.
 #
-# A login shell (the console, SSH) reads this from /etc/profile. foot starts a
+# A login shell (the console, SSH) reads this from /etc/profile. Terminal starts a
 # non-login shell, which never reads profile.d, so /etc/bash_completion.d/zyme-tools
 # sources this file too: ~/.bashrc (from /etc/skel) loads bash-completion,
 # which reads that directory. The guard keeps a login shell from doing it twice.

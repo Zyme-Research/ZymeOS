@@ -1,0 +1,43 @@
+[package]
+name = "zyme-terminal"
+version = "0.2.0"
+description = "Terminal: a command line in the desktop language, on alacritty_terminal"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+# The emulation: escape codes, the grid, the history, the PTY and the thread
+# that reads it (Alacritty's core as a library, Apache-2.0). Without serde,
+# which only Alacritty's own config and ref tests use.
+alacritty_terminal = { version = "0.26", default-features = false }
+# `--screenshot`'s file.
+png.workspace = true
+# Slint, as every app (CONTEXT.md §4.5). zyme-app brings the desktop
+# language and the window setup.
+slint.workspace = true
+zyme-app.workspace = true
+
+[dev-dependencies]
+# The window driven headless in tests, and zyme-app's check that nothing is
+# cut off at the window's minimum size (`zyme_app::testing`).
+i-slint-backend-testing.workspace = true
+zyme-app = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+slint-build.workspace = true
+
+# Qt loads its Wayland plugin (qt6-wayland), and the winit fallback EGL,
+# Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
+# JetBrains Mono's bold and italic faces come from the system's fonts (the
+# app embeds the regular and medium ones). The .desktop file is how the
+# shell's start menu finds it. It took over the package name from the foot
+# config package of the same name ([316]).
+[package.metadata.deb]
+depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0, fonts-jetbrains-mono"
+section = "x11"
+assets = [
+    ["target/release/zyme-terminal", "usr/bin/", "755"],
+    ["zyme-terminal.desktop", "usr/share/applications/", "644"],
+    ["docs/terminal/*", "usr/share/zyme/docs/terminal/", "644"],
+]
