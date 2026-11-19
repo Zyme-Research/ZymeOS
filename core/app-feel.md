@@ -4,7 +4,7 @@ status: specced
 priority: P1
 platforms: linux, mac, windows
 connects: [design-system, app-template, promise, brush-format, file-browser, io]
-updated: 2026-11-12
+updated: 2026-11-18
 ---
 
 # How apps feel
@@ -149,6 +149,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **Related tools can be one tool with kinds** *([166], replacing [130]'s flyout on the bar)*: one bar slot and one key; the options bar starts with a dropdown of the kinds (`@zyme`'s `ZFlyout`: glyph, name), the one in hand on its face; the key again goes to the next kind, Shift + the key to the previous, and the kind last used is remembered. In the settings it's one entry. Z's Select (Q) is the first.
 - **A colour is picked, not typed** ([229]): wherever a colour is chosen, curated swatches (where there are any) and then `@zyme`'s `ZColourSwatch`, marked in its corner, which opens `ZColourPicker`: a small panel with a saturation and lightness square (saturation across, lightness up), a hue strip, and a swatch of the colour beside its hex for an exact value, each following the others. A drag is taken when it's let go, hex on Enter, so the app takes one colour per gesture; Escape or a press outside closes it. One picker serves a page, told which swatch opened it. Settings' Custom theme and background colour and Viz's board use it.
 - **A value that stays is a slider; a change that's baked is a jog strip** ([236]). `@zyme`'s `ZSlider` holds a value: a handle on a track, the value beside it (Z's ADJUST, the options bars, Promise's Image sheets until Apply). `@zyme`'s `ZJogStrip` holds none: an endless strip of ticks with no handle, no centre mark and no position, pressed and dragged left or right to push (a unit a pixel, clamped at the row's range, where the ticks stop), the push beside it only while held (+12, -4) and nothing at rest. Let go, the push is over and the strip looks as it did before, so nothing snaps back. *A slider that springs back to 0 after a bake doesn't say that something permanent happened; a strip with nothing to return to does.* Promise's ADJUST rows use it.
+- **A text field never hides what's typed** ([239]): `@zyme`'s `ZField` scrolls its text with the caret, as a line edit does, so the arrow keys, Home and End reach both ends; it says when the pointer is over it (`has-hover`) and when its text is wider than it (`overflows`), so a page can show the whole value: Settings' Pull server shows it in a solid tip under the field, as Files' badges show what they list. A field that holds a long value takes the column's width rather than a fixed one.
 - **A reset appears only once its value has moved off the default.**
 - **Keep the work visible while deciding anything about it.** Resolve the choice beside the canvas. If an overlay must cover it, the overlay shows the current work.
 - **A full-screen decision owns its one action;** the other primary controls go rather than sitting inert.

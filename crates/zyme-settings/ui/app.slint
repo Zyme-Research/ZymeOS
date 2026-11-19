@@ -578,16 +578,20 @@ component ThemeTile inherits HorizontalLayout {
 }
 
 // The Pull server field: it follows the server Rust has saved and hands
-// what's typed back on Enter and when it's left.
+// what's typed back on Enter and when it's left. While the pointer is over
+// it and its address is too long to show whole, `tip` says so ([239]).
 component ServerField inherits ZField {
     in property <string> server;
     callback left(string);
+    callback tip(bool);
+    changed has-hover => { root.tip(self.has-hover && self.overflows); }
     init => { self.text = root.server; }
     changed server => { self.text = root.server; }
     changed has-focus => {
         if !self.has-focus { root.left(self.text); }
     }
-    width: 280px;
+    // No width of its own: it takes the column's ([239]). A fixed 280px
+    // cut the default server's address short.
     mono: true;
     placeholder: "https://…";
     accessible-role: text-input;
@@ -808,6 +812,12 @@ export component App inherits AppWindow {
     // typed), and whether a test is on its way. A test hands back the
     // pictures found, or -1 and why not.
     in property <string> pull-server;
+    // The whole address, under the field while the pointer is over it and
+    // it doesn't fit ([239]); nothing shows when empty. In window
+    // coordinates, as Files' badge tips are.
+    out property <string> pull-tip;
+    property <length> pull-tip-x;
+    property <length> pull-tip-y;
     in property <string> pull-status;
     in property <bool> pull-testing;
     callback pull-server-accepted(url: string);
@@ -966,6 +976,7 @@ export component App inherits AppWindow {
     in-out property <int> current: 0;
 
     public function choose(index: int) {
+        root.pull-tip = "";
         root.current = index;
         root.area-opened(root.areas[index].id);
     }
@@ -1264,18 +1275,27 @@ export component App inherits AppWindow {
                 }
 
                 // Where Files' Pull fetches from: saved on Enter or when
-                // the field is left; Test reads what's typed.
+                // the field is left; Test reads what's typed. The field
+                // takes the column's whole width under its heading, the
+                // buttons under it, so the default address shows whole at
+                // the window's default size ([239]).
                 VerticalLayout {
                     spacing: 4px;
                     padding-top: 12px;
                     Label { text: "PULL SERVER"; height: 22px; }
-                    ControlRow {
-                        label: "URL";
-                        server-field := ServerField {
-                            server: root.pull-server;
-                            accepted(text) => { root.pull-server-accepted(text); }
-                            left(text) => { root.pull-server-accepted(text); }
+                    server-field := ServerField {
+                        server: root.pull-server;
+                        accepted(text) => { root.pull-server-accepted(text); }
+                        left(text) => { root.pull-server-accepted(text); }
+                        tip(on) => {
+                            root.pull-tip = on ? self.text : "";
+                            root.pull-tip-x = self.absolute-position.x;
+                            root.pull-tip-y = self.absolute-position.y + self.height + 4px;
                         }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
                         ZButton {
                             text: "Reset";
                             clicked => {
@@ -1289,16 +1309,13 @@ export component App inherits AppWindow {
                             clicked => { root.pull-server-test(server-field.text); }
                         }
                     }
-                    HorizontalLayout {
-                        padding-left: 132px;
-                        Text {
-                            height: 22px;
-                            text: root.pull-status;
-                            font-size: Theme.text-sm;
-                            color: Theme.ink;
-                            vertical-alignment: center;
-                            wrap: word-wrap;
-                        }
+                    Text {
+                        height: 22px;
+                        text: root.pull-status;
+                        font-size: Theme.text-sm;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
                     }
                 }
             }
@@ -2028,6 +2045,32 @@ export component App inherits AppWindow {
                     }
                 }
             }
+        }
+    }
+
+    // The Pull server's whole address, as Files' badges show what they
+    // list: a solid tip under the field, wrapped where the window is too
+    // narrow for it.
+    if root.pull-tip != "": Rectangle {
+        x: clamp(root.pull-tip-x, 0, max(root.width - self.width, 0));
+        y: clamp(root.pull-tip-y, 0, max(root.height - self.height, 0));
+        width: min(pull-tip-text.preferred-width + 16px, root.width - 16px);
+        height: pull-tip-text.preferred-height + 10px;
+        background: Theme.ground;
+        border-width: Theme.hairline;
+        border-color: Theme.line;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: Theme.scrim;
+        pull-tip-text := Text {
+            x: 8px;
+            y: 5px;
+            width: parent.width - 16px;
+            text: root.pull-tip;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            // An address has no spaces to break at.
+            wrap: char-wrap;
         }
     }
 

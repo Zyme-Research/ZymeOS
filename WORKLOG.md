@@ -12,6 +12,16 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [239] #414 — Settings: the Pull server field in Network shows the whole URL (2026-11-18)
+What: Settings ▸ Network's Pull server field takes the column's whole width under its heading, with Reset and Test under it, so the default address shows whole at the default size; a longer one scrolls with the caret, and hovering shows it whole in a tip. zyme-app 0.32.0 (`ZField` scrolls), zyme-settings 0.18.1. Closes #414.
+Where: fix/239-pull-server-width
+Choices:
+- The cause: the field was a fixed 280px after a 120px URL label, and `ZField`'s `TextInput` never scrolled, so the rest of an address was cut and out of reach. The default needs more than the field could get beside the label and both buttons in the 511px column at 760 wide, so the label went (the PULL SERVER heading names it) and the buttons went under the field.
+- Scrolling lives in `ZField`, not the Pull server's field, so every Zyme field gets it: the text's x follows the caret as Slint's own LineEdit does, held between the start showing and the end flush right, and the field clips at its edges. `ZField` also says `has-hover` (a `TouchArea` holding the text, which only watches) and `overflows`.
+- The hover's form: no field showed overflow before; the nearest is Files' badge tip, a solid box under what's hovered, drawn over the window outside every layout, so the Pull server's tip is the same (mono, wrapped by character where the window is narrower than the address). A line in the page's layout was tried first and loops: its height would hang on the field's width, which hangs on the layout. Slint 1.18's `Tooltip` was passed over: no app uses one and it brings the std style's look.
+- The tip clears when another area opens, as the field it belongs to goes.
+Files: crates/zyme-app/{ui/controls.slint,Cargo.toml}, crates/zyme-settings/{ui/app.slint,src/tests.rs,Cargo.toml}, Cargo.lock, apps/settings.md, core/app-feel.md, components.md
+
 ## [283] #491 — Gallery: the Rust port of the walkable gallery, beside the web version (2026-11-18)
 What: stewratt/zymeGallery's three Rust crates (at e1e2ae70b7) copied unchanged as `zyme-gallery-core`, `zyme-gallery-render` and `zyme-gallery` ("Gallery"), its own winit/wgpu window showing the io.json input `gallery`, followed live; in `zyme-desktop` 0.15.0 beside Gallery (web). An experiment, and the portability rule's accepted exception as [282] is. Closes #491.
 Where: experiment/283-gallery-rust

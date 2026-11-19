@@ -249,13 +249,20 @@ export component ZJogStrip inherits Rectangle {
     }
 }
 
-// A single line of text over a hairline.
+// A single line of text over a hairline. Text longer than the field scrolls
+// with the caret, as a line edit's does, so the arrow keys, Home and End
+// reach both ends of it ([239]).
 export component ZField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;
     in property <bool> mono;
     // Whether the caret is here: a field that saves when left watches it.
     out property <bool> has-focus: input.has-focus;
+    // Whether the pointer is over the field, and whether the text is wider
+    // than the field, so some of it is out of sight: a page can then show
+    // the whole of it, as Settings' Pull server does under its field.
+    out property <bool> has-hover: hover.has-hover;
+    out property <bool> overflows: input.preferred-width > root.width;
     callback edited(string);
     callback accepted(string);
 
@@ -273,32 +280,52 @@ export component ZField inherits Rectangle {
     }
 
     height: Theme.control;
+    // The text scrolled out of sight is cut at the field's edges.
+    clip: true;
 
-    Text {
-        x: 0;
-        visible: input.text == "";
-        text: root.placeholder;
-        font-family: root.mono ? Theme.mono : Theme.sans;
-        font-size: Theme.text-base;
-        color: Theme.muted;
-        height: parent.height;
-        vertical-alignment: center;
-    }
+    // Holds the text and only watches the pointer: presses and drags go on
+    // to the text inside it.
+    hover := TouchArea {
+        width: root.width;
+        height: root.height;
 
-    input := TextInput {
-        x: 0;
-        width: parent.width;
-        height: parent.height;
-        font-family: root.mono ? Theme.mono : Theme.sans;
-        font-size: Theme.text-base;
-        color: Theme.ink;
-        // Selected text inverts, rather than taking the platform's hue.
-        selection-background-color: Theme.ink;
-        selection-foreground-color: Theme.ground;
-        vertical-alignment: center;
-        single-line: true;
-        edited => { root.edited(self.text); }
-        accepted => { root.accepted(self.text); }
+        Text {
+            x: 0;
+            visible: input.text == "";
+            text: root.placeholder;
+            font-family: root.mono ? Theme.mono : Theme.sans;
+            font-size: Theme.text-base;
+            color: Theme.muted;
+            height: parent.height;
+            vertical-alignment: center;
+        }
+
+        input := TextInput {
+            // How far the text is scrolled left to keep the caret in sight:
+            // moved only when the caret would leave the field, and held
+            // between 0 (the start showing) and the end flush right.
+            property <length> scrolled;
+            x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.scrolled));
+            width: max(parent.width - self.text-cursor-width, self.preferred-width);
+            height: parent.height;
+            font-family: root.mono ? Theme.mono : Theme.sans;
+            font-size: Theme.text-base;
+            color: Theme.ink;
+            // Selected text inverts, rather than taking the platform's hue.
+            selection-background-color: Theme.ink;
+            selection-foreground-color: Theme.ground;
+            vertical-alignment: center;
+            single-line: true;
+            cursor-position-changed(at) => {
+                if at.x + self.scrolled < 0 {
+                    self.scrolled = -at.x;
+                } else if at.x + self.scrolled > parent.width - self.text-cursor-width {
+                    self.scrolled = parent.width - self.text-cursor-width - at.x;
+                }
+            }
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(self.text); }
+        }
     }
 
     Rectangle {

@@ -2708,4 +2708,174 @@ mod pull {
         assert_eq!(app.get_pull_server(), DEFAULT);
         assert_eq!(server_in(Some(&store)), DEFAULT);
     }
+
+    /// A server address longer than any field at the default size.
+    const LONG: &str = "https://a-much-longer-server-name.example.org:8443/favorites/of-the-whole-class/2026/";
+
+    /// The Network page open in a window of `width` by 460, as a person
+    /// sees it, with the Pull server field and its text.
+    #[cfg(target_os = "linux")]
+    struct Shown {
+        app: App,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Shown {
+        fn new(width: f32) -> Shown {
+            let app = opened();
+            let page = Rc::new(RefCell::new(Page::new(None)));
+            attach(&app, page);
+            app.window().set_size(slint::LogicalSize::new(width, 460.0));
+            app.show().expect("show");
+            let index = AREAS.iter().position(|(id, _)| *id == "network").expect("Linux has Network");
+            app.invoke_choose(i32::try_from(index).expect("few areas"));
+            Shown { app }
+        }
+
+        fn field(&self) -> i_slint_backend_testing::ElementHandle {
+            i_slint_backend_testing::ElementHandle::find_by_accessible_label(&self.app, "Pull server")
+                .next()
+                .expect("the field")
+        }
+
+        /// The text inside the field: the one `ZField` input that starts
+        /// within the field's height.
+        fn text(&self) -> i_slint_backend_testing::ElementHandle {
+            let field = self.field();
+            let top = field.absolute_position().y;
+            i_slint_backend_testing::ElementHandle::find_by_element_id(&self.app, "ZField::input")
+                .find(|input| (input.absolute_position().y - top).abs() < 1.0)
+                .expect("the field's text")
+        }
+
+        /// Where the text starts against the field's left edge: 0 while
+        /// its start shows, below 0 once scrolled.
+        fn scrolled(&self) -> f32 {
+            self.text().absolute_position().x - self.field().absolute_position().x
+        }
+
+        /// How far the text's end is from the field's right edge: at or
+        /// under 0 when the end shows.
+        fn end_past(&self) -> f32 {
+            let (text, field) = (self.text(), self.field());
+            text.absolute_position().x + text.size().width - field.absolute_position().x - field.size().width
+        }
+
+        fn centre(&self) -> slint::LogicalPosition {
+            let field = self.field();
+            slint::LogicalPosition::new(
+                field.absolute_position().x + field.size().width / 2.0,
+                field.absolute_position().y + field.size().height / 2.0,
+            )
+        }
+
+        fn send(&self, event: slint::platform::WindowEvent) {
+            self.app.window().dispatch_event(event);
+        }
+
+        fn key(&self, key: slint::platform::Key) {
+            self.send(slint::platform::WindowEvent::KeyPressed { text: key.into() });
+            self.send(slint::platform::WindowEvent::KeyReleased { text: key.into() });
+        }
+
+        /// Puts `server` in the field, as when Rust has saved it: the
+        /// field follows on the next event.
+        fn put(&self, server: &str) {
+            self.app.set_pull_server(server.into());
+            self.send(slint::platform::WindowEvent::PointerMoved { position: self.away() });
+        }
+
+        /// Somewhere off the field, over the page's heading.
+        fn away(&self) -> slint::LogicalPosition {
+            slint::LogicalPosition::new(self.centre().x, 30.0)
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_field_takes_the_column_and_the_default_shows_whole() {
+        let shown = Shown::new(760.0);
+        let field = shown.field();
+        let heading = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&shown.app, "PULL SERVER")
+            .next()
+            .expect("the heading");
+        // The column: the window less the 200px sidebar, its hairline and
+        // 24px of padding each side. Until [239] the field was 280px wide,
+        // after a 120px label.
+        assert!((field.absolute_position().x - heading.absolute_position().x).abs() < 1.0, "under the heading");
+        assert!((field.absolute_position().x - 225.0).abs() < 1.0, "from the column's left edge");
+        assert!((field.size().width - (760.0 - 201.0 - 48.0)).abs() < 1.0, "the column's whole width");
+        assert_eq!(shown.app.get_pull_server(), DEFAULT);
+        assert!(shown.scrolled().abs() < 0.5, "the start shows");
+        assert!(shown.end_past() <= 0.0, "and so does the end: the default shows whole");
+
+        // A longer one overflows, so the measure above measured something.
+        shown.put(LONG);
+        assert!(shown.end_past() > 0.0, "the long address runs past the field");
+
+        // A wider window widens the field.
+        shown.app.window().set_size(slint::LogicalSize::new(1000.0, 460.0));
+        assert!((shown.field().size().width - (1000.0 - 201.0 - 48.0)).abs() < 1.0, "it follows the window");
+
+        // The buttons stay in reach at the smallest size, under the field.
+        shown.app.window().set_size(slint::LogicalSize::new(520.0, 320.0));
+        let field = shown.field();
+        assert!((field.size().width - (520.0 - 201.0 - 48.0)).abs() < 1.0);
+        for label in ["Reset", "Test"] {
+            let button = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&shown.app, label)
+                .next()
+                .expect(label);
+            let (at, size) = (button.absolute_position(), button.size());
+            assert!(at.x >= field.absolute_position().x && at.x + size.width <= 520.0 - 24.0, "{label} in the column");
+            assert!(
+                at.y >= field.absolute_position().y + field.size().height && at.y + size.height <= 320.0,
+                "{label} under the field, in the window"
+            );
+        }
+        shown.app.hide().expect("hide");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_long_address_is_reached_end_to_end_with_the_keys_and_shown_on_hover() {
+        use slint::platform::{Key, PointerEventButton, WindowEvent};
+        let shown = Shown::new(760.0);
+        shown.put(LONG);
+        let (centre, away) = (shown.centre(), shown.away());
+
+        // Hovering the field shows the whole address in a tip under it,
+        // inside the window; moving off takes it away.
+        shown.send(WindowEvent::PointerMoved { position: centre });
+        assert_eq!(shown.app.get_pull_tip(), LONG, "the whole address while hovered");
+        let tip = i_slint_backend_testing::ElementHandle::find_by_element_id(&shown.app, "App::pull-tip-text")
+            .next()
+            .expect("the tip");
+        let field = shown.field();
+        assert!(tip.absolute_position().y >= field.absolute_position().y + field.size().height, "under the field");
+        assert!(tip.absolute_position().x + tip.size().width <= 760.0, "inside the window");
+        shown.send(WindowEvent::PointerMoved { position: away });
+        assert_eq!(shown.app.get_pull_tip(), "", "gone once the pointer leaves");
+
+        // Clicked into, the caret's keys reach both ends.
+        shown.send(WindowEvent::PointerPressed { position: centre, button: PointerEventButton::Left });
+        shown.send(WindowEvent::PointerReleased { position: centre, button: PointerEventButton::Left });
+        shown.key(Key::Home);
+        assert!(shown.scrolled().abs() < 0.5, "Home: the start shows");
+        for _ in 0..LONG.len() {
+            shown.key(Key::RightArrow);
+        }
+        assert!(shown.scrolled() < 0.0, "walked right, the text scrolled");
+        assert!(shown.end_past() <= 0.5, "and its end shows");
+        shown.key(Key::Home);
+        assert!(shown.scrolled().abs() < 0.5, "Home again: the start");
+        shown.key(Key::End);
+        assert!(shown.scrolled() < 0.0 && shown.end_past() <= 0.5, "End: the end");
+        assert_eq!(shown.app.get_pull_server(), LONG, "nothing saved by the keys");
+
+        // An address that fits shows no tip.
+        shown.put(DEFAULT);
+        shown.send(WindowEvent::PointerMoved { position: centre });
+        assert_eq!(shown.app.get_pull_tip(), "", "the default fits");
+        shown.app.hide().expect("hide");
+    }
 }
