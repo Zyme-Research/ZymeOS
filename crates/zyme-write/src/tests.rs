@@ -579,3 +579,36 @@ fn the_find_bar_works_from_the_keys() {
     press(&app, "z", false);
     assert_eq!(text(&shared), "one fish two fish!\n", "one undo for the lot");
 }
+
+/// The window stops at its minimum size and nothing is cut off there
+/// (`core/app-feel.md` §3.15): one tab, more tabs than the bar holds, the
+/// find bar, REPLACE under it, and each sheet.
+#[test]
+fn nothing_is_cut_off_at_the_minimum_size() {
+    let scratch = Scratch::new("minimum");
+    let long = scratch.file("a file with a very long name that runs on and on past the bar.txt", b"one\ntwo\n");
+    let (app, shared) = window(std::slice::from_ref(&long));
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    for _ in 0..14 {
+        app.invoke_menu_chosen("file.new".into());
+        type_text(&app, &shared, "a line much longer than the window is wide at its minimum, so it wraps or scrolls\n");
+    }
+    assert_eq!(rows(&app).len(), 15);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    app.invoke_menu_chosen("view.wrap".into());
+    app.invoke_menu_chosen("view.numbers".into());
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    press(&app, "f", false);
+    assert!(app.get_find_open());
+    app.set_find_says("12 of 3456".into());
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    press(&app, "h", false);
+    assert!(app.get_replace_open());
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    app.invoke_menu_chosen("file.close".into());
+    assert!(app.get_closing_open(), "the sheet asks");
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    app.set_closing_open(false);
+    app.set_keys_open(true);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+}

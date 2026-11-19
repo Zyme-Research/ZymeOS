@@ -9,6 +9,7 @@ import { Taskbar } from "taskbar.slint";
 import { StartMenu } from "start-menu.slint";
 import { DesktopIcons } from "desktop-icons.slint";
 import { Wallpaper } from "wallpaper.slint";
+import { PinMenu } from "pin-menu.slint";
 import { ZDocsMenu } from "@zyme/controls.slint";
 
 // The background layer, under every window: the wallpaper and what sits on
@@ -43,7 +44,8 @@ export component BarPanel inherits Window {
     out property <length> surface-height: Metrics.bar;
 
     // Clear: the bar paints its own ground, see-through as Settings says
-    // ([243]), over the wallpaper's surface.
+    // ([243]), over the wallpaper's surface; frosted ([304]), it paints the
+    // wallpaper's blurred strip under that and is opaque.
     background: transparent;
     default-font-family: Theme.sans;
     default-font-size: Theme.text-base;
@@ -58,6 +60,7 @@ export component BarPanel inherits Window {
         workspace: ShellState.workspace;
         occupied: ShellState.occupied;
         ground-opacity: ShellState.bars-opacity;
+        frost: ShellState.bar-frost;
         pick(n) => { ShellState.switch-workspace(n); }
         docs(entry, x, y) => { docs.open(entry, x, y); }
     }
@@ -89,13 +92,18 @@ export component TaskbarPanel inherits Window {
     Taskbar {
         y: parent.height - self.height;
         width: parent.width;
-        apps: ShellState.running;
+        cells: ShellState.taskbar;
         ground-opacity: ShellState.bars-opacity;
-        focused: ShellState.focused;
+        frost: ShellState.taskbar-frost;
         start-open: ShellState.start-open;
         start => { ShellState.set-start-open(!ShellState.start-open); }
         activate(id) => { ShellState.activate(id); }
+        pin-pressed(id) => { ShellState.pin-pressed(id); }
         docs(entry, x, y) => { docs.open(entry, x, y); }
+        pin-menu(id, x, y) => {
+            ShellState.taskbar-menu(true);
+            pins.open(id, true, "shell/taskbar", x, y);
+        }
     }
 
     // "Show documentation" ([264]), over the bar itself: the headroom
@@ -107,6 +115,23 @@ export component TaskbarPanel inherits Window {
         width: parent.width;
         height: Metrics.taskbar;
         close-on-leave: true;
+        show(entry) => { ShellState.show-docs(entry); }
+    }
+
+    // A pin's menu ([307]): Unpin from taskbar, a line, Show documentation.
+    // Taller than the bar, so it stands in the whole surface, headroom and
+    // all, and Rust lets the headroom take input for as long as it's open
+    // (`ShellState.taskbar-menu`, true before it opens and false as it
+    // closes, however it closes). Closed when the pointer leaves, as the
+    // other.
+    pins := PinMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        close-on-leave: true;
+        closed => { ShellState.taskbar-menu(false); }
+        toggled(id, pinned) => { ShellState.set-pinned(id, pinned); }
         show(entry) => { ShellState.show-docs(entry); }
     }
 }
@@ -140,22 +165,26 @@ export component MenuPanel inherits Window {
         menu := StartMenu {
             x: 0;
             y: parent.height - self.height;
+            room: parent.height;
             results: ShellState.results;
             query-changed(query) => { ShellState.query-changed(query); }
             launch(id) => { ShellState.launch(id); }
             power-shown: ShellState.power-shown;
             power(id) => { ShellState.power(id); }
-            docs(entry, x, y) => { docs.open(entry, x, y); }
+            app-menu(app, x, y) => { apps.open(app.id, app.pinned, app.docs, x, y); }
         }
 
-        // "Show documentation" on an app ([264]); this surface holds the
-        // keyboard, so Escape and a press outside close it as anywhere.
-        docs := ZDocsMenu {
+        // An app's menu: Pin to taskbar or Unpin from taskbar ([307]),
+        // which leaves the start menu open, and "Show documentation"
+        // ([264]) for an app with a page. This surface holds the keyboard,
+        // so Escape and a press outside close it as anywhere.
+        apps := PinMenu {
             x: 0;
             y: 0;
             width: parent.width;
             height: parent.height;
             closed => { menu.refocus(); }
+            toggled(id, pinned) => { ShellState.set-pinned(id, pinned); }
             show(entry) => {
                 ShellState.set-start-open(false);
                 ShellState.show-docs(entry);

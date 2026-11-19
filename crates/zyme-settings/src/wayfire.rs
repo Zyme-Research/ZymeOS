@@ -20,6 +20,14 @@
 //! `"wayfire"`, the raw passthrough, `{"<section>": {"<key>": value}}`, key
 //! by key. A new area adds its own in [`Overlay::from_settings`].
 //!
+//! One thing isn't an overlay of the settings alone: the Blur switch
+//! (`"transparency"`'s `windows_blur`, [305]) adds Wayfire's `blur` plugin
+//! to the end of `[core] plugins`, a list whose other names are the base's,
+//! so [`generate`] reads the base's line to extend it. The plugin's options
+//! are the base's `[blur]` section, read only while it's loaded. Wayfire
+//! loads and unloads plugins as that line changes, so the switch applies
+//! live as everything else here does.
+//!
 //! The ini is handled by hand: Wayfire's format is `[section]` headers,
 //! `key = value` lines, `#` comments, and a trailing `\` continuing a value
 //! onto the next line. Only lines the overlay changes are rewritten.
@@ -36,9 +44,14 @@ use crate::input::Input;
 use crate::keys::Keys;
 use crate::store::{Follow, Settings, Stamp, Store};
 use crate::theme::Theme;
+use crate::transparency::Transparency;
 
 /// The area whose section is laid over the ini as it stands.
 pub const PASSTHROUGH: &str = "wayfire";
+
+/// Wayfire's plugin that blurs what shows through a window ([305]); in
+/// trixie's `wayfire` package (0.9.0-5: `libblur.so`, `blur.xml`).
+pub const BLUR: &str = "blur";
 
 /// The first lines of the generated file.
 const HEADER: &str = "\
@@ -124,6 +137,43 @@ impl Overlay {
     pub fn is_empty(&self) -> bool {
         self.sections.is_empty()
     }
+
+    /// What the overlay sets `key` of `section` to, if it does.
+    fn get(&self, section: &str, key: &str) -> Option<&str> {
+        let (Contribution::Keys(keys) | Contribution::Whole(keys)) = self.sections.get(section)?;
+        keys.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str())
+    }
+
+    /// Adds `plugin` to the end of `[core] plugins`: the list as the overlay
+    /// already has it (the passthrough's, set by hand), or else `base`'s.
+    /// Nothing changes if it's there already, or if neither has the line:
+    /// a list of one would unload everything else.
+    pub fn load_plugin(&mut self, base: &str, plugin: &str) {
+        let Some(list) = self.get("core", "plugins").map(str::to_owned).or_else(|| base_value(base, "core", "plugins"))
+        else {
+            return;
+        };
+        if !list.split_whitespace().any(|name| name == plugin) {
+            self.set("core", "plugins", format!("{list} {plugin}"));
+        }
+    }
+}
+
+/// The value of `key` in the base's `[section]`, on one line (a continued
+/// value joined).
+fn base_value(base: &str, section: &str, key: &str) -> Option<String> {
+    let block = blocks(base).into_iter().find(|block| block.name == Some(section))?;
+    let entry = block.body.iter().find_map(|part| match part {
+        Part::Entry(entry) if entry.key == key => Some(entry),
+        _ => None,
+    })?;
+    let (_, first) = entry.lines.first()?.split_once('=')?;
+    let joined = std::iter::once(first)
+        .chain(entry.lines.iter().skip(1).copied())
+        .map(|line| line.trim().trim_end_matches('\\').trim())
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(joined.trim().to_owned())
 }
 
 /// A name Wayfire can read back: no line breaks, and for a section no `]`,
@@ -307,10 +357,14 @@ fn push_keys<'a>(out: &mut String, keys: impl Iterator<Item = &'a (String, Strin
 }
 
 /// The whole generated file: the header, then the base with the settings
-/// laid over it.
+/// laid over it, and the `blur` plugin loaded if the Blur switch is on.
 pub fn generate(base: &str, settings: &Settings) -> String {
+    let mut overlay = Overlay::from_settings(settings);
+    if Transparency::read(settings).blur() {
+        overlay.load_plugin(base, BLUR);
+    }
     let mut out = String::from(HEADER);
-    out.push_str(&apply(base, &Overlay::from_settings(settings)));
+    out.push_str(&apply(base, &overlay));
     out
 }
 
@@ -436,6 +490,84 @@ mod tests {
         assert!(decoration.contains("\nactive_color = #0047abff\ninactive_color = #1354afff\n"), "{decoration}");
         assert!(section(&blue, "core").contains("\nbackground_color = 0.000 0.278 0.671 1.0\n"));
         assert_eq!(section(&blue, "autostart"), section(BASE, "autostart"));
+    }
+
+    /// `[core] plugins`, as a list of names.
+    fn plugins(ini: &str) -> Vec<&str> {
+        let line = section(ini, "core").lines().find(|line| line.starts_with("plugins = ")).expect("a plugins line");
+        line["plugins = ".len()..].split_whitespace().collect()
+    }
+
+    fn blurred(on: bool) -> Settings {
+        let mut settings = Settings::default();
+        let transparency =
+            Transparency { windows_blur: Some(on), windows_opacity: Some(80), ..Transparency::default() };
+        settings.set_area(crate::transparency::AREA, &transparency).expect("serialise");
+        settings
+    }
+
+    #[test]
+    fn the_blur_switch_loads_the_plugin_and_off_leaves_the_base() {
+        assert!(!plugins(BASE).contains(&BLUR), "the base never loads it");
+        assert_eq!(generate(BASE, &blurred(false)), format!("{HEADER}{BASE}"), "off: the base, line for line");
+
+        let on = generate(BASE, &blurred(true));
+        let mut expected = plugins(BASE);
+        expected.push(BLUR);
+        assert_eq!(plugins(&on), expected, "on: the base's plugins, then blur");
+        let line = format!("plugins = {}\n", plugins(BASE).join(" "));
+        assert_eq!(on, format!("{HEADER}{}", BASE.replace(&line, &format!("plugins = {}\n", expected.join(" ")))));
+
+        // What it's loaded with is the base's: Zyme's apps, the cheap method.
+        let blur = section(BASE, "blur");
+        assert!(blur.contains("\nblur_by_default = app_id contains \"zyme-\"\n"), "{blur}");
+        assert!(blur.contains("\nmethod = kawase\n"), "{blur}");
+    }
+
+    #[test]
+    fn the_blur_joins_a_plugin_list_set_by_hand_and_is_never_listed_twice() {
+        let by_hand = |list: &str| {
+            let mut settings = blurred(true);
+            settings.set_area(PASSTHROUGH, &json!({"core": {"plugins": list}})).expect("an object");
+            generate(BASE, &settings)
+        };
+        assert_eq!(plugins(&by_hand("ipc move")), ["ipc", "move", "blur"]);
+        assert_eq!(plugins(&by_hand("ipc blur move")), ["ipc", "blur", "move"], "there already");
+
+        // A base with no list keeps Wayfire's own: a list of one would
+        // unload everything else. A continued one is read whole.
+        assert_eq!(generate("[core]\nvwidth = 5\n", &blurred(true)), format!("{HEADER}[core]\nvwidth = 5\n"));
+        let continued = generate("[core]\nplugins = ipc \\\n  move\nvwidth = 5\n", &blurred(true));
+        assert_eq!(continued, format!("{HEADER}[core]\nplugins = ipc move blur\nvwidth = 5\n"));
+    }
+
+    #[test]
+    fn the_blur_switch_reaches_the_file_while_the_session_follows() {
+        let scratch = crate::store::tests::Scratch::new("blur-regenerate");
+        let base = scratch.0.join("base.ini");
+        fs::write(&base, BASE).expect("base");
+        let store = Store::at(scratch.0.join("zyme").join(crate::store::FILE));
+        let out = scratch.0.join("zyme").join("wayfire.ini");
+        let mut follower = Regenerate::new(base, store.clone(), out.clone());
+        assert!(follower.now().expect("first"));
+        let loaded = || plugins(&fs::read_to_string(&out).expect("read")).contains(&BLUR);
+        assert!(!loaded(), "off until switched on");
+
+        let switch = |on: bool| {
+            store
+                .change(|settings| {
+                    let mut transparency = Transparency::read(settings);
+                    transparency.set_blur(on);
+                    settings.set_area(crate::transparency::AREA, &transparency).expect("serialise");
+                })
+                .expect("write settings");
+        };
+        switch(true);
+        assert!(follower.tick().expect("tick"), "on: the file is made again");
+        assert!(loaded());
+        switch(false);
+        assert!(follower.tick().expect("tick"), "off: and again");
+        assert!(!loaded());
     }
 
     #[test]

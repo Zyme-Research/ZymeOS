@@ -1,6 +1,6 @@
 [package]
 name = "zyme-z"
-version = "0.51.0"
+version = "0.53.0"
 description = "Zyme OS Z: the master canvas app, every canvas tool with no limits"
 edition.workspace = true
 license.workspace = true
@@ -39,6 +39,9 @@ zyme-filing.workspace = true
 # The window driven headless: Shift and Alt held from its key events.
 # Pinned to the exact Slint it tests.
 i-slint-backend-testing.workspace = true
+# And zyme-app's check that nothing is cut off at the window's minimum size
+# (`zyme_app::testing`, `core/app-feel.md` §3.15).
+zyme-app = { workspace = true, features = ["testing"] }
 
 [build-dependencies]
 slint-build.workspace = true

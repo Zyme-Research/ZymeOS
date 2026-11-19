@@ -15,9 +15,11 @@ mod backlight;
 #[cfg(target_os = "linux")]
 mod battery;
 mod desktop;
+mod frost;
 mod glass;
 #[cfg(target_os = "linux")]
 mod panels;
+mod pins;
 mod power;
 #[cfg(target_os = "linux")]
 mod toplevels;
@@ -45,6 +47,7 @@ use futures_core::Stream;
 
 use apps::AppInfo;
 use desktop::{Icons, Open};
+use pins::{Bar, Pick, Press};
 use power::{Power, Step};
 use toplevels::{Window, WindowList};
 use workspaces::Workspaces;
@@ -66,6 +69,7 @@ const FILES_APP: &str = "zyme-files";
 /// Without a compositor to ask, the shell tracks the processes it starts.
 #[cfg(not(target_os = "linux"))]
 mod toplevels {
+    #[derive(Debug, Clone, PartialEq)]
     pub struct Window {
         pub app_id: String,
         pub activated: bool,
@@ -74,7 +78,7 @@ mod toplevels {
     pub struct WindowList;
 
     impl WindowList {
-        pub fn activate(&self, _app_id: &str) {}
+        pub fn activate(&self, _app_id: &str, _pick: super::Pick) {}
         pub fn close_all(&self, _except: &str) {}
         pub fn open(&self, _except: &str) -> usize {
             0
@@ -100,7 +104,7 @@ mod workspaces {
 
     impl Workspaces {
         pub fn switch(&self, _index: usize) {}
-        pub fn activate(&self, _app_id: &str) {}
+        pub fn activate(&self, _app_id: &str, _pick: super::Pick) {}
     }
 
     pub fn watch(_on_change: impl Fn(Shown) + Send + 'static) -> Option<Workspaces> {
@@ -108,12 +112,15 @@ mod workspaces {
     }
 }
 
-fn entry(app: &AppInfo) -> AppEntry {
+/// An app as the start menu lists it, or as a taskbar cell; `pinned` is
+/// whether it's pinned to the taskbar (there, whether the cell is the pin).
+fn entry(app: &AppInfo, pinned: bool) -> AppEntry {
     AppEntry {
         id: app.id.as_str().into(),
         name: app.name.as_str().into(),
         glyph: app.glyph.as_str().into(),
         docs: app.docs.as_deref().unwrap_or_default().into(),
+        pinned,
     }
 }
 
@@ -128,30 +135,23 @@ fn foreign_entry(app_id: &str) -> AppEntry {
         .into_iter()
         .chain(letters.next().map(|c| c.to_ascii_lowercase()))
         .collect();
-    AppEntry { id: app_id.into(), name: word.into(), glyph: glyph.into(), docs: SharedString::new() }
+    AppEntry { id: app_id.into(), name: word.into(), glyph: glyph.into(), docs: SharedString::new(), pinned: false }
 }
 
-/// One cell per app with an open window, in order of its first window, and
-/// the id of the app holding focus.
-fn taskbar(registry: &[AppInfo], windows: &[Window]) -> (Vec<AppEntry>, SharedString) {
-    let mut cells: Vec<AppEntry> = Vec::new();
-    let mut focused = SharedString::new();
-    for window in windows.iter().filter(|window| !window.app_id.is_empty() && window.app_id != SHELL_ID) {
-        if window.activated {
-            focused = window.app_id.as_str().into();
-        }
-        if cells.iter().any(|cell| cell.id == window.app_id.as_str()) {
-            continue;
-        }
-        let known = registry.iter().find(|app| app.id == window.app_id);
-        cells.push(known.map_or_else(|| foreign_entry(&window.app_id), entry));
-    }
-    (cells, focused)
+/// The windows as they cross from a listener's thread to the UI's.
+fn crossing(windows: &[Window]) -> ModelRc<OpenWindow> {
+    let windows: Vec<OpenWindow> = windows
+        .iter()
+        .map(|window| OpenWindow { id: window.app_id.as_str().into(), focused: window.activated })
+        .collect();
+    ModelRc::new(VecModel::from(windows))
 }
 
-fn matching(apps: &[AppInfo], query: &str) -> Vec<AppEntry> {
+/// The start menu's list: the apps whose name holds `query`, each saying
+/// whether it's pinned to the taskbar.
+fn matching(apps: &[AppInfo], query: &str, bar: &Bar) -> Vec<AppEntry> {
     let query = query.to_lowercase();
-    apps.iter().filter(|app| app.name.to_lowercase().contains(&query)).map(entry).collect()
+    apps.iter().filter(|app| app.name.to_lowercase().contains(&query)).map(|app| entry(app, bar.pinned(app))).collect()
 }
 
 /// The taskbar clock, in local time. A zone set in Settings ▸ Date & Time
@@ -242,6 +242,18 @@ impl Surfaces {
         }
     }
 
+    /// A pin's menu on the session's taskbar is taller than the bar ([307]):
+    /// while it's open the surface's headroom takes input too, and gives it
+    /// back to the windows under it after. The window shape has no surface
+    /// of the taskbar's own.
+    fn taskbar_menu(&self, open: bool) {
+        match self {
+            Self::Window(_) => {}
+            #[cfg(target_os = "linux")]
+            Self::Panels { placer, taskbar, .. } => placer.take_input(taskbar.window(), open),
+        }
+    }
+
     /// Every component's own copy of the `Theme` global, as [`each`] does
     /// the state.
     ///
@@ -281,6 +293,19 @@ impl Surfaces {
             Self::Panels { wallpaper, .. } => wallpaper.window().size(),
         };
         (size.width, size.height)
+    }
+
+    /// The bars' heights and the frost's radius in physical pixels ([304]):
+    /// the theme's metrics at the wallpaper's scale factor, the same in
+    /// both shapes (the panels' bars span the screen's top and foot as the
+    /// window's span its own).
+    fn strips(&self) -> frost::Strips {
+        let (metrics, scale) = match self {
+            Self::Window(desktop) => (desktop.global::<Metrics>(), desktop.window().scale_factor()),
+            #[cfg(target_os = "linux")]
+            Self::Panels { wallpaper, .. } => (wallpaper.global::<Metrics>(), wallpaper.window().scale_factor()),
+        };
+        frost::Strips::at(metrics.get_bar(), metrics.get_taskbar(), scale)
     }
 
     /// A handle other threads can use to reach the shell's state.
@@ -345,8 +370,13 @@ impl Hop {
 struct Shell {
     surfaces: Surfaces,
     registry: Arc<Vec<AppInfo>>,
-    running: Rc<VecModel<AppEntry>>,
+    /// The taskbar's cells, and what they're made from: the pins as stored
+    /// and the windows as last heard ([307]).
+    cells: Rc<VecModel<TaskItem>>,
+    bar: RefCell<Bar>,
     results: Rc<VecModel<AppEntry>>,
+    /// What's typed in the start menu, for listing again when a pin changes.
+    query: RefCell<String>,
     /// Every process the shell started that hasn't been reaped yet.
     children: RefCell<Vec<(SharedString, Child)>>,
     /// The compositor's window list; without it the taskbar follows `children`.
@@ -354,7 +384,9 @@ struct Shell {
     /// The compositor's workspaces (Wayfire's); with them the taskbar shows
     /// the current workspace's windows and focuses through them.
     workspaces: Option<Workspaces>,
-    focused: RefCell<SharedString>,
+    /// With no compositor to ask: the process of `children` the rule is
+    /// under.
+    focused: Cell<Option<u32>>,
     /// The icons on the wallpaper.
     desktop: RefCell<Icons>,
     /// Settings ▸ Background, followed; the newest request's generation;
@@ -371,11 +403,6 @@ struct Shell {
 }
 
 impl Shell {
-    fn set_focused(&self, id: &SharedString) {
-        self.focused.replace(id.clone());
-        self.surfaces.each(|state| state.set_focused(id.clone()));
-    }
-
     fn set_start_open(&self, open: bool) {
         self.surfaces.each(|state| state.set_start_open(open));
         if let Err(err) = self.surfaces.show_start(open) {
@@ -677,7 +704,10 @@ impl Shell {
             return;
         };
         match app.spawn(extra) {
-            Ok(child) => self.children.borrow_mut().push((id.clone(), child)),
+            Ok(child) => {
+                self.focused.set(Some(child.id()));
+                self.children.borrow_mut().push((id.clone(), child));
+            }
             Err(err) => {
                 eprintln!("zyme-shell: could not start {id}: {err}");
                 return;
@@ -685,18 +715,78 @@ impl Shell {
         }
         if self.windows.is_none() {
             self.follow_children();
-            self.set_focused(id);
         }
     }
 
     // With the window list, the compositor moves focus and reports it back;
-    // without it, the rule just moves.
-    fn activate(&self, id: &SharedString) {
+    // without it, the rule just moves, to the oldest or the newest process
+    // of the app that the shell started.
+    fn activate(&self, id: &SharedString, pick: Pick) {
         match (&self.workspaces, &self.windows) {
-            (Some(workspaces), _) => workspaces.activate(id),
-            (None, Some(windows)) => windows.activate(id),
-            (None, None) => self.set_focused(id),
+            (Some(workspaces), _) => workspaces.activate(id, pick),
+            (None, Some(windows)) => windows.activate(id, pick),
+            (None, None) => {
+                let children = self.children.borrow();
+                let mut own = children.iter().filter(|(app, _)| app == id).map(|(_, child)| child.id());
+                let found = match pick {
+                    Pick::Oldest => own.next(),
+                    Pick::Newest => own.next_back(),
+                };
+                drop(children);
+                if found.is_some() {
+                    self.focused.set(found);
+                    self.follow_children();
+                }
+            }
         }
+    }
+
+    /// A click on a pin ([307]): its app's window is raised when it has one
+    /// here (the pin's own, its oldest), and the app is started, as the
+    /// start menu starts it, when it has none.
+    fn press_pin(&self, id: &SharedString) {
+        let press = self.bar.borrow().press(id);
+        match press {
+            Press::Raise => self.activate(id, Pick::Oldest),
+            Press::Start => self.launch(id),
+        }
+    }
+
+    /// "Pin to taskbar" or "Unpin from taskbar" ([307]): written to
+    /// `settings.json`, then taken at once, as any change to it is on the
+    /// next tick.
+    fn set_pinned(&self, id: &SharedString, pinned: bool) {
+        let Some(app) = self.registry.iter().find(|app| *id == app.id.as_str()) else {
+            eprintln!("zyme-shell: {id} isn't installed");
+            return;
+        };
+        let store = self.wallpaper.borrow().store().cloned();
+        let Some(store) = store else {
+            eprintln!("zyme-shell: nowhere to keep the taskbar's pins (no config folder)");
+            return;
+        };
+        if let Err(err) = pins::set(&store, app, pinned) {
+            eprintln!("zyme-shell: could not keep the taskbar's pins: {err}");
+        }
+        self.follow_wallpaper();
+    }
+
+    /// The windows to show changed, or the pins did: the taskbar's cells
+    /// are made again, and handed over when they're not the same.
+    fn show_taskbar(&self) {
+        let cells = self.bar.borrow().cells(&self.registry);
+        if cells.len() != self.cells.row_count() || cells.iter().zip(self.cells.iter()).any(|(a, b)| *a != b) {
+            self.cells.set_vec(cells);
+        }
+    }
+
+    fn show_results(&self) {
+        self.results.set_vec(matching(&self.registry, &self.query.borrow(), &self.bar.borrow()));
+    }
+
+    fn query_changed(&self, query: &str) {
+        self.query.replace(query.to_owned());
+        self.show_results();
     }
 
     /// A top-bar cell clicked: workspace `number`, from 1. Wayfire reports
@@ -724,9 +814,12 @@ impl Shell {
         });
     }
 
-    fn windows_changed(&self, cells: ModelRc<AppEntry>, focused: &SharedString) {
-        self.running.set_vec(cells.iter().collect::<Vec<_>>());
-        self.set_focused(focused);
+    fn windows_changed(&self, windows: &ModelRc<OpenWindow>) {
+        let windows =
+            windows.iter().map(|window| Window { app_id: window.id.to_string(), activated: window.focused }).collect();
+        if self.bar.borrow_mut().set_windows(windows) {
+            self.show_taskbar();
+        }
     }
 
     /// Once a second: the clock, the desktop folder's watch, and reaping
@@ -749,13 +842,21 @@ impl Shell {
         }
     }
 
-    /// On a short tick: a changed theme repaints every surface at once, as
+    /// On a short tick: the taskbar's pins are taken as stored ([307]); a
+    /// changed theme repaints every surface at once, as
     /// does a changed opacity for the bars ([243]), and a changed background (or, for a picture, screen size, or the
     /// logo) is drawn at once when it's a colour, and sent to the worker
-    /// when it's a picture to decode or the logo as glass ([238]).
+    /// when it's a picture to decode, the logo as glass ([238]) or the
+    /// bars' strips to blur ([304]).
     fn follow_wallpaper(&self) {
         let size = self.surfaces.screen_size();
+        self.wallpaper.borrow_mut().measure(self.surfaces.strips());
         let polled = self.wallpaper.borrow_mut().poll(size);
+        let pins = self.wallpaper.borrow().pins();
+        if self.bar.borrow_mut().set_pins(pins) {
+            self.show_taskbar();
+            self.show_results();
+        }
         let ground = self.wallpaper.borrow().ground();
         if self.ground.replace(Some(ground)) != Some(ground) {
             let [r, g, b] = ground;
@@ -782,15 +883,22 @@ impl Shell {
             return;
         }
         let colour = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
-        let (picture, ground) = match shown.painted {
-            wallpaper::Painted::Colour(rgb) => (Image::default(), colour(rgb)),
-            wallpaper::Painted::Picture { pixels, colour: rgb } => {
-                let (width, height) = pixels.dimensions();
-                let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(pixels.as_raw(), width, height);
-                (Image::from_rgba8(buffer), colour(rgb))
+        let image = |pixels: &zyme_thumbs::RgbaImage| match pixels.dimensions() {
+            (0, _) | (_, 0) => Image::default(),
+            (width, height) => {
+                Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(pixels.as_raw(), width, height))
             }
         };
+        let (picture, ground) = match &shown.painted {
+            wallpaper::Painted::Colour(rgb) => (Image::default(), colour(*rgb)),
+            wallpaper::Painted::Picture { pixels, colour: rgb } => (image(pixels), colour(*rgb)),
+        };
+        // The bars' frost ([304]), or none: each bar draws its ground alone.
+        let (bar, taskbar) =
+            shown.frost.as_ref().map(|frost| (image(&frost.top), image(&frost.bottom))).unwrap_or_default();
         self.surfaces.each(|state| {
+            state.set_bar_frost(bar.clone());
+            state.set_taskbar_frost(taskbar.clone());
             state.set_wallpaper(picture.clone());
             state.set_wallpaper_colour(ground);
             state.set_wallpaper_logo(shown.logo);
@@ -799,35 +907,33 @@ impl Shell {
         });
     }
 
-    /// The fallback taskbar: one cell per app with a live process the shell
-    /// started, in launch order.
+    /// The fallback taskbar: every live process the shell started stands
+    /// for a window, in launch order, the rule under the one last started
+    /// or clicked.
     fn follow_children(&self) {
-        let mut cells: Vec<AppEntry> = Vec::new();
-        for (id, _) in self.children.borrow().iter() {
-            if cells.iter().any(|cell| cell.id == *id) {
-                continue;
-            }
-            if let Some(app) = self.registry.iter().find(|app| *id == app.id.as_str()) {
-                cells.push(entry(app));
-            }
+        let focused = self.focused.get();
+        let windows: Vec<Window> = self
+            .children
+            .borrow()
+            .iter()
+            .map(|(id, child)| Window { app_id: id.to_string(), activated: Some(child.id()) == focused })
+            .collect();
+        if !windows.iter().any(|window| window.activated) {
+            self.focused.set(None);
         }
-        let focused = self.focused.borrow().clone();
-        if !cells.iter().any(|cell| cell.id == focused) {
-            self.set_focused(&SharedString::new());
-        }
-        if cells.len() != self.running.row_count() || cells.iter().zip(self.running.iter()).any(|(a, b)| *a != b) {
-            self.running.set_vec(cells);
+        if self.bar.borrow_mut().set_windows(windows) {
+            self.show_taskbar();
         }
     }
 
     /// Hooks every surface's state up to this shell.
     fn connect(self: &Rc<Self>) {
-        let running = ModelRc::from(Rc::clone(&self.running));
+        let cells = ModelRc::from(Rc::clone(&self.cells));
         let results = ModelRc::from(Rc::clone(&self.results));
         let clock = clock_text();
         let icons = self.desktop.borrow().rows();
         self.surfaces.each(|state| {
-            state.set_running(running.clone());
+            state.set_taskbar(cells.clone());
             state.set_desktop(icons.clone());
             state.set_results(results.clone());
             state.set_clock(clock.clone());
@@ -900,20 +1006,22 @@ impl Shell {
             let shell = Rc::downgrade(self);
             state.on_desktop_rename_cancel(move || with(&shell, Shell::cancel_rename));
             let shell = Rc::downgrade(self);
-            state.on_activate(move |id| with(&shell, |shell| shell.activate(&id)));
+            state.on_activate(move |id| with(&shell, |shell| shell.activate(&id, Pick::Newest)));
+            let shell = Rc::downgrade(self);
+            state.on_pin_pressed(move |id| with(&shell, |shell| shell.press_pin(&id)));
+            let shell = Rc::downgrade(self);
+            state.on_set_pinned(move |id, pinned| with(&shell, |shell| shell.set_pinned(&id, pinned)));
+            let shell = Rc::downgrade(self);
+            state.on_taskbar_menu(move |open| with(&shell, |shell| shell.surfaces.taskbar_menu(open)));
             state.on_show_docs(|entry| {
                 if let Err(err) = zyme_app::docs::show(&entry) {
                     eprintln!("zyme-shell: could not open Docs at {entry}: {err}");
                 }
             });
             let shell = Rc::downgrade(self);
-            state.on_query_changed(move |query| {
-                with(&shell, |shell| shell.results.set_vec(matching(&shell.registry, &query)));
-            });
+            state.on_query_changed(move |query| with(&shell, |shell| shell.query_changed(&query)));
             let shell = Rc::downgrade(self);
-            state.on_windows_changed(move |cells, focused| {
-                with(&shell, |shell| shell.windows_changed(cells, &focused));
-            });
+            state.on_windows_changed(move |windows| with(&shell, |shell| shell.windows_changed(&windows)));
             let shell = Rc::downgrade(self);
             state.on_battery_changed(move |shown, percent, charging, low| {
                 with(&shell, |shell| shell.battery_changed(shown, percent, charging, low));
@@ -1025,25 +1133,22 @@ fn main() -> Result<(), PlatformError> {
     // In the session the taskbar shows the current workspace's windows, from
     // Wayfire's IPC; elsewhere it follows the compositor's window list when
     // there is one. The window list stays for Power off's closing either way.
-    let apps = Arc::clone(&registry);
+    // The cells are made on the UI thread, where the pins are ([307]).
     let posting = hop.clone();
     let workspaces = workspaces::watch(move |shown| {
-        let (cells, focused) = taskbar(&apps, &shown.windows);
         let current = i32::try_from(shown.current + 1).unwrap_or(1);
         let occupied = shown.occupied;
         posting.post(move |state| {
-            state.invoke_windows_changed(ModelRc::new(VecModel::from(cells)), focused);
+            state.invoke_windows_changed(crossing(&shown.windows));
             state.invoke_workspaces_changed(current, ModelRc::new(VecModel::from(occupied.to_vec())));
         });
     });
     let follow_windows = workspaces.is_none();
-    let apps = Arc::clone(&registry);
     let windows = toplevels::watch(move |windows| {
         if !follow_windows {
             return;
         }
-        let (cells, focused) = taskbar(&apps, &windows);
-        hop.post(move |state| state.invoke_windows_changed(ModelRc::new(VecModel::from(cells)), focused));
+        hop.post(move |state| state.invoke_windows_changed(crossing(&windows)));
     });
 
     // Thumbnails are made on worker threads and come back here.
@@ -1051,9 +1156,9 @@ fn main() -> Result<(), PlatformError> {
     let icons =
         Icons::new(desktop::location(), zyme_filing::ops::trash_is_empty, Clipboard::user(), Thumbnailer::new(send));
 
-    // Pictures are decoded and fitted, and glass worked out, on a thread of
-    // their own, newest
-    // request first, and come back here.
+    // Pictures are decoded and fitted, glass worked out and the bars' frost
+    // blurred on a thread of their own, newest request first, and come back
+    // here.
     let (wallpaper_worker, wallpaper_jobs) = mpsc::channel::<wallpaper::Request>();
     let (wallpaper_done, mut wallpapers) = futures_channel::mpsc::unbounded();
     std::thread::spawn(move || {
@@ -1070,13 +1175,15 @@ fn main() -> Result<(), PlatformError> {
 
     let shell = Rc::new(Shell {
         surfaces,
-        results: Rc::new(VecModel::from(matching(&registry, ""))),
+        results: Rc::new(VecModel::from(matching(&registry, "", &Bar::default()))),
         registry,
-        running: Rc::default(),
+        cells: Rc::default(),
+        bar: RefCell::default(),
+        query: RefCell::default(),
         children: RefCell::default(),
         windows,
         workspaces,
-        focused: RefCell::default(),
+        focused: Cell::new(None),
         desktop: RefCell::new(icons),
         wallpaper: RefCell::new(wallpaper::Follower::new(zyme_settings::Store::open())),
         wallpaper_wanted: Cell::new(0),
@@ -1121,23 +1228,4 @@ fn main() -> Result<(), PlatformError> {
     clock.start(TimerMode::Repeated, Duration::from_secs(1), move || with(&ticking, Shell::tick));
 
     shell.surfaces.run()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn window(app_id: &str, activated: bool) -> Window {
-        Window { app_id: app_id.to_owned(), activated }
-    }
-
-    #[test]
-    fn one_cell_per_app_without_the_shell() {
-        let windows =
-            [window("foot", false), window(SHELL_ID, false), window("org.gnome.Nautilus", true), window("foot", false)];
-        let (cells, focused) = taskbar(&[], &windows);
-        let glyphs: Vec<_> = cells.iter().map(|cell| cell.glyph.as_str()).collect();
-        assert_eq!(glyphs, ["Fo", "Na"]);
-        assert_eq!(focused, "org.gnome.Nautilus");
-    }
 }

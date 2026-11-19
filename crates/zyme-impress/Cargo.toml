@@ -1,6 +1,6 @@
 [package]
 name = "zyme-impress"
-version = "0.4.1"
+version = "0.7.0"
 description = "Zyme OS Impress: the LAN collage game, one host and its joiners, the same 5 pictures, theme and clock, then stars"
 edition.workspace = true
 license.workspace = true
@@ -23,9 +23,13 @@ zyme-io.workspace = true
 # is the canvas handed in. A dealt picture is a PNG, JPEG or WebP as it was
 # in the host's folder, decoded on every machine.
 zyme-format.workspace = true
+# The prompts file is handed to its default app (Write) as Files hands any
+# file: the session's MIME apps lists on Linux, the platform's opener elsewhere.
+zyme-filing.workspace = true
 image = { workspace = true, features = ["png", "jpeg", "webp"] }
 # The building ([279]): Z's canvas, its glue to `@zyme/canvas.slint`, and
-# its keys, with a cut-down tool set (`src/building.rs`).
+# its keys, with the tools of the round's toolset ([290], `src/bench.rs`):
+# Z's, Promise's, or a minimal set.
 zyme-canvas.workspace = true
 # The window, on Slint's Qt backend through zyme-app like every app. The
 # library never touches them.
@@ -35,6 +39,11 @@ zyme-app.workspace = true
 [dev-dependencies]
 # The window driven headless in tests.
 i-slint-backend-testing.workspace = true
+# And zyme-app's check that nothing is cut off at the window's minimum size
+# (`zyme_app::testing`, `core/app-feel.md` §3.15).
+zyme-app = { workspace = true, features = ["testing"] }
+# The window's own maximum, read as zyme-app's check reads its minimum.
+i-slint-core.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

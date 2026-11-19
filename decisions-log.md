@@ -6,6 +6,24 @@
 
 ---
 
+## 2026-11-18 — A window stops at its minimum size
+
+*The author's ruling of 18 November 2026, from [293] (#510), recorded in [299] (#516), which laid the rule and the shared tools. Replaces `core/app-feel.md` §3.8's line on scrolling instead of shrinking, which was Zyme Draw's only.*
+
+- **[decided]** **Nothing in an app is ever hidden behind a window that is too small.** A window has a minimum size and can't be dragged smaller; above it, lists and pages scroll; contents never scale. *It is what macOS, Windows, GNOME and KDE all do.* The rule is every app's (`core/app-feel.md` §3.15); the apps take it one by one ([300]–[303]).
+
+---
+
+## 2026-11-18 — The Rust port is the Gallery; Gallery (web) and WebKitGTK go
+
+*The author's ruling of 18 November 2026, recorded in [291] (#508), which removed the web wrap. Ends the side-by-side experiment of [282] and [283] (`apps/gallery.md`).*
+
+- **[decided]** **The Rust port, `zyme-gallery`, is the one Gallery, and the web wrap, `zyme-gallery-web`, is removed** with its web engine (WebKitGTK) and its Node build step. *The port works well and goes ahead as the main one; the wrap showed a web-built app can join unrewritten, at 293 MB of engine in an image that ships no browser.*
+- **[decided]** **Gallery (web)'s exception to the portability rule ends with it; the port's own remains** (a winit window drawn with wgpu, not Slint on Qt; `CONTEXT.md` §4.5), for this experiment only and no precedent. The rule itself is unchanged.
+- Gallery stays an experiment: whether a 3D room is the way to view and rate pictures, and whether it holds on middling hardware, are still open. Routed to `apps/gallery.md`.
+
+---
+
 ## 2026-11-17 — The social layer is Impress, and the LAN round comes first
 
 *The author's ruling of 17 November 2026, recorded in [277] (#477), which built the round. Changes `CONTEXT.md` §4.8's build order, which was [decided].*

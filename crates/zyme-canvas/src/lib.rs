@@ -12,7 +12,9 @@
 //! - `brush`, `reveal`, `smudge`: the brush engine (blur, noise and erase
 //!   reveal an effect made once; smudge picks up and lays down). A
 //!   revealing brush's dab is round or a brush designer's mask, its tip
-//!   ([185], `Canvas::set_tip`), scaled once per stroke.
+//!   ([185], `Canvas::set_tip`), scaled once per stroke. Its dabs fall
+//!   along a curve through the pointer's samples, spaced, flowed, turned,
+//!   sized and scattered by its `Settings` ([286], `brush::Trail`).
 //! - `warp`: a 3 × 3 lattice per layer, kept between drags.
 //! - `scale`: the resize handles and the resample.
 //! - `rect`: rectangles of changed pixels.
@@ -48,7 +50,8 @@
 //! - `size`: the canvas sizes New offers ([223], Z's): presets, limits,
 //!   a typed size, and the last one remembered.
 //! - `tips`: brush tips ([185]), the Brushes menu's list and each tool's
-//!   tip and spacing in the app's settings file, Z's and Promise's.
+//!   tip, spacing, flow and dynamics in the app's settings file, Z's and
+//!   Promise's.
 //! - `export`: Export as PNG and Export layer as PNG, Z's and Promise's
 //!   ([127], [91], [204]): the piece flattened or a layer's part, encoded
 //!   and written straight into the output folder on a worker thread.
@@ -114,7 +117,7 @@ pub mod transform;
 pub mod view;
 pub(crate) mod warp;
 
-pub use brush::{MAX_SPACING, MIN_SPACING, SPACING, Settings};
+pub use brush::{Dynamics, MAX_SCATTER, MAX_SPACING, MIN_FLOW, MIN_SPACING, SPACING, Settings};
 pub use canvas::{Canvas, Moved, Pressed};
 pub use history::Cap;
 pub use keys::SelectKey;

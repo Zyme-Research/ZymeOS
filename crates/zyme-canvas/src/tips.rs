@@ -15,16 +15,20 @@
 //! line on stderr, as the shape library does.
 //!
 //! The format holds a mask and no behaviour (`core/brush-format.md`), so
-//! which tip each tool has and its spacing are the app's own, kept per
-//! tool in its settings file (`zyme_io::settings`: `z.json`,
-//! `promise.json`) under `brushes`, the tip by its bundle's file name and
-//! the tool by Z's name for it:
+//! which tip each tool has, its spacing, its flow and its dynamics
+//! ([286]) are the app's own, kept per tool in its settings file
+//! (`zyme_io::settings`: `z.json`, `promise.json`) under `brushes`, the
+//! tip by its bundle's file name and the tool by Z's name for it:
 //!
 //! ```json
-//! "brushes": { "blur": { "tip": "torn-edge.zb", "spacing": 0.25 }, "erase": { "tip": null, "spacing": 0.25 } }
+//! "brushes": { "blur": { "tip": "torn-edge.zb", "spacing": 0.1, "flow": 1.0, "angle": 0.0,
+//!     "angle_jitter": 0.0, "follow": false, "size_jitter": 0.0, "scatter": 0.0, "flow_jitter": 0.0 } }
 //! ```
 //!
-//! A tip whose bundle has gone falls back to Round.
+//! A tip whose bundle has gone falls back to Round. A key that isn't
+//! there reads as its default, so a file from before [286] (a tip and a
+//! spacing) loads as it is: its spacing is the person's own, the 25% of
+//! then included, and only a tool with none gets the 10% of now.
 
 use std::io;
 use std::path::PathBuf;
@@ -34,7 +38,7 @@ use image::GrayImage;
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
 use zyme_io::settings::{self, Value};
 
-use crate::{Kind, MAX_SPACING, MIN_SPACING, SPACING, Stencil};
+use crate::{Dynamics, Kind, MAX_SCATTER, MAX_SPACING, MIN_FLOW, MIN_SPACING, SPACING, Settings, Stencil};
 
 /// The key in the app's settings file.
 const KEY: &str = "brushes";
@@ -99,13 +103,21 @@ pub struct Entry {
     pub thumb: Image,
 }
 
-/// What a tool keeps: its tip's bundle (`None`: Round) and a mask tip's
-/// spacing, a share of the size.
+/// What a tool keeps: its tip's bundle (`None`: Round), its spacing (a
+/// share of the size), its flow and its dynamics.
 #[derive(Debug, Clone, PartialEq)]
 struct Kept {
     tool: Kind,
     tip: Option<String>,
     spacing: f32,
+    flow: f32,
+    dynamics: Dynamics,
+}
+
+/// `at[key]` as a number within `low`–`high`, or `default` when the key
+/// isn't there (a file from before it was kept).
+fn number(at: &Value, key: &str, default: f32, (low, high): (f32, f32)) -> f32 {
+    at[key].as_f64().map_or(default, |value| value as f32).clamp(low, high)
 }
 
 pub struct Brushes {
@@ -122,9 +134,9 @@ pub struct Brushes {
 }
 
 impl Brushes {
-    /// Reads each of `tools`' tip and spacing from `file` (a tool that
-    /// takes no tip is passed over). The list itself is empty until a read
-    /// lands (`land`).
+    /// Reads each of `tools`' tip, spacing, flow and dynamics from `file`
+    /// (a tool that takes no tip is passed over). The list itself is
+    /// empty until a read lands (`land`).
     pub fn open(file: Option<PathBuf>, tools: &[Kind]) -> Brushes {
         let stored = file.as_deref().and_then(settings::read);
         let stored = stored.as_ref().map_or(&Value::Null, |settings| &settings[KEY]);
@@ -136,10 +148,16 @@ impl Brushes {
                 Kept {
                     tool,
                     tip: at["tip"].as_str().map(str::to_owned),
-                    spacing: at["spacing"]
-                        .as_f64()
-                        .map_or(SPACING, |spacing| spacing as f32)
-                        .clamp(MIN_SPACING, MAX_SPACING),
+                    spacing: number(at, "spacing", SPACING, (MIN_SPACING, MAX_SPACING)),
+                    flow: number(at, "flow", 1.0, (MIN_FLOW, 1.0)),
+                    dynamics: Dynamics {
+                        angle: number(at, "angle", 0.0, (0.0, 359.0)),
+                        angle_jitter: number(at, "angle_jitter", 0.0, (0.0, 1.0)),
+                        follow: at["follow"].as_bool().unwrap_or(false),
+                        size_jitter: number(at, "size_jitter", 0.0, (0.0, 1.0)),
+                        scatter: number(at, "scatter", 0.0, (0.0, MAX_SCATTER)),
+                        flow_jitter: number(at, "flow_jitter", 0.0, (0.0, 1.0)),
+                    },
                 }
             })
             .collect();
@@ -195,9 +213,13 @@ impl Brushes {
         self.entry(tool).map_or(ROUND, |i| self.entries[i].stencil.name.as_str())
     }
 
-    /// `tool`'s mask tip's spacing.
-    pub fn spacing(&self, tool: Kind) -> f32 {
-        self.slot(tool).map_or(SPACING, |slot| self.kept[slot].spacing)
+    /// Gives `settings` what `tool` keeps: its spacing, flow and
+    /// dynamics. Nothing for a tool that takes no tip.
+    pub fn apply(&self, tool: Kind, settings: &mut Settings) {
+        if let Some(slot) = self.slot(tool) {
+            let kept = &self.kept[slot];
+            (settings.spacing, settings.flow, settings.dynamics) = (kept.spacing, kept.flow, kept.dynamics);
+        }
     }
 
     /// The menu's entry `index` (0 Round) is `tool`'s tip, written to the
@@ -216,15 +238,16 @@ impl Brushes {
         self.save().map(|()| true)
     }
 
-    /// `tool`'s mask tip is spaced `spacing` of its size, written to the
-    /// file if it changed.
-    pub fn keep_spacing(&mut self, tool: Kind, spacing: f32) -> io::Result<()> {
+    /// `tool` keeps `settings`' spacing, flow and dynamics, written to
+    /// the file if any changed.
+    pub fn keep(&mut self, tool: Kind, settings: &Settings) -> io::Result<()> {
         let Some(slot) = self.slot(tool) else { return Ok(()) };
-        let spacing = spacing.clamp(MIN_SPACING, MAX_SPACING);
-        if self.kept[slot].spacing == spacing {
+        let kept = &mut self.kept[slot];
+        let now = (settings.spacing.clamp(MIN_SPACING, MAX_SPACING), settings.flow.clamp(MIN_FLOW, 1.0));
+        if (kept.spacing, kept.flow, kept.dynamics) == (now.0, now.1, settings.dynamics) {
             return Ok(());
         }
-        self.kept[slot].spacing = spacing;
+        (kept.spacing, kept.flow, kept.dynamics) = (now.0, now.1, settings.dynamics);
         self.save()
     }
 
@@ -234,11 +257,22 @@ impl Brushes {
             .kept
             .iter()
             .map(|kept| {
+                let dynamics = kept.dynamics;
+                let numbers = [
+                    ("spacing", kept.spacing),
+                    ("flow", kept.flow),
+                    ("angle", dynamics.angle),
+                    ("angle_jitter", dynamics.angle_jitter),
+                    ("size_jitter", dynamics.size_jitter),
+                    ("scatter", dynamics.scatter),
+                    ("flow_jitter", dynamics.flow_jitter),
+                ];
                 let at = [
                     ("tip".to_owned(), kept.tip.clone().map_or(Value::Null, Value::from)),
-                    ("spacing".to_owned(), Value::from(f64::from(kept.spacing))),
+                    ("follow".to_owned(), Value::from(dynamics.follow)),
                 ];
-                (id(kept.tool).to_owned(), Value::Object(at.into_iter().collect()))
+                let numbers = numbers.map(|(key, value)| (key.to_owned(), Value::from(f64::from(value))));
+                (id(kept.tool).to_owned(), Value::Object(at.into_iter().chain(numbers).collect()))
             })
             .collect();
         settings::store(file, KEY, Some(Value::Object(map)))
@@ -337,15 +371,28 @@ mod tests {
         assert!(brushes.choose(Kind::Erase, 2).expect("kept"));
         assert!(!brushes.choose(Kind::Smudge, 1).expect("nothing"), "Smudge takes no tip");
         assert!(!brushes.choose(Kind::Erase, 3).expect("nothing"), "no such entry");
-        brushes.keep_spacing(Kind::Erase, 0.6).expect("kept");
+        let dynamics = Dynamics {
+            angle: 45.0,
+            angle_jitter: 1.0,
+            follow: true,
+            size_jitter: 0.5,
+            scatter: 2.5,
+            flow_jitter: 0.25,
+        };
+        let mut settings = Settings { spacing: 0.6, flow: 0.4, dynamics, ..Settings::plain(40.0, 0.5, 1.0, 0.0) };
+        brushes.keep(Kind::Erase, &settings).expect("kept");
         assert_eq!((brushes.name(Kind::Erase), brushes.chosen(Kind::Erase)), ("Grit", 2));
         assert_eq!(brushes.name(Kind::Blur), ROUND);
 
         let mut again = Brushes::open(Some(file.clone()), &TOOLS);
         again.land(read(&zyme_brush::bundles(&dir)));
         assert_eq!(again.tip(Kind::Erase).map(|tip| tip.name.clone()).as_deref(), Some("Grit"));
-        assert!((again.spacing(Kind::Erase) - 0.6).abs() < 1e-6);
-        assert!((again.spacing(Kind::Noise) - SPACING).abs() < 1e-6);
+        settings = Settings::plain(40.0, 0.5, 1.0, 0.0);
+        again.apply(Kind::Erase, &mut settings);
+        assert!((settings.spacing - 0.6).abs() < 1e-6 && (settings.flow - 0.4).abs() < 1e-6);
+        assert_eq!(settings.dynamics, dynamics, "every dynamic comes back");
+        again.apply(Kind::Noise, &mut settings);
+        assert_eq!((settings.spacing, settings.flow, settings.dynamics), (SPACING, 1.0, Dynamics::default()));
 
         std::fs::remove_dir_all(dir.join("b.zb")).expect("gone");
         let mut gone = Brushes::open(Some(file), &TOOLS);
@@ -353,6 +400,34 @@ mod tests {
         assert!(gone.tip(Kind::Erase).is_none());
         assert_eq!((gone.name(Kind::Erase), gone.chosen(Kind::Erase)), (ROUND, 0));
         std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// A settings file from before [286] holds a tip and a spacing a
+    /// tool: it loads as it is, its 25% kept as the person's own, flow
+    /// full and every dynamic off; a tool it never named opens at 10%.
+    #[test]
+    fn a_settings_file_from_before_loads_with_its_tips_and_spacing() {
+        for name in ["z.json", "promise.json"] {
+            let dir = std::env::temp_dir().join(format!("zyme-canvas-tips-old-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("dir");
+            bundle(&dir, "a.zb", "Torn");
+            let file = dir.join(name);
+            let old = r#"{ "brushes": { "blur": { "tip": "a.zb", "spacing": 0.25 }, "erase": { "tip": null, "spacing": 0.6 } } }"#;
+            std::fs::write(&file, old).expect("file");
+            let mut brushes = Brushes::open(Some(file), &[Kind::Blur, Kind::Noise, Kind::Erase]);
+            brushes.land(read(&zyme_brush::bundles(&dir)));
+            assert_eq!(brushes.name(Kind::Blur), "Torn");
+            let kept = |tool: Kind| {
+                let mut settings = Settings { spacing: 0.0, flow: 0.0, ..Settings::plain(40.0, 0.5, 1.0, 0.0) };
+                brushes.apply(tool, &mut settings);
+                (settings.spacing, settings.flow, settings.dynamics)
+            };
+            assert_eq!(kept(Kind::Blur), (0.25, 1.0, Dynamics::default()), "the 25% of before is kept");
+            assert_eq!(kept(Kind::Erase), (0.6, 1.0, Dynamics::default()));
+            assert_eq!(kept(Kind::Noise), (SPACING, 1.0, Dynamics::default()), "a missing key is the default");
+            std::fs::remove_dir_all(&dir).expect("cleanup");
+        }
     }
 
     /// An app keeps only the tools it has: Promise's three write no

@@ -1,6 +1,6 @@
 [package]
 name = "zyme-shotgun"
-version = "0.6.0"
+version = "0.7.0"
 description = "Zyme OS Shotgun: scatters square crops of an image into its output folder, in a window or headless with --run"
 edition.workspace = true
 license.workspace = true
@@ -24,6 +24,11 @@ fastrand.workspace = true
 [dev-dependencies]
 # The tests read back the `.zyme-library.json` an export records into.
 serde_json.workspace = true
+# The window made headless, for zyme-app's check that nothing is cut off at
+# its minimum size (`zyme_app::testing`, `core/app-feel.md` §3.15). Pinned to
+# the exact Slint it tests.
+i-slint-backend-testing.workspace = true
+zyme-app = { workspace = true, features = ["testing"] }
 
 [build-dependencies]
 slint-build.workspace = true

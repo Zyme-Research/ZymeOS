@@ -85,8 +85,6 @@ export component App inherits AppWindow {
     title: root.page-title == "" ? "Docs" : root.page-title + " · Docs";
     preferred-width: 920px;
     preferred-height: 640px;
-    min-width: 480px;
-    min-height: 320px;
 
     changed page-serial => { page.content-y = 0; }
 
@@ -99,144 +97,156 @@ export component App inherits AppWindow {
             reject
         }
 
-        // Placed by hand rather than in a layout: the page's width comes
-        // from the window, and its blocks' height from that width.
-        list-pane := Rectangle {
-            x: 0;
-            width: 240px;
-            height: parent.height;
+        // The list and the page side by side in a layout, so the window's
+        // minimum is theirs (`core/app-feel.md` §3.15): the list's width
+        // and the page's floor. Both scroll.
+        HorizontalLayout {
+            list-pane := Rectangle {
+                width: 240px;
 
-            VerticalLayout {
-                padding-top: 16px;
-                spacing: 8px;
-
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
+                VerticalLayout {
+                    padding-top: 16px;
                     spacing: 8px;
 
-                    Label {
-                        text: "FIND";
-                        horizontal-stretch: 0;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 8px;
+
+                        Label {
+                            text: "FIND";
+                            horizontal-stretch: 0;
+                        }
+
+                        find := ZField {
+                            text <=> root.filter;
+                            placeholder: "Entries";
+                            edited(text) => { root.filter-edited(text); }
+                            accepted => { keys.focus(); }
+                        }
                     }
 
-                    find := ZField {
-                        text <=> root.filter;
-                        placeholder: "Entries";
-                        edited(text) => { root.filter-edited(text); }
-                        accepted => { keys.focus(); }
-                    }
-                }
+                    list := Flickable {
+                        content-height: max(self.height, column.preferred-height);
 
-                list := Flickable {
-                    content-height: max(self.height, column.preferred-height);
+                        column := VerticalLayout {
+                            width: list.width;
+                            padding-bottom: 16px;
+                            alignment: start;
 
-                    column := VerticalLayout {
-                        width: list.width;
-                        padding-bottom: 16px;
-                        alignment: start;
-
-                        for line in root.lines: ListLine {
-                            line: line;
-                            current: line.id != "" && line.id == root.current;
-                            clicked => {
-                                if line.id != "" {
-                                    root.open(line.id);
+                            for line in root.lines: ListLine {
+                                line: line;
+                                current: line.id != "" && line.id == root.current;
+                                clicked => {
+                                    if line.id != "" {
+                                        root.open(line.id);
+                                    }
                                 }
                             }
                         }
                     }
+
+                    if root.lines.length == 0: Label {
+                        x: 12px;
+                        text: root.filter == "" ? "NO ENTRIES INSTALLED" : "NOTHING FOUND";
+                    }
                 }
 
-                if root.lines.length == 0: Label {
-                    x: 12px;
-                    text: root.filter == "" ? "NO ENTRIES INSTALLED" : "NOTHING FOUND";
+                Rectangle {
+                    x: parent.width - self.width;
+                    width: Theme.hairline;
+                    background: Theme.line;
                 }
             }
 
+            // The page, in a frame the layout sizes. The frame's floor is
+            // the least a line of text and a few lines of a page read in.
+            // The page itself is placed by hand inside it, not laid out:
+            // its blocks' height comes from its width, which a layout
+            // can't be asked for without a loop.
             Rectangle {
-                x: parent.width - self.width;
-                width: Theme.hairline;
-                background: Theme.line;
-            }
-        }
+                horizontal-stretch: 1;
+                min-width: 240px;
+                min-height: 240px;
 
-        // The page.
-        page := Flickable {
-            x: list-pane.width;
-            width: parent.width - self.x;
-            height: parent.height;
-            content-height: max(self.height, blocks.preferred-height);
+                page := Flickable {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    content-height: max(self.height, blocks.preferred-height);
 
-            blocks := VerticalLayout {
-                width: page.width;
-                padding: 32px;
-                padding-top: 24px;
-                spacing: 12px;
-                alignment: start;
+                    blocks := VerticalLayout {
+                        width: page.width;
+                        padding: 32px;
+                        padding-top: 24px;
+                        spacing: 12px;
+                        alignment: start;
 
-                if root.notice != "": VerticalLayout {
-                    spacing: 8px;
+                        if root.notice != "": VerticalLayout {
+                            spacing: 8px;
 
-                    Label { text: "NOT FOUND"; }
-
-                    Text {
-                        text: root.notice;
-                        font-size: Theme.text-md;
-                        color: Theme.ink;
-                        wrap: word-wrap;
-                    }
-                }
-
-                for block in root.blocks: VerticalLayout {
-                    // Room above a heading, as a section starts.
-                    padding-top: block.kind == "heading" && block.level > 1 ? 12px : 0;
-
-                    if block.kind == "heading": StyledText {
-                        text: block.text;
-                        default-font-family: Theme.sans;
-                        default-font-size: block.level == 1 ? 22px : block.level == 2 ? 16px : Theme.text-md;
-                        default-color: Theme.ink;
-                        link-color: Theme.ink;
-                    }
-
-                    if block.kind == "text": StyledText {
-                        text: block.text;
-                        default-font-family: Theme.sans;
-                        default-font-size: Theme.text-md;
-                        default-color: Theme.ink;
-                        link-color: Theme.alarm;
-                        link-clicked(link) => { root.link(link); }
-                    }
-
-                    if block.kind == "code": Rectangle {
-                        background: Theme.wash;
-
-                        HorizontalLayout {
-                            padding: 12px;
+                            Label { text: "NOT FOUND"; }
 
                             Text {
-                                text: block.code;
-                                font-family: Theme.mono;
-                                font-size: Theme.text-sm;
+                                text: root.notice;
+                                font-size: Theme.text-md;
                                 color: Theme.ink;
                                 wrap: word-wrap;
                             }
                         }
-                    }
 
-                    if block.kind == "picture": HorizontalLayout {
-                        alignment: start;
+                        for block in root.blocks: VerticalLayout {
+                            // Room above a heading, as a section starts.
+                            padding-top: block.kind == "heading" && block.level > 1 ? 12px : 0;
 
-                        if block.picture.width > 0: Image {
-                            source: block.picture;
-                            // Its own size, or narrower to fit the page.
-                            width: min(block.picture.width * 1px, page.width - 64px);
-                            height: self.width * block.picture.height / max(1, block.picture.width);
-                        }
+                            if block.kind == "heading": StyledText {
+                                text: block.text;
+                                default-font-family: Theme.sans;
+                                default-font-size: block.level == 1 ? 22px : block.level == 2 ? 16px : Theme.text-md;
+                                default-color: Theme.ink;
+                                link-color: Theme.ink;
+                            }
 
-                        if block.picture.width == 0: Label {
-                            text: block.alt == "" ? "PICTURE MISSING" : block.alt.to-uppercase();
+                            if block.kind == "text": StyledText {
+                                text: block.text;
+                                default-font-family: Theme.sans;
+                                default-font-size: Theme.text-md;
+                                default-color: Theme.ink;
+                                link-color: Theme.alarm;
+                                link-clicked(link) => { root.link(link); }
+                            }
+
+                            if block.kind == "code": Rectangle {
+                                background: Theme.wash;
+
+                                HorizontalLayout {
+                                    padding: 12px;
+
+                                    Text {
+                                        text: block.code;
+                                        font-family: Theme.mono;
+                                        font-size: Theme.text-sm;
+                                        color: Theme.ink;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            if block.kind == "picture": HorizontalLayout {
+                                alignment: start;
+
+                                if block.picture.width > 0: Image {
+                                    source: block.picture;
+                                    // Its own size, or narrower to fit the page.
+                                    width: min(block.picture.width * 1px, page.width - 64px);
+                                    height: self.width * block.picture.height / max(1, block.picture.width);
+                                }
+
+                                if block.picture.width == 0: Label {
+                                    text: block.alt == "" ? "PICTURE MISSING" : block.alt.to-uppercase();
+                                }
+                            }
                         }
                     }
                 }

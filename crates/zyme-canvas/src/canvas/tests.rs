@@ -460,6 +460,35 @@ fn a_size_is_on_the_screen_whatever_the_zoom() {
     }
 }
 
+/// A stroke's dynamics reach the canvas ([286]): with none set Erase
+/// clears its own band and nothing beside it, up to the stroke's end (the
+/// release lays the last stretch); with Scatter its dabs land across the
+/// stroke, either side, no further than the scatter; and it's one undo
+/// step all the same.
+#[test]
+fn a_strokes_dynamics_reach_the_canvas() {
+    use crate::brush::Dynamics;
+    let stroke = |dynamics: Dynamics| {
+        let mut studio = studio_with_a_layer();
+        studio.piece.set_undo(Some(crate::history::Cap::DEFAULT));
+        brush(&mut studio, Kind::Erase, 12.0);
+        studio.settings[Kind::Erase as usize].softness = 0.0;
+        studio.settings[Kind::Erase as usize].dynamics = dynamics;
+        drag_stroke(&mut studio, (720.0, 1000.0), (880.0, 1000.0), 4);
+        studio
+    };
+    let beside = |studio: &Studio, off: i32| (720..880).filter(|&x| alpha_at(studio, x, 1000 + off) < 255).count();
+    let plain = stroke(Dynamics::default());
+    assert!([721, 800, 879].into_iter().all(|x| alpha_at(&plain, x, 1000) == 0), "cleared to its end");
+    assert_eq!((beside(&plain, -20), beside(&plain, 20)), (0, 0), "a plain stroke keeps to its band");
+
+    let mut scattered = stroke(Dynamics { scatter: 3.0, ..Dynamics::default() });
+    assert!(beside(&scattered, -20) > 0 && beside(&scattered, 20) > 0, "scattered either side");
+    assert_eq!((beside(&scattered, -50), beside(&scattered, 50)), (0, 0), "no further than its scatter");
+    assert!(scattered.piece.undo());
+    assert!((-40..=40).all(|off| beside(&scattered, off) == 0), "one undo step");
+}
+
 /// A brush tip ([185]): Erase with a mask whose left half is white clears
 /// only the left half of its footprint, the round falloff comes back
 /// with `None`, Smudge never takes one, and the scaled tip is kept for
@@ -5242,7 +5271,11 @@ fn a_stroke_pressed_off_the_picture_works_where_it_crosses_in() {
                 studio.moved(600.0 + 10.0 * i as f32, 1000.0);
                 studio.frame();
             }
-            studio.release()
+            let marked = studio.release();
+            // The release lays the stroke's last stretch ([286]); the
+            // redraw every app follows it with shows it.
+            studio.redraw();
+            marked
         };
         assert!(marked, "{name}: the stroke marked");
         assert!(layer_state(&studio) != before, "{name} changed the picture");

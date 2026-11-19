@@ -2388,7 +2388,7 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
         ui.app.get_app_items().iter().map(|item| (item.label.to_string(), item.shortcut.to_string())).collect();
     assert_eq!(
         items,
-        [("Promise".to_owned(), "✓".to_owned())],
+        [("Brush designer".to_owned(), String::new()), ("Promise".to_owned(), "✓".to_owned())],
         "only apps that take an input, the current one checked"
     );
     ui.app.invoke_app_menu("output".into());
@@ -2424,8 +2424,8 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
             promise_out.clone()
         ]
     );
-    // An app that takes no input can't be given one.
-    ui.app.invoke_use_as("input".into(), "brush-designer".into());
+    // An app that never joined has nothing to give an input to.
+    ui.app.invoke_use_as("input".into(), "viz".into());
     assert!(!ui.app.get_error().is_empty());
 
     // The section opens its folder, marked while it's open.
@@ -2464,8 +2464,8 @@ fn shown(ui: &Window, label: &str) -> (usize, f32) {
 
 /// "Show documentation" ([266]): the menu ends with it for each of Zyme's
 /// kinds of file (a piece, a board, a brush, a folder with a role, a cutout
-/// library), naming its entry under `files/`, and never for a plain PNG,
-/// an ordinary folder or several things.
+/// library), naming its entry under `files/`; an ordinary folder names the
+/// file manager's ([297]); never a plain PNG or several things.
 #[test]
 fn zymes_kinds_of_file_offer_their_documentation() {
     i_slint_backend_testing::init_no_event_loop();
@@ -2497,7 +2497,7 @@ fn zymes_kinds_of_file_offer_their_documentation() {
     assert_eq!(entry_of(zyme.join("torn.zb")), "files/brush");
     assert_eq!(entry_of(zyme.join("pics")), "files/input-output-folders");
     assert_eq!(entry_of(zyme.join("scan.png")), "", "a plain PNG");
-    assert_eq!(entry_of(zyme.join("photos")), "", "an ordinary folder");
+    assert_eq!(entry_of(zyme.join("photos")), "files/file-manager", "an ordinary folder");
     ui.ctx.act(Browser::select_all);
     assert_eq!(ui.app.get_docs_entry(), "", "several things");
     // In the libraries' folder, a library; with nothing selected in an
@@ -2528,6 +2528,76 @@ fn zymes_kinds_of_file_offer_their_documentation() {
     right_click("scan.png");
     assert_eq!(shown(&ui, "Move to trash").0, 1);
     assert_eq!(shown(&ui, "Show documentation").0, 0, "a plain PNG offers nothing");
+    ui.send(WindowEvent::KeyPressed { text: Key::Escape.into() });
+    ui.send(WindowEvent::KeyReleased { text: Key::Escape.into() });
+
+    // An ordinary folder's menu has it, last, opening the file manager's
+    // page; so has the empty background of an open folder.
+    right_click("photos");
+    assert_eq!(ui.app.get_docs_entry(), "files/file-manager");
+    let (count, at) = shown(&ui, "Show documentation");
+    assert_eq!(count, 1);
+    assert!(at > shown(&ui, "Move to trash").1, "last in the menu");
+    ui.send(WindowEvent::KeyPressed { text: Key::Escape.into() });
+    ui.send(WindowEvent::KeyReleased { text: Key::Escape.into() });
+    ui.ctx.act(|b| _ = b.open_dir(&zyme.join("photos"), true));
+    assert_eq!(ui.app.get_docs_entry(), "files/file-manager", "nothing selected, an ordinary folder open");
+}
+
+/// "Open in Orb" ([306]): in the folder menu only where Orb is installed,
+/// for the folder shown; never in the trash or a tag's view.
+#[test]
+fn open_in_orb_is_offered_only_where_orb_is_installed() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("orb", &["home/Zyme/scan.png"], &["home/Zyme/photos", "home/Desktop"]);
+    let home = scratch.0.join("home");
+    let zyme = home.join("Zyme");
+    let (ui, _config) = io_window(&zyme, &home, &scratch.0);
+    ui.ctx.act(|b| b.set_layout(false));
+    let right_click = |label: &str| {
+        let position = LogicalPosition::new(ui.grip(label).0, ui.grip(label).1);
+        ui.send(WindowEvent::PointerMoved { position });
+        ui.send(WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+        ui.send(WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+    };
+    let escape = || {
+        ui.send(WindowEvent::KeyPressed { text: Key::Escape.into() });
+        ui.send(WindowEvent::KeyReleased { text: Key::Escape.into() });
+    };
+
+    // Not installed: the menu is as it was.
+    assert!(!ui.app.get_has_orb());
+    assert_eq!(ui.ctx.panes.borrow().orb_folder(), None);
+    right_click("photos");
+    assert_eq!((shown(&ui, "Move to trash").0, shown(&ui, "Open in Orb").0), (1, 0));
+    escape();
+
+    // Installed: every folder menu has it, for the folder shown, whatever
+    // is selected in it.
+    ui.ctx.with(|panes| panes.orb = true);
+    assert!(ui.app.get_has_orb());
+    for label in ["photos", "scan.png"] {
+        right_click(label);
+        let (count, at) = shown(&ui, "Open in Orb");
+        assert_eq!(count, 1, "{label}");
+        assert!(at > shown(&ui, "Add to Places").1 && at < shown(&ui, "Copy").1, "under Add to Places");
+        assert_eq!(shown(&ui, "Show documentation").0, usize::from(label == "photos"), "the rest of the menu stands");
+        assert_eq!(ui.ctx.panes.borrow().orb_folder(), Some(zyme.clone()));
+        escape();
+    }
+    ui.ctx.act(|b| _ = b.open_dir(&zyme.join("photos"), true));
+    assert_eq!(ui.ctx.panes.borrow().orb_folder(), Some(zyme.join("photos")));
+
+    // The trash is no one folder.
+    ui.ctx.act(|b| _ = b.open_trash(true));
+    assert!(!ui.app.get_has_orb());
+    assert_eq!(ui.ctx.panes.borrow().orb_folder(), None);
+
+    // Found by its .desktop file, as the start menu finds apps.
+    let files = |ids: &[&str]| ids.iter().map(|id| ((*id).to_owned(), String::new())).collect::<Vec<_>>();
+    assert!(orb::listed(&files(&["zyme-z", "zyme-orb"])));
+    assert!(!orb::listed(&files(&["zyme-z", "zyme-gallery"])));
+    assert!(!orb::listed(&[]));
 }
 
 #[test]
@@ -2748,4 +2818,115 @@ fn at_half_the_ground_is_see_through_and_the_pictures_stay_solid() {
     slint::platform::update_timers_and_animations();
     assert_eq!(theme.get_window_ground(), theme.get_ground());
     assert_eq!(theme.get_line(), theme.get_ink().with_alpha(0.22), "the hairline as it was");
+}
+
+/// The window stops at its minimum size and nothing is cut off there
+/// (`core/app-feel.md` §3.15), in each shape Files takes: one pane, two, with
+/// the inspector open, in the trash, and the three pickers.
+#[test]
+fn nothing_is_cut_off_at_the_minimum_size() {
+    use zyme_app::testing::{assert_fits_at_minimum, minimum_size};
+    i_slint_backend_testing::init_no_event_loop();
+
+    // One pane, then each state that shows more.
+    let app = App::new().expect("window");
+    assert_fits_at_minimum(&app);
+    // Rows in both panes and the sidebar, and a drive: more than the window
+    // holds, so the lists scroll.
+    let rows: Vec<Row> =
+        (0..40).map(|n| Row { name: format!("a-long-name-for-row-number-{n}.png").into(), ..Row::default() }).collect();
+    app.set_first_rows(slint::ModelRc::new(slint::VecModel::from(rows.clone())));
+    app.set_second_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    app.set_places(slint::ModelRc::new(slint::VecModel::from(
+        (0..30).map(|n| Place { name: format!("place {n}").into(), ..Place::default() }).collect::<Vec<_>>(),
+    )));
+    app.set_drives(slint::ModelRc::new(slint::VecModel::from(vec![DriveRow {
+        name: "USB".into(),
+        mounted: true,
+        read_only: true,
+        ..DriveRow::default()
+    }])));
+    let shown = PaneState { total: 40, ..app.get_first() };
+    app.set_first(shown.clone());
+    app.set_second(shown.clone());
+    assert_fits_at_minimum(&app);
+    // The panes as a grid, and as the trash (its wider "from" lane).
+    for state in [PaneState { grid: true, ..shown.clone() }, PaneState { in_trash: true, ..shown.clone() }] {
+        app.set_first(state.clone());
+        app.set_second(state);
+        assert_fits_at_minimum(&app);
+        app.set_split(true);
+        assert_fits_at_minimum(&app);
+        app.set_split(false);
+    }
+    app.set_first(shown.clone());
+    app.set_second(shown);
+    app.set_grid_view(true);
+    assert_fits_at_minimum(&app);
+    app.set_grid_view(false);
+    app.set_split(true);
+    assert_fits_at_minimum(&app);
+    app.set_info_shown(true);
+    assert_fits_at_minimum(&app);
+    // The inspector at its fullest: one picture, with its tags, lineage,
+    // metadata, apps and Pull. Whatever is long scrolls.
+    app.set_info_selected(1);
+    app.set_info_media(true);
+    app.set_info_picture(true);
+    app.set_info_name("a-picture-with-a-long-name-from-the-server.png".into());
+    app.set_info_kind("PNG".into());
+    app.set_info_size("2.4 MB".into());
+    app.set_info_modified("today".into());
+    app.set_info_folder("/home/user/Zyme/pictures/a/deep/folder".into());
+    app.set_info_lineage(true);
+    app.set_info_metadata(true);
+    app.set_info_meta_open(true);
+    app.set_info_io(true);
+    app.set_info_inputs("Matte".into());
+    app.set_info_outputs("Look, Viz".into());
+    app.set_info_pull(true);
+    app.set_info_pull_status("New pictures from the server, into this folder.".into());
+    assert_fits_at_minimum(&app);
+    app.set_split(false);
+    assert_fits_at_minimum(&app);
+    app.set_info_shown(false);
+    app.set_in_trash(true);
+    assert_fits_at_minimum(&app);
+    app.set_in_trash(false);
+    app.set_prompt("new folder".into());
+    assert_fits_at_minimum(&app);
+    app.set_prompt("".into());
+    app.set_asking("Delete 3 items for good?".into());
+    app.set_ask_label("delete".into());
+    assert_fits_at_minimum(&app);
+
+    // The pickers: a file, a folder, and the save dialog (with "Replace it?").
+    let app = App::new().expect("window");
+    app.set_picking(true);
+    app.set_pick_kind("image · png jpg".into());
+    assert_fits_at_minimum(&app);
+    app.set_grid_view(true);
+    assert_fits_at_minimum(&app);
+    let app = App::new().expect("window");
+    app.set_picking(true);
+    app.set_pick_kind("folder".into());
+    app.set_pick_label("choose".into());
+    assert_fits_at_minimum(&app);
+    let app = App::new().expect("window");
+    app.set_picking(true);
+    app.set_saving(true);
+    app.set_save_name("untitled.zyme".into());
+    assert_fits_at_minimum(&app);
+    app.set_replacing("untitled.zyme".into());
+    assert_fits_at_minimum(&app);
+
+    // Two panes need more than one, and the inspector more again: the
+    // minimum is worked out from what shows, not set.
+    let app = App::new().expect("window");
+    let one = minimum_size(&app).width;
+    app.set_split(true);
+    let two = minimum_size(&app).width;
+    app.set_info_shown(true);
+    let two_and_inspector = minimum_size(&app).width;
+    assert!(one < two && two < two_and_inspector, "{one} < {two} < {two_and_inspector}");
 }

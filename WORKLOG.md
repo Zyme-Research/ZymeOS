@@ -12,6 +12,311 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [303] #520 — The other apps: each window stops at its minimum size, nothing cut off (2026-11-18)
+
+**What:** Look, Shotgun, Matte, Docs, Write, Nodes, Viz, Brush Designer, Hello, Impress and Settings each report a minimum from their layouts, and each crate's tests ask `zyme_app::testing::assert_fits_at_minimum` in every state that shows more (Impress on every screen and in each of the three toolsets, Settings on every page). The two hand-set minimums are gone (Settings' 520 × 320, Docs' 480 × 320), and what could outgrow a window now scrolls: Shotgun's and Matte's right columns, Write's tab bar, Brush Designer's BRUSHES, Impress's opening, lobby and tally.
+
+**Where:** burn/2026-11-18-dump via PR #551
+
+**Choices:**
+- **A panel placed by hand moved into layouts of its own over the window** (the Settings panels of Shotgun, Matte and Impress, Viz's Board settings), so the minimum takes it in while it is open. Docs' two panes went into one row; its page stays placed by hand inside a frame the row sizes, because its blocks' height comes from its width and a layout asked for that is a binding loop.
+- **`@zyme`'s `ZKeysSheet` places itself by hand, so Write and Viz keep room for it themselves:** a layout that paints nothing, as wide as the sheet and as tall as its row count times a line of its text. `crates/zyme-app` is not edited. The sheet should report its own size; Z's and Promise's tests don't open theirs.
+- **Impress's screens that come and go sit in one layout that is always there** (a conditional screen under a plain rectangle counted for nothing). That layout holds an empty rectangle too: left empty while the building is up, it capped the window's height at its minimum. Impress's test asserts the window has no maximum; the other ten were checked once for the same and are sound.
+- **Floors where a view had none:** Write's text 96 px, Nodes' graph and Viz's board 120 px, Impress's canvas 160 px, Brush Designer's mask 160 × 160, Docs' page 240 × 240, Shotgun's and Matte's void 240 px wide. A page that scrolls down is as wide at least as its widest row (Hello, Impress's opening and lobby, Settings' four scrolling pages), so nothing is clipped sideways where the check can't see it.
+- **Settings' minimum is the open page's, and Network's is 790 px wide,** 30 more than the 760 the window opens at (the PULL SERVER row). Narrowing it is a redesign of that page and is left for an issue of its own. Look keeps 0.2.0 (the test only); the rest go up one minor, Settings to 0.23.0.
+
+**Files:**
+- `crates/zyme-{look,shotgun,matte,docs,write,nodes,viz,brush-designer,hello,impress,settings}/`: `Cargo.toml` (dev-dependencies, versions), the tests (`src/tests.rs`; Matte's `src/window.rs`, Nodes' new `src/window_tests.rs`, Impress's `src/window_tests.rs`, Brush Designer's `src/main.rs`) and, all but Look, `ui/app.slint` (`ui/hello.slint`)
+- `apps/{look,shotgun,matte,docs,write,nodes,viz,hello,impress,settings}.md`, `core/brush-format.md` (Brush Designer's piece file), `core/app-feel.md` (two lines of §3.15 that said Settings' minimum was 520 × 320)
+- `components.md`, `Cargo.lock`
+
+## [307] #527 — Taskbar: pin apps to it from the start menu (2026-11-18)
+
+What: Right-click an app in the start menu ▸ **Pin to taskbar** (a pinned one reads **Unpin from taskbar**); pins sit after the logo, before the open windows' cells, in the order pinned, kept in `settings.json`'s new `taskbar` area and followed live. A click starts the app or, when it has a window here, raises it; a pin's right-click unpins it, beside Show documentation. **Not seen in a booted session:** built and tested headless only, in both shapes; raising a window relies on the compositor's toplevel protocol (Wayfire's IPC in the session) and is tested only through the shell's own stand-in, a list of windows.
+
+Where: burn/2026-11-18-dump via PR #548
+
+Choices:
+- **The open mark is the cell's 3px rule, short:** 12px, muted, centred at the foot of any cell whose app has a window; the whole width in ink for the focused one, as before; none on a pin with no window. Every cell with a window carries it, not only pins, so no mark always means "not running".
+- **A crowded bar shrinks, then scrolls:** the cells share the room after the logo, 44px down to 28px (two letters still whole); past that they scroll between two arrows at the cells' ends (a click steps a screenful of whole cells; the wheel over the bar too). The hovered cell's name is now drawn by the bar and held inside its width. Reordering pins by drag is left out.
+- **A pinned app's oldest window is its pin's; its further windows share one ordinary cell,** as any app's do. The pin raises the oldest and the ordinary cell the newest (`pins::Pick`, through `toplevels.rs`, `workspaces.rs` and the no-compositor fallback), so the two cells do different things. The cells are now made on the UI thread from the windows and the pins (`pins::Bar`), where the listeners used to send finished cells.
+- **In the session a pin's menu (two items and a line, 69px) stands in the taskbar's whole 80px surface,** and the shell lets the headroom take input only while it is open (`Panels::take_input` sets the layer surface's input region and puts it back). The alternative, a menu cut off by the 44px bar, isn't allowed. This is the part most in need of a look in a booted session.
+- **Pinning leaves the start menu open** (several can be pinned in one visit), and a pin is kept by its `.desktop` file's name (`AppInfo.desktop`), not the `StartupWMClass` its windows may carry. An app without a documentation page now has a right-click menu too: the pin's item alone.
+
+Files:
+- `crates/zyme-shell/src/pins.rs` (new), `src/main.rs`, `src/apps.rs`, `src/toplevels.rs`, `src/workspaces.rs`, `src/wallpaper.rs`, `src/panels.rs`, `src/ui_tests.rs`, `ui/pin-menu.slint` (new), `ui/{taskbar,start-menu,panels,desktop,state,theme}.slint`, `docs/shell/taskbar.md`, `docs/shell/start-menu.md`, `Cargo.toml` (0.25.0)
+- `crates/zyme-settings/src/taskbar.rs` (new), `src/lib.rs`, `Cargo.toml` (0.22.0)
+- `core/shell.md`, `apps/settings.md`, `components.md`, `Cargo.lock`
+
+## [300] #517 — Files: the window stops at its minimum size, nothing cut off (2026-11-18)
+
+**What** Files' window no longer sets a minimum of its own: the layouts' count is the minimum (627 × 252 for one pane and each picker, 1054 wide for two panes, 1335 with the inspector), and nothing is cut off there. The inspector's top half scrolls too.
+
+**Where** burn/2026-11-18-dump via PR #547
+
+**Choices**
+- Each pane carries its own narrowest and shortest (`Pane.narrowest`, `Pane.shortest`): the list's lanes plus 96 px for the name, 160 px for the grid. The panes sit in a `HorizontalLayout` instead of hand-placed rectangles; the second is always there but collapsed to nothing when not split.
+- The inspector keeps Pull at its foot; everything above it (heading, details, picture, tags, apps, lineage, metadata) scrolls together.
+- Split view and the inspector make the window wide (1335 px; 1350 px in the trash split). Kept as the honest sum rather than squeezing the lanes.
+- 0.30.0 to 0.31.0, with the `components.md` row; `apps/files.md` records the sizes and the Wayfire limit (#539).
+
+**Files** `crates/zyme-files/ui/app.slint`, `crates/zyme-files/src/tests.rs`, `crates/zyme-files/Cargo.toml`, `Cargo.lock`, `apps/files.md`, `components.md`
+
+## [309] #529 — Gallery: a Quality level (Auto, High, Medium, Low) in Settings, each benched (2026-11-18)
+
+**What:** Gallery's detail is one choice, Auto (the default), High, Medium or Low, each a bundle of anti-aliasing, the full-size picture copy, texture filtering and a render scale; it is set on a Gallery page in Settings (`settings.json`'s `gallery` area), an open Gallery follows it within half a second, and `--quality <level>` names one for a run or a `--bench`. High is the room as it was, pixel for pixel. **Medium and Low, and Auto's rule, are untuned:** the only numbers taken are the build host's (RTX 3090 Ti, under load), where the levels barely separate; the VM and Surface Laptop 3 rows are owed, with the commands, in `apps/gallery.md` §6.
+
+**Where:** burn/2026-11-18-dump via PR #545
+
+**Choices:**
+- **The levels' values**, careful guesses until a weak machine is measured: High 4× MSAA, 1024 px, anisotropy 4, 100%; Medium 4× MSAA, 1024 px, anisotropy 2, 75%; Low no MSAA, 512 px, anisotropy 1, 50%.
+- **Auto keys on the adapter's kind, whether it is OpenGL, and its name:** software Low, a VM's GPU (or `virgl` in the name, which carries the host's card) Medium, a card of its own High, integrated Medium, unknown Low through OpenGL and Medium otherwise. The rule lives in `zyme-settings`' library with no GPU type in it, so Gallery and the Settings page share it and it is tested with stand-in adapters.
+- **The render scale is the host's, not the renderer's:** the room is drawn into a smaller texture and one pass stretches it over the window (`upscale.rs`), the HUD drawn sharp on top. The full-size copy's edge is the picture source's. So the copied renderer has one edit (`RenderOptions::anisotropy`) and `gallery-core` none.
+- **A new level while open rebuilds the room in place** (layout written, read again with a renderer and source for the level, the player where they stood, a carried canvas put down), rather than new code in the copied renderer to swap samplers and pipelines live.
+- **Settings says what Auto picks by asking wgpu itself**, as Gallery does, rather than Gallery writing its pick into `settings.json`; Gallery's F3 text says what it actually picked. `--bench` and `--screenshot` never read the file: High unless `--quality` is given.
+
+**Files:**
+- `crates/zyme-settings/src/gallery.rs` (new), `src/gallery_page.rs` (new), `src/lib.rs`, `src/main.rs`, `src/tests.rs`, `ui/app.slint`, `docs/settings/index.md`, `Cargo.toml` (0.21.0)
+- `crates/zyme-gallery/src/quality.rs` (new), `src/upscale.rs` (new), `src/args.rs`, `src/main.rs`, `src/window.rs`, `src/bench.rs`, `src/shot.rs`, `src/folder.rs`, `src/zyme.rs`, `docs/gallery/index.md`, `Cargo.toml` (0.2.0)
+- `crates/zyme-gallery-render/src/lib.rs`, `Cargo.toml` (0.2.0)
+- `apps/gallery.md`, `apps/settings.md`, `components.md`, `Cargo.lock`
+
+## [302] #519 — Promise: the window stops at its minimum size, nothing cut off (2026-11-18)
+
+**What:** Promise's window reports its minimum from its layout (418 × 603) and can't be dragged below it; a new test runs `zyme_app::testing::assert_fits_at_minimum` for every tool's options bar, with a selection, with a picture in hand and with a status line.
+
+**Where:** burn/2026-11-18-dump via PR #546
+
+**Choices:**
+- No `.slint` change: unlike Z, Promise already fits at the minimum its layout gives (no layer list, a fixed-width right side, a four-button selection row), so nothing had to move or scroll; the width comes from the top bar and the height from the tool column and right side.
+- The test sets the selection under every tool, not only Move, since the selection row sits after each tool's own options.
+- Recorded the known limit in `apps/promise.md`: trixie's Wayfire 0.9 doesn't hold a window at its minimum (#539), so on Linux this is the toolkit's half.
+- `zyme-promise` 0.30.0 → 0.31.0, with the `components.md` row and `Cargo.lock`.
+
+**Files:** `crates/zyme-promise/src/main.rs`, `crates/zyme-promise/Cargo.toml`, `apps/promise.md`, `components.md`, `Cargo.lock`
+
+## [301] #518 — Z: the window stops at its minimum size, nothing cut off (2026-11-18)
+
+**What:** Z's window now reports a minimum from its layouts (427 × 663) and `zyme_app::testing::assert_fits_at_minimum` passes for every tool's options bar and the right panel in each state. LAYERS scrolls instead of growing the window with the stack (13 layers asked for 1073 px before).
+
+**Where:** burn/2026-11-18-dump via PR #544
+
+**Choices:**
+- The layer rows went into a `Flickable` with a one-row floor; the rest of the panel stays in the layout.
+- The options bar already scrolled its tool row; the selection's actions at its end got a `Flickable` of their own, so the bar never sets a minimum width (it was 514 px wide with a selection).
+- The canvas floor is whatever the toolbar, panel and rules leave it; no separate floor was set.
+- Dragging a layer row does not auto-scroll the list.
+- Version 0.53.0 (Cargo.toml, components.md row, Cargo.lock); the minimum and the Wayfire 0.9 limit (#539) are in `apps/z.md`.
+
+**Files:** `crates/zyme-z/ui/app.slint`, `crates/zyme-z/src/tests.rs`, `crates/zyme-z/Cargo.toml`, `Cargo.lock`, `apps/z.md`, `components.md`
+
+## [304] #521 — Bars: frosted glass from the wallpaper blurred once, with a Blur switch in Settings (2026-11-18)
+
+What: Settings ▸ Background & Themes ▸ TRANSPARENCY gains BARS BLUR under the Bars slider (`transparency.bars_blur`, off by default, every platform). On, with the bars less than solid, the shell blurs the wallpaper's strip under each bar once on the wallpaper's thread and each bar draws it, opaque, under its ground; off or solid, the bars are as [243] has them. **Not seen in a booted session:** built and tested headless only, in both shapes; how it looks, and the time the strips take, are owed.
+
+Where: burn/2026-11-18-dump via PR #543
+
+Choices:
+- **`glass.rs`'s box blur, not `zyme-canvas`'s:** the shell doesn't link `zyme-canvas`, and Glass's blur is already there for the same once-per-background work. Three passes each way at a fixed 12 logical pixels (near a Gaussian of that deviation), scaled by the surface's scale factor; no slider.
+- **The strips ride the wallpaper's request** (`Request.frost`, `Shown.frost`), so one thread, one generation and one "newest wins" rule cover them. They are asked for only with the switch on and the bars below solid, made over a colour too (the bar must be opaque either way), and made again when the background, Glass, the screen's size or the bars' heights change. The opacity moving between see-through values, or the theme over a picture, makes nothing again: the ground over the strips is the UI's.
+- **A strip is blurred with what's beside it:** the wallpaper past the bar's inner edge bleeds in, and the screen's edges are held, so the bar's ends don't darken (the box blur reads nothing past its field, so the field is the strip plus three radii of held pixels).
+- **A Light or Dark logo isn't in the strips** (the UI draws those, and Rust would have to copy the theme's ink rule to paint them): it sits mid-screen and reaches a bar only in a window a few logos tall. Glass is in them.
+- **The two switches are named for what they frost:** the new row is BARS BLUR and [305]'s BLUR row becomes WINDOWS BLUR (its label and the one test line that finds it), since two rows both reading BLUR couldn't be told apart. `Metrics` is exported to Rust so the bars' heights stay the theme's.
+
+Files:
+- `crates/zyme-shell/src/frost.rs` (new), `src/wallpaper.rs`, `src/glass.rs`, `src/main.rs`, `src/ui_tests.rs`, `ui/bar-ground.slint` (new), `ui/{bar,taskbar,panels,desktop,state}.slint`, `docs/shell/top-bar.md`, `Cargo.toml` (0.24.0)
+- `crates/zyme-settings/src/transparency.rs`, `src/background_page.rs`, `src/tests.rs`, `ui/app.slint`, `docs/settings/index.md`, `Cargo.toml` (0.20.0)
+- `core/shell.md`, `apps/settings.md`, `components.md`, `Cargo.lock`
+
+## [308] #528 — Hello: this machine's hardware, and which installed apps may run badly on it (2026-11-18)
+
+**What:** Hello (`zyme-hello` 0.6.0, "Zyme Hello" until now) is the "this machine" app: its window shows the CPU and cores, RAM, free space on the home disk and each GPU wgpu sees (real or software rendering), then every installed app as runs well, may be slow or won't run, with one line saying why, warnings first in the alarm hue. Needs are declared in `.desktop` files and read by `zyme_io::installed` (`zyme-io` 0.14.0); plain `zyme-hello` still prints the GPUs and exits.
+
+**Where:** burn/2026-11-18-dump via PR #541
+
+**Choices:**
+- **Four keys, two words:** *Wants* is what an app runs slowly without, *Needs* what it won't run without. `X-Zyme-Wants-GPU=true`, `X-Zyme-Needs-GPU=true` (booleans, as `X-Zyme-Input` is), `X-Zyme-Wants-RAM=8`, `X-Zyme-Needs-RAM=2` (GB, a number). `zyme_io::installed::apps()` returns every app the start menu lists with its `Needs`; the shell's and Nodes' readers are untouched.
+- **The first thresholds, guesses for the author to correct** (also in `apps/hello.md` §3): Gallery `Wants-GPU=true`; Matte `Wants-RAM=4`, `Needs-RAM=2`; Z `Wants-RAM=8`, `Needs-RAM=2`; Promise `Wants-RAM=4`, `Needs-RAM=2`. None is measured. The four crates keep their versions: a `.desktop` line changes nothing they do.
+- **A RAM floor is a machine's nominal size, and seven eighths of it is enough,** since an "8 GB" machine reports about 7.6 GB; the reason names what the machine reports ("3.7 GB of memory: it wants 8 GB"). With no adapter at all, an app that wants or needs a GPU won't run; in software it may be slow (wants) or won't run (needs). RAM that can't be read warns about nothing. The rules are `src/verdict.rs`, no I/O, tested with stand-in machines.
+- **No new dependency:** the CPU and RAM from `/proc`, cores from the distinct `physical id` and `core id` pairs (threads only where `/proc/cpuinfo` doesn't name them), free space from `df -Pk` on the home folder (std has no call for it; POSIX, so macOS gets it), GPUs from wgpu. No `cfg`: what a platform doesn't give is left out. Read once before the window shows, as the GPU list was.
+- **The name is Hello,** glyph `He`, the command, package and Docs entry unchanged. The `ZMenuBar` demo went as the spec says, and its pointer and key tests with it (they exercised the demo's own menus); the theme tests stay. One edit outside the footprint: `apps/docs.md`'s list of pages says "Hello" for "Zyme Hello". `crates/zyme-app/src/lib.rs` still says "`zyme-hello` shows one" of `ZMenuBar` (not edited: that crate is in another PR), and the window was driven headless only, not looked at on a screen.
+
+**Files:** `crates/zyme-hello/` (`Cargo.toml`, `zyme-hello.desktop`, `docs/hello/index.md`, `src/{main,tests}.rs`, `src/{machine,verdict}.rs` new, `ui/hello.slint`), `crates/zyme-io/{Cargo.toml,src/installed.rs}`, the `.desktop` files of `zyme-gallery`, `zyme-matte`, `zyme-z` and `zyme-promise`, `apps/hello.md` (new), `apps/docs.md`, `components.md`, `Cargo.lock`.
+
+## [310] #537 — Orb: a smooth per-pixel bevel with no facets, and a wider lens (2026-11-18)
+
+**What:** Orb 0.2.0 draws no mesh. Each cell is one rectangle, and every pixel runs the lens backwards and measures its own distance to its cell's straight edges and corner arcs, so the rim is lit from the outline's own shape (no facets), the edge is antialiased from the same distance (no MSAA), and nothing smears or folds at any lens. The Lens control goes from −2 to 1 (it was −0.95 to 0.4).
+
+**Where:** burn/2026-11-18-dump via PR #542
+
+**Choices:**
+- **How the edges reach the shader:** a 64 × 128 `Rgba32Float` texture, a row a cell (two texels a corner: the edge's normal and limit with the arc's radius, then the arc's centre and the next one's), read with `textureLoad`. A texture because the device is held to wgpu's downlevel limits, where a uniform is 16 KB. The fan mesh is gone: one instanced draw of a rectangle a cell, sized on the CPU by putting the outline's points through the lens. A change of roundness or gap rewrites those rows and nothing else on the GPU; the tile is still worked out again on the CPU.
+- **The lens is run backwards per pixel, not forwards per vertex** (`k = 2 / (1 + √(1 − 4·beta·s²))`), which is what makes both ends clean: a cell past the eye is never asked for, and a shrinking lens shows the plane once and not its fold. Bounds **−2 to 1**: at 1 the whole plane is a ball 0.7 of the window's diagonal across, black beyond, its last pixels fading where the plane turns edge-on. The picker asks the same question of the pointer, so it is the drawing's twin by construction. A cell's straight edges are now drawn as the gentle curves the lens makes of them.
+- **Corners are circles' arcs** leaving the edges where the source's quadratic curve did (the distance to an arc is a subtraction); the shapes differ by a few percent of a corner.
+- **Two changes to the emboss beyond the facets going:** the rim is as wide all the way round a cell (`width` is a share of twice the cell's area over its perimeter, where the fan made it a share of the way to the middle); and the lit slope and the rim's inner edge are eased, by a quarter of the rim's depth, across the lines where the nearest edge changes. A true distance has a ridge there, which a wide rim on a tight corner showed as a hard line in the first screenshots.
+- **Added beyond the spec:** `--set NAME=VALUE` (with `--screenshot`, `--bench` or the window), which is how the looks other than the default were photographed. Bench on the build host only, in `apps/orb.md` §6: 0.1.0 and 0.2.0 run turn about are within a tenth of a millisecond (p50 about 0.6 and 0.7 ms); the Surface Laptop 3 and VM rows stay owed, and the per-pixel work is what an integrated GPU would feel. The real window's panel was not driven by hand.
+
+**Files:** `crates/zyme-orb/src/{outline (new),cells.wgsl,tile,lens,mesh,render,look,main,shot,window,orb}`, `crates/zyme-orb/{Cargo.toml,docs/orb/index.md}`, `apps/orb.md`, `components.md`, `Cargo.lock`.
+
+## [290] #507 — Impress: the host picks the toolset: Full (Z), Promise or Minimal (2026-11-18)
+
+**What:** A round of Impress is built with one of three toolsets, the host's choice and the same for every player: Full (the default, Z's canvas), Promise (Promise's rules) or Minimal ([279]'s set plus Select, Adjust, Blur and Smudge). The choice is kept as `toolset` in `impress.json`, travels with the deal (wire version 3) and is named on every player's building screen. zyme-impress 0.6.0.
+
+**Where:** burn/2026-11-18-dump via PR #540
+
+**Choices:**
+- **A toolset is a canvas built for it, and every command is an id** (`src/bench.rs`, no Slint). At each deal the canvas is made afresh with that mode's tools and switches (Full: `Kind::ALL`, undo, `transforms`, `picks`, `adjustments`; Promise: no undo, `keeping_poses(false)`, `confined`, a ground layer; Minimal: six kinds and undo), so the canvas itself refuses a tool the mode hasn't. A tool, button, menu item and key all end in one id, refused in one place (`bench::has`) outside the round's toolset. The window draws lists Rust gives it (tool bar, options bar, dials, layer buttons, `ZMenuBar`'s menus), so `app.slint` has one building screen and no per-mode panels. `zyme-app`, `zyme-canvas`, `zyme-z` and `zyme-promise` are untouched; no new crate is linked.
+- **The chooser is in the host's lobby and again in Settings** (three buttons under TOOLS, with a line saying what the one chosen means): the host never sees the lobby between rounds, so Settings is where it's changed mid-game, from the next deal. A joiner learns the toolset with the deal, not before: only the `Deal` frame carries it, as it carries the theme. A machine on wire version 2 is refused at hello, as any other version already is.
+- **Minimal's Select is three kinds** (rectangle, ellipse, freehand lasso) with Cut (to a layer of its own), Delete and Deselect; it has no menu bar, everything is a button. Mod + X cuts in Promise and Minimal; in Full it's Z's clipboard key, which no round has.
+- **Left out of Full and Promise, each named in `apps/impress.md` §3.** By the spec: every file command, the drag out, drops, and the clipboard's Cut, Copy and Paste (the selection's Cut and Copy to a new layer stay). As meaningless on a fixed square in a timed round: Canvas size, Rename layer, the tool bar arranged in Settings, Promise's commitment line. As a player's own files, which the round's "same material for everyone" rules out (an open question for the author): brush tips (and with them a tip's angle dynamics) and the `.zb` shape library; Shape has the seven primitives. As living in the two binaries: Cut out subject (`zyme-matte`'s worker plus window glue in each app), row thumbnails (`zyme-z`'s `thumb.rs`), dragging a row to reorder it, right-click menus, the Keys sheet, the docs menu, hover hints. The feather radius is a dial beside the Feather command, not `ZFeatherSheet`.
+- **Two things are written again because they exist only inside Z's and Promise's binaries**, and want one home in `zyme-canvas`: an effect's settings as values (their `effects.rs`, now a third copy) and Promise's picture-in-hand rules (commit, throw away, Cut, the ADJUST push and its bake inside a selection, the Image sheet), about 150 lines following `zyme-promise`'s `main.rs` on the same public canvas calls. The window's preferred size grows to 1040 × 720 for the building's three columns. Not looked at on a display: the tests drive the window headless and the tools without a pointer.
+
+**Files:** `crates/zyme-impress/src/{bench,building,game,window,wire,deal,rules,join,lib,main,tests,window_tests}.rs`, `crates/zyme-impress/ui/app.slint`, `crates/zyme-impress/docs/impress/index.md`, `crates/zyme-impress/Cargo.toml`, `Cargo.lock`, `apps/impress.md`, `components.md`
+
+## [299] #516 — Windows: a window stops at its minimum size; the rule, AppWindow's floor and a test helper (2026-11-18)
+
+**What:** The rule is `core/app-feel.md` §3.15: a window's minimum size is its layouts' own, it stops there, and nothing is cut off at it. `AppWindow` holds a floor of 240 × 160 under any window, and `zyme_app::testing::assert_fits_at_minimum(&app)` (the new `testing` feature) sizes a window to the minimum it reports and fails on anything painted outside it; the template's test uses it. zyme-app 0.33.0.
+
+**Where:** burn/2026-11-18-dump via PR #538
+
+**Choices:**
+- **What was found about the Linux session, by reading, not seen:** Slint hands the layouts' minimum to Qt (`setMinimumSize`) and Qt sends `xdg_toplevel.set_min_size`, but trixie's Wayfire 0.9.0-5 doesn't clamp a drag to it (its `resize` plugin stops at 1 × 1; the clamp is upstream #2434, in 0.10.0) and QtWayland 6.8.2 takes whatever size it is sent. So in today's session a window can still be dragged past its minimum; on macOS, Windows and a Wayfire from 0.10 it stops. §3.15 says so, lists what to look at in a booted session, and §4 holds the open question (move Wayfire, patch it, or wait). Nothing in the session was changed here.
+- The helper finds what is cut off by walking Slint's item tree (`i-slint-core`, pinned `=1.18.1` beside the testing backend, optional behind `testing`; a new line in the workspace `Cargo.toml`): only what paints (text, pictures, paths, a rectangle with a fill or a border), each cut to its clipping parents, so a row scrolled out of a `Flickable` passes and a label past the edge fails. Touch areas, invisible and transparent things aren't looked at. It also fails a window that reports no minimum. `minimum_size` and `outside_at_minimum` are public beside the assert.
+- `AppWindow`'s floor is an empty `Rectangle` with a minimum, not `min-width` on the window: Slint takes the largest minimum among the window's children, so the floor and the layouts add up, while a window's own `min-width` replaces the layouts' (tested: a window set to 200 × 100 over a 300-wide row fails). 240 × 160 is a backstop, not a size any app is meant to be.
+- The section is §3.15, before "Stays with Zyme Draw" and "Struck", which become §3.16 and §3.17 (three references, all inside the file); §3.8's old line is gone.
+- The template's `build.rs` now compiles with debug info in debug builds, as Hello's and Files' do, so a failure names the element (`Text "Save" (App::stray)`). Settings keeps its 520 × 320 for [303].
+
+**Files:** `crates/zyme-app/{src/testing.rs,src/lib.rs,ui/theme.slint,Cargo.toml}`, `build/template/{Cargo.toml,build.rs,src/tests.rs,ui/app.slint}`, `core/app-feel.md`, `decisions-log.md`, `components.md`, `Cargo.toml`, `Cargo.lock`
+
+## [305] #522 — Windows: frosted glass through Wayfire's blur, behind a switch, measured on the reference machine (2026-11-18)
+
+What: Settings ▸ Background & Themes ▸ TRANSPARENCY gains a Blur switch under the Windows slider (Linux session only, off by default, `transparency.windows_blur`); on, the generated `wayfire.ini` adds Wayfire's `blur` plugin to `[core] plugins`, off, it isn't loaded. **The blur has not been seen or measured in a session:** built and tested headless only. No frame times exist yet; all of them are owed (Surface Laptop 3: one, two and a dragged 50% window over a moving one, blur off and on; a `zvm` row that doesn't decide the bar), with the steps to take them in `core/performance.md` §6. Keep or drop is undecided until then.
+
+Where: burn/2026-11-18-dump via PR #534
+
+Choices:
+- The gate: trixie's `wayfire` 0.9.0-5 does ship the plugin, checked by downloading the .deb in a `debian:trixie` container and listing it (`usr/lib/x86_64-linux-gnu/wayfire/libblur.so`, `libwayfire-blur-base.so`, `usr/share/wayfire/metadata/blur.xml`). That it loads and unloads live when the plugins line changes, and blurs windows already open, is read in Wayfire 0.9.0's source (`plugin-loader.cpp`, `blur.cpp`), not watched.
+- Method: Kawase at the plugin's defaults (offset 1.7, degrade 3, iterations 2), written out in the base's `[blur]` section: the cheapest of the four that reads as frosted, since it works on a copy shrunk to a 64th of the pixels.
+- Which windows: `blur_by_default = app_id contains "zyme-"`, Zyme's apps by their package-name app ids, not foot or other programs. The plugin skips what a window declares opaque, so solid windows cost nothing.
+- The options live in the base (`[blur]`, inert while the plugin isn't loaded) and the generator only appends the plugin's name, to the base's list or one set by hand in the `"wayfire"` passthrough, so off is still the base line for line.
+- `windows_blur` is stored as `false` when switched off rather than left out: the store keeps fields an area doesn't write, so leaving it out would keep the `true`. Absent still reads as off.
+
+Files:
+- `crates/zyme-session/wayfire.ini`, `crates/zyme-session/Cargo.toml` (0.14.0)
+- `crates/zyme-settings/src/transparency.rs`, `src/wayfire.rs`, `src/background_page.rs`, `src/tests.rs`, `ui/app.slint`, `Cargo.toml` (0.19.0)
+- `core/performance.md`, `core/distro.md`, `apps/settings.md`, `components.md`, `Cargo.lock`
+
+## [291] #508 — Gallery: the Rust port is the Gallery; remove Gallery (web) and WebKitGTK (2026-11-18)
+
+What: the author's ruling on the Gallery experiment. `crates/zyme-gallery-web` is deleted whole, with its Node build step and WebKitGTK; `zyme-gallery`, the Rust port, is the one Gallery, its code untouched. `zyme-desktop` 0.16.0.
+
+Where: burn/2026-11-18-dump via PR #533
+
+Choices:
+- **Gallery stays an experiment in the docs' wording.** The ruling settled which version, not whether a 3D room earns its place or holds on middling hardware, and the port's portability exception is granted to an experiment only. The package description, the Docs page and `components.md` keep the word.
+- **Node and npm leave the build container** (`nodejs npm` in `build/Containerfile`, the `web/package.json` step and the `zyme-npm-cache` volume in `zbuild`): `zyme-gallery-web` was the only crate with a `web/package.json`, and nothing else in the tree calls either.
+- **The web wrap's findings are kept as one short history section** in `apps/gallery.md` §6: what it was, that it worked unrewritten, what the engine cost (293 MB, 93 packages), the other engines' sizes, the DMA-BUF fault. Its routes, window details and how-to-measure steps are dropped (they describe code that is gone; git has them). The measurements table is the port's alone.
+- **`apps/gallery.md` §2 is one flat list** now that there is one Gallery, so the references to "§2.2" in the port crates' `Cargo.toml` and `rustfmt.toml` comments become "§2". Comments only; no port code changes.
+- **Nothing cleans up a machine's `gallery-web` entry or `gallery-web.json`**: no code wrote them but the deleted crate, so they simply stop being written; no migration is added.
+
+Files:
+- `crates/zyme-gallery-web/` (deleted)
+- `build/zbuild`, `build/Containerfile`, `build/meta/zyme-desktop/DEBIAN/control`
+- `Cargo.lock`, `.gitignore`
+- `apps/gallery.md`, `components.md`, `decisions-log.md`, `core/distro.md`
+- `crates/zyme-gallery/` (`Cargo.toml` comment, `docs/gallery/index.md`, a doc comment in `src/zyme.rs`, `rustfmt.toml` comment)
+- `crates/zyme-gallery-core/`, `crates/zyme-gallery-render/` (`Cargo.toml` and `rustfmt.toml` comments)
+
+## [306] #525 — Orb: a voronoi orb viewer for big picture folders, in its own wgpu window, opened from Files too (2026-11-18)
+
+**What:** A new app, `zyme-orb` 0.1.0: a Rust and WGSL port of the three.js viewer in `stewratt/cynthia_voronoi_site`. A folder's pictures fill embossed, round-cornered voronoi cells on an endless plane under a lens; drag to move, click for Look, right-click Copy or Ctrl+C for the shared file clipboard, Tab for live controls and named presets. Files 0.30.0 offers **Open in Orb** in the folder menu where Orb is installed.
+
+**Where:** burn/2026-11-18-dump via PR #536
+
+**Choices:**
+- **The exception, as ruled:** its own winit + wgpu window, not Slint through `zyme_app::init`; said plainly in `apps/orb.md`, the rule in `CONTEXT.md` §4.5 untouched, no precedent. Not added to `zyme-desktop`. No new crate in `Cargo.lock`: `winit`, `wgpu`, `bytemuck`, `pollster`, `image` at Gallery's versions.
+- **Its own voronoi, no crate:** each cell is a box round its seed clipped by the bisector with every other seed on a 3 × 3 wrap, the gap cut in the same pass (so a thin cell can't turn inside out). The seeded generator, the seeds' grid and the picture hash are the source's to the bit.
+- **Two departures from the source as it runs, both on purpose:** the emboss is lit from the top left as the issue says (the source's vector is written for y down but WebGL's derivative runs y up, so it lights top and right); and pictures are shown as they are (the source writes linear colour to an sRGB canvas, darkening them).
+- **Decided where the issue left it open:** name Orb, glyph `Or`; cell-count floor 6; Tab for the panel, arrows or a drag on a bar, R to reset; presets named by typing (S, a name, Enter), kept with the last look in `<config>/zyme/orb.json`; thumbnails `zyme-thumbs`' 256 px (the shared cache) in one 256-layer texture array, least-recently-seen out, never one in view; the folder read once on start.
+- **Added beyond the spec:** `--screenshot OUT.png [FOLDER]` (one frame drawn with no window; how the look was checked here without a person at the pointer) and `--panel`. Files finds Orb by its `.desktop` file through `zyme_io::installed`, once as its window opens. The bench's numbers are in `apps/orb.md` §6 (the build host only; the Surface Laptop 3's row is owed); the real window's drag, click, Copy and panel were not driven by hand.
+
+**Files:** `crates/zyme-orb/` (new: `Cargo.toml`, `zyme-orb.desktop`, `docs/orb/index.md`, `src/{main,tile,lens,mesh,look,orb,panel,pictures,render,cells.wgsl,gpu,window,bench,shot,font}`), `crates/zyme-files/{Cargo.toml,src/orb.rs,src/main.rs,src/panes.rs,src/run.rs,src/wire.rs,src/tests.rs,ui/app.slint}`, `apps/orb.md` (new), `apps/files.md`, `components.md`, `Cargo.lock`.
+
+## [286] #500 — Brushes: smooth strokes with tight spacing, flow, and Photoshop-style jitter, in the shared engine (2026-11-18)
+What: Every revealing brush (Blur, Noise, Erase, Z's mask Brush) lays its dabs along a curve through the pointer's samples, spaced 1–200% of the size (10% to start, Round included), each adding its Flow, with per-dab dynamics (Size jitter, Scatter, Flow jitter, and for a mask tip Angle, Angle jitter, Follow stroke) set from one shared panel and kept per tool. zyme-canvas 0.45.0, zyme-app 0.32.0, zyme-z 0.52.0, zyme-promise 0.30.0.
+Where: burn/2026-11-18-dump via PR #535
+Choices:
+- The item the spec left open: a settings file that already holds a spacing keeps it, the old 25% included, as the person's own choice; no one-time reset. Only a missing key reads as the new 10% (`a_settings_file_from_before_loads_with_its_tips_and_spacing`).
+- The curve is a centripetal Catmull-Rom (uniform overshoots when samples are unevenly apart), given as steps of at most 2 px that the existing `Spacing` walks. It runs one sample behind, so `Canvas::release` lays the last stretch (`Reveal::finish`) and the redraw every app already makes after a release shows it. Angle is anticlockwise, as Photoshop's; a stroke's first dab heads rightwards; Scatter has no "both axes" switch; Smudge and Quick are untouched.
+- The panel is `@zyme`'s `ZBrushSettings`, opened by a **Dynamics ▾** button beside the Brushes menu's, with a Reset; Angle's three grey with Round. Its numbers and the options bar's Spacing live in one Slint global, `ZBrush`, filled and read by `zyme_canvas::brush_glue!`, so Z and Promise can't read a slider differently. `Brushes::spacing`/`keep_spacing` became `apply`/`keep` (spacing, flow and dynamics together).
+- Speed: a move's dabs are laid together (each adds to the tiles' masks, then every pixel under them is mixed once; the bands sized by all the dabs; full pixels passed over; no divide per pixel). The picture is the same to a step a channel, and it is what lets the 1% end hold 60 fps on the dev box, so the minimum stays 1%; the largest soft brush has under 1 ms of room there, and the Surface is owed (`core/performance.md`).
+- `zyme-z --bench` gains an "Erase big" row (300 px on screen, full softness) and `ZYME_BENCH_SPACING` to run every revealing brush at another spacing. Numbers are the dev box's, offscreen, medians of three interleaved runs. Two existing tests changed with the behaviour: one canvas test redraws after its release, and Z's masks test reads the mask where a denser soft stroke now reaches.
+Files: crates/zyme-canvas/src/{brush,reveal,canvas,tips,glue,tool,smudge,lib}.rs, crates/zyme-canvas/src/canvas/tests.rs, crates/zyme-app/ui/controls.slint, crates/zyme-z/{src/{main,perf,tests}.rs,ui/app.slint,docs/z/{blur,noise,erase,brush}.md}, crates/zyme-promise/{src/main.rs,ui/app.slint,docs/promise/{blur,noise,erase}.md}, the four crates' Cargo.toml, Cargo.lock, core/{canvas,performance,brush-format}.md, apps/{z,promise}.md, components.md
+
+## [289] #506 — Impress: the host can switch the theme prompt off, and the prompts live in a file people can edit (2026-11-18)
+
+**What:** Impress's Settings has a THEME PROMPT switch (the host's, on by default, `prompts` in `impress.json`): off, a round is dealt with no theme and its place is empty on every machine. The themes a host draws from are `impress-prompts.txt` beside `impress.json`, opened from Settings in the default text editor and made with the 40 built-ins the first time. zyme-impress 0.5.0.
+
+**Where:** burn/2026-11-18-dump via PR #532
+
+**Choices:**
+- The wire stays at version 2: a round with no theme is an empty `theme` in the deal's head, which the frame could always carry, and the building and showing already left the place empty for one. `View::theme` reads it as `None`, so the lobby line drops it too.
+- The file is `impress-prompts.txt`: `.txt` so the session's default for text (Write) opens it, through `zyme_filing::opener::open` as Files does (`zyme-filing` linked, an existing workspace crate). It's read at every deal, so a prompt written mid-game is in the next round's draw.
+- A prompt is trimmed and cut at 80 characters (`themes::MAX_PROMPT`); a list of one repeats, since there's no other to give. An existing file is never made over, an emptied one included.
+- The host's window picks the theme (`Game::next_theme`) and hands it to `deal::deal`, which no longer takes the rng and the last theme; rules and wire only carry the string.
+- Settings' wording: "THEME PROMPT", On / Off with a Turn off / Turn on button (no switch control in `@zyme`, and adding one would touch `zyme-app`), then `impress-prompts.txt` with Open…. The host's results promise "a new theme" only with the prompt on.
+
+**Files:** `crates/zyme-impress/src/{themes,lib,deal,join,wire,game,window,tests,window_tests}.rs`, `crates/zyme-impress/ui/app.slint`, `crates/zyme-impress/docs/impress/index.md`, `crates/zyme-impress/Cargo.toml`, `Cargo.lock`, `apps/impress.md`, `components.md`
+
+## [297] #514 — Docs: a file manager section, and Show documentation on every folder's right-click (2026-11-18)
+
+**What:** Right-clicking any folder (in Files, on the empty background of an open folder, and on a desktop icon) now ends with Show documentation, opening a new `files/file-manager` Docs page. Folders of Zyme's own kinds keep their kind's entry from [266].
+
+**Where:** burn/2026-11-18-dump via PR #531
+
+**Choices:**
+- A new page, `files/file-manager`, rather than stretching `files/index`: the index stays the app's overview and links to it.
+- The fallback lives in `zyme_filing::kinds::docs` (`FOLDER`), so Files and the desktop agree; `kinds::of` is unchanged and a plain folder is still no kind.
+- Several selected things still offer nothing, as in [266]; ordinary files are unchanged.
+- Versions bumped: `zyme-files` 0.29.0, `zyme-filing` 0.7.0, `zyme-shell` 0.23.0, with their `components.md` rows.
+
+**Files:** `crates/zyme-filing/src/kinds.rs`, `crates/zyme-files/{src/panes.rs,src/tests.rs,ui/app.slint,docs/files/file-manager.md,docs/files/index.md}`, `crates/zyme-shell/src/desktop.rs`, `apps/files.md`, `apps/docs.md`, `core/shell.md`, `components.md`, three `Cargo.toml` and `Cargo.lock`.
+
+## [285] #499 — Brush designer: import a picture at random with I, through the same stack (2026-11-18)
+What: `I` (anywhere in the window but the name field) and a **random picture** button beside choose image… draw a picture at random from the designer's input folder with `zyme_io::Draw`, skipping every app's output, and land it through `cards::set_file` as a chosen or dropped one does, so the rest of the stack is kept. The designer joins `io.json` with an input and shows an input port in Nodes; `zyme-brush-designer` 0.6.0.
+Where: burn/2026-11-18-dump via PR #523
+Choices:
+- Output: the entry is written with `~/Zyme` in and no output (as Gallery web's), then `Config::join` keeps it; `join` alone would make a `~/Brush Designer` output the designer never writes to. The `.desktop` declares `X-Zyme-Input` only.
+- A drawn picture is exactly a chosen one: scale and offset reset to unframed, a `threshold` added only on an empty stack. Status wording is Shotgun's (empty, missing, unset, no home).
+- Keys: one `FocusScope` around the whole window (focused on init) takes `I`/`i` without Ctrl, Meta or Alt; the name field takes every letter itself and the library list rejects all but Delete, so those keep working. The import code is its own `import.rs`, tested without a GPU.
+- The button sits in the file row of the image card, next to choose image…, labelled "random picture"; `Recipe`, `Source` and `Op` derive `PartialEq` for the tests.
+- Not done, as the issue says: no invert toggle on the threshold card, no rename.
+Files: crates/zyme-brush-designer/{src/{import,main,recipe}.rs,ui/app.slint,docs/brush-designer/index.md,zyme-brush-designer.desktop,Cargo.toml}, Cargo.lock, core/brush-format.md, components.md
+
+## [288] #505 — Impress: the results screen marks the winner with the lime alert border (2026-11-18)
+
+**What:** Each winner's picture on the results screen is drawn larger and with a border in the theme's alarm hue, around the picture itself; a tie marks every winner.
+
+**Where:** burn/2026-11-18-dump via PR #530
+
+**Choices:**
+- The hue is `Theme.alarm`, the one the clock's last 30 s and the picture count under 5 use.
+- Border 4 px, winner's picture 136 px against 88 px; every row is 160 px tall so a winner fits without a variable-height list.
+- The size and border come from two public pure functions on `App` (`result-picture-size`, `result-border`), so the test can check the alarm hue and a tie without a display.
+- Names, means, the WINNER/YOURS label and the row's ink outline are unchanged. No version bump.
+
+**Files:** `crates/zyme-impress/ui/app.slint`, `crates/zyme-impress/src/window_tests.rs`, `apps/impress.md`
+
+## [287] #504 — Start menu: scrolls when its list is taller than the screen (2026-11-18)
+What: The start menu is never taller than the space between the top bar and the taskbar; past that the app list scrolls (wheel, touchpad, a bar, Up/Down keeping the picked row in view) while the search field stays on top and POWER stays pinned at the bottom. Both shapes, and with the filtered list. zyme-shell 0.22.0.
+Where: burn/2026-11-18-dump via PR #524
+Choices:
+- The limit is a `room` property on `StartMenu` (not `max-height`, which Rectangle already has), set by each shape: the layer-shell surface's height in `--panels`, the taskbar's top less the bar in the window shape.
+- The bar is Settings' ([221]) hairline track and draggable thumb, copied into `start-menu.slint` as `ListScroll`: the two crates share no scroll control, and moving it to `@zyme` would touch `zyme-app`, outside this issue's footprint.
+- Up/Down reveal through the row's own position (`picked`), scrolling just far enough; the first row goes back to the top so the APPS label shows; typing and reset scroll to the top.
+- The confirm sheet is left as it was: short, in the list's place, and not scrolled.
+- Tests: a 400px-high window with 30 apps (wheel and Up/Down reach the first and last app, POWER in view and not moved), and the session's menu surface at 300px.
+Files: crates/zyme-shell/{ui/{start-menu,desktop,panels}.slint,src/ui_tests.rs,docs/shell/start-menu.md,Cargo.toml}, Cargo.lock, core/shell.md, components.md
 ## [239] #414 — Settings: the Pull server field in Network shows the whole URL (2026-11-18)
 What: Settings ▸ Network's Pull server field takes the column's whole width under its heading, with Reset and Test under it, so the default address shows whole at the default size; a longer one scrolls with the caret, and hovering shows it whole in a tip. zyme-app 0.32.0 (`ZField` scrolls), zyme-settings 0.18.1. Closes #414.
 Where: fix/239-pull-server-width

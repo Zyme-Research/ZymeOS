@@ -37,5 +37,6 @@ jobs:
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_ADDITIONS: ${{ github.event.pull_request.additions }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

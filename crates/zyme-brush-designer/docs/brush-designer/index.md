@@ -11,7 +11,7 @@ You see your brushes on the left (BRUSHES), the mask in the middle, and the brus
 ## Using it
 
 - **new brush** starts a fresh one; click a brush in the list to open it. The brushes that come with Zyme OS are marked *shipped*.
-- **The source** is the first card in the stack: noise, a shape, or an image. For an image, **choose image…** picks one in [Files](files), or drop a picture on the window. **reroll seed** gives noise a new pattern.
+- **The source** is the first card in the stack: noise, a shape, or an image. For an image, **choose image…** picks one in [Files](files), or drop a picture on the window. **random picture** (or `I`) draws one at random from your input folder, `~/Zyme` unless you changed it in Settings, and makes it the source; the steps already on the stack stay, so pressing it again runs another picture through the same steps. **reroll seed** gives noise a new pattern.
 - **ADD A STEP** adds levels, threshold, blur, invert, warp or combine. Each card has its own sliders and choices; the arrows move a step up or down, and × removes it.
 - **Name** the brush and **save** it. It is saved into your own brushes, where Z and Promise find it.
 - To throw away a brush of your own, right-click it in the list and choose **Move to trash**. Shipped brushes can't be deleted.
@@ -21,3 +21,4 @@ From the command line, `zyme-brush-designer --render RECIPE.json OUT.zb` makes a
 ## Keys
 
 - `Delete` moves the selected brush of yours to the trash.
+- `I` draws a random picture from the input folder as the source, from anywhere in the window except while you are typing the brush's name.

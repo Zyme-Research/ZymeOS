@@ -7253,13 +7253,15 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.32.0"
+version = "0.34.0"
 dependencies = [
  "arboard",
  "crossbeam-utils",
  "dirs",
  "futures-channel",
  "half",
+ "i-slint-backend-testing",
+ "i-slint-core",
  "image",
  "num-traits",
  "qttypes",
@@ -7282,8 +7284,9 @@ dependencies = [
 
 [[package]]
 name = "zyme-brush-designer"
-version = "0.5.0"
+version = "0.7.0"
 dependencies = [
+ "i-slint-backend-testing",
  "image",
  "pollster 1.0.1",
  "serde",
@@ -7295,11 +7298,12 @@ dependencies = [
  "zyme-brush",
  "zyme-filing",
  "zyme-format",
+ "zyme-io",
 ]
 
 [[package]]
 name = "zyme-canvas"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "fastrand",
  "image",
@@ -7311,7 +7315,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-docs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "i-slint-backend-testing",
  "pulldown-cmark",
@@ -7322,7 +7326,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.28.0"
+version = "0.31.0"
 dependencies = [
  "dirs",
  "fastrand",
@@ -7345,7 +7349,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-filing"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7371,7 +7375,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-gallery"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "dirs",
@@ -7385,6 +7389,7 @@ dependencies = [
  "zyme-gallery-core",
  "zyme-gallery-render",
  "zyme-io",
+ "zyme-settings",
 ]
 
 [[package]]
@@ -7399,7 +7404,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-gallery-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "glam 0.33.12",
@@ -7410,20 +7415,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "zyme-gallery-web"
-version = "0.1.0"
-dependencies = [
- "dirs",
- "image",
- "libloading",
- "md-5",
- "serde_json",
- "zyme-io",
-]
-
-[[package]]
 name = "zyme-hello"
-version = "0.5.0"
+version = "0.7.0"
 dependencies = [
  "i-slint-backend-testing",
  "pollster 1.0.1",
@@ -7431,14 +7424,16 @@ dependencies = [
  "slint-build",
  "wgpu",
  "zyme-app",
+ "zyme-io",
 ]
 
 [[package]]
 name = "zyme-impress"
-version = "0.4.1"
+version = "0.7.0"
 dependencies = [
  "fastrand",
  "i-slint-backend-testing",
+ "i-slint-core",
  "image",
  "serde",
  "serde_json",
@@ -7446,13 +7441,14 @@ dependencies = [
  "slint-build",
  "zyme-app",
  "zyme-canvas",
+ "zyme-filing",
  "zyme-format",
  "zyme-io",
 ]
 
 [[package]]
 name = "zyme-io"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7482,7 +7478,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-matte"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dirs",
  "futures-channel",
@@ -7502,9 +7498,10 @@ dependencies = [
 
 [[package]]
 name = "zyme-nodes"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "dirs",
+ "i-slint-backend-testing",
  "serde",
  "serde_json",
  "slint",
@@ -7517,8 +7514,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "zyme-orb"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "image",
+ "pollster 1.0.1",
+ "serde_json",
+ "wgpu",
+ "winit",
+ "zyme-filing",
+ "zyme-io",
+ "zyme-thumbs",
+]
+
+[[package]]
 name = "zyme-promise"
-version = "0.29.0"
+version = "0.31.0"
 dependencies = [
  "futures-channel",
  "i-slint-backend-testing",
@@ -7536,7 +7548,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-session"
-version = "0.13.1"
+version = "0.14.0"
 dependencies = [
  "zyme-filing",
  "zyme-io",
@@ -7545,7 +7557,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-settings"
-version = "0.18.1"
+version = "0.24.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7563,7 +7575,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-shell"
-version = "0.21.0"
+version = "0.25.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7590,10 +7602,11 @@ dependencies = [
 
 [[package]]
 name = "zyme-shotgun"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "fastrand",
  "futures-channel",
+ "i-slint-backend-testing",
  "image",
  "serde_json",
  "slint",
@@ -7619,7 +7632,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-viz"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "arboard",
  "futures-channel",
@@ -7637,7 +7650,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-write"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "i-slint-backend-testing",
  "slint",
@@ -7648,7 +7661,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-z"
-version = "0.51.0"
+version = "0.53.0"
 dependencies = [
  "dirs",
  "fastrand",

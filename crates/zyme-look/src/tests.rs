@@ -220,3 +220,18 @@ fn f_toggles_fullscreen_and_esc_leaves_it_then_closes() {
     key(&app, Key::Escape);
     assert!(!app.window().is_visible());
 }
+
+/// The window stops at its minimum size and nothing is cut off there
+/// (`core/app-feel.md` §3.15): before a picture arrives, with one showing
+/// under a long name, and with one that can't be read.
+#[test]
+fn nothing_is_cut_off_at_the_minimum_size() {
+    let scratch = Scratch::new("minimum");
+    let long = scratch.picture("a picture with a very long name that runs on and on past any window.png", 400, 300);
+    let (app, _look) = window(&long, vec![long.clone(); 1200]);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    app.set_ready(false);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    app.set_failed(true);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+}

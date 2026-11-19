@@ -9,7 +9,7 @@ updated: 2026-11-09
 
 # Performance
 
-*How smooth every Zyme app has to be, and how it's measured (9 November 2026, [177], #302; the canvas on screen and frame pacing, [178], #303; drags as a view-sized overlay, [179], #304; brushes by tile and on threads, [180], #305; the release profile measured and left at Cargo's default, [181], #306). Z's brushes and drags were choppy on the bare-metal Surface Laptop 3; this file holds the rules every interactive path follows, the tools that measure them, and the numbers. Later issues update the table in §6 rather than adding sections.*
+*How smooth every Zyme app has to be, and how it's measured (9 November 2026, [177], #302; the canvas on screen and frame pacing, [178], #303; drags as a view-sized overlay, [179], #304; brushes by tile and on threads, [180], #305; the release profile measured and left at Cargo's default, [181], #306; the compositor's blur behind a switch, its measurements owed, [305], #522). Z's brushes and drags were choppy on the bare-metal Surface Laptop 3; this file holds the rules every interactive path follows, the tools that measure them, and the numbers. Later issues update the table in §6 rather than adding sections.*
 
 ## 1. Purpose
 
@@ -70,11 +70,34 @@ And the tools (#302):
 
 **The log's columns:** `time_ms` (since launch), `action` (what was under way: `blur`, `erase`, `smudge`, `move`, `resize`, `turn`, `warp`, `pan`, `brush size`, or `press …` / `release …`), `events` (pointer moves since the last row), then milliseconds: `stamp` (the pointer's moves, which stamp a brush or move a layer, and a press's or release's own work), `preview` (a warp's, resize's, turn's or Quick's preview), `flatten`, `paint` (the view sampled from the flattened canvas and its halvings, brought up to date first), `hand` (the image set on the window), `work` (their sum) and `interval` (since the previous row). One row per drawn frame (a pan's too, since [178]: it samples the view again) and per press and release. During a drag shown as an overlay ([179]), `preview` is the moving layers drawn at the view's pixels (and, at the press, the pictures of what's below and above), `flatten` their composite at the view's size and `paint` laying it on white; the release's row has the one full-resolution flatten. A redraw outside them (a key's, an undo's) lands in the next row. Slint's Qt backend converts the image only when it paints, so that cost shows in `interval`, not `hand`. The timings live in `zyme_canvas::perf`.
 
-**The benchmark's gestures** (`crates/zyme-z/src/perf.rs`): a stroke of each brush that works pixels (Blur, Noise, Erase, Smudge) across the middle 70% of the canvas and back, about 10 screen px a move, and Blur and Erase again with a mask tip ([185]: a 512² mask of noise, the designer's size, at the same brush sizes and 25% spacing; "Blur tip", "Erase tip"); Move dragging the layer by a fifth; Resize dragging its bottom right corner a quarter in; a pan of 400 px (Space held). Each gesture is a press, 120 moves and a release, through the same `CanvasState` callbacks the view calls, on a fresh document: one opaque layer of noise, 2048² and 4096², each plain and with an HSL adjustment on the layer (which a brush's press bakes in, [172]). The window is 1600 × 1000, the canvas fitted. A 1 ms timer sends one move a tick, as `frame_times_at_4096` does, so a move's gap is its whole cost: stamping and, for the move a paced frame falls on, Z's frame, the handoff and the backend's paint. Columns: the press and the release (ms, the handlers' own time), the gap's p50 / p95 / max, Z's own work per timing row (p50 / p95; a move that stamps nothing draws no frame, so a brush's gap p50 can sit below it), and whether p95 is within 16.7 ms.
+**The benchmark's gestures** (`crates/zyme-z/src/perf.rs`): a stroke of each brush that works pixels (Blur, Noise, Erase, Smudge) across the middle 70% of the canvas and back, about 10 screen px a move, and Blur and Erase again with a mask tip ([185]: a 512² mask of noise, the designer's size, at the same brush sizes; "Blur tip", "Erase tip"), every one at its default spacing, 10% of the size since [286] (`ZYME_BENCH_SPACING=1` runs them all at another, in %: how the 1% end is measured); "Erase big" ([286]), Erase at the Size slider's top, 300 px on screen, and full softness; Move dragging the layer by a fifth; Resize dragging its bottom right corner a quarter in; a pan of 400 px (Space held). Each gesture is a press, 120 moves and a release, through the same `CanvasState` callbacks the view calls, on a fresh document: one opaque layer of noise, 2048² and 4096², each plain and with an HSL adjustment on the layer (which a brush's press bakes in, [172]). The window is 1600 × 1000, the canvas fitted. A 1 ms timer sends one move a tick, as `frame_times_at_4096` does, so a move's gap is its whole cost: stamping and, for the move a paced frame falls on, Z's frame, the handoff and the backend's paint. Columns: the press and the release (ms, the handlers' own time), the gap's p50 / p95 / max, Z's own work per timing row (p50 / p95; a move that stamps nothing draws no frame, so a brush's gap p50 can sit below it), and whether p95 is within 16.7 ms.
 
 ### Dev box, offscreen
 
 Both tables: `zyme-z --bench`, release, **Qt offscreen (no display)**: Z and Qt's paint are measured, the compositor and the screen are not, so how long the real screen takes to show a frame isn't in them. AMD Ryzen 9 3900X, 12 cores, 24 threads; 9 November 2026. Milliseconds.
+
+**Smooth strokes** ([286], `zyme-z 0.52.0`, 18 November 2026; the same dev box, which was also running other builds, a load of 3–5 of its 24 threads). Each cell is the median of three runs, **before / after / after at 1% spacing**: `zyme-z 0.51.0` (Round's dabs 17.5% of the size apart, a mask tip's 25%, straight between the pointer's samples), then this build at its default (every tip 10%, along the curve), then this build with `ZYME_BENCH_SPACING=1`, every revealing brush at the least the slider goes to. The runs were interleaved, before then after, three times, then the three at 1%. Smudge keeps its own spacing, so its rows are the spread between builds. 4096²; milliseconds.
+
+| Gesture | Document | Press | p95 | Max | Z p95 | Release | 60 fps |
+|---|---|---|---|---|---|---|---|
+| Blur | 4096² plain | 13.3 / 16.2 / 13.9 | 7.6 / 6.9 / 10.8 | 10.4 / 10.3 / 14.8 | 14.4 / 16.5 / 18.2 | 16.4 / 17.3 / 21.5 | yes / yes / yes |
+| Noise | 4096² plain | 8.1 / 8.8 / 8.2 | 6.6 / 6.3 / 9.8 | 8.4 / 8.4 / 11.0 | 9.8 / 13.5 / 17.9 | 12.6 / 18.0 / 21.2 | yes / yes / yes |
+| Erase | 4096² plain | 5.8 / 5.7 / 5.9 | 4.7 / 5.2 / 6.3 | 8.6 / 8.3 / 7.9 | 12.5 / 11.7 / 14.5 | 7.6 / 13.3 / 13.9 | yes / yes / yes |
+| Smudge | 4096² plain | 7.7 / 8.2 / 8.8 | 10.6 / 10.5 / 10.6 | 11.2 / 11.6 / 11.2 | 19.8 / 19.6 / 19.8 | 9.0 / 8.6 / 11.3 | yes / yes / yes |
+| Blur tip | 4096² plain | 15.6 / 14.5 / 15.9 | 8.1 / 7.7 / 9.7 | 12.6 / 9.8 / 14.7 | 13.1 / 19.3 / 19.6 | 17.7 / 20.4 / 20.3 | yes / yes / yes |
+| Erase tip | 4096² plain | 5.0 / 8.0 / 8.4 | 4.8 / 5.5 / 5.7 | 7.3 / 7.5 / 10.2 | 11.6 / 13.1 / 13.5 | 8.4 / 14.0 / 12.9 | yes / yes / yes |
+| Erase big | 4096² plain | — / 15.0 / 14.0 | — / 9.9 / 15.8 | — / 11.4 / 16.4 | — / 11.0 / 25.2 | — / 31.9 / 37.7 | — / yes / yes |
+| Blur | 4096² HSL | 10.7 / 12.3 / 11.8 | 7.5 / 7.0 / 10.0 | 10.8 / 11.1 / 14.6 | 12.2 / 15.4 / 18.6 | 28.4 / 29.6 / 31.3 | yes / yes / yes |
+| Noise | 4096² HSL | 7.7 / 7.2 / 7.9 | 6.1 / 5.8 / 9.1 | 9.2 / 11.3 / 10.9 | 9.5 / 12.7 / 19.1 | 28.4 / 29.7 / 32.1 | yes / yes / yes |
+| Erase | 4096² HSL | 5.5 / 5.9 / 5.9 | 4.5 / 5.1 / 6.2 | 9.0 / 8.0 / 9.7 | 11.7 / 11.9 / 14.0 | 23.5 / 29.6 / 28.1 | yes / yes / yes |
+| Smudge | 4096² HSL | 9.2 / 8.7 / 8.8 | 10.8 / 10.6 / 10.6 | 13.5 / 11.6 / 11.7 | 20.0 / 18.8 / 19.2 | 25.0 / 28.2 / 28.2 | yes / yes / yes |
+| Blur tip | 4096² HSL | 14.2 / 16.2 / 15.0 | 7.2 / 7.7 / 9.3 | 13.2 / 10.3 / 15.9 | 10.8 / 16.1 / 19.3 | 28.2 / 31.3 / 32.9 | yes / yes / yes |
+| Erase tip | 4096² HSL | 8.0 / 8.2 / 8.4 | 5.3 / 5.5 / 6.0 | 9.4 / 8.1 / 10.6 | 11.0 / 13.3 / 14.1 | 23.4 / 27.4 / 27.7 | yes / yes / yes |
+| Erase big | 4096² HSL | — / 13.5 / 14.1 | — / 9.8 / 15.5 | — / 10.1 / 17.5 | — / 11.0 / 24.7 | — / 28.4 / 35.1 | — / yes / yes |
+
+Read: at the default 10% every brush holds 60 fps at 4096² as before, p95 4–10 ms against 4–8: Round lays 1.75 times the dabs it did and a mask tip 2.5 times, and Z's own work a frame is up to 6 ms dearer for it (Blur tip the most, 13 → 19 ms a frame row; a row covers several moves, so it sits above the gap). **Erase big**, the largest and softest brush (300 px on screen, 1500 px across on the fitted 4096² canvas, a dab every 150), holds with p95 10 ms. At 2048² the three columns' p95 are 4.1–6.4, 3.7–7.0 and 3.8–7.3 ms. A stroke's release is 1–6 ms dearer on a plain document (Erase 7.6 → 13.3): it now lays the stroke's last stretch, the curve running a sample behind, and the frame that shows it. The presses are within the spread.
+
+**The 1% end holds here, so the minimum stays 1%**, with little room for the largest brush: Erase big's p95 is 15.3–15.9 ms over three runs on each 4096² document (its frames' work 25 ms, a dab of 1.8 million pixels every 15), and every other brush's 5–11 ms. That is with a move's dabs laid together, their bands sized by all of them and a scaled dab read without a divide (`core/canvas.md`): an earlier build of this work, which laid them together but banded by one dab's pixels and divided per pixel, gave Erase tip a p95 of 30 ms and Erase big 17 at 1% (two runs), and neither held. 1% laid a dab at a time, as strokes were before [286], wasn't measured. *On the Surface, 4 cores and each perhaps 2–3× slower, 1% on the largest brush at 4096² should be expected to miss; if it does when measured there, the minimum is what to raise.*
 
 **Mask tips** ([185], `zyme-z 0.45.0`, two runs, 4096²; the round rows from the same runs beside them). A mask tip's press scales it to the stroke's size (575 px for the bench's Blur at 20%) once, on threads; its dabs read four table values a pixel where the round dab reads two.
 
@@ -199,7 +222,32 @@ Read: nothing gains beyond the spread. LTO's one steady edge is Smudge's Z p50, 
 
 ### Surface Laptop 3
 
-*Not yet measured: the author runs `zyme-z --bench` on the Surface (on screen, under Wayfire) and its table goes here.*
+*Not yet measured: the author runs `zyme-z --bench` on the Surface (on screen, under Wayfire) and its table goes here, and with it a run with `ZYME_BENCH_SPACING=1`, which decides whether Spacing's minimum stays at 1% ([286]).*
+
+### The compositor's blur ([305], #522): owed
+
+*Not yet measured, and not yet seen: the switch and the generated config were built and tested headless, on a machine with neither the Surface nor a booted image. Nothing below is a number. Until the two rows are filled the blur is neither kept nor dropped.*
+
+**The bar** (§1, §2 rule 1): 60 fps, 16 ms a frame, on the Surface Laptop 3, with a see-through Zyme window over a moving one. Held with the switch on, the blur stays; missed, it goes (the switch, `windows_blur`, the base's `[blur]` section and `Overlay::load_plugin`).
+
+**What moves, and what counts the frames.** Wayfire 0.9 has no frame-time log of its own and trixie's package has no `bench` plugin, so the count comes from a client: `weston-simple-egl` (`sudo apt install weston`; not on the image) draws on every frame callback and prints its rate every 5 seconds (`N frames in 5 seconds: … fps`). A compositor that takes longer than a frame to composite sends callbacks late, so the rate under 60 is the compositor's miss. It is also the moving window.
+
+1. Settings ▸ Background & Themes ▸ TRANSPARENCY: Windows at 50, Blur off. In `foot`: `weston-simple-egl`.
+2. Open Files, maximise it (drag its title bar to the top edge) so it covers `weston-simple-egl`'s window, the triangle turning behind its ground. Leave the pointer still for 30 seconds and note the six rates `foot` printed.
+3. Blur on. `grep '^plugins' ~/.config/zyme/wayfire.ini` ends in `blur` within a second, and the triangle behind Files is frosted with no restart: this is the issue's "done when", so say if either fails. Note the next six rates.
+4. Blur off: `blur` gone from the line, the triangle sharp again.
+5. The worst case, once each way: two maximised Zyme windows at 50% over the triangle (Files and Z), and a Zyme window dragged about by its title bar while the triangle turns.
+
+**What else to look at:** `sudo intel_gpu_top` (`intel-gpu-tools`) on the Surface for the render engine's busy share on and off, which says how much room is left when both hold 60; how the frost looks at 50% and at 90%, and at the title bar's edge; whether only Zyme's windows are blurred (`foot` at its own opacity is not). For per-frame times rather than a rate, `weston-presentation-shm` (same package) reports each frame's presentation through `wp_presentation`; untried under Wayfire.
+
+**In `zvm`** the same steps run, but the GPU is the host's through virgl (or llvmpipe with `ZVM_GL=0`), so a rate there says only that the switch works, not what integrated graphics pays. A `zvm` row is labelled as one and doesn't decide the bar.
+
+| Machine | Scene | Blur off | Blur on | 60 fps |
+|---|---|---|---|---|
+| Surface Laptop 3 | Files at 50%, maximised, over `weston-simple-egl` | owed | owed | owed |
+| Surface Laptop 3 | Files and Z at 50%, maximised, over it | owed | owed | owed |
+| Surface Laptop 3 | a 50% window dragged over it | owed | owed | owed |
+| `zvm` (virgl; not the bar) | Files at 50%, maximised, over `weston-simple-egl` | owed | owed | — |
 
 ### Where each gesture stands
 
@@ -207,8 +255,9 @@ The table later issues update: a gesture's line changes when an issue moves it.
 
 | Gesture | 60 fps on the Surface | Dev box offscreen, 4096², p95 | What's in the way | Issue |
 |---|---|---|---|---|
-| Brush strokes (Blur, Noise, Erase) | not measured | 4–8 ms (was 5–16); press 5–17 ms (was 21–166) | Blur's press, its first tiles blurred: 12–17 ms as the first gesture at 4096² | [180] #305 |
-| Brush strokes with a mask tip (Blur, Erase) | not measured | 4–8 ms; press 6–14 ms | Blur tip's press, 14 ms: its first tiles blurred and the tip scaled | [185] #316 |
+| Brush strokes (Blur, Noise, Erase) | not measured | 4–8 ms at 10% spacing (was 4–8 at 17.5%), 6–11 at 1%; press 4–17 ms | Blur's press, its first tiles blurred: 12–17 ms as the first gesture at 4096² | [286] #500 |
+| Brush strokes with a mask tip (Blur, Erase) | not measured | 5–9 ms at 10% (was 4–8 at 25%), 5–11 at 1%; press 8–17 ms | Blur tip's press, 13–17 ms: its first tiles blurred and the tip scaled | [286] #500 |
+| The largest soft brush (Erase, 300 px on screen) | not measured | 10 ms at 10%, 15.3–15.9 at 1%; press 12–15 ms | 1% spacing: 0.8 ms of room on the dev box, so the Surface is expected to miss it | [286] #500 |
 | Smudge | not measured | 10–12 ms (was 27); press 6–10 ms | — (its dabs, four times as many, on threads) | [180] #305 |
 | Move | not measured | 4–5 ms (was 28–31) | — (the press, 17–19 ms, and the release, 28 ms, carry the full-resolution work) | [179] #304 |
 | Resize | not measured | 7–8 ms (was 33–34) | — (its release resamples at full size: 85–150 ms) | [179] #304 |

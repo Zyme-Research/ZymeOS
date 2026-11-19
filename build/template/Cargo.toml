@@ -11,8 +11,10 @@ slint.workspace = true
 zyme-app.workspace = true
 
 [dev-dependencies]
-# The window driven headless in tests.
+# The window driven headless in tests, and zyme-app's check that nothing is
+# cut off at the window's minimum size (`zyme_app::testing`).
 i-slint-backend-testing.workspace = true
+zyme-app = { workspace = true, features = ["testing"] }
 
 [build-dependencies]
 slint-build.workspace = true

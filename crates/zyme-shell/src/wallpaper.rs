@@ -6,7 +6,9 @@
 //! `"theme"` area) is followed from the same file: the shell's windows take
 //! it, and so does the plain colour until one is chosen. So is the bars'
 //! opacity ([243], the `"transparency"` area): their ground drawn at it
-//! over the wallpaper, solid until one is chosen.
+//! over the wallpaper, solid until one is chosen; and with Bars Blur on
+//! ([304]) the wallpaper's strip under each bar is blurred once, on the same
+//! thread, for the bar to draw under its ground (`crate::frost`).
 //!
 //! [`Follower`] follows the file the way `zyme-session` does (a `stat` on
 //! each poll, re-read when its mtime, size or inode moves) and says when
@@ -25,10 +27,13 @@ use std::path::Path;
 
 use image::imageops::{self, FilterType};
 use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground, LogoLook, LogoSize, Rgb};
+use zyme_settings::taskbar::Taskbar;
 use zyme_settings::theme::{GREY, Theme};
 use zyme_settings::transparency::Transparency;
 use zyme_settings::{Follow, Store};
 use zyme_thumbs::RgbaImage;
+
+use crate::frost::{Frost, Strips};
 
 /// What to draw, at which size; `generation` orders requests, so a slow
 /// decode finishing after a newer choice is dropped.
@@ -38,13 +43,16 @@ pub struct Request {
     pub drawn: Drawn,
     /// The screen in physical pixels.
     pub size: (u32, u32),
+    /// The bars to frost ([304]): the strips of the wallpaper under them
+    /// are blurred too. `None` while Bars Blur is off or the bars solid.
+    pub frost: Option<Strips>,
 }
 
 impl Request {
-    /// Too slow for the UI thread: a picture to decode, or glass to work
-    /// out.
+    /// Too slow for the UI thread: a picture to decode, glass to work out,
+    /// or the bars' strips to blur.
     pub fn heavy(&self) -> bool {
-        matches!(self.drawn.ground, Ground::Picture { .. }) || self.drawn.glass()
+        matches!(self.drawn.ground, Ground::Picture { .. }) || self.drawn.glass() || self.frost.is_some()
     }
 }
 
@@ -52,14 +60,16 @@ impl Request {
 #[derive(Debug)]
 pub struct Follower {
     follow: Option<Follow>,
-    last: Option<(Drawn, (u32, u32))>,
+    last: Option<(Drawn, (u32, u32), Option<Strips>)>,
+    /// The bars as the UI lays them out ([`Follower::measure`]).
+    strips: Strips,
     generation: u64,
 }
 
 impl Follower {
     /// Follows `store`; with none (no config folder) it's the defaults.
     pub fn new(store: Option<Store>) -> Follower {
-        Follower { follow: store.map(Follow::new), last: None, generation: 0 }
+        Follower { follow: store.map(Follow::new), last: None, strips: Strips::default(), generation: 0 }
     }
 
     /// The background as stored now.
@@ -72,30 +82,56 @@ impl Follower {
         self.follow.as_ref().map_or(GREY.ground, |follow| Theme::read(follow.settings()).ground())
     }
 
+    /// The transparency as stored now: the defaults with none.
+    fn transparency(&self) -> Transparency {
+        self.follow.as_ref().map(|follow| Transparency::read(follow.settings())).unwrap_or_default()
+    }
+
     /// The bars' opacity in percent as stored now ([243]): solid with none.
     pub fn bars(&self) -> u8 {
-        self.follow.as_ref().map(|follow| Transparency::read(follow.settings())).unwrap_or_default().bars()
+        self.transparency().bars()
+    }
+
+    /// The apps pinned to the taskbar as stored now ([307]), `.desktop` ids
+    /// in the order pinned: none with no store.
+    pub fn pins(&self) -> Vec<String> {
+        self.follow.as_ref().map(|follow| Taskbar::read(follow.settings()).pins).unwrap_or_default()
+    }
+
+    /// The store followed, for the shell's own writes to it (the pins).
+    pub fn store(&self) -> Option<&Store> {
+        self.follow.as_ref().map(Follow::store)
+    }
+
+    /// The bars' heights and the blur's radius in physical pixels, as the
+    /// UI lays the bars out now: what the next poll frosts them at ([304]).
+    pub fn measure(&mut self, strips: Strips) {
+        self.strips = strips;
     }
 
     /// Called on a short tick with the screen's size: a request when what's
-    /// drawn should change (the first poll always asks). A picture, or
-    /// the logo as glass, waits for a screen with a size; the rest don't
-    /// depend on it.
+    /// drawn should change (the first poll always asks). A picture, the
+    /// logo as glass, or the bars' frost ([304]: Bars Blur on and the bars
+    /// less than solid) waits for a screen with a size, and the frost for
+    /// the bars' own; the rest don't depend on it. The bars' opacity alone
+    /// moving between two see-through values asks for nothing: the strips
+    /// are the same under any ground.
     pub fn poll(&mut self, size: (u32, u32)) -> Option<Request> {
         if let Some(follow) = &mut self.follow {
             follow.refresh();
         }
         let drawn = self.background().drawn(self.ground());
-        let sized = matches!(drawn.ground, Ground::Picture { .. }) || drawn.glass();
-        if sized && (size.0 == 0 || size.1 == 0) {
+        let frost = self.transparency().bars_frosted().then_some(self.strips);
+        let sized = matches!(drawn.ground, Ground::Picture { .. }) || drawn.glass() || frost.is_some();
+        if sized && (size.0 == 0 || size.1 == 0) || frost.is_some_and(|strips| strips.is_empty()) {
             return None;
         }
-        let key = (drawn, if sized { size } else { (0, 0) });
+        let key = (drawn, if sized { size } else { (0, 0) }, frost);
         if self.last.as_ref() == Some(&key) {
             return None;
         }
         self.generation += 1;
-        let request = Request { generation: self.generation, drawn: key.0.clone(), size };
+        let request = Request { generation: self.generation, drawn: key.0.clone(), size, frost };
         self.last = Some(key);
         Some(request)
     }
@@ -111,6 +147,11 @@ pub struct Shown {
     pub logo: bool,
     pub logo_size: LogoSize,
     pub logo_look: LogoLook,
+    /// The wallpaper under each bar, blurred ([304]), when the request
+    /// asked for it: what's painted, glass and all. A Light or Dark logo is
+    /// the UI's and isn't in it; it sits mid-screen, clear of the bars on
+    /// any screen (it would reach them only in a window a few logos tall).
+    pub frost: Option<Frost>,
 }
 
 /// The colour, or a picture rendered over it.
@@ -125,9 +166,10 @@ pub enum Painted {
     },
 }
 
-/// Decodes and fits a request's picture, and works the logo into it as
-/// glass (heavy: run it off the UI thread, [`Request::heavy`]). A picture
-/// that can't be read leaves the colour alone.
+/// Decodes and fits a request's picture, works the logo into it as glass,
+/// and blurs the strips under the bars when they're frosted (heavy: run it
+/// off the UI thread, [`Request::heavy`]). A picture that can't be read
+/// leaves the colour alone.
 pub fn render(request: &Request) -> Shown {
     let painted = match &request.drawn.ground {
         Ground::Colour(rgb) => Painted::Colour(*rgb),
@@ -140,7 +182,8 @@ pub fn render(request: &Request) -> Shown {
         },
     };
     let drawn = &request.drawn;
-    let mut shown = Shown { painted, logo: drawn.logo, logo_size: drawn.logo_size, logo_look: drawn.logo_look };
+    let mut shown =
+        Shown { painted, logo: drawn.logo, logo_size: drawn.logo_size, logo_look: drawn.logo_look, frost: None };
     if drawn.glass() {
         let mut canvas = flatten(&shown.painted, request.size);
         if crate::glass::apply(&mut canvas, drawn.logo_size).is_some() {
@@ -150,6 +193,8 @@ pub fn render(request: &Request) -> Shown {
             shown.logo_look = LogoLook::Light;
         }
     }
+    // Last, so glass is under the frost as it is under the bars.
+    shown.frost = request.frost.map(|strips| crate::frost::frost(&flatten(&shown.painted, request.size), strips));
     shown
 }
 
@@ -305,7 +350,8 @@ mod tests {
                 painted: Painted::Colour([0x1a, 0x1a, 0x1a]),
                 logo: true,
                 logo_size: LogoSize::Medium,
-                logo_look: LogoLook::Light
+                logo_look: LogoLook::Light,
+                frost: None
             }
         );
         assert_eq!(follower.poll((1920, 1080)), None, "nothing changed");
@@ -326,7 +372,8 @@ mod tests {
                 painted: Painted::Colour([0x3d, 0x3f, 0x3b]),
                 logo: false,
                 logo_size: LogoSize::Medium,
-                logo_look: LogoLook::Light
+                logo_look: LogoLook::Light,
+                frost: None
             }
         );
         scratch.set(|b| b.logo = true);
@@ -399,6 +446,119 @@ mod tests {
         set(10.0);
         follower.poll((1920, 1080));
         assert_eq!(follower.bars(), 50, "never below half");
+    }
+
+    /// Bars Blur ([304]): the strips under the bars are asked for only with
+    /// the switch on and the bars see-through, made from what's painted,
+    /// and made again when the background, the screen or the bars change;
+    /// off or solid, there are none.
+    #[test]
+    fn the_bars_frost_follows_the_switch_the_opacity_and_the_background() {
+        use zyme_settings::transparency::{self, Transparency};
+        let scratch = Scratch::new("frost");
+        let change = |edit: &dyn Fn(&mut Transparency)| {
+            scratch
+                .store()
+                .change(|settings| {
+                    let mut chosen = Transparency::read(settings);
+                    edit(&mut chosen);
+                    settings.set_area(transparency::AREA, &chosen).expect("serialise");
+                })
+                .expect("write");
+        };
+        let strips = Strips { top: 44, bottom: 44, radius: 12 };
+        let mut follower = Follower::new(Some(scratch.store()));
+        follower.measure(strips);
+        let first = follower.poll((640, 360)).expect("the first poll asks");
+        assert_eq!((first.frost, first.heavy()), (None, false), "nothing saved: no frost, drawn at once");
+        assert_eq!(render(&first).frost, None);
+
+        // The switch alone, the bars solid: nothing to see, nothing made.
+        change(&|t| t.set_bars_blur(true));
+        assert_eq!(follower.poll((640, 360)), None, "solid bars: the switch does nothing");
+        // See-through with the switch off: as [243] has them.
+        change(&|t| {
+            t.set_bars_blur(false);
+            t.set_bars(70.0);
+        });
+        assert_eq!(follower.poll((640, 360)), None, "see-through, not frosted");
+
+        // On and see-through: the strips, off the UI thread, over a colour too.
+        change(&|t| t.set_bars_blur(true));
+        assert_eq!(follower.poll((0, 0)), None, "the frost waits for the screen's size");
+        let frosted = follower.poll((640, 360)).expect("frosted");
+        assert_eq!((frosted.frost, frosted.heavy()), (Some(strips), true));
+        let shown = render(&frosted);
+        let [r, g, b] = GREY.ground;
+        let made = shown.frost.expect("the strips");
+        assert_eq!((made.top.dimensions(), made.bottom.dimensions()), ((640, 44), (640, 44)));
+        assert!(
+            made.top.pixels().chain(made.bottom.pixels()).all(|p| *p == Rgba([r, g, b, 255])),
+            "the colour, opaque"
+        );
+        assert_eq!(shown.painted, Painted::Colour(GREY.ground), "the wallpaper itself is as it was");
+        assert_eq!(follower.poll((640, 360)), None, "nothing changed: nothing is made again");
+
+        // The opacity moving between see-through values: the same strips.
+        change(&|t| t.set_bars(55.0));
+        assert_eq!(follower.poll((640, 360)), None, "the ground over them is the UI's");
+        assert_eq!(follower.bars(), 55);
+
+        // A new screen size, the bars at a new scale, a new background: again.
+        assert!(follower.poll((800, 450)).is_some(), "a new screen size");
+        let doubled = Strips { top: 88, bottom: 88, radius: 24 };
+        follower.measure(doubled);
+        assert_eq!(follower.poll((800, 450)).expect("the bars' own size").frost, Some(doubled));
+        follower.measure(strips);
+        follower.poll((800, 450));
+        scratch.set(|b| {
+            b.choose_colour("#3d3f3b");
+        });
+        let coloured = render(&follower.poll((800, 450)).expect("a new colour"));
+        assert_eq!(*coloured.frost.expect("the strips").top.get_pixel(0, 0), Rgba([0x3d, 0x3f, 0x3b, 255]));
+
+        // A picture: red above, blue below, so each bar has its own under it,
+        // and a change of picture is followed.
+        let path = scratch.0.join("halves.png");
+        RgbaImage::from_fn(80, 45, |_, y| if y < 22 { RED } else { Rgba([0, 0, 255, 255]) }).save(&path).expect("png");
+        scratch.set(|b| b.choose_picture(&path));
+        let pictured = render(&follower.poll((800, 450)).expect("the picture"));
+        let made = pictured.frost.expect("the strips");
+        assert_eq!(made.top.dimensions(), (800, 44));
+        assert_eq!(*made.top.get_pixel(400, 10), RED, "the wallpaper's own strip under the top bar");
+        assert_eq!(*made.bottom.get_pixel(400, 30), Rgba([0, 0, 255, 255]), "and under the taskbar");
+        let other = scratch.0.join("green.png");
+        RgbaImage::from_pixel(80, 45, Rgba([0, 200, 0, 255])).save(&other).expect("png");
+        scratch.set(|b| b.choose_picture(&other));
+        let changed = render(&follower.poll((800, 450)).expect("another picture"));
+        assert_eq!(*changed.frost.expect("the strips").top.get_pixel(400, 10), Rgba([0, 200, 0, 255]));
+
+        // Glass is in what's frosted; a fit that leaves the colour round the
+        // picture is frosted flattened onto it, never clear.
+        scratch.set(|b| {
+            b.fit = Fit::Centre;
+            b.logo_look = LogoLook::Glass;
+        });
+        let centred = render(&follower.poll((800, 450)).expect("centred, glass"));
+        assert_eq!(*centred.frost.expect("the strips").top.get_pixel(0, 0), Rgba([0x3d, 0x3f, 0x3b, 255]));
+
+        // The bars not laid out yet: wait rather than frost nothing.
+        follower.measure(Strips::default());
+        assert_eq!(follower.poll((800, 450)), None, "no bars to frost yet");
+        follower.measure(strips);
+        assert_eq!(follower.poll((800, 450)), None, "as they were: nothing new");
+
+        // Off again, and solid again: the strips go, the picture stays.
+        change(&|t| t.set_bars_blur(false));
+        let off = follower.poll((800, 450)).expect("switched off");
+        assert_eq!(off.frost, None);
+        let shown = render(&off);
+        assert!(shown.frost.is_none() && matches!(shown.painted, Painted::Picture { .. }));
+        change(&|t| t.set_bars_blur(true));
+        assert!(follower.poll((800, 450)).expect("on again").frost.is_some());
+        change(&|t| t.set_bars(100.0));
+        assert_eq!(follower.poll((800, 450)).expect("solid").frost, None, "solid bars: no strips kept");
+        assert_eq!(Follower::new(None).poll((800, 450)).expect("no config folder").frost, None);
     }
 
     #[test]
@@ -480,6 +640,7 @@ mod tests {
                 generation: 1,
                 drawn: Drawn { ground, logo: true, logo_size: LogoSize::Large, logo_look: LogoLook::Glass },
                 size: (1920, 1080),
+                frost: None,
             };
             render(&request);
             let light =
@@ -560,6 +721,7 @@ mod tests {
                 logo_look: LogoLook::Light,
             },
             size: (10, 10),
+            frost: None,
         };
         assert_eq!(
             render(&request),
@@ -567,7 +729,8 @@ mod tests {
                 painted: Painted::Colour([1, 2, 3]),
                 logo: true,
                 logo_size: LogoSize::Medium,
-                logo_look: LogoLook::Light
+                logo_look: LogoLook::Light,
+                frost: None
             }
         );
         let mut background = Background { kind: Kind::Colour, ..Background::default() };

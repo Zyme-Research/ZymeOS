@@ -9,8 +9,14 @@ Fails when
 Warns, without failing, when the PR adds more than 1500 lines and its issue is
 labelled `small`: an issue that size was probably mislabelled.
 
+A PR into a `burn/…` integration branch (`/execute-parallel`, CLAUDE.md
+"Parallel execution") is checked for versions only: it says `Part of #N`, and
+its WORKLOG entry is written on that branch after its wave lands. The one PR
+from the burn branch into master carries both records and is checked in full.
+
 In CI (.github/workflows/guard.yml) the PR comes from the environment:
-PR_BODY, PR_ADDITIONS, and GH_TOKEN for reading the issue's labels with `gh`.
+PR_BODY, PR_ADDITIONS, PR_BASE (the branch it merges into), and GH_TOKEN for
+reading the issue's labels with `gh`.
 Locally: `python3 .github/guard.py --body-file BODY.md [--worklog FILE]`;
 with neither a body file nor PR_BODY, only components.md is checked.
 """
@@ -25,6 +31,7 @@ import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SIZE_LIMIT = 1500
+INTEGRATION = "burn/"
 CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b", re.IGNORECASE)
 
 errors: list[str] = []
@@ -155,7 +162,9 @@ def main() -> int:
     args = parser.parse_args()
 
     body = args.body_file.read_text() if args.body_file else os.environ.get("PR_BODY")
-    if body is not None:
+    if os.environ.get("PR_BASE", "").startswith(INTEGRATION):
+        print("guard: a PR into an integration branch; its records are checked on the PR into master.")
+    elif body is not None:
         additions = os.environ.get("PR_ADDITIONS", "")
         check_pr(body, args.worklog.read_text(), int(additions) if additions.isdigit() else None)
     check_components(args.components.read_text())

@@ -226,7 +226,8 @@ impl Table {
         let names = deal.pictures.iter().map(|p| p.name.clone()).collect();
         let blobs = deal.pictures.iter().map(|p| p.bytes.clone()).collect();
         let seconds = self.timing.compose.as_secs() as u32;
-        let head = ToPlayer::Deal { round: self.round, theme: deal.theme.clone(), names, seconds };
+        let head =
+            ToPlayer::Deal { round: self.round, theme: deal.theme.clone(), names, seconds, toolset: deal.toolset };
         // The clock follows from the host, which says it every second.
         Ok(vec![Say::Round(Frame::with(head, blobs)), self.players()])
     }
@@ -423,7 +424,7 @@ mod tests {
         let pictures = (0..crate::deal::PICTURES)
             .map(|n| Picture { name: format!("{n}.png"), bytes: Blob::from(vec![n as u8]) })
             .collect();
-        Deal { theme: "rain".to_owned(), pictures }
+        Deal { theme: "rain".to_owned(), pictures, toolset: crate::wire::Toolset::default() }
     }
 
     fn png(tag: u8) -> Option<Blob> {

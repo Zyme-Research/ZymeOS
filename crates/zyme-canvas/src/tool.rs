@@ -112,7 +112,7 @@ impl Kind {
             Kind::Quick => (30.0, 0.0),
             Kind::Move | Kind::Warp | Kind::Marquee | Kind::Lasso | Kind::Wand | Kind::Shape => (0.0, 0.0),
         };
-        Settings { size, softness: 0.5, strength, radius: 20.0, spacing: crate::brush::SPACING }
+        Settings::plain(size, 0.5, strength, 20.0)
     }
 }
 

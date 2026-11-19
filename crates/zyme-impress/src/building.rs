@@ -1,13 +1,12 @@
 //! The building ([279]): five minutes of making one picture from the five
-//! dealt, on Z's canvas (`zyme-canvas`, as Z uses it), with no Slint here so
-//! the tool set is tested without a display.
+//! dealt, on Z's canvas (`zyme-canvas`), with no Slint here so it's tested
+//! without a display. Which tools the canvas has is the round's toolset
+//! ([290], `bench`): this module is what every toolset shares, the deal as
+//! pictures to place, the keys and the clock.
 //!
-//! *Only the five pictures can reach the canvas.* The canvas has two tools,
-//! Move (move, resize, turn and distort, as Z's) and Erase; nothing else is
-//! in its tool set, so no other brush can be taken up. Layers come only from
+//! *Only the five pictures can reach the canvas.* Layers come only from
 //! [`Building::layer_of`], by the picture's place in the deal; the window
-//! takes no drops, has no paste, no import and no files. Undo and redo,
-//! the layer order and deleting a layer are the canvas's own, unchanged.
+//! takes no drops, has no paste, no import and no files, in any toolset.
 //!
 //! The canvas is one fixed square, [`SIDE`] a side, for everyone: the
 //! pictures are compared side by side in the showing ([280]).
@@ -15,8 +14,11 @@
 use image::RgbaImage;
 use zyme_canvas::keys::{self, CanvasKey, KeyPress};
 use zyme_canvas::piece::{self, Dropped};
-use zyme_canvas::{Canvas, Cap, Kind};
+use zyme_canvas::{Arrange, Kind, Merge, SelectKey};
 use zyme_impress::deal::Picture;
+use zyme_impress::wire::Toolset;
+
+use crate::bench;
 
 /// The canvas's side, in pixels: every player's canvas is this square.
 /// 2000 is Z's default canvas's long side (1600 × 2000), so a dealt
@@ -30,60 +32,6 @@ pub const THUMB: u32 = 128;
 
 /// The last stretch of the clock, shown in the alarm hue.
 pub const ALARM_SECS: u64 = 30;
-
-/// The tools, the same for everyone: a cut-down Z.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tool {
-    /// Moves the current layer; its handles resize it, just outside a
-    /// corner turns it, Mod on a corner distorts it (Z's Move).
-    Move,
-    /// Erases the current layer's pixels (Z's Erase).
-    Erase,
-}
-
-impl zyme_canvas::Tool for Tool {
-    fn kind(self) -> Kind {
-        match self {
-            Tool::Move => Kind::Move,
-            Tool::Erase => Kind::Erase,
-        }
-    }
-}
-
-/// The tool set, Move in hand first.
-pub const TOOLS: [Tool; 2] = [Tool::Move, Tool::Erase];
-
-impl Tool {
-    /// Its place on the tool bar, which the window's buttons name.
-    pub fn index(self) -> i32 {
-        match self {
-            Tool::Move => 0,
-            Tool::Erase => 1,
-        }
-    }
-
-    pub fn from_index(index: i32) -> Option<Tool> {
-        usize::try_from(index).ok().and_then(|index| TOOLS.get(index).copied())
-    }
-
-    /// Its key, Z's: V for Move, E for Erase.
-    pub fn key(self) -> &'static str {
-        match self {
-            Tool::Move => "V",
-            Tool::Erase => "E",
-        }
-    }
-}
-
-/// The canvas a round is built on: Z's switches for what the cut-down set
-/// keeps (undo, Move's turn and distort, its double-click pick, kept poses),
-/// none of the rest (no adjustment layers, no mirror, no selections).
-pub fn canvas() -> Canvas<Tool> {
-    let mut canvas = Canvas::new(&TOOLS, zyme_canvas::Unlimited, (SIDE, SIDE)).with_undo(Cap::DEFAULT);
-    canvas.transforms = true;
-    canvas.picks = true;
-    canvas
-}
 
 /// One of the five pictures, read once at the deal: fitted to land as Z
 /// lands a picture (65% of the canvas at most), and its thumbnail for the
@@ -141,50 +89,172 @@ impl Building {
 /// What a key does on the building screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {
-    /// The canvas's own: Esc, the brush's size, undo and redo, the layer
-    /// order, the hand and fit.
+    /// The canvas's own, which every toolset has: Esc out of a drag, the
+    /// brush's size, the hand and fit, an outline closed or an anchor
+    /// taken off, a shape placed.
     Canvas(CanvasKey),
-    Tool(Tool),
-    /// Delete or Backspace: delete the selected layers.
-    Delete,
+    /// A command by its id (`bench`), which the round's toolset has.
+    Command(&'static str),
 }
 
 /// What the dispatcher is told about the window.
+#[derive(Debug, Clone, Copy)]
 pub struct Context {
+    pub toolset: Toolset,
     /// A press is under way.
     pub pressing: bool,
-    /// The tool in hand is a brush (Erase): `[` and `]` size it.
-    pub brush: bool,
+    /// The tool in hand has a size (a brush, or Quick): `[` and `]` size it.
+    pub sized: bool,
+    /// A polygon or magnetic lasso is being clicked: Enter closes it, and
+    /// (`anchoring`) Backspace takes its last anchor off.
+    pub tracing: bool,
+    pub anchoring: bool,
+    /// A shape is placed: Enter selects it.
+    pub placed: bool,
+    /// Something is selected: Delete clears it.
+    pub selected: bool,
+    /// The brushes paint a mask: X and D are the Brush's greys.
+    pub on_mask: bool,
+    /// Promise's effect sheet is open: Enter applies it, Esc cancels it,
+    /// and it takes every other key.
+    pub sheet: bool,
+    /// Promise's ADJUST strip is held: Esc backs out of the push.
+    pub pushing: bool,
 }
 
-/// Z's keys, as many as the tool set keeps: Esc and `[ ]` for the gesture,
-/// then Mod + Z and Mod + Shift + Z, Mod + `[ ]` (with Shift, to the
-/// bottom and top), V and E, Delete or Backspace for the layer, Space and
-/// Ctrl/Cmd for the hand, `0` to fit. A text field never gets here.
-pub fn dispatch(press: &KeyPress, context: &Context) -> Option<Action> {
-    keys::dispatch(press, context, &[gesture, window])
-}
-
-fn gesture(press: &KeyPress, context: &Context) -> Option<Action> {
-    keys::gesture(press, context.pressing, context.brush).map(Action::Canvas)
-}
-
-fn window(press: &KeyPress, _: &Context) -> Option<Action> {
-    if let Some(key) = keys::history(press).or_else(|| keys::arrange(press)) {
-        return Some(Action::Canvas(key));
-    }
-    use slint::platform::Key;
-    if (press.is(Key::Delete) || press.is(Key::Backspace)) && !press.command {
-        return Some(Action::Delete);
-    }
-    if !press.command && !press.shift {
-        for tool in TOOLS {
-            if press.text.eq_ignore_ascii_case(tool.key()) {
-                return Some(Action::Tool(tool));
-            }
+#[cfg(test)]
+impl Context {
+    /// With nothing going on, in `toolset`.
+    pub fn at_rest(toolset: Toolset) -> Context {
+        Context {
+            toolset,
+            pressing: false,
+            sized: false,
+            tracing: false,
+            anchoring: false,
+            placed: false,
+            selected: false,
+            on_mask: false,
+            sheet: false,
+            pushing: false,
         }
     }
-    keys::navigation(press).map(Action::Canvas)
+}
+
+/// Z's keys and Promise's, as many as the round's toolset has commands for:
+/// a key whose command the toolset hasn't does nothing here, and falls
+/// through. A text field never gets here.
+pub fn dispatch(press: &KeyPress, context: &Context) -> Option<Action> {
+    keys::dispatch(press, context, &[panel, gesture, window]).filter(|action| match action {
+        Action::Command(id) => bench::has(context.toolset, id),
+        Action::Canvas(_) => true,
+    })
+}
+
+/// Promise's sheet and its ADJUST push, which come first.
+fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
+    use slint::platform::Key;
+    let escape = press.is(Key::Escape);
+    if context.sheet {
+        return Some(if escape {
+            Action::Command("effect.cancel")
+        } else if press.is(Key::Return) {
+            Action::Command("effect.apply")
+        } else {
+            Action::Canvas(CanvasKey::Swallow)
+        });
+    }
+    (context.pushing && escape).then_some(Action::Command("adjust.back-out"))
+}
+
+/// The tool in hand: the canvas's Esc and size keys, Enter closing a
+/// polygon or magnetic lasso, Backspace taking its last anchor off, and
+/// Enter (with Shift or Mod) selecting a placed shape.
+fn gesture(press: &KeyPress, context: &Context) -> Option<Action> {
+    keys::gesture(press, context.pressing, context.sized)
+        .or_else(|| keys::outline(press, context.tracing))
+        .or_else(|| keys::anchors(press, context.anchoring))
+        .or_else(|| keys::place(press, context.placed))
+        .map(Action::Canvas)
+}
+
+/// The window: Delete (what's selected; with nothing selected the layer,
+/// or Promise's picture in hand), Enter (Promise's commit), the hand and
+/// fit, undo and redo, the selection's keys, the layer order and the
+/// merges, Mod + X to cut, and the letters: the tools', Q for Select, X
+/// and D for the Brush's greys, M for a mask, `\` to view it, Y for
+/// Mirror, H to flip, C for Clip to canvas.
+fn window(press: &KeyPress, context: &Context) -> Option<Action> {
+    use slint::platform::Key;
+    let command = |id: &'static str| Some(Action::Command(id));
+    if (press.is(Key::Delete) || press.is(Key::Backspace)) && !press.command && !press.shift {
+        return command(match (context.selected, context.toolset) {
+            (true, _) => "select.delete",
+            (false, Toolset::Promise) => "hand.throw",
+            (false, _) => "layer.delete",
+        });
+    }
+    if press.is(Key::Return) && !press.command {
+        return command("hand.commit");
+    }
+    if let Some(key) = keys::navigation(press) {
+        return Some(Action::Canvas(key));
+    }
+    let shared = keys::history(press)
+        .or_else(|| keys::selection(press))
+        .or_else(|| keys::arrange(press))
+        .or_else(|| keys::merge(press));
+    if let Some(key) = shared {
+        return command(match key {
+            CanvasKey::Undo => "edit.undo",
+            CanvasKey::Redo => "edit.redo",
+            CanvasKey::Arrange(Arrange::Up) => "layer.up",
+            CanvasKey::Arrange(Arrange::Down) => "layer.down",
+            CanvasKey::Arrange(Arrange::Top) => "layer.top",
+            CanvasKey::Arrange(Arrange::Bottom) => "layer.bottom",
+            CanvasKey::Merge(Merge::Visible) => "layer.merge-visible",
+            CanvasKey::Merge(_) => "layer.merge",
+            CanvasKey::Select(SelectKey::All) => "select.all",
+            CanvasKey::Select(SelectKey::Deselect) => "select.deselect",
+            CanvasKey::Select(SelectKey::Reselect) => "select.reselect",
+            CanvasKey::Select(SelectKey::Invert) => "select.invert",
+            CanvasKey::Select(SelectKey::Feather) => "select.feather",
+            CanvasKey::Select(SelectKey::Delete) => "select.delete",
+            CanvasKey::Select(SelectKey::Copy) => "select.copy",
+            CanvasKey::Select(SelectKey::Cut) => "select.cut",
+            _ => return None,
+        });
+    }
+    let letter = press.text.to_lowercase();
+    if press.command {
+        return match letter.as_str() {
+            // Promise's Cut, and Minimal's; Z's Mod + X is its clipboard's,
+            // which no round has.
+            "x" if !press.shift && context.toolset != Toolset::Full => command("select.cut"),
+            "i" if !press.shift && context.on_mask => command("mask.invert"),
+            _ => None,
+        };
+    }
+    let either = |plain: &'static str, shifted: &'static str| command(if press.shift { shifted } else { plain });
+    match letter.as_str() {
+        "x" if context.on_mask => return command("brush.swap"),
+        "d" if context.on_mask => return command("brush.reset"),
+        "\\" => return command("mask.view"),
+        "c" if !press.shift => return command("image.clip"),
+        "y" => return either("image.mirror", "image.mirror-duplicate"),
+        "h" => return either("layer.flip-h", "layer.flip-v"),
+        "q" => return either("tool.select-next", "tool.select-back"),
+        "m" => return either("mask.add", "mask.add-hidden"),
+        _ => {}
+    }
+    if press.shift {
+        return None;
+    }
+    Kind::ALL
+        .into_iter()
+        .filter(|&tool| !tool.makes_selection() || tool == Kind::Shape)
+        .find(|&tool| bench::key(tool).eq_ignore_ascii_case(&letter))
+        .map(|tool| Action::Command(bench::tool_id(tool)))
 }
 
 /// The time left as the clock shows it, `m:ss`, rounded up: it reads 0:00
@@ -198,7 +268,6 @@ pub fn clock(left: std::time::Duration) -> String {
 mod tests {
     use super::*;
     use std::time::Duration;
-    use zyme_canvas::Tool as _;
     use zyme_impress::wire::Blob;
 
     fn png(width: u32, height: u32) -> Blob {
@@ -208,16 +277,6 @@ mod tests {
 
     fn press(text: &str, command: bool, shift: bool) -> KeyPress {
         KeyPress { text: text.to_owned(), command, shift, ..KeyPress::default() }
-    }
-
-    #[test]
-    fn the_tool_set_is_move_and_erase_only() {
-        let kinds: Vec<Kind> = TOOLS.iter().map(|tool| tool.kind()).collect();
-        assert_eq!(kinds, [Kind::Move, Kind::Erase]);
-        let canvas = canvas();
-        assert_eq!(canvas.piece.size(), (SIDE, SIDE), "one square for everyone");
-        assert_eq!(canvas.tool(), Tool::Move);
-        assert!(!canvas.adjustments && !canvas.confined, "no adjustment layers");
     }
 
     #[test]
@@ -237,24 +296,59 @@ mod tests {
     }
 
     #[test]
-    fn the_keys_are_z_s_cut_down() {
-        let context = Context { pressing: false, brush: false };
-        let at = |text, command, shift| dispatch(&press(text, command, shift), &context);
-        assert_eq!(at("z", true, false), Some(Action::Canvas(CanvasKey::Undo)));
-        assert_eq!(at("Z", true, true), Some(Action::Canvas(CanvasKey::Redo)));
-        assert_eq!(at("]", true, false), Some(Action::Canvas(CanvasKey::Arrange(zyme_canvas::Arrange::Up))));
-        assert_eq!(at("e", false, false), Some(Action::Tool(Tool::Erase)));
-        assert_eq!(at("v", false, false), Some(Action::Tool(Tool::Move)));
-        assert_eq!(at("\u{7f}", false, false), Some(Action::Delete));
-        assert_eq!(at("0", false, false), Some(Action::Canvas(CanvasKey::Fit)));
-        // No paste, no import, no open, no save, no selection, no other brush.
-        for (text, command) in
-            [("v", true), ("i", true), ("o", true), ("s", true), ("a", true), ("b", false), ("j", true)]
-        {
-            assert_eq!(at(text, command, false), None, "{text} with Mod {command}");
+    fn the_keys_are_the_toolset_s() {
+        let at =
+            |toolset, text: &str, command, shift| dispatch(&press(text, command, shift), &Context::at_rest(toolset));
+        let command = |id| Some(Action::Command(id));
+        // What every toolset has: the hand and fit.
+        for toolset in Toolset::ALL {
+            assert_eq!(at(toolset, "0", false, false), Some(Action::Canvas(CanvasKey::Fit)));
+            assert_eq!(at(toolset, "v", false, false), command("tool.move"));
+            assert_eq!(at(toolset, "e", false, false), command("tool.erase"));
+            assert_eq!(at(toolset, "q", false, false), command("tool.select-next"));
+            // No paste, no import, no open, no save, in any of them.
+            for (text, with_mod) in [("v", true), ("i", true), ("o", true), ("s", true), ("i", false)] {
+                assert_eq!(at(toolset, text, with_mod, false), None, "{toolset:?}: {text} with Mod {with_mod}");
+            }
         }
-        let erasing = Context { pressing: false, brush: true };
-        assert_eq!(dispatch(&press("]", false, false), &erasing), Some(Action::Canvas(CanvasKey::Size(5.0))));
+        // Undo is Full's and Minimal's; Promise has none.
+        assert_eq!(at(Toolset::Full, "z", true, false), command("edit.undo"));
+        assert_eq!(at(Toolset::Minimal, "Z", true, true), command("edit.redo"));
+        assert_eq!(at(Toolset::Promise, "z", true, false), None);
+        assert_eq!(at(Toolset::Minimal, "]", true, false), command("layer.up"));
+        assert_eq!(at(Toolset::Promise, "]", true, false), None, "Promise has no stack to arrange");
+        // Delete: the layer, or Promise's picture in hand; what's selected first.
+        assert_eq!(at(Toolset::Minimal, "\u{7f}", false, false), command("layer.delete"));
+        assert_eq!(at(Toolset::Promise, "\u{7f}", false, false), command("hand.throw"));
+        let selected = Context { selected: true, ..Context::at_rest(Toolset::Promise) };
+        assert_eq!(dispatch(&press("\u{7f}", false, false), &selected), command("select.delete"));
+        // Enter commits in Promise's toolset alone.
+        assert_eq!(at(Toolset::Promise, "\n", false, false), command("hand.commit"));
+        assert_eq!(at(Toolset::Full, "\n", false, false), None);
+        // Full's own: masks, merges, Mirror, copy to a new layer.
+        for (text, with_mod, shift, id) in [
+            ("m", false, false, "mask.add"),
+            ("M", false, true, "mask.add-hidden"),
+            ("e", true, false, "layer.merge"),
+            ("y", false, false, "image.mirror"),
+            ("j", true, false, "select.copy"),
+            ("c", false, false, "image.clip"),
+        ] {
+            assert_eq!(at(Toolset::Full, text, with_mod, shift), command(id));
+            for toolset in [Toolset::Promise, Toolset::Minimal] {
+                assert_eq!(at(toolset, text, with_mod, shift), None, "{toolset:?} has no {id}");
+            }
+        }
+        // Mod + X cuts in Promise and Minimal; Z's is its clipboard's.
+        assert_eq!(at(Toolset::Promise, "x", true, false), command("select.cut"));
+        assert_eq!(at(Toolset::Full, "x", true, false), None);
+        let sizing = Context { sized: true, ..Context::at_rest(Toolset::Minimal) };
+        assert_eq!(dispatch(&press("]", false, false), &sizing), Some(Action::Canvas(CanvasKey::Size(5.0))));
+        // Promise's sheet takes the keys: Enter applies, Esc cancels.
+        let sheet = Context { sheet: true, ..Context::at_rest(Toolset::Promise) };
+        assert_eq!(dispatch(&press("\n", false, false), &sheet), command("effect.apply"));
+        assert_eq!(dispatch(&press("\u{1b}", false, false), &sheet), command("effect.cancel"));
+        assert_eq!(dispatch(&press("b", false, false), &sheet), Some(Action::Canvas(CanvasKey::Swallow)));
     }
 
     #[test]

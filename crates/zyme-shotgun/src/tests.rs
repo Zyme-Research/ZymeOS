@@ -383,3 +383,30 @@ fn a_run_blasts_a_file_a_folder_and_stdin() {
     assert_eq!(run::run(&missing, &dir.join("z"), &[], std::io::empty(), |_| ()), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The window stops at its minimum size and nothing is cut off there
+/// (`core/app-feel.md` §3.15): empty, with the settings panel open, and with
+/// a picture fired at and aimed under a long name and a long status.
+#[test]
+fn nothing_is_cut_off_at_the_minimum_size() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    let (config, dir) = scratch("minimum");
+    let (io, _) = config.join(SLUG, true);
+    let mut studio = Studio::new(Some(io), fastrand::Rng::with_seed(49));
+    show(&app, &studio);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    app.set_settings_open(true);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+
+    let name = dir.join("a picture with a very long name that runs on and on past the panel.png");
+    assert!(studio.land(&name, Ok(gradient(640, 480))));
+    assert!(studio.fire());
+    assert!(studio.aim_at(320.0, 240.0));
+    studio.status = "Exported 64 crops into a folder with a very long name, and then some more to say".into();
+    show(&app, &studio);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    app.set_settings_open(false);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    let _ = std::fs::remove_dir_all(dir);
+}

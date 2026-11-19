@@ -315,6 +315,10 @@ export component App inherits AppWindow {
             // board's own background.
             board := Rectangle {
                 vertical-stretch: 1;
+                // A floor, so the bars never leave the board no room, and
+                // the empty board's line has room to wrap
+                // (`core/app-feel.md` §3.15).
+                min-height: 120px;
                 background: root.board-colour;
                 clip: true;
                 accessible-role: image;
@@ -357,6 +361,7 @@ export component App inherits AppWindow {
                     color: Theme.muted;
                     horizontal-alignment: center;
                     vertical-alignment: center;
+                    wrap: word-wrap;
                 }
 
                 // Each selected picture's edge, and the selection's box: a
@@ -485,20 +490,52 @@ export component App inherits AppWindow {
             }
         }
 
-        // The Board settings panel, at the board's top right.
-        if root.settings-open: BoardSettings {
-            x: parent.width - self.width - 16px;
-            y: 44px + Theme.hairline + 16px;
-            hex: root.background-hex;
-            colour: root.board-colour;
-            own: root.background-own;
-            grid: root.grid;
-            swatches: root.swatches;
-            background-chosen(text) => { root.background-chosen(text); }
-            pick(x, y) => { board-picker.open("board", x, y); }
-            grid-chosen(index) => { root.grid-chosen(index); }
-            close => { root.settings-closed(); keys.focus(); }
-            finished => { keys.focus(); }
+        // The Board settings panel, at the board's top right. It sits in
+        // layouts of its own over the window, so the window's minimum takes
+        // it in while it's open (`core/app-feel.md` §3.15).
+        VerticalLayout {
+            padding-top: 44px + Theme.hairline + 16px;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 16px;
+            alignment: start;
+            HorizontalLayout {
+                alignment: end;
+                if root.settings-open: BoardSettings {
+                    hex: root.background-hex;
+                    colour: root.board-colour;
+                    own: root.background-own;
+                    grid: root.grid;
+                    swatches: root.swatches;
+                    background-chosen(text) => { root.background-chosen(text); }
+                    pick(x, y) => { board-picker.open("board", x, y); }
+                    grid-chosen(index) => { root.grid-chosen(index); }
+                    close => { root.settings-closed(); keys.focus(); }
+                    finished => { keys.focus(); }
+                }
+            }
+        }
+
+        // Room for the Keys sheet while it's up. The sheet is `@zyme`'s and
+        // places itself by hand over the window, so the window's minimum
+        // doesn't know of it; this does, in a layout of its own that paints
+        // nothing: the sheet's width and its margins, and its rows' height
+        // from a line of its text, with rows over for its heading, its
+        // note and the rows that wrap.
+        VerticalLayout {
+            alignment: start;
+            HorizontalLayout {
+                alignment: start;
+                if root.keys-open: Rectangle {
+                    min-width: 520px + 2 * 16px;
+                    min-height: 52px + 64px + (root.key-rows.length + 5) * (key-line.preferred-height + 6px);
+                    key-line := Text {
+                        visible: false;
+                        text: "X";
+                        font-size: Theme.text-sm;
+                    }
+                }
+            }
         }
 
         // The Keys sheet: every binding, modal; a click anywhere closes it.

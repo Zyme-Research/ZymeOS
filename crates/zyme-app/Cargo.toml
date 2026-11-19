@@ -1,6 +1,6 @@
 [package]
 name = "zyme-app"
-version = "0.32.0"
+version = "0.34.0"
 description = "What every Zyme app shares: the desktop language as a Slint library, the fonts, and window setup"
 edition.workspace = true
 license.workspace = true
@@ -29,6 +29,10 @@ dirs.workspace = true
 # whether Qt was compiled in and a packaged build can refuse to go without it.
 # No default features: "required" would fail every build on a host without Qt.
 qttypes = { version = "0.2", default-features = false, optional = true }
+# Only with the `testing` feature (`testing::assert_fits_at_minimum`): a
+# window's minimum size and its item tree, which Slint's public API doesn't
+# give.
+i-slint-core = { workspace = true, optional = true }
 
 # Feature pins, not used in code. Cargo unifies a dependency's features over
 # the packages a build selects, so `cargo build -p zyme-hello` and
@@ -56,5 +60,14 @@ smithay-client-toolkit = "0.19"
 # app runs on Qt. See core/drag-and-drop.md §2, §6.9.
 default = ["qt"]
 qt = ["slint/backend-qt", "dep:qttypes"]
+# `zyme_app::testing`, for an app's headless tests. An app asks for it from
+# its dev-dependencies (`zyme-app = { workspace = true, features = ["testing"] }`),
+# so none of it is in the app that ships.
+testing = ["dep:i-slint-core"]
+
+# `testing`'s own tests: the helper against windows made headless.
+[dev-dependencies]
+i-slint-backend-testing.workspace = true
+i-slint-core.workspace = true
 
 # A library, not a package: zbuild only packages crates with [package.metadata.deb].

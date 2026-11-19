@@ -17,7 +17,10 @@
 //!   [`join::View`] a window draws.
 //! - [`find`]: the rounds heard on the local network.
 //! - [`deal`]: five pictures drawn from the host's input folder, and a
-//!   theme from [`themes`].
+//!   theme from [`themes`], the host's prompts file, or none when the host
+//!   has switched the prompt off ([`prompts_on`]), and the toolset the
+//!   round is built with ([`toolset`], [`wire::Toolset`]: Full, Promise or
+//!   Minimal, the host's choice, sent with the deal).
 //!
 //! No Slint here, no internet, no server, no accounts: a player is a name,
 //! typed once and kept ([`player_name`]).
@@ -47,6 +50,45 @@ pub fn player_name(config: &Config) -> Option<String> {
     let file = settings::beside(config.file(), SLUG)?;
     let name = settings::read(&file)?.get(NAME)?.as_str()?.trim().to_owned();
     (!name.is_empty()).then_some(name)
+}
+
+/// The key in `impress.json` for whether a round hosted here is dealt a
+/// theme.
+const PROMPTS: &str = "prompts";
+
+/// Whether a round hosted here is dealt a theme: the host's choice, on
+/// until it's switched off.
+pub fn prompts_on(config: &Config) -> bool {
+    settings::beside(config.file(), SLUG)
+        .and_then(|file| settings::read(&file))
+        .and_then(|kept| kept.get(PROMPTS).and_then(Value::as_bool))
+        .unwrap_or(true)
+}
+
+/// Keeps whether a round hosted here is dealt a theme.
+pub fn keep_prompts_on(config: &Config, on: bool) -> io::Result<()> {
+    let file = settings::beside(config.file(), SLUG).ok_or_else(|| io::Error::other("no settings folder"))?;
+    settings::store(&file, PROMPTS, Some(Value::Bool(on)))
+}
+
+/// The key in `impress.json` for the toolset a round hosted here is built
+/// with ([290]), by [`wire::Toolset::id`].
+const TOOLSET: &str = "toolset";
+
+/// The toolset a round hosted here is built with: the host's choice, Full
+/// until another is chosen (or when the file names one this version
+/// doesn't have).
+pub fn toolset(config: &Config) -> wire::Toolset {
+    settings::beside(config.file(), SLUG)
+        .and_then(|file| settings::read(&file))
+        .and_then(|kept| kept.get(TOOLSET).and_then(Value::as_str).and_then(wire::Toolset::from_id))
+        .unwrap_or_default()
+}
+
+/// Keeps the toolset a round hosted here is built with.
+pub fn keep_toolset(config: &Config, toolset: wire::Toolset) -> io::Result<()> {
+    let file = settings::beside(config.file(), SLUG).ok_or_else(|| io::Error::other("no settings folder"))?;
+    settings::store(&file, TOOLSET, Some(Value::String(toolset.id().to_owned())))
 }
 
 /// Keeps the player's name for next time.

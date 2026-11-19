@@ -36,12 +36,16 @@ pub struct RenderOptions {
     /// (none). One sample is for a software rasteriser, where 4× costs about
     /// a third of the frame; lighting and materials are the same either way.
     pub samples: u32,
+    /// Anisotropy of every mipmapped texture: [`ANISOTROPY`] by default, 1
+    /// for none. Held to 1..=16, which is what a sampler takes.
+    pub anisotropy: u16,
 }
 
 impl Default for RenderOptions {
     fn default() -> Self {
         Self {
             samples: SAMPLE_COUNT,
+            anisotropy: ANISOTROPY,
         }
     }
 }
@@ -302,9 +306,9 @@ fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGrou
     }
 }
 
-/// Trilinear, anisotropy 4. `repeat` for the tiling level maps, clamped for
-/// pictures.
-fn sampler(device: &wgpu::Device, repeat: bool) -> wgpu::Sampler {
+/// Trilinear, anisotropy 4 unless the host chose otherwise. `repeat` for the
+/// tiling level maps, clamped for pictures.
+fn sampler(device: &wgpu::Device, repeat: bool, anisotropy: u16) -> wgpu::Sampler {
     let mode = if repeat {
         wgpu::AddressMode::Repeat
     } else {
@@ -318,7 +322,7 @@ fn sampler(device: &wgpu::Device, repeat: bool) -> wgpu::Sampler {
         mag_filter: wgpu::FilterMode::Linear,
         min_filter: wgpu::FilterMode::Linear,
         mipmap_filter: wgpu::MipmapFilterMode::Linear,
-        anisotropy_clamp: ANISOTROPY,
+        anisotropy_clamp: anisotropy.clamp(1, 16),
         ..wgpu::SamplerDescriptor::default()
     })
 }
@@ -485,7 +489,7 @@ impl Renderer {
             },
         );
 
-        let repeat = sampler(device, true);
+        let repeat = sampler(device, true, options.anisotropy);
         let white = textures::upload(
             device,
             queue,
@@ -633,7 +637,7 @@ impl Renderer {
                 blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                 depth_write: false,
             }),
-            sampler: sampler(device, false),
+            sampler: sampler(device, false, options.anisotropy),
             layout: unlit_layout,
         };
         let white_bind = unlit.bind(device, "white", &white.view);

@@ -16,16 +16,18 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use zyme_canvas::Canvas;
+use zyme_canvas::{Canvas, Kind};
 use zyme_impress::deal::{self, PICTURES};
 use zyme_impress::find::Round;
 use zyme_impress::host::{Host, Options};
 use zyme_impress::join::{self, Event, Player, View};
 use zyme_impress::rules::{MAX_NAME, MIN_PLAYERS, STARS};
-use zyme_impress::wire::{self, Blob, Row, Stage};
+use zyme_impress::themes;
+use zyme_impress::wire::{self, Blob, Row, Stage, Toolset};
 use zyme_io::{AppIo, Config, Draw};
 
-use crate::building::{self, Building, Tool};
+use crate::bench::{self, Bench};
+use crate::building::Building;
 use crate::showing::{self, OnShow, Placed};
 
 /// The screens, in the order a player meets them.
@@ -68,6 +70,12 @@ pub struct Game {
     config: Option<Config>,
     pub io: Option<AppIo>,
     pub name: Option<String>,
+    /// Whether a round hosted here is dealt a theme: the host's choice,
+    /// kept in `impress.json`, on until it's switched off.
+    pub prompts: bool,
+    /// The toolset a round hosted here is built with ([290]): the host's
+    /// choice, kept in `impress.json`, Full until another is chosen.
+    pub toolset: Toolset,
     /// The rounds heard on the network, by host name.
     pub rounds: Vec<Round>,
     /// Why no rounds can be heard here, if they can't.
@@ -85,9 +93,11 @@ pub struct Game {
     /// again until the folder has been gone through (`deal`).
     draw: Draw,
     rng: fastrand::Rng,
-    /// The canvas a round is built on, cleared at each deal (`canvas` by
-    /// name: `canvas_glue!` reaches it there).
-    pub canvas: Canvas<Tool>,
+    /// The canvas a round is built on, made afresh at each deal with the
+    /// round's toolset's tools (`canvas` by name: `canvas_glue!` reaches it
+    /// there), and what those tools keep beside it (`bench`).
+    pub canvas: Canvas<Kind>,
+    pub bench: Bench,
     /// This round's building, once dealt to you.
     pub building: Option<Building>,
     /// A deal has just cleared the canvas: the window draws it afresh.
@@ -117,10 +127,14 @@ impl Game {
             io
         });
         let name = config.as_ref().and_then(zyme_impress::player_name);
+        let prompts = config.as_ref().is_none_or(zyme_impress::prompts_on);
+        let toolset = config.as_ref().map(zyme_impress::toolset).unwrap_or_default();
         Game {
             config,
             io,
             name,
+            prompts,
+            toolset,
             rounds: Vec::new(),
             deaf: None,
             notice: None,
@@ -130,7 +144,8 @@ impl Game {
             pictures: None,
             draw: Draw::new(),
             rng: fastrand::Rng::new(),
-            canvas: building::canvas(),
+            canvas: bench::canvas(Toolset::default()),
+            bench: Bench::new(Toolset::default()),
             building: None,
             fresh: false,
             shown: None,
@@ -224,21 +239,12 @@ impl Game {
         std::mem::take(&mut self.fresh)
     }
 
-    /// Places the dealt picture at `index` on the canvas, centred, as a new
-    /// layer above the current one (one undo step), as often as wanted.
-    /// Nothing else reaches the canvas.
+    /// Places the dealt picture at `index` on the canvas, centred, as often
+    /// as wanted, while the canvas can be built on (`Game::land`: a layer
+    /// above the current one, or Promise's picture in hand). Nothing else
+    /// reaches the canvas.
     pub fn place(&mut self, index: usize) -> bool {
-        if !self.can_build() {
-            return false;
-        }
-        let Some(layer) = self.building.as_ref().and_then(|b| b.layer_of(index)) else { return false };
-        let centre = (building::SIDE as i32 / 2, building::SIDE as i32 / 2);
-        let placed = self.canvas.drop_layers(vec![layer], centre);
-        if placed && self.canvas.tool() != Tool::Move {
-            // A picture placed is one to move: Move comes back in hand.
-            self.canvas.choose_tool(Tool::Move);
-        }
-        placed
+        self.can_build() && self.land(index)
     }
 
     /// Done: hands the canvas in as it stands, flattened to a PNG, and
@@ -311,6 +317,57 @@ impl Game {
         }
         self.name = Some(name);
         Ok(())
+    }
+
+    /// Chooses the toolset the rounds hosted here are built with, from the
+    /// next deal, and keeps the choice. A round under way keeps its own.
+    pub fn set_toolset(&mut self, toolset: Toolset) {
+        self.toolset = toolset;
+        if let Some(config) = &self.config
+            && let Err(e) = zyme_impress::keep_toolset(config, toolset)
+        {
+            self.status = format!("Couldn't keep the setting: {e}");
+        }
+    }
+
+    /// Switches the theme prompt on or off for the rounds hosted here, from
+    /// the next deal, and keeps the choice.
+    pub fn set_prompts(&mut self, on: bool) {
+        self.prompts = on;
+        if let Some(config) = &self.config
+            && let Err(e) = zyme_impress::keep_prompts_on(config, on)
+        {
+            self.status = format!("Couldn't keep the setting: {e}");
+        }
+    }
+
+    /// The prompts file, for Settings to open in the default text editor:
+    /// made holding the built-in themes the first time.
+    pub fn prompts_file(&mut self) -> Option<PathBuf> {
+        let Some(file) = self.config.as_ref().and_then(themes::file) else {
+            self.status = "No home folder: no prompts file to open.".to_owned();
+            return None;
+        };
+        match themes::ensure(&file) {
+            Ok(()) => Some(file),
+            Err(e) => {
+                self.status = format!("Couldn't make {}: {e}", file.display());
+                None
+            }
+        }
+    }
+
+    /// The theme the next deal carries: one from the host's prompts file
+    /// (the built-ins when it has nothing to give), never the round
+    /// before's when there's another; none (empty) with the prompt off.
+    fn next_theme(&mut self) -> String {
+        if !self.prompts {
+            return String::new();
+        }
+        let last = self.seated.as_ref().and_then(|s| s.view.theme.as_deref());
+        let list =
+            self.config.as_ref().and_then(themes::file).map_or_else(themes::built_in, |file| themes::list(&file));
+        themes::pick(&mut self.rng, &list, last).unwrap_or_default()
     }
 
     /// Host a round: open it, then seat this machine's own player at it over
@@ -430,7 +487,7 @@ impl Game {
                     break;
                 }
                 Event::Ended(why) | Event::Refusal(why) => self.status = why,
-                Event::Deal { round, pictures, .. } => self.dealt(round, &pictures),
+                Event::Deal { round, pictures, toolset, .. } => self.dealt(round, &pictures, toolset),
                 Event::Show(shown) => {
                     self.shown = Some(OnShow::read(&shown, Instant::now()));
                     self.shown_fresh = true;
@@ -460,14 +517,13 @@ impl Game {
         }
     }
 
-    /// Five pictures dealt: a fresh canvas, Move in hand.
-    fn dealt(&mut self, round: u32, pictures: &[deal::Picture]) {
+    /// Five pictures dealt, to be built with `toolset`: a fresh canvas with
+    /// that toolset's tools, Move in hand.
+    fn dealt(&mut self, round: u32, pictures: &[deal::Picture], toolset: Toolset) {
         self.results.clear();
         self.winner_kept = None;
         self.building = Some(Building::new(round, pictures));
-        self.canvas.pointer_up();
-        self.canvas.clear((building::SIDE, building::SIDE));
-        self.canvas.choose_tool(Tool::Move);
+        self.set_up(toolset);
         self.fresh = true;
     }
 
@@ -544,9 +600,8 @@ impl Game {
             self.status = "No input folder to deal from: choose one in Settings.".to_owned();
             return;
         };
-        // The next round is a new theme: never the one before's.
-        let last = self.seated.as_ref().and_then(|s| s.view.theme.clone());
-        let dealt = deal::deal(&mut self.draw, &folder, &skip, &mut self.rng, last.as_deref());
+        let theme = self.next_theme();
+        let dealt = deal::deal(&mut self.draw, &folder, &skip, theme).map(|deal| deal.with(self.toolset));
         let Some(host) = self.seated.as_ref().and_then(|s| s.host.as_ref()) else { return };
         match dealt.and_then(|deal| host.start(deal)) {
             Ok(()) => self.status.clear(),

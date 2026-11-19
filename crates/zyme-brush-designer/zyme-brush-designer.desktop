@@ -5,3 +5,4 @@ Exec=zyme-brush-designer
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Br
+X-Zyme-Input=true

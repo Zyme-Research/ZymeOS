@@ -180,6 +180,7 @@ slint::include_modules!();
 // and `wire_canvas`, shared with Promise.
 zyme_canvas::canvas_glue!(App, Studio);
 zyme_canvas::studio_glue!(App, Studio, "Z", SLUG);
+zyme_canvas::brush_glue!(App);
 
 /// The blend modes, in the order of the panel's buttons.
 const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
@@ -554,11 +555,11 @@ impl Studio {
     }
 
     /// Every tool that takes a tip has the one `brushes` keeps for it, and
-    /// its spacing ([185]).
+    /// its spacing ([185]), flow and dynamics ([286]).
     fn apply_tips(&mut self) {
         for tool in brushes::TOOLS {
             self.canvas.set_tip(tool, self.brushes.tip(tool));
-            self.canvas.settings_of_mut(tool).spacing = self.brushes.spacing(tool);
+            self.brushes.apply(tool, self.canvas.settings_of_mut(tool));
         }
     }
 
@@ -588,11 +589,12 @@ impl Studio {
         }
     }
 
-    /// The Spacing slider let go: the tool in hand's spacing is kept.
-    fn keep_spacing(&mut self) {
-        let (tool, spacing) = (self.canvas.tool(), self.canvas.settings().spacing);
-        if let Err(e) = self.brushes.keep_spacing(tool, spacing) {
-            self.status = format!("Couldn't keep the spacing: {e}");
+    /// Spacing or one of the brush settings panel's let go: the tool in
+    /// hand's spacing, flow and dynamics are kept in `z.json`.
+    fn keep_brush(&mut self) {
+        let (tool, settings) = (self.canvas.tool(), self.canvas.settings());
+        if let Err(e) = self.brushes.keep(tool, &settings) {
+            self.status = format!("Couldn't keep the brush's settings: {e}");
         }
     }
 
@@ -2217,8 +2219,9 @@ fn open_image(app: &App, studio: &Rc<RefCell<Studio>>) {
 }
 
 /// The Brushes menu ([185]): shown for the tools that take a tip, Round
-/// and the installed brushes, which one the tool in hand has, and with a
-/// mask tip its spacing (Softness greyed: the mask has its own falloff).
+/// and the installed brushes, which one the tool in hand has (Softness
+/// greyed with a mask tip: the mask has its own falloff), and its spacing,
+/// flow and dynamics ([286]).
 fn show_tips(app: &App, studio: &Studio) {
     let tool = studio.canvas.tool();
     let brushes = &studio.brushes;
@@ -2235,7 +2238,7 @@ fn show_tips(app: &App, studio: &Studio) {
     app.set_takes_tip(tool.takes_tip());
     app.set_tip_name(brushes.name(tool).into());
     app.set_mask_tip(studio.canvas.tip().is_some());
-    app.set_tip_spacing((studio.canvas.settings().spacing * 100.0).round());
+    show_brush(app, &studio.canvas.settings());
 }
 
 /// The Brushes menu's callbacks ([185]).
@@ -2275,7 +2278,7 @@ fn wire_brushes(app: &App, studio: &Rc<RefCell<Studio>>) {
     }
     {
         let studio = Rc::clone(studio);
-        app.on_spacing_released(move || studio.borrow_mut().keep_spacing());
+        app.on_brush_released(move || studio.borrow_mut().keep_brush());
     }
 }
 
@@ -2777,7 +2780,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let sizes = Remembered::open(io.as_ref().and_then(|io| Remembered::shared(io.config().file())));
     // So is the tool bar's arrangement ([105]).
     let toolbar = Toolbar::open(io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG)));
-    // And each brush's tip and spacing ([185]).
+    // And each brush's tip, spacing, flow and dynamics ([185], [286]).
     let brushes =
         brushes::Brushes::open(io.as_ref().and_then(|io| settings::beside(io.config().file(), SLUG)), &brushes::TOOLS);
     let studio = Rc::new(RefCell::new(Studio { toolbar, brushes, ..Studio::new(io, sizes) }));
@@ -2854,7 +2857,7 @@ fn main() -> Result<(), slint::PlatformError> {
             settings.softness = if brush { 1.0 - app.get_hardness() } else { app.get_softness() };
             settings.strength = app.get_strength();
             settings.radius = app.get_radius();
-            settings.spacing = app.get_tip_spacing() / 100.0;
+            read_brush(&app, settings);
             s.canvas.feather = app.get_feather();
             if let Some(finish) = s.finish() {
                 *finish = Finish { feather: app.get_edge_feather(), anti_alias: app.get_anti_alias() };

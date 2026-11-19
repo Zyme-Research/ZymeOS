@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Model};
 use zyme_impress::host::Options;
 use zyme_impress::join::HOST_GONE;
 use zyme_impress::rules::Timing;
-use zyme_impress::wire::Stage;
+use zyme_impress::wire::{Stage, Toolset};
 use zyme_io::Config;
 
 use super::*;
@@ -82,6 +82,30 @@ fn the_window_opens_and_shows() {
     app.show().expect("show");
     assert!(app.window().is_visible());
     app.hide().expect("hide");
+}
+
+/// A result row as the results screen takes it.
+fn result(name: &str, winner: bool) -> ResultRow {
+    ResultRow { image: slint::Image::default(), name: name.into(), mean: "4.0".into(), votes: 2, winner, yours: false }
+}
+
+#[test]
+fn the_winner_s_picture_is_bordered_in_the_alarm_hue_and_larger() {
+    let app = window();
+    // The alarm hue is the clock's: Theme.alarm, from the library's theme.
+    let (win, plain) = (app.invoke_result_border(true), app.invoke_result_border(false));
+    assert_ne!(win, plain, "a winner is bordered, the others are not");
+    assert_eq!(win, slint::Color::from_rgb_u8(0xa9, 0xff, 0x00), "the lime alarm hue");
+    assert!(app.invoke_result_picture_size(true) > app.invoke_result_picture_size(false), "larger");
+    assert!(app.get_winner_border() > 0.0);
+    // A tie: every tied winner is marked, by the same rule.
+    let rows = [result("ann", true), result("bo", true), result("cy", false)];
+    let marked: Vec<(f32, slint::Brush)> = rows
+        .iter()
+        .map(|r| (app.invoke_result_picture_size(r.winner), app.invoke_result_border(r.winner).into()))
+        .collect();
+    assert_eq!(marked[0], marked[1], "tied winners look alike");
+    assert_ne!(marked[0], marked[2]);
 }
 
 #[test]
@@ -361,6 +385,133 @@ fn build_and_hand_in(games: &mut [&mut Game]) {
     }
 }
 
+/// A host and a joiner seated at one table over loopback.
+fn table_of_two(ann: &mut Game, bo: &mut Game) {
+    let long = Duration::from_secs(60);
+    host_for(ann, Timing { compose: long, collect: Duration::from_secs(5), show: long });
+    until(&mut [&mut *ann], "the host seated", |g| g[0].seated.is_some());
+    let address = ann.seated.as_ref().and_then(|s| s.host.as_ref()).map(|h| h.local()).expect("a host");
+    bo.join_address(&address.to_string());
+    until(&mut [ann, bo], "both seated", |g| {
+        g.iter().all(|game| game.seated.as_ref().is_some_and(|s| s.view.players.len() == 2))
+    });
+}
+
+fn theme_of(game: &Game) -> Option<String> {
+    game.seated.as_ref().and_then(|s| s.view.theme.clone())
+}
+
+/// Starts the host's next round and plays it to the results, both handing
+/// in and each rating the other's.
+fn play_a_round(app: &App, ann: &mut Game, bo: &mut Game, round: u32) {
+    ann.start();
+    let mut games = [ann, bo];
+    until(&mut games, "the round dealt", |g| {
+        g.iter().all(|game| game.can_build() && game.seated.as_ref().is_some_and(|s| s.view.round == round))
+    });
+    build_and_hand_in(&mut games);
+    show_and_rate(app, &mut games, &["ann", "bo"], round, |_| 3);
+    until(&mut games, "the results", |g| {
+        g.iter().all(|game| {
+            game.screen() == game::Screen::Results && game.seated.as_ref().is_some_and(|s| s.view.round == round)
+        })
+    });
+}
+
+#[test]
+fn a_round_hosted_with_prompts_off_shows_no_theme_on_any_machine() {
+    let (one, two) = (scratch("off-host"), scratch("off-joiner"));
+    let mut ann = named(&one, "ann");
+    let mut bo = named(&two, "bo");
+    pictures(&one.join("Zyme"), 10);
+    // On until switched off; the switch is kept in impress.json, beside
+    // the name.
+    assert!(ann.prompts);
+    ann.set_prompts(false);
+    let again = Game::new(Some(config(&one)));
+    assert!(!again.prompts, "remembered");
+    assert_eq!(again.name.as_deref(), Some("ann"));
+    // The joiner's own switch is on: only the host's matters.
+    assert!(bo.prompts);
+    table_of_two(&mut ann, &mut bo);
+
+    ann.start();
+    until(&mut [&mut ann, &mut bo], "both building", |g| g.iter().all(|game| game.can_build()));
+    let app = window();
+    for game in [&ann, &bo] {
+        assert_eq!(theme_of(game), None);
+        // The building's theme place is empty, with no words in it.
+        window::show(&app, game);
+        assert_eq!(app.get_screen(), Screen::Building);
+        assert_eq!(app.get_theme(), "");
+        // And the lobby line a waiting player reads.
+        let line = window::round_line(game);
+        assert!(line.starts_with("Round 1 · ") && !line.contains('“'), "{line}");
+    }
+    // The showing: still none.
+    let mut games = [&mut ann, &mut bo];
+    build_and_hand_in(&mut games);
+    until(&mut games, "the showing", |g| g.iter().all(|game| game.screen() == game::Screen::Showing));
+    for game in &games {
+        window::show(&app, game);
+        assert_eq!(app.get_screen(), Screen::Showing);
+        assert_eq!(app.get_theme(), "");
+    }
+    show_and_rate(&app, &mut games, &["ann", "bo"], 1, |_| 3);
+    until(&mut games, "the results", |g| g.iter().all(|game| game.screen() == game::Screen::Results));
+
+    // Switched back on between rounds: the next round has a theme again.
+    ann.set_prompts(true);
+    play_a_round(&app, &mut ann, &mut bo, 2);
+    let theme = theme_of(&ann).expect("a theme");
+    assert!(zyme_impress::themes::THEMES.contains(&theme.as_str()), "{theme}");
+    assert_eq!(theme_of(&bo), Some(theme));
+    for dir in [&one, &two] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn the_host_s_prompts_file_is_the_list_a_round_draws_from() {
+    let (one, two) = (scratch("file-host"), scratch("file-joiner"));
+    let mut ann = named(&one, "ann");
+    let mut bo = named(&two, "bo");
+    pictures(&one.join("Zyme"), 15);
+    // Settings' item makes the file the first time, holding the 40
+    // built-ins, beside impress.json.
+    let file = ann.prompts_file().expect("a prompts file");
+    assert_eq!(file, one.join("config").join("impress-prompts.txt"));
+    let made = fs::read_to_string(&file).expect("made");
+    assert_eq!(made.lines().collect::<Vec<_>>(), zyme_impress::themes::THEMES);
+    // The joiner's file says something else: it's never read.
+    fs::write(bo.prompts_file().expect("bo's file"), "bo's own\n").expect("write");
+    table_of_two(&mut ann, &mut bo);
+    let app = window();
+
+    // A prompt written into the file is drawn, and sent to every player.
+    fs::write(&file, "\n  wet paint  \n\n").expect("write");
+    assert_eq!(ann.prompts_file().as_deref(), Some(file.as_path()), "opened again, not made over");
+    play_a_round(&app, &mut ann, &mut bo, 1);
+    assert_eq!(theme_of(&ann).as_deref(), Some("wet paint"));
+    assert_eq!(theme_of(&bo).as_deref(), Some("wet paint"));
+
+    // Two prompts: the next round's is never the one before's.
+    fs::write(&file, "wet paint\nthe last bus\n").expect("write");
+    play_a_round(&app, &mut ann, &mut bo, 2);
+    assert_eq!(theme_of(&ann).as_deref(), Some("the last bus"));
+    assert_eq!(theme_of(&bo).as_deref(), Some("the last bus"));
+
+    // An empty file falls back to the built-ins.
+    fs::write(&file, "").expect("write");
+    play_a_round(&app, &mut ann, &mut bo, 3);
+    let theme = theme_of(&bo).expect("a theme");
+    assert!(zyme_impress::themes::THEMES.contains(&theme.as_str()), "{theme}");
+    assert_eq!(theme_of(&ann), Some(theme));
+    for dir in [&one, &two] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
 fn dealt_names(game: &Game) -> Vec<String> {
     game.seated.as_ref().expect("seated").view.pictures.iter().map(|p| p.name.clone()).collect()
 }
@@ -454,6 +605,282 @@ fn three_machines_play_two_rounds_end_to_end() {
     let seats: Vec<(String, i32)> = app.get_seats().iter().map(|s| (s.name.to_string(), s.wins)).collect();
     assert_eq!(seats, [("ann".to_owned(), 1), ("bo".to_owned(), 1), ("cy".to_owned(), 0)]);
     for dir in &dirs {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+/// The tool bar as a window shows it, by its buttons' names.
+fn bar(app: &App) -> Vec<String> {
+    app.get_tool_buttons().iter().map(|button| button.label.to_string()).collect()
+}
+
+#[test]
+fn the_host_picks_the_toolset_and_every_machine_builds_with_it() {
+    let (one, two) = (scratch("toolset-host"), scratch("toolset-joiner"));
+    let mut ann = named(&one, "ann");
+    let mut bo = named(&two, "bo");
+    pictures(&one.join("Zyme"), 15);
+    // Full until the host chooses another. The joiner's own choice is for
+    // the rounds it hosts: it never matters here.
+    assert_eq!(ann.toolset, Toolset::Full);
+    bo.set_toolset(Toolset::Minimal);
+    table_of_two(&mut ann, &mut bo);
+    let app = window();
+    window::show(&app, &ann);
+    let offered: Vec<String> = app.get_toolsets().iter().map(|name| name.to_string()).collect();
+    assert_eq!(offered, ["Full", "Promise", "Minimal"], "the host's lobby offers the three");
+    assert_eq!(app.get_toolset(), 0);
+
+    // Each round's toolset, what its screen says, how many buttons its
+    // tool bar and menus its menu bar have, and whether it takes Full's
+    // Add mask, Promise's Image ▸ Blur… and undo.
+    let rounds = [
+        (Toolset::Full, "FULL TOOLS", 10, 5, [true, false, true]),
+        (Toolset::Promise, "PROMISE TOOLS", 8, 3, [false, true, false]),
+        (Toolset::Minimal, "MINIMAL TOOLS", 7, 0, [false, false, true]),
+    ];
+    for (round, (toolset, says, tools, menus, takes)) in (1u32..).zip(rounds) {
+        ann.set_toolset(toolset);
+        ann.start();
+        let mut games = [&mut ann, &mut bo];
+        until(&mut games, "the round dealt", |g| {
+            g.iter().all(|game| game.can_build() && game.seated.as_ref().is_some_and(|s| s.view.round == round))
+        });
+        // The mode reached the joiner with the deal, and both build with it.
+        for game in games.iter_mut() {
+            assert_eq!(game.seated.as_ref().and_then(|s| s.view.toolset), Some(toolset));
+            assert_eq!(game.bench.toolset, toolset);
+            window::show(&app, game);
+            assert_eq!(app.get_round_toolset(), says, "the screen says the round's toolset");
+            assert_eq!(bar(&app).len(), tools, "{toolset:?}: {:?}", bar(&app));
+            assert_eq!(app.get_menus().row_count(), menus);
+            assert_eq!(app.get_layer_chips(), toolset == Toolset::Full);
+            // The mode's own commands work; the other modes' are refused.
+            assert!(game.place(0));
+            for (id, taken) in ["mask.add", "effect.blur", "edit.undo"].into_iter().zip(takes) {
+                assert_eq!(game.command(id), taken, "{toolset:?} asked for {id}");
+            }
+            // Whatever it left open (Promise's sheet) is closed again.
+            game.command("effect.cancel");
+        }
+        assert_eq!(bar(&app)[0], "Move  V");
+        build_and_hand_in(&mut games);
+        show_and_rate(&app, &mut games, &["ann", "bo"], round, |_| 4);
+        until(&mut games, "the results", |g| {
+            g.iter().all(|game| {
+                game.screen() == game::Screen::Results && game.seated.as_ref().is_some_and(|s| s.view.round == round)
+            })
+        });
+        assert_eq!(ranked(&ann).len(), 2, "the {toolset:?} round ran to its results");
+    }
+    // Each kept its three pictures, the whole square, whatever the tools.
+    for dir in [&one, &two] {
+        let kept: Vec<_> = fs::read_dir(dir.join("Impress")).expect("kept").flatten().map(|e| e.path()).collect();
+        let own = kept.iter().filter(|path| !path.to_string_lossy().contains("impress-win-"));
+        for path in own {
+            let picture = image::open(path).expect("a png");
+            assert_eq!((picture.width(), picture.height()), (building::SIDE, building::SIDE));
+        }
+    }
+    // The host's choice is remembered in impress.json, the joiner's its own.
+    assert_eq!(Game::new(Some(config(&one))).toolset, Toolset::Minimal);
+    assert_eq!(Game::new(Some(config(&two))).toolset, Toolset::Minimal);
+    ann.set_toolset(Toolset::Promise);
+    assert_eq!(Game::new(Some(config(&one))).toolset, Toolset::Promise);
+    window::show(&app, &ann);
+    assert_eq!(app.get_toolset(), 1, "the chooser shows the one chosen");
+    let _ = fs::remove_dir_all(&one);
+    let _ = fs::remove_dir_all(&two);
+}
+
+/// Asks that nothing is cut off at the window's minimum size, saying which
+/// screen it was, and that the window has no maximum: a layout left empty
+/// (the screens' own, while the building is up) would cap it at its minimum.
+#[track_caller]
+fn fits(app: &App, what: &str) {
+    use i_slint_core::item_tree::ItemTreeRc;
+    use i_slint_core::layout::Orientation;
+    use i_slint_core::window::WindowInner;
+    let outside = zyme_app::testing::outside_at_minimum(app);
+    let size = zyme_app::testing::minimum_size(app);
+    assert!(outside.is_empty(), "{what}, at {} x {}, cuts off {outside:#?}", size.width, size.height);
+    zyme_app::testing::assert_fits_at_minimum(app);
+    let tree = WindowInner::from_pub(app.window()).component();
+    let tree = ItemTreeRc::borrow_pin(&tree);
+    for orientation in [Orientation::Horizontal, Orientation::Vertical] {
+        let most = tree.as_ref().layout_info(orientation).max;
+        assert!(most > 100_000.0, "{what}: the window is capped at {most} ({orientation:?})");
+    }
+}
+
+/// The same with the settings panel open over the screen, then closed.
+#[track_caller]
+fn fits_with_settings(app: &App, what: &str) {
+    fits(app, what);
+    app.set_settings_open(true);
+    fits(app, &format!("{what}, Settings open"));
+    app.set_settings_open(false);
+}
+
+/// The window stops at its minimum size and nothing is cut off there
+/// (`core/app-feel.md` §3.15), on every screen: the name, the opening (with
+/// more rounds than it holds), the lobby (hosting and joined, with more
+/// seats than it holds), the building in each of the three toolsets with
+/// every tool in hand, the showing and the results, each with Settings open
+/// too.
+#[test]
+fn nothing_is_cut_off_at_the_minimum_size_on_any_screen() {
+    use slint::{ModelRc, VecModel};
+    let (one, two) = (scratch("minimum-host"), scratch("minimum-joiner"));
+    let long = "a player with a very long name that runs on and on";
+    let app = window();
+
+    // The name, before there is one, and a name refused.
+    let mut fresh = Game::new(Some(config(&scratch("minimum-fresh"))));
+    window::show(&app, &fresh);
+    assert_eq!(app.get_screen(), Screen::Name);
+    fits_with_settings(&app, "the name");
+    assert!(fresh.set_name("   ").is_err());
+    app.set_notice("A name can't be blank, nor longer than the table has room to show it in".into());
+    fits(&app, "the name refused");
+
+    // The opening: nothing heard, a notice, then more rounds than it holds.
+    let mut ann = named(&one, long);
+    let mut bo = named(&two, "bo");
+    window::show(&app, &ann);
+    assert_eq!(app.get_screen(), Screen::Opening);
+    fits_with_settings(&app, "the opening");
+    app.set_notice("Nobody answered at 192.168.1.20:47277: is a round hosted there, on this network?".into());
+    let rounds: Vec<RoundRow> = (0..30)
+        .map(|index| RoundRow {
+            host: format!("{long} {index}").into(),
+            players: 12,
+            open: index % 2 == 0,
+            address: "192.168.100.200:47277".into(),
+        })
+        .collect();
+    app.set_rounds(ModelRc::new(VecModel::from(rounds)));
+    fits_with_settings(&app, "the opening with thirty rounds");
+    app.set_deaf("This machine can't hear rounds on its network: join by address instead.".into());
+    fits(&app, "the opening, deaf");
+
+    // The lobby: the host's, short of pictures, then with them; the
+    // joiner's; and more seats than it holds.
+    table_of_two(&mut ann, &mut bo);
+    window::show(&app, &ann);
+    assert_eq!(app.get_screen(), Screen::Lobby);
+    assert!(app.get_hosting());
+    app.set_pictures_alarm(true);
+    fits_with_settings(&app, "the host's lobby, short of pictures");
+    pictures(&one.join("Zyme"), 15);
+    ann.count_pictures();
+    window::show(&app, &ann);
+    fits(&app, "the host's lobby");
+    window::show(&app, &bo);
+    assert!(!app.get_hosting());
+    fits_with_settings(&app, "the joiner's lobby");
+    let seats: Vec<SeatRow> = (0..30)
+        .map(|index| SeatRow {
+            name: format!("{long} {index}").into(),
+            you: index == 1,
+            host: index == 0,
+            waiting: index > 20,
+            wins: index,
+        })
+        .collect();
+    app.set_seats(ModelRc::new(VecModel::from(seats)));
+    app.set_played(true);
+    app.set_round_line("Round 3 is on: you play from the next one, and watch this one's showing.".into());
+    fits(&app, "a lobby of thirty");
+    app.set_played(false);
+    app.set_round_line("".into());
+
+    // A round in each toolset: the building with every tool in hand and
+    // every choice of the ones that open a list, a picture placed, the
+    // picture handed in; then the showing and the results.
+    for (round, toolset) in (1u32..).zip([Toolset::Full, Toolset::Promise, Toolset::Minimal]) {
+        ann.set_toolset(toolset);
+        ann.start();
+        let mut games = [&mut ann, &mut bo];
+        until(&mut games, "the round dealt", |g| {
+            g.iter().all(|game| game.can_build() && game.seated.as_ref().is_some_and(|s| s.view.round == round))
+        });
+        let game = &mut *games[0];
+        window::show(&app, game);
+        assert_eq!(app.get_screen(), Screen::Building);
+        fits_with_settings(&app, &format!("{toolset:?}: the building, dealt"));
+        assert!(game.place(0));
+        assert!(game.place(1));
+        window::show(&app, game);
+        fits(&app, &format!("{toolset:?}: two pictures placed"));
+        let tools: Vec<ButtonRow> = app.get_tool_buttons().iter().collect();
+        for tool in tools {
+            let mut ids: Vec<String> = tool.choices.iter().map(|choice| choice.id.to_string()).collect();
+            if ids.is_empty() {
+                ids.push(tool.id.to_string());
+            }
+            for id in ids {
+                game.command(&id);
+                window::show(&app, game);
+                fits(&app, &format!("{toolset:?}: {id}"));
+            }
+        }
+        // What opens more: everything selected, a mask, Promise's sheet.
+        for id in ["select.all", "edit.select-all", "mask.add", "effect.blur"] {
+            if game.command(id) {
+                window::show(&app, game);
+                fits(&app, &format!("{toolset:?}: after {id}"));
+            }
+        }
+        game.command("effect.cancel");
+        for at in 0..5 {
+            game.place(at);
+        }
+        window::show(&app, game);
+        fits_with_settings(&app, &format!("{toolset:?}: seven layers"));
+
+        build_and_hand_in(&mut games);
+        window::show(&app, games[0]);
+        assert!(app.get_handed_in());
+        fits(&app, &format!("{toolset:?}: handed in"));
+
+        // The showing: the maker's screen and the other's, before and after
+        // its stars.
+        until(&mut games, "the showing", |g| g.iter().all(|game| game.screen() == game::Screen::Showing));
+        for game in games.iter() {
+            window::show(&app, game);
+            assert_eq!(app.get_screen(), Screen::Showing);
+            fits_with_settings(&app, &format!("{toolset:?}: the showing, yours: {}", app.get_show_yours()));
+        }
+        app.set_show_waiting(true);
+        app.set_show_yours(false);
+        fits(&app, &format!("{toolset:?}: the showing, watching"));
+        app.set_show_readable(false);
+        fits(&app, &format!("{toolset:?}: the showing, unreadable"));
+        show_and_rate(&app, &mut games, &[long, "bo"], round, |_| 4);
+        fits(&app, &format!("{toolset:?}: the showing, rated"));
+
+        // The results: the host's and the joiner's, then more than it holds.
+        until(&mut games, "the results", |g| {
+            g.iter().all(|game| {
+                game.screen() == game::Screen::Results && game.seated.as_ref().is_some_and(|s| s.view.round == round)
+            })
+        });
+        for game in games.iter() {
+            window::show(&app, game);
+            assert_eq!(app.get_screen(), Screen::Results);
+            fits_with_settings(&app, &format!("{toolset:?}: the results, hosting: {}", app.get_hosting()));
+        }
+        let results: Vec<ResultRow> = (0..30).map(|index| result(&format!("{long} {index}"), index < 2)).collect();
+        app.set_results(ModelRc::new(VecModel::from(results)));
+        let tally: Vec<TallyRow> = (0..30)
+            .map(|index| TallyRow { name: format!("{long} {index}").into(), wins: index, you: index == 3 })
+            .collect();
+        app.set_tally(ModelRc::new(VecModel::from(tally)));
+        app.set_results_note("The winner's picture is kept in ~/a folder with a very long name/Impress.".into());
+        fits(&app, &format!("{toolset:?}: results for thirty"));
+    }
+    for dir in [&one, &two] {
         let _ = fs::remove_dir_all(dir);
     }
 }

@@ -154,8 +154,9 @@ fn relief(mask: &GrayImage, pad: usize, radius: usize) -> Vec<f32> {
 
 /// One box-blur pass: along rows when `step` is `(1, width)` (each
 /// element's neighbour, each line's start), down columns when it's
-/// `(width, 1)`. Out of bounds is nothing.
-fn blur(from: &[f32], to: &mut [f32], width: usize, height: usize, radius: usize, step: (usize, usize)) {
+/// `(width, 1)`. Out of bounds is nothing. The bars' frost uses it too
+/// ([304], `crate::frost`).
+pub(crate) fn blur(from: &[f32], to: &mut [f32], width: usize, height: usize, radius: usize, step: (usize, usize)) {
     let (along, across) = step;
     let (length, lines) = if along == 1 { (width, height) } else { (height, width) };
     let scale = 1.0 / (2 * radius + 1) as f32;

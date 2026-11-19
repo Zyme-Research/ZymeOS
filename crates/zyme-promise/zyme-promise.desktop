@@ -7,3 +7,5 @@ Categories=Graphics;
 X-Zyme-Glyph=Pr
 X-Zyme-Input=true
 X-Zyme-Output=true
+X-Zyme-Wants-RAM=4
+X-Zyme-Needs-RAM=2

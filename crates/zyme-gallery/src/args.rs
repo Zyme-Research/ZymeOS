@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use zyme_settings::gallery::Quality;
+
 /// A fixed camera: position and yaw / pitch in radians.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
@@ -58,8 +60,11 @@ pub struct Args {
     /// With `--screenshot` and a folder: pick up the first canvas and carry
     /// it to the pose, so a pose facing a wall shows the placement ghost.
     pub carry: bool,
-    /// Samples per pixel: 4 (default) or 1.
-    pub msaa: u32,
+    /// Samples per pixel, 4 or 1, if `--msaa` named them: they then stand
+    /// in for the Quality level's.
+    pub msaa: Option<u32>,
+    /// `--quality`: the level for this run, instead of settings.json's.
+    pub quality: Option<Quality>,
     /// Open the room view-only: pictures hung on the walls by the binary
     /// acting as host, no grab, no piles, no saved state.
     pub view_only: bool,
@@ -106,8 +111,15 @@ usage: zyme-gallery [options] [FOLDER]
   --offscreen         with --bench: no window; render to a texture and wait
                       for the GPU, without reading back
   --frames <n>        with --bench: frames to run (default 1200)
-  --msaa <1|4>        samples per pixel (default 4, as the JavaScript build;
-                      1 turns antialiasing off for software rasterisers)
+  --quality <auto|high|medium|low>
+                      how much detail the room is drawn with, for this run:
+                      antialiasing, the full-size copies, texture filtering
+                      and the render scale. Default: the one chosen in
+                      Settings > Gallery, followed as it changes (auto until
+                      one is); high for --bench and --screenshot. auto picks
+                      from the graphics adapter
+  --msaa <1|4>        samples per pixel, instead of the quality level's (4 as
+                      the JavaScript build; 1 turns antialiasing off)
   --size <WxH>        window or off-screen size in pixels (default 1280x720,
                       1920x1080 for --bench)
   -h, --help          this text
@@ -162,7 +174,8 @@ impl Args {
         let mut state = None;
         let (mut carry, mut hang, mut hud) = (false, false, false);
         let mut view_only = false;
-        let mut msaa = 4;
+        let mut msaa = None;
+        let mut quality = None;
         while let Some(arg) = args.next() {
             let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
             match arg.as_str() {
@@ -190,10 +203,16 @@ impl Args {
                 "--view-only" => view_only = true,
                 "--msaa" => {
                     msaa = match value("--msaa")?.as_str() {
-                        "1" => 1,
-                        "4" => 4,
+                        "1" => Some(1),
+                        "4" => Some(4),
                         other => return Err(format!("--msaa takes 1 or 4, got {other:?}")),
                     };
+                }
+                "--quality" => {
+                    let name = value("--quality")?;
+                    quality = Some(Quality::named(&name).ok_or_else(|| {
+                        format!("--quality takes auto, high, medium or low, got {name:?}")
+                    })?);
                 }
                 "--carry" => carry = true,
                 "--hang" => {
@@ -219,6 +238,7 @@ impl Args {
                 cache,
                 state,
                 msaa,
+                quality,
                 view_only,
                 carry,
                 hang,
@@ -234,6 +254,7 @@ impl Args {
                 cache,
                 state,
                 msaa,
+                quality,
                 view_only,
                 carry,
                 hang,
@@ -253,6 +274,7 @@ impl Args {
             cache,
             state,
             msaa,
+            quality,
             view_only,
             carry,
             hang,
@@ -335,13 +357,37 @@ mod tests {
         );
         assert_eq!(args.size, (640, 360));
         assert!(parse("--bench").is_err());
-        assert_eq!(args.msaa, 4);
+        assert_eq!(args.msaa, None);
         let args = parse("--bench pics --msaa 1")
             .expect("parses")
             .expect("not help");
-        assert_eq!(args.msaa, 1);
+        assert_eq!(args.msaa, Some(1));
         assert!(parse("--msaa 2").is_err());
         assert!(parse("--bench pics --frames 0").is_err());
+    }
+
+    #[test]
+    fn quality_names_a_level_for_the_run() {
+        let args = parse("").expect("parses").expect("not help");
+        assert_eq!(args.quality, None);
+        for (name, quality) in [
+            ("auto", Quality::Auto),
+            ("high", Quality::High),
+            ("medium", Quality::Medium),
+            ("low", Quality::Low),
+        ] {
+            let args = parse(&format!("--quality {name}"))
+                .expect("parses")
+                .expect("not help");
+            assert_eq!(args.quality, Some(quality));
+        }
+        let args = parse("--bench pics --quality low --msaa 4")
+            .expect("parses")
+            .expect("not help");
+        assert_eq!((args.quality, args.msaa), (Some(Quality::Low), Some(4)));
+        assert!(parse("--quality").is_err());
+        assert!(parse("--quality ultra").is_err());
+        assert!(parse("--quality High").is_err());
     }
 
     #[test]

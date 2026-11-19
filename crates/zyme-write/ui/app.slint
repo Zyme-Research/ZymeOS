@@ -411,10 +411,31 @@ export component App inherits AppWindow {
     callback closing-discard();
 
     property <TabRow> shown: root.tabs[root.current];
+    // The Keys sheet's rows.
+    property <[KeyRow]> key-rows: [
+        { keys: Theme.mod-name + "+T", what: "New tab" },
+        { keys: Theme.mod-name + "+O", what: "Open…" },
+        { keys: Theme.mod-name + "+S", what: "Save" },
+        { keys: Theme.mod-name + "+Shift+S", what: "Save as…" },
+        { keys: Theme.mod-name + "+W", what: "Close the tab" },
+        { keys: Theme.mod-name + "+Tab", what: "Next tab (with Shift, the one before)" },
+        { keys: Theme.mod-name + "+Z", what: "Undo" },
+        { keys: Theme.mod-name + "+Shift+Z", what: "Redo" },
+        { keys: Theme.mod-name + "+X / C / V", what: "Cut, copy, paste" },
+        { keys: Theme.mod-name + "+A", what: "Select all" },
+        { keys: Theme.mod-name + "+F", what: "Find" },
+        { keys: Theme.mod-name + "+H", what: "Replace" },
+        { keys: "F3", what: "Find next (with Shift, the one before)" },
+        { keys: "Enter", what: "In the find bar: next (Shift, before); in REPLACE, replace" },
+        { keys: "Esc", what: "Close the find bar" },
+        { keys: "F10", what: "The menu bar" },
+    ];
 
     title: (root.shown.changed ? "• " : "") + root.shown.name + " · Write";
     preferred-width: 760px;
     preferred-height: 560px;
+
+    changed current => { tab-bar.reveal(); }
 
     // Hands the keys back to the page shown (after a menu or a sheet).
     public function refocus() {
@@ -579,10 +600,23 @@ export component App inherits AppWindow {
 
         // The tabs: each its name, a dot while changed, and its ×.
         // Placed by hand rather than in a layout: their width follows the
-        // bar's, which a layout's would make a loop of.
-        tab-bar := Rectangle {
+        // bar's, which a layout's would make a loop of. A tab is never
+        // narrower than its × and a few letters of its name: past that the
+        // bar scrolls, the tab shown kept in view (`core/app-feel.md`
+        // §3.15).
+        tab-bar := Flickable {
             height: 30px;
-            property <length> tab-width: min(180px, self.width / max(1, root.tabs.length));
+            property <length> tab-width: max(96px, min(180px, self.width / max(1, root.tabs.length)));
+            content-width: max(self.width, root.tabs.length * self.tab-width);
+            content-height: self.height;
+
+            function reveal() {
+                if root.current * self.tab-width < -self.content-x {
+                    self.content-x = -root.current * self.tab-width;
+                } else if (root.current + 1) * self.tab-width > self.width - self.content-x {
+                    self.content-x = self.width - (root.current + 1) * self.tab-width;
+                }
+            }
 
             for tab[index] in root.tabs: Rectangle {
                 x: index * tab-bar.tab-width;
@@ -645,9 +679,11 @@ export component App inherits AppWindow {
         }
         HRule { }
 
-        // The text: every tab's page, the one shown visible.
+        // The text: every tab's page, the one shown visible. Its floor is
+        // a few lines, so the bars around it never leave it none.
         Rectangle {
             vertical-stretch: 1;
+            min-height: 96px;
             for tab[index] in root.tabs: Page {
                 tab: tab;
                 active: index == root.current;
@@ -698,6 +734,28 @@ export component App inherits AppWindow {
         }
     }
 
+    // Room for the Keys sheet while it's up. The sheet is `@zyme`'s and
+    // places itself by hand over the window, so the window's minimum doesn't
+    // know of it (`core/app-feel.md` §3.15); this does, in a layout of its
+    // own that paints nothing: the sheet's width and its margins, and its
+    // rows' height from a line of its text, with three rows over for its
+    // heading, its note and a row that wraps.
+    VerticalLayout {
+        alignment: start;
+        HorizontalLayout {
+            alignment: start;
+            if root.keys-open: Rectangle {
+                min-width: 460px + 2 * 16px;
+                min-height: 52px + 64px + (root.key-rows.length + 3) * (key-line.preferred-height + 6px);
+                key-line := Text {
+                    visible: false;
+                    text: "X";
+                    font-size: Theme.text-sm;
+                }
+            }
+        }
+    }
+
     // The close sheet: modal, Enter saves, Esc keeps the tab (`@zyme`'s,
     // shared with Z and Promise).
     if root.closing-open: ZCloseSheet {
@@ -711,24 +769,7 @@ export component App inherits AppWindow {
 
     // The Keys sheet: every binding, modal; a click anywhere closes it.
     if root.keys-open: ZKeysSheet {
-        rows: [
-            { keys: Theme.mod-name + "+T", what: "New tab" },
-            { keys: Theme.mod-name + "+O", what: "Open…" },
-            { keys: Theme.mod-name + "+S", what: "Save" },
-            { keys: Theme.mod-name + "+Shift+S", what: "Save as…" },
-            { keys: Theme.mod-name + "+W", what: "Close the tab" },
-            { keys: Theme.mod-name + "+Tab", what: "Next tab (with Shift, the one before)" },
-            { keys: Theme.mod-name + "+Z", what: "Undo" },
-            { keys: Theme.mod-name + "+Shift+Z", what: "Redo" },
-            { keys: Theme.mod-name + "+X / C / V", what: "Cut, copy, paste" },
-            { keys: Theme.mod-name + "+A", what: "Select all" },
-            { keys: Theme.mod-name + "+F", what: "Find" },
-            { keys: Theme.mod-name + "+H", what: "Replace" },
-            { keys: "F3", what: "Find next (with Shift, the one before)" },
-            { keys: "Enter", what: "In the find bar: next (Shift, before); in REPLACE, replace" },
-            { keys: "Esc", what: "Close the find bar" },
-            { keys: "F10", what: "The menu bar" },
-        ];
+        rows: root.key-rows;
         note: "Esc or a click closes this.";
         closed => {
             root.keys-open = false;

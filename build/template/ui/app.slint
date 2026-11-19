@@ -7,6 +7,10 @@ export component App inherits AppWindow {
     preferred-width: 640px;
     preferred-height: 400px;
 
+    // The window is built from layouts, so its minimum size is what they
+    // need and it stops there (`core/app-feel.md` §3.15): no `min-width` or
+    // `min-height` here. What can outgrow the window goes in something that
+    // scrolls; `nothing_is_cut_off_at_the_minimum_size` checks it.
     VerticalLayout {
         padding: 24px;
         spacing: 12px;

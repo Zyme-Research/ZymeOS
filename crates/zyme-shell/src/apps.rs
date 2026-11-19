@@ -21,6 +21,9 @@ pub struct AppInfo {
     /// app the same way. A packaged app whose app_id can't be chosen
     /// (a packaged one's often is reverse-DNS, `org.example.Viewer`) names it there.
     pub id: String,
+    /// The `.desktop` file name without its extension, whatever its windows
+    /// are called: what a pin on the taskbar is kept as ([307]).
+    pub desktop: String,
     pub name: String,
     pub glyph: String,
     /// Its documentation entry (`z`), where Docs has one: the start menu's
@@ -66,7 +69,7 @@ pub fn discover() -> Vec<AppInfo> {
 
 /// Reads the `[Desktop Entry]` group. Returns `None` for anything that is
 /// not a visible Zyme application.
-fn parse(id: &str, text: &str) -> Option<AppInfo> {
+pub(crate) fn parse(id: &str, text: &str) -> Option<AppInfo> {
     let (mut name, mut glyph, mut exec, mut window) = (None, None, None, None);
     let mut application = false;
     for (key, value) in zyme_io::installed::desktop_entry(text) {
@@ -82,8 +85,9 @@ fn parse(id: &str, text: &str) -> Option<AppInfo> {
     }
     let exec = exec.filter(|args| !args.is_empty())?;
     let docs = docs_entry(id);
+    let desktop = id.to_owned();
     let id = window.unwrap_or_else(|| id.to_owned());
-    application.then_some(AppInfo { id, name: name?, glyph: glyph?, docs, exec })
+    application.then_some(AppInfo { id, desktop, name: name?, glyph: glyph?, docs, exec })
 }
 
 /// The entry, where Docs has it (a few file checks, at discovery).
@@ -157,7 +161,9 @@ mod tests {
             "zyme-viewer",
             "[Desktop Entry]\nType=Application\nName=Viewer\nExec=viewer\nStartupWMClass=org.example.Viewer\nX-Zyme-Glyph=Vw\n",
         );
-        assert_eq!(app.expect("a Zyme app").id, "org.example.Viewer");
+        let app = app.expect("a Zyme app");
+        assert_eq!(app.id, "org.example.Viewer");
+        assert_eq!(app.desktop, "zyme-viewer", "a pin is kept by the file's name");
     }
 
     #[test]

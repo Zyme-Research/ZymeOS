@@ -1,6 +1,6 @@
 [package]
 name = "zyme-settings"
-version = "0.18.1"
+version = "0.24.0"
 description = "Zyme OS settings: the session's settings.json, the Wayfire config made from it, and the Settings app"
 edition.workspace = true
 license.workspace = true
@@ -44,6 +44,9 @@ required-features = ["app"]
 [dev-dependencies]
 # The window driven headless in tests.
 i-slint-backend-testing.workspace = true
+# And zyme-app's check that nothing is cut off at the window's minimum size
+# (`zyme_app::testing`, `core/app-feel.md` §3.15).
+zyme-app = { workspace = true, features = ["testing"] }
 
 [build-dependencies]
 slint-build = { workspace = true, optional = true }

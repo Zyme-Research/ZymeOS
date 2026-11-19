@@ -7,6 +7,11 @@ export global Metrics {
     out property <length> bar: 44px;
     out property <length> taskbar: 44px;
     out property <length> task-cell: 44px;
+    // A crowded taskbar's cells shrink to this, two letters still whole,
+    // and scroll past it ([307]); the scroll's arrows; the open mark.
+    out property <length> task-cell-min: 28px;
+    out property <length> task-arrow: 20px;
+    out property <length> open-mark: 12px;
     out property <length> start: 52px;
     out property <length> micro-cell: 22px;
     out property <length> start-menu: 380px;
@@ -22,6 +27,28 @@ export struct AppEntry {
     // Its documentation entry (`z`, Docs' `z/index`), or "" where it has
     // none: the start menu offers "Show documentation" only with one.
     docs: string,
+    // Pinned to the taskbar ([307]): in the start menu's list, what its
+    // right-click offers (Unpin for one that is); on the taskbar, whether
+    // the cell is the pin itself.
+    pinned: bool,
+}
+
+// One cell of the taskbar ([307]): a pin, with or without a window, or an
+// app that has a window and no pin (or a pinned app's further windows).
+export struct TaskItem {
+    app: AppEntry,
+    // It has a window (on this workspace, in the session): a pin's click
+    // raises it; an unpinned cell always has one.
+    open: bool,
+    // That window holds the keyboard.
+    focused: bool,
+}
+
+// One window as the compositor lists it, on its way from the listener's
+// thread to the shell's state: its app's id, and whether it has focus.
+export struct OpenWindow {
+    id: string,
+    focused: bool,
 }
 
 // One icon on the desktop. The first is always the launcher (Files) and the second the

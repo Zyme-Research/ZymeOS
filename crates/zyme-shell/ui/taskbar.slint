@@ -1,4 +1,5 @@
-import { Theme, Metrics, AppEntry } from "theme.slint";
+import { Theme, Metrics, TaskItem } from "theme.slint";
+import { BarGround } from "bar-ground.slint";
 
 // The Zyme logo, recoloured to ink. `colorize` tints it per state, so one
 // asset serves rest, hover and open.
@@ -30,55 +31,45 @@ component StartButton inherits Rectangle {
     }
 }
 
-// A running app: two letters of mono, full bar height. Focus welds the 3px
-// progress rule to the bottom edge; hover takes the line to 100% and shows
-// the app's name above the cell. No lift, no magnification.
+// One cell: two letters of mono, full bar height; a pin ([307]) or an app
+// with a window. The open mark is the 3px rule at the foot of the cell: a
+// short one, muted, while the app has a window here, the cell's whole
+// width in ink while that window has focus, none for a pin with no window.
+// Hover takes the line to 100%; the taskbar shows the app's name above the
+// cell. No lift, no magnification.
 component TaskCell inherits Rectangle {
-    in property <AppEntry> app;
-    in property <bool> focused;
+    in property <TaskItem> item;
     callback clicked;
     callback right-clicked(length, length);
+    // The pointer came onto the cell (true) or left it.
+    callback hovered(bool);
 
-    width: Metrics.task-cell;
     accessible-role: button;
-    accessible-label: root.app.name;
+    accessible-label: root.item.app.name;
+    accessible-description: (root.item.app.pinned ? "Pinned" : "Not pinned") + (root.item.focused ? ", focused" : root.item.open ? ", open" : ", closed");
+    accessible-action-default => { root.clicked(); }
     border-width: Theme.hairline;
     border-color: touch.has-hover ? Theme.ink : transparent;
     animate border-color { duration: Theme.border-motion; }
 
     Text {
-        text: root.app.glyph;
+        text: root.item.app.glyph;
         font-family: Theme.mono;
         font-size: Theme.text-md;
         font-weight: 500;
-        color: root.focused || touch.has-hover ? Theme.ink : Theme.muted;
+        color: root.item.focused || touch.has-hover ? Theme.ink : Theme.muted;
     }
 
-    if root.focused: Rectangle {
-        y: parent.height - self.height;
-        height: Theme.rule;
-        background: Theme.ink;
-    }
-
-    // Drawn above the taskbar's top edge; nothing clips it in the
-    // one-window shell.
-    if touch.has-hover: Rectangle {
-        width: tag-label.preferred-width + 16px;
-        height: tag-label.preferred-height + 6px;
+    if root.item.open: Rectangle {
         x: (parent.width - self.width) / 2;
-        y: -self.height - 6px;
-        background: Theme.ground;
-        border-width: Theme.hairline;
-        border-color: Theme.ink;
-
-        tag-label := Text {
-            text: root.app.name;
-            font-size: Theme.text-sm;
-            color: Theme.ink;
-        }
+        y: parent.height - self.height;
+        width: root.item.focused ? parent.width : Metrics.open-mark;
+        height: Theme.rule;
+        background: root.item.focused || touch.has-hover ? Theme.ink : Theme.muted;
     }
 
     touch := TouchArea {
+        changed has-hover => { root.hovered(self.has-hover); }
         clicked => { root.clicked(); }
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
@@ -88,25 +79,90 @@ component TaskCell inherits Rectangle {
     }
 }
 
-// Full width along the foot of the screen, like a Windows taskbar. Nothing
-// is pinned: a cell exists only while its app runs.
+// An end of a taskbar that scrolls: steps the cells a screenful that way,
+// faded where there's nothing more.
+component ScrollArrow inherits Rectangle {
+    in property <string> text;
+    in property <string> label;
+    in property <bool> more;
+    callback clicked;
+
+    width: Metrics.task-arrow;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.more;
+    accessible-action-default => { root.clicked(); }
+
+    Text {
+        text: root.text;
+        font-family: Theme.mono;
+        font-size: Theme.text-md;
+        // Opaque over a see-through ground, as the bar's other faded marks.
+        color: !root.more ? Theme.muted.mix(Theme.ground, 0.4) : touch.has-hover ? Theme.ink : Theme.muted;
+    }
+
+    touch := TouchArea {
+        enabled: root.more;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Full width along the foot of the screen, like a Windows taskbar: the
+// logo, the pins ([307]), then the apps with a window and no pin.
+//
+// Nothing is cut off when the cells outgrow the bar (`core/app-feel.md`
+// §3.15): they shrink together from 44px, down to 28px, where two letters
+// still show whole; more than fit at that, and the cells scroll (the wheel
+// over the bar, or the arrows that then stand at each end of them).
 export component Taskbar inherits Rectangle {
-    in property <[AppEntry]> apps;
-    in property <string> focused;
+    in property <[TaskItem]> cells;
     in property <bool> start-open;
     callback start;
+    // A click on a cell that isn't a pin: its app's id.
     callback activate(string);
+    // A click on a pin: its app's id.
+    callback pin-pressed(string);
     // A right-click asking for "Show documentation" ([264]): the entry
     // (`shell/start-menu` on the logo, `shell/taskbar` anywhere else, a
     // cell too), at the pointer in window coordinates.
     callback docs(string, length, length);
+    // A right-click on a pin: its app's id, at the pointer in window
+    // coordinates. Its menu unpins it, beside "Show documentation".
+    callback pin-menu(string, length, length);
     // The ground's opacity, 0.5 to 1 (Settings' TRANSPARENCY, [243]): the
     // wallpaper shows through the ground alone; the logo, the cells and
     // the hairline stay opaque.
     in property <float> ground-opacity: 1;
+    // The wallpaper's strip under the bar, blurred ([304]), or none.
+    in property <image> frost;
+
+    // The room the cells have, what each then gets, and, when they don't
+    // fit even at their narrowest, how far they're scrolled.
+    property <int> count: root.cells.length;
+    property <length> room: max(0px, root.width - Metrics.start);
+    property <length> share: root.count > 0 ? root.room / root.count : Metrics.task-cell;
+    out property <bool> scrolls: root.share < Metrics.task-cell-min;
+    property <length> cell: root.scrolls ? Metrics.task-cell-min : min(Metrics.task-cell, root.share);
+    property <length> arrow: root.scrolls ? Metrics.task-arrow : 0px;
+    property <length> view: max(0px, root.room - 2 * root.arrow);
+    property <length> travel: max(0px, root.count * root.cell - root.view);
+    property <length> scrolled;
+    property <length> offset: clamp(root.scrolled, 0px, root.travel);
+    // A screenful, in whole cells.
+    property <length> page: max(1, floor(root.view / root.cell)) * root.cell;
+    // The cell under the pointer, for its name above it; -1 for none.
+    property <int> hovered: -1;
+
+    function scroll-by(distance: length) {
+        root.scrolled = clamp(root.offset + distance, 0px, root.travel);
+    }
 
     height: Metrics.taskbar;
-    background: Theme.ground.with-alpha(root.ground-opacity);
+
+    BarGround {
+        ground-opacity: root.ground-opacity;
+        frost: root.frost;
+    }
 
     // `Theme.line` laid on the solid ground: opaque, as it reads on a
     // solid bar.
@@ -116,32 +172,108 @@ export component Taskbar inherits Rectangle {
         background: Theme.ink.mix(Theme.ground, 0.22);
     }
 
-    // Under the cells: a right-click on the bar's empty stretch.
+    // The whole bar, under the logo and around the cells: a right-click on
+    // its empty stretch, and the wheel anywhere on it.
     TouchArea {
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
                 root.docs("shell/taskbar", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
+        scroll-event(event) => {
+            if !root.scrolls {
+                return reject;
+            }
+            // Down or right goes on through the cells.
+            root.scroll-by(-(event.delta-y + event.delta-x));
+            accept
+        }
+
+        // Clipped only where the cells scroll under the arrows; the cell's
+        // name is drawn by the bar, above this.
+        Rectangle {
+            x: Metrics.start + root.arrow;
+            y: Theme.hairline;
+            width: root.view;
+            height: parent.height - Theme.hairline;
+            clip: root.scrolls;
+
+            for item[i] in root.cells: TaskCell {
+                x: i * root.cell - root.offset;
+                width: root.cell;
+                height: parent.height;
+                item: item;
+                hovered(over) => {
+                    if over {
+                        root.hovered = i;
+                    } else if root.hovered == i {
+                        root.hovered = -1;
+                    }
+                }
+                clicked => {
+                    if item.app.pinned {
+                        root.pin-pressed(item.app.id);
+                    } else {
+                        root.activate(item.app.id);
+                    }
+                }
+                right-clicked(x, y) => {
+                    if item.app.pinned {
+                        root.pin-menu(item.app.id, x, y);
+                    } else {
+                        root.docs("shell/taskbar", x, y);
+                    }
+                }
+            }
+        }
     }
 
-    HorizontalLayout {
+    StartButton {
+        x: 0;
         y: Theme.hairline;
         height: parent.height - Theme.hairline;
+        open: root.start-open;
+        clicked => { root.start(); }
+        right-clicked(x, y) => { root.docs("shell/start-menu", x, y); }
+    }
 
-        StartButton {
-            open: root.start-open;
-            clicked => { root.start(); }
-            right-clicked(x, y) => { root.docs("shell/start-menu", x, y); }
+    if root.scrolls: ScrollArrow {
+        x: Metrics.start;
+        y: Theme.hairline;
+        height: parent.height - Theme.hairline;
+        text: "‹";
+        label: "Earlier apps";
+        more: root.offset > 0px;
+        clicked => { root.scroll-by(-root.page); }
+    }
+
+    if root.scrolls: ScrollArrow {
+        x: parent.width - self.width;
+        y: Theme.hairline;
+        height: parent.height - Theme.hairline;
+        text: "›";
+        label: "More apps";
+        more: root.offset < root.travel;
+        clicked => { root.scroll-by(root.page); }
+    }
+
+    // The hovered cell's name, above the bar's top edge and held inside
+    // the bar's width; nothing clips it in the one-window shell, and the
+    // session's surface has the headroom for it.
+    if root.hovered >= 0 && root.hovered < root.count: Rectangle {
+        property <length> middle: Metrics.start + root.arrow + (root.hovered + 0.5) * root.cell - root.offset;
+        width: tag-label.preferred-width + 16px;
+        height: tag-label.preferred-height + 6px;
+        x: clamp(self.middle - self.width / 2, 0px, max(0px, root.width - self.width));
+        y: Theme.hairline - self.height - 6px;
+        background: Theme.ground;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+
+        tag-label := Text {
+            text: root.cells[root.hovered].app.name;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
         }
-
-        for app in root.apps: TaskCell {
-            app: app;
-            focused: app.id == root.focused;
-            clicked => { root.activate(app.id); }
-            right-clicked(x, y) => { root.docs("shell/taskbar", x, y); }
-        }
-
-        Rectangle { horizontal-stretch: 1; }
     }
 }

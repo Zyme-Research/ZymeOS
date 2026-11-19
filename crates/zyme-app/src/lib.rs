@@ -14,7 +14,9 @@
 //! transparency ([`transparency`]), and [`pick_file`],
 //! [`pick_folder`] (or [`pick_folder_in`] a given folder) and [`save_file`], which open Zyme's file browser
 //! (`zyme-files`) to choose, and [`docs`], which finds documentation pages
-//! and opens Docs at one ([`docs::show`]).
+//! and opens Docs at one ([`docs::show`]). For an app's tests, behind the
+//! `testing` feature, `testing::assert_fits_at_minimum` checks that nothing is
+//! cut off when the window is at its minimum size (`core/app-feel.md` §3.15).
 //!
 //! # The right-click menu
 //!
@@ -127,6 +129,8 @@ use slint::PlatformError;
 #[cfg(feature = "qt")]
 pub mod docs;
 mod qt;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod theme;
 pub mod transparency;
 

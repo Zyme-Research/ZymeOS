@@ -51,6 +51,9 @@ mod layout;
 mod positions;
 mod wiring;
 
+#[cfg(test)]
+mod window_tests;
+
 use std::cell::RefCell;
 use std::fs;
 use std::io;

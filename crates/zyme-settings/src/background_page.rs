@@ -9,7 +9,10 @@
 //! Medium or Large ([221]), Light, Dark or Glass ([238]). The recent
 //! pictures show as thumbnails to pick again. Last, TRANSPARENCY: the
 //! shell's bars ([243]) and every Zyme app's window ([244]), each from
-//! solid down to half, over the wallpaper.
+//! solid down to half, over the wallpaper; under the bars' slider a Blur
+//! switch ([304]) that frosts the wallpaper behind them, and in the Linux
+//! session one under the windows' ([305]) that frosts what shows through
+//! them.
 //!
 //! Each change is written to `settings.json`'s `"background"`, `"theme"`
 //! or `"transparency"` area at once (`zyme_settings::background`,
@@ -39,6 +42,10 @@ use crate::{App, RecentPicture, Swatch, ThemeChoice};
 /// What the picker offers: the rasters the thumbnailer (and so the shell)
 /// decodes, and Zyme's own `.zyme`, flattened.
 pub const PICTURES: [&str; 9] = ["png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "bmp", "zyme"];
+
+/// Whether the Blur switch shows ([305]): the blur is Wayfire's, so only in
+/// the Linux session.
+pub const BLUR_HERE: bool = cfg!(target_os = "linux");
 
 /// What the page shows.
 #[derive(Debug)]
@@ -178,10 +185,35 @@ impl Page {
         Ok(())
     }
 
+    /// Whether the shell frosts the wallpaper behind its see-through bars
+    /// ([304]): the shell follows the file and makes the blurred strips.
+    pub fn bars_blur(&mut self, on: bool) -> io::Result<()> {
+        let set = |transparency: &mut Transparency| transparency.set_bars_blur(on);
+        if self.store.is_none() {
+            set(&mut self.transparency);
+        } else if let Some(transparency) = self.write(transparency::AREA, "transparency", set)? {
+            self.transparency = transparency;
+        }
+        Ok(())
+    }
+
     /// Every Zyme window's opacity in percent ([244]), as the slider gives
     /// it: held between half and solid, as the bars' is.
     pub fn windows(&mut self, percent: f32) -> io::Result<()> {
         let set = |transparency: &mut Transparency| transparency.set_windows(percent);
+        if self.store.is_none() {
+            set(&mut self.transparency);
+        } else if let Some(transparency) = self.write(transparency::AREA, "transparency", set)? {
+            self.transparency = transparency;
+        }
+        Ok(())
+    }
+
+    /// Whether the compositor blurs what shows through Zyme's windows
+    /// ([305]): the session's follower makes `wayfire.ini` again, and
+    /// Wayfire loads or unloads its `blur` plugin.
+    pub fn blur(&mut self, on: bool) -> io::Result<()> {
+        let set = |transparency: &mut Transparency| transparency.set_blur(on);
         if self.store.is_none() {
             set(&mut self.transparency);
         } else if let Some(transparency) = self.write(transparency::AREA, "transparency", set)? {
@@ -312,7 +344,10 @@ pub fn show(app: &App, page: &Page, thumbs: &Thumbs) {
         page.background.picture.as_ref().map(|path| path.display().to_string()).unwrap_or_default().into(),
     );
     app.set_transparency_bars(f32::from(page.transparency.bars()));
+    app.set_transparency_bars_blur(page.transparency.bars_blur());
     app.set_transparency_windows(f32::from(page.transparency.windows()));
+    app.set_transparency_blur_shown(BLUR_HERE);
+    app.set_transparency_blur(page.transparency.blur());
     // And its windows' opacity at once, where a window can be see-through.
     if zyme_app::transparency::SEE_THROUGH {
         app.global::<crate::Theme>().set_windows_opacity(page.transparency.windows_alpha());
@@ -408,9 +443,17 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>) {
         let change = Rc::clone(&change);
         move |percent| change(&|page| page.bars(percent))
     });
+    app.on_transparency_bars_blur_set({
+        let change = Rc::clone(&change);
+        move |on| change(&|page| page.bars_blur(on))
+    });
     app.on_transparency_windows_chosen({
         let change = Rc::clone(&change);
         move |percent| change(&|page| page.windows(percent))
+    });
+    app.on_transparency_blur_set({
+        let change = Rc::clone(&change);
+        move |on| change(&|page| page.blur(on))
     });
     app.on_background_recent({
         let change = Rc::clone(&change);

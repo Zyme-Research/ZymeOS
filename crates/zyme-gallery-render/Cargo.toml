@@ -1,13 +1,14 @@
 [package]
 name = "zyme-gallery-render"
-version = "0.1.0"
+version = "0.2.0"
 description = "Zyme OS Gallery's renderer: wgpu, drawing the room into a texture view it is handed, on Vulkan or OpenGL (stewratt/zymeGallery's gallery-render, an experiment)"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
-# An experiment ([283], apps/gallery.md §2.2): stewratt/zymeGallery's
-# `gallery-render`, its code copied unchanged.
+# An experiment ([283], apps/gallery.md §2): stewratt/zymeGallery's
+# `gallery-render`, its code copied; its one edit ([309], `RenderOptions`'
+# anisotropy, for the Quality levels) is listed in apps/gallery.md §2.
 [lints.rust]
 unsafe_code = "forbid"
 

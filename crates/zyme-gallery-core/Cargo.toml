@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
-# An experiment ([283], apps/gallery.md §2.2): stewratt/zymeGallery's
+# An experiment ([283], apps/gallery.md §2): stewratt/zymeGallery's
 # `gallery-core`, its code copied unchanged. The other two port crates name it
 # `gallery-core` (a renamed path dependency), so its `use gallery_core::…`
 # lines stand as written.

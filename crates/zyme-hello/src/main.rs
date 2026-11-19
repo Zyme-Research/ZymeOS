@@ -1,36 +1,53 @@
-//! Smoke test for the packaging loop: if this runs inside Zyme OS and names a GPU,
-//! the path from source to .deb to installed binary to graphics stack works.
+//! Hello, the "this machine" app: the hardware the computer has, then every
+//! installed app with how it will run here (runs well, may be slow, won't
+//! run) and one line saying why (`apps/hello.md`).
 //!
-//! Plain `zyme-hello` prints and exits, so it works on a bare console (the ISO's
-//! boot test). `zyme-hello --window` also opens a window with the same list,
-//! which is how the shell's start menu launches it.
+//! Plain `zyme-hello` prints the GPUs wgpu can see and exits, so it works on
+//! a bare console: the smoke test of the packaging loop (the ISO's boot
+//! test). If it runs inside Zyme OS and names a GPU, the path from source to
+//! .deb to installed binary to graphics stack works. `zyme-hello --window`
+//! opens the window too, which is how the shell's start menu launches it.
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
+
+mod machine;
+mod verdict;
+
+use machine::Hardware;
+use verdict::Row;
 
 slint::include_modules!();
 
-fn adapter_lines() -> Vec<String> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
-    adapters
+/// Puts the machine and the apps' verdicts on the window.
+fn fill(hello: &Hello, hardware: &Hardware, rows: &[Row]) {
+    let facts: Vec<Fact> =
+        hardware.facts().into_iter().map(|(label, value)| Fact { label: label.into(), value: value.into() }).collect();
+    hello.set_facts(ModelRc::new(VecModel::from(facts)));
+    let apps: Vec<AppRow> = rows
         .iter()
-        .map(|adapter| {
-            let info = adapter.get_info();
-            format!("{:?} · {} · {:?} · {}", info.backend, info.name, info.device_type, info.driver_info)
+        .map(|row| AppRow {
+            name: row.name.as_str().into(),
+            verdict: row.verdict.words().into(),
+            reason: row.verdict.reason().into(),
+            warns: row.verdict.warns(),
         })
-        .collect()
+        .collect();
+    hello.set_apps(ModelRc::new(VecModel::from(apps)));
+    hello.set_summary(verdict::summary(rows).into());
+    hello.set_warned(rows.iter().any(|row| row.verdict.warns()));
 }
 
 fn main() -> Result<(), slint::PlatformError> {
     let version = format!("zyme-hello {}", env!("CARGO_PKG_VERSION"));
-    let mut lines = adapter_lines();
-    if lines.is_empty() {
-        lines.push("no adapters found".to_owned());
-    }
+    // Read once, here.
+    let hardware = Hardware::read();
 
     println!("{version}");
-    for line in &lines {
-        println!("  {line}");
+    if hardware.adapters.is_empty() {
+        println!("  no adapters found");
+    }
+    for adapter in &hardware.adapters {
+        println!("  {}", adapter.line());
     }
 
     if !std::env::args().any(|arg| arg == "--window") {
@@ -45,8 +62,11 @@ fn main() -> Result<(), slint::PlatformError> {
     // And the windows' transparency, the same way (`zyme_app::transparency`).
     zyme_app::transparency::follow(&hello, |hello, opacity| hello.global::<Theme>().set_windows_opacity(opacity));
     hello.set_version(version.into());
-    let lines: Vec<SharedString> = lines.into_iter().map(SharedString::from).collect();
-    hello.set_adapters(ModelRc::new(VecModel::from(lines)));
+    // Every app the start menu lists, with what its `.desktop` file says it
+    // needs (`zyme_io::installed`).
+    let apps = zyme_io::installed::apps();
+    let rows = verdict::rows(apps.iter().map(|app| (app.name.as_str(), &app.needs)), &hardware.machine());
+    fill(&hello, &hardware, &rows);
     hello.on_quit(|| {
         // Only fails with no event loop running, when there's nothing to quit.
         let _ = slint::quit_event_loop();

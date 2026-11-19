@@ -5,8 +5,11 @@
 //! follow have their own typed sections: [`displays`], [`input`], [`keys`],
 //! [`background`] (which `zyme-shell` draws), [`theme`] (the ground every
 //! Zyme window, the shell and the title bars take), [`transparency`] (how
-//! much of the desktop shows through the shell's bars), [`pull`] (where Files'
-//! Pull fetches from, which Files reads).
+//! much of the desktop shows through the shell's bars), [`taskbar`] (the apps
+//! pinned to the shell's taskbar, which the shell writes and follows),
+//! [`pull`] (where Files' Pull fetches from, which Files reads), and
+//! [`gallery`] (Gallery's Quality, which Gallery follows: the one area that
+//! is an app's own, [309]).
 //!
 //! The library is portable: on macOS and Windows it just stores the file.
 //! Only `zyme-session` turns settings into a compositor's config. The
@@ -16,10 +19,12 @@
 
 pub mod background;
 pub mod displays;
+pub mod gallery;
 pub mod input;
 pub mod keys;
 pub mod pull;
 pub mod store;
+pub mod taskbar;
 pub mod theme;
 pub mod transparency;
 pub mod wayfire;

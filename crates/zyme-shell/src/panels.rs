@@ -152,6 +152,16 @@ impl Panels {
         }
     }
 
+    /// Lets all of a panel's surface take input (`whole`), or again only
+    /// the part its place gives it: the taskbar's headroom, which lets
+    /// clicks through to the windows under it, takes them while a pin's
+    /// menu stands in it ([307]).
+    pub fn take_input(&self, window: &slint::Window, whole: bool) {
+        if let Some(panel) = self.shared.live_panels().into_iter().find(|panel| std::ptr::eq(&panel.window, window)) {
+            panel.take_input(whole);
+        }
+    }
+
     /// Lets files be dragged onto a panel from other programs: `hook` hears
     /// where the drag is and what was dropped.
     pub fn take_drops(&self, window: &slint::Window, hook: impl Fn(Drag) + 'static) {
@@ -615,6 +625,34 @@ impl Panel {
         .map_err(|err| format!("could not draw on a layer surface: {err}"))?;
         *self.mapped.borrow_mut() = Some(Mapped { target, config: None, layer });
         Ok(())
+    }
+
+    /// Lets the whole surface take input (`whole`), or again only the part
+    /// its place gives it. For a panel that is shown and whose place holds
+    /// input to a part; any other is left alone.
+    fn take_input(&self, whole: bool) {
+        let Some((spec, input)) = self.spec.get().and_then(|spec| Some((spec, spec.input_height?))) else { return };
+        let mapped = self.mapped.borrow();
+        let Some(mapped) = mapped.as_ref() else { return };
+        // Kept until the commit, as `map` keeps it.
+        let region = if whole {
+            mapped.layer.set_input_region(None);
+            None
+        } else {
+            let region = match Region::new(&self.shared.wl.borrow().compositor) {
+                Ok(region) => region,
+                Err(err) => {
+                    eprintln!("zyme-shell: could not give the taskbar's headroom back: {err}");
+                    return;
+                }
+            };
+            let top = spec.height.saturating_sub(input);
+            region.add(0, top.try_into().unwrap_or(0), 1 << 16, input.try_into().unwrap_or(0));
+            mapped.layer.set_input_region(Some(region.wl_region()));
+            Some(region)
+        };
+        mapped.layer.commit();
+        drop(region);
     }
 
     fn unmap(&self) {

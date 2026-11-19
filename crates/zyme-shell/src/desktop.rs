@@ -659,7 +659,8 @@ impl Icons {
     /// The Docs entry the icon menu's "Show documentation" opens ([266]):
     /// when the one thing selected is one of Zyme's kinds of file
     /// (`zyme_filing::kinds`: a piece, a board, a brush, a folder some app
-    /// reads or writes, a cutout library). `roles` reads `io.json`'s
+    /// reads or writes, a cutout library), or any other folder, which
+    /// opens the file manager's page ([297]). `roles` reads `io.json`'s
     /// entries, asked only for a folder (not a bundle), the one kind they
     /// decide; `zyme` is
     /// `~/Zyme`. Whether the page is there is the caller's to ask.
@@ -1567,6 +1568,10 @@ mod tests {
         assert_eq!(entry_of(&mut icons, &input), Some("files/input-output-folders"));
         assert_eq!(asked.get(), 1);
         assert_eq!(entry_of(&mut icons, &dir.join("scan.png")), None, "a plain PNG");
+        let plain = dir.join("photos");
+        fs::create_dir_all(&plain).expect("folder");
+        icons.tick();
+        assert_eq!(entry_of(&mut icons, &plain), Some("files/file-manager"), "an ordinary folder");
         icons.press(index(&icons, &piece), true, false);
         assert_eq!(icons.docs_entry(Entries::new, None), None, "several things");
         icons.press(0, false, false);

@@ -8,7 +8,9 @@ The Brush is on the tool bar only while a mask is targeted: click a mask's thumb
 
 - **The two swatches**: the grey it paints over the other one. A click swaps them.
 - **Size**: the brush, 6 to 300 screen pixels.
-- **The tip**, beside Size: Round, or a brush made in [Brush Designer](brush-designer). A brush tip shows **Spacing** and greys Hardness.
+- **The tip**, beside Size: Round, or a brush made in [Brush Designer](brush-designer). A brush tip greys Hardness.
+- **Spacing**: how far apart the brush's dabs fall, 1 to 200% of its size. Low is one smooth mark; high is separate stamps.
+- **Dynamics**: **Flow**, how much each dab adds, and what changes from dab to dab: **Size jitter**, **Scatter** (to either side of the stroke), **Flow jitter**, and for a brush tip **Angle**, **Angle jitter** and **Follow stroke**. All off to start; **Reset** puts them back.
 - **Hardness**: how sharp the edge of the brush is.
 - **Opacity**: how much of the grey each stroke lays down.
 

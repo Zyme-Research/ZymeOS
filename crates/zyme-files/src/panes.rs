@@ -40,6 +40,9 @@ pub(crate) struct Panes {
     pub(crate) drives: drives::Watch,
     pub(crate) follow_drives: bool,
     pub(crate) drive_rows: Rc<VecModel<DriveRow>>,
+    /// Orb is installed, so the menu offers "Open in Orb" ([306]). Set as
+    /// the window opens (`orb::installed`); never in the tests' windows.
+    pub(crate) orb: bool,
 }
 
 impl Panes {
@@ -73,6 +76,7 @@ impl Panes {
             drives: drives::Watch::new(),
             follow_drives: false,
             drive_rows: Rc::new(VecModel::default()),
+            orb: false,
         }
     }
 
@@ -470,8 +474,9 @@ impl Panes {
     }
 
     /// The Docs entry "Show documentation" opens, when the menu is for one
-    /// of Zyme's kinds of file (`zyme_filing::kinds`) with a page: the one
-    /// selected thing, or with nothing selected the open folder. Never in
+    /// of Zyme's kinds of file (`zyme_filing::kinds`) or any other folder,
+    /// with a page: the one selected thing, or with nothing selected the
+    /// open folder (so the empty background offers it too). Never in
     /// the trash, nor while picking.
     pub(crate) fn docs_entry(&self) -> Option<&'static str> {
         let pane = self.active();
@@ -494,6 +499,24 @@ impl Panes {
     pub(crate) fn show_docs(&mut self, entry: &str) {
         if let Err(err) = zyme_app::docs::show(entry) {
             self.active_mut().error = format!("can't open Docs: {err}");
+        }
+    }
+
+    /// The folder "Open in Orb" would show: the one the active pane has open.
+    /// None where Orb isn't installed, in a picker, in the trash or in a tag's
+    /// view (no one folder is shown there).
+    pub(crate) fn orb_folder(&self) -> Option<PathBuf> {
+        let pane = self.active();
+        (self.orb && pane.picking.is_none() && pane.in_folder()).then(|| pane.dir.clone())
+    }
+
+    /// "Open in Orb" chosen: Orb starts on the folder shown, or the status
+    /// line says why it couldn't.
+    pub(crate) fn open_in_orb(&mut self) {
+        if let Some(folder) = self.orb_folder()
+            && let Err(err) = orb::open(&folder)
+        {
+            self.active_mut().error = format!("can't open Orb: {err}");
         }
     }
 
@@ -697,6 +720,7 @@ impl Panes {
     pub(crate) fn present_roles(&mut self, app: &App) {
         let target = self.io_target();
         app.set_docs_entry(self.docs_entry().unwrap_or_default().into());
+        app.set_has_orb(self.orb_folder().is_some());
         let roles = self.roles.borrow();
         app.set_io_menu(target.is_some());
         app.set_has_apps(roles.has_apps(Role::Output));

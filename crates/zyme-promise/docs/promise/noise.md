@@ -5,7 +5,9 @@ A brush that lays grain into the picture where you paint: one grey offset per pi
 ## Options
 
 - **Size**: the brush, 6 to 300 screen pixels.
-- **The tip**, beside Size: Round, or a brush made in [Brush Designer](brush-designer). A brush tip shows **Spacing** and greys Softness.
+- **The tip**, beside Size: Round, or a brush made in [Brush Designer](brush-designer). A brush tip greys Softness.
+- **Spacing**: how far apart the brush's dabs fall, 1 to 200% of its size. Low is one smooth mark; high is separate stamps.
+- **Dynamics**: **Flow**, how much each dab adds, and what changes from dab to dab: **Size jitter**, **Scatter** (to either side of the stroke), **Flow jitter**, and for a brush tip **Angle**, **Angle jitter** and **Follow stroke**. All off to start; **Reset** puts them back.
 - **Softness**: how gently the edge of the brush fades.
 - **Strength**: how strong the grain is.
 

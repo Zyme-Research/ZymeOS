@@ -15,9 +15,11 @@ mod gpu;
 mod logger;
 mod overlay;
 mod perf;
+mod quality;
 mod session;
 mod shot;
 mod store;
+mod upscale;
 mod window;
 mod zyme;
 
@@ -44,24 +46,40 @@ fn main() {
         Command::Window => {
             // A named folder is the port's own (and its room the one the
             // JavaScript build uses); none is Zyme's, the io.json input.
-            let (source, default_state): (Arc<dyn PictureSource>, PathBuf) = match &args.folder {
+            // The source is made for a Quality level's full-size copies, and
+            // again when the level changes ([309]).
+            let cache = args.cache.clone();
+            let (source, default_state): (window::MakeSource, PathBuf) = match &args.folder {
                 Some(folder) => {
                     eprintln!("[gallery] pictures from {}", folder.display());
                     let folder = session::resolve_folder(Some(folder));
                     (
-                        Arc::new(folder::FolderSource::new(folder, args.cache.clone())),
+                        Box::new(move |full_edge| -> Arc<dyn PictureSource> {
+                            Arc::new(folder::FolderSource::new(
+                                folder.clone(),
+                                cache.clone(),
+                                full_edge,
+                            ))
+                        }),
                         PathBuf::from(args::DEFAULT_STATE),
                     )
                 }
                 None => (
-                    Arc::new(zyme::ZymeSource::user(args.cache.clone())),
+                    Box::new(move |full_edge| -> Arc<dyn PictureSource> {
+                        Arc::new(zyme::ZymeSource::user(cache.clone(), full_edge))
+                    }),
                     zyme::state().unwrap_or_else(|| PathBuf::from(args::DEFAULT_STATE)),
                 ),
             };
             // View-only has no saved state; arranging uses the named file or
             // the default above.
             let state = (!args.view_only).then(|| args.state.clone().unwrap_or(default_state));
-            window::run(args.size, source, state, args.msaa)
+            window::run(
+                args.size,
+                window::Room { source, state },
+                quality::Chooser::user(args.quality),
+                args.msaa,
+            )
         }
         Command::Screenshot { out, pose } => shot::screenshot(out, *pose, &args),
         Command::Compare { a, b } => shot::compare(a, b),

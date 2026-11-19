@@ -190,3 +190,27 @@ fn every_shipped_page_reads_whole() {
         }
     }
 }
+
+/// The window stops at its minimum size and nothing is cut off there
+/// (`core/app-feel.md` §3.15): with no entries, with an entry that isn't
+/// there, and with every shipped page open under the whole list.
+#[test]
+fn nothing_is_cut_off_at_the_minimum_size() {
+    let (app, docs) = window(Vec::new());
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    docs.borrow().open(&app, "z/no-such-tool with a very long name that runs on past the page's width");
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    drop(app);
+
+    let entries = library::read(&zyme_app::docs::roots());
+    let ids: Vec<String> = entries.iter().map(|entry| entry.id.clone()).collect();
+    assert!(ids.len() > 20, "the shipped pages: {}", ids.len());
+    let app = App::new().expect("window");
+    let docs = Docs::new(entries);
+    wire(&app, &docs);
+    for id in ids {
+        docs.borrow().open(&app, &id);
+        assert_eq!(app.get_current(), id.as_str());
+        zyme_app::testing::assert_fits_at_minimum(&app);
+    }
+}

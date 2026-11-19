@@ -4,8 +4,8 @@ status: building
 priority: unranked
 constraint: other
 platforms: linux, mac, windows
-connects: [file-format, io-config, thumbnails, app-template, shell, look, drag-and-drop, docs]
-updated: 2026-11-17
+connects: [file-format, io-config, thumbnails, app-template, shell, look, drag-and-drop, docs, orb]
+updated: 2026-11-18
 ---
 
 # Files
@@ -32,8 +32,11 @@ updated: 2026-11-17
 - **`Zyme` (`~/Zyme`) heads the places**, above Home; browsing with no path opens on it. The desktop's launcher opens Files on `~/Zyme`.
 - **No `xdg-utils` in the core.** Opening a file goes through Files' own freedesktop lookup (#184): the person's `mimeapps.list`, then the session's `zyme-mimeapps.list`. *The ISO has no `xdg-utils`, and `xdg-open` would find nothing there.*
 - **Pictures open in Look** (#172, [111]) on a double-click or Enter; Space keeps the large view, the quick look.
+- **The window stops at a minimum worked out from what it shows** ([300], #517; `core/app-feel.md` §3.15): no `min-width` or `min-height` is set on it, so the layouts' own count, and nothing is cut off at it. Each pane has its own narrowest (`Pane.narrowest`): the list's lanes (icon, size, modified, kind, 8 px spacings, padding) and 96 px for the name, or 160 px for the grid; the trash's and a tag view's wider lane makes its list wider. The sidebar (200 px) and the inspector (280 px) add theirs when shown. Above the minimum the lists, the grid, the sidebar and the inspector scroll; the inspector's Pull stays at its foot. At 100% in a test (Slint's testing backend, the fonts not the real ones): **627 × 252** for one pane in the list, and for each picker (file, folder, save, with "Replace it?" asked); 569 × 245 in the grid, where the toolbar is what counts; two panes **1054** wide, with the inspector **1335**; the trash **775**, **1350** split. A new-folder or rename prompt adds 45 px to the height. The test (`nothing_is_cut_off_at_the_minimum_size`) runs `zyme_app::testing::assert_fits_at_minimum` in each shape. *Known limit: trixie's Wayfire 0.9 does not yet hold a window at its minimum (#539), so on Linux this is the toolkit's half.*
 - **It runs on Slint's Qt backend**, as every app does since #176, so drags leave the window and arrive from other programs (`core/drag-and-drop.md`).
-- **"Show documentation" on Zyme's own kinds of file** ([266], #447; the author's ruling of 16 November 2026, `apps/docs.md`): a `.zyme` piece, a Viz board, a `.zb` brush, a folder that is some app's input or output, and a cutout library. Last in the right-click menu, under a line, labelled exactly so, in Files and on the desktop alike; it opens Docs at the kind's entry under `files/` (`piece`, `board`, `brush`, `input-output-folders`, `cutout-library`), which Files ships. Anything else doesn't offer it.
+- **"Open in Orb"** ([306], #525): the folder menu (a right-click on anything in an open folder, or on its empty background) offers it under Add to Places, and it starts Orb, the experimental voronoi viewer (`apps/orb.md`), on the folder shown: `zyme-orb FOLDER`, whatever is selected. **Only where Orb is installed**, which Files learns as the start menu does, from Orb's `.desktop` file (`zyme_io::installed`), looked for once as the window opens; so installing Orb shows it in the next Files window, and an image without Orb has the menu it always had. Not in a picker, the trash or a tag's view, where no one folder is shown. Files' own views are unchanged. *An experiment's hook: it goes if Orb does.*
+- **"Show documentation" on every folder too** ([297], #514): a folder that is none of Zyme's kinds offers it as well, opening `files/file-manager`, the file manager's page (what a folder is here, moving around, the sidebar, list and grid, new folder, rename, copy, move, trash). In Files it is on a folder's menu, a single selected folder, and the empty background of an open folder; on the desktop, on a folder icon. Several selected things still offer nothing; ordinary files are unchanged. A folder of Zyme's own kind keeps its kind's entry. `zyme_filing::kinds::docs` gives the fallback (`FOLDER`), so both sides agree.
+- **"Show documentation" on Zyme's own kinds of file** ([266], #447; the author's ruling of 16 November 2026, `apps/docs.md`): a `.zyme` piece, a Viz board, a `.zb` brush, a folder that is some app's input or output, and a cutout library. Last in the right-click menu, under a line, labelled exactly so, in Files and on the desktop alike; it opens Docs at the kind's entry under `files/` (`piece`, `board`, `brush`, `input-output-folders`, `cutout-library`), which Files ships. Anything else but an ordinary folder ([297]) doesn't offer it.
 
 ## 3. Leaning
 
@@ -98,6 +101,7 @@ updated: 2026-11-17
 - **Input and output.** `in`/`out` badges on folders that are some app's input or output in `io.json`; **Use as input/output for ▸** in the menu and as inspector buttons, writing one field through `zyme_io::Watch::set`; ELSEWHERE lists `io.json` folders outside `~/Zyme`, so every app's default output (`~/Promise`, `~/Z`, in Home since [241]) is there with its `out` badge, as are the Home listing's rows for them.
 - **Editable places.** PLACES, ELSEWHERE and TAGS fold; Add to Places, Remove from Places, Restore default places; places drag into order; a gone place shows muted.
 - **Split view** (F3): two panes, each with its own folder, history, selection, sort and view; Tab switches; a drag into the other pane moves there.
+- **Open in Orb** ([306]): where Orb is installed, the folder menu opens the folder shown in it. A failure to start Orb says so on the status line.
 - **Show documentation** ([266]): right-click a piece, a board, a brush, an input or output folder or a cutout library (or empty space in one of those folders) and the menu ends with it; Docs opens at `files/<kind>`. A failure to start Docs says so on the status line.
 - **Drives** (§3b): DRIVES lists the drives plugged in, mounted by the session as they arrive (internal disks on a click), with Eject; a read-only one marked, with Make writable for a freshly made one; in the pickers too. Linux only for now.
 
@@ -117,6 +121,8 @@ updated: 2026-11-17
 - The hidden-files button removed; Ctrl+H alone ([161], #268).
 - Drives: DRIVES, Eject, mounting on arrival in the session ([192], #324, 0.24.0). Checked by tests; not yet in the VM with a `usb-storage` disk.
 - Drives: nothing changed by plugging one in; read-only marked, Make writable in its menu ([211], #352, 0.25.0). Checked by tests with a stand-in for udisks and `sudo`; not yet with a real ext4 drive.
+- Open in Orb, only where Orb is installed ([306], #525, 0.30.0). Checked headless; Orb not started from it by hand yet.
+- Show documentation on every folder, the `files/file-manager` page ([297], #514, 0.29.0). Checked headless.
 - Show documentation on Zyme's kinds of file, five `files/` pages, `zyme_filing::kinds` shared with the desktop ([266], #447, 0.27.0). Checked headless; not yet seen on a booted image.
 - Measured: 5000 pictures on Qt offscreen, release, no frame over 33 ms scrolling top to bottom (median tick 0.36 ms at size 120, 1.9 ms at size 64).
 
@@ -129,4 +135,5 @@ updated: 2026-11-17
 - **look:** opens pictures in Look with the order.
 - **app-template:** the pickers behind `zyme_app::pick_file`, `pick_folder` and `save_file`.
 - **drag-and-drop:** the first app on Qt; `core/drag-and-drop.md`.
+- **orb:** where it's installed, the folder menu opens the folder shown in Orb (`apps/orb.md`).
 - **docs:** ships the `files/` group (Files' own page and one per kind of file), opened by "Show documentation" here and on the desktop (`apps/docs.md`).

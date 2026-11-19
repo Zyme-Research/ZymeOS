@@ -1,0 +1,64 @@
+// The right-click menu of an app in the start menu and of a pin on the
+// taskbar ([307]): "Pin to taskbar", or "Unpin from taskbar" for an app
+// that is pinned, and "Show documentation" last under its line where there
+// is an entry to open. The shared ZMenu underneath, so ZDocsMenu's overlay
+// rules: place it last, filling the window (or the part of it that takes
+// input), and call `open` with the pointer in window coordinates.
+//
+// `close-on-leave` closes it when the pointer leaves it, as ZDocsMenu's
+// does, for the taskbar's own surface, which gets no keyboard and hears no
+// press on another surface.
+import { ZDocs, ZMenu } from "@zyme/controls.slint";
+
+export component PinMenu inherits Rectangle {
+    in property <bool> close-on-leave;
+    out property <bool> is-open: menu.is-open;
+    // What it was opened for: the app's id, whether it's pinned now, and
+    // its documentation entry ("" for none).
+    out property <string> app;
+    out property <bool> pinned;
+    out property <string> entry;
+    // The item chosen: pin the app (true) or unpin it.
+    callback toggled(app: string, pinned: bool);
+    callback show(entry: string);
+    callback closed();
+
+    public function open(app: string, pinned: bool, entry: string, x: length, y: length) {
+        root.app = app;
+        root.pinned = pinned;
+        root.entry = entry;
+        menu.open(x, y);
+    }
+
+    public function close() {
+        menu.close();
+    }
+
+    // Enabled only while open, so it never takes a press from what's under.
+    leave := TouchArea {
+        enabled: root.close-on-leave && menu.is-open;
+        changed has-hover => {
+            if !self.has-hover && menu.is-open {
+                menu.close();
+            }
+        }
+
+        menu := ZMenu {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            items: root.entry != ""
+                ? [{ id: "pin", label: root.pinned ? "Unpin from taskbar" : "Pin to taskbar", enabled: true }, ZDocs.line, ZDocs.item]
+                : [{ id: "pin", label: root.pinned ? "Unpin from taskbar" : "Pin to taskbar", enabled: true }];
+            closed => { root.closed(); }
+            chosen(id) => {
+                if id == ZDocs.id {
+                    root.show(root.entry);
+                } else if id == "pin" {
+                    root.toggled(root.app, !root.pinned);
+                }
+            }
+        }
+    }
+}

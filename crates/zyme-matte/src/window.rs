@@ -519,4 +519,41 @@ mod tests {
         assert_eq!((app.get_count(), w.tiles.row_count()), (0, 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// The window stops at its minimum size and nothing is cut off there
+    /// (`core/app-feel.md` §3.15): empty, with Settings open, exporting to
+    /// a library, and with more tiles than the grid holds.
+    #[test]
+    fn nothing_is_cut_off_at_the_minimum_size() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        let (jobs, _queue) = mpsc::channel();
+        let (looks, _looking) = mpsc::channel();
+        let tiles = Rc::new(VecModel::<Tile>::default());
+        app.set_tiles(ModelRc::from(Rc::clone(&tiles)));
+        let mut w = Window { review: Review::new(None), looks, jobs, tiles, shown: Vec::new() };
+        show(&app, &mut w);
+        zyme_app::testing::assert_fits_at_minimum(&app);
+        app.set_settings_open(true);
+        zyme_app::testing::assert_fits_at_minimum(&app);
+        app.set_settings_open(false);
+
+        let dir = std::env::temp_dir().join(format!("zyme-matte-minimum-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let picture = RgbaImage::from_pixel(40, 30, image::Rgba([200, 20, 20, 255]));
+        let paths: Vec<_> = (0..14)
+            .map(|index| dir.join(format!("a picture with a long name that runs past its tile {index}.png")))
+            .collect();
+        for path in &paths {
+            picture.save(path).expect("a picture");
+        }
+        w.review.add(&paths);
+        w.review.status = "Exported 14 cutouts into a folder with a very long name, and then some more to say".into();
+        show(&app, &mut w);
+        app.set_to_library(true);
+        zyme_app::testing::assert_fits_at_minimum(&app);
+        app.set_settings_open(true);
+        zyme_app::testing::assert_fits_at_minimum(&app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

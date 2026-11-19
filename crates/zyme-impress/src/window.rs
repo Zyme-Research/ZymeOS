@@ -2,8 +2,11 @@
 //! from a thread of their own (a [`Finder`] blocks while it listens); the
 //! join and the table's events are picked up on a tick, so the window never
 //! waits on the network. The building's canvas ([279]) is Z's, put on
-//! screen by `canvas_glue!` as Z and Promise put theirs; the showing and the
-//! results ([280]) are drawn from `showing`.
+//! screen by `canvas_glue!` as Z and Promise put theirs, and its tools,
+//! buttons, dials and menus are whatever the round's toolset has ([290],
+//! `bench`): the window draws those lists and hands back a command's id or
+//! a dial's value. The showing and the results ([280]) are drawn from
+//! `showing`.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -12,19 +15,20 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
-use zyme_canvas::Arrange;
-use zyme_canvas::keys::CanvasKey;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use slint::{ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use zyme_impress::find::{Finder, Round};
-use zyme_impress::wire::Stage;
+use zyme_impress::wire::{Stage, Toolset};
 use zyme_io::{AppIo, Config};
 
-use crate::building::{self, Action, Tool};
+use crate::bench;
+use crate::building::{self, Action};
 use crate::game::{self, Game};
 use crate::showing;
 use crate::{
-    App, Bounds, CanvasState, KeyPress, LayerRow, Loose, Node, PictureTile, ResultRow, RoundRow, Screen, SeatRow,
-    TallyRow, Theme,
+    App, Bounds, ButtonRow, CanvasState, DialRow, KeyPress, LayerRow, Loose, Node, PictureTile, ResultRow, RoundRow,
+    Screen, SeatRow, TallyRow, Theme, ZFlyoutItem, ZMenuBarMenu, ZMenuItem,
 };
 
 // `redraw`, `show_camera`, `show_grips`, `ask_frame`, `wire_canvas` and the
@@ -78,7 +82,7 @@ fn pretty(path: &Path) -> String {
 /// Where the round is, for the lobby, once one has started: for a player
 /// waiting for the next round (who watches the showing, then comes back
 /// here if they joined after it).
-fn round_line(game: &Game) -> String {
+pub fn round_line(game: &Game) -> String {
     let Some(seated) = &game.seated else { return String::new() };
     let view = &seated.view;
     let theme = view.theme.as_deref().map(|t| format!(" · “{t}”")).unwrap_or_default();
@@ -203,9 +207,95 @@ fn picture(pixels: &image::RgbaImage) -> slint::Image {
     slint::Image::from_rgba8(buffer)
 }
 
-/// The building's panels: the round, the theme, the clock, the strip, the
-/// layers, the tool, and who is still working. The canvas itself is
-/// `show_canvas`'s.
+/// `rows` into the list the window has, a row at a time where it differs:
+/// a list of the same length keeps its elements, so a slider being dragged
+/// isn't remade under the pointer.
+fn sync<T: Clone + PartialEq + 'static>(shown: ModelRc<T>, rows: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
+    if shown.row_count() != rows.len() {
+        set(ModelRc::new(VecModel::from(rows)));
+        return;
+    }
+    for (at, row) in rows.into_iter().enumerate() {
+        if shown.row_data(at).as_ref() != Some(&row) {
+            shown.set_row_data(at, row);
+        }
+    }
+}
+
+/// The toolset's buttons as the window takes them.
+fn buttons(buttons: Vec<bench::Button>) -> Vec<ButtonRow> {
+    buttons
+        .into_iter()
+        .map(|button| {
+            let choices: Vec<ZFlyoutItem> = button
+                .choices
+                .into_iter()
+                .map(|choice| ZFlyoutItem {
+                    id: choice.id.into(),
+                    glyph: choice.glyph.into(),
+                    name: choice.name.into(),
+                    key: SharedString::new(),
+                    active: choice.active,
+                })
+                .collect();
+            let choices = if choices.is_empty() { ModelRc::default() } else { ModelRc::new(VecModel::from(choices)) };
+            ButtonRow { id: button.id.into(), label: button.label.into(), active: button.active, choices }
+        })
+        .collect()
+}
+
+/// The toolset's dials as the window takes them.
+fn dials(dials: Vec<bench::Dial>) -> Vec<DialRow> {
+    dials
+        .into_iter()
+        .map(|dial| DialRow {
+            id: dial.id.into(),
+            label: dial.label.into(),
+            value: dial.value,
+            low: dial.min,
+            high: dial.max,
+            jog: dial.jog,
+        })
+        .collect()
+}
+
+/// The building's menu bar, remade only when what it says changed (a menu
+/// remade while it's open would lose its place).
+fn show_menus(app: &App, game: &Game) {
+    let menus = game.menus();
+    let mut hasher = DefaultHasher::new();
+    menus.hash(&mut hasher);
+    let stamp = (hasher.finish() & 0x7fff_ffff) as i32;
+    if app.get_menus_stamp() == stamp {
+        return;
+    }
+    app.set_menus_stamp(stamp);
+    let menus: Vec<ZMenuBarMenu> = menus
+        .into_iter()
+        .map(|menu| {
+            let items: Vec<ZMenuItem> = menu
+                .items
+                .into_iter()
+                .map(|item| ZMenuItem {
+                    id: item.id.into(),
+                    label: item.label.into(),
+                    shortcut: item.shortcut.into(),
+                    enabled: true,
+                    separator: item.id.is_empty(),
+                    checkable: item.checked.is_some(),
+                    checked: item.checked == Some(true),
+                    submenu: ModelRc::default(),
+                })
+                .collect();
+            ZMenuBarMenu { title: menu.title.into(), items: ModelRc::new(VecModel::from(items)) }
+        })
+        .collect();
+    app.set_menus(ModelRc::new(VecModel::from(menus)));
+}
+
+/// The building's panels: the round, its toolset, the theme, the clock,
+/// the strip, the layers, the toolset's tools, buttons, dials and menus,
+/// and who is still working. The canvas itself is `show_canvas`'s.
 fn show_building(app: &App, game: &Game) {
     let Some(seated) = &game.seated else { return };
     let view = &seated.view;
@@ -225,18 +315,29 @@ fn show_building(app: &App, game: &Game) {
             .collect()
     });
     app.set_pictures_dealt(ModelRc::new(VecModel::from(tiles)));
-    let piece = &game.canvas.piece;
-    let current = piece.current();
-    let layers: Vec<LayerRow> = piece
-        .doc
-        .layers
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(at, layer)| LayerRow { name: layer.props.name.as_str().into(), current: Some(at) == current })
+    let layers: Vec<LayerRow> = game
+        .layer_rows()
+        .into_iter()
+        .map(|row| LayerRow {
+            name: row.name.into(),
+            current: row.current,
+            selected: row.selected,
+            visible: row.visible,
+            mask: row.mask,
+            on_mask: row.on_mask,
+        })
         .collect();
-    app.set_layers(ModelRc::new(VecModel::from(layers)));
-    app.set_tool(game.canvas.tool().index());
+    sync(app.get_layers(), layers, |rows| app.set_layers(rows));
+    let toolset = game.bench.toolset;
+    app.set_round_toolset(format!("{} TOOLS", toolset.name().to_uppercase()).into());
+    app.set_layer_chips(toolset == Toolset::Full);
+    sync(app.get_tool_buttons(), buttons(game.tool_buttons()), |rows| app.set_tool_buttons(rows));
+    sync(app.get_option_buttons(), buttons(game.option_buttons()), |rows| app.set_option_buttons(rows));
+    sync(app.get_layer_buttons(), buttons(game.layer_buttons()), |rows| app.set_layer_buttons(rows));
+    sync(app.get_tool_dials(), dials(game.tool_dials()), |rows| app.set_tool_dials(rows));
+    sync(app.get_layer_dials(), dials(game.layer_dials()), |rows| app.set_layer_dials(rows));
+    app.set_layer_title(game.layer_title().into());
+    show_menus(app, game);
     app.set_can_build(game.can_build());
     app.set_handed_in(game.handed_in());
     app.set_working(game.still_working().join(", ").into());
@@ -249,6 +350,11 @@ fn show_canvas(app: &App, game: &mut Game) {
     show_grips(app, &game.canvas);
     show_tool(app, &game.canvas);
     show_size(app, &game.canvas);
+    // Mirror's guide, while Full's Mirror is on.
+    let (vertical, horizontal) = game.canvas.mirror_guide();
+    let state = app.global::<CanvasState>();
+    state.set_mirror_vertical(vertical);
+    state.set_mirror_horizontal(horizontal);
 }
 
 fn show_lobby(app: &App, game: &Game) {
@@ -290,8 +396,16 @@ fn show_lobby(app: &App, game: &Game) {
     app.set_round_line(round_line(game).into());
 }
 
-/// The settings panel's folders.
+/// The settings panel's folders, the theme prompt, and the host's toolset
+/// (the lobby's chooser too).
 fn show_folders(app: &App, game: &Game) {
+    app.set_prompts_on(game.prompts);
+    if app.get_toolsets().row_count() == 0 {
+        let names: Vec<SharedString> = Toolset::ALL.iter().map(|toolset| toolset.name().into()).collect();
+        app.set_toolsets(ModelRc::new(VecModel::from(names)));
+    }
+    app.set_toolset(Toolset::ALL.iter().position(|&each| each == game.toolset).map_or(0, |at| at as i32));
+    app.set_toolset_line(game.toolset.line().into());
     let Some(io) = &game.io else {
         app.set_input_folder("no home folder".into());
         app.set_output_folder("no home folder".into());
@@ -359,30 +473,20 @@ fn build<T: 'static>(app: &App, shared: &Shared, act: fn(&mut Game, T) -> bool) 
     }
 }
 
-/// `build` for a callback with nothing to say.
-fn build_bare(app: &App, shared: &Shared, act: fn(&mut Game) -> bool) -> impl Fn() + 'static {
-    let (weak, shared) = (app.as_weak(), Rc::clone(shared));
-    move || {
-        let Some(app) = weak.upgrade() else { return };
-        let Ok(mut game) = shared.try_borrow_mut() else { return };
-        if game.can_build() && act(&mut game) {
-            show_canvas(&app, &mut game);
-        }
-        show(&app, &game);
-    }
-}
-
 /// A key's action on the building screen. True if it changed the canvas.
 fn act(game: &mut Game, action: Action) -> bool {
     match action {
-        Action::Canvas(key) => game.canvas.key(key),
-        Action::Tool(tool) => game.canvas.choose_tool(tool),
-        Action::Delete => game.canvas.delete_layers(),
+        Action::Canvas(key) => {
+            let done = game.canvas.key(key);
+            game.settle();
+            done
+        }
+        Action::Command(id) => game.command(id),
     }
 }
 
 /// Wires the building: the canvas's presses and keys, the strip, the
-/// tools, the layers and Done.
+/// toolset's commands and dials, the layers and Done.
 fn wire_building(app: &App, shared: &Shared) {
     let state = app.global::<CanvasState>();
     {
@@ -393,8 +497,9 @@ fn wire_building(app: &App, shared: &Shared) {
             if !game.can_build() {
                 return;
             }
-            game.canvas.pointer_down(x, y, control);
+            game.press(x, y, control);
             show_canvas(&app, &mut game);
+            show(&app, &game);
         });
     }
     {
@@ -404,6 +509,7 @@ fn wire_building(app: &App, shared: &Shared) {
             let Ok(mut game) = shared.try_borrow_mut() else { return };
             // A press ends even if the clock ran out under it.
             game.canvas.pointer_up();
+            game.settle();
             show_canvas(&app, &mut game);
             show(&app, &game);
         });
@@ -435,9 +541,18 @@ fn wire_building(app: &App, shared: &Shared) {
             let mut press = key_press(press);
             // Shift is the canvas's own, never Slint's.
             press.shift = game.canvas.shift.held();
+            let canvas = &game.canvas;
             let context = building::Context {
-                pressing: game.canvas.pressing(),
-                brush: zyme_canvas::Tool::kind(game.canvas.tool()).is_brush(),
+                toolset: game.bench.toolset,
+                pressing: canvas.pressing(),
+                sized: canvas.tool().sized(),
+                tracing: canvas.tracing(),
+                anchoring: canvas.anchoring(),
+                placed: canvas.placed(),
+                selected: canvas.selection().is_some(),
+                on_mask: canvas.piece.on_mask(),
+                sheet: game.bench.sheet.is_some(),
+                pushing: game.pushing(),
             };
             let Some(action) = building::dispatch(&press, &context) else { return false };
             if act(&mut game, action) {
@@ -450,21 +565,42 @@ fn wire_building(app: &App, shared: &Shared) {
         });
     }
     app.on_place(build(app, shared, |game, index: i32| usize::try_from(index).is_ok_and(|index| game.place(index))));
-    app.on_choose_tool(build(app, shared, |game, index: i32| {
-        Tool::from_index(index).is_some_and(|tool| game.canvas.choose_tool(tool))
-    }));
-    app.on_pick_layer(build(app, shared, |game, row: i32| {
-        // The rows are top first; the stack bottom first.
-        let count = game.canvas.piece.doc.layers.len();
-        let Some(index) = usize::try_from(row).ok().and_then(|row| count.checked_sub(row + 1)) else { return false };
-        game.canvas.piece.choose(index);
+    // A tool, a button or a menu item, by its id: the toolset's to take or
+    // refuse (`bench::has`). The canvas is drawn afresh either way, since a
+    // command that can't act may still have let a drag land.
+    app.on_command(build(app, shared, |game, id: SharedString| {
+        game.command(&id);
         true
     }));
-    app.on_layer_up(build_bare(app, shared, |game| game.canvas.key(CanvasKey::Arrange(Arrange::Up))));
-    app.on_layer_down(build_bare(app, shared, |game| game.canvas.key(CanvasKey::Arrange(Arrange::Down))));
-    app.on_delete_layer(build_bare(app, shared, |game| game.canvas.delete_layers()));
-    app.on_undo(build_bare(app, shared, |game| game.canvas.undo()));
-    app.on_redo(build_bare(app, shared, |game| game.canvas.redo()));
+    {
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        app.on_dial(move |id, value| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(mut game) = shared.try_borrow_mut() else { return };
+            if game.can_build() && game.dial(&id, value) {
+                show_canvas(&app, &mut game);
+            }
+            show(&app, &game);
+        });
+    }
+    app.on_dial_released(build(app, shared, |game, id: SharedString| game.dial_released(&id)));
+    {
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        app.on_pick_layer(move |row, command| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(mut game) = shared.try_borrow_mut() else { return };
+            if game.can_build() && usize::try_from(row).is_ok_and(|row| game.pick_row(row, command)) {
+                show_canvas(&app, &mut game);
+            }
+            show(&app, &game);
+        });
+    }
+    app.on_toggle_layer(build(app, shared, |game, row: i32| {
+        usize::try_from(row).is_ok_and(|row| game.toggle_row(row))
+    }));
+    app.on_target_layer(build(app, shared, |game, row: i32| {
+        usize::try_from(row).is_ok_and(|row| game.target_row(row))
+    }));
     app.on_hand_in(on(app, shared, Game::done));
 }
 
@@ -521,6 +657,22 @@ pub fn wire(app: &App, shared: &Shared) {
     }
     app.on_leave(on(app, shared, Game::leave));
     wire_building(app, shared);
+    app.on_toggle_prompts(on(app, shared, |game| game.set_prompts(!game.prompts)));
+    app.on_choose_toolset(change(app, shared, |game, index: i32| {
+        if let Some(&toolset) = usize::try_from(index).ok().and_then(|index| Toolset::ALL.get(index)) {
+            game.set_toolset(toolset);
+        }
+    }));
+    // The prompts file, handed to its default app (Write, as any text file
+    // opened from Files: `zyme_filing::opener`).
+    app.on_open_prompts(on(app, shared, |game| {
+        if let Some(file) = game.prompts_file() {
+            match zyme_filing::opener::open(&file) {
+                Ok(()) => game.status.clear(),
+                Err(e) => game.status = format!("Couldn't open {}: {e}", pretty(&file)),
+            }
+        }
+    }));
     {
         let (weak, shared) = (app.as_weak(), Rc::clone(shared));
         app.on_choose_input(move || {

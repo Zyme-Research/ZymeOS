@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gallery_core::{Input, MemoryStore, PictureSource};
-use gallery_render::{RenderOptions, Renderer};
+use gallery_render::Renderer;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
@@ -32,7 +32,9 @@ use crate::assets;
 use crate::capture::{self, Offscreen};
 use crate::folder::FolderSource;
 use crate::gpu::Gpu;
+use crate::quality::{self, Bundle};
 use crate::session::Session;
+use crate::upscale::{self, Upscale};
 
 /// The fixed simulated time per frame, seconds.
 const STEP: f32 = 1.0 / 60.0;
@@ -124,8 +126,14 @@ fn summary(label: &str, samples: &[f32]) -> String {
 struct Run {
     session: Session,
     renderer: Renderer,
+    /// The render scale's pass; `None` at full size.
+    upscale: Option<Upscale>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
     size: (u32, u32),
-    msaa: u32,
+    /// The Quality level measured, as it's reported, and what it comes to.
+    quality: String,
+    bundle: Bundle,
     frames: u32,
     done: u32,
     /// Wall time between finished frames, milliseconds.
@@ -149,10 +157,16 @@ impl Run {
         args: &Args,
         frames: u32,
         size: (u32, u32),
+        adapter: &wgpu::AdapterInfo,
     ) -> Result<Self, String> {
         let folder = args.folder.clone().ok_or("--bench needs a FOLDER")?;
-        let source: Arc<dyn PictureSource> =
-            Arc::new(FolderSource::new(folder, args.cache.clone()));
+        let (choice, level) = quality::for_command(args.quality, adapter);
+        let bundle = quality::bundle(level).with_samples(args.msaa);
+        let source: Arc<dyn PictureSource> = Arc::new(FolderSource::new(
+            folder,
+            args.cache.clone(),
+            bundle.full_edge,
+        ));
         // The benchmark never touches a state file: every run starts from the
         // same fresh piles (or the same wall slots, view-only).
         let session = if args.view_only {
@@ -166,15 +180,19 @@ impl Run {
             format,
             session.gallery.level(),
             &assets::LEVEL_MAPS,
-            RenderOptions { samples: args.msaa },
+            bundle.options(),
         )
         .map_err(|err| err.to_string())?;
         session.attach(&mut renderer);
         let mut run = Self {
             session,
             renderer,
+            upscale: Upscale::new(device, format, bundle.scale),
+            device: device.clone(),
+            queue: queue.clone(),
             size,
-            msaa: args.msaa,
+            quality: quality::label(choice, level),
+            bundle,
             frames,
             done: 0,
             frame_ms: Vec::with_capacity(frames as usize),
@@ -226,10 +244,12 @@ impl Run {
         self.work_started = start;
         self.session.frame(&input, STEP, &mut self.renderer);
         let stepped = Instant::now();
-        let info = self.renderer.render(
+        let info = upscale::render(
+            self.upscale.as_mut(),
+            (&self.device, &self.queue),
+            &mut self.renderer,
             view,
-            self.size.0,
-            self.size.1,
+            self.size,
             &self.session.gallery.scene(),
         );
         let drawn = Instant::now();
@@ -264,7 +284,7 @@ impl Run {
             Present::Offscreen => "render to texture, wait for the GPU",
         };
         println!(
-            "bench: {} pictures ({}), {}x{}, {}",
+            "bench: {} pictures ({}), {}x{}, quality {} ({})",
             self.session.gallery.canvases().len(),
             if self.session.gallery.is_view_only() {
                 "view-only, hung"
@@ -273,7 +293,8 @@ impl Run {
             },
             self.size.0,
             self.size.1,
-            if self.msaa == 4 { "4x MSAA" } else { "no MSAA" },
+            self.quality,
+            self.bundle.describe(),
         );
         println!(
             "gpu:   {} — {:?} ({})",
@@ -317,6 +338,7 @@ fn run_offscreen(args: &Args, present: Present, frames: u32) -> Result<(), Strin
         args,
         frames,
         args.size,
+        &target.adapter_info,
     )?;
     let mut pixels = Vec::new();
     while !run.finished() {
@@ -373,6 +395,7 @@ impl DirectApp<'_> {
             self.args,
             self.frames,
             gpu.size(),
+            &gpu.adapter_info,
         )?;
         Ok(Direct { window, gpu, run })
     }

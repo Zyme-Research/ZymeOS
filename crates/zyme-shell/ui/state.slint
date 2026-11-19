@@ -1,7 +1,7 @@
 // The shell's state, owned by Rust. Every surface (the one window, or each
 // layer-shell panel) holds its own copy of this global; Rust keeps them all
 // in step, so the start menu can live on one surface and its button on another.
-import { AppEntry, DesktopItem, Theme } from "theme.slint";
+import { AppEntry, DesktopItem, OpenWindow, TaskItem, Theme } from "theme.slint";
 
 export global ShellState {
     // The wallpaper (Settings ▸ Background): `wallpaper` (a picture Rust
@@ -19,6 +19,12 @@ export global ShellState {
     // The bars' ground's opacity, 0.5 to 1, solid until Settings'
     // TRANSPARENCY says otherwise ([243]).
     in property <float> bars-opacity: 1;
+    // The bars as frosted glass ([304], Settings' Bars Blur with the bars
+    // less than solid): the wallpaper's strip under the top bar and under
+    // the taskbar, blurred once by Rust and opaque, which each bar draws
+    // under its ground. None: the ground alone, as [243] has it.
+    in property <image> bar-frost;
+    in property <image> taskbar-frost;
     in property <string> clock;
     // The battery beside the clock (the Linux session, a machine with a
     // battery, [200]): its level from 0 to 100, whether it's charging, and
@@ -27,10 +33,22 @@ export global ShellState {
     in property <int> battery-percent;
     in property <bool> battery-charging;
     in property <bool> battery-low;
-    // Apps with open windows, in order of appearance. Nothing is pinned.
-    in property <[AppEntry]> running;
-    // The id of the app holding keyboard focus.
-    in property <string> focused;
+    // The taskbar's cells ([307]): the pinned apps that are installed, in
+    // the order pinned, each open or not; then the apps with a window and
+    // no pin, in order of appearance, and a pinned app's further windows.
+    // Each says whether its window holds the keyboard.
+    in property <[TaskItem]> taskbar;
+    // A pin clicked: Rust raises the app's window when it has one here,
+    // and starts the app when it has none.
+    callback pin-pressed(string);
+    // "Pin to taskbar" (true) or "Unpin from taskbar" (false) chosen for
+    // the app with this id: Rust writes `settings.json`'s `taskbar` area,
+    // and the cells and the start menu's list follow.
+    callback set-pinned(string, bool);
+    // The session's taskbar surface opened (true) or closed a pin's menu,
+    // which is taller than the bar: Rust lets the whole surface take input
+    // while it's open (`panels.rs`).
+    callback taskbar-menu(bool);
     // The current workspace (from 1) and which of the five hold a window,
     // as the compositor reports them (the Linux session's Wayfire). With no
     // compositor to ask (the window shape, the contained world) it's 1 and
@@ -144,8 +162,9 @@ export global ShellState {
     in property <string> desktop-docs;
 
     // Rust to Rust: how the compositor's window list, read on its own
-    // thread, reaches the shell's state on the UI thread.
-    callback windows-changed([AppEntry], string);
+    // thread, reaches the shell's state on the UI thread: every window to
+    // show, oldest first.
+    callback windows-changed([OpenWindow]);
     // Likewise the workspaces: the current one (from 1) and which hold a window.
     callback workspaces-changed(int, [bool]);
     // And the battery, read on its own thread: shown, percent, charging, low.

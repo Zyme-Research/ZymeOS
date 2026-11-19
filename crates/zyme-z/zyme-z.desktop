@@ -8,3 +8,5 @@ MimeType=application/x-zyme;
 X-Zyme-Glyph=Z
 X-Zyme-Input=true
 X-Zyme-Output=true
+X-Zyme-Wants-RAM=8
+X-Zyme-Needs-RAM=2

@@ -18,3 +18,12 @@ fn the_window_opens_and_shows() {
     assert!(app.window().is_visible());
     app.hide().expect("hide");
 }
+
+/// The window stops at its minimum size and nothing is cut off there
+/// (`core/app-feel.md` §3.15). Ask again in each state that shows more: a
+/// panel open, a sheet up.
+#[test]
+fn nothing_is_cut_off_at_the_minimum_size() {
+    let app = window();
+    zyme_app::testing::assert_fits_at_minimum(&app);
+}

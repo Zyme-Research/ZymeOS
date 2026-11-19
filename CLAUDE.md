@@ -56,3 +56,19 @@ Bump a crate's `Cargo.toml` version only when its behaviour or API changes in a 
 ## Code
 
 Rust, edition 2024, toolchain pinned in `rust-toolchain.toml`. Keep Clippy clean; avoid the escape hatches (scattered `clone`, `unwrap`, bloated types).
+
+## Parallel execution
+
+Read by `/execute-parallel`. Issue PRs target a `burn/…` integration branch; agents write their WORKLOG entry as the PR body only, and the orchestrator adds the entries to `WORKLOG.md` on that branch.
+
+```
+Setup: none (cargo fetches on first build); export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+Fast checks: cargo fmt --all --check && cargo clippy -p <crate> --all-targets --locked -- -D warnings
+Targeted tests: cargo test -p <crate> --locked
+Full checks: CI (.github/workflows/check.yml, on every PR)
+Hotspots: Cargo.toml, Cargo.lock (when dependencies change), crates/zyme-app, crates/zyme-canvas, build/, WORKLOG.md
+Max parallel: 3
+Dev server: not needed for verification
+```
+
+`components.md` is not a hotspot: two issues overlap on it only when they change the same row.

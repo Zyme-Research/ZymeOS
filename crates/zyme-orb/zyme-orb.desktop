@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Orb
+Comment=A folder's pictures as voronoi cells under a lens, panned without end (an experiment)
+Exec=zyme-orb
+Terminal=false
+Categories=Graphics;
+X-Zyme-Glyph=Or
+X-Zyme-Input=true

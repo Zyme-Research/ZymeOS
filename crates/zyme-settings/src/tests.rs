@@ -18,6 +18,38 @@ fn opened() -> App {
     window().expect("window")
 }
 
+/// Asks that nothing is cut off at the window's minimum size
+/// (`core/app-feel.md` §3.15), saying which state it was. It leaves the
+/// window at its minimum, so a test asks it last.
+#[track_caller]
+fn fits(app: &App, what: &str) {
+    let outside = zyme_app::testing::outside_at_minimum(app);
+    let size = zyme_app::testing::minimum_size(app);
+
+    assert!(outside.is_empty(), "{what}, at {} x {}, cuts off {outside:#?}", size.width, size.height);
+    zyme_app::testing::assert_fits_at_minimum(app);
+}
+
+/// The same with the page `id` open, as the test that filled it left it.
+#[track_caller]
+fn fits_page(app: &App, id: &str) {
+    let index = AREAS.iter().position(|(area, _)| *area == id).expect("an area here");
+    app.set_current(i32::try_from(index).expect("few areas"));
+    fits(app, id);
+}
+
+/// Every page as it opens, before anything is read into it, fits the
+/// window at its minimum size; each page's own test asks again with the
+/// page filled.
+#[test]
+fn every_page_fits_the_window_at_its_minimum_size() {
+    let app = opened();
+    for (index, (id, _)) in AREAS.iter().enumerate() {
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+        fits(&app, id);
+    }
+}
+
 #[test]
 fn the_window_opens_on_its_first_area() {
     let app = opened();
@@ -36,6 +68,7 @@ fn the_window_opens_on_its_first_area() {
             "Sound",
             "Input",
             "Windows & keys",
+            "Gallery",
             "About"
         ]
         .map(SharedString::from)
@@ -320,6 +353,7 @@ mod displays {
         app.invoke_display_keep();
         assert!(!app.get_display_pending());
         assert_eq!(stored(&scratch).outputs["HDMI-A-1"].scale, 2.0);
+        fits_page(&app, "displays");
     }
 }
 
@@ -668,6 +702,7 @@ esac
         app.invoke_choose(0);
         app.invoke_network_rescan();
         assert_eq!(jobs.borrow().len(), 1, "a read is already on its way with the join");
+        fits_page(&app, "network");
     }
 }
 
@@ -1160,6 +1195,7 @@ esac
         jobs.borrow_mut().clear();
         app.invoke_choose(area("network"));
         assert!(jobs.borrow().contains(&Job::Stop), "leaving the page stops the looking");
+        fits_page(&app, "bluetooth");
     }
 
     #[test]
@@ -1170,6 +1206,7 @@ esac
         show(&app, &page);
         assert_eq!(app.get_bt_status(), NO_ADAPTER);
         assert_eq!(app.get_bt_paired().row_count(), 0);
+        fits_page(&app, "bluetooth");
     }
 }
 
@@ -1324,6 +1361,7 @@ mod background {
         assert_eq!(scratch.stored().logo_look, LogoLook::Glass, "not a look: nothing changes");
         app.invoke_background_logo_size_chosen("small".into());
         assert_eq!(scratch.stored().drawn(GROUND).logo_look, LogoLook::Glass, "a size keeps the look");
+        fits_page(&app, "background");
     }
 
     #[test]
@@ -1348,6 +1386,7 @@ mod background {
         assert!((app.get_transparency_bars() - 50.0).abs() < f32::EPSILON);
         app.invoke_transparency_bars_chosen(100.0);
         assert_eq!(stored().bars(), 100, "solid again");
+        fits_page(&app, "background");
     }
 
     #[test]
@@ -1377,6 +1416,107 @@ mod background {
         assert_eq!(theme().get_ground().alpha(), 255, "the ground itself stays solid, for menus and pictures");
         app.invoke_transparency_windows_chosen(100.0);
         assert_eq!(theme().get_window_ground(), theme().get_ground(), "solid again");
+        fits_page(&app, "background");
+    }
+
+    #[test]
+    fn the_blur_switch_is_off_until_set_and_keeps_the_sliders() {
+        use i_slint_backend_testing::ElementHandle;
+        use zyme_settings::transparency::{self, Transparency};
+        let scratch = Scratch::new("blur");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        let stored = || -> Transparency { scratch.store().read().expect("read").area(transparency::AREA) };
+        assert!(!app.get_transparency_blur(), "nothing saved: off");
+        assert_eq!(app.get_transparency_blur_shown(), cfg!(target_os = "linux"), "the Linux session's only");
+        assert!(!scratch.store().file().exists(), "opening the page writes nothing");
+
+        app.invoke_transparency_windows_chosen(80.0);
+        app.invoke_transparency_blur_set(true);
+        assert!(app.get_transparency_blur());
+        assert_eq!((stored().blur(), stored().windows_opacity), (true, Some(80)), "beside the slider's");
+        assert_eq!(Page::new(Some(scratch.store())).transparency, stored(), "it reads back as written");
+        // What the session makes of it: Wayfire's blur plugin, loaded.
+        let base = include_str!("../../zyme-session/wayfire.ini");
+        let ini = |scratch: &Scratch| zyme_settings::wayfire::generate(base, &scratch.store().read().expect("read"));
+        assert!(ini(&scratch).contains(" vswitch blur\n"), "on: loaded after the base's plugins");
+
+        app.invoke_transparency_blur_set(false);
+        assert!(!app.get_transparency_blur());
+        assert_eq!((stored().blur(), stored().windows_opacity), (false, Some(80)));
+        assert!(!ini(&scratch).contains(" blur\n"), "off: not loaded");
+
+        // The row is there where the session is, and nowhere else.
+        let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
+        app.show().expect("show");
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+        // TRANSPARENCY is the page's last section: scrolled into view.
+        ElementHandle::find_by_element_id(&app, "App::background-scroll")
+            .next()
+            .expect("the page")
+            .scroll(0.0, -1000.0);
+        let row = |label: &str| ElementHandle::find_by_accessible_label(&app, label).next().is_some();
+        assert!(row("WINDOWS"), "the slider it sits beside");
+        assert_eq!(row("WINDOWS BLUR"), cfg!(target_os = "linux"));
+        app.hide().expect("hide");
+        fits_page(&app, "background");
+    }
+
+    #[test]
+    fn the_bars_blur_switch_is_off_until_set_and_keeps_the_rest() {
+        use i_slint_backend_testing::ElementHandle;
+        use zyme_settings::transparency::{self, Transparency};
+        let scratch = Scratch::new("bars-blur");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        let stored = || -> Transparency { scratch.store().read().expect("read").area(transparency::AREA) };
+        assert!(!app.get_transparency_bars_blur(), "nothing saved: off");
+        assert!(!scratch.store().file().exists(), "opening the page writes nothing");
+
+        app.invoke_transparency_bars_chosen(70.0);
+        app.invoke_transparency_blur_set(true);
+        app.invoke_transparency_bars_blur_set(true);
+        assert!(app.get_transparency_bars_blur());
+        assert_eq!((stored().bars_blur, stored().bars_opacity), (Some(true), Some(70)), "beside the slider's");
+        assert!(stored().bars_frosted(), "on and see-through: the shell frosts them");
+        assert!(stored().blur(), "the windows' switch is its own");
+        assert_eq!(Page::new(Some(scratch.store())).transparency, stored(), "it reads back as written");
+        assert_eq!(scratch.stored(), Background::default(), "the background is left alone");
+
+        // Solid bars: the switch stays on and does nothing.
+        app.invoke_transparency_bars_chosen(100.0);
+        assert!(app.get_transparency_bars_blur());
+        assert!(!stored().bars_frosted());
+
+        app.invoke_transparency_bars_blur_set(false);
+        assert!(!app.get_transparency_bars_blur());
+        assert_eq!(stored().bars_blur, Some(false), "written as off, not left out");
+        assert!(stored().blur(), "the windows' is kept");
+        // The blur is the shell's own: the switch loads no compositor plugin.
+        let base = include_str!("../../zyme-session/wayfire.ini");
+        app.invoke_transparency_blur_set(false);
+        app.invoke_transparency_bars_blur_set(true);
+        let ini = zyme_settings::wayfire::generate(base, &scratch.store().read().expect("read"));
+        assert!(!ini.contains(" blur\n"), "nothing of Wayfire's");
+
+        // The row is there on every platform, between the two sliders.
+        let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
+        app.show().expect("show");
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+        ElementHandle::find_by_element_id(&app, "App::background-scroll")
+            .next()
+            .expect("the page")
+            .scroll(0.0, -1000.0);
+        let top = |label: &str| {
+            ElementHandle::find_by_accessible_label(&app, label).next().map(|row| row.absolute_position().y)
+        };
+        let (bars, blur, windows) = (top("BARS"), top("BARS BLUR"), top("WINDOWS"));
+        assert!(bars.is_some() && blur.is_some() && windows.is_some(), "{bars:?} {blur:?} {windows:?}");
+        assert!(bars < blur && blur < windows, "between the two sliders: {bars:?} {blur:?} {windows:?}");
+        app.hide().expect("hide");
+        fits_page(&app, "background");
     }
 
     #[test]
@@ -1449,6 +1589,7 @@ mod background {
         scroll().scroll(0.0, -1000.0);
         assert!(inside("BARS") && inside("WINDOWS"), "scrolled to the end");
         app.hide().expect("hide");
+        fits_page(&app, "background");
     }
 
     #[test]
@@ -1498,6 +1639,7 @@ mod background {
         // A shipped one picked is that theme, lit.
         app.invoke_theme_colour_chosen("#0047ab".into());
         assert!(app.get_themes().row_data(1).is_some_and(|t| t.current));
+        fits_page(&app, "background");
     }
 
     #[test]
@@ -1608,6 +1750,7 @@ mod background {
         click(slint::LogicalPosition::new(5.0, 450.0));
         assert!(!open());
         app.hide().expect("hide");
+        fits_page(&app, "background");
     }
 
     #[test]
@@ -1648,6 +1791,7 @@ mod background {
         assert_eq!(seen[0].1, INK);
         assert_eq!(seen[0].2, [0x8f, 0x8f, 0x8a]);
         assert_eq!(seen[2].1, DARK_INK, "dark ink on the light colour");
+        fits_page(&app, "background");
     }
 
     #[test]
@@ -1683,6 +1827,7 @@ mod background {
         app.invoke_theme_chosen(0);
         assert_eq!(app.global::<crate::Theme>().get_ground(), slint::Color::from_rgb_u8(0x1a, 0x1a, 0x1a));
         assert_eq!(app.get_background_hex(), "#3d3f3b");
+        fits_page(&app, "background");
     }
 }
 
@@ -1907,6 +2052,7 @@ esac
         assert_eq!(jobs.borrow_mut().pop(), Some(Job::Act(Action::Mute(52, false))));
         app.invoke_sound_choose(true, 53);
         assert!(jobs.borrow().is_empty(), "the input is already the default");
+        fits_page(&app, "sound");
     }
 }
 
@@ -2152,6 +2298,7 @@ esac
         assert!((at.y + size.height - 436.0).abs() < 1.0, "down to the padding: {at:?} {size:?}");
         assert!(size.height >= 90.0, "three rows at least at 760 × 460: {size:?}");
         app.hide().expect("hide");
+        fits_page(&app, "datetime");
     }
 
     #[test]
@@ -2193,6 +2340,7 @@ esac
         app.invoke_datetime_ntp_set(false);
         assert_eq!(jobs.borrow_mut().pop(), Some(Job::Act(Action::Ntp(false))));
         assert!(!app.get_datetime_ntp(), "the switch moves at once");
+        fits_page(&app, "datetime");
     }
 }
 
@@ -2317,6 +2465,7 @@ mod input {
         assert!((at.y - 24.0).abs() < 1.0, "under the padding: {at:?}");
         assert!((size.height - 412.0).abs() < 1.0, "the column's height less its padding: {size:?}");
         app.hide().expect("hide");
+        fits_page(&app, "input");
     }
 
     #[test]
@@ -2374,6 +2523,7 @@ mod input {
         ] {
             assert!(ini.contains(line), "the ini has `{}`", line.trim());
         }
+        fits_page(&app, "input");
     }
 }
 
@@ -2517,6 +2667,7 @@ mod keys {
         assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Ctrl+Space".into()));
         assert!(!app.get_keys_changed());
         assert_eq!(app.get_placement(), "cascade", "Restore defaults is the binds'");
+        fits_page(&app, "keys");
     }
 
     #[test]
@@ -2557,6 +2708,7 @@ mod keys {
         assert_eq!(stored(&scratch).binds.get("terminal").map(String::as_str), Some("<super> KEY_ENTER"));
         assert!(scratch.ini().contains("\nbinding_terminal = <super> KEY_ENTER\ncommand_terminal = foot\n"));
         app.hide().expect("hide");
+        fits_page(&app, "keys");
     }
 }
 
@@ -2707,6 +2859,7 @@ mod pull {
         app.invoke_pull_server_reset();
         assert_eq!(app.get_pull_server(), DEFAULT);
         assert_eq!(server_in(Some(&store)), DEFAULT);
+        fits_page(&app, "network");
     }
 
     /// A server address longer than any field at the default size.
@@ -2877,5 +3030,79 @@ mod pull {
         shown.send(WindowEvent::PointerMoved { position: centre });
         assert_eq!(shown.app.get_pull_tip(), "", "the default fits");
         shown.app.hide().expect("hide");
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod gallery {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use zyme_settings::gallery::{AREA, Level, Quality, quality};
+
+    use super::*;
+    use crate::gallery_page::{Page, Picked, attach};
+
+    #[test]
+    fn auto_is_chosen_until_a_level_is_and_each_click_is_saved() {
+        let scratch = Scratch::new("gallery-save");
+        let store = scratch.store();
+        std::fs::create_dir_all(store.file().parent().expect("dir")).expect("dir");
+        std::fs::write(store.file(), br#"{"network": {"kept": true}}"#).expect("settings");
+        let mut page = Page::new(Some(store.clone()));
+        assert_eq!(page.quality, Quality::Auto, "nothing saved");
+
+        page.choose("low");
+        assert_eq!(page.quality, Quality::Low);
+        assert_eq!(store.read().expect("read").get(AREA, "quality"), Some(&"low".into()));
+        assert_eq!(Page::new(Some(store.clone())).quality, Quality::Low, "read back when Settings opens again");
+        assert_eq!(store.read().expect("read").get("network", "kept"), Some(&true.into()), "other areas kept");
+
+        page.choose("ultra");
+        assert_eq!(page.quality, Quality::Low, "not a level: nothing changes");
+        page.choose("medium");
+        page.choose("high");
+        assert_eq!(quality(&store.read().expect("read")), Quality::High);
+
+        page.choose("auto");
+        assert_eq!(page.quality, Quality::Auto);
+        assert!(!store.read().expect("read").areas().contains_key(AREA), "Auto saves as nothing");
+        assert_eq!(page.status, "");
+    }
+
+    #[test]
+    fn the_page_says_what_auto_picks_here() {
+        let mut page = Page::new(None);
+        assert_eq!(page.auto_line(), "Auto: looking at this computer's graphics…");
+        page.picked = Some(Some(Picked { level: Level::Medium, adapter: "Intel(R) Iris(R) Plus Graphics".to_owned() }));
+        assert_eq!(page.auto_line(), "Auto picks Medium on this computer (Intel(R) Iris(R) Plus Graphics).");
+        page.picked = Some(None);
+        assert_eq!(page.auto_line(), "Auto: no graphics adapter was found, so Gallery decides when it opens.");
+    }
+
+    #[test]
+    fn a_level_clicked_in_the_window_is_lit_and_stored() {
+        let scratch = Scratch::new("gallery-window");
+        let store = scratch.store();
+        let app = opened();
+        attach(&app, Rc::new(RefCell::new(Page::new(Some(store.clone())))));
+        app.invoke_choose(area("gallery"));
+        assert_eq!(app.get_gallery_quality(), "auto");
+        assert_eq!(app.get_gallery_auto(), "Auto: looking at this computer's graphics…");
+
+        app.invoke_gallery_quality_chosen("low".into());
+        assert_eq!(app.get_gallery_quality(), "low");
+        assert_eq!(quality(&store.read().expect("read")), Quality::Low);
+
+        // What the thread that asked the adapter hands back.
+        app.invoke_gallery_probed("High".into(), "NVIDIA GeForce RTX 3090 Ti".into());
+        assert_eq!(app.get_gallery_auto(), "Auto picks High on this computer (NVIDIA GeForce RTX 3090 Ti).");
+        app.invoke_gallery_probed("".into(), "".into());
+        assert_eq!(app.get_gallery_auto(), "Auto: no graphics adapter was found, so Gallery decides when it opens.");
+
+        app.invoke_gallery_quality_chosen("auto".into());
+        assert_eq!(app.get_gallery_quality(), "auto");
+        assert_eq!(quality(&store.read().expect("read")), Quality::Auto);
+        fits_page(&app, "gallery");
     }
 }

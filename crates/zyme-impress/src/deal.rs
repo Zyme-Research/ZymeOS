@@ -1,6 +1,7 @@
 //! The deal: five pictures drawn at random from the host's input folder
 //! (`io.json` entry `impress`, `~/Zyme` by default) with `zyme_io`'s
-//! [`Draw`], and one theme ([`crate::themes`]). The host keeps one `Draw`
+//! [`Draw`], and one theme ([`crate::themes`]), or none when the host has
+//! switched the prompt off. The host keeps one `Draw`
 //! for as long as it runs, so a round's pictures aren't seen again until the
 //! folder has been gone through.
 
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use zyme_io::Draw;
 
-use crate::wire::Blob;
+use crate::wire::{Blob, Toolset};
 
 /// The pictures in a deal.
 pub const PICTURES: usize = 5;
@@ -27,21 +28,28 @@ pub struct Picture {
 /// What every player gets at the start of a round.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Deal {
+    /// The round's theme; empty when the host deals without one.
     pub theme: String,
     pub pictures: Vec<Picture>,
+    /// The tools the round is built with ([290]): Full until the host
+    /// says otherwise ([`Deal::with`]).
+    pub toolset: Toolset,
+}
+
+impl Deal {
+    /// The deal, to be built with `toolset`.
+    pub fn with(mut self, toolset: Toolset) -> Deal {
+        self.toolset = toolset;
+        self
+    }
 }
 
 /// Deals from `folder`, leaving out `skip` (every app's output: [`zyme_io::Config::skipped`]),
-/// with a theme other than `last_theme`, the round before's.
+/// with `theme` (the caller's pick from [`crate::themes`]; empty for a round
+/// with none).
 /// A folder with fewer than [`PICTURES`] pictures can't deal: five
 /// different ones is the game.
-pub fn deal(
-    draw: &mut Draw,
-    folder: &Path,
-    skip: &[PathBuf],
-    rng: &mut fastrand::Rng,
-    last_theme: Option<&str>,
-) -> Result<Deal, String> {
+pub fn deal(draw: &mut Draw, folder: &Path, skip: &[PathBuf], theme: String) -> Result<Deal, String> {
     let there = zyme_io::images(folder, skip).map_err(|e| format!("Couldn't read {}: {e}", folder.display()))?;
     if there.len() < PICTURES {
         return Err(format!("A deal needs {PICTURES} pictures; {} has {}.", folder.display(), there.len()));
@@ -65,7 +73,7 @@ pub fn deal(
         return Err(format!("Couldn't draw {PICTURES} different pictures from {}.", folder.display()));
     }
     let pictures = paths.iter().map(|path| picture(path)).collect::<Result<_, _>>()?;
-    Ok(Deal { theme: crate::themes::pick(rng, last_theme).to_owned(), pictures })
+    Ok(Deal { theme, pictures, toolset: Toolset::default() })
 }
 
 fn picture(path: &Path) -> Result<Picture, String> {

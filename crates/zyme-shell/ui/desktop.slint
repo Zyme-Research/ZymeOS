@@ -1,17 +1,19 @@
 // The whole shell in one window: the contained world's shape, and the dev
 // view on any host. The Linux session puts the same pieces on layer-shell
 // surfaces instead (panels.slint).
-import { Theme, Metrics, AppEntry, DesktopItem } from "theme.slint";
+import { Theme, Metrics, AppEntry, DesktopItem, OpenWindow, TaskItem } from "theme.slint";
 import { ShellState } from "state.slint";
 import { TopBar } from "bar.slint";
 import { Taskbar } from "taskbar.slint";
 import { StartMenu } from "start-menu.slint";
 import { DesktopIcons } from "desktop-icons.slint";
 import { Wallpaper } from "wallpaper.slint";
+import { PinMenu } from "pin-menu.slint";
 import { ZDocsMenu } from "@zyme/controls.slint";
 
-// Theme too, so Rust can set the theme's ground ([219]).
-export { AppEntry, DesktopItem, ShellState, Theme }
+// Theme too, so Rust can set the theme's ground ([219]), and Metrics, so
+// it knows the bars' heights when it frosts them ([304]).
+export { AppEntry, DesktopItem, OpenWindow, TaskItem, ShellState, Theme, Metrics }
 export { WallpaperPanel, BarPanel, TaskbarPanel, MenuPanel } from "panels.slint";
 
 export component Desktop inherits Window {
@@ -67,6 +69,7 @@ export component Desktop inherits Window {
             workspace: ShellState.workspace;
             occupied: ShellState.occupied;
             ground-opacity: ShellState.bars-opacity;
+            frost: ShellState.bar-frost;
             pick(n) => { ShellState.switch-workspace(n); }
             docs(entry, x, y) => { docs.open(entry, x, y); }
         }
@@ -81,31 +84,33 @@ export component Desktop inherits Window {
             x: 0;
             y: parent.height - self.height;
             width: parent.width;
-            apps: ShellState.running;
+            cells: ShellState.taskbar;
             ground-opacity: ShellState.bars-opacity;
-            focused: ShellState.focused;
+            frost: ShellState.taskbar-frost;
             start-open: ShellState.start-open;
             start => { ShellState.set-start-open(!ShellState.start-open); }
             activate(id) => { ShellState.activate(id); }
+            pin-pressed(id) => { ShellState.pin-pressed(id); }
             docs(entry, x, y) => { docs.open(entry, x, y); }
+            pin-menu(id, x, y) => { pins.open(id, true, "shell/taskbar", x, y); }
         }
 
         menu := StartMenu {
             visible: ShellState.start-open;
             x: 0;
             y: taskbar.y - self.height;
+            room: taskbar.y - Metrics.bar;
             results: ShellState.results;
             query-changed(query) => { ShellState.query-changed(query); }
             launch(id) => { ShellState.launch(id); }
             power-shown: ShellState.power-shown;
             power(id) => { ShellState.power(id); }
-            docs(entry, x, y) => { docs.open(entry, x, y); }
+            app-menu(app, x, y) => { pins.open(app.id, app.pinned, app.docs, x, y); }
         }
 
         // "Show documentation" ([264]), last so it draws over everything:
-        // the top bar's, the workspace cells', the taskbar's, the logo's and
-        // the start menu's apps'. Chosen, the start menu closes and Docs
-        // opens at the entry.
+        // the top bar's, the workspace cells', the taskbar's and the
+        // logo's. Chosen, the start menu closes and Docs opens at the entry.
         docs := ZDocsMenu {
             x: 0;
             y: 0;
@@ -118,6 +123,31 @@ export component Desktop inherits Window {
                     keys.focus();
                 }
             }
+            show(entry) => {
+                if ShellState.start-open {
+                    ShellState.set-start-open(false);
+                }
+                ShellState.show-docs(entry);
+            }
+        }
+
+        // The menu of an app in the start menu and of a pin on the taskbar
+        // ([307]): Pin to taskbar or Unpin from taskbar, which leaves the
+        // start menu as it is, and "Show documentation" where there's an
+        // entry (the app's own from the start menu, the taskbar's on a pin).
+        pins := PinMenu {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            closed => {
+                if ShellState.start-open {
+                    menu.refocus();
+                } else {
+                    keys.focus();
+                }
+            }
+            toggled(id, pinned) => { ShellState.set-pinned(id, pinned); }
             show(entry) => {
                 if ShellState.start-open {
                     ShellState.set-start-open(false);

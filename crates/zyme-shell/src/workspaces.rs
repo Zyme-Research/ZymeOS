@@ -37,6 +37,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::pins::Pick;
 use crate::toplevels::Window;
 
 /// How many workspaces the session has: the base config's `vwidth`.
@@ -142,13 +143,17 @@ impl Desk {
         Shown { current: self.current, occupied, windows }
     }
 
-    /// The newest window of `app_id` on the current workspace.
-    fn newest(&self, app_id: &str) -> Option<u64> {
-        self.views
+    /// The oldest or the newest window of `app_id` on the current workspace.
+    fn window(&self, app_id: &str, pick: Pick) -> Option<u64> {
+        let own = self
+            .views
             .iter()
             .filter(|view| view.app_id == app_id && view.workspace.is_none_or(|w| w == self.current))
-            .map(|view| view.id)
-            .max()
+            .map(|view| view.id);
+        match pick {
+            Pick::Oldest => own.min(),
+            Pick::Newest => own.max(),
+        }
     }
 }
 
@@ -224,10 +229,10 @@ impl Workspaces {
         self.request("vswitch/set-workspace", json!({ "x": index, "y": 0, "output-id": output }));
     }
 
-    /// Focuses the newest window of the app with this id on the current
-    /// workspace.
-    pub fn activate(&self, app_id: &str) {
-        if let Some(id) = lock(&self.desk).newest(app_id) {
+    /// Focuses the oldest or the newest window of the app with this id on
+    /// the current workspace.
+    pub fn activate(&self, app_id: &str, pick: Pick) {
+        if let Some(id) = lock(&self.desk).window(app_id, pick) {
             self.request("window-rules/focus-view", json!({ "id": id }));
         }
     }
@@ -350,8 +355,24 @@ mod tests {
         assert_eq!(shown.occupied, [true, true, false, false, true]);
         assert_eq!(app_ids(&shown), ["foot", "zyme-write"], "the current workspace's, oldest first");
         assert!(shown.windows[0].activated);
-        assert_eq!(desk.newest("zyme-z"), None, "Z is on another workspace");
-        assert_eq!(desk.newest("foot"), Some(3));
+        assert_eq!(desk.window("zyme-z", Pick::Newest), None, "Z is on another workspace");
+        assert_eq!(desk.window("foot", Pick::Newest), Some(3));
+    }
+
+    /// A pin raises its app's oldest window here, an ordinary cell the
+    /// newest ([307]); a window on another workspace is neither.
+    #[test]
+    fn a_cell_picks_the_oldest_or_the_newest_window_here() {
+        let views = json!([
+            view(8, "zyme-files", 300, false),
+            view(4, "zyme-files", 200, true),
+            view(2, "zyme-files", 1920 + 100, false),
+            view(6, "zyme-files", 500, false),
+        ]);
+        let desk = Desk::read(&output(0), &views).expect("a desk");
+        assert_eq!(desk.window("zyme-files", Pick::Oldest), Some(4), "not the one on the next workspace");
+        assert_eq!(desk.window("zyme-files", Pick::Newest), Some(8));
+        assert_eq!(desk.window("zyme-look", Pick::Oldest), None);
     }
 
     #[test]

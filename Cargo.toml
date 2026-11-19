@@ -27,6 +27,10 @@ slint = { version = "1.18", default-features = false, features = [
 slint-build = "1.18"
 # The window driven headless in tests, pinned to the exact Slint it tests.
 i-slint-backend-testing = "=1.18.1"
+# Slint's own core, pinned the same way, for `zyme_app::testing` only: a
+# window's minimum size and its item tree aren't in Slint's public API. No
+# features of its own, so it is the core Slint already builds.
+i-slint-core = { version = "=1.18.1", default-features = false }
 
 # Shared by several members: one version for all, each member adding the
 # features it needs (`image` comes with no default features: a member names

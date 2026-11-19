@@ -22,6 +22,11 @@ component ResultRow inherits Rectangle {
     callback clicked;
     // A right-click, at the pointer in window coordinates.
     callback right-clicked(length, length);
+    // This row was just picked: where it stands in the list, to keep it in view.
+    callback picked(length, length);
+    changed selected => {
+        if (self.selected) { root.picked(self.y, self.height); }
+    }
 
     height: Theme.control;
     border-width: Theme.hairline;
@@ -115,6 +120,60 @@ component PowerRow inherits Rectangle {
     }
 }
 
+// The app list when it's taller than the menu may be ([287]): it takes what
+// the menu leaves it and scrolls, by the wheel or a drag, with a bar at its
+// right edge while there's more than shows. The same bar as Settings' pages
+// ([221]): a hairline track and a thumb as long as the share that shows,
+// which can be dragged; it sits beside the Flickable, not in it, so a drag
+// on it isn't taken for a flick.
+component ListScroll inherits Rectangle {
+    in-out property <length> content-y <=> flick.content-y;
+    in property <length> content-height;
+    in-out property <length> shown-height: root.height;
+    out property <bool> scrolls: root.content-height > root.height + 1px;
+    vertical-stretch: 1;
+    min-height: 48px;
+    preferred-height: root.content-height;
+
+    flick := Flickable {
+        width: root.width;
+        height: root.height;
+        @children
+    }
+
+    if root.scrolls: bar := Rectangle {
+        property <length> thumb: max(24px, root.height * root.height / root.content-height);
+        property <length> travel: root.content-height - root.height;
+        property <length> pressed-at;
+        x: root.width - 8px;
+        width: 8px;
+        height: root.height;
+        Rectangle {
+            x: 6px;
+            width: Theme.hairline;
+            background: Theme.line;
+        }
+        Rectangle {
+            x: 5px;
+            y: (root.height - bar.thumb) * (-flick.content-y / bar.travel);
+            width: 3px;
+            height: bar.thumb;
+            background: drag.has-hover || drag.pressed ? Theme.ink : Theme.muted;
+        }
+        drag := TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    bar.pressed-at = flick.content-y;
+                }
+            }
+            moved => {
+                flick.content-y = max(-bar.travel, min(0px, bar.pressed-at
+                    - (self.mouse-y - self.pressed-y) * bar.travel / max(1px, root.height - bar.thumb)));
+            }
+        }
+    }
+}
+
 // v1's 380px panel, anchored to the bottom-left corner and standing on the
 // taskbar's line: 100% border on three sides, none on the side it stands on.
 // Filtering happens in Rust: the query goes out, matching apps come back.
@@ -125,13 +184,20 @@ export component StartMenu inherits Rectangle {
     // sheet in its place is asking about ("poweroff", "reboot"; "" none).
     in property <bool> power-shown;
     in-out property <string> asking;
+    // The most the menu may stand: the space between the top bar and the
+    // taskbar. Taller than that, the app list scrolls and POWER stays put.
+    in property <length> room: 100000px;
+    // The list's scroll position and how much of it shows (the list itself
+    // comes and goes with the confirm sheet).
+    property <length> scroll-y;
+    property <length> list-height;
     callback query-changed(string);
     callback launch(string);
     callback power(string);
-    // A right-click on an app with a documentation entry ([264]): the
-    // entry, at the pointer in window coordinates. One without isn't
-    // offered "Show documentation", so a right-click on it does nothing.
-    callback docs(string, length, length);
+    // A right-click on an app, at the pointer in window coordinates: its
+    // menu pins it to the taskbar or unpins it ([307]) and, for an app with
+    // a documentation entry, ends with "Show documentation" ([264]).
+    callback app-menu(AppEntry, length, length);
 
     // The keyboard back to the field, once a menu over it closes.
     public function refocus() {
@@ -142,6 +208,7 @@ export component StartMenu inherits Rectangle {
         input.text = "";
         root.asking = "";
         root.selected = 0;
+        root.scroll-y = 0;
         root.query-changed("");
         input.focus();
     }
@@ -157,6 +224,16 @@ export component StartMenu inherits Rectangle {
         root.power(id);
     }
 
+    // Scroll just far enough that the picked row shows whole. The first row
+    // takes the APPS label with it.
+    function reveal(i: int, y: length, h: length) {
+        if (i == 0 || y + root.scroll-y < 0px) {
+            root.scroll-y = i == 0 ? 0px : -y;
+        } else if (y + h + root.scroll-y > root.list-height) {
+            root.scroll-y = root.list-height - y - h;
+        }
+    }
+
     function launch-selected() {
         if (root.selected >= 0 && root.selected < root.results.length) {
             root.launch(root.results[root.selected].id);
@@ -164,7 +241,7 @@ export component StartMenu inherits Rectangle {
     }
 
     width: Metrics.start-menu;
-    height: column.preferred-height;
+    height: min(column.preferred-height, root.room);
     background: Theme.ground;
 
     column := VerticalLayout {
@@ -217,6 +294,7 @@ export component StartMenu inherits Rectangle {
                         selection-background-color: Theme.line;
                         edited => {
                             root.selected = 0;
+                            root.scroll-y = 0;
                             root.query-changed(self.text);
                         }
                         accepted => { root.launch-selected(); }
@@ -231,54 +309,60 @@ export component StartMenu inherits Rectangle {
             }
         }
 
-        if root.asking == "": VerticalLayout {
+        if root.asking == "": ListScroll {
+            content-y <=> root.scroll-y;
+            shown-height <=> root.list-height;
+            content-height: rows.preferred-height;
+
+            rows := VerticalLayout {
+                padding-top: 8px;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-bottom: root.power-shown ? 0px : 12px;
+                spacing: 2px;
+
+                GroupLabel { text: "APPS"; }
+
+                for app[i] in root.results: ResultRow {
+                    app: app;
+                    selected: i == root.selected;
+                    clicked => { root.launch(app.id); }
+                    picked(y, h) => { root.reveal(i, y, h); }
+                    right-clicked(x, y) => { root.app-menu(app, x, y); }
+                }
+
+                if root.results.length == 0: Text {
+                    height: Theme.control;
+                    text: "Nothing matches";
+                    font-size: Theme.text-sm;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Pinned at the bottom, under its own line: only the list scrolls.
+        if root.asking == "" && root.power-shown: VerticalLayout {
             padding-top: 8px;
             padding-left: 12px;
             padding-right: 12px;
             padding-bottom: 12px;
             spacing: 2px;
 
-            GroupLabel { text: "APPS"; }
-
-            for app[i] in root.results: ResultRow {
-                app: app;
-                selected: i == root.selected;
-                clicked => { root.launch(app.id); }
-                right-clicked(x, y) => {
-                    if app.docs != "" {
-                        root.docs(app.docs, x, y);
-                    }
-                }
+            Rectangle { height: Theme.hairline; background: Theme.line; }
+            GroupLabel { text: "POWER"; }
+            // Sleep asks nothing: the session wakes as it was.
+            PowerRow {
+                text: "Sleep";
+                clicked => { root.power("suspend"); }
             }
-
-            if root.results.length == 0: Text {
-                height: Theme.control;
-                text: "Nothing matches";
-                font-size: Theme.text-sm;
-                color: Theme.muted;
-                vertical-alignment: center;
+            PowerRow {
+                text: "Power off";
+                clicked => { root.ask("poweroff"); }
             }
-
-            // At the bottom, under its own line.
-            if root.power-shown: VerticalLayout {
-                padding-top: 8px;
-                spacing: 2px;
-
-                Rectangle { height: Theme.hairline; background: Theme.line; }
-                GroupLabel { text: "POWER"; }
-                // Sleep asks nothing: the session wakes as it was.
-                PowerRow {
-                    text: "Sleep";
-                    clicked => { root.power("suspend"); }
-                }
-                PowerRow {
-                    text: "Power off";
-                    clicked => { root.ask("poweroff"); }
-                }
-                PowerRow {
-                    text: "Restart";
-                    clicked => { root.ask("reboot"); }
-                }
+            PowerRow {
+                text: "Restart";
+                clicked => { root.ask("reboot"); }
             }
         }
 

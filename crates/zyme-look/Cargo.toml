@@ -24,6 +24,9 @@ futures-core.workspace = true
 [dev-dependencies]
 # The window driven headless in tests.
 i-slint-backend-testing.workspace = true
+# And zyme-app's check that nothing is cut off at the window's minimum size
+# (`zyme_app::testing`, `core/app-feel.md` §3.15).
+zyme-app = { workspace = true, features = ["testing"] }
 image = { workspace = true, features = ["png"] }
 # A `.zyme` piece written to show cropped to its canvas.
 zyme-format.workspace = true

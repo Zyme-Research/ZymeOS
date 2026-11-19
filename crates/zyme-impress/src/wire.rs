@@ -18,8 +18,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// The wire's version: a host refuses a player who speaks another. 2 since
-/// [280]: a seat carries its wins, and the results every picture.
-pub const VERSION: u32 = 2;
+/// [280]: a seat carries its wins, and the results every picture. 3 since
+/// [290]: the deal carries the round's toolset, which a machine on 2 would
+/// ignore and build with the wrong tools.
+pub const VERSION: u32 = 3;
 
 /// The TCP port a host listens on, if it's free (else any the system
 /// gives: the host shows which).
@@ -92,12 +94,16 @@ pub enum ToPlayer {
         stage: Stage,
     },
     /// The round's five pictures (the blobs, in the order of `names`) and
-    /// its theme. Sent to the round's players only.
+    /// its theme, empty when the host deals without one ([289]: an empty
+    /// string was always a theme the frame could carry, so the version
+    /// stays), and the tools everyone builds with ([290]). Sent to the
+    /// round's players only.
     Deal {
         round: u32,
         theme: String,
         names: Vec<String>,
         seconds: u32,
+        toolset: Toolset,
     },
     /// The time the host's clock says is left to compose.
     Clock {
@@ -135,6 +141,61 @@ pub enum ToPlayer {
         reason: String,
     },
     Ping,
+}
+
+/// The tools a round is built with, the host's choice and the same for
+/// every player ([290]): how much of Z's canvas the building has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Toolset {
+    /// All of Z's canvas tools and commands: selections, masks,
+    /// transforms, adjust, adjustment layers, the brushes, layers, undo.
+    #[default]
+    Full,
+    /// Promise's rules: no undo, no masks, no layer stack; a picture in
+    /// hand over a ground, every gesture baked into the pixels.
+    Promise,
+    /// Move, Erase, Blur, Smudge, a simple Select and Adjust, with the
+    /// layer order, delete, undo and redo.
+    Minimal,
+}
+
+impl Toolset {
+    /// In the order the host's chooser offers them, the default first.
+    pub const ALL: [Toolset; 3] = [Toolset::Full, Toolset::Promise, Toolset::Minimal];
+
+    /// Its name on every screen.
+    pub fn name(self) -> &'static str {
+        match self {
+            Toolset::Full => "Full",
+            Toolset::Promise => "Promise",
+            Toolset::Minimal => "Minimal",
+        }
+    }
+
+    /// What it means, in a line, under the host's chooser.
+    pub fn line(self) -> &'static str {
+        match self {
+            Toolset::Full => "All of Z's tools: selections, masks, adjustment layers, every brush, layers and undo.",
+            Toolset::Promise => {
+                "Promise's rules: no undo, no layers. A picture in hand over a ground, every mark for good."
+            }
+            Toolset::Minimal => "Move, Erase, Blur, Smudge, a simple Select and Adjust, with layers and undo.",
+        }
+    }
+
+    /// Its name in `impress.json` and on the wire: never changed.
+    pub fn id(self) -> &'static str {
+        match self {
+            Toolset::Full => "full",
+            Toolset::Promise => "promise",
+            Toolset::Minimal => "minimal",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Toolset> {
+        Toolset::ALL.into_iter().find(|toolset| toolset.id() == id)
+    }
 }
 
 /// A seat at the table.
@@ -247,6 +308,21 @@ mod tests {
         let back: Frame<ToHost> = read(&mut bytes.as_slice()).expect("read");
         assert_eq!(back, frame);
         assert!(is_png(&back.blobs[0]));
+    }
+
+    /// The deal says the round's toolset by a name that never changes.
+    #[test]
+    fn a_deal_carries_its_toolset() {
+        for toolset in Toolset::ALL {
+            let head = ToPlayer::Deal { round: 1, theme: String::new(), names: Vec::new(), seconds: 300, toolset };
+            let mut bytes = Vec::new();
+            write(&mut bytes, &Frame::bare(head.clone())).expect("write");
+            assert!(String::from_utf8_lossy(&bytes).contains(&format!(r#""toolset":"{}""#, toolset.id())));
+            assert_eq!(read::<ToPlayer>(&mut bytes.as_slice()).expect("read").head, head);
+            assert_eq!(Toolset::from_id(toolset.id()), Some(toolset));
+        }
+        assert_eq!(Toolset::default(), Toolset::Full);
+        assert_eq!(Toolset::from_id("z"), None);
     }
 
     #[test]

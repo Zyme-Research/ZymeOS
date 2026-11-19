@@ -7,3 +7,4 @@ Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Ga
 X-Zyme-Input=true
+X-Zyme-Wants-GPU=true

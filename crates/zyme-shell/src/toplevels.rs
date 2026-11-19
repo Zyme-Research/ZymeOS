@@ -12,6 +12,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::pins::Pick;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
@@ -52,12 +53,16 @@ pub struct WindowList {
 }
 
 impl WindowList {
-    /// Focuses the newest window of the app with this id.
-    pub fn activate(&self, app_id: &str) {
+    /// Focuses the oldest or the newest window of the app with this id.
+    pub fn activate(&self, app_id: &str, pick: Pick) {
         let windows = lock(&self.windows);
-        let newest =
-            windows.iter().rev().find(|window| window.current.as_ref().is_some_and(|current| current.app_id == app_id));
-        if let Some(window) = newest {
+        let mut own =
+            windows.iter().filter(|window| window.current.as_ref().is_some_and(|current| current.app_id == app_id));
+        let picked = match pick {
+            Pick::Oldest => own.next(),
+            Pick::Newest => own.next_back(),
+        };
+        if let Some(window) = picked {
             window.handle.activate(&self.seat);
             if let Err(err) = self.connection.flush() {
                 eprintln!("zyme-shell: could not reach the compositor: {err}");

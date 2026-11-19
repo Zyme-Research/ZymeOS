@@ -3,8 +3,8 @@
 //! (`vite.gallery-plugin.js`, `vite.derivatives.js`).
 //!
 //! - `list` is the folder snapshot: supported files, sorted by name.
-//! - `bytes` serves a cached downscaled copy (256 px or 1024 px longest edge),
-//!   generating it on first request. The cache is keyed by source path,
+//! - `bytes` serves a cached downscaled copy (256 px, and 1024 px or the
+//!   full edge it was made with, longest edge), generating it on first request. The cache is keyed by source path,
 //!   modification time, size and tier, so it survives restarts and refreshes
 //!   itself when a file is replaced.
 //! - a polling thread watches the folder and reports files that appear (once
@@ -126,10 +126,14 @@ fn fnv1a(text: &str) -> u64 {
     })
 }
 
+/// Longest edge of the full tier's copies unless a Quality level asks for
+/// less ([309]).
+pub const FULL_EDGE: u32 = 1024;
+
 fn tier_name(tier: Tier) -> (&'static str, u32) {
     match tier {
         Tier::Thumb => ("thumb", 256),
-        Tier::Full => ("full", 1024),
+        Tier::Full => ("full", FULL_EDGE),
     }
 }
 
@@ -184,6 +188,9 @@ struct Watch {
 struct Shared {
     folder: PathBuf,
     cache: PathBuf,
+    /// Longest edge of the full tier's copies: 1024 unless a Quality level
+    /// asks for less ([309]).
+    full_edge: u32,
     watch: Mutex<Watch>,
 }
 
@@ -254,12 +261,15 @@ pub struct FolderSource {
 
 impl FolderSource {
     /// `folder` holds the pictures; `cache` receives the downscaled copies
-    /// (created on demand; safe to delete at any time).
-    pub fn new(folder: PathBuf, cache: PathBuf) -> Self {
+    /// (created on demand; safe to delete at any time). `full_edge` is the
+    /// longest edge of the full tier's copies, [`FULL_EDGE`] as the port has
+    /// it; the edge is part of a copy's cache key, so each size keeps its own.
+    pub fn new(folder: PathBuf, cache: PathBuf, full_edge: u32) -> Self {
         Self {
             shared: Arc::new(Shared {
                 folder,
                 cache,
+                full_edge,
                 watch: Mutex::new(Watch::default()),
             }),
         }
@@ -346,6 +356,10 @@ impl PictureSource for FolderSource {
         let path = self.shared.folder.join(name);
         let stamp = stamp(&path).ok_or_else(|| error(name, "not found"))?;
         let (tier_name, edge) = tier_name(tier);
+        let edge = match tier {
+            Tier::Thumb => edge,
+            Tier::Full => self.shared.full_edge,
+        };
         let key = fnv1a(&format!(
             "{}\0{}\0{}\0{tier_name}\0{edge}",
             path.display(),
@@ -400,7 +414,7 @@ mod tests {
         }
 
         fn source(&self) -> FolderSource {
-            FolderSource::new(self.pictures(), self.0.join("cache"))
+            FolderSource::new(self.pictures(), self.0.join("cache"), FULL_EDGE)
         }
 
         fn write(&self, name: &str, width: u32, height: u32, alpha: bool) {
@@ -454,7 +468,7 @@ mod tests {
     #[test]
     fn a_missing_folder_is_an_empty_gallery() {
         let scratch = Scratch::new("missing");
-        let source = FolderSource::new(scratch.0.join("nope"), scratch.0.join("cache"));
+        let source = FolderSource::new(scratch.0.join("nope"), scratch.0.join("cache"), FULL_EDGE);
         assert_eq!(source.list().expect("lists"), Vec::new());
     }
 
@@ -507,6 +521,37 @@ mod tests {
             .bytes(&PictureId::new("big.png"), Tier::Thumb)
             .expect("thumb again");
         assert_eq!(again, thumb);
+    }
+
+    #[test]
+    fn a_smaller_full_edge_gets_copies_of_its_own() {
+        let scratch = Scratch::new("full-edge");
+        scratch.write("big.png", 2000, 1000, false);
+        let id = PictureId::new("big.png");
+        let usual = scratch.source();
+        let small = FolderSource::new(scratch.pictures(), scratch.0.join("cache"), 512);
+        assert_eq!(
+            decoded_size(&usual.bytes(&id, Tier::Full).expect("full")),
+            (1024, 512)
+        );
+        assert_eq!(
+            decoded_size(&small.bytes(&id, Tier::Full).expect("full")),
+            (512, 256)
+        );
+        // The thumbnail is the same at any level, and the 1024 px copy is
+        // still there for the level that wants it.
+        assert_eq!(
+            small.bytes(&id, Tier::Thumb).expect("thumb"),
+            usual.bytes(&id, Tier::Thumb).expect("thumb")
+        );
+        assert_eq!(
+            decoded_size(&usual.bytes(&id, Tier::Full).expect("full")),
+            (1024, 512)
+        );
+        let cached = fs::read_dir(scratch.0.join("cache"))
+            .expect("cache dir")
+            .count();
+        assert_eq!(cached, 3);
     }
 
     #[test]

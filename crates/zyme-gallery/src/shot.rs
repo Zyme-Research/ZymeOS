@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gallery_core::{Camera, Hint, Input, MemoryStore, PictureSource, Scene, StateStore};
-use gallery_render::{RenderOptions, Renderer};
+use gallery_render::Renderer;
 use glam::{Quat, Vec3};
 
 use crate::args::{Args, Pose};
@@ -15,8 +15,10 @@ use crate::capture::{self, Offscreen};
 use crate::folder::FolderSource;
 use crate::overlay::{Hud, Overlay};
 use crate::perf::PerfHud;
+use crate::quality;
 use crate::session::Session;
 use crate::store::FileStateStore;
+use crate::upscale::{self, Upscale};
 
 /// One simulated frame, seconds.
 const STEP: f32 = 1.0 / 60.0;
@@ -31,8 +33,14 @@ pub fn screenshot(out: &Path, pose: Pose, args: &Args) -> Result<(), String> {
         "[gpu] {} — {:?} ({})",
         target.adapter_info.name, target.adapter_info.backend, target.adapter_info.driver_info
     );
+    let (_, level) = quality::for_command(args.quality, &target.adapter_info);
+    let bundle = quality::bundle(level).with_samples(args.msaa);
     let source = args.folder.as_ref().map(|folder| {
-        Arc::new(FolderSource::new(folder.clone(), args.cache.clone())) as Arc<dyn PictureSource>
+        Arc::new(FolderSource::new(
+            folder.clone(),
+            args.cache.clone(),
+            bundle.full_edge,
+        )) as Arc<dyn PictureSource>
     });
     let mut session = match source {
         Some(source) if args.view_only => Session::view_only(source),
@@ -53,7 +61,7 @@ pub fn screenshot(out: &Path, pose: Pose, args: &Args) -> Result<(), String> {
         capture::FORMAT,
         session.gallery.level(),
         &assets::LEVEL_MAPS,
-        RenderOptions { samples: args.msaa },
+        bundle.options(),
     )
     .map_err(|err| err.to_string())?;
     session.attach(&mut renderer);
@@ -171,7 +179,15 @@ pub fn screenshot(out: &Path, pose: Pose, args: &Args) -> Result<(), String> {
             ..session.gallery.scene()
         }
     };
-    let info = renderer.render(&target.view, size.0, size.1, &scene);
+    let mut upscale = Upscale::new(&target.device, capture::FORMAT, bundle.scale);
+    let info = upscale::render(
+        upscale.as_mut(),
+        (&target.device, &target.queue),
+        &mut renderer,
+        &target.view,
+        size,
+        &scene,
+    );
     if args.hud {
         let mut perf = PerfHud::default();
         perf.toggle();

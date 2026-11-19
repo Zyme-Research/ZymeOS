@@ -546,7 +546,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     }
 
     /// `tool`'s settings, to set from an app's own saved state while
-    /// another tool is in hand (a mask tip's spacing, [185]).
+    /// another tool is in hand (a brush's spacing, flow and dynamics,
+    /// [185], [286]).
     pub fn settings_of_mut(&mut self, tool: T) -> &mut Settings {
         let slot = self.slot(tool);
         &mut self.settings[slot]
@@ -1305,18 +1306,23 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         // On a mask Erase hides, as black does ([153]); off one it takes
         // the pixels' alpha away.
         let erase = if on_mask { Effect::Flat(mask::CONCEAL) } else { Effect::Erase };
+        // A revealing brush's stroke, its dynamics' randomness seeded here
+        // ([286]), as Smudge's jitter is.
+        let reveal = |pixels: &RgbaImage, effect: Effect| {
+            Stroke::Reveal(Reveal::begin(pixels, effect, settings, tip.clone(), fastrand::u64(..)))
+        };
         self.stroke = match kind {
             Kind::Move => self.grip(x, y, command).or_else(|| {
                 let starts = self.piece.gesture_layers().into_iter().map(|index| (index, self.piece.rect_of(index)));
                 let starts = starts.map(|(index, rect)| (index, (rect.x0, rect.y0))).collect();
                 Some(Stroke::Move { from: (x, y), starts, click: true })
             }),
-            Kind::Blur => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Blur(settings.radius), settings, tip))),
+            Kind::Blur => Some(reveal(pixels, Effect::Blur(settings.radius))),
             // Noise lays grain, on a mask as on pixels ([153]): a texture
             // of its own, never the way to paint a mask back.
-            Kind::Noise => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Noise(fastrand::u64(..)), settings, tip))),
-            Kind::Erase => Some(Stroke::Reveal(Reveal::begin(pixels, erase, settings, tip))),
-            Kind::Brush => Some(Stroke::Reveal(Reveal::begin(pixels, Effect::Flat(self.greys.paint()), settings, tip))),
+            Kind::Noise => Some(reveal(pixels, Effect::Noise(fastrand::u64(..)))),
+            Kind::Erase => Some(reveal(pixels, erase)),
+            Kind::Brush => Some(reveal(pixels, Effect::Flat(self.greys.paint()))),
             Kind::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, pixels.dimensions(), fastrand::u64(..)))),
             Kind::Warp => self.grab(x, y),
             Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand | Kind::Shape => None,
@@ -1417,29 +1423,17 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             Some(Stroke::Wand { .. }) => return,
             _ => {}
         }
+        if matches!(self.stroke, Some(Stroke::Reveal(_))) {
+            return self.reveal(Some((x, y)));
+        }
         let Some(stroke) = &mut self.stroke else { return };
         let Some(layer) = self.piece.layer_mut() else { return };
         let origin = (layer.props.x, layer.props.y);
         let (lx, ly) = (x - origin.0 as f32, y - origin.1 as f32);
         match stroke {
+            Stroke::Reveal(_) => {}
             // On a mask, the stroke works its stand-in, and what changed
             // is copied into the mask.
-            Stroke::Reveal(reveal) => {
-                let changed = match (&mut self.mask_stroke, &mut layer.mask) {
-                    (Some(proxy), Some(mask)) => {
-                        let changed = reveal.to(proxy, lx, ly);
-                        mask::copy_back(proxy, mask.pixels_mut(), changed);
-                        changed
-                    }
-                    _ => {
-                        let changed = reveal.to(layer.pixels_mut(), lx, ly);
-                        confine(layer, self.held_outside.as_ref(), self.selection.as_ref(), changed);
-                        changed
-                    }
-                };
-                self.touched |= !changed.offset(origin.0, origin.1).intersect(self.meets).is_empty();
-                self.piece.touch_layer(changed);
-            }
             Stroke::Smudge(smudge) => {
                 let changed = match (&mut self.mask_stroke, &mut layer.mask) {
                     (Some(proxy), Some(mask)) => {
@@ -1513,6 +1507,35 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
             Stroke::Outline | Stroke::Wand { .. } | Stroke::Quick { .. } | Stroke::Place { .. } => {}
         }
+    }
+
+    /// A revealing brush's stroke goes on to `to` in canvas pixels, or
+    /// with `None` lays its last stretch: its dabs follow a curve through
+    /// the pointer's samples, a sample behind, so the release has one
+    /// stretch still to lay ([286]). On a mask, the stroke works its
+    /// stand-in, and what changed is copied into the mask.
+    fn reveal(&mut self, to: Option<(f32, f32)>) {
+        let Some(Stroke::Reveal(reveal)) = &mut self.stroke else { return };
+        let Some(layer) = self.piece.layer_mut() else { return };
+        let origin = (layer.props.x, layer.props.y);
+        let mut step = |pixels: &mut RgbaImage| match to {
+            Some((x, y)) => reveal.to(pixels, x - origin.0 as f32, y - origin.1 as f32),
+            None => reveal.finish(pixels),
+        };
+        let changed = match (&mut self.mask_stroke, &mut layer.mask) {
+            (Some(proxy), Some(mask)) => {
+                let changed = step(proxy);
+                mask::copy_back(proxy, mask.pixels_mut(), changed);
+                changed
+            }
+            _ => {
+                let changed = step(layer.pixels_mut());
+                confine(layer, self.held_outside.as_ref(), self.selection.as_ref(), changed);
+                changed
+            }
+        };
+        self.touched |= !changed.offset(origin.0, origin.1).intersect(self.meets).is_empty();
+        self.piece.touch_layer(changed);
     }
 
     /// The camera moved: a warp or a layer resize being dragged draws only
@@ -1637,6 +1660,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
             return false;
         }
+        // A revealing brush's last stretch, up to where the pointer is.
+        self.reveal(None);
         self.recall();
         self.piece.drop_below();
         // A layer grown for the stroke goes back to what it covers.

@@ -91,7 +91,6 @@ case "${1:-}" in
     podman run --rm --platform "linux/$ARCH" \
       -v "$REPO":/src:Z -w /src \
       -v zyme-cargo-registry:/opt/cargo/registry \
-      -v zyme-npm-cache:/root/.npm \
       -e CARGO_TARGET_DIR="/src/$TARGET" \
       -e ZYME_REQUIRE_QT=1 \
       -e ZBUILD_STAMP \
@@ -99,14 +98,6 @@ case "${1:-}" in
         for manifest in crates/*/Cargo.toml; do
           # Libraries (zyme-app) have no [package.metadata.deb] and ship inside the apps.
           grep -q "^\[package.metadata.deb\]" "$manifest" || continue
-          # A crate with a web page (zyme-gallery-web, [282]) has it built
-          # first, into web/dist, which its assets package. Node is only here,
-          # in the build container: the image never gets it, and cargo
-          # (zbuild check, CI) never needs it.
-          web="$(dirname "$manifest")/web"
-          if [[ -f "$web/package.json" ]]; then
-            (cd "$web" && npm ci --no-audit --no-fund && npx vite build)
-          fi
           stamped=()
           if [[ -n "$ZBUILD_STAMP" ]]; then
             version="$(sed -n "s/^version *= *\"\(.*\)\"/\1/p" "$manifest" | head -n1)"

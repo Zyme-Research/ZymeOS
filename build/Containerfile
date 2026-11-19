@@ -27,10 +27,8 @@ RUN case "$(dpkg --print-architecture)" in \
 # stack links fontconfig; the shell's layer-shell panels link xkbcommon (keymaps);
 # Slint's Qt backend (every app, through zyme-app, since 3 November 2026) builds
 # against Qt 6, found through qmake.
-# Node and npm build Gallery (web)'s page (`npm ci && npx vite build`, [282]):
-# a build dependency only, never installed in the image.
 # Kept last so adding one doesn't rebuild the layers above.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libfontconfig-dev libxkbcommon-dev qt6-base-dev nodejs npm \
+        libfontconfig-dev libxkbcommon-dev qt6-base-dev \
     && rm -rf /var/lib/apt/lists/*
 ENV QMAKE=/usr/lib/qt6/bin/qmake

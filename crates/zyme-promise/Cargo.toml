@@ -1,6 +1,6 @@
 [package]
 name = "zyme-promise"
-version = "0.29.0"
+version = "0.31.0"
 description = "Zyme OS Promise: Z's destructive companion, a picture in hand over a ground, with no undo"
 edition.workspace = true
 license.workspace = true
@@ -34,6 +34,9 @@ image = { workspace = true, features = ["png"] }
 # The window driven headless: the close sheet. Pinned to the exact Slint it
 # tests.
 i-slint-backend-testing.workspace = true
+# And zyme-app's check that nothing is cut off at the window's minimum size
+# (`zyme_app::testing`, `core/app-feel.md` §3.15).
+zyme-app = { workspace = true, features = ["testing"] }
 
 [build-dependencies]
 slint-build.workspace = true

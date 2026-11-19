@@ -536,7 +536,9 @@ component PageScroll inherits Rectangle {
         }
         Rectangle {
             x: 5px;
-            y: (root.height - bar.thumb) * (-flick.content-y / bar.travel);
+            // Kept on the track where the window has just got shorter
+            // under a page scrolled further than it now goes.
+            y: (root.height - bar.thumb) * clamp(-flick.content-y / bar.travel, 0, 1);
             width: 3px;
             height: bar.thumb;
             background: drag.has-hover || drag.pressed ? Theme.ink : Theme.muted;
@@ -715,8 +717,6 @@ export component App inherits AppWindow {
     title: "Settings";
     preferred-width: 760px;
     preferred-height: 460px;
-    min-width: 520px;
-    min-height: 320px;
 
     in property <[Area]> areas;
     in property <[AboutRow]> about;
@@ -891,9 +891,18 @@ export component App inherits AppWindow {
     // (solid) down to 50; written when the slider is let go.
     in-out property <float> transparency-bars: 100;
     callback transparency-bars-chosen(percent: float);
+    // And whether the shell frosts the wallpaper behind them ([304]): off
+    // until switched on, and nothing to see while the bars are solid.
+    in property <bool> transparency-bars-blur;
+    callback transparency-bars-blur-set(on: bool);
     // And every Zyme window's ground ([244]), the same way.
     in-out property <float> transparency-windows: 100;
     callback transparency-windows-chosen(percent: float);
+    // And whether the compositor blurs what shows through them ([305]):
+    // Wayfire's work, so the switch shows in the Linux session only.
+    in property <bool> transparency-blur-shown;
+    in property <bool> transparency-blur;
+    callback transparency-blur-set(on: bool);
     // "fill", "fit", "centre" or "tile".
     callback background-fit-chosen(name: string);
     // A colour typed or picked (Rust takes it if it's one).
@@ -967,6 +976,17 @@ export component App inherits AppWindow {
     callback keys-pressed(text: string, ctrl: bool, alt: bool, shift: bool, meta: bool);
     callback keys-restore();
     callback keys-placement(name: string);
+
+    // Gallery ([309]): its Quality as stored ("auto", "high", "medium",
+    // "low"); what Auto picks on this computer, in a line; a save that
+    // failed ("" for none). `gallery-probed` brings what Auto picks in from
+    // the thread that asked the graphics adapter: the level's label, "" for
+    // no adapter, and the adapter's name.
+    in property <string> gallery-quality: "auto";
+    in property <string> gallery-auto;
+    in property <string> gallery-status;
+    callback gallery-quality-chosen(name: string);
+    callback gallery-probed(level: string, adapter: string);
 
     function open-display-menu(kind: string, x: length, y: length) {
         root.display-menu-kind = kind;
@@ -1324,6 +1344,9 @@ export component App inherits AppWindow {
                 // The lists can outgrow the window: the page takes what's
                 // left of the column and scrolls, as Input's does.
                 content-height: bt-page.preferred-height;
+                // As wide at least as its widest row, so the page never
+                // needs to scroll sideways (`core/app-feel.md` §3.15).
+                min-width: bt-page.min-width;
                 bt-page := VerticalLayout {
                     width: parent.width;
                     spacing: 12px;
@@ -1597,6 +1620,9 @@ export component App inherits AppWindow {
                 // the window: the page takes what's left of the column and
                 // scrolls (it had only its preferred 120px until [221]).
                 content-height: background-page.preferred-height;
+                // As wide at least as its widest row, so the page never
+                // needs to scroll sideways (`core/app-feel.md` §3.15).
+                min-width: background-page.min-width;
                 background-page := VerticalLayout {
                     width: parent.width;
                     spacing: 12px;
@@ -1762,6 +1788,13 @@ export component App inherits AppWindow {
                             value <=> root.transparency-bars;
                             released => { root.transparency-bars-chosen(self.value); }
                         }
+                        // Frosted glass behind the bars ([304]), beside
+                        // their slider: the wallpaper under them blurred
+                        // once by the shell. Off until switched on.
+                        ControlRow {
+                            label: "BARS BLUR";
+                            OnOff { on: root.transparency-bars-blur; toggled(on) => { root.transparency-bars-blur-set(on); } }
+                        }
                         ZSlider {
                             label: "WINDOWS";
                             label-width: 120px;
@@ -1770,6 +1803,12 @@ export component App inherits AppWindow {
                             integer: true;
                             value <=> root.transparency-windows;
                             released => { root.transparency-windows-chosen(self.value); }
+                        }
+                        // Frosted glass behind the windows ([305]), beside
+                        // their slider; off until switched on.
+                        if root.transparency-blur-shown: ControlRow {
+                            label: "WINDOWS BLUR";
+                            OnOff { on: root.transparency-blur; toggled(on) => { root.transparency-blur-set(on); } }
                         }
                     }
                 }
@@ -1819,6 +1858,9 @@ export component App inherits AppWindow {
                 // The page is taller than the window: it takes what's left
                 // of the column and scrolls.
                 content-height: input-page.preferred-height;
+                // As wide at least as its widest row, so the page never
+                // needs to scroll sideways (`core/app-feel.md` §3.15).
+                min-width: input-page.min-width;
                 input-page := VerticalLayout {
                     width: parent.width;
                     spacing: 12px;
@@ -1956,6 +1998,9 @@ export component App inherits AppWindow {
                 // Eighteen binds are taller than the window: the page takes
                 // what's left of the column and scrolls, as Input does.
                 content-height: keys-page.preferred-height;
+                // As wide at least as its widest row, so the page never
+                // needs to scroll sideways (`core/app-feel.md` §3.15).
+                min-width: keys-page.min-width;
                 keys-page := VerticalLayout {
                     width: parent.width;
                     spacing: 12px;
@@ -2030,6 +2075,51 @@ export component App inherits AppWindow {
                                 ZButton { text: "Cascade"; active: root.placement == "cascade"; clicked => { root.keys-placement("cascade"); } }
                             }
                         }
+                    }
+                }
+            }
+
+            // Gallery ([309]): the one page that is an app's own, by the
+            // author's choice for Gallery. One choice, written as it's made.
+            if root.areas[root.current].id == "gallery": VerticalLayout {
+                spacing: 12px;
+                alignment: start;
+                Label { text: "GALLERY"; }
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        height: 22px;
+                        text: "How much detail Gallery draws its room with";
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                    ControlRow {
+                        label: "QUALITY";
+                        HorizontalLayout {
+                            spacing: 4px;
+                            ZButton { text: "Auto"; active: root.gallery-quality == "auto"; clicked => { root.gallery-quality-chosen("auto"); } }
+                            ZButton { text: "High"; active: root.gallery-quality == "high"; clicked => { root.gallery-quality-chosen("high"); } }
+                            ZButton { text: "Medium"; active: root.gallery-quality == "medium"; clicked => { root.gallery-quality-chosen("medium"); } }
+                            ZButton { text: "Low"; active: root.gallery-quality == "low"; clicked => { root.gallery-quality-chosen("low"); } }
+                        }
+                    }
+                    Text {
+                        min-height: 22px;
+                        text: root.gallery-status != "" ? root.gallery-status : root.gallery-auto;
+                        font-size: Theme.text-sm;
+                        color: root.gallery-status != "" ? Theme.ink : Theme.muted;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        min-height: 22px;
+                        text: "Lower levels draw the room smaller and softer, for a slower computer. An open Gallery follows the change.";
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
                     }
                 }
             }

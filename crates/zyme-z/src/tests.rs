@@ -982,7 +982,14 @@ fn masks_through_z() {
     studio.canvas.alt.set(true);
     assert!(studio.thumb(0, true, true), "subtracts");
     let left = studio.canvas.selection().map_or(0, |selection| selection.at(cx as i32 + 45, cy as i32));
-    assert!(left <= 2, "where the mask shows, next to nothing is left: {left}");
+    // The mask there is nearly white: the Blur, Smudge and Noise strokes
+    // above reach it, and with their dabs a tenth of the size apart their
+    // soft edges lay down more than they did ([286]).
+    let white = mask.at(i64::from(cx as i32 + 45 - rect.x0), i64::from(cy as i32 - rect.y0));
+    assert!(
+        white > 230 && u16::from(left) <= 257 - u16::from(white),
+        "what the mask shows is taken away: {left} left of {white}"
+    );
     assert!(studio.thumb(0, true, false) && studio.canvas.piece.viewing_mask(), "Alt + click views it");
     assert!(studio.thumb(0, true, false) && !studio.canvas.piece.viewing_mask(), "and again goes back");
     studio.canvas.alt.set(false);
@@ -3496,8 +3503,48 @@ fn the_brushes_menu_gives_the_revealing_brushes_a_mask_tip() {
     press(centre("Half"));
     assert_eq!(app.get_tip_name(), "Half");
     assert!(app.get_mask_tip(), "Softness greys, Spacing shows");
-    assert_eq!(app.get_tip_spacing(), 25.0);
+    assert_eq!(app.global::<ZBrush>().get_spacing(), 10.0, "a tenth of the size to start");
     assert!(studio.borrow().canvas.tip().is_some());
+
+    // The brush settings panel ([286]) beside it: what it shows is the
+    // tool's flow and dynamics, and Reset is a plain stroke again.
+    let brush = app.global::<ZBrush>();
+    assert_eq!((brush.get_flow(), brush.get_follow(), brush.get_scatter()), (100.0, false, 0.0), "all off to start");
+    press(centre("Dynamics ▾"));
+    press(centre("Follow stroke"));
+    assert!(brush.get_follow(), "a mask tip has an angle to follow the stroke with");
+    brush.set_spacing(4.0);
+    brush.set_flow(40.0);
+    brush.set_scatter(250.0);
+    brush.set_angle_jitter(100.0);
+    {
+        let mut s = studio.borrow_mut();
+        read_brush(&app, s.canvas.settings_mut());
+        let kept = s.canvas.settings();
+        assert_eq!((kept.spacing, kept.flow), (0.04, 0.4));
+        let dynamics = zyme_canvas::Dynamics { follow: true, scatter: 2.5, angle_jitter: 1.0, ..Default::default() };
+        assert_eq!(kept.dynamics, dynamics);
+        s.keep_brush();
+        // Another tool has its own, and Erase's come back with it.
+        s.choose_tool(Kind::Noise);
+        show(&app, &mut s);
+        assert_eq!((brush.get_spacing(), brush.get_flow(), brush.get_follow()), (10.0, 100.0, false));
+        s.choose_tool(Kind::Erase);
+        show(&app, &mut s);
+        assert_eq!((brush.get_spacing(), brush.get_flow(), brush.get_scatter()), (4.0, 40.0, 250.0));
+    }
+    press(centre("Reset"));
+    assert_eq!(
+        (brush.get_flow(), brush.get_follow(), brush.get_scatter(), brush.get_angle_jitter()),
+        (100.0, false, 0.0, 0.0)
+    );
+    brush.set_spacing(10.0);
+    {
+        let mut s = studio.borrow_mut();
+        read_brush(&app, s.canvas.settings_mut());
+        assert_eq!(s.canvas.settings().dynamics, zyme_canvas::Dynamics::default());
+        s.keep_brush();
+    }
 
     // Blur keeps its own (Round); Smudge takes none.
     studio.borrow_mut().choose_tool(Kind::Blur);
@@ -3846,4 +3893,47 @@ fn a_tools_right_click_shows_its_documentation() {
     // Select's left click is as it was.
     press(centre("Select tool"), PointerEventButton::Left);
     assert_eq!(studio.borrow().member(), Some(Member::Quick));
+}
+
+/// The window stops at its minimum size and nothing is cut off there
+/// (`core/app-feel.md` §3.15): with every tool's options bar, with the
+/// selection's actions at its end, with more layers than the panel holds
+/// and with none.
+#[test]
+fn nothing_is_cut_off_at_the_minimum_size() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    let mut studio = studio_with_a_layer();
+    show(&app, &mut studio);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    for tool in tools::ALL {
+        if !studio.choose_tool(tool) {
+            continue;
+        }
+        show(&app, &mut studio);
+        zyme_app::testing::assert_fits_at_minimum(&app);
+    }
+    // The mask Brush is in hand only on a layer's mask: its bar has the
+    // greys, Hardness and the hint on top of the brush's.
+    studio.menu("layer.add-hiding-mask");
+    assert!(studio.canvas.piece.on_mask(), "the mask targeted");
+    assert_eq!(studio.canvas.tool(), Kind::Brush, "the Brush in hand");
+    show(&app, &mut studio);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    assert!(studio.choose_tool(Kind::Move));
+    show(&app, &mut studio);
+    // A selection puts its actions at the end of the bar.
+    app.set_has_selection(true);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    app.set_has_selection(false);
+    // The right panel's states: more layers than it holds, then none.
+    for name in 0..12 {
+        let pixels = RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255]));
+        studio.canvas.piece.place(format!("layer {name}"), pixels, String::new());
+    }
+    show(&app, &mut studio);
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    let mut empty = Studio::new(None, Remembered::open(None));
+    show(&app, &mut empty);
+    zyme_app::testing::assert_fits_at_minimum(&app);
 }

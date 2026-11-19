@@ -524,3 +524,43 @@ fn every_menu_item_does_something() {
     }
     assert_eq!(menu_action("arrange.front"), Some(Action::Arrange(Arrange::Top)));
 }
+
+/// The window stops at its minimum size and nothing is cut off there
+/// (`core/app-feel.md` §3.15): an empty board, pictures on it and past it,
+/// the Board settings panel, the colour picker from it, and the Keys sheet.
+#[test]
+fn nothing_is_cut_off_at_the_minimum_size() {
+    use i_slint_backend_testing::ElementHandle;
+    let scratch = Scratch::new("minimum");
+    let red = scratch.picture("a picture with a very long name that runs on and on.png", 400, 300, [200, 0, 0, 255]);
+    let (app, viz) = window(&scratch);
+    app.show().expect("show");
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    app.invoke_files_dropped(500.0, 400.0, carrying(vec![red.clone()]));
+    app.invoke_files_dropped(5000.0, 4000.0, carrying(vec![red]));
+    command(&app, "a");
+    viz.borrow_mut().status = "Saved a board with a very long name into a folder with a longer one, and more".into();
+    present(&app, &viz.borrow());
+    assert!(app.get_has_selection() && !app.get_empty());
+    zyme_app::testing::assert_fits_at_minimum(&app);
+
+    app.invoke_menu_chosen("file.board-settings".into());
+    assert!(app.get_settings_open());
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    // The panel's last swatch opens the colour picker.
+    let swatch = ElementHandle::find_by_accessible_label(&app, "Another colour").next().expect("the swatch");
+    let (at, size) = (swatch.absolute_position(), swatch.size());
+    let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+    let button = PointerEventButton::Left;
+    app.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+    app.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+    assert!(ElementHandle::find_by_accessible_label(&app, "Hue").next().is_some(), "the picker is open");
+    zyme_app::testing::assert_fits_at_minimum(&app);
+    key(&app, char::from(Key::Escape));
+    key(&app, char::from(Key::Escape));
+    assert!(!app.get_settings_open());
+
+    key(&app, "?");
+    assert!(app.get_keys_open());
+    zyme_app::testing::assert_fits_at_minimum(&app);
+}

@@ -1,0 +1,46 @@
+[package]
+name = "zyme-orb"
+version = "0.2.0"
+description = "Zyme OS Orb: a folder's pictures as embossed voronoi cells under a lens, panned without end, in a wgpu window of its own (an experiment)"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# An experiment ([306], apps/orb.md) and, as Gallery is, an accepted exception
+# to the portability rule: no Slint, no zyme-app. The window is its own winit
+# window drawn with wgpu, at the versions Gallery uses.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+
+[dependencies]
+wgpu = { workspace = true, features = ["vulkan", "gles", "wgsl"] }
+winit = "0.30"
+bytemuck = { version = "1", features = ["derive"] }
+pollster.workspace = true
+# Cropping a thumbnail to the square a texture layer holds (zyme-thumbs
+# decodes); PNG only to write `--screenshot`'s frame.
+image = { workspace = true, features = ["png"] }
+# The pictures: zyme-thumbs' 256 px thumbnails, from the cache every app shares.
+zyme-thumbs.workspace = true
+# Copy goes on the shared file clipboard; a click hands the picture to Look.
+zyme-filing.workspace = true
+# The folder shown is the io.json input `orb`; the look and its presets are
+# kept in <config>/zyme/orb.json.
+zyme-io.workspace = true
+serde_json.workspace = true
+
+# The .desktop file is how the shell's start menu finds it, and how Files
+# knows to offer "Open in Orb". winit opens Wayland and xkbcommon, and wgpu
+# Vulkan and EGL, at run time, so $auto can't see them: named as Gallery
+# names them.
+[package.metadata.deb]
+depends = "$auto, libwayland-client0, libwayland-cursor0, libxkbcommon0, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri"
+section = "graphics"
+assets = [
+    ["target/release/zyme-orb", "usr/bin/", "755"],
+    ["zyme-orb.desktop", "usr/share/applications/", "644"],
+    ["docs/orb/*", "usr/share/zyme/docs/orb/", "644"],
+]

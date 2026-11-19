@@ -50,6 +50,13 @@
 //! own settings file, `<SLUG>.json`). `studio_glue!(App, Studio, "Name",
 //! SLUG, saved: Studio::saved)` also calls `Studio::saved(&mut studio,
 //! &path)` once a save is written (Promise's commitment line, [237]).
+//!
+//! `brush_glue!(App)` writes the two functions between a brush's
+//! `Settings` and `@zyme/controls.slint`'s `ZBrush` ([286]), which the
+//! options bar's Spacing and the brush settings panel (`ZBrushSettings`)
+//! work: `show_brush(app, &settings)` fills it with a tool's spacing, flow
+//! and dynamics, and `read_brush(app, &mut settings)` takes them back when
+//! one moved. Z's and Promise's, so the two can't read a slider differently.
 
 /// Writes the canvas glue into an app: see the module's doc.
 #[macro_export]
@@ -561,6 +568,45 @@ macro_rules! studio_glue {
                 }
                 show(&app, &mut s);
             });
+        }
+    };
+}
+
+/// Writes the brush settings' glue into an app ([286]): see the module's
+/// doc. The app's `app.slint` exports `ZBrush` from `@zyme/controls.slint`.
+#[macro_export]
+macro_rules! brush_glue {
+    ($app:ident) => {
+        /// `ZBrush` shows `settings`' spacing, flow and dynamics, as its
+        /// sliders read: percents, and degrees.
+        fn show_brush(app: &$app, settings: &$crate::Settings) {
+            use ::slint::ComponentHandle as _;
+            let (brush, dynamics) = (app.global::<ZBrush>(), settings.dynamics);
+            let percent = |share: f32| (share * 100.0).round();
+            brush.set_spacing(percent(settings.spacing));
+            brush.set_flow(percent(settings.flow));
+            brush.set_angle(dynamics.angle.round());
+            brush.set_angle_jitter(percent(dynamics.angle_jitter));
+            brush.set_follow(dynamics.follow);
+            brush.set_size_jitter(percent(dynamics.size_jitter));
+            brush.set_scatter(percent(dynamics.scatter));
+            brush.set_flow_jitter(percent(dynamics.flow_jitter));
+        }
+
+        /// `settings` take the spacing, flow and dynamics `ZBrush` shows.
+        fn read_brush(app: &$app, settings: &mut $crate::Settings) {
+            use ::slint::ComponentHandle as _;
+            let brush = app.global::<ZBrush>();
+            settings.spacing = brush.get_spacing() / 100.0;
+            settings.flow = brush.get_flow() / 100.0;
+            settings.dynamics = $crate::Dynamics {
+                angle: brush.get_angle(),
+                angle_jitter: brush.get_angle_jitter() / 100.0,
+                follow: brush.get_follow(),
+                size_jitter: brush.get_size_jitter() / 100.0,
+                scatter: brush.get_scatter() / 100.0,
+                flow_jitter: brush.get_flow_jitter() / 100.0,
+            };
         }
     };
 }

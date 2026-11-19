@@ -61,6 +61,7 @@ component StepCard inherits Rectangle {
     callback remove();
     callback shift(int);
     callback choose-image();
+    callback import();
 
     border-width: Theme.hairline;
     border-color: Theme.line;
@@ -104,6 +105,7 @@ component StepCard inherits Rectangle {
                 overflow: elide;
             }
             ZButton { text: "choose image…"; clicked => { root.choose-image(); } }
+            ZButton { text: "random picture"; clicked => { root.import(); } }
         }
 
         if root.card.seeded: HorizontalLayout {
@@ -137,6 +139,8 @@ export component App inherits AppWindow {
     callback remove(int);
     callback shift(int, int);
     callback choose-image(int);
+    // `I`, or an image card's random picture: one from the input folder.
+    callback import();
     callback add(string);
     callback new-brush();
     callback open(int);
@@ -155,183 +159,213 @@ export component App inherits AppWindow {
     preferred-width: 1180px;
     preferred-height: 760px;
 
-    HorizontalLayout {
-        // Your brushes, and the shipped ones. Clicking a row opens it and
-        // gives the list the keys, so Delete trashes the open row.
-        library := FocusScope {
-            width: 200px;
-            key-pressed(event) => {
-                if event.text == Key.Delete && root.current >= 0 {
-                    root.delete(root.current);
-                    return accept;
-                }
-                reject
+    // `I` draws a picture from the input folder, from anywhere in the window:
+    // a key a focused control doesn't take (the name field takes every
+    // letter; the library list rejects all but Delete) comes up to here.
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == "i" || event.text == "I") && !event.modifiers.control && !event.modifiers.meta && !event.modifiers.alt {
+                root.import();
+                return accept;
             }
+            reject
+        }
 
-            VerticalLayout {
-                padding: 20px;
-                spacing: 8px;
-
-                Label { text: "BRUSHES"; }
-                Rule { }
-                for brush[index] in root.brushes: Rectangle {
-                    height: 28px;
-                    background: index == root.current ? Theme.wash : touch.has-hover ? Theme.wash.with-alpha(0.5) : transparent;
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        spacing: 6px;
-                        Text {
-                            horizontal-stretch: 1;
-                            text: brush.name;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-sm;
-                            color: Theme.ink;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        // Shipped with the image: it opens, but doesn't delete.
-                        if !brush.yours: Text {
-                            text: "shipped";
-                            font-family: Theme.mono;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
-                            vertical-alignment: center;
-                        }
+        HorizontalLayout {
+            // Your brushes, and the shipped ones. Clicking a row opens it and
+            // gives the list the keys, so Delete trashes the open row.
+            library := FocusScope {
+                width: 200px;
+                key-pressed(event) => {
+                    if event.text == Key.Delete && root.current >= 0 {
+                        root.delete(root.current);
+                        return accept;
                     }
-                    touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            library.focus();
-                            root.open(index);
-                        }
-                        pointer-event(event) => {
-                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                                root.menu-index = index;
-                                brush-menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    reject
+                }
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 8px;
+
+                    Label { text: "BRUSHES"; }
+                    Rule { }
+                    // The rows scroll when there are more brushes than the
+                    // column has room for, so the window's minimum isn't the
+                    // whole list's (`core/app-feel.md` §3.15). Three rows
+                    // are the least it keeps.
+                    Flickable {
+                        vertical-stretch: 1;
+                        min-height: 3 * 28px + 2 * 8px;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            for brush[index] in root.brushes: Rectangle {
+                                height: 28px;
+                                background: index == root.current ? Theme.wash : touch.has-hover ? Theme.wash.with-alpha(0.5) : transparent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 6px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: brush.name;
+                                        font-family: Theme.mono;
+                                        font-size: Theme.text-sm;
+                                        color: Theme.ink;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    // Shipped with the image: it opens, but doesn't delete.
+                                    if !brush.yours: Text {
+                                        text: "shipped";
+                                        font-family: Theme.mono;
+                                        font-size: Theme.text-xs;
+                                        color: Theme.muted;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        library.focus();
+                                        root.open(index);
+                                    }
+                                    pointer-event(event) => {
+                                        if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                            root.menu-index = index;
+                                            brush-menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                        }
+                                    }
+                                }
+                            }
+                            if root.brushes.length == 0: Text {
+                                text: "Nothing saved yet.";
+                                font-size: Theme.text-sm;
+                                color: Theme.muted;
                             }
                         }
                     }
+                    ZButton { text: "new brush"; clicked => { root.new-brush(); } }
                 }
-                if root.brushes.length == 0: Text {
-                    text: "Nothing saved yet.";
-                    font-size: Theme.text-sm;
-                    color: Theme.muted;
-                }
-                Rectangle { vertical-stretch: 1; }
-                ZButton { text: "new brush"; clicked => { root.new-brush(); } }
-            }
-        }
-
-        Rectangle { width: Theme.hairline; background: Theme.line; }
-
-        // The mask.
-        VerticalLayout {
-            horizontal-stretch: 1;
-            padding: 20px;
-            spacing: 14px;
-
-            HorizontalLayout {
-                spacing: 12px;
-                ZField {
-                    horizontal-stretch: 1;
-                    text <=> root.brush-name;
-                    placeholder: "Name this brush";
-                    accepted => { root.save(); }
-                }
-                ZButton { text: "save"; clicked => { root.save(); } }
             }
 
-            Rectangle {
-                vertical-stretch: 1;
-                property <length> side: min(self.width, self.height);
+            Rectangle { width: Theme.hairline; background: Theme.line; }
+
+            // The mask.
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding: 20px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    ZField {
+                        horizontal-stretch: 1;
+                        text <=> root.brush-name;
+                        placeholder: "Name this brush";
+                        accepted => { root.save(); }
+                    }
+                    ZButton { text: "save"; clicked => { root.save(); } }
+                }
 
                 Rectangle {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    width: parent.side;
-                    height: parent.side;
-                    // A picture held over the window: the mask it would
-                    // become the source of is boxed in ink.
-                    border-width: root.dropping ? 2 * Theme.hairline : Theme.hairline;
-                    border-color: root.dropping ? Theme.ink : Theme.line;
+                    vertical-stretch: 1;
+                    // A floor: the mask is never squeezed to nothing between
+                    // the two columns or the name and the status.
+                    min-width: 160px;
+                    min-height: 160px;
+                    property <length> side: min(self.width, self.height);
 
-                    ZPicture {
-                        x: Theme.hairline;
-                        y: Theme.hairline;
-                        width: parent.width - 2 * Theme.hairline;
-                        height: parent.height - 2 * Theme.hairline;
-                        source: root.mask;
+                    Rectangle {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.side;
+                        height: parent.side;
+                        // A picture held over the window: the mask it would
+                        // become the source of is boxed in ink.
+                        border-width: root.dropping ? 2 * Theme.hairline : Theme.hairline;
+                        border-color: root.dropping ? Theme.ink : Theme.line;
+
+                        ZPicture {
+                            x: Theme.hairline;
+                            y: Theme.hairline;
+                            width: parent.width - 2 * Theme.hairline;
+                            height: parent.height - 2 * Theme.hairline;
+                            source: root.mask;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.status;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.size-label;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
                     }
                 }
             }
 
-            HorizontalLayout {
-                spacing: 12px;
-                Text {
-                    horizontal-stretch: 1;
-                    text: root.status;
-                    font-family: Theme.mono;
-                    font-size: Theme.text-xs;
-                    color: Theme.muted;
-                    overflow: elide;
-                }
-                Text {
-                    text: root.size-label;
-                    font-family: Theme.mono;
-                    font-size: Theme.text-xs;
-                    color: Theme.muted;
-                }
-            }
-        }
+            Rectangle { width: Theme.hairline; background: Theme.line; }
 
-        Rectangle { width: Theme.hairline; background: Theme.line; }
+            // The recipe.
+            VerticalLayout {
+                width: 380px;
+                padding: 20px;
+                spacing: 10px;
 
-        // The recipe.
-        VerticalLayout {
-            width: 380px;
-            padding: 20px;
-            spacing: 10px;
+                Label { text: "STACK"; }
 
-            Label { text: "STACK"; }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: stack.preferred-height;
 
-            Flickable {
-                vertical-stretch: 1;
-                content-height: stack.preferred-height;
+                    stack := VerticalLayout {
+                        width: parent.width;
+                        alignment: start;
+                        spacing: 10px;
 
-                stack := VerticalLayout {
-                    width: parent.width;
-                    alignment: start;
-                    spacing: 10px;
-
-                    for card[index] in root.cards: StepCard {
-                        card: card;
-                        param-changed(param, value) => { root.param-changed(index, param, value); }
-                        select(choice, option) => { root.select(index, choice, option); }
-                        reroll => { root.reroll(index); }
-                        remove => { root.remove(index); }
-                        shift(by) => { root.shift(index, by); }
-                        choose-image => { root.choose-image(index); }
+                        for card[index] in root.cards: StepCard {
+                            card: card;
+                            param-changed(param, value) => { root.param-changed(index, param, value); }
+                            select(choice, option) => { root.select(index, choice, option); }
+                            reroll => { root.reroll(index); }
+                            remove => { root.remove(index); }
+                            shift(by) => { root.shift(index, by); }
+                            choose-image => { root.choose-image(index); }
+                            import => { root.import(); }
+                        }
                     }
                 }
-            }
 
-            Rule { }
-            Label { text: "ADD A STEP"; }
-            HorizontalLayout {
-                spacing: 6px;
-                for kind in ["levels", "threshold", "blur"]: ZButton {
-                    horizontal-stretch: 1;
-                    text: kind;
-                    clicked => { root.add(kind); }
+                Rule { }
+                Label { text: "ADD A STEP"; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for kind in ["levels", "threshold", "blur"]: ZButton {
+                        horizontal-stretch: 1;
+                        text: kind;
+                        clicked => { root.add(kind); }
+                    }
                 }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                for kind in ["invert", "warp", "combine"]: ZButton {
-                    horizontal-stretch: 1;
-                    text: kind;
-                    clicked => { root.add(kind); }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for kind in ["invert", "warp", "combine"]: ZButton {
+                        horizontal-stretch: 1;
+                        text: kind;
+                        clicked => { root.add(kind); }
+                    }
                 }
             }
         }

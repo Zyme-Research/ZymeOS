@@ -944,6 +944,19 @@ component Pane inherits Rectangle {
     property <bool> grid: root.state.grid;
     property <int> top: root.state.top;
 
+    // The narrowest and shortest a pane goes, which the window's minimum
+    // takes in (`core/app-feel.md` §3.15): the list's lanes and a name's
+    // share, or a column of the grid; the path's strip and a few rows. Below
+    // it nothing shrinks: the window stops.
+    out property <length> narrowest: root.state.grid
+        ? 160px
+        : 2 * (Lanes.padding + Theme.hairline) + Lanes.icon + (root.state.in-trash || root.state.in-tag ? Lanes.from : Lanes.size)
+            + Lanes.modified + Lanes.kind + 4 * Lanes.spacing + 96px;
+    out property <length> shortest: (root.header ? 34px + Theme.hairline : 0px)
+        + (root.state.grid ? 120px : Theme.control + Theme.hairline + 3 * root.row-pitch);
+    min-width: root.narrowest;
+    min-height: root.shortest;
+
     accessible-role: list;
     accessible-label: "pane " + (root.pane + 1);
 
@@ -1628,144 +1641,149 @@ component Inspector inherits VerticalLayout {
     padding: 16px;
     spacing: 10px;
 
-    Label { text: root.heading; }
-    if root.selected == 0: Text {
-        text: root.name;
-        font-size: Theme.text-md;
-        color: Theme.ink;
-        overflow: elide;
-    }
-    if root.selected == 0: Text {
-        text: root.count;
-        font-family: Theme.mono;
-        font-size: Theme.text-xs;
-        color: Theme.muted;
-    }
-
-    if root.io: HRule { }
-    if root.io: Label { text: "APPS"; }
-    if root.io && root.inputs == "" && root.outputs == "": Text {
-        text: "No app's input or output.";
-        font-size: Theme.text-sm;
-        color: Theme.muted;
-    }
-    if root.io && root.inputs != "": Text {
-        text: root.inputs;
-        font-size: Theme.text-sm;
-        color: Theme.ink;
-    }
-    if root.io && root.outputs != "": Text {
-        text: root.outputs;
-        font-size: Theme.text-sm;
-        color: Theme.ink;
-    }
-    if root.io: HorizontalLayout {
-        spacing: 6px;
-        alignment: start;
-        ZButton {
-            text: "use as input ▸";
-            enabled: root.has-input-apps;
-            clicked => { root.use-as("input", self.absolute-position.x, self.absolute-position.y + self.height); }
-        }
-        ZButton {
-            text: "use as output ▸";
-            enabled: root.has-apps;
-            clicked => { root.use-as("output", self.absolute-position.x, self.absolute-position.y + self.height); }
-        }
-    }
-    if root.picture: Picture {
-        height: 180px;
-        source: root.thumb;
-        ready: root.has-thumb;
-        glyph: root.kind;
-    }
-    if root.selected > 0: VerticalLayout {
-        spacing: 2px;
-        Text {
-            text: root.name;
-            font-size: Theme.text-sm;
-            color: Theme.ink;
-            overflow: elide;
-            height: 24px;
-            vertical-alignment: center;
-        }
-        if root.kind != "": Detail { label: "KIND"; value: root.kind; }
-        if root.size != "": Detail { label: "SIZE"; value: root.size; }
-        if root.modified != "": Detail { label: "MODIFIED"; value: root.modified; }
-        if root.folder != "": Detail { label: "FOLDER"; value: root.folder; }
-    }
-    if root.folder != "": HorizontalLayout {
-        alignment: start;
-        ZButton { text: "show in folder"; clicked => { root.show-in-folder(); root.done(); } }
-    }
-
-    if root.media: HRule { }
-    if root.media: Label { text: "TAGS"; }
-    if root.media: VerticalLayout {
-        spacing: 2px;
-        for tag in root.tags: TagLine {
-            tag: tag;
-            remove => { root.remove-tag(tag.name); root.done(); }
-        }
-    }
-    if root.media: ZField {
-        accessible-role: text-input;
-        accessible-label: "add a tag";
-        placeholder: "add a tag";
-        accepted(text) => {
-            root.add-tag(text);
-            self.text = "";
-        }
-    }
-
-    if root.lineage: HRule { }
-    if root.lineage: Label { text: "LINEAGE"; }
-    if root.lineage && root.steps.length == 0: Text {
-        text: "Nothing recorded: it starts here.";
-        color: Theme.muted;
-        font-size: Theme.text-sm;
-        wrap: word-wrap;
-    }
+    // Everything above Pull scrolls where it is longer than the window.
     Flickable {
         vertical-stretch: 1;
         VerticalLayout {
             alignment: start;
-            spacing: 6px;
-            for step in root.steps: VerticalLayout {
-                spacing: 6px;
-                if step.heading != "": Label { text: step.heading; height: 22px; }
-                StepRow { step: step; }
+            spacing: 10px;
+
+            Label { text: root.heading; }
+            if root.selected == 0: Text {
+                text: root.name;
+                font-size: Theme.text-md;
+                color: Theme.ink;
+                overflow: elide;
+            }
+            if root.selected == 0: Text {
+                text: root.count;
+                font-family: Theme.mono;
+                font-size: Theme.text-xs;
+                color: Theme.muted;
             }
 
-            // Metadata, under the lineage and scrolling with it: a heading
-            // that folds it, then each group's fields.
-            if root.metadata: VerticalLayout {
-                spacing: 10px;
-                padding-top: root.lineage ? 4px : 0px;
-                HRule { }
-                Rectangle {
-                    height: 22px;
-                    accessible-role: button;
-                    accessible-label: root.meta-open ? "fold metadata" : "unfold metadata";
-                    accessible-action-default => { root.toggle-meta(); }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        Label { text: "METADATA"; }
-                        Label { text: root.meta-open ? "▾" : "▸"; horizontal-stretch: 1; }
-                    }
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.toggle-meta(); root.done(); }
-                    }
+            if root.io: HRule { }
+            if root.io: Label { text: "APPS"; }
+            if root.io && root.inputs == "" && root.outputs == "": Text {
+                text: "No app's input or output.";
+                font-size: Theme.text-sm;
+                color: Theme.muted;
+            }
+            if root.io && root.inputs != "": Text {
+                text: root.inputs;
+                font-size: Theme.text-sm;
+                color: Theme.ink;
+            }
+            if root.io && root.outputs != "": Text {
+                text: root.outputs;
+                font-size: Theme.text-sm;
+                color: Theme.ink;
+            }
+            if root.io: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                ZButton {
+                    text: "use as input ▸";
+                    enabled: root.has-input-apps;
+                    clicked => { root.use-as("input", self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
-                if root.meta-open: VerticalLayout {
-                    spacing: 10px;
-                    for field in root.meta-fields: VerticalLayout {
-                        spacing: 6px;
-                        if field.heading != "": Label { text: field.heading; height: 22px; }
-                        MetaLine { field: field; }
-                    }
+                ZButton {
+                    text: "use as output ▸";
+                    enabled: root.has-apps;
+                    clicked => { root.use-as("output", self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
+            }
+            if root.picture: Picture {
+                height: 180px;
+                source: root.thumb;
+                ready: root.has-thumb;
+                glyph: root.kind;
+            }
+            if root.selected > 0: VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: root.name;
+                    font-size: Theme.text-sm;
+                    color: Theme.ink;
+                    overflow: elide;
+                    height: 24px;
+                    vertical-alignment: center;
+                }
+                if root.kind != "": Detail { label: "KIND"; value: root.kind; }
+                if root.size != "": Detail { label: "SIZE"; value: root.size; }
+                if root.modified != "": Detail { label: "MODIFIED"; value: root.modified; }
+                if root.folder != "": Detail { label: "FOLDER"; value: root.folder; }
+            }
+            if root.folder != "": HorizontalLayout {
+                alignment: start;
+                ZButton { text: "show in folder"; clicked => { root.show-in-folder(); root.done(); } }
+            }
+
+            if root.media: HRule { }
+            if root.media: Label { text: "TAGS"; }
+            if root.media: VerticalLayout {
+                spacing: 2px;
+                for tag in root.tags: TagLine {
+                    tag: tag;
+                    remove => { root.remove-tag(tag.name); root.done(); }
+                }
+            }
+            if root.media: ZField {
+                accessible-role: text-input;
+                accessible-label: "add a tag";
+                placeholder: "add a tag";
+                accepted(text) => {
+                    root.add-tag(text);
+                    self.text = "";
+                }
+            }
+
+            if root.lineage: HRule { }
+            if root.lineage: Label { text: "LINEAGE"; }
+            if root.lineage && root.steps.length == 0: Text {
+                text: "Nothing recorded: it starts here.";
+                color: Theme.muted;
+                font-size: Theme.text-sm;
+                wrap: word-wrap;
+            }
+            VerticalLayout {
+                    spacing: 6px;
+                    for step in root.steps: VerticalLayout {
+                        spacing: 6px;
+                        if step.heading != "": Label { text: step.heading; height: 22px; }
+                        StepRow { step: step; }
+                    }
+
+                    // Metadata, under the lineage and scrolling with it: a heading
+                    // that folds it, then each group's fields.
+                    if root.metadata: VerticalLayout {
+                        spacing: 10px;
+                        padding-top: root.lineage ? 4px : 0px;
+                        HRule { }
+                        Rectangle {
+                            height: 22px;
+                            accessible-role: button;
+                            accessible-label: root.meta-open ? "fold metadata" : "unfold metadata";
+                            accessible-action-default => { root.toggle-meta(); }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Label { text: "METADATA"; }
+                                Label { text: root.meta-open ? "▾" : "▸"; horizontal-stretch: 1; }
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.toggle-meta(); root.done(); }
+                            }
+                        }
+                        if root.meta-open: VerticalLayout {
+                            spacing: 10px;
+                            for field in root.meta-fields: VerticalLayout {
+                                spacing: 6px;
+                                if field.heading != "": Label { text: field.heading; height: 22px; }
+                                MetaLine { field: field; }
+                            }
+                        }
+                    }
             }
         }
     }
@@ -2017,11 +2035,17 @@ export component App inherits AppWindow {
     in property <string> info-inputs;
     in property <string> info-outputs;
     // The menu ends with "Show documentation" (`@zyme`'s ZDocs, last, under
-    // a line) when it's for one of Zyme's kinds of file with a page: this
-    // entry (`files/piece`…), "" otherwise ([266]). Choosing it reports
+    // a line) when it's for one of Zyme's kinds of file or any folder, with a
+    // page: this entry (`files/piece`…, `files/file-manager` for an ordinary
+    // folder), "" otherwise ([266], [297]). Choosing it reports
     // `show-docs(entry)`, which opens Docs there.
     in property <string> docs-entry;
     callback show-docs(string);
+    // "Open in Orb" is in the menu: Orb (the experimental voronoi viewer,
+    // [306]) is installed and a folder is shown. Choosing it reports
+    // `open-in-orb()`, which starts Orb on the folder shown.
+    in property <bool> has-orb;
+    callback open-in-orb();
 
     // Where the folder menu opened, so the app list stands where it was;
     // what the app list sets ("input" or "output").
@@ -2036,8 +2060,7 @@ export component App inherits AppWindow {
     title: root.window-title;
     preferred-width: 980px;
     preferred-height: 640px;
-    min-width: 640px;
-    min-height: 360px;
+    // No `min-width` or `min-height`: the window's minimum is its layouts'.
 
     property <int> per-line: root.active-pane == 1 ? second-pane.per-line : first-pane.per-line;
     property <int> page: root.active-pane == 1 ? second-pane.page : first-pane.page;
@@ -2496,14 +2519,14 @@ export component App inherits AppWindow {
 
                 VRule { }
 
-                // The folder, or two side by side, split down the middle.
-                Rectangle {
+                // The folder, or two side by side, split down the middle:
+                // each pane's own narrowest counts in the window's minimum.
+                HorizontalLayout {
                     horizontal-stretch: 1;
+                    spacing: 0px;
 
                     first-pane := Pane {
-                        x: 0;
-                        width: root.split ? (parent.width - Theme.hairline) / 2 : parent.width;
-                        height: parent.height;
+                        horizontal-stretch: 1;
                         pane: 0;
                         state: root.first;
                         rows: root.first-rows;
@@ -2529,15 +2552,15 @@ export component App inherits AppWindow {
                         hint(text, x, y) => { root.show-tip(text, x, y); }
                         unhint => { root.tip-text = ""; }
                     }
-                    if root.split: VRule {
-                        x: first-pane.width;
-                        height: parent.height;
+                    VRule {
+                        visible: root.split;
+                        width: root.split ? Theme.hairline : 0px;
                     }
                     second-pane := Pane {
+                        horizontal-stretch: 1;
                         visible: root.split;
-                        x: first-pane.width + Theme.hairline;
-                        width: max(0px, parent.width - self.x);
-                        height: parent.height;
+                        min-width: root.split ? self.narrowest : 0px;
+                        max-width: root.split ? 100000px : 0px;
                         pane: 1;
                         state: root.second;
                         rows: root.second-rows;
@@ -2743,6 +2766,8 @@ export component App inherits AppWindow {
         width: parent.width;
         height: parent.height;
         items: root.in-trash ? root.trash-items
+            : root.has-orb ? (root.docs-entry != "" ? (root.io-menu ? root.own-docs-orb-items : root.folder-docs-orb-items)
+                : root.io-menu ? root.own-orb-items : root.folder-orb-items)
             : root.docs-entry != "" ? (root.io-menu ? root.own-docs-items : root.folder-docs-items)
             : root.io-menu ? root.own-items : root.folder-items;
         closed => { keys.focus(); }
@@ -2768,6 +2793,8 @@ export component App inherits AppWindow {
             } else if id == "use-input" || id == "use-output" {
                 // The apps, in a second menu standing where this one was.
                 root.open-apps(id == "use-input" ? "input" : "output", root.menu-x, root.menu-y);
+            } else if id == "open-orb" {
+                root.open-in-orb();
             } else if id == ZDocs.id {
                 root.show-docs(root.docs-entry);
             }
@@ -2891,6 +2918,70 @@ export component App inherits AppWindow {
         { separator: true },
         { id: "rename", label: "Rename", shortcut: "F2", enabled: root.selected-count == 1 },
         { id: "add-place", label: "Add to Places", enabled: root.can-add-place },
+        { separator: true },
+        { id: "use-input", label: "Use as input for", shortcut: "▸", enabled: root.has-input-apps },
+        { id: "use-output", label: "Use as output for", shortcut: "▸", enabled: root.has-apps },
+        { separator: true },
+        { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: root.selected-count > 0 },
+        { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: root.selected-count > 0 },
+        { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: root.can-paste },
+        { separator: true },
+        { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: root.selected-count > 0 },
+        ZDocs.line,
+        ZDocs.item,
+    ];
+    // The same four where Orb is installed ([306]), with "Open in Orb" (the
+    // folder shown) under Add to Places: written out again, as above.
+    property <[ZMenuItem]> folder-orb-items: [
+        { id: "new-folder", label: "New folder", shortcut: "Ctrl+Shift+N", enabled: !root.in-tag },
+        { separator: true },
+        { id: "rename", label: "Rename", shortcut: "F2", enabled: root.selected-count == 1 },
+        { id: "add-place", label: "Add to Places", enabled: root.can-add-place },
+        { id: "open-orb", label: "Open in Orb", enabled: true },
+        { separator: true },
+        { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: root.selected-count > 0 },
+        { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: root.selected-count > 0 },
+        { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: root.can-paste },
+        { separator: true },
+        { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: root.selected-count > 0 },
+    ];
+    property <[ZMenuItem]> own-orb-items: [
+        { id: "new-folder", label: "New folder", shortcut: "Ctrl+Shift+N", enabled: !root.in-tag },
+        { separator: true },
+        { id: "rename", label: "Rename", shortcut: "F2", enabled: root.selected-count == 1 },
+        { id: "add-place", label: "Add to Places", enabled: root.can-add-place },
+        { id: "open-orb", label: "Open in Orb", enabled: true },
+        { separator: true },
+        { id: "use-input", label: "Use as input for", shortcut: "▸", enabled: root.has-input-apps },
+        { id: "use-output", label: "Use as output for", shortcut: "▸", enabled: root.has-apps },
+        { separator: true },
+        { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: root.selected-count > 0 },
+        { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: root.selected-count > 0 },
+        { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: root.can-paste },
+        { separator: true },
+        { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: root.selected-count > 0 },
+    ];
+    property <[ZMenuItem]> folder-docs-orb-items: [
+        { id: "new-folder", label: "New folder", shortcut: "Ctrl+Shift+N", enabled: !root.in-tag },
+        { separator: true },
+        { id: "rename", label: "Rename", shortcut: "F2", enabled: root.selected-count == 1 },
+        { id: "add-place", label: "Add to Places", enabled: root.can-add-place },
+        { id: "open-orb", label: "Open in Orb", enabled: true },
+        { separator: true },
+        { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: root.selected-count > 0 },
+        { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: root.selected-count > 0 },
+        { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: root.can-paste },
+        { separator: true },
+        { id: "trash", label: "Move to trash", shortcut: "Delete", enabled: root.selected-count > 0 },
+        ZDocs.line,
+        ZDocs.item,
+    ];
+    property <[ZMenuItem]> own-docs-orb-items: [
+        { id: "new-folder", label: "New folder", shortcut: "Ctrl+Shift+N", enabled: !root.in-tag },
+        { separator: true },
+        { id: "rename", label: "Rename", shortcut: "F2", enabled: root.selected-count == 1 },
+        { id: "add-place", label: "Add to Places", enabled: root.can-add-place },
+        { id: "open-orb", label: "Open in Orb", enabled: true },
         { separator: true },
         { id: "use-input", label: "Use as input for", shortcut: "▸", enabled: root.has-input-apps },
         { id: "use-output", label: "Use as output for", shortcut: "▸", enabled: root.has-apps },

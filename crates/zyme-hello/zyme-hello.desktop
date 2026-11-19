@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Zyme Hello
-Comment=Lists the GPUs wgpu can see
+Name=Hello
+Comment=This machine's hardware, and which apps may run badly on it
 Exec=zyme-hello --window
 Terminal=false
 Categories=System;

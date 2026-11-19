@@ -528,6 +528,9 @@ export component App inherits AppWindow {
 
             canvas := Rectangle {
                 vertical-stretch: 1;
+                // A floor, so the bars and the naming strip never leave
+                // the graph no room (`core/app-feel.md` §3.15).
+                min-height: 120px;
                 clip: true;
 
                 // A pinch zooms toward its middle (touchscreens, and the

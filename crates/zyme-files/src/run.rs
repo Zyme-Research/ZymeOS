@@ -60,6 +60,7 @@ pub(crate) fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     }
 
     let mut panes = Panes::new(browser, send);
+    panes.orb = !choosing && orb::installed();
     // The split is remembered only for browsing, and only browsing has TAGS
     // and Pull.
     panes.settings = Settings::path().filter(|_| !choosing);

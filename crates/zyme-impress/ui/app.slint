@@ -8,14 +8,21 @@
 // - `lobby`: who is in. The host's also shows the address to give out, the
 //   input folder the pictures come from with how many it holds, and Start;
 //   everyone else's says who they're waiting for.
-// - `building` ([279]): the round's five minutes on Z's canvas
-//   (`@zyme/canvas.slint`'s `CanvasView`, filled by `canvas_glue!`). Along
-//   its top the round, the theme, the host's clock (the alarm hue in the
-//   last 30 s) and Done; Z's places for the rest: the tools at the left
-//   (Move, Erase, Undo, Redo), LAYERS at the right (pick, up, down,
-//   delete), and under the canvas the strip of the five pictures dealt,
-//   each placed with a click. Handed in, the canvas is shut under "Waiting
-//   for the others" and who is still working.
+// - `building` ([279], [290]): the round's five minutes on Z's canvas
+//   (`@zyme/canvas.slint`'s `CanvasView`, filled by `canvas_glue!`), with
+//   the tools of the round's toolset: Full, Promise or Minimal, the host's
+//   choice, named beside the round. Along its top the round, the toolset,
+//   the menu bar (`@zyme`'s `ZMenuBar`, Full's and Promise's), the theme,
+//   the host's clock (the alarm hue in the last 30 s) and Done; under it
+//   the options bar for the tool in hand; Z's places for the rest: the
+//   tools at the left, at the right the tool's dials, the current layer's
+//   (Adjust, an adjustment layer's settings, opacity) and LAYERS, and
+//   under the canvas the strip of the five pictures dealt, each placed
+//   with a click. Which tools, buttons, dials and menus there are is
+//   Rust's to say (`src/bench.rs`), by the round's toolset: this file
+//   draws whatever lists it's given, so a mode's screen has that mode's
+//   tools and no others. Handed in, the canvas is shut under "Waiting for
+//   the others" and who is still working.
 //
 // - `showing` ([280]): each picture full-window, in the host's one order and
 //   without a name, its place and time left along the top, and under it
@@ -33,7 +40,7 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZField } from "@zyme/controls.slint";
+import { ZButton, ZField, ZFlyout, ZFlyoutItem, ZJogStrip, ZMenuBar, ZMenuBarMenu, ZSlider } from "@zyme/controls.slint";
 import { ZPicture } from "@zyme/theme.slint";
 // The canvas on screen, shared with Z and Promise; Rust fills `CanvasState`
 // through `zyme_canvas::canvas_glue!`.
@@ -68,10 +75,36 @@ export struct PictureTile {
     readable: bool,
 }
 
-// A layer on the canvas, top first.
+// A layer on the canvas, top first: the current one, one selected beside
+// it, whether it shows, and whether it has a mask and the brushes paint it.
 export struct LayerRow {
     name: string,
     current: bool,
+    selected: bool,
+    visible: bool,
+    mask: bool,
+    on-mask: bool,
+}
+
+// A button of the building ([290]): a command by its id, or with
+// `choices` a list of them, dropped from it (`@zyme`'s `ZFlyout`).
+export struct ButtonRow {
+    id: string,
+    label: string,
+    active: bool,
+    choices: [ZFlyoutItem],
+}
+
+// A dial of the building: a setting by its id, a whole number from `low`
+// to `high`. A `jog` is Promise's strip (`@zyme`'s `ZJogStrip`): no value,
+// only a push of up to `high` either way.
+export struct DialRow {
+    id: string,
+    label: string,
+    value: float,
+    low: float,
+    high: float,
+    jog: bool,
 }
 
 // A round heard on the network.
@@ -134,6 +167,73 @@ component HRule inherits Rectangle {
     background: Theme.line;
 }
 
+// A dial as a slider: it shows the row's value, and takes it again
+// whenever Rust changes the row (a drag has cut the binding by then).
+component DialSlider inherits ZSlider {
+    in property <DialRow> spec;
+    label: root.spec.label;
+    minimum: root.spec.low;
+    maximum: root.spec.high;
+    origin: root.spec.low < 0 ? 0 : root.spec.low;
+    integer: true;
+    label-width: 72px;
+    value-width: 34px;
+    value: root.spec.value;
+    changed spec => { self.value = root.spec.value; }
+}
+
+// A small switch on a layer's row: its eye, or its mask.
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> lit;
+    callback clicked();
+
+    width: 38px;
+    height: 20px;
+    y: 4px;
+    border-width: Theme.hairline;
+    border-color: root.lit || chip-touch.has-hover ? Theme.ink : Theme.line;
+    background: root.lit ? Theme.wash : Theme.ground;
+    Text {
+        text: root.text;
+        font-size: Theme.text-xs;
+        color: root.lit ? Theme.ink : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    chip-touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// The host's choice of toolset ([290]): one of three, and what it means.
+component ToolsetChooser inherits VerticalLayout {
+    in property <[string]> names;
+    in property <int> chosen;
+    in property <string> line;
+    callback choose(int);
+
+    spacing: 6px;
+    Label {
+        text: "TOOLS";
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        for name[index] in root.names: ZButton {
+            text: name;
+            active: root.chosen == index;
+            clicked => { root.choose(index); }
+        }
+    }
+    Text {
+        text: root.line;
+        font-size: Theme.text-xs;
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+}
+
 component Hint inherits Text {
     font-size: Theme.text-sm;
     color: Theme.muted;
@@ -187,9 +287,19 @@ component FolderSetting inherits VerticalLayout {
 }
 
 export component App inherits AppWindow {
+    // A result's picture ([288]): the winner's larger and bordered in the
+    // alarm hue, the others' plain.
+    out property <length> winner-border: 4px;
+    public pure function result-picture-size(winner: bool) -> length {
+        return winner ? 136px : 88px;
+    }
+    public pure function result-border(winner: bool) -> color {
+        return winner ? Theme.alarm : transparent;
+    }
     title: "Impress";
-    preferred-width: 720px;
-    preferred-height: 560px;
+    // Room for the building: the tools, the canvas and the right panel.
+    preferred-width: 1040px;
+    preferred-height: 720px;
 
     in property <Screen> screen: Screen.opening;
     in property <string> status;
@@ -230,6 +340,8 @@ export component App inherits AppWindow {
     in property <string> output-folder;
     in property <string> output-note;
     in property <bool> output-alarm;
+    // Whether a round hosted here is dealt a theme ([289]).
+    in property <bool> prompts-on: true;
 
     // The building ([279]).
     in property <int> round;
@@ -239,8 +351,30 @@ export component App inherits AppWindow {
     in property <bool> clock-alarm;
     in property <[PictureTile]> pictures-dealt;
     in property <[LayerRow]> layers;
-    // The tool in hand: 0 Move, 1 Erase.
-    in property <int> tool;
+    // The toolsets a host chooses between, the one chosen for the rounds
+    // hosted here, and what it means ([290]).
+    in property <[string]> toolsets;
+    in property <int> toolset;
+    in property <string> toolset-line;
+    // The round's own toolset, as its screen says it ("FULL TOOLS").
+    in property <string> round-toolset;
+    // What the round's toolset has, as Rust lists it (`src/bench.rs`):
+    // the tool bar, the options bar for the tool in hand, the tool's
+    // dials, the current layer's under their title, the buttons under
+    // LAYERS, and the menu bar (none in Minimal), remade when
+    // `menus-stamp` says they changed.
+    in property <[ButtonRow]> tool-buttons;
+    in property <[ButtonRow]> option-buttons;
+    in property <[DialRow]> tool-dials;
+    in property <string> layer-title;
+    in property <[DialRow]> layer-dials;
+    in property <[ButtonRow]> layer-buttons;
+    in property <[ZMenuBarMenu]> menus;
+    in property <int> menus-stamp: -1;
+    // The rows have an eye and a mask to click (Full).
+    in property <bool> layer-chips;
+    // The choices dropped from a button.
+    property <[ZFlyoutItem]> choice-items;
     // The canvas takes presses: the clock is running and the picture isn't
     // in yet.
     in property <bool> can-build;
@@ -279,18 +413,36 @@ export component App inherits AppWindow {
     callback leave();
     callback choose-input();
     callback choose-output();
+    // The theme prompt switched on or off, and the prompts file opened in
+    // the default text editor.
+    callback toggle-prompts();
+    callback open-prompts();
+    // The host's toolset chosen, by its place in `toolsets`.
+    callback choose-toolset(int);
     // The building: a key-down for the dispatcher, a picture placed from
-    // the strip, a tool, a layer picked, moved or deleted, undo, redo, Done.
+    // the strip, a command by its id (a tool, a button, a menu item), a
+    // dial moved and let go, a layer's row clicked (with Mod), its eye and
+    // its mask, Done.
     callback dispatch(KeyPress) -> bool;
     callback place(int);
-    callback choose-tool(int);
-    callback pick-layer(int);
-    callback layer-up();
-    callback layer-down();
-    callback delete-layer();
-    callback undo();
-    callback redo();
+    callback command(string);
+    callback dial(string, float);
+    callback dial-released(string);
+    callback pick-layer(int, bool);
+    callback toggle-layer(int);
+    callback target-layer(int);
     callback hand-in();
+
+    // A button pressed: its command, or its choices dropped under it.
+    function press-button(row: ButtonRow, x: length, y: length) {
+        if row.choices.length > 0 {
+            root.choice-items = row.choices;
+            choices.open(x, y);
+        } else {
+            root.command(row.id);
+            keys.focus();
+        }
+    }
     // The showing: stars by a click, or a key (true if it was 1 to 5). The
     // results: End.
     callback rate(int);
@@ -340,263 +492,468 @@ export component App inherits AppWindow {
         Rectangle {
             vertical-stretch: 1;
 
-            // First run: the name.
-            if root.screen == Screen.name: VerticalLayout {
-                padding: 32px;
-                spacing: 12px;
-                alignment: center;
-
-                HorizontalLayout {
+            // The screens that come and go, one at a time, in a layout that
+            // is always there: a screen that is made only while it shows
+            // counts for the window's minimum only inside a layout
+            // (`core/app-feel.md` §3.15). The rectangle takes no room: it is
+            // there so the layout is never empty, which would cap the
+            // window's height at its minimum while the building or the
+            // showing is up.
+            VerticalLayout {
+                Rectangle { vertical-stretch: 0; }
+                // First run: the name.
+                if root.screen == Screen.name: VerticalLayout {
+                    padding: 32px;
+                    spacing: 12px;
                     alignment: center;
-                    VerticalLayout {
-                        width: min(360px, root.width - 64px);
-                        spacing: 12px;
 
-                        Label {
-                            text: "YOUR NAME";
-                        }
-                        Hint {
-                            text: "What the others at the table see you as. It's kept, and can be changed in Settings.";
-                        }
-                        typed := ZField {
-                            placeholder: "a name";
-                            init => { self.focus-input(); }
-                            accepted(text) => { root.name-chosen(text); }
-                        }
-                        if root.notice != "": Notice {
-                            text: root.notice;
-                        }
-                        HorizontalLayout {
-                            alignment: start;
-                            ZButton {
-                                text: "Continue";
-                                enabled: typed.text != "";
-                                clicked => { root.name-chosen(typed.text); }
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            width: 360px;
+                            spacing: 12px;
+
+                            Label {
+                                text: "YOUR NAME";
+                            }
+                            Hint {
+                                text: "What the others at the table see you as. It's kept, and can be changed in Settings.";
+                            }
+                            typed := ZField {
+                                placeholder: "a name";
+                                init => { self.focus-input(); }
+                                accepted(text) => { root.name-chosen(text); }
+                            }
+                            if root.notice != "": Notice {
+                                text: root.notice;
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                ZButton {
+                                    text: "Continue";
+                                    enabled: typed.text != "";
+                                    clicked => { root.name-chosen(typed.text); }
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Host a round, or join one.
-            if root.screen == Screen.opening: VerticalLayout {
-                padding: 24px;
-                spacing: 12px;
-                alignment: start;
-
-                HorizontalLayout {
-                    spacing: 12px;
-                    alignment: start;
-                    ZButton {
-                        text: "Host a round";
-                        enabled: !root.joining;
-                        clicked => { root.host(); }
-                    }
-                    Hint {
-                        text: "as " + root.name;
-                        vertical-alignment: center;
-                    }
-                }
-                if root.notice != "": Notice {
-                    text: root.notice;
-                }
-
-                Rectangle { height: 8px; }
-                Label {
-                    text: "ROUNDS ON THIS NETWORK";
-                }
-                HRule { }
-                if root.deaf != "": Hint {
-                    text: root.deaf;
-                }
-                if root.deaf == "" && root.rounds.length == 0: Hint {
-                    text: "None heard yet. A round hosted on this network shows here within a few seconds.";
-                }
-                for round[index] in root.rounds: Rectangle {
-                    height: 36px;
-                    background: row.has-hover && !root.joining ? Theme.wash : transparent;
-
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
+                // Host a round, or join one.
+                if root.screen == Screen.opening: Flickable {
+                    // The page scrolls down, never sideways: it is as
+                    // wide at least as its widest row.
+                    min-width: opening-page.min-width;
+                    content-width: self.width;
+                    content-height: max(self.height, opening-page.preferred-height);
+                    opening-page := VerticalLayout {
+                        width: parent.width;
+                        padding: 24px;
                         spacing: 12px;
+                        alignment: start;
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+                            ZButton {
+                                text: "Host a round";
+                                enabled: !root.joining;
+                                clicked => { root.host(); }
+                            }
+                            Hint {
+                                text: "as " + root.name;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if root.notice != "": Notice {
+                            text: root.notice;
+                        }
+
+                        Rectangle { height: 8px; }
+                        Label {
+                            text: "ROUNDS ON THIS NETWORK";
+                        }
+                        HRule { }
+                        if root.deaf != "": Hint {
+                            text: root.deaf;
+                        }
+                        if root.deaf == "" && root.rounds.length == 0: Hint {
+                            text: "None heard yet. A round hosted on this network shows here within a few seconds.";
+                        }
+                        for round[index] in root.rounds: Rectangle {
+                            height: 36px;
+                            background: row.has-hover && !root.joining ? Theme.wash : transparent;
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 12px;
+                                Text {
+                                    text: round.host;
+                                    font-size: Theme.text-md;
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: round.players + " in" + (round.open ? "" : " · a round is on");
+                                    font-size: Theme.text-sm;
+                                    color: Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: round.address;
+                                    font-family: Theme.mono;
+                                    font-size: Theme.text-xs;
+                                    color: Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "Join";
+                                    font-family: Theme.mono;
+                                    font-size: Theme.text-sm;
+                                    color: row.has-hover && !root.joining ? Theme.ink : Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            row := TouchArea {
+                                enabled: !root.joining;
+                                mouse-cursor: pointer;
+                                clicked => { root.join-round(index); }
+                            }
+                        }
+
+                        Rectangle { height: 8px; }
+                        Label {
+                            text: "JOIN BY ADDRESS";
+                        }
+                        HRule { }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ZField {
+                                text <=> root.address;
+                                mono: true;
+                                placeholder: "192.168.1.20:47277";
+                                accepted(text) => { root.join-address(text); }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                ZButton {
+                                    text: "Join";
+                                    enabled: !root.joining && root.address != "";
+                                    clicked => { root.join-address(root.address); }
+                                }
+                            }
+                        }
+                        Hint {
+                            font-size: Theme.text-xs;
+                            text: "For a network that hides machines from each other, or a second window on one machine: the host's lobby shows its address.";
+                        }
+                    }
+                }
+
+                // Who is in.
+                if root.screen == Screen.lobby: Flickable {
+                    // The page scrolls down, never sideways: it is as
+                    // wide at least as its widest row.
+                    min-width: lobby-page.min-width;
+                    content-width: self.width;
+                    content-height: max(self.height, lobby-page.preferred-height);
+                    lobby-page := VerticalLayout {
+                        width: parent.width;
+                        padding: 24px;
+                        spacing: 12px;
+                        alignment: start;
+
+                        Label {
+                            text: root.hosting ? "YOUR ROUND" : root.host-name == "" ? "THE ROUND" : root.host-name + "'S ROUND";
+                        }
+                        HRule { }
+                        if root.hosting: VerticalLayout {
+                            spacing: 6px;
+                            Label {
+                                text: "THE ADDRESS TO GIVE OUT";
+                            }
+                            Text {
+                                text: root.reachable;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-md;
+                                color: Theme.ink;
+                            }
+                            Rectangle { height: 4px; }
+                            Label {
+                                text: "THE PICTURES COME FROM";
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: root.deals-from;
+                                    font-family: Theme.mono;
+                                    font-size: Theme.text-sm;
+                                    color: Theme.ink;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.pictures;
+                                    font-size: Theme.text-sm;
+                                    color: root.pictures-alarm ? Theme.alarm : Theme.muted;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                            if root.pictures-alarm: Notice {
+                                font-size: Theme.text-xs;
+                                text: "A deal needs 5 different pictures: add some, or choose another input folder in Settings.";
+                            }
+                            Rectangle { height: 4px; }
+                            ToolsetChooser {
+                                names: root.toolsets;
+                                chosen: root.toolset;
+                                line: root.toolset-line;
+                                choose(index) => { root.choose-toolset(index); }
+                            }
+                        }
+
+                        Rectangle { height: 8px; }
+                        Label {
+                            text: root.seats.length == 1 ? "1 IN" : root.seats.length + " IN";
+                        }
+                        HRule { }
+                        for seat in root.seats: HorizontalLayout {
+                            height: 28px;
+                            spacing: 12px;
+                            Text {
+                                text: seat.name;
+                                font-size: Theme.text-md;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            if root.played: Text {
+                                text: seat.wins == 1 ? "1 win" : seat.wins + " wins";
+                                font-size: Theme.text-sm;
+                                color: seat.wins > 0 ? Theme.ink : Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: (seat.host ? "host" : "") + (seat.host && seat.you ? " · " : "") + (seat.you ? "you" : "") + (seat.waiting ? (seat.host || seat.you ? " · " : "") + "plays the next round" : "");
+                                font-size: Theme.text-sm;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        if root.round-line != "": Text {
+                            text: root.round-line;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle { height: 8px; }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+                            if root.hosting: ZButton {
+                                text: "Start";
+                                enabled: root.can-start;
+                                clicked => { root.start-round(); }
+                            }
+                            if root.hosting && !root.can-start && root.round-line == "": Hint {
+                                text: "Start opens once 2 players are in.";
+                                vertical-alignment: center;
+                            }
+                            if !root.hosting && root.round-line == "": Hint {
+                                text: "Waiting for " + root.host-name + " to start";
+                                vertical-alignment: center;
+                            }
+                        }
+                        Rectangle { height: 8px; }
+                        HorizontalLayout {
+                            alignment: start;
+                            ZButton {
+                                text: "Leave";
+                                clicked => { root.leave(); }
+                            }
+                        }
+                        Hint {
+                            font-size: Theme.text-xs;
+                            text: root.hosting ? "Leaving closes the round for everyone." : "";
+                        }
+                    }
+                }
+
+                // The results ([280]): every picture with its maker and mean,
+                // highest first; the wins so far; Next round and End.
+                if root.screen == Screen.results: VerticalLayout {
+                    HorizontalLayout {
+                        height: 44px;
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+
+                        Label {
+                            text: "ROUND " + root.round + " · RESULTS";
+                        }
                         Text {
-                            text: round.host;
+                            text: root.theme == "" ? "" : "“" + root.theme + "”";
                             font-size: Theme.text-md;
                             color: Theme.ink;
                             vertical-alignment: center;
                             overflow: elide;
                             horizontal-stretch: 1;
                         }
-                        Text {
-                            text: round.players + " in" + (round.open ? "" : " · a round is on");
-                            font-size: Theme.text-sm;
-                            color: Theme.muted;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: round.address;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: "Join";
-                            font-family: Theme.mono;
-                            font-size: Theme.text-sm;
-                            color: row.has-hover && !root.joining ? Theme.ink : Theme.muted;
-                            vertical-alignment: center;
-                        }
                     }
-                    row := TouchArea {
-                        enabled: !root.joining;
-                        mouse-cursor: pointer;
-                        clicked => { root.join-round(index); }
-                    }
-                }
+                    HRule { }
 
-                Rectangle { height: 8px; }
-                Label {
-                    text: "JOIN BY ADDRESS";
-                }
-                HRule { }
-                HorizontalLayout {
-                    spacing: 8px;
-                    ZField {
-                        text <=> root.address;
-                        mono: true;
-                        placeholder: "192.168.1.20:47277";
-                        accepted(text) => { root.join-address(text); }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        ZButton {
-                            text: "Join";
-                            enabled: !root.joining && root.address != "";
-                            clicked => { root.join-address(root.address); }
-                        }
-                    }
-                }
-                Hint {
-                    font-size: Theme.text-xs;
-                    text: "For a network that hides machines from each other, or a second window on one machine: the host's lobby shows its address.";
-                }
-            }
-
-            // Who is in.
-            if root.screen == Screen.lobby: VerticalLayout {
-                padding: 24px;
-                spacing: 12px;
-                alignment: start;
-
-                Label {
-                    text: root.hosting ? "YOUR ROUND" : root.host-name == "" ? "THE ROUND" : root.host-name + "'S ROUND";
-                }
-                HRule { }
-                if root.hosting: VerticalLayout {
-                    spacing: 6px;
-                    Label {
-                        text: "THE ADDRESS TO GIVE OUT";
-                    }
-                    Text {
-                        text: root.reachable;
-                        font-family: Theme.mono;
-                        font-size: Theme.text-md;
-                        color: Theme.ink;
-                    }
-                    Rectangle { height: 4px; }
-                    Label {
-                        text: "THE PICTURES COME FROM";
-                    }
                     HorizontalLayout {
-                        spacing: 12px;
-                        Text {
-                            text: root.deals-from;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-sm;
-                            color: Theme.ink;
-                            overflow: elide;
+                        vertical-stretch: 1;
+
+                        list := Flickable {
+                            // Room for the winner's larger picture in every row.
+                            property <length> row-height: 160px;
+                            horizontal-stretch: 1;
+                            content-height: max(self.height, 16px + root.results.length * self.row-height);
+
+                            for result[index] in root.results: Rectangle {
+                                x: 16px;
+                                y: 8px + index * list.row-height;
+                                width: list.width - 32px;
+                                height: list.row-height - 8px;
+                                border-width: Theme.hairline;
+                                border-color: result.winner ? Theme.ink : Theme.line;
+                                background: result.winner ? Theme.wash : transparent;
+
+                                HorizontalLayout {
+                                    padding: 8px;
+                                    spacing: 16px;
+                                    // The winner's is larger and wears the alarm
+                                    // hue's border (each, in a tie) ([288]).
+                                    VerticalLayout {
+                                        alignment: center;
+                                        ZPicture {
+                                            width: root.result-picture-size(result.winner);
+                                            height: self.width;
+                                            source: result.image;
+                                            border-width: result.winner ? root.winner-border : 0px;
+                                            border-color: root.result-border(result.winner);
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 4px;
+                                        horizontal-stretch: 1;
+                                        Text {
+                                            text: result.name;
+                                            font-size: Theme.text-md;
+                                            color: Theme.ink;
+                                            overflow: elide;
+                                        }
+                                        Label {
+                                            text: (result.winner ? "WINNER" : "") + (result.winner && result.yours ? " · " : "") + (result.yours ? "YOURS" : "");
+                                            color: result.winner ? Theme.ink : Theme.muted;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: result.mean;
+                                            font-family: Theme.mono;
+                                            font-size: Theme.text-md;
+                                            color: Theme.ink;
+                                            horizontal-alignment: right;
+                                        }
+                                        Text {
+                                            text: result.votes == 1 ? "1 vote" : result.votes + " votes";
+                                            font-size: Theme.text-xs;
+                                            color: Theme.muted;
+                                            horizontal-alignment: right;
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        Text {
-                            text: root.pictures;
-                            font-size: Theme.text-sm;
-                            color: root.pictures-alarm ? Theme.alarm : Theme.muted;
-                            horizontal-alignment: right;
+
+                        Rectangle {
+                            width: Theme.hairline;
+                            background: Theme.line;
+                        }
+                        // The wins so far, and what comes next.
+                        VerticalLayout {
+                            width: 240px;
+                            padding: 16px;
+                            spacing: 8px;
+
+                            Label {
+                                text: "WINS SO FAR";
+                            }
+                            HRule { }
+                            // The tally scrolls when the table is longer than the
+                            // column, so the window's minimum isn't the whole
+                            // table's (`core/app-feel.md` §3.15): two rows are the
+                            // least it keeps, and it is never taller than its rows.
+                            Flickable {
+                                min-height: 2 * 24px + 8px;
+                                preferred-height: tally-rows.preferred-height;
+                                max-height: tally-rows.preferred-height;
+                                tally-rows := VerticalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    for entry in root.tally: HorizontalLayout {
+                                        height: 24px;
+                                        spacing: 8px;
+                                        Text {
+                                            text: entry.name + (entry.you ? " (you)" : "");
+                                            font-size: Theme.text-sm;
+                                            color: Theme.ink;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            horizontal-stretch: 1;
+                                        }
+                                        Text {
+                                            text: entry.wins;
+                                            font-family: Theme.mono;
+                                            font-size: Theme.text-sm;
+                                            color: entry.wins > 0 ? Theme.ink : Theme.muted;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                            if root.results-note != "": Hint {
+                                font-size: Theme.text-xs;
+                                text: root.results-note;
+                            }
+                            Rectangle { height: 8px; }
+                            if root.hosting: HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                ZButton {
+                                    text: "Next round";
+                                    enabled: root.can-start;
+                                    clicked => { root.start-round(); }
+                                }
+                                ZButton {
+                                    text: "End";
+                                    enabled: root.can-end;
+                                    clicked => { root.end-game(); }
+                                }
+                            }
+                            if root.hosting: Hint {
+                                font-size: Theme.text-xs;
+                                text: !root.can-start ? "Next round needs 2 players."
+                                    : root.prompts-on ? "Next round deals 5 new pictures and a new theme, to everyone here."
+                                    : "Next round deals 5 new pictures, to everyone here.";
+                            }
+                            if !root.hosting: Hint {
+                                text: "Waiting for " + root.host-name + ": the next round, or the end.";
+                            }
+                            // What is left, so the column keeps to its top.
+                            Rectangle { }
                         }
                     }
-                    if root.pictures-alarm: Notice {
-                        font-size: Theme.text-xs;
-                        text: "A deal needs 5 different pictures: add some, or choose another input folder in Settings.";
-                    }
-                }
-
-                Rectangle { height: 8px; }
-                Label {
-                    text: root.seats.length == 1 ? "1 IN" : root.seats.length + " IN";
-                }
-                HRule { }
-                for seat in root.seats: HorizontalLayout {
-                    height: 28px;
-                    spacing: 12px;
-                    Text {
-                        text: seat.name;
-                        font-size: Theme.text-md;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        horizontal-stretch: 1;
-                    }
-                    if root.played: Text {
-                        text: seat.wins == 1 ? "1 win" : seat.wins + " wins";
-                        font-size: Theme.text-sm;
-                        color: seat.wins > 0 ? Theme.ink : Theme.muted;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        text: (seat.host ? "host" : "") + (seat.host && seat.you ? " · " : "") + (seat.you ? "you" : "") + (seat.waiting ? (seat.host || seat.you ? " · " : "") + "plays the next round" : "");
-                        font-size: Theme.text-sm;
-                        color: Theme.muted;
-                        vertical-alignment: center;
-                    }
-                }
-
-                if root.round-line != "": Text {
-                    text: root.round-line;
-                    font-size: Theme.text-sm;
-                    color: Theme.ink;
-                    wrap: word-wrap;
-                }
-
-                Rectangle { height: 8px; }
-                HorizontalLayout {
-                    spacing: 12px;
-                    alignment: start;
-                    if root.hosting: ZButton {
-                        text: "Start";
-                        enabled: root.can-start;
-                        clicked => { root.start-round(); }
-                    }
-                    if root.hosting && !root.can-start && root.round-line == "": Hint {
-                        text: "Start opens once 2 players are in.";
-                        vertical-alignment: center;
-                    }
-                    if !root.hosting && root.round-line == "": Hint {
-                        text: "Waiting for " + root.host-name + " to start";
-                        vertical-alignment: center;
-                    }
-                }
-                Rectangle { height: 8px; }
-                HorizontalLayout {
-                    alignment: start;
-                    ZButton {
-                        text: "Leave";
-                        clicked => { root.leave(); }
-                    }
-                }
-                Hint {
-                    font-size: Theme.text-xs;
-                    text: root.hosting ? "Leaving closes the round for everyone." : "";
                 }
             }
 
@@ -702,154 +1059,6 @@ export component App inherits AppWindow {
                 }
             }
 
-            // The results ([280]): every picture with its maker and mean,
-            // highest first; the wins so far; Next round and End.
-            if root.screen == Screen.results: VerticalLayout {
-                HorizontalLayout {
-                    height: 44px;
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    spacing: 12px;
-
-                    Label {
-                        text: "ROUND " + root.round + " · RESULTS";
-                    }
-                    Text {
-                        text: root.theme == "" ? "" : "“" + root.theme + "”";
-                        font-size: Theme.text-md;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        horizontal-stretch: 1;
-                    }
-                }
-                HRule { }
-
-                HorizontalLayout {
-                    vertical-stretch: 1;
-
-                    list := Flickable {
-                        property <length> row-height: 112px;
-                        horizontal-stretch: 1;
-                        content-height: max(self.height, 16px + root.results.length * self.row-height);
-
-                        for result[index] in root.results: Rectangle {
-                            x: 16px;
-                            y: 8px + index * list.row-height;
-                            width: list.width - 32px;
-                            height: list.row-height - 8px;
-                            border-width: Theme.hairline;
-                            border-color: result.winner ? Theme.ink : Theme.line;
-                            background: result.winner ? Theme.wash : transparent;
-
-                            HorizontalLayout {
-                                padding: 8px;
-                                spacing: 16px;
-                                ZPicture {
-                                    width: 88px;
-                                    source: result.image;
-                                }
-                                VerticalLayout {
-                                    alignment: center;
-                                    spacing: 4px;
-                                    horizontal-stretch: 1;
-                                    Text {
-                                        text: result.name;
-                                        font-size: Theme.text-md;
-                                        color: Theme.ink;
-                                        overflow: elide;
-                                    }
-                                    Label {
-                                        text: (result.winner ? "WINNER" : "") + (result.winner && result.yours ? " · " : "") + (result.yours ? "YOURS" : "");
-                                        color: result.winner ? Theme.ink : Theme.muted;
-                                    }
-                                }
-                                VerticalLayout {
-                                    alignment: center;
-                                    spacing: 2px;
-                                    Text {
-                                        text: result.mean;
-                                        font-family: Theme.mono;
-                                        font-size: Theme.text-md;
-                                        color: Theme.ink;
-                                        horizontal-alignment: right;
-                                    }
-                                    Text {
-                                        text: result.votes == 1 ? "1 vote" : result.votes + " votes";
-                                        font-size: Theme.text-xs;
-                                        color: Theme.muted;
-                                        horizontal-alignment: right;
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        width: Theme.hairline;
-                        background: Theme.line;
-                    }
-                    // The wins so far, and what comes next.
-                    VerticalLayout {
-                        width: 240px;
-                        padding: 16px;
-                        spacing: 8px;
-                        alignment: start;
-
-                        Label {
-                            text: "WINS SO FAR";
-                        }
-                        HRule { }
-                        for entry in root.tally: HorizontalLayout {
-                            height: 24px;
-                            spacing: 8px;
-                            Text {
-                                text: entry.name + (entry.you ? " (you)" : "");
-                                font-size: Theme.text-sm;
-                                color: Theme.ink;
-                                vertical-alignment: center;
-                                overflow: elide;
-                                horizontal-stretch: 1;
-                            }
-                            Text {
-                                text: entry.wins;
-                                font-family: Theme.mono;
-                                font-size: Theme.text-sm;
-                                color: entry.wins > 0 ? Theme.ink : Theme.muted;
-                                vertical-alignment: center;
-                            }
-                        }
-                        if root.results-note != "": Hint {
-                            font-size: Theme.text-xs;
-                            text: root.results-note;
-                        }
-                        Rectangle { height: 8px; }
-                        if root.hosting: HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            ZButton {
-                                text: "Next round";
-                                enabled: root.can-start;
-                                clicked => { root.start-round(); }
-                            }
-                            ZButton {
-                                text: "End";
-                                enabled: root.can-end;
-                                clicked => { root.end-game(); }
-                            }
-                        }
-                        if root.hosting: Hint {
-                            font-size: Theme.text-xs;
-                            text: root.can-start ? "Next round deals 5 new pictures and a new theme, to everyone here."
-                                : "Next round needs 2 players.";
-                        }
-                        if !root.hosting: Hint {
-                            text: "Waiting for " + root.host-name + ": the next round, or the end.";
-                        }
-                    }
-                }
-            }
-
             // The building ([279]). Always there and shown on its screen,
             // so the canvas view keeps its size between rounds and the
             // camera fits a new deal at once.
@@ -888,7 +1097,8 @@ export component App inherits AppWindow {
                     }
 
                     VerticalLayout {
-                        // The round, the theme, the host's clock and Done.
+                        // The round, its toolset, the menu bar's room, the
+                        // theme, the host's clock and Done.
                         HorizontalLayout {
                             height: 44px;
                             padding-left: 16px;
@@ -897,6 +1107,20 @@ export component App inherits AppWindow {
 
                             Label {
                                 text: "ROUND " + root.round;
+                            }
+                            Label {
+                                text: root.round-toolset;
+                                color: Theme.ink;
+                            }
+                            // Room for the menu bar's titles (`menubar`,
+                            // last in the window so its menus draw over
+                            // everything).
+                            VerticalLayout {
+                                alignment: center;
+                                menu-slot := Rectangle {
+                                    width: root.menus.length > 0 ? menubar.bar-width : 0;
+                                    height: menubar.bar-height;
+                                }
                             }
                             Text {
                                 text: root.theme == "" ? "" : "“" + root.theme + "”";
@@ -924,12 +1148,44 @@ export component App inherits AppWindow {
                         }
                         HRule { }
 
+                        // The options bar: what the tool in hand, and the
+                        // selection, can be asked to do. It scrolls
+                        // sideways rather than widen the window, when a
+                        // selection tool's options and the selection's
+                        // commands are both on it.
+                        Flickable {
+                            height: 38px;
+                            // The wheel scrolls it; a drag is a button's.
+                            interactive: false;
+                            content-width: max(self.width, options.preferred-width);
+                            content-height: self.height;
+                            options := HorizontalLayout {
+                                height: parent.height;
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 6px;
+                                alignment: start;
+                                for button in root.option-buttons: VerticalLayout {
+                                    alignment: center;
+                                    ZButton {
+                                        text: button.label;
+                                        active: button.active;
+                                        enabled: root.can-build;
+                                        clicked => {
+                                            root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HRule { }
+
                         HorizontalLayout {
                             vertical-stretch: 1;
 
                             // The tools, at the left as Z's bar is.
                             VerticalLayout {
-                                width: 104px;
+                                width: 112px;
                                 padding: 12px;
                                 spacing: 6px;
                                 alignment: start;
@@ -937,28 +1193,13 @@ export component App inherits AppWindow {
                                 Label {
                                     text: "TOOLS";
                                 }
-                                ZButton {
-                                    text: "Move  V";
-                                    active: root.tool == 0;
+                                for button in root.tool-buttons: ZButton {
+                                    text: button.label;
+                                    active: button.active;
                                     enabled: root.can-build;
-                                    clicked => { root.choose-tool(0); keys.focus(); }
-                                }
-                                ZButton {
-                                    text: "Erase  E";
-                                    active: root.tool == 1;
-                                    enabled: root.can-build;
-                                    clicked => { root.choose-tool(1); keys.focus(); }
-                                }
-                                Rectangle { height: 6px; }
-                                ZButton {
-                                    text: "Undo";
-                                    enabled: root.can-build;
-                                    clicked => { root.undo(); keys.focus(); }
-                                }
-                                ZButton {
-                                    text: "Redo";
-                                    enabled: root.can-build;
-                                    clicked => { root.redo(); keys.focus(); }
+                                    clicked => {
+                                        root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
+                                    }
                                 }
                             }
                             Rectangle {
@@ -973,6 +1214,9 @@ export component App inherits AppWindow {
                                 // the picture is in.
                                 Rectangle {
                                     vertical-stretch: 1;
+                                    // A floor, so the bars and the strip
+                                    // never leave the canvas no room.
+                                    min-height: 160px;
                                     CanvasView {
                                         width: parent.width;
                                         height: parent.height;
@@ -1041,59 +1285,108 @@ export component App inherits AppWindow {
                                 width: Theme.hairline;
                                 background: Theme.line;
                             }
-                            // LAYERS, at the right as Z's panel is: top
-                            // first, a click makes one current.
-                            VerticalLayout {
-                                width: 220px;
-                                padding: 12px;
-                                spacing: 6px;
-                                alignment: start;
+                            // The right side, as Z's panel is: the tool's
+                            // dials, the current layer's, then LAYERS, top
+                            // first. It scrolls when the window is short.
+                            Flickable {
+                                width: 264px;
+                                content-width: self.width;
+                                content-height: side.preferred-height;
+                                // The wheel scrolls it; a drag is a dial's.
+                                interactive: false;
+                                side := VerticalLayout {
+                                    width: parent.width;
+                                    padding: 12px;
+                                    spacing: 6px;
+                                    alignment: start;
 
-                                Label {
-                                    text: "LAYERS";
-                                }
-                                HRule { }
-                                if root.layers.length == 0: Hint {
-                                    text: "Click a picture below to place it.";
-                                }
-                                for layer[index] in root.layers: Rectangle {
-                                    height: 28px;
-                                    background: layer.current ? Theme.wash : row-touch.has-hover && root.can-build ? Theme.wash : transparent;
-                                    border-width: layer.current ? Theme.hairline : 0;
-                                    border-color: Theme.ink;
-                                    HorizontalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 8px;
-                                        Text {
-                                            text: layer.name;
-                                            font-size: Theme.text-sm;
-                                            color: Theme.ink;
-                                            vertical-alignment: center;
-                                            overflow: elide;
+                                    if root.tool-dials.length > 0: Label {
+                                        text: "TOOL";
+                                    }
+                                    for dial in root.tool-dials: DialSlider {
+                                        spec: dial;
+                                        changed(value) => { root.dial(dial.id, value); }
+                                        released => { root.dial-released(dial.id); keys.focus(); }
+                                    }
+                                    if root.layer-dials.length > 0: Label {
+                                        text: root.layer-title;
+                                    }
+                                    for dial in root.layer-dials: Rectangle {
+                                        height: Theme.control;
+                                        if !dial.jog: DialSlider {
+                                            width: parent.width;
+                                            spec: dial;
+                                            changed(value) => { root.dial(dial.id, value); }
+                                            released => { root.dial-released(dial.id); keys.focus(); }
+                                        }
+                                        if dial.jog: ZJogStrip {
+                                            width: parent.width;
+                                            label: dial.label;
+                                            limit: dial.high;
+                                            label-width: 72px;
+                                            value-width: 34px;
+                                            pushed(value) => { root.dial(dial.id, value); }
+                                            released => { root.dial-released(dial.id); keys.focus(); }
                                         }
                                     }
-                                    row-touch := TouchArea {
-                                        enabled: root.can-build;
-                                        clicked => { root.pick-layer(index); keys.focus(); }
+
+                                    Label {
+                                        text: "LAYERS";
                                     }
-                                }
-                                Rectangle { height: 6px; }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    ZButton {
-                                        text: "Up";
-                                        enabled: root.can-build && root.layers.length > 1;
-                                        clicked => { root.layer-up(); keys.focus(); }
+                                    HRule { }
+                                    if root.layers.length == 0: Hint {
+                                        text: "Click a picture below to place it.";
                                     }
-                                    ZButton {
-                                        text: "Down";
-                                        enabled: root.can-build && root.layers.length > 1;
-                                        clicked => { root.layer-down(); keys.focus(); }
+                                    for layer[index] in root.layers: Rectangle {
+                                        height: 28px;
+                                        background: layer.current || layer.selected || (row-touch.has-hover && root.can-build) ? Theme.wash : transparent;
+                                        border-width: layer.current ? Theme.hairline : 0;
+                                        border-color: Theme.ink;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: root.layer-chips ? 88px : 8px;
+                                            Text {
+                                                text: layer.name;
+                                                font-size: Theme.text-sm;
+                                                color: layer.visible ? Theme.ink : Theme.muted;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
+                                        row-touch := TouchArea {
+                                            enabled: root.can-build;
+                                            pointer-event(event) => {
+                                                if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                                    root.pick-layer(index, event.modifiers.control);
+                                                    keys.focus();
+                                                }
+                                            }
+                                        }
+                                        if root.layer-chips && layer.mask: Chip {
+                                            x: parent.width - 2 * self.width - 8px;
+                                            text: "mask";
+                                            lit: layer.on-mask;
+                                            clicked => { root.target-layer(index); keys.focus(); }
+                                        }
+                                        if root.layer-chips: Chip {
+                                            x: parent.width - self.width - 4px;
+                                            text: layer.visible ? "on" : "off";
+                                            lit: layer.visible;
+                                            clicked => { root.toggle-layer(index); keys.focus(); }
+                                        }
                                     }
-                                    ZButton {
-                                        text: "Delete";
-                                        enabled: root.can-build && root.layers.length > 0;
-                                        clicked => { root.delete-layer(); keys.focus(); }
+                                    Rectangle { height: 6px; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for button in root.layer-buttons: ZButton {
+                                            text: button.label;
+                                            active: button.active;
+                                            enabled: root.can-build;
+                                            clicked => {
+                                                root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1104,55 +1397,153 @@ export component App inherits AppWindow {
         }
     }
 
+    // A button's choices, dropped under it (Select's kinds, Shape's
+    // shapes, the blend modes).
+    choices := ZFlyout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: root.choice-items;
+        closed => { keys.focus(); }
+        chosen(id) => { root.command(id); }
+    }
+
+    // The building's menu bar (Full's and Promise's), an overlay whose
+    // titles sit in the room the building's top bar keeps (`menu-slot`).
+    menubar := ZMenuBar {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        visible: root.screen == Screen.building && root.menus.length > 0 && root.can-build;
+        bar-x: menu-slot.absolute-position.x;
+        bar-y: menu-slot.absolute-position.y;
+        menus: root.menus;
+        closed => { keys.focus(); }
+        chosen(id) => { root.command(id); keys.focus(); }
+    }
+
     // The settings panel, under the top bar at the right. A press inside it
-    // stays inside it.
-    if root.settings-open: Rectangle {
-        x: parent.width - self.width - 16px;
-        y: 44px + 8px;
-        width: min(420px, parent.width - 32px);
-        height: panel.preferred-height;
-        background: Theme.ground;
-        border-width: Theme.hairline;
-        border-color: Theme.line;
+    // stays inside it. It sits in layouts of its own over the window, so the
+    // window's minimum takes it in while it's open (`core/app-feel.md`
+    // §3.15).
+    VerticalLayout {
+        padding-top: 44px + 8px;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-bottom: 8px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: end;
+            if root.settings-open: Rectangle {
+                width: 420px;
+                height: panel.preferred-height;
+                background: Theme.ground;
+                border-width: Theme.hairline;
+                border-color: Theme.line;
 
-        TouchArea { }
+                TouchArea { }
 
-        panel := VerticalLayout {
-            padding: 16px;
-            spacing: 8px;
+                panel := VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
 
-            Label {
-                text: "SETTINGS";
-            }
-            HRule { }
-            Label {
-                text: "YOUR NAME";
-            }
-            ZField {
-                text: root.name;
-                accepted(text) => { root.name-chosen(text); }
-            }
-            Text {
-                text: "Enter keeps it. A table you're at already knows you by the old one.";
-                font-size: Theme.text-xs;
-                color: Theme.muted;
-                wrap: word-wrap;
-            }
-            Rectangle { height: 4px; }
-            FolderSetting {
-                label: "INPUT FOLDER";
-                path: root.input-folder;
-                note: root.input-note != "" ? root.input-note : "A round you host deals its 5 pictures from here and its subfolders.";
-                alarm: root.input-note != "";
-                choose => { root.choose-input(); }
-            }
-            Rectangle { height: 4px; }
-            FolderSetting {
-                label: "OUTPUT FOLDER";
-                path: root.output-folder;
-                note: root.output-note;
-                alarm: root.output-alarm;
-                choose => { root.choose-output(); }
+                    Label {
+                        text: "SETTINGS";
+                    }
+                    HRule { }
+                    Label {
+                        text: "YOUR NAME";
+                    }
+                    ZField {
+                        text: root.name;
+                        accepted(text) => { root.name-chosen(text); }
+                    }
+                    Text {
+                        text: "Enter keeps it. A table you're at already knows you by the old one.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    Rectangle { height: 4px; }
+                    FolderSetting {
+                        label: "INPUT FOLDER";
+                        path: root.input-folder;
+                        note: root.input-note != "" ? root.input-note : "A round you host deals its 5 pictures from here and its subfolders.";
+                        alarm: root.input-note != "";
+                        choose => { root.choose-input(); }
+                    }
+                    Rectangle { height: 4px; }
+                    FolderSetting {
+                        label: "OUTPUT FOLDER";
+                        path: root.output-folder;
+                        note: root.output-note;
+                        alarm: root.output-alarm;
+                        choose => { root.choose-output(); }
+                    }
+                    Rectangle { height: 4px; }
+                    // The toolset ([290]): the host's choice, for the next deal.
+                    ToolsetChooser {
+                        names: root.toolsets;
+                        chosen: root.toolset;
+                        line: "A round you host is built with: " + root.toolset-line;
+                        choose(index) => { root.choose-toolset(index); }
+                    }
+                    Rectangle { height: 4px; }
+                    // The theme prompt ([289]): the host's choice, and the file
+                    // the themes are drawn from.
+                    Label {
+                        text: "THEME PROMPT";
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: root.prompts-on ? "On" : "Off";
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            ZButton {
+                                text: root.prompts-on ? "Turn off" : "Turn on";
+                                clicked => { root.toggle-prompts(); }
+                            }
+                        }
+                    }
+                    Text {
+                        text: root.prompts-on ? "A round you host is dealt a theme with its 5 pictures." : "A round you host is dealt its 5 pictures and no theme.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "impress-prompts.txt";
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            ZButton {
+                                text: "Open…";
+                                clicked => { root.open-prompts(); }
+                            }
+                        }
+                    }
+                    Text {
+                        text: "Every theme a round you host can draw, one a line: write your own. If it's empty, the 40 built in are used.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                }
             }
         }
     }

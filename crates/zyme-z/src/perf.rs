@@ -26,7 +26,7 @@ use image::RgbaImage;
 use slint::{ComponentHandle, LogicalSize, Timer, TimerMode};
 use zyme_canvas::camera::NavKey;
 use zyme_canvas::perf as timing;
-use zyme_canvas::{Kind, Stencil};
+use zyme_canvas::{Kind, Stencil, Tool};
 use zyme_format::Adjust;
 
 use crate::{App, CanvasState, Studio, redraw, show, show_camera};
@@ -142,6 +142,9 @@ enum Gesture {
     Brush(Kind),
     /// A brush with a mask tip ([185]): `tip`'s 512² noise.
     Tip(Kind),
+    /// Erase as large and as soft as it goes ([286]): `LARGE` screen
+    /// pixels across at full softness, its dabs the default spacing apart.
+    Large,
     Move,
     Resize,
     Pan,
@@ -149,15 +152,16 @@ enum Gesture {
 
 impl Gesture {
     /// A stroke of every brush that works the pixels (the mask Brush paints
-    /// only a mask), Blur and Erase again with a mask tip, then Move's
-    /// three.
-    const ALL: [Gesture; 9] = [
+    /// only a mask), Blur and Erase again with a mask tip, Erase at its
+    /// largest and softest, then Move's three.
+    const ALL: [Gesture; 10] = [
         Gesture::Brush(Kind::Blur),
         Gesture::Brush(Kind::Noise),
         Gesture::Brush(Kind::Erase),
         Gesture::Brush(Kind::Smudge),
         Gesture::Tip(Kind::Blur),
         Gesture::Tip(Kind::Erase),
+        Gesture::Large,
         Gesture::Move,
         Gesture::Resize,
         Gesture::Pan,
@@ -168,6 +172,7 @@ impl Gesture {
             Gesture::Brush(kind) => crate::tools::name(kind),
             Gesture::Tip(Kind::Blur) => "Blur tip",
             Gesture::Tip(_) => "Erase tip",
+            Gesture::Large => "Erase big",
             Gesture::Move => "Move",
             Gesture::Resize => "Resize",
             Gesture::Pan => "Pan",
@@ -194,7 +199,7 @@ impl Gesture {
             along(from, to).into_iter().map(|(x, y)| camera.to_screen(x, y)).collect()
         };
         match self {
-            Gesture::Brush(_) | Gesture::Tip(_) => {
+            Gesture::Brush(_) | Gesture::Tip(_) | Gesture::Large => {
                 // There and back, about 10 screen px a move at the fit.
                 let there: Vec<(f32, f32)> = on_canvas((side * 0.15, side * 0.45), (side * 0.85, side * 0.5));
                 let back: Vec<(f32, f32)> = on_canvas((side * 0.85, side * 0.5), (side * 0.15, side * 0.55));
@@ -216,6 +221,7 @@ impl Gesture {
             Gesture::Brush(kind) | Gesture::Tip(kind) => {
                 studio.canvas.stroking() && doing == format!("{kind:?}").to_lowercase()
             }
+            Gesture::Large => studio.canvas.stroking() && doing == "erase",
             Gesture::Move => doing == "move",
             Gesture::Resize => doing == "resize",
             Gesture::Pan => doing == "pan",
@@ -223,6 +229,21 @@ impl Gesture {
         (!meant).then_some(doing)
     }
 }
+
+/// `ZYME_BENCH_SPACING`: the revealing brushes' spacing for a run, in %
+/// of the size, in place of their default: how the 1% end is measured
+/// ([286]). The table says so.
+const SPACING: &str = "ZYME_BENCH_SPACING";
+
+/// The spacing a run was asked for, as a share of the size.
+fn spacing() -> Option<f32> {
+    let percent: f32 = std::env::var(SPACING).ok()?.parse().ok()?;
+    Some((percent / 100.0).clamp(zyme_canvas::MIN_SPACING, zyme_canvas::MAX_SPACING))
+}
+
+/// The largest a brush goes on screen (the Size slider's top), and so
+/// the large soft Erase's size ([286]).
+const LARGE: f32 = 300.0;
 
 /// The mask tip's rows' tip ([185]): a 512² mask of noise, as the brush
 /// designer's default size, at the bench's brush sizes and spacing.
@@ -349,10 +370,21 @@ impl Run {
                     } else {
                         let tool = match gesture {
                             Gesture::Brush(kind) | Gesture::Tip(kind) => kind,
+                            Gesture::Large => Kind::Erase,
                             _ => Kind::Move,
                         };
                         let tip = matches!(gesture, Gesture::Tip(_)).then(tip);
                         s.canvas.set_tip(tool, tip);
+                        // Each gesture at its tool's own settings, but the
+                        // large soft Erase.
+                        let settings = s.canvas.settings_of_mut(tool);
+                        *settings = Tool::defaults(tool);
+                        if gesture == Gesture::Large {
+                            (settings.size, settings.softness) = (LARGE, 1.0);
+                        }
+                        if let Some(spacing) = spacing() {
+                            settings.spacing = spacing;
+                        }
                         s.choose_tool(tool);
                     }
                     self.path = gesture.path(&s, doc.side);
@@ -478,6 +510,9 @@ fn table(done: &[Measured], screen: Screen, window: (f32, f32), took: Duration) 
     let mut out = String::new();
     let _ = writeln!(out, "Z benchmark (zyme-z {}), {} UTC", env!("CARGO_PKG_VERSION"), zyme_io::stamp_now());
     let _ = writeln!(out, "{}", screen.says());
+    if let Some(spacing) = spacing() {
+        let _ = writeln!(out, "{SPACING}: every revealing brush's dabs {:.0}% of its size apart.", spacing * 100.0);
+    }
     let _ = writeln!(
         out,
         "Machine: {}. Window {:.0} × {:.0}. Took {:.0} s.",
@@ -564,7 +599,7 @@ mod tests {
         let row = table.lines().last().expect("a row");
         assert!(row.starts_with("Erase      2048×2048 HSL"), "{row}");
         assert!(row.ends_with("yes"), "{row}");
-        assert_eq!(Gesture::ALL.len() * SIDES.len() * 2, 36, "every gesture on every document");
+        assert_eq!(Gesture::ALL.len() * SIDES.len() * 2, 40, "every gesture on every document");
     }
 
     /// Every gesture's path is a press and `MOVES` moves.

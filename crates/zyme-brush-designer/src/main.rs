@@ -3,6 +3,7 @@
 //! (`core/brush-format.md`). What a brush does when used is up to each app.
 
 mod cards;
+mod import;
 mod recipe;
 mod render;
 
@@ -13,6 +14,7 @@ use std::rc::{Rc, Weak};
 
 use slint::{ComponentHandle, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
+use import::Importer;
 use recipe::{Op, Recipe, Source};
 use render::Renderer;
 
@@ -50,6 +52,8 @@ struct Designer {
     opened_as: Option<String>,
     derived_from: Option<String>,
     library: Vec<PathBuf>,
+    /// Where Import draws a picture from.
+    importer: Importer,
 }
 
 impl Designer {
@@ -300,6 +304,7 @@ fn render_headless(recipe: &Path, out: &Path) -> Result<PathBuf, String> {
         opened_as: Some(name.clone()),
         derived_from: existing.and_then(|manifest| manifest.derived_from),
         library: Vec::new(),
+        importer: Importer::none(),
     };
     if let Some(warning) = designer.render().into_iter().next() {
         return Err(warning);
@@ -335,6 +340,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     zyme_app::theme::follow(&app, |app, ground| app.global::<Theme>().set_ground(ground));
     // And the windows' transparency, the same way (`zyme_app::transparency`).
     zyme_app::transparency::follow(&app, |app, opacity| app.global::<Theme>().set_windows_opacity(opacity));
+    // Joining adds the designer's entry in io.json at the defaults the first
+    // time: an input, no output (a brush is saved into your brushes).
+    let (importer, joined) = match zyme_io::Config::open() {
+        Some(config) => Importer::join(&config),
+        None => (Importer::none(), None),
+    };
     let designer = Rc::new(RefCell::new(Designer {
         recipe: Recipe::new(),
         renderer,
@@ -343,8 +354,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         opened_as: None,
         derived_from: None,
         library: Vec::new(),
+        importer,
     }));
     show(&app, &mut designer.borrow_mut(), true);
+    if let Some(why) = joined {
+        eprintln!("zyme-brush-designer: {why}");
+        app.set_status(why.into());
+    }
     let handles = Handles { app: app.as_weak(), designer: Rc::downgrade(&designer) };
 
     let h = handles.clone();
@@ -389,6 +405,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(path) => cards::set_file(&mut d.recipe, 0, &path),
             None => app.set_status(format!("only pictures make a source: {}", OPENS.join(", ")).into()),
         });
+    });
+    // Import: a picture at random from the input folder is the source, as a
+    // chosen one is, and the steps already on the stack stay.
+    let h = handles.clone();
+    app.on_import(move || {
+        h.apply(true, |app, d| {
+            let said = d.importer.import(&mut d.recipe);
+            app.set_status(said.into());
+        })
     });
     let h = handles.clone();
     app.on_add(move |kind| {
@@ -486,6 +511,7 @@ mod tests {
             opened_as: Some("ancestor".to_owned()),
             derived_from: None,
             library: Vec::new(),
+            importer: Importer::none(),
         };
         assert!(designer.render().is_empty(), "no warnings");
         assert_eq!(designer.mask.len(), 512 * 512);
@@ -525,6 +551,7 @@ mod tests {
             opened_as: None,
             derived_from: None,
             library: Vec::new(),
+            importer: Importer::none(),
         };
         assert!(designer.render().is_empty());
         let (w, h) = (512, 512);
@@ -605,6 +632,7 @@ mod tests {
             opened_as: None,
             derived_from: None,
             library: Vec::new(),
+            importer: Importer::none(),
         };
         assert_eq!(designer.open(&torn).expect("open"), "Torn edge");
         designer.recipe.steps.extend(Op::new("blur"));
@@ -627,6 +655,7 @@ mod tests {
             opened_as: None,
             derived_from: None,
             library: Vec::new(),
+            importer: Importer::none(),
         }
     }
 
@@ -904,5 +933,42 @@ mod tests {
     fn stems() {
         assert_eq!(file_stem("Torn Edge #2"), "torn-edge-2");
         assert_eq!(file_stem("  ?? "), "brush");
+    }
+
+    /// The window stops at its minimum size and nothing is cut off there
+    /// (`core/app-feel.md` §3.15): a new brush, then every kind of step on
+    /// an image source with more brushes than the list holds.
+    #[test]
+    fn nothing_is_cut_off_at_the_minimum_size() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        let mut recipe = Recipe::new();
+        app.set_cards(ModelRc::new(VecModel::from(cards::cards(&recipe))));
+        app.set_size_label("512 × 512".into());
+        zyme_app::testing::assert_fits_at_minimum(&app);
+
+        recipe.source = Source::Image {
+            file: "/a folder with a long name/a picture with a very long name that runs on.png".into(),
+            vignette: 0.3,
+            scale: 1.0,
+            offset_x: 0.0,
+            offset_y: 0.0,
+        };
+        recipe.steps =
+            ["levels", "threshold", "blur", "invert", "warp", "combine"].into_iter().filter_map(Op::new).collect();
+        app.set_cards(ModelRc::new(VecModel::from(cards::cards(&recipe))));
+        let rows: Vec<BrushRow> = (0..40)
+            .map(|index| BrushRow {
+                name: format!("a brush with a very long name that runs past its row {index}").into(),
+                yours: index % 2 == 0,
+            })
+            .collect();
+        app.set_brushes(ModelRc::new(VecModel::from(rows)));
+        app.set_current(3);
+        app.set_brush_name("a brush with a very long name that runs past the field it is typed in".into());
+        app.set_status("Couldn't read a picture with a very long name that runs on and on past the mask".into());
+        zyme_app::testing::assert_fits_at_minimum(&app);
+        app.set_brushes(ModelRc::default());
+        zyme_app::testing::assert_fits_at_minimum(&app);
     }
 }

@@ -396,6 +396,8 @@ pub(crate) fn wire(app: &App, ctx: &Ctx) {
     let c = ctx.clone();
     app.on_show_docs(move |entry| c.with(|panes| panes.show_docs(&entry)));
     let c = ctx.clone();
+    app.on_open_in_orb(move || c.with(Panes::open_in_orb));
+    let c = ctx.clone();
     app.on_toggle_section(move |section| c.with(|panes| panes.toggle_section(&section)));
     let c = ctx.clone();
     app.on_add_place(move || c.with(Panes::add_chosen_place));

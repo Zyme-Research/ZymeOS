@@ -1,16 +1,18 @@
 [package]
 name = "zyme-gallery"
-version = "0.1.0"
+version = "0.2.0"
 description = "Zyme OS Gallery: walk a 3D room and hang a folder's pictures on its walls, in a wgpu window of its own (stewratt/zymeGallery's Rust port, an experiment)"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
-# An experiment ([283], apps/gallery.md §2.2) and, as Gallery (web) is, an
-# accepted exception to the portability rule: no Slint, no zyme-app. The
+# An experiment ([283], apps/gallery.md §2) and an accepted exception to the
+# portability rule, for it alone and no precedent: no Slint, no zyme-app. The
 # window is the port's own winit window drawn with wgpu. stewratt/zymeGallery's
 # `gallery` binary, copied unchanged but for `src/zyme.rs` (the folder from
-# io.json, the room in <config>/zyme) and the few lines that reach it.
+# io.json, the room in <config>/zyme) and the few lines that reach it, and for
+# the Quality levels ([309]: `src/quality.rs`, `src/upscale.rs` and what
+# reaches them), each edit listed in apps/gallery.md §2.
 [lints.rust]
 unsafe_code = "forbid"
 
@@ -32,6 +34,10 @@ log = "0.4"
 # copies go in <config>/zyme and <cache>/zyme.
 zyme-io.workspace = true
 dirs.workspace = true
+# The Quality level is settings.json's `gallery` area ([309]): the store and
+# Auto's rule, zyme-settings' library alone (no Slint, no Qt), as the shell
+# and the session link it.
+zyme-settings.workspace = true
 
 # The .desktop file is how the shell's start menu finds it. winit opens
 # Wayland and xkbcommon, and wgpu Vulkan and EGL, at run time, so $auto can't

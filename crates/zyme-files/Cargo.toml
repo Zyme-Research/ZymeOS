@@ -1,6 +1,6 @@
 [package]
 name = "zyme-files"
-version = "0.28.0"
+version = "0.31.0"
 description = "Zyme OS file browser: browse, open and choose files, in the desktop language"
 edition.workspace = true
 license.workspace = true
@@ -42,6 +42,8 @@ fastrand.workspace = true
 [dev-dependencies]
 # The window driven headless in tests (the save dialog's name field).
 i-slint-backend-testing.workspace = true
+# [299]'s check that nothing is cut off at the window's minimum size.
+zyme-app = { workspace = true, features = ["testing"] }
 # The tests write .zyme pieces and PNGs with text chunks to read back.
 zyme-format.workspace = true
 png.workspace = true

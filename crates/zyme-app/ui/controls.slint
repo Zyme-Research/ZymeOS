@@ -1621,6 +1621,172 @@ export component ZBrushesMenu inherits TouchArea {
     }
 }
 
+// What the brush in hand does with its tip ([286]), Z's and Promise's:
+// its spacing and flow, and its dynamics, each dab's own. Sliders' values
+// as they read: spacing and scatter in % of the size, flow and the
+// jitters in %, the angle in degrees. One global, so the options bar's
+// Spacing, the panel below and the app's Rust (`zyme_canvas::brush_glue!`,
+// which fills it from the tool's settings and reads it back) can't hold
+// different numbers. An app exports it beside `CanvasState`.
+export global ZBrush {
+    in-out property <float> spacing: 10;
+    in-out property <float> flow: 100;
+    in-out property <float> angle;
+    in-out property <float> angle-jitter;
+    in-out property <bool> follow;
+    in-out property <float> size-jitter;
+    in-out property <float> scatter;
+    in-out property <float> flow-jitter;
+}
+
+// A rule across a panel's column.
+component PanelRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+// A slider in the brush settings panel: whole numbers, its label's column
+// wide enough for "Angle jitter".
+component BrushSlider inherits ZSlider {
+    label-width: 84px;
+    value-width: 36px;
+    integer: true;
+}
+
+// The brush settings panel ([286]), Z's and Promise's, over the whole
+// window, its panel at `menu-x` under the options bar (`menu-y`), beside
+// the Brushes menu: Flow, then the dynamics as plain sliders (Size
+// jitter, Scatter, Flow jitter; Angle, Angle jitter and Follow stroke,
+// which grey with Round, a tip with no angle), and Reset, which puts
+// Flow back to full and every dynamic off. It works `ZBrush`; a value
+// moved is `changed`, a slider let go or a button pressed `released`
+// (the app keeps the settings then). A press outside it is `closed`.
+export component ZBrushSettings inherits TouchArea {
+    // The tip in hand is a mask: it has an angle to turn.
+    in property <bool> mask-tip;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    callback closed();
+    callback changed();
+    callback released();
+    callback hover(bool, string, length, length);
+
+    clicked => { root.closed(); }
+
+    Rectangle {
+        x: max(8px, min(root.menu-x, root.width - self.width - 8px));
+        y: root.menu-y;
+        width: 320px;
+        height: brush-panel.preferred-height;
+        background: Theme.ground;
+        border-width: Theme.hairline;
+        border-color: Theme.line;
+
+        TouchArea { }
+
+        brush-panel := VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+
+            Text {
+                text: "BRUSH SETTINGS";
+                font-size: Theme.text-xs;
+                letter-spacing: Theme.tracking-label;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            BrushSlider {
+                label: "Flow";
+                value <=> ZBrush.flow;
+                minimum: 1;
+                maximum: 100;
+                changed => { root.changed(); }
+                released => { root.released(); }
+            }
+            PanelRule { }
+            BrushSlider {
+                label: "Size jitter";
+                value <=> ZBrush.size-jitter;
+                maximum: 100;
+                changed => { root.changed(); }
+                released => { root.released(); }
+            }
+            BrushSlider {
+                label: "Scatter";
+                value <=> ZBrush.scatter;
+                maximum: 500;
+                changed => { root.changed(); }
+                released => { root.released(); }
+            }
+            BrushSlider {
+                label: "Flow jitter";
+                value <=> ZBrush.flow-jitter;
+                maximum: 100;
+                changed => { root.changed(); }
+                released => { root.released(); }
+            }
+            PanelRule { }
+            Rectangle {
+                height: angles.preferred-height;
+                opacity: root.mask-tip ? 1 : 0.35;
+
+                angles := VerticalLayout {
+                    spacing: 8px;
+
+                    BrushSlider {
+                        label: "Angle";
+                        value <=> ZBrush.angle;
+                        maximum: 359;
+                        changed => { root.changed(); }
+                        released => { root.released(); }
+                    }
+                    BrushSlider {
+                        label: "Angle jitter";
+                        value <=> ZBrush.angle-jitter;
+                        maximum: 100;
+                        changed => { root.changed(); }
+                        released => { root.released(); }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        ZButton {
+                            text: "Follow stroke";
+                            active: ZBrush.follow;
+                            clicked => {
+                                ZBrush.follow = !ZBrush.follow;
+                                root.changed();
+                                root.released();
+                            }
+                            changed hovered => { root.hover(self.hovered, "The tip turns to face the way the stroke is heading", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                    }
+                }
+                // Round has no angle: the three are greyed and deaf.
+                if !root.mask-tip: TouchArea { }
+            }
+            PanelRule { }
+            HorizontalLayout {
+                alignment: start;
+                ZButton {
+                    text: "Reset";
+                    clicked => {
+                        ZBrush.flow = 100;
+                        ZBrush.size-jitter = 0;
+                        ZBrush.scatter = 0;
+                        ZBrush.flow-jitter = 0;
+                        ZBrush.angle = 0;
+                        ZBrush.angle-jitter = 0;
+                        ZBrush.follow = false;
+                        root.changed();
+                        root.released();
+                    }
+                    changed hovered => { root.hover(self.hovered, "Full flow and every dynamic off: a plain stroke", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                }
+            }
+        }
+    }
+}
+
 // One of a selection tool's four modes, drawn as Photoshop draws them: a
 // square for New, two joined for Add, one bitten for Subtract, their
 // overlap for Intersect (`how`, an index into the app's `COMBINES`). Moved

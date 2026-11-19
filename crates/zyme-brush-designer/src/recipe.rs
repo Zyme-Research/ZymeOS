@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 pub const VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Recipe {
     pub recipe: u32,
     pub width: u32,
@@ -28,7 +28,7 @@ pub enum NoiseKind {
     Perlin,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Source {
     /// Lattice noise; more than one octave makes it fBm. `vignette` fades it
@@ -74,7 +74,7 @@ pub enum Mode {
     Max,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Op {
     Levels {

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gallery_core::{Input, PictureSource};
-use gallery_render::{RenderOptions, Renderer};
+use gallery_render::Renderer;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{
@@ -20,8 +20,62 @@ use crate::assets;
 use crate::gpu::Gpu;
 use crate::overlay::{Hud, Overlay};
 use crate::perf::PerfHud;
+use crate::quality::{self, Bundle, Chooser};
 use crate::session::{self, Session};
 use crate::store::FileStateStore;
+use crate::upscale::{self, Upscale};
+use zyme_settings::gallery::Level;
+
+/// Makes the picture source, for full-size copies of the longest edge it is
+/// given: a named folder, or the io.json input (`zyme`).
+pub type MakeSource = Box<dyn Fn(u32) -> Arc<dyn PictureSource>>;
+
+/// What the window shows: where the pictures come from and where the room
+/// is kept.
+pub struct Room {
+    pub source: MakeSource,
+    /// The saved-state file; `None` opens the room view-only.
+    pub state: Option<PathBuf>,
+}
+
+/// The room as drawn at one Quality level ([309]): everything a new level
+/// makes again.
+struct Stage {
+    session: Session,
+    renderer: Renderer,
+    /// The render scale's pass; `None` at full size.
+    upscale: Option<Upscale>,
+}
+
+impl Room {
+    /// The room read from where it's kept, with a renderer for `bundle`.
+    fn stage(&self, gpu: &Gpu, bundle: Bundle) -> Result<Stage, String> {
+        let source = (self.source)(bundle.full_edge);
+        let session = match &self.state {
+            Some(state) => Session::arrange(
+                source,
+                Box::new(FileStateStore::new(state.clone())),
+                session::time_seed(),
+            ),
+            None => Session::view_only(source),
+        };
+        let mut renderer = Renderer::with_options(
+            &gpu.device,
+            &gpu.queue,
+            gpu.format(),
+            session.gallery.level(),
+            &assets::LEVEL_MAPS,
+            bundle.options(),
+        )
+        .map_err(|err| format!("could not build the renderer: {err}"))?;
+        session.attach(&mut renderer);
+        Ok(Stage {
+            session,
+            renderer,
+            upscale: Upscale::new(&gpu.device, gpu.format(), bundle.scale),
+        })
+    }
+}
 
 /// Keys and pointer travel gathered between frames.
 #[derive(Default)]
@@ -61,8 +115,15 @@ impl Controls {
 struct Running {
     window: Arc<Window>,
     gpu: Gpu,
-    renderer: Renderer,
-    session: Session,
+    room: Room,
+    stage: Stage,
+    /// The Quality choice, followed; the level it comes to on this adapter;
+    /// and both as the F3 text says them ("auto: high").
+    chooser: Chooser,
+    level: Level,
+    quality: String,
+    /// `--msaa`'s samples, standing in for every level's.
+    msaa: Option<u32>,
     controls: Controls,
     overlay: Overlay,
     perf: PerfHud,
@@ -87,29 +148,69 @@ impl Running {
         self.controls.captured = on;
     }
 
+    /// A new Quality choice in settings.json ([309]): if it comes to another
+    /// level, the room is written, and read again with a renderer and a
+    /// picture source made for that level, the player standing where they
+    /// stood. A canvas in hand is put down by the save.
+    fn follow_quality(&mut self, now: Instant) {
+        if !self.chooser.poll(now) {
+            return;
+        }
+        let choice = self.chooser.choice();
+        let level = choice.level(&quality::facts(&self.gpu.adapter_info));
+        self.quality = quality::label(choice, level);
+        eprintln!("[gallery] quality {}", self.quality);
+        if level == self.level {
+            return;
+        }
+        self.stage.session.close(&mut self.stage.renderer);
+        let gallery = &self.stage.session.gallery;
+        let (eye, yaw, pitch) = (
+            gallery.scene().camera.position,
+            gallery.player().yaw,
+            gallery.player().pitch,
+        );
+        let bundle = quality::bundle(level).with_samples(self.msaa);
+        match self.room.stage(&self.gpu, bundle) {
+            Ok(mut stage) => {
+                stage.session.gallery.place_player(eye, yaw, pitch);
+                self.stage = stage;
+                self.level = level;
+            }
+            Err(err) => eprintln!("[gallery] quality stays as it was: {err}"),
+        }
+    }
+
     fn frame(&mut self) {
         let now = Instant::now();
         let raw_dt = self
             .last_frame
             .map_or(0.0, |last| now.duration_since(last).as_secs_f32());
         self.last_frame = Some(now);
+        self.follow_quality(now);
 
         let input = self.controls.take();
-        self.session.frame(&input, raw_dt, &mut self.renderer);
+        let stage = &mut self.stage;
+        stage.session.frame(&input, raw_dt, &mut stage.renderer);
 
         let Some(frame) = self.gpu.acquire() else {
             return;
         };
         let (width, height) = self.gpu.size();
-        let info = self
-            .renderer
-            .render(&frame.view, width, height, &self.session.gallery.scene());
+        let info = upscale::render(
+            stage.upscale.as_mut(),
+            (&self.gpu.device, &self.gpu.queue),
+            &mut stage.renderer,
+            &frame.view,
+            (width, height),
+            &stage.session.gallery.scene(),
+        );
         // Sampled after the draw, with the true frame time.
         self.perf.update(
             raw_dt * 1000.0,
-            self.session.gallery.stats().substeps,
+            stage.session.gallery.stats().substeps,
             info,
-            self.renderer.resources(),
+            stage.renderer.resources(),
         );
         self.overlay.draw(
             &self.gpu.device,
@@ -117,8 +218,12 @@ impl Running {
             &frame.view,
             Hud {
                 captured: self.controls.captured,
-                hint: self.session.gallery.hint().map(gallery_core::Hint::text),
-                perf: self.perf.text().map(str::to_owned),
+                hint: stage.session.gallery.hint().map(gallery_core::Hint::text),
+                // The F3 text, under the Quality level in use.
+                perf: self
+                    .perf
+                    .text()
+                    .map(|text| format!("quality {}\n{text}", self.quality)),
                 width,
                 height,
                 scale: self.window.scale_factor() as f32,
@@ -131,19 +236,17 @@ impl Running {
 
 struct App {
     size: (u32, u32),
-    /// The pictures: a named folder, or the io.json input (`zyme`).
-    source: Arc<dyn PictureSource>,
-    /// The saved-state file; `None` opens the room view-only.
-    state: Option<PathBuf>,
-    samples: u32,
+    /// What to show and how, handed to the window when it opens.
+    opening: Option<(Room, Chooser)>,
+    msaa: Option<u32>,
     running: Option<Running>,
 }
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.running.is_some() {
+        let Some((room, chooser)) = self.opening.take() else {
             return;
-        }
+        };
         let attributes = Window::default_attributes()
             .with_title(crate::zyme::TITLE)
             .with_inner_size(LogicalSize::new(self.size.0, self.size.1));
@@ -172,40 +275,30 @@ impl ApplicationHandler for App {
                 return;
             }
         };
-        let source = Arc::clone(&self.source);
-        let session = match &self.state {
-            Some(state) => Session::arrange(
-                source,
-                Box::new(FileStateStore::new(state.clone())),
-                session::time_seed(),
-            ),
-            None => Session::view_only(source),
-        };
-        let mut renderer = match Renderer::with_options(
-            &gpu.device,
-            &gpu.queue,
-            gpu.format(),
-            session.gallery.level(),
-            &assets::LEVEL_MAPS,
-            RenderOptions {
-                samples: self.samples,
-            },
-        ) {
-            Ok(renderer) => renderer,
+        // The level: the choice as it is now, on the adapter just found.
+        let choice = chooser.choice();
+        let level = choice.level(&quality::facts(&gpu.adapter_info));
+        let quality = quality::label(choice, level);
+        eprintln!("[gallery] quality {quality}");
+        let stage = match room.stage(&gpu, quality::bundle(level).with_samples(self.msaa)) {
+            Ok(stage) => stage,
             Err(err) => {
-                eprintln!("[gallery] could not build the renderer: {err}");
+                eprintln!("[gallery] {err}");
                 event_loop.exit();
                 return;
             }
         };
-        session.attach(&mut renderer);
         let overlay = Overlay::new(&gpu.device, gpu.format());
         window.request_redraw();
         self.running = Some(Running {
             window,
             gpu,
-            renderer,
-            session,
+            room,
+            stage,
+            chooser,
+            level,
+            quality,
+            msaa: self.msaa,
             controls: Controls::default(),
             overlay,
             perf: PerfHud::default(),
@@ -219,7 +312,7 @@ impl ApplicationHandler for App {
         };
         match event {
             WindowEvent::CloseRequested => {
-                run.session.close(&mut run.renderer);
+                run.stage.session.close(&mut run.stage.renderer);
                 event_loop.exit();
             }
             WindowEvent::Resized(size) => {
@@ -280,21 +373,21 @@ impl ApplicationHandler for App {
     }
 }
 
-/// Open the window and run until it is closed. `state` is the saved-state
-/// file for the arranging room; `None` opens the room view-only.
+/// Open the window on `room` and run until it is closed, drawing at the
+/// Quality level `chooser` holds and following it ([309]); `msaa` is
+/// `--msaa`'s samples, if it was given.
 pub fn run(
     size: (u32, u32),
-    source: Arc<dyn PictureSource>,
-    state: Option<PathBuf>,
-    samples: u32,
+    room: Room,
+    chooser: Chooser,
+    msaa: Option<u32>,
 ) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|err| format!("no event loop: {err}"))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App {
         size,
-        source,
-        state,
-        samples,
+        opening: Some((room, chooser)),
+        msaa,
         running: None,
     };
     event_loop

@@ -1,8 +1,9 @@
 //! Zyme's own kinds of file: the things Zyme defines, which Docs has an
 //! entry for each of under `files/` ([266]). Right-click one in Files or on
 //! the desktop and "Show documentation" opens that entry; anything else (a
-//! plain PNG, a text file, an ordinary folder) is no kind here and doesn't
-//! offer it.
+//! plain PNG, a text file) is no kind here and doesn't offer it. An
+//! ordinary folder is no kind either, but offers the file manager's page
+//! ([`FOLDER`], [297]).
 //!
 //! A kind is told the way the rest of Files already tells it: a `.zyme`
 //! piece from a Viz board by its manifest ([`opener::mime_type`]), a brush
@@ -89,9 +90,15 @@ pub fn of(path: &Path, roles: &Entries, zyme: Option<&Path>) -> Option<Kind> {
     (in_cutouts(path) || real.as_deref().is_some_and(in_cutouts)).then_some(Kind::CutoutLibrary)
 }
 
-/// [`of`]'s entry in Docs, for "Show documentation".
+/// The file manager's entry in Docs, which every folder that is none of
+/// Zyme's kinds opens ([297]).
+pub const FOLDER: &str = "files/file-manager";
+
+/// The entry "Show documentation" opens for `path`: [`of`]'s, or for any
+/// other folder (a link to one included) the file manager's, [`FOLDER`].
+/// Nothing for a file that isn't one of Zyme's kinds.
 pub fn docs(path: &Path, roles: &Entries, zyme: Option<&Path>) -> Option<&'static str> {
-    of(path, roles, zyme).map(Kind::docs)
+    of(path, roles, zyme).map(Kind::docs).or_else(|| path.is_dir().then_some(FOLDER))
 }
 
 #[cfg(test)]
@@ -152,6 +159,11 @@ mod tests {
             assert_eq!(kind(&link), Some(Kind::CutoutLibrary));
         }
         assert_eq!(docs(&board, &roles, Some(&zyme)), Some("files/board"));
+        // An ordinary folder gets the file manager's page, a file nothing.
+        assert_eq!(docs(&plain, &roles, Some(&zyme)), Some(FOLDER), "an ordinary folder");
+        assert_eq!(docs(&not_a_piece, &roles, Some(&zyme)), Some(FOLDER));
+        assert_eq!(docs(&input, &roles, Some(&zyme)), Some("files/input-output-folders"), "its own kind wins");
+        assert_eq!(docs(&png, &roles, Some(&zyme)), None, "a plain PNG");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,27 @@
+// A bar's ground, the top bar's and the taskbar's alike: the theme's ground
+// at the bars' opacity (Settings' TRANSPARENCY, [243]), so the wallpaper
+// shows through it. Frosted ([304], Bars Blur), the wallpaper's own strip
+// under the bar, which Rust blurred once (`src/frost.rs`), is drawn first
+// and the ground over it: the strip is opaque, so the bar then hides a
+// window under it rather than showing it sharp through the glass.
+import { Theme } from "theme.slint";
+
+export component BarGround inherits Rectangle {
+    // 0.5 to 1.
+    in property <float> ground-opacity: 1;
+    // The blurred strip, at the bar's size in physical pixels, or none.
+    in property <image> frost;
+
+    if root.frost.width > 0: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.frost;
+        image-fit: fill;
+        accessible-role: image;
+        accessible-label: "Frosted wallpaper";
+    }
+
+    Rectangle {
+        background: Theme.ground.with-alpha(root.ground-opacity);
+    }
+}

@@ -1,6 +1,6 @@
 [package]
 name = "zyme-brush-designer"
-version = "0.5.0"
+version = "0.7.0"
 description = "Zyme OS brush designer: builds greyscale brush masks from noise, images and shapes"
 edition.workspace = true
 license.workspace = true
@@ -22,6 +22,15 @@ zyme-format.workspace = true
 # Deleting a brush of yours moves it to the trash, the way Files and the
 # desktop do; the shared half of Files, with no UI toolkit (Z links it too).
 zyme-filing.workspace = true
+# Import draws a picture at random from the input folder in io.json.
+zyme-io.workspace = true
+
+[dev-dependencies]
+# The window made headless, for zyme-app's check that nothing is cut off at
+# its minimum size (`zyme_app::testing`, `core/app-feel.md` §3.15). Pinned to
+# the exact Slint it tests.
+i-slint-backend-testing.workspace = true
+zyme-app = { workspace = true, features = ["testing"] }
 
 [build-dependencies]
 slint-build.workspace = true

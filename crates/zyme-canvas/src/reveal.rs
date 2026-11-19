@@ -6,6 +6,13 @@
 //! strength. Ported from Zyme Draw's reveal engine (`brushCore.js`,
 //! `blur.jsx`, `dust.jsx`).
 //!
+//! Since [286] the dabs fall along a curve through the pointer's samples
+//! (`brush::Trail`), a tenth of the size apart to start whatever the tip,
+//! each adding its flow's share of its alpha, and each with what the
+//! stroke's dynamics make of it: a turn, a size, a place across the
+//! stroke, a flow. The curve runs a sample behind the pointer, so the
+//! release (`finish`) lays the last stretch.
+//!
 //! Since [180] nothing is made for the whole layer at the press: the
 //! pixels as they were, the mask and the effect are made a tile at a time
 //! (`tiles`) as the brush first reaches each, and a dab's rows of tiles
@@ -19,7 +26,7 @@ use std::sync::Arc;
 use image::{Rgba, RgbaImage};
 
 use crate::brush::Settings;
-use crate::brush::{self, Dab, Scaled, Spacing};
+use crate::brush::{self, Dab, Placed, Scaled, Trail};
 use crate::rect::Rect;
 use crate::tiles::{Grid, TILE, pixels_in};
 
@@ -63,29 +70,40 @@ pub(crate) struct Reveal {
     settings: Settings,
     /// The round falloff, or a mask tip at the stroke's size ([185]).
     dab: Dab,
-    spacing: Spacing,
+    /// Where its dabs land, and each one's turn, size and flow ([286]).
+    trail: Trail,
 }
 
 impl Reveal {
     /// A stroke on `layer`: nothing is copied or made yet. With `tip`
-    /// (scaled to the stroke's size) its dabs are that mask, spaced by
-    /// the settings' `spacing`; without, round, as Zyme Draw's.
-    pub(crate) fn begin(layer: &RgbaImage, effect: Effect, settings: Settings, tip: Option<Arc<Scaled>>) -> Reveal {
+    /// (scaled to the stroke's size) its dabs are that mask; without,
+    /// round. Either way they're spaced by the settings' `spacing`, and
+    /// `seed` is the stroke's randomness, for its dynamics.
+    pub(crate) fn begin(
+        layer: &RgbaImage,
+        effect: Effect,
+        settings: Settings,
+        tip: Option<Arc<Scaled>>,
+        seed: u64,
+    ) -> Reveal {
         let dab = Dab::new(&settings, tip);
-        let spacing = dab.spacing(&settings);
-        Reveal { effect, tiles: Grid::new(layer.dimensions()), settings, dab, spacing }
+        let trail = Trail::new(&settings, seed);
+        Reveal { effect, tiles: Grid::new(layer.dimensions()), settings, dab, trail }
     }
 
     /// Moves the stroke to (`x`, `y`) in the layer's own pixels, and returns
-    /// what changed there.
+    /// what changed there: the dabs up to the sample before this one, as
+    /// the curve through them needs this one to know its bend.
     pub(crate) fn to(&mut self, layer: &mut RgbaImage, x: f32, y: f32) -> Rect {
-        let mut changed = Rect::sized(0, 0, 0, 0);
-        let mut dabs = Vec::new();
-        self.spacing.to(x, y, |x, y| dabs.push((x, y)));
-        for (x, y) in dabs {
-            changed = changed.union(self.dab(layer, x, y));
-        }
-        changed
+        let dabs = self.trail.to(x, y);
+        self.lay(layer, &dabs)
+    }
+
+    /// The release: the stretch up to the last sample, and what changed
+    /// there.
+    pub(crate) fn finish(&mut self, layer: &mut RgbaImage) -> Rect {
+        let dabs = self.trail.finish();
+        self.lay(layer, &dabs)
     }
 
     /// How far past what it reaches a dab can change pixels: a blur's
@@ -148,15 +166,35 @@ impl Reveal {
         }
     }
 
-    fn dab(&mut self, layer: &mut RgbaImage, cx: f32, cy: f32) -> Rect {
-        let r = self.dab.reach();
-        let area = Rect::around(cx, cy, r).clip(layer.width(), layer.height());
-        if area.is_empty() {
-            return area;
+    /// Lays `dabs`, in their order, and returns what changed. All of a
+    /// move's dabs go down together ([286]): each adds to the tiles' masks,
+    /// and then every pixel under them is mixed once, from the mask as it
+    /// ends up. A pixel is only ever its mask's worth of the effect over
+    /// what the press found, so that's what mixing after every dab gave;
+    /// but at 1% spacing a move lays ten times the dabs it did, and the
+    /// mix (premultiplying, a divide) is the dear half of a dab. The rows
+    /// of tiles go to threads once a move, too, not once a dab, banded by
+    /// all the dabs' pixels, so many small dabs get threads as one large
+    /// one does.
+    fn lay(&mut self, layer: &mut RgbaImage, dabs: &[Placed]) -> Rect {
+        let (wide, high) = layer.dimensions();
+        let dab = &self.dab;
+        let placed: Vec<(&Placed, Rect)> = dabs
+            .iter()
+            .map(|placed| (placed, Rect::around(placed.x, placed.y, dab.reach(placed)).clip(wide, high)))
+            .filter(|(_, area)| !area.is_empty())
+            .collect();
+        let changed = placed.iter().fold(Rect::sized(0, 0, 0, 0), |changed, (_, area)| changed.union(*area));
+        if changed.is_empty() {
+            return changed;
         }
-        self.reach(layer, area);
-        let (width, height) = (layer.width() as usize, layer.height() as usize);
-        let (columns, rows) = self.tiles.span(area);
+        // Dab by dab, not `changed` whole: scattered dabs leave tiles
+        // between them alone.
+        for (_, area) in &placed {
+            self.reach(layer, *area);
+        }
+        let (width, height) = (wide as usize, high as usize);
+        let (columns, rows) = self.tiles.span(changed);
         let across = self.tiles.across();
         let tile = TILE as usize;
         // Each row of tiles with its rows of pixels: bands of them go to
@@ -167,32 +205,56 @@ impl Reveal {
             .take(rows.len())
             .map(|(ty, (tiles, pixels))| TileRow { ty, tiles, pixels })
             .collect();
-        let (effect, strength, dab) = (self.effect, self.settings.strength, &self.dab);
-        brush::in_bands(lines, (area.x1 - area.x0) as usize * tile, |TileRow { ty, tiles, pixels }| {
+        let (effect, strength, dab, placed) = (self.effect, self.settings.strength, &self.dab, &placed);
+        let work: usize = placed.iter().map(|(_, area)| area.size().0 as usize * area.size().1 as usize).sum();
+        brush::in_bands(lines, work / rows.len().max(1), |TileRow { ty, tiles, pixels }| {
             let pixels = pixels.as_chunks_mut::<4>().0;
             let (y0, th) = (ty * tile, tile.min(height - ty * tile));
-            let ys = (area.y0 as usize).max(y0)..(area.y1 as usize).min(y0 + th);
-            for tx in columns.clone() {
-                let Some(tile_at) = tiles[tx].as_deref_mut() else { continue };
+            let row_of_tiles = Rect { y0: y0 as i32, y1: (y0 + th) as i32, ..changed };
+            // What the dabs reach of each tile in the row: all that's mixed.
+            let mut reached = vec![Rect::sized(0, 0, 0, 0); columns.len()];
+            for &(placed, area) in placed {
+                let within = area.intersect(row_of_tiles);
+                if within.is_empty() {
+                    continue;
+                }
+                for tx in within.x0 as usize / tile..(within.x1 as usize).div_ceil(tile) {
+                    let Some(tile_at) = tiles[tx].as_deref_mut() else { continue };
+                    let (x0, tw) = (tx * tile, tile.min(width - tx * tile));
+                    let part = within.intersect(Rect { x0: x0 as i32, x1: (x0 + tw) as i32, ..within });
+                    reached[tx - columns.start] = reached[tx - columns.start].union(part);
+                    for y in part.y0 as usize..part.y1 as usize {
+                        let dy = y as f32 + 0.5 - placed.y;
+                        let masks = &mut tile_at.mask[(y - y0) * tw..][..tw];
+                        for x in part.x0 as usize..part.x1 as usize {
+                            // Full already, as most of a hard stroke's
+                            // inside is: no dab adds to it.
+                            let mask = &mut masks[x - x0];
+                            if *mask >= 1.0 {
+                                continue;
+                            }
+                            let alpha = dab.at(x as f32 + 0.5 - placed.x, dy, placed) * placed.flow;
+                            // Source-over: overlapping dabs fill in towards 1.
+                            *mask += alpha * (1.0 - *mask);
+                        }
+                    }
+                }
+            }
+            for (tx, part) in columns.clone().zip(reached) {
+                let Some(tile_at) = tiles[tx].as_deref().filter(|_| !part.is_empty()) else { continue };
                 let (x0, tw) = (tx * tile, tile.min(width - tx * tile));
-                let xs = (area.x0 as usize).max(x0)..(area.x1 as usize).min(x0 + tw);
-                for y in ys.clone() {
-                    let dy = y as f32 + 0.5 - cy;
-                    let row = &mut pixels[(y - y0) * width..][..width];
-                    let at = (y - y0) * tw;
-                    for x in xs.clone() {
-                        let dx = x as f32 + 0.5 - cx;
-                        let alpha = dab.at(dx, dy);
-                        if alpha <= 0.0 {
+                for y in part.y0 as usize..part.y1 as usize {
+                    let row = &mut pixels[(y - y0) * width..][part.x0 as usize..part.x1 as usize];
+                    // The tile's place for the row's first pixel.
+                    let at = (y - y0) * tw + part.x0 as usize - x0;
+                    for (i, pixel) in (at..).zip(row) {
+                        // Nothing has reached it yet: it's as it was.
+                        if tile_at.mask[i] <= 0.0 {
                             continue;
                         }
-                        // Source-over: overlapping dabs fill in towards 1.
-                        let i = at + x - x0;
-                        let mask = &mut tile_at.mask[i];
-                        *mask += alpha * (1.0 - *mask);
-                        let k = *mask * strength;
+                        let k = tile_at.mask[i] * strength;
                         let before = tile_at.before[i];
-                        row[x] = match effect {
+                        *pixel = match effect {
                             Effect::Blur(_) | Effect::Noise(_) => mix(before, tile_at.target[i], k),
                             Effect::Flat(colour) => mix(before, colour.0, k),
                             Effect::Erase => {
@@ -205,7 +267,7 @@ impl Reveal {
                 }
             }
         });
-        area
+        changed
     }
 }
 
@@ -557,7 +619,7 @@ pub(crate) mod tests {
     use super::*;
 
     fn settings(size: f32, strength: f32) -> Settings {
-        Settings { size, softness: 0.5, strength, radius: 4.0, spacing: crate::brush::SPACING }
+        Settings::plain(size, 0.5, strength, 4.0)
     }
 
     #[test]
@@ -654,7 +716,7 @@ pub(crate) mod tests {
         effect: Effect,
         mask: Vec<f32>,
         settings: Settings,
-        spacing: Spacing,
+        trail: Trail,
     }
 
     impl Whole {
@@ -669,14 +731,24 @@ pub(crate) mod tests {
                 Effect::Noise(seed) => Some(grain(layer, seed)),
                 Effect::Erase | Effect::Flat(_) => None,
             };
-            let spacing = Spacing::new(settings.size / 2.0 * 0.35);
-            Whole { before: layer.clone(), target, effect, mask: vec![0.0; layer.len() / 4], settings, spacing }
+            let trail = Trail::new(&settings, 0);
+            Whole { before: layer.clone(), target, effect, mask: vec![0.0; layer.len() / 4], settings, trail }
         }
 
+        /// The dabs fall where the stroke's do ([286]): what's compared
+        /// is how each is laid.
         fn to(&mut self, layer: &mut RgbaImage, x: f32, y: f32) {
-            let mut dabs = Vec::new();
-            self.spacing.to(x, y, |x, y| dabs.push((x, y)));
-            for (cx, cy) in dabs {
+            let dabs = self.trail.to(x, y);
+            self.lay(layer, &dabs);
+        }
+
+        fn finish(&mut self, layer: &mut RgbaImage) {
+            let dabs = self.trail.finish();
+            self.lay(layer, &dabs);
+        }
+
+        fn lay(&mut self, layer: &mut RgbaImage, dabs: &[Placed]) {
+            for &Placed { x: cx, y: cy, .. } in dabs {
                 let r = self.settings.size / 2.0;
                 let area = Rect::around(cx, cy, r).clip(layer.width(), layer.height());
                 for y in area.y0..area.y1 {
@@ -755,16 +827,19 @@ pub(crate) mod tests {
                 (520.0, 0.5, 0.9, 3),
             ];
             for (size, softness, strength, scale) in cases {
-                let settings = Settings { size, softness, strength, radius: 0.0, spacing: crate::brush::SPACING };
+                // Round's spacing as it was then, 35% of the radius.
+                let settings = Settings { spacing: 0.175, ..Settings::plain(size, softness, strength, 0.0) };
                 let mut old = painting(230 * scale, 190 * scale);
                 let mut new = old.clone();
                 let mut whole = Whole::begin(&old, effect, settings, grain_run);
-                let mut tiled = Reveal::begin(&new, effect, settings, None);
+                let mut tiled = Reveal::begin(&new, effect, settings, None, 0);
                 for (x, y) in path {
                     let (x, y) = (x * scale as f32, y * scale as f32);
                     whole.to(&mut old, x, y);
                     tiled.to(&mut new, x, y);
                 }
+                whole.finish(&mut old);
+                tiled.finish(&mut new);
                 let most = old.as_raw().iter().zip(new.as_raw()).map(|(a, b)| a.abs_diff(*b)).max();
                 assert!(most <= Some(1), "size {size}, softness {softness}: off by {most:?}");
                 let (covers, original) = tiled.original(&new);
@@ -784,17 +859,60 @@ pub(crate) mod tests {
     #[test]
     fn erase_goes_to_transparent_and_doesnt_add_up_in_one_stroke() {
         let mut layer = RgbaImage::from_pixel(20, 20, Rgba([10, 20, 30, 255]));
-        let mut stroke = Reveal::begin(&layer, Effect::Erase, settings(10.0, 1.0), None);
+        let mut stroke = Reveal::begin(&layer, Effect::Erase, settings(10.0, 1.0), None, 0);
         stroke.to(&mut layer, 10.5, 10.5);
         assert_eq!(layer.get_pixel(10, 10)[3], 0);
         assert_eq!(layer.get_pixel(0, 0)[3], 255);
 
         let mut layer = RgbaImage::from_pixel(20, 20, Rgba([10, 20, 30, 255]));
-        let mut stroke = Reveal::begin(&layer, Effect::Erase, settings(10.0, 0.5), None);
+        let mut stroke = Reveal::begin(&layer, Effect::Erase, settings(10.0, 0.5), None, 0);
         for x in [10.5, 11.0, 11.5, 10.5] {
             stroke.to(&mut layer, x, 10.5);
         }
+        stroke.finish(&mut layer);
         assert_eq!(layer.get_pixel(10, 10)[3], 128, "half strength stays half");
+    }
+
+    /// Flow is how much each dab adds ([286]): one dab at half flow goes
+    /// half way, dabs piling up go on towards the strength, which caps the
+    /// stroke as before.
+    #[test]
+    fn flow_scales_each_dab() {
+        let flowed = |flow: f32, strength: f32, path: &[f32]| {
+            let mut layer = RgbaImage::from_pixel(60, 20, Rgba([10, 20, 30, 255]));
+            let settings = Settings { softness: 0.0, flow, ..settings(10.0, strength) };
+            let mut stroke = Reveal::begin(&layer, Effect::Erase, settings, None, 0);
+            for &x in path {
+                stroke.to(&mut layer, x, 10.5);
+            }
+            stroke.finish(&mut layer);
+            layer.get_pixel(10, 10)[3]
+        };
+        assert_eq!(flowed(1.0, 1.0, &[10.5]), 0, "full flow, as ever");
+        assert_eq!(flowed(0.5, 1.0, &[10.5]), 128, "one dab at half flow erases half");
+        assert_eq!(flowed(0.5, 0.5, &[10.5]), 191, "under a half strength, a quarter");
+        let piled = flowed(0.5, 1.0, &[10.5, 12.5]);
+        assert!(piled < 64, "three dabs over it pile up: {piled}");
+        assert_eq!(flowed(0.5, 0.5, &[10.5, 40.5, 10.5]), 128, "but never past the strength");
+    }
+
+    /// A 300 px hard Round's edge at the default spacing ([286]): the row
+    /// a pixel and a half inside it is erased all along a fast stroke. At
+    /// 17.5% of the size, where Round's dabs fell before, the scallops
+    /// between them left it standing.
+    #[test]
+    fn a_large_hard_round_has_no_scallops() {
+        let standing = |spacing: f32| {
+            let mut layer = RgbaImage::from_pixel(900, 340, Rgba([10, 20, 30, 255]));
+            let settings = Settings { softness: 0.0, spacing, ..settings(300.0, 1.0) };
+            let mut stroke = Reveal::begin(&layer, Effect::Erase, settings, None, 0);
+            stroke.to(&mut layer, 200.0, 170.0);
+            stroke.to(&mut layer, 700.0, 170.0);
+            stroke.finish(&mut layer);
+            (250..650).filter(|&x| layer.get_pixel(x, 21)[3] > 0).count()
+        };
+        assert_eq!(standing(crate::brush::SPACING), 0, "a smooth edge");
+        assert!(standing(0.175) > 50, "scalloped, as it was");
     }
 
     #[test]

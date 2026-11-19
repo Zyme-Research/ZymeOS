@@ -15,7 +15,7 @@ use crate::find::Finder;
 use crate::host::{Host, Options};
 use crate::join::{Event, HOST_GONE, Player, Shown};
 use crate::rules::Timing;
-use crate::wire::{Row, Stage};
+use crate::wire::{Row, Stage, Toolset};
 
 /// The longest any test waits for something to arrive.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -47,7 +47,7 @@ fn input(dir: &Path) -> PathBuf {
 }
 
 fn dealt(draw: &mut Draw, folder: &Path) -> Deal {
-    deal::deal(draw, folder, &[], &mut fastrand::Rng::with_seed(1), None).expect("deal")
+    deal::deal(draw, folder, &[], "rain".to_owned()).expect("deal")
 }
 
 /// A canvas flattened: a PNG's signature, then who made it.
@@ -77,8 +77,8 @@ fn wait<T>(player: &Player, what: &str, want: impl Fn(&Event) -> Option<T>) -> T
 
 fn deal_of(player: &Player) -> (u32, Deal) {
     wait(player, "deal", |e| match e {
-        Event::Deal { round, theme, pictures, .. } => {
-            Some((*round, Deal { theme: theme.clone(), pictures: pictures.clone() }))
+        Event::Deal { round, theme, pictures, toolset, .. } => {
+            Some((*round, Deal { theme: theme.clone(), pictures: pictures.clone(), toolset: *toolset }))
         }
         _ => None,
     })
@@ -367,14 +367,14 @@ fn a_deal_needs_five_different_pictures() {
     for n in 0..4 {
         fs::write(dir.join(format!("p{n}.jpg")), [n]).expect("picture");
     }
-    let err = deal::deal(&mut Draw::new(), &dir, &[], &mut fastrand::Rng::new(), None).expect_err("four");
+    let err = deal::deal(&mut Draw::new(), &dir, &[], String::new()).expect_err("four");
     assert!(err.contains("needs 5 pictures"), "{err}");
     fs::write(dir.join("p4.webp"), [4]).expect("picture");
-    let deal = deal::deal(&mut Draw::new(), &dir, &[], &mut fastrand::Rng::new(), None).expect("five");
+    let deal = deal::deal(&mut Draw::new(), &dir, &[], "rain".to_owned()).expect("five");
     let mut names: Vec<&str> = deal.pictures.iter().map(|p| p.name.as_str()).collect();
     names.sort_unstable();
     assert_eq!(names, ["p0.jpg", "p1.jpg", "p2.jpg", "p3.jpg", "p4.webp"]);
-    assert!(crate::themes::THEMES.contains(&deal.theme.as_str()));
+    assert_eq!(deal.theme, "rain");
 }
 
 #[test]
@@ -399,4 +399,54 @@ fn the_stage_is_said_with_every_list() {
     // One player can't start a round.
     let folder = input(&scratch("alone"));
     assert!(host.start(dealt(&mut Draw::new(), &folder)).is_err());
+}
+
+/// The host's toolset rides with the deal ([290]): every player hears the
+/// one the host dealt with, round by round, and each plays on to results.
+#[test]
+fn the_host_s_toolset_reaches_every_player_with_the_deal() {
+    let dir = scratch("toolset");
+    let folder = input(&dir);
+    let host = host(Duration::from_millis(200));
+    let (ann, bo) = (join(&host, "ann"), join(&host, "bo"));
+    let table = [(&ann, "ann"), (&bo, "bo")];
+    let mut draw = Draw::new();
+    assert_eq!(dealt(&mut draw, &folder).toolset, Toolset::Full, "Full until the host says otherwise");
+    let mut views = [crate::join::View::new(ann.you()), crate::join::View::new(bo.you())];
+    for toolset in [Toolset::Promise, Toolset::Minimal, Toolset::Full] {
+        host.start(dealt(&mut draw, &folder).with(toolset)).expect("start");
+        let mut round = 0;
+        for ((player, name), view) in table.iter().zip(&mut views) {
+            let event = wait(player, "deal", |e| matches!(e, Event::Deal { .. }).then(|| e.clone()));
+            view.apply(&event);
+            assert_eq!(view.toolset, Some(toolset), "{name} builds with the host's toolset");
+            round = view.round;
+        }
+        for (player, name) in table {
+            wait(player, "time's up", |e| matches!(e, Event::TimeUp { .. }).then_some(()));
+            player.done(round, png(name), &dir.join(name)).expect("hand in");
+        }
+        show_and_vote(&table, round, |_| 4);
+        for (player, _) in table {
+            assert_eq!(results(player).len(), 2, "the {toolset:?} round ran to its results");
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_toolset_is_kept_in_the_apps_settings() {
+    let dir = scratch("toolset-kept");
+    let config = Config::at(dir.join("config").join("io.json"), dir.join("Zyme"));
+    assert_eq!(crate::toolset(&config), Toolset::Full, "Full is the default");
+    for toolset in [Toolset::Promise, Toolset::Minimal, Toolset::Full] {
+        crate::keep_toolset(&config, toolset).expect("kept");
+        assert_eq!(crate::toolset(&config), toolset);
+    }
+    // Beside the name and the prompt switch, which stay.
+    crate::keep_player_name(&config, "ann").expect("kept");
+    crate::keep_toolset(&config, Toolset::Promise).expect("kept");
+    assert_eq!(crate::player_name(&config).as_deref(), Some("ann"));
+    assert_eq!(crate::toolset(&config), Toolset::Promise);
+    let _ = fs::remove_dir_all(&dir);
 }

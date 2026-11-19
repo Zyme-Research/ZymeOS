@@ -1,6 +1,6 @@
 [package]
 name = "zyme-docs"
-version = "0.1.0"
+version = "0.2.0"
 description = "Docs: the documentation each package ships, read offline"
 edition.workspace = true
 license.workspace = true
@@ -16,6 +16,9 @@ pulldown-cmark = { version = "0.13", default-features = false }
 [dev-dependencies]
 # The window driven headless in tests.
 i-slint-backend-testing.workspace = true
+# And zyme-app's check that nothing is cut off at the window's minimum size
+# (`zyme_app::testing`, `core/app-feel.md` §3.15).
+zyme-app = { workspace = true, features = ["testing"] }
 
 [build-dependencies]
 slint-build.workspace = true

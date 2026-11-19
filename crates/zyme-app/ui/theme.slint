@@ -101,10 +101,24 @@ export global Theme {
 // windows' opacity, on it. The ground is `window-ground`: see-through once
 // the person chooses so ([244]), which Slint's Qt backend draws as a
 // translucent window.
+//
+// A window stops at its minimum size (`core/app-feel.md` §3.15), and the
+// minimum is its layouts' own: Slint adds up what the layouts in the window
+// need and hands it to the platform, so an app sets no number. The floor here
+// is what holds a window that has no layout to count: it paints nothing and
+// takes no room, and only says that no window is ever smaller than this. A
+// layout that needs more wins; an app that sets `min-width` or `min-height`
+// itself replaces both, the layouts' and the floor's, so don't.
+// `zyme_app::testing::assert_fits_at_minimum` is the check.
 export component AppWindow inherits Window {
     background: Theme.window-ground;
     default-font-family: Theme.sans;
     default-font-size: Theme.text-base;
+
+    Rectangle {
+        min-width: 240px;
+        min-height: 160px;
+    }
 }
 
 // A picture in a window ([244]): the image on a solid ground of its own,

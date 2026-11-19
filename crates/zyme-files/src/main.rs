@@ -143,6 +143,7 @@
 
 mod browser;
 mod inspector;
+mod orb;
 mod panes;
 mod places;
 mod pull;

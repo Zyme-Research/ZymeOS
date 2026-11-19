@@ -46,9 +46,9 @@ pub fn state() -> Option<PathBuf> {
     Some(config.file().parent()?.join(format!("{SLUG}-room.json")))
 }
 
-/// Its io.json entry. An app that never ran gets `~/Zyme` in and no output,
-/// as Gallery (web) does: `Config::join` alone would give it an output
-/// folder (`~/Gallery`) it never writes. An entry already there is kept.
+/// Its io.json entry. An app that never ran gets `~/Zyme` in and no
+/// output: `Config::join` alone would give it an output folder
+/// (`~/Gallery`) it never writes. An entry already there is kept.
 pub fn join(config: &Config) -> AppIo {
     let default = config.default_input();
     let _ = config.change(|entries| {
@@ -67,6 +67,8 @@ pub fn join(config: &Config) -> AppIo {
 /// The pictures of whatever folder io.json names for `gallery`.
 pub struct ZymeSource {
     cache: PathBuf,
+    /// Longest edge of the full-size copies, the Quality level's ([309]).
+    full_edge: u32,
     following: Mutex<Following>,
 }
 
@@ -84,12 +86,13 @@ struct Following {
 
 impl ZymeSource {
     /// The user's: io.json's `gallery` input.
-    pub fn user(cache: PathBuf) -> Self {
-        Self::with(Config::open().map(|config| join(&config)), cache)
+    pub fn user(cache: PathBuf, full_edge: u32) -> Self {
+        Self::with(Config::open().map(|config| join(&config)), cache, full_edge)
     }
 
-    /// Following `io` (or showing nothing without one), caching in `cache`.
-    pub fn with(io: Option<AppIo>, cache: PathBuf) -> Self {
+    /// Following `io` (or showing nothing without one), caching in `cache`
+    /// full-size copies of `full_edge` px.
+    pub fn with(io: Option<AppIo>, cache: PathBuf, full_edge: u32) -> Self {
         let folder = io
             .as_ref()
             .and_then(|io| io.input())
@@ -100,9 +103,10 @@ impl ZymeSource {
         }
         let source = folder
             .clone()
-            .map(|folder| FolderSource::new(folder, cache.clone()));
+            .map(|folder| FolderSource::new(folder, cache.clone(), full_edge));
         Self {
             cache,
+            full_edge,
             following: Mutex::new(Following {
                 io,
                 folder,
@@ -161,7 +165,7 @@ impl PictureSource for ZymeSource {
             let gone = std::mem::take(&mut following.shown);
             following.source = folder
                 .clone()
-                .map(|folder| FolderSource::new(folder, self.cache.clone()));
+                .map(|folder| FolderSource::new(folder, self.cache.clone(), self.full_edge));
             following.folder = folder;
             let added = following.list().unwrap_or_else(|err| {
                 eprintln!("[gallery] {err}");
@@ -191,7 +195,7 @@ impl PictureSource for ZymeSource {
         // The copy is made outside the lock: workers call this in parallel.
         let folder = self.lock().folder.clone();
         let folder = folder.ok_or_else(|| SourceError(format!("{id}: no folder is shown")))?;
-        FolderSource::new(folder, self.cache.clone()).bytes(id, tier)
+        FolderSource::new(folder, self.cache.clone(), self.full_edge).bytes(id, tier)
     }
 }
 
@@ -275,7 +279,7 @@ mod tests {
         home.picture("Wall/b.png");
         home.picture("Wall/c.jpg");
         let config = home.config();
-        let source = ZymeSource::with(Some(join(&config)), home.0.join("cache"));
+        let source = ZymeSource::with(Some(join(&config)), home.0.join("cache"), 1024);
         assert_eq!(names(&source.list().expect("lists")), ["a.png"]);
         assert_eq!(
             source
@@ -331,10 +335,10 @@ mod tests {
                 );
             })
             .expect("unlinks");
-        let source = ZymeSource::with(Some(join(&config)), home.0.join("cache"));
+        let source = ZymeSource::with(Some(join(&config)), home.0.join("cache"), 1024);
         assert_eq!(source.list().expect("lists"), Vec::new());
         assert!(source.bytes(&PictureId::new("a.png"), Tier::Thumb).is_err());
-        let none = ZymeSource::with(None, home.0.join("cache"));
+        let none = ZymeSource::with(None, home.0.join("cache"), 1024);
         assert_eq!(none.list().expect("lists"), Vec::new());
     }
 }

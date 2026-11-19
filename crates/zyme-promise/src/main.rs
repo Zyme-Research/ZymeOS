@@ -133,6 +133,7 @@ slint::include_modules!();
 // and `wire_canvas`, shared with Z.
 zyme_canvas::canvas_glue!(App, Studio);
 zyme_canvas::studio_glue!(App, Studio, "Promise", SLUG, saved: Studio::saved);
+zyme_canvas::brush_glue!(App);
 
 /// The blend modes, in the order of the panel's buttons.
 const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
@@ -1029,11 +1030,11 @@ impl Studio {
     }
 
     /// Every tool that takes a tip has the one `brushes` keeps for it, and
-    /// its spacing ([205]).
+    /// its spacing ([205]), flow and dynamics ([286]).
     fn apply_tips(&mut self) {
         for tool in Tool::ALL.into_iter().filter(|tool| tool.kind().takes_tip()) {
             self.canvas.set_tip(tool, self.brushes.tip(tool.kind()));
-            self.canvas.settings_of_mut(tool).spacing = self.brushes.spacing(tool.kind());
+            self.brushes.apply(tool.kind(), self.canvas.settings_of_mut(tool));
         }
     }
 
@@ -1062,11 +1063,12 @@ impl Studio {
         }
     }
 
-    /// The Spacing slider let go: the tool in hand's spacing is kept.
-    fn keep_spacing(&mut self) {
-        let (tool, spacing) = (self.canvas.tool().kind(), self.canvas.settings().spacing);
-        if let Err(e) = self.brushes.keep_spacing(tool, spacing) {
-            self.status = format!("Couldn't keep the spacing: {e}");
+    /// Spacing or one of the brush settings panel's let go: the tool in
+    /// hand's spacing, flow and dynamics are kept in `promise.json`.
+    fn keep_brush(&mut self) {
+        let (tool, settings) = (self.canvas.tool().kind(), self.canvas.settings());
+        if let Err(e) = self.brushes.keep(tool, &settings) {
+            self.status = format!("Couldn't keep the brush's settings: {e}");
         }
     }
 
@@ -2113,8 +2115,9 @@ fn wire_adjust(app: &App, studio: &Rc<RefCell<Studio>>) {
 }
 
 /// The Brushes menu ([205]): shown for the tools that take a tip, Round
-/// and the installed brushes, which one the tool in hand has, and with a
-/// mask tip its spacing (Softness greyed: the mask has its own falloff).
+/// and the installed brushes, which one the tool in hand has (Softness
+/// greyed with a mask tip: the mask has its own falloff), and its spacing,
+/// flow and dynamics ([286]).
 fn show_tips(app: &App, studio: &Studio) {
     let tool = studio.canvas.tool().kind();
     let brushes = &studio.brushes;
@@ -2131,7 +2134,7 @@ fn show_tips(app: &App, studio: &Studio) {
     app.set_takes_tip(tool.takes_tip());
     app.set_tip_name(brushes.name(tool).into());
     app.set_mask_tip(studio.canvas.tip().is_some());
-    app.set_tip_spacing((studio.canvas.settings().spacing * 100.0).round());
+    show_brush(app, &studio.canvas.settings());
 }
 
 /// The Brushes menu's callbacks ([205]).
@@ -2170,7 +2173,7 @@ fn wire_brushes(app: &App, studio: &Rc<RefCell<Studio>>) {
     }
     {
         let studio = Rc::clone(studio);
-        app.on_spacing_released(move || studio.borrow_mut().keep_spacing());
+        app.on_brush_released(move || studio.borrow_mut().keep_brush());
     }
 }
 
@@ -2568,7 +2571,7 @@ fn main() -> Result<(), slint::PlatformError> {
             settings.softness = app.get_softness();
             settings.strength = app.get_strength();
             settings.radius = app.get_radius();
-            settings.spacing = app.get_tip_spacing() / 100.0;
+            read_brush(&app, settings);
             // Select's options ([208]), as Z's.
             s.canvas.feather = app.get_feather();
             if let Some(finish) = s.finish() {
@@ -3461,8 +3464,51 @@ mod tests {
         press(centre("Half"));
         assert_eq!(app.get_tip_name(), "Half");
         assert!(app.get_mask_tip(), "Softness greys, Spacing shows");
-        assert_eq!(app.get_tip_spacing(), 25.0);
+        assert_eq!(app.global::<ZBrush>().get_spacing(), 10.0, "a tenth of the size to start");
         assert!(studio.borrow().canvas.tip().is_some());
+
+        // The brush settings panel ([286], `@zyme`'s, as Z's) beside it:
+        // what it shows is the tool's flow and dynamics, kept in
+        // `promise.json`, and Reset is a plain stroke again.
+        let brush = app.global::<ZBrush>();
+        assert_eq!(
+            (brush.get_flow(), brush.get_follow(), brush.get_scatter()),
+            (100.0, false, 0.0),
+            "all off to start"
+        );
+        press(centre("Dynamics ▾"));
+        press(centre("Follow stroke"));
+        assert!(brush.get_follow(), "a mask tip has an angle to follow the stroke with");
+        brush.set_spacing(4.0);
+        brush.set_flow(40.0);
+        brush.set_scatter(250.0);
+        brush.set_angle_jitter(100.0);
+        {
+            let mut s = studio.borrow_mut();
+            read_brush(&app, s.canvas.settings_mut());
+            let kept = s.canvas.settings();
+            assert_eq!((kept.spacing, kept.flow), (0.04, 0.4));
+            let dynamics =
+                zyme_canvas::Dynamics { follow: true, scatter: 2.5, angle_jitter: 1.0, ..Default::default() };
+            assert_eq!(kept.dynamics, dynamics);
+            s.keep_brush();
+            let stored = settings::read(&file).expect("promise.json");
+            assert_eq!(stored["brushes"]["erase"]["follow"], true);
+            assert_eq!(stored["brushes"]["erase"]["scatter"], 2.5);
+            assert_eq!(stored["brushes"]["blur"]["scatter"], 0.0, "Blur keeps its own");
+        }
+        press(centre("Reset"));
+        assert_eq!(
+            (brush.get_flow(), brush.get_follow(), brush.get_scatter(), brush.get_angle_jitter()),
+            (100.0, false, 0.0, 0.0)
+        );
+        brush.set_spacing(10.0);
+        {
+            let mut s = studio.borrow_mut();
+            read_brush(&app, s.canvas.settings_mut());
+            assert_eq!(s.canvas.settings().dynamics, zyme_canvas::Dynamics::default());
+            s.keep_brush();
+        }
 
         // Blur keeps its own (Round); Smudge takes none.
         assert!(studio.borrow_mut().choose_tool(Tool::Blur));
@@ -3500,7 +3546,7 @@ mod tests {
                 tool.name()
             );
         }
-        studio.borrow_mut().keep_spacing();
+        studio.borrow_mut().keep_brush();
 
         // A restart: promise.json gives each tool its tip back.
         let mut again = brushes::Brushes::open(Some(file.clone()), &KINDS);
@@ -4673,5 +4719,57 @@ mod tests {
         assert!(offered().is_none());
         assert_eq!(asked.borrow().len(), 3);
         assert_eq!(studio.canvas.tool(), Tool::Move, "a right-click picks no tool");
+    }
+
+    /// The window stops at its minimum size and nothing is cut off there
+    /// (`core/app-feel.md` §3.15): with every tool's options bar, with a
+    /// selection showing, with a picture in hand and with the status strip
+    /// showing a line.
+    #[test]
+    fn nothing_is_cut_off_at_the_minimum_size() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        let mut studio = Studio::new(None, Remembered::open(None));
+        show(&app, &studio);
+        eprintln!("empty: {:?}", zyme_app::testing::minimum_size(&app));
+        zyme_app::testing::assert_fits_at_minimum(&app);
+        for tool in Tool::ALL {
+            if !studio.choose_tool(tool) {
+                continue;
+            }
+            show(&app, &studio);
+            eprintln!("{}: {:?}", tool.name(), zyme_app::testing::minimum_size(&app));
+            zyme_app::testing::assert_fits_at_minimum(&app);
+        }
+        // A picture in hand over the ground: ADJUST works on it, and the
+        // right side names it.
+        land(&mut studio, [90, 90, 90, 255], 200);
+        for tool in Tool::ALL {
+            if !studio.choose_tool(tool) {
+                continue;
+            }
+            show(&app, &studio);
+            eprintln!("in hand, {}: {:?}", tool.name(), zyme_app::testing::minimum_size(&app));
+            zyme_app::testing::assert_fits_at_minimum(&app);
+        }
+        // A selection puts its actions at the end of the bar, after
+        // whatever the tool in hand has there.
+        for tool in Tool::ALL {
+            if !studio.choose_tool(tool) {
+                continue;
+            }
+            show(&app, &studio);
+            app.set_has_selection(true);
+            eprintln!("selection, {}: {:?}", tool.name(), zyme_app::testing::minimum_size(&app));
+            zyme_app::testing::assert_fits_at_minimum(&app);
+            app.set_has_selection(false);
+        }
+        // The strip's line, and its commitment beside it, as long as they get.
+        app.set_status(
+            "Committed a long-named picture of a sunset over the sea to the ground, and the one before it.".into(),
+        );
+        app.set_commitment("Committed sunset to the ground.".into());
+        eprintln!("status: {:?}", zyme_app::testing::minimum_size(&app));
+        zyme_app::testing::assert_fits_at_minimum(&app);
     }
 }

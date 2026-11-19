@@ -8,7 +8,8 @@
 // menu bar's titles, the piece's name and Save. Under it the options bar
 // (tier 2) holds the tool in hand's settings in one row: a brush's size,
 // tip (the Brushes menu: Round or a brush designer's mask, [185]; a mask
-// tip greys Softness and adds Spacing), softness and strength (Blur's
+// tip greys Softness), its spacing and Dynamics (flow, jitter, scatter and
+// angle: `@zyme`'s brush settings panel, [286]), softness and strength (Blur's
 // radius; on a mask, Erase's Restore), a
 // selection tool's kind first (Select's dropdown, [166]), then its mode
 // (New, Add, Subtract, Intersect: how a selection meets the one there is
@@ -72,10 +73,10 @@
 import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZCombineButton, ZDocsMenu, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZSizeSheet, SizePreset, ZToolbarList, ToolbarRow, ZBrushesMenu, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZDocsMenu, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZSizeSheet, SizePreset, ZToolbarList, ToolbarRow, ZBrush, ZBrushesMenu, ZBrushSettings, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
 // A tool in the settings panel's TOOLBAR list ([105]), shared with Promise;
 // and the size sheet's presets ([223]), filled from Rust.
-export { ToolbarRow, ShapeTile, SizePreset }
+export { ToolbarRow, ShapeTile, SizePreset, ZBrush }
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -510,12 +511,12 @@ export component App inherits AppWindow {
     in property <string> shapes-folder;
     // The Brushes menu ([185]), for the brushes that reveal: Round first,
     // then the installed brushes; the tip in hand's name; a mask tip's in
-    // hand (Softness greys, Spacing shows), and its spacing in % of the size.
+    // hand (Softness greys, the panel's angles wake). Spacing, flow and
+    // the dynamics are `ZBrush`'s ([286]).
     in property <bool> takes-tip;
     in property <[ShapeTile]> tips;
     in property <string> tip-name;
     in property <bool> mask-tip;
-    in-out property <float> tip-spacing: 25;
     in property <[LayerRow]> layers;
     // The current layer's mask: it has one, it's on, and it's targeted.
     in property <bool> has-mask;
@@ -692,7 +693,8 @@ export component App inherits AppWindow {
     callback tips-opened();
     callback tip-chosen(int);
     callback designer-opened();
-    callback spacing-released();
+    // Spacing or one of the brush settings panel's let go: kept.
+    callback brush-released();
     // A new shape from the layer's alpha (0), its brightness (1) or the
     // selection (2).
     callback shape-from(int);
@@ -1004,9 +1006,12 @@ export component App inherits AppWindow {
     // The Shape tool's picker, open under its button in the options bar.
     property <bool> shapes-open;
     property <length> shapes-x;
-    // The Brushes menu, likewise ([185]).
+    // The Brushes menu, likewise ([185]), and the brush settings panel
+    // beside it ([286]).
     property <bool> tips-open;
     property <length> tips-x;
+    property <bool> dynamics-open;
+    property <length> dynamics-x;
 
     keys := FocusScope {
         init => { self.focus(); }
@@ -1186,14 +1191,27 @@ export component App inherits AppWindow {
                             }
                             changed hovered => { root.hover(self.hovered, "The brush's tip: round, or a mask from the Brush Designer", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
-                        if root.mask-tip: BarSlider {
+                        // Spacing, whatever the tip, and the rest of
+                        // what the brush does with it ([286]).
+                        if root.takes-tip: BarSlider {
                             label: "Spacing";
-                            value <=> root.tip-spacing;
-                            minimum: 5;
+                            value <=> ZBrush.spacing;
+                            minimum: 1;
                             maximum: 200;
                             integer: true;
                             changed => { root.settings-changed(); }
-                            released => { root.spacing-released(); }
+                            released => { root.brush-released(); }
+                        }
+                        if root.takes-tip: ZButton {
+                            text: "Dynamics ▾";
+                            active: root.dynamics-open;
+                            clicked => {
+                                root.dynamics-x = self.absolute-position.x;
+                                root.dynamics-open = !root.dynamics-open;
+                                root.hover-name = "";
+                                keys.focus();
+                            }
+                            changed hovered => { root.hover(self.hovered, "Flow, and what varies from dab to dab: size, scatter, flow and angle", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         if CanvasState.brush && !CanvasState.selector && !root.paint: BarSlider {
                             label: "Softness";
@@ -1305,45 +1323,57 @@ export component App inherits AppWindow {
                 // What the selection's for: Photoshop keeps these in its
                 // menus and the options bar; Z has them here while
                 // something is selected, each with its key.
-                if root.has-selection: HorizontalLayout {
-                    padding-top: 5px;
-                    padding-bottom: 5px;
-                    spacing: 4px;
-                    VRule { }
-                    Rectangle { width: 4px; }
-                    ZButton {
-                        text: "Deselect";
-                        clicked => { root.menu-chosen("select.deselect"); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Deselect — " + root.mod-name + "+D", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                    }
-                    ZButton {
-                        text: "Invert";
-                        clicked => { root.menu-chosen("select.invert"); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Invert the selection — " + root.mod-name + "+Shift+I", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                    }
-                    ZButton {
-                        text: "Mask";
-                        enabled: root.has-layer;
-                        clicked => { root.menu-chosen("layer.selection-mask"); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, root.has-mask ? "The selection becomes the layer's mask" : "Mask the layer to the selection — Alt+click hides it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                    }
-                    ZButton {
-                        text: "Copy up";
-                        enabled: root.has-layer;
-                        clicked => { root.menu-chosen("edit.copy"); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Copy to a new layer — " + root.mod-name + "+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                    }
-                    ZButton {
-                        text: "Cut up";
-                        enabled: root.has-layer;
-                        clicked => { root.menu-chosen("edit.cut"); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Cut to a new layer, masked — " + root.mod-name + "+Shift+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                    }
-                    ZButton {
-                        text: "Delete";
-                        enabled: root.has-layer;
-                        clicked => { root.menu-chosen("edit.clear"); keys.focus(); }
-                        changed hovered => { root.hover(self.hovered, "Clear what's selected of the layer — Delete", self.absolute-position.x - 120px, self.absolute-position.y + self.height + 6px); }
+                // They scroll too where the window is too narrow for them
+                // and the options before them: the bar never sets a
+                // minimum width the window can't be dragged below.
+                if root.has-selection: Flickable {
+                    min-width: 0;
+                    horizontal-stretch: 0;
+                    preferred-width: sel-row.preferred-width;
+                    content-width: max(self.width, sel-row.min-width);
+                    content-height: self.height;
+                    sel-row := HorizontalLayout {
+                        width: parent.width;
+                        height: parent.height;
+                        padding-top: 5px;
+                        padding-bottom: 5px;
+                        spacing: 4px;
+                        VRule { }
+                        Rectangle { width: 4px; }
+                        ZButton {
+                            text: "Deselect";
+                            clicked => { root.menu-chosen("select.deselect"); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Deselect — " + root.mod-name + "+D", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Invert";
+                            clicked => { root.menu-chosen("select.invert"); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Invert the selection — " + root.mod-name + "+Shift+I", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Mask";
+                            enabled: root.has-layer;
+                            clicked => { root.menu-chosen("layer.selection-mask"); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, root.has-mask ? "The selection becomes the layer's mask" : "Mask the layer to the selection — Alt+click hides it", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Copy up";
+                            enabled: root.has-layer;
+                            clicked => { root.menu-chosen("edit.copy"); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Copy to a new layer — " + root.mod-name + "+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Cut up";
+                            enabled: root.has-layer;
+                            clicked => { root.menu-chosen("edit.cut"); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Cut to a new layer, masked — " + root.mod-name + "+Shift+J", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        ZButton {
+                            text: "Delete";
+                            enabled: root.has-layer;
+                            clicked => { root.menu-chosen("edit.clear"); keys.focus(); }
+                            changed hovered => { root.hover(self.hovered, "Clear what's selected of the layer — Delete", self.absolute-position.x - 120px, self.absolute-position.y + self.height + 6px); }
+                        }
                     }
                 }
             }
@@ -1599,289 +1629,300 @@ export component App inherits AppWindow {
                         text: "LAYERS";
                     }
                     HRule { }
-                    if root.layers.length == 0: Text {
-                        text: "File ▸ Import (I) drops in a picture at random from " + root.draws-from + "; File ▸ Open image… (" + root.mod-name + "+O) chooses one.";
-                        font-size: Theme.text-sm;
-                        color: Theme.muted;
-                        wrap: word-wrap;
-                    }
-                    // A row dragged past Slint's drag threshold (8px, as
-                    // Files' rows) is a drag of the layer ([117]): let go
-                    // on a row of the list it moves there, a line in the
-                    // gap showing where it lands as it's carried over the
-                    // rows ([101]), and let go outside Z (Files, the
-                    // desktop) it lands there as a PNG. Esc cancels it.
-                    // The panel doesn't scroll, so there's nothing to
-                    // scroll while dragging.
-                    for layer[index] in root.layers: Rectangle {
-                        property <length> pitch: 36px + 10px;
-                        property <bool> dragged-here: root.drag-row == index;
-                        height: 36px;
-                        border-width: Theme.hairline;
-                        // The current layer outlined in ink, every selected one washed ([102]).
-                        border-color: layer.current ? Theme.ink : row-touch.has-hover && root.drag-row < 0 ? Theme.line : transparent;
-                        background: layer.selected ? Theme.wash : transparent;
-                        opacity: self.dragged-here || (root.drag-row >= 0 && layer.selected && root.layers[root.drag-row].selected) ? 0.5 : 1;
-                        // The press asks Rust what the drag would carry
-                        // (`layer-pressed`): the layer's PNG, or with a
-                        // selected row every selected layer's, as files,
-                        // so on the Qt backend it leaves the window; the
-                        // row's thumbnail under the pointer meanwhile.
-                        DragArea {
-                            data: root.layer-drag-data;
-                            drag-image: layer.thumb;
-                            drag-image-offset-x: layer.thumb.width / 2;
-                            drag-image-offset-y: layer.thumb.height / 2;
-                            // The receiver's choice: Files and the desktop
-                            // move what comes in from another program.
-                            allow-copy: true;
-                            allow-move: true;
-                            changed dragging => {
-                                if self.dragging {
-                                    root.drag-row = index;
-                                    root.drag-to = -1;
-                                    root.hover-name = "";
-                                    root.layer-drag-began();
-                                }
+                    // The rows scroll when the stack is longer than the
+                    // panel has room for: the panel stops at its minimum
+                    // size and nothing is cut off (`core/app-feel.md`
+                    // §3.15). The first row is the least it keeps.
+                    Flickable {
+                        vertical-stretch: 1;
+                        min-height: 46px;
+                        layers-list := VerticalLayout {
+                            spacing: 10px;
+                            if root.layers.length == 0: Text {
+                                text: "File ▸ Import (I) drops in a picture at random from " + root.draws-from + "; File ▸ Open image… (" + root.mod-name + "+O) chooses one.";
+                                font-size: Theme.text-sm;
+                                color: Theme.muted;
+                                wrap: word-wrap;
                             }
-                            drag-finished(action) => {
-                                root.drag-row = -1;
-                                root.drag-to = -1;
-                                root.layer-drag-ended(action != DragAction.none);
-                                keys.focus();
-                            }
-                            // Under the thumbnails, which take their own clicks.
-                            row-touch := TouchArea {
-                                // Mod was held at the press.
-                                property <bool> command;
-                                pointer-event(event) => {
-                                    // A right-click opens the Layer items, on
-                                    // this layer: chosen first unless selected.
-                                    if event.button == PointerEventButton.right && event.kind == PointerEventKind.down && root.drag-row < 0 {
-                                        if !layer.selected {
-                                            root.layer-chosen(index, false);
+                            // A row dragged past Slint's drag threshold (8px, as
+                            // Files' rows) is a drag of the layer ([117]): let go
+                            // on a row of the list it moves there, a line in the
+                            // gap showing where it lands as it's carried over the
+                            // rows ([101]), and let go outside Z (Files, the
+                            // desktop) it lands there as a PNG. Esc cancels it.
+                            // A drag doesn't scroll the list: the stack is
+                            // moved by what shows.
+                            for layer[index] in root.layers: Rectangle {
+                                property <length> pitch: 36px + 10px;
+                                property <bool> dragged-here: root.drag-row == index;
+                                height: 36px;
+                                border-width: Theme.hairline;
+                                // The current layer outlined in ink, every selected one washed ([102]).
+                                border-color: layer.current ? Theme.ink : row-touch.has-hover && root.drag-row < 0 ? Theme.line : transparent;
+                                background: layer.selected ? Theme.wash : transparent;
+                                opacity: self.dragged-here || (root.drag-row >= 0 && layer.selected && root.layers[root.drag-row].selected) ? 0.5 : 1;
+                                // The press asks Rust what the drag would carry
+                                // (`layer-pressed`): the layer's PNG, or with a
+                                // selected row every selected layer's, as files,
+                                // so on the Qt backend it leaves the window; the
+                                // row's thumbnail under the pointer meanwhile.
+                                DragArea {
+                                    data: root.layer-drag-data;
+                                    drag-image: layer.thumb;
+                                    drag-image-offset-x: layer.thumb.width / 2;
+                                    drag-image-offset-y: layer.thumb.height / 2;
+                                    // The receiver's choice: Files and the desktop
+                                    // move what comes in from another program.
+                                    allow-copy: true;
+                                    allow-move: true;
+                                    changed dragging => {
+                                        if self.dragging {
+                                            root.drag-row = index;
+                                            root.drag-to = -1;
+                                            root.hover-name = "";
+                                            root.layer-drag-began();
                                         }
-                                        root.hover-name = "";
-                                        layer-menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                                        return;
                                     }
-                                    if event.button != PointerEventButton.left {
-                                        return;
-                                    }
-                                    if event.kind == PointerEventKind.down {
-                                        self.command = event.modifiers.control;
-                                        root.layer-pressed(index);
-                                    } else if event.kind == PointerEventKind.up {
-                                        // No drag: what the press offered goes.
-                                        root.layer-released();
-                                    }
-                                }
-                                // A drag takes the pointer from it, so a
-                                // click is a press let go with no drag.
-                                clicked => {
-                                    root.layer-chosen(index, self.command);
-                                    keys.focus();
-                                }
-                                // A double-click types over its name ([140]).
-                                double-clicked => {
-                                    root.hover-name = "";
-                                    root.renaming = index;
-                                }
-                                changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, root.mod-name + "+click or Shift+click to select several; double-click to rename; drag to move them in the stack, or out of Z as PNGs; right-click for the Layer menu", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                            }
-                        }
-                        // Where the dragged row lands: an ink rule in the gap
-                        // above this row (moving up) or below it (moving down).
-                        if root.drag-row >= 0 && root.drag-to == index && root.drag-to != root.drag-row: Rectangle {
-                            x: 0;
-                            y: root.drag-to < root.drag-row ? -(parent.pitch - parent.height + Theme.rule) / 2 : parent.height + (parent.pitch - parent.height - Theme.rule) / 2;
-                            width: parent.width;
-                            height: Theme.rule;
-                            background: Theme.ink;
-                        }
-                        HorizontalLayout {
-                            padding-left: 4px;
-                            padding-right: 8px;
-                            spacing: 4px;
-                            // The eye: open while the layer shows, a faint
-                            // ring while it's hidden.
-                            Rectangle {
-                                width: 20px;
-                                eye-touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.visibility-toggled(index); keys.focus(); }
-                                    changed has-hover => { root.hover(self.has-hover, layer.visible ? "Hide the layer (and the selected ones with it)" : "Show the layer (and the selected ones with it)", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                                }
-                                Path {
-                                    x: 2px;
-                                    y: (parent.height - self.height) / 2;
-                                    width: 16px;
-                                    height: 16px;
-                                    viewbox-width: 16;
-                                    viewbox-height: 16;
-                                    commands: layer.visible ? "M 1 8 Q 8 1 15 8 Q 8 15 1 8 Z M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8 Z" : "M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8 Z";
-                                    stroke: layer.visible ? Theme.ink : eye-touch.has-hover ? Theme.muted : Theme.line;
-                                    stroke-width: 1px;
-                                }
-                            }
-                            // An adjustment layer's glyph, where the pixels
-                            // would be ([140]).
-                            if layer.adjustment >= 0: VerticalLayout {
-                                alignment: center;
-                                AdjustmentGlyph {
-                                    kind: layer.adjustment;
-                                    clicked(command) => { root.thumb-chosen(index, false, command); keys.focus(); }
-                                    menu(x, y) => {
-                                        if !layer.selected {
-                                            root.layer-chosen(index, false);
-                                        }
-                                        root.hover-name = "";
-                                        layer-menu.open(x, y);
-                                    }
-                                }
-                            }
-                            if layer.adjustment < 0: VerticalLayout {
-                                alignment: center;
-                                Thumb {
-                                    source: layer.thumb;
-                                    targeted: layer.current && !layer.on-mask;
-                                    clicked(command) => { root.thumb-chosen(index, false, command); keys.focus(); }
-                                    menu(x, y) => {
-                                        if !layer.selected {
-                                            root.layer-chosen(index, false);
-                                        }
-                                        root.hover-name = "";
-                                        layer-menu.open(x, y);
-                                    }
-                                }
-                            }
-                            // The mask's: a click targets it ([96]), and a
-                            // right-click opens Layer ▸ Mask's items.
-                            if layer.has-mask: VerticalLayout {
-                                alignment: center;
-                                Thumb {
-                                    source: layer.mask-thumb;
-                                    targeted: layer.on-mask;
-                                    off: !layer.mask-on;
-                                    clicked(command) => { root.thumb-chosen(index, true, command); keys.focus(); }
-                                    menu(x, y) => {
-                                        if !layer.current {
-                                            root.layer-chosen(index, false);
-                                        }
-                                        root.hover-name = "";
-                                        mask-menu.open(x, y);
-                                    }
-                                }
-                            }
-                            Rectangle { width: 4px; }
-                            if root.renaming != index: Text {
-                                text: layer.name;
-                                color: layer.visible ? Theme.ink : Theme.muted;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            // Its name typed over ([140]): Enter or a click
-                            // elsewhere renames it, Esc leaves it.
-                            if root.renaming == index: FocusScope {
-                                key-pressed(event) => {
-                                    if event.text == Key.Escape {
-                                        root.renaming = -1;
+                                    drag-finished(action) => {
+                                        root.drag-row = -1;
+                                        root.drag-to = -1;
+                                        root.layer-drag-ended(action != DragAction.none);
                                         keys.focus();
-                                        return accept;
                                     }
-                                    reject
-                                }
-                                Rectangle {
-                                    border-width: Theme.hairline;
-                                    border-color: Theme.ink;
-                                    background: Theme.ground;
-                                    rename-input := TextInput {
-                                        x: 4px;
-                                        width: parent.width - 8px;
-                                        text: layer.name;
-                                        single-line: true;
-                                        vertical-alignment: center;
-                                        color: Theme.ink;
-                                        selection-background-color: Theme.ink;
-                                        selection-foreground-color: Theme.ground;
-                                        init => {
-                                            self.focus();
-                                            self.select-all();
+                                    // Under the thumbnails, which take their own clicks.
+                                    row-touch := TouchArea {
+                                        // Mod was held at the press.
+                                        property <bool> command;
+                                        pointer-event(event) => {
+                                            // A right-click opens the Layer items, on
+                                            // this layer: chosen first unless selected.
+                                            if event.button == PointerEventButton.right && event.kind == PointerEventKind.down && root.drag-row < 0 {
+                                                if !layer.selected {
+                                                    root.layer-chosen(index, false);
+                                                }
+                                                root.hover-name = "";
+                                                layer-menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                                return;
+                                            }
+                                            if event.button != PointerEventButton.left {
+                                                return;
+                                            }
+                                            if event.kind == PointerEventKind.down {
+                                                self.command = event.modifiers.control;
+                                                root.layer-pressed(index);
+                                            } else if event.kind == PointerEventKind.up {
+                                                // No drag: what the press offered goes.
+                                                root.layer-released();
+                                            }
                                         }
-                                        accepted => { root.rename-done(index, self.text); }
-                                        changed has-focus => {
-                                            if !self.has-focus {
-                                                root.rename-done(index, self.text);
+                                        // A drag takes the pointer from it, so a
+                                        // click is a press let go with no drag.
+                                        clicked => {
+                                            root.layer-chosen(index, self.command);
+                                            keys.focus();
+                                        }
+                                        // A double-click types over its name ([140]).
+                                        double-clicked => {
+                                            root.hover-name = "";
+                                            root.renaming = index;
+                                        }
+                                        changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, root.mod-name + "+click or Shift+click to select several; double-click to rename; drag to move them in the stack, or out of Z as PNGs; right-click for the Layer menu", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                                    }
+                                }
+                                // Where the dragged row lands: an ink rule in the gap
+                                // above this row (moving up) or below it (moving down).
+                                if root.drag-row >= 0 && root.drag-to == index && root.drag-to != root.drag-row: Rectangle {
+                                    x: 0;
+                                    y: root.drag-to < root.drag-row ? -(parent.pitch - parent.height + Theme.rule) / 2 : parent.height + (parent.pitch - parent.height - Theme.rule) / 2;
+                                    width: parent.width;
+                                    height: Theme.rule;
+                                    background: Theme.ink;
+                                }
+                                HorizontalLayout {
+                                    padding-left: 4px;
+                                    padding-right: 8px;
+                                    spacing: 4px;
+                                    // The eye: open while the layer shows, a faint
+                                    // ring while it's hidden.
+                                    Rectangle {
+                                        width: 20px;
+                                        eye-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.visibility-toggled(index); keys.focus(); }
+                                            changed has-hover => { root.hover(self.has-hover, layer.visible ? "Hide the layer (and the selected ones with it)" : "Show the layer (and the selected ones with it)", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                                        }
+                                        Path {
+                                            x: 2px;
+                                            y: (parent.height - self.height) / 2;
+                                            width: 16px;
+                                            height: 16px;
+                                            viewbox-width: 16;
+                                            viewbox-height: 16;
+                                            commands: layer.visible ? "M 1 8 Q 8 1 15 8 Q 8 15 1 8 Z M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8 Z" : "M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8 Z";
+                                            stroke: layer.visible ? Theme.ink : eye-touch.has-hover ? Theme.muted : Theme.line;
+                                            stroke-width: 1px;
+                                        }
+                                    }
+                                    // An adjustment layer's glyph, where the pixels
+                                    // would be ([140]).
+                                    if layer.adjustment >= 0: VerticalLayout {
+                                        alignment: center;
+                                        AdjustmentGlyph {
+                                            kind: layer.adjustment;
+                                            clicked(command) => { root.thumb-chosen(index, false, command); keys.focus(); }
+                                            menu(x, y) => {
+                                                if !layer.selected {
+                                                    root.layer-chosen(index, false);
+                                                }
+                                                root.hover-name = "";
+                                                layer-menu.open(x, y);
                                             }
                                         }
                                     }
+                                    if layer.adjustment < 0: VerticalLayout {
+                                        alignment: center;
+                                        Thumb {
+                                            source: layer.thumb;
+                                            targeted: layer.current && !layer.on-mask;
+                                            clicked(command) => { root.thumb-chosen(index, false, command); keys.focus(); }
+                                            menu(x, y) => {
+                                                if !layer.selected {
+                                                    root.layer-chosen(index, false);
+                                                }
+                                                root.hover-name = "";
+                                                layer-menu.open(x, y);
+                                            }
+                                        }
+                                    }
+                                    // The mask's: a click targets it ([96]), and a
+                                    // right-click opens Layer ▸ Mask's items.
+                                    if layer.has-mask: VerticalLayout {
+                                        alignment: center;
+                                        Thumb {
+                                            source: layer.mask-thumb;
+                                            targeted: layer.on-mask;
+                                            off: !layer.mask-on;
+                                            clicked(command) => { root.thumb-chosen(index, true, command); keys.focus(); }
+                                            menu(x, y) => {
+                                                if !layer.current {
+                                                    root.layer-chosen(index, false);
+                                                }
+                                                root.hover-name = "";
+                                                mask-menu.open(x, y);
+                                            }
+                                        }
+                                    }
+                                    Rectangle { width: 4px; }
+                                    if root.renaming != index: Text {
+                                        text: layer.name;
+                                        color: layer.visible ? Theme.ink : Theme.muted;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    // Its name typed over ([140]): Enter or a click
+                                    // elsewhere renames it, Esc leaves it.
+                                    if root.renaming == index: FocusScope {
+                                        key-pressed(event) => {
+                                            if event.text == Key.Escape {
+                                                root.renaming = -1;
+                                                keys.focus();
+                                                return accept;
+                                            }
+                                            reject
+                                        }
+                                        Rectangle {
+                                            border-width: Theme.hairline;
+                                            border-color: Theme.ink;
+                                            background: Theme.ground;
+                                            rename-input := TextInput {
+                                                x: 4px;
+                                                width: parent.width - 8px;
+                                                text: layer.name;
+                                                single-line: true;
+                                                vertical-alignment: center;
+                                                color: Theme.ink;
+                                                selection-background-color: Theme.ink;
+                                                selection-foreground-color: Theme.ground;
+                                                init => {
+                                                    self.focus();
+                                                    self.select-all();
+                                                }
+                                                accepted => { root.rename-done(index, self.text); }
+                                                changed has-focus => {
+                                                    if !self.has-focus {
+                                                        root.rename-done(index, self.text);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if layer.twin: Text {
+                                        text: "twin";
+                                        font-family: Theme.mono;
+                                        font-size: Theme.text-xs;
+                                        color: root.mirror-on ? Theme.ink : Theme.muted;
+                                        vertical-alignment: center;
+                                    }
+                                    // Adjusted ([122], [131]): a double-click makes
+                                    // it current and focuses ADJUST. A single click
+                                    // does nothing, so the selection stays.
+                                    if layer.adjusted: Rectangle {
+                                        width: badge-text.preferred-width + 8px;
+                                        border-width: Theme.hairline;
+                                        border-color: badge-touch.has-hover ? Theme.ink : Theme.line;
+                                        badge-text := Text {
+                                            text: "adj";
+                                            font-family: Theme.mono;
+                                            font-size: Theme.text-xs;
+                                            color: layer.visible ? Theme.ink : Theme.muted;
+                                            vertical-alignment: center;
+                                            horizontal-alignment: center;
+                                        }
+                                        badge-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            double-clicked => { root.adjust-badge(index); }
+                                            changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, "Adjusted: double-click to show it in Adjust", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                                        }
+                                    }
+                                    Text {
+                                        text: layer.blend;
+                                        font-family: Theme.mono;
+                                        font-size: Theme.text-xs;
+                                        color: Theme.muted;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: right;
+                                    }
                                 }
-                            }
-                            if layer.twin: Text {
-                                text: "twin";
-                                font-family: Theme.mono;
-                                font-size: Theme.text-xs;
-                                color: root.mirror-on ? Theme.ink : Theme.muted;
-                                vertical-alignment: center;
-                            }
-                            // Adjusted ([122], [131]): a double-click makes
-                            // it current and focuses ADJUST. A single click
-                            // does nothing, so the selection stays.
-                            if layer.adjusted: Rectangle {
-                                width: badge-text.preferred-width + 8px;
-                                border-width: Theme.hairline;
-                                border-color: badge-touch.has-hover ? Theme.ink : Theme.line;
-                                badge-text := Text {
-                                    text: "adj";
-                                    font-family: Theme.mono;
-                                    font-size: Theme.text-xs;
-                                    color: layer.visible ? Theme.ink : Theme.muted;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: center;
+                                // A row being dragged, carried over this row: the
+                                // line shows it would land here, and let go it
+                                // does. Over the row and half the gap either side,
+                                // so there's no gap a release falls through. Only
+                                // Z's own row drag ([101]); what lands here comes
+                                // back out of Z as nothing (`none`), so its files
+                                // go.
+                                DropArea {
+                                    y: -(parent.pitch - parent.height) / 2;
+                                    height: parent.pitch;
+                                    enabled: root.drag-row >= 0;
+                                    can-drop(event) => {
+                                        root.drag-to = index;
+                                        return DragAction.move;
+                                    }
+                                    changed has-drag => {
+                                        if !self.has-drag && root.drag-to == index {
+                                            root.drag-to = -1;
+                                        }
+                                    }
+                                    dropped(event) => {
+                                        let from = root.drag-row;
+                                        root.drag-row = -1;
+                                        root.drag-to = -1;
+                                        if from != index {
+                                            root.layer-moved(from, index);
+                                        }
+                                        return DragAction.none;
+                                    }
                                 }
-                                badge-touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    double-clicked => { root.adjust-badge(index); }
-                                    changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, "Adjusted: double-click to show it in Adjust", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-                                }
-                            }
-                            Text {
-                                text: layer.blend;
-                                font-family: Theme.mono;
-                                font-size: Theme.text-xs;
-                                color: Theme.muted;
-                                vertical-alignment: center;
-                                horizontal-alignment: right;
-                            }
-                        }
-                        // A row being dragged, carried over this row: the
-                        // line shows it would land here, and let go it
-                        // does. Over the row and half the gap either side,
-                        // so there's no gap a release falls through. Only
-                        // Z's own row drag ([101]); what lands here comes
-                        // back out of Z as nothing (`none`), so its files
-                        // go.
-                        DropArea {
-                            y: -(parent.pitch - parent.height) / 2;
-                            height: parent.pitch;
-                            enabled: root.drag-row >= 0;
-                            can-drop(event) => {
-                                root.drag-to = index;
-                                return DragAction.move;
-                            }
-                            changed has-drag => {
-                                if !self.has-drag && root.drag-to == index {
-                                    root.drag-to = -1;
-                                }
-                            }
-                            dropped(event) => {
-                                let from = root.drag-row;
-                                root.drag-row = -1;
-                                root.drag-to = -1;
-                                if from != index {
-                                    root.layer-moved(from, index);
-                                }
-                                return DragAction.none;
                             }
                         }
                     }
@@ -1944,6 +1985,19 @@ export component App inherits AppWindow {
                 root.designer-opened();
                 keys.focus();
             }
+            hover(on, name, x, y) => { root.hover(on, name, x, y); }
+        }
+
+        // The brush settings panel ([286]), under its button beside the
+        // Brushes menu's: Flow and the dynamics, `@zyme/controls.slint`'s,
+        // the same in Z and Promise. A press outside closes it.
+        if root.dynamics-open && root.takes-tip: ZBrushSettings {
+            mask-tip: root.mask-tip;
+            menu-x: root.dynamics-x;
+            menu-y: 44px + 41px + 4px;
+            closed => { root.dynamics-open = false; keys.focus(); }
+            changed => { root.settings-changed(); }
+            released => { root.brush-released(); }
             hover(on, name, x, y) => { root.hover(on, name, x, y); }
         }
 

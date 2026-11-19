@@ -7,7 +7,8 @@
 //! the host owns the displays, the network, Bluetooth, the clock, the sound,
 //! the keyboard and the window manager),
 //! Background (everywhere: the shell's wallpaper in the contained world too)
-//! and About.
+//! and About; and Gallery ([309], Linux only, as Gallery is), the one page
+//! that is an app's own.
 
 use std::cell::RefCell;
 use std::process::ExitCode;
@@ -27,6 +28,8 @@ mod datetime;
 mod datetime_page;
 #[cfg(target_os = "linux")]
 mod display_page;
+#[cfg(target_os = "linux")]
+mod gallery_page;
 #[cfg(target_os = "linux")]
 mod input_page;
 #[cfg(target_os = "linux")]
@@ -55,6 +58,7 @@ const AREAS: &[(&str, &str)] = &[
     ("sound", "Sound"),
     ("input", "Input"),
     ("keys", "Windows & keys"),
+    ("gallery", "Gallery"),
     ("about", "About"),
 ];
 #[cfg(not(target_os = "linux"))]
@@ -159,6 +163,9 @@ fn run() -> Result<(), slint::PlatformError> {
         input_page::read_in_background(&app, input);
         let keys = Rc::new(RefCell::new(keys_page::Page::new(zyme_settings::Store::open())));
         keys_page::attach(&app, keys);
+        let gallery = Rc::new(RefCell::new(gallery_page::Page::new(zyme_settings::Store::open())));
+        gallery_page::attach(&app, gallery);
+        gallery_page::probe_in_background(&app);
         page
     };
     let ran = app.run();

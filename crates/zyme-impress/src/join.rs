@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use crate::deal::Picture;
 use crate::link;
-use crate::wire::{self, Blob, Frame, PlayerId, Row, Seat, Stage, ToHost, ToPlayer, VERSION, is_png};
+use crate::wire::{self, Blob, Frame, PlayerId, Row, Seat, Stage, ToHost, ToPlayer, Toolset, VERSION, is_png};
 
 /// How long joining waits for the host to answer.
 pub const CONNECT: Duration = Duration::from_secs(5);
@@ -28,12 +28,13 @@ pub enum Event {
         round: u32,
         stage: Stage,
     },
-    /// The round's five pictures and theme: compose starts.
+    /// The round's five pictures, theme and toolset: compose starts.
     Deal {
         round: u32,
         theme: String,
         pictures: Vec<Picture>,
         seconds: u32,
+        toolset: Toolset,
     },
     /// The time the host says is left.
     Clock {
@@ -210,9 +211,9 @@ fn event(frame: Frame<ToPlayer>) -> Option<Event> {
     let mut blobs = frame.blobs.into_iter();
     Some(match frame.head {
         ToPlayer::Players { players, round, stage } => Event::Players { players, round, stage },
-        ToPlayer::Deal { round, theme, names, seconds } => {
+        ToPlayer::Deal { round, theme, names, seconds, toolset } => {
             let pictures = names.into_iter().zip(blobs).map(|(name, bytes)| Picture { name, bytes }).collect();
-            Event::Deal { round, theme, pictures, seconds }
+            Event::Deal { round, theme, pictures, seconds, toolset }
         }
         ToPlayer::Clock { round, left_ms } => Event::Clock { round, left: Duration::from_millis(left_ms) },
         ToPlayer::TimeUp { round } => Event::TimeUp { round },
@@ -233,9 +234,12 @@ pub struct View {
     pub players: Vec<Seat>,
     pub stage: Stage,
     pub round: u32,
-    /// This round's theme and pictures, once dealt to you.
+    /// This round's theme and pictures, once dealt to you: no theme when
+    /// the host has switched the prompt off.
     pub theme: Option<String>,
     pub pictures: Vec<Picture>,
+    /// The tools this round is built with, once dealt to you ([290]).
+    pub toolset: Option<Toolset>,
     /// The time left, as the host last said it.
     pub left: Option<Duration>,
     pub showing: Option<Shown>,
@@ -257,6 +261,7 @@ impl View {
             round: 0,
             theme: None,
             pictures: Vec::new(),
+            toolset: None,
             left: None,
             showing: None,
             results: Vec::new(),
@@ -278,9 +283,11 @@ impl View {
                 self.stage = *stage;
                 self.round = *round;
             }
-            Event::Deal { round, theme, pictures, seconds } => {
+            Event::Deal { round, theme, pictures, seconds, toolset } => {
                 self.round = *round;
-                self.theme = Some(theme.clone());
+                self.toolset = Some(*toolset);
+                // An empty theme is a round dealt without one.
+                self.theme = (!theme.is_empty()).then(|| theme.clone());
                 self.pictures.clone_from(pictures);
                 self.left = Some(Duration::from_secs(u64::from(*seconds)));
                 self.showing = None;

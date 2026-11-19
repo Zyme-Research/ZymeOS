@@ -8,7 +8,7 @@ The first time Impress opens it asks your name: what the others at the table see
 
 Then there are two ways in:
 
-- **Host a round**: your machine holds the round and you play in it too. Your lobby shows the address to give out, the folder the pictures will come from and how many it holds. A round needs at least five pictures there; under five, the count shows in the alarm colour. **Start** opens once two players are in.
+- **Host a round**: your machine holds the round and you play in it too. Your lobby shows the address to give out, the folder the pictures will come from and how many it holds. A round needs at least five pictures there; under five, the count shows in the alarm colour. Under **Tools** you choose what everyone builds with: **Full**, **Promise** or **Minimal** (see "The three toolsets" below). **Start** opens once two players are in.
 - **Join one**: rounds hosted on your network are listed with the host's name and how many are in, usually within a few seconds. Click one to join. If none shows (some networks hide machines from each other, and only one Impress per machine can listen for rounds), type the host's address under **Join by address**, as the host's lobby shows it.
 
 In the lobby everyone sees who is in. Until the host starts, it says who you're waiting for. **Leave** takes you back; if the host leaves, the round closes for everyone.
@@ -17,16 +17,54 @@ If the connection drops, the round is full, or the host can't be reached, Impres
 
 ## Making your picture
 
-When the host starts, everyone sees the same thing: a square canvas, the five pictures in a strip under it, the theme and the clock, which counts down the host's five minutes and turns to the alarm colour in the last 30 seconds.
+When the host starts, everyone sees the same thing: a square canvas, the five pictures in a strip under it, the theme (if the host has themes on) and the clock, which counts down the host's five minutes and turns to the alarm colour in the last 30 seconds. Beside the round's number the top says which toolset the round is in: **FULL TOOLS**, **PROMISE TOOLS** or **MINIMAL TOOLS**. The host chose it, and it's the same for everyone.
 
-- **Click a picture in the strip** to place it in the middle of the canvas as a new layer. Place each as often as you like; nothing else can go on the canvas.
-- **Move** (V) moves the current layer. Drag a handle to resize it, drag just outside a corner to turn it (Shift snaps to 15°), and hold Ctrl (Cmd on a Mac) on a corner to distort it. Double-click a picture to make its layer current.
-- **Erase** (E) rubs out the current layer. `[` and `]` change its size, or Shift and drag.
-- **Layers**, at the right, top first: click one to make it current; **Up** and **Down** move it in the stack (Ctrl+] and Ctrl+[, with Shift to the top or bottom), **Delete** (or the Delete key) takes it off.
-- **Undo** and **Redo**: Ctrl+Z and Ctrl+Shift+Z.
-- Space and drag, or Ctrl and drag, moves the view; Ctrl and scroll zooms; 0 fits the canvas.
+In every toolset:
+
+- **Click a picture in the strip** to place it in the middle of the canvas. Place each as often as you like. Nothing else can go on the canvas: there's no paste, no import and no dropping files in, and nothing is saved or exported by hand.
+- The **tools** are at the left, each with its key. The bar under the top has the options of the tool in hand; the sliders at the right are that tool's, and under them the current layer's.
+- **Move** (V) moves the current picture. Drag a handle to resize it, drag just outside a corner to turn it (Shift snaps to 15°), and hold Ctrl (Cmd on a Mac) on a corner to distort it.
+- A brush's size is `[` and `]`, or Shift and drag.
+- Space and drag, or Ctrl and drag, moves the view; Ctrl and scroll zooms; 0 fits the canvas. Esc backs out of a drag.
 
 **Done** hands your picture in as it is. It can't be taken back: the canvas closes and shows who is still working. When the host's clock runs out, whatever is on your canvas is handed in, without asking.
+
+## The three toolsets
+
+### Full
+
+Z's canvas: every tool and command Z has for working a picture.
+
+- **Tools**: Move (double-click a picture to make its layer current), Blur (B), Noise (N), Erase (E), Smudge (S), Warp (W), Select (Q) and Shape (U). The **Brush** (P) appears while a layer's mask is targeted: it paints the mask, black hiding and white showing; X swaps the two.
+- **Select** has seven kinds, chosen from the list on the options bar or by pressing Q again: quick selection, magic wand, the rectangular and elliptical marquees, and the freehand, polygonal and magnetic lassos. Beside it are New, Add, Subtract and Intersect, and the kind's own options. While something is selected the bar has Deselect, Invert, Feather, Clear, Cut to layer, Copy to layer and Mask.
+- **Shape** drags out a circle, rectangle, rounded rectangle, triangle, star, ring or hexagon; Enter makes it the selection.
+- **The menus** (Edit, Image, Layer, Mask, Select) have the rest, with their keys: undo and redo, Clip to canvas, Mirror, new Blur, Noise and Hue/Saturation layers, duplicate, rasterise, the flips, the layer order, the merges, and everything a mask can do.
+- **At the right**: Adjust (hue, saturation, lightness, brightness, contrast) for the current layer, or an adjustment layer's own settings; its opacity; then **Layers**, top first. Click a row to make it current (Ctrl-click and Shift-click select several); **on**/**off** shows or hides it; **mask** makes its mask what the brushes paint, and again its pixels. Under the list are Up, Down, Delete and the blend mode.
+- **Undo** and **Redo**: Ctrl+Z and Ctrl+Shift+Z.
+
+Not in a round, though Z has them: opening, importing, saving and exporting, the clipboard, canvas size, brush tips and the shape library (they'd be your own files, and a round's material is the same for everyone), and Cut out subject.
+
+### Promise
+
+Promise's rules: nothing can be undone, and there are no layers to rearrange. There is one **picture in hand** and, under it, the **ground**: everything already committed, as one layer.
+
+- **Click a picture in the strip** and it's in hand. The next one you place commits the one before into the ground.
+- **Enter** commits the picture in hand. **Delete** throws it away for good.
+- **Move** and **Warp** work the picture in hand. **Blur**, **Noise**, **Erase** and **Smudge** work it too, or the ground when nothing is in hand.
+- **Select** (Q) is a cutting tool, with the same seven kinds as Full: **Delete** clears what's selected, and **Cut** (Ctrl+X) lifts it out as the new picture in hand, committing the rest. With something selected, the brushes and the adjustments reach only inside it. **Shape** (U) makes a selection from a shape.
+- **Adjust**, at the right, is five strips you push left or right: hue, saturation, lightness, brightness, contrast. The change shows while you hold and is baked into the pixels when you let go. Esc while holding backs out.
+- **Image ▸ Blur…, Noise…, Hue/Saturation…** commit the picture in hand and preview the effect on the ground; **Apply** (Enter) bakes it, **Cancel** (Esc) puts the ground back.
+- H and Shift+H flip the picture in hand. Its opacity and blend mode, at the right, are baked when it's committed.
+
+### Minimal
+
+A simplified set, for a first game.
+
+- **Move** (V), **Erase** (E), **Blur** (B) and **Smudge** (S). Each brush has a size, a softness and a strength at the right.
+- **Select** (Q): a rectangle, an ellipse or a freehand lasso, chosen from the list on the options bar or by pressing Q again. While something is selected the bar has **Cut** (to a layer of its own, so you can move it), **Delete** and **Deselect**.
+- **Adjust**, at the right: hue, saturation, lightness, brightness and contrast for the current layer.
+- **Layers**, at the right, top first: click one to make it current; **Up** and **Down** move it in the stack (Ctrl+] and Ctrl+[, with Shift to the top or bottom), **Delete** (or the Delete key) takes it off.
+- **Undo** and **Redo**, under the tools: Ctrl+Z and Ctrl+Shift+Z.
 
 ## Rating the pictures
 
@@ -45,7 +83,7 @@ The winning picture is kept in your output folder (`~/Impress` at first) as `imp
 
 Then the host chooses:
 
-- **Next round**: five new pictures and a new theme, for everyone at the table, including anyone who joined during the last round.
+- **Next round**: five new pictures and, with themes on, a new theme, for everyone at the table, including anyone who joined during the last round.
 - **End**: everyone goes back to the lobby, which shows each player's wins. The host can start again from there, or **Leave** to close the round.
 
 Everyone else waits for the host.
@@ -55,13 +93,17 @@ Everyone else waits for the host.
 - **Your name**: press Enter to keep it. A round you're already in knows you by the old one.
 - **Input folder**: where a round you host draws its five pictures from (`~/Zyme` at first, with its subfolders).
 - **Output folder**: where your own picture, and each round's winner, is kept (`~/Impress` at first).
+- **Tools**: the toolset a round you host is built with: Full (at first), Promise or Minimal. It's the same choice as in your lobby, and changing it here between rounds takes effect at the next deal. It only matters when you host: a round you join uses its host's.
+- **Theme prompt**: whether a round you host comes with a theme. It's on at first. **Turn off** and your rounds are dealt five pictures and no theme, for everyone at the table; **Turn on** brings it back from the next round. It only matters when you host: a round you join follows its host.
+- **impress-prompts.txt**: **Open…** opens the list of themes in Write. It's plain text with one theme on each line, and it starts with the 40 that come with Impress. Change them, take some out or write your own, then save: a round you host draws its theme from whatever is in the file, starting with the next round. Blank lines are skipped, and a line longer than 80 characters is cut there. If the file is empty or missing, the 40 that come with Impress are used.
 
 ## How a round goes
 
 - One machine **hosts** the round and also plays. The others **join** it, either from the list of rounds heard on the network or by the host's address and port.
-- The host starts a round once at least two players are in. The five pictures come at random from the host's input folder (`~/Zyme` at first), and a theme comes with them.
+- The host starts a round once at least two players are in. The five pictures come at random from the host's input folder (`~/Zyme` at first), and a theme comes with them, drawn from the host's list, unless the host has switched themes off. Everyone builds with the toolset the host chose.
 - Compose lasts five minutes on the host's clock, or until everyone has hit **Done**. When time's up, whatever is on your canvas is handed in.
 - Your own picture is kept in your output folder (`~/Impress` at first) when you hand it in.
 - The pictures are shown in one shuffled order for everyone, and rated as each shows. You can't rate your own.
 - The highest average wins, a tie shares the win, and the winner is kept on every machine. The host goes on to the next round or ends the game.
+- Every machine at a table needs the same version of Impress: one on another version is told so when it tries to join.
 - Someone who joins during a round waits for the next one. If a player's machine drops, the round goes on while two remain. If the host drops, the round is over for everyone.
