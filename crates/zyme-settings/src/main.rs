@@ -9,6 +9,10 @@
 //! Background (everywhere: the shell's wallpaper in the contained world too)
 //! and About; and Gallery ([309], Linux only, as Gallery is), the one page
 //! that is an app's own.
+//!
+//! `zyme-settings --page ID` opens on that area (`network`, `background`, an
+//! id from [`AREAS`]), as Hello's welcome opens it on Network ([341]). An id
+//! that isn't one opens on the first area, and says so.
 
 use std::cell::RefCell;
 use std::process::ExitCode;
@@ -94,6 +98,18 @@ impl Opened {
     }
 }
 
+/// The area `--page` asks for, if any: the word after it.
+fn page_asked(args: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut args = args.into_iter();
+    args.find(|arg| arg == "--page")?;
+    args.next()
+}
+
+/// An area's place in the sidebar, by its id.
+fn area_index(id: &str) -> Option<usize> {
+    AREAS.iter().position(|(area, _)| *area == id)
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -168,6 +184,13 @@ fn run() -> Result<(), slint::PlatformError> {
         gallery_page::probe_in_background(&app);
         page
     };
+    // After every page is attached, so the one opened hears that it was.
+    if let Some(id) = page_asked(std::env::args().skip(1)) {
+        match area_index(&id).and_then(|index| i32::try_from(index).ok()) {
+            Some(index) => app.invoke_choose(index),
+            None => eprintln!("zyme-settings: no page called {id}"),
+        }
+    }
     let ran = app.run();
     // Closed while a display change waited for Keep: it isn't kept.
     #[cfg(target_os = "linux")]

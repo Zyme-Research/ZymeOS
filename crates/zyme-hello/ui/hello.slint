@@ -1,7 +1,10 @@
 // Hello's window: this machine's hardware, then every installed app with how
 // it will run here (`apps/hello.md`). One page, read once on open; it
-// scrolls where the list is longer than the window.
+// scrolls where the list is longer than the window. On first boot the same
+// window shows the welcome first ([341], `src/welcome.rs`): one step at a
+// time, then this page.
 import { Theme, AppWindow } from "@zyme/theme.slint";
+import { ZButton } from "@zyme/controls.slint";
 
 // So Rust can set the theme's ground (`zyme_app::theme`).
 export { Theme }
@@ -20,6 +23,13 @@ export struct AppRow {
     warns: bool,
 }
 
+// One thing to pick on a welcome step: a theme, a mode.
+export struct WelcomeChoice {
+    label: string,
+    detail: string,
+    active: bool,
+}
+
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
@@ -36,6 +46,28 @@ export component Hello inherits AppWindow {
     in property <bool> warned;
     // Mod+Q.
     callback quit();
+
+    // The welcome ([341]): shown in place of the page while `welcoming`.
+    // Rust (`src/welcome.rs`) keeps the steps and sets these for the
+    // current one.
+    in-out property <bool> welcoming;
+    in property <string> welcome-place;
+    in property <bool> welcome-first;
+    in property <bool> welcome-last;
+    in property <string> welcome-title;
+    in property <string> welcome-body;
+    in property <string> welcome-note;
+    in property <[WelcomeChoice]> welcome-choices;
+    // The button's words where the step opens another app, else empty.
+    in property <string> welcome-action;
+    // What went wrong with the last press, if anything.
+    in property <string> welcome-status;
+    callback welcome-open();
+    callback welcome-choose(int);
+    callback welcome-act();
+    callback welcome-back();
+    callback welcome-next();
+    callback welcome-skip();
 
     title: "Hello";
     preferred-width: 760px;
@@ -67,69 +99,164 @@ export component Hello inherits AppWindow {
                     spacing: 10px;
                     alignment: start;
 
-                    Label { text: "THIS MACHINE"; }
+                    if root.welcoming: VerticalLayout {
+                        spacing: 12px;
+                        alignment: start;
 
-                    for fact in root.facts: HorizontalLayout {
-                        spacing: 16px;
+                        Label { text: "WELCOME · " + root.welcome-place; }
+
                         Text {
-                            width: 96px;
-                            text: fact.label;
+                            text: root.welcome-title;
                             font-size: Theme.text-md;
-                            color: Theme.muted;
-                        }
-                        Text {
-                            text: fact.value;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-sm;
+                            font-weight: 600;
                             color: Theme.ink;
                             wrap: word-wrap;
-                            vertical-alignment: center;
                         }
-                    }
-
-                    Rectangle { height: 6px; }
-                    Rectangle { height: Theme.hairline; background: Theme.line; }
-                    Rectangle { height: 6px; }
-
-                    Label { text: "APPS"; }
-
-                    Text {
-                        text: root.summary;
-                        font-size: Theme.text-md;
-                        color: root.warned ? Theme.alarm : Theme.ink;
-                        wrap: word-wrap;
-                    }
-
-                    for app in root.apps: HorizontalLayout {
-                        spacing: 16px;
                         Text {
-                            width: 160px;
-                            text: app.name;
+                            text: root.welcome-body;
                             font-size: Theme.text-md;
                             color: Theme.ink;
-                            overflow: elide;
+                            wrap: word-wrap;
                         }
-                        Text {
-                            width: 96px;
-                            text: app.verdict;
-                            font-size: Theme.text-md;
-                            color: app.warns ? Theme.alarm : Theme.muted;
+
+                        for choice[index] in root.welcome-choices: HorizontalLayout {
+                            spacing: 16px;
+                            ZButton {
+                                text: choice.label;
+                                active: choice.active;
+                                clicked => { root.welcome-choose(index); }
+                            }
+                            Text {
+                                text: choice.detail;
+                                font-size: Theme.text-md;
+                                color: Theme.muted;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
                         }
-                        Text {
-                            text: app.reason;
-                            font-size: Theme.text-md;
+
+                        if root.welcome-action != "": HorizontalLayout {
+                            alignment: start;
+                            ZButton {
+                                text: root.welcome-action;
+                                clicked => { root.welcome-act(); }
+                            }
+                        }
+
+                        if root.welcome-note != "": Text {
+                            text: root.welcome-note;
+                            font-size: Theme.text-sm;
+                            color: Theme.muted;
+                            wrap: word-wrap;
+                        }
+                        if root.welcome-status != "": Text {
+                            text: root.welcome-status;
+                            font-size: Theme.text-sm;
                             color: Theme.alarm;
                             wrap: word-wrap;
                         }
+
+                        Rectangle { height: 6px; }
+                        Rectangle { height: Theme.hairline; background: Theme.line; }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ZButton {
+                                text: "skip";
+                                clicked => { root.welcome-skip(); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            ZButton {
+                                text: "back";
+                                enabled: !root.welcome-first;
+                                clicked => { root.welcome-back(); }
+                            }
+                            ZButton {
+                                text: root.welcome-last ? "finish" : "next";
+                                active: true;
+                                clicked => { root.welcome-next(); }
+                            }
+                        }
                     }
 
-                    Rectangle { height: 6px; }
+                    if !root.welcoming: VerticalLayout {
+                        spacing: 10px;
+                        alignment: start;
 
-                    Text {
-                        text: root.version;
-                        font-family: Theme.mono;
-                        font-size: Theme.text-xs;
-                        color: Theme.muted;
+                        Label { text: "THIS MACHINE"; }
+
+                        for fact in root.facts: HorizontalLayout {
+                            spacing: 16px;
+                            Text {
+                                width: 96px;
+                                text: fact.label;
+                                font-size: Theme.text-md;
+                                color: Theme.muted;
+                            }
+                            Text {
+                                text: fact.value;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: Theme.ink;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle { height: 6px; }
+                        Rectangle { height: Theme.hairline; background: Theme.line; }
+                        Rectangle { height: 6px; }
+
+                        Label { text: "APPS"; }
+
+                        Text {
+                            text: root.summary;
+                            font-size: Theme.text-md;
+                            color: root.warned ? Theme.alarm : Theme.ink;
+                            wrap: word-wrap;
+                        }
+
+                        for app in root.apps: HorizontalLayout {
+                            spacing: 16px;
+                            Text {
+                                width: 160px;
+                                text: app.name;
+                                font-size: Theme.text-md;
+                                color: Theme.ink;
+                                overflow: elide;
+                            }
+                            Text {
+                                width: 96px;
+                                text: app.verdict;
+                                font-size: Theme.text-md;
+                                color: app.warns ? Theme.alarm : Theme.muted;
+                            }
+                            Text {
+                                text: app.reason;
+                                font-size: Theme.text-md;
+                                color: Theme.alarm;
+                                wrap: word-wrap;
+                            }
+                        }
+
+
+                        Rectangle { height: 6px; }
+
+                        HorizontalLayout {
+                            spacing: 16px;
+                            Text {
+                                text: root.version;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            ZButton {
+                                text: "welcome";
+                                clicked => { root.welcome-open(); }
+                            }
+                        }
                     }
                 }
             }

@@ -1619,6 +1619,10 @@ component Inspector inherits VerticalLayout {
     in property <string> pull-status;
     in property <bool> pull-alarm;
     in-out property <string> pull-count: "50";
+    // Marked for a first pull ([341], `zyme-files --show-pull`, as Hello's
+    // welcome opens it): the heading and the button in the alarm hue, and a
+    // line saying where to start, until the first pull.
+    in property <bool> pull-marked;
     // With nothing selected in a folder of your own: which apps it's the
     // input or output of, a line each, and the two choices, as the folder's
     // menu has them. `use-as` opens the app list ("input" or "output") at
@@ -1790,7 +1794,13 @@ component Inspector inherits VerticalLayout {
 
     // Pull: how many, then the button; while a pull runs, Cancel instead.
     if root.pull: HRule { }
-    if root.pull: Label { text: "PULL"; }
+    if root.pull: Label { text: "PULL"; color: root.pull-marked ? Theme.alarm : Theme.muted; }
+    if root.pull && root.pull-marked && !root.pulling: Text {
+        text: "Start here: press pull, and pictures from the server land in this folder.";
+        font-size: Theme.text-sm;
+        color: Theme.alarm;
+        wrap: word-wrap;
+    }
     if root.pull && !root.pulling: HorizontalLayout {
         spacing: 6px;
         alignment: start;
@@ -1802,7 +1812,15 @@ component Inspector inherits VerticalLayout {
             text <=> root.pull-count;
             accepted(text) => { root.start-pull(text); root.done(); }
         }
-        ZButton { text: "pull"; clicked => { root.start-pull(root.pull-count); root.done(); } }
+        // Marked, a ring in the alarm hue outside the button's hairline.
+        Rectangle {
+            border-width: root.pull-marked ? 2px : 0;
+            border-color: Theme.alarm;
+            HorizontalLayout {
+                padding: root.pull-marked ? 3px : 0;
+                ZButton { text: "pull"; active: root.pull-marked; clicked => { root.start-pull(root.pull-count); root.done(); } }
+            }
+        }
     }
     if root.pull && root.pulling: HorizontalLayout {
         alignment: start;
@@ -1960,6 +1978,8 @@ export component App inherits AppWindow {
     in property <string> info-pull-status;
     in property <bool> info-pull-alarm;
     in-out property <string> info-pull-count: "50";
+    // Pull marked for a first pull (`--show-pull`), until one starts.
+    in property <bool> info-pull-marked;
     callback toggle-inspector();
     callback toggle-meta();
     callback add-tag(string);
@@ -2615,6 +2635,7 @@ export component App inherits AppWindow {
                     pull-status: root.info-pull-status;
                     pull-alarm: root.info-pull-alarm;
                     pull-count <=> root.info-pull-count;
+                    pull-marked: root.info-pull-marked;
                     start-pull(typed) => { root.pull(typed); }
                     cancel-pull => { root.cancel-pull(); }
                     add-tag(text) => { root.add-tag(text); }

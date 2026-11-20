@@ -4,17 +4,17 @@ status: building
 priority: unranked
 constraint: other
 platforms: linux, mac, windows
-connects: [app-input, app-template, shell, gallery, matte, z, promise]
-updated: 2026-11-18
+connects: [app-input, app-template, shell, settings, files, session, gallery, matte, z, promise]
+updated: 2026-11-20
 ---
 
 # Hello
 
-*The author's rulings, 18 November 2026 (issue [308], #528, spawned from [298], #515): Hello stops being a smoke test and becomes the "this machine" app.*
+*The author's rulings, 18 November 2026 (issue [308], #528, spawned from [298], #515): Hello stops being a smoke test and becomes the "this machine" app. 19 November 2026 ([341], #589): it is also the welcome that opens on first boot.*
 
 ## 1. Purpose
 
-**What this computer is, and which installed apps may run badly on it and why.** Zyme's core runs on cheap hardware (`CONTEXT.md` §2, principle 10) and a few apps ask for more; Hello is where a person finds out, before opening one, that Gallery will crawl on a machine without a graphics card.
+**The welcome on first boot, then what this computer is, and which installed apps may run badly on it and why.** Zyme's core runs on cheap hardware (`CONTEXT.md` §2, principle 10) and a few apps ask for more; Hello is where a person finds out, before opening one, that Gallery will crawl on a machine without a graphics card.
 
 ## 2. Decided
 
@@ -27,6 +27,7 @@ updated: 2026-11-18
 - **Apps with a warning come first, in the alarm hue;** a machine with none says so in one line.
 - **The window is this page,** Slint on the Qt backend through `zyme_app::init`. The `ZMenuBar` demo and the bare GPU list are gone.
 - **`zyme-hello` with no window still prints the GPUs and exits:** the smoke test `core/distro.md` and the ISO's boot test rely on.
+- **Hello is the first-boot welcome** (19 November 2026, #589), keeping everything above. On first boot it opens once and walks through the **system theme**, **Floating or Tiled mode** ([340]), a button straight to **Settings ▸ Network**, then, right after the network, **where Files' Pull button is**, so a new person learns that pictures come from the server by pulling them, and a **slot for a simple tutorial**, which doesn't exist yet. *Getting online and the first pull are the two things a new person must do to get anything out of Zyme, and pulling isn't a path anyone is used to.* After first boot Hello opens as the "this machine" page.
 
 ## 3. Leaning
 
@@ -66,7 +67,22 @@ updated: 2026-11-18
 - **The console prints only the GPUs,** in the format it always had (`Vulkan · name · DiscreteGpu · driver`), so anything reading it still can.
 - **The four apps' crates keep their versions:** a `.desktop` line changes nothing they do.
 
+- **The welcome** ([341], 0.8.0, `src/welcome.rs`):
+  - **First boot is once per home folder:** `settings.json` keeps `"hello": {"welcomed": true}`. The session starts `zyme-hello --welcome` at every login (`crates/zyme-session/wayfire.ini`, `[autostart] welcome`); with the mark there it exits before reading the hardware or printing anything. A new account has no `settings.json`, so it is welcomed. **The live ISO is welcomed at every boot:** each boot starts with a fresh home, and a new person at the machine is the case the welcome is for. A file that can't be read counts as welcomed, since nothing could mark it.
+  - **The mark is written when the welcome ends:** finish, skip, or the window closed on it. Seen once is enough. **welcome** at the foot of the page opens it again.
+  - **The steps are one plain list** (`STEPS`), each drawn the same way: a title, a few lines, the choices, one button that starts another app, and back, next (finish on the last) and skip. The state is `Welcome`, with no Slint in it, so the steps are tested without a window.
+  - **Theme:** Grey and Research blue, written as Settings writes them (`zyme_settings::theme`); every open window follows within a tick. Custom and pictures are left to Settings ▸ Background & Themes, which the step names.
+  - **Mode:** Floating or Tiled, written as `"mode": {"preset": "tiled"}` (`zyme_settings::mode`). **Nothing reads it yet:** what a preset sets is [340]'s to settle, and the step says the choice is only remembered for now. `zyme_settings::wayfire` is where it will be read.
+  - **Network** (Linux only, as the page is): `zyme-settings --page network`, Settings' new argument.
+  - **Pull:** `zyme-files --show-pull`, Files on `~/Zyme` with the inspector shown and its PULL heading, a line and the button ringed in the alarm hue until the first pull starts. *Of the issue's two ways in, this one puts the person on the real button and goes stale with nothing; a picture of Pull on Hello's page would be one more asset to redraw whenever Files' inspector changes.*
+  - **Tour:** a step that says a tour will start here. Nothing else is built for it.
+  - Hello links `zyme-settings`'s library (no UI), as `zyme-session` and Files do.
+
 ## 4. Open questions
+
+- The welcome's mode step stores a choice nothing reads until [340] lands. Keep it, or hide the step until then?
+- Should the welcome also ask the Pull server, for a guest whose server isn't the default?
+- Is once per home right for an installed system made from the live ISO (Calamares, [171])? A home carried over from the live session would arrive already welcomed.
 
 - The thresholds above are unmeasured. Should each come from a measurement (peak memory at the largest canvas the size sheet offers; Gallery's frame time on llvmpipe)?
 - Should the start menu, or an app as it opens, carry the warning too, or is Hello the only place?

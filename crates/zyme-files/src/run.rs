@@ -87,8 +87,16 @@ pub(crate) fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     } else {
         panes.recall(remembered.as_ref());
     }
-    panes.open(remembered.as_ref(), options.trash, options.start, choosing);
+    // `--show-pull` ([341]): on `~/Zyme` unless a path is given, the
+    // inspector shown whatever was last chosen, and Pull marked.
+    let show_pull = options.show_pull && !choosing;
+    let start = if show_pull { options.start.or_else(zyme_io::default_input) } else { options.start };
+    panes.open(remembered.as_ref(), options.trash, start, choosing);
     panes.saved = remembered;
+    if show_pull {
+        panes.inspector.show();
+        app.set_info_pull_marked(true);
+    }
     panes.present(&app);
 
     let ctx = Ctx::new(&app, panes);

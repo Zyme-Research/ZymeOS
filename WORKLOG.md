@@ -12,6 +12,26 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [341] #589 — Hello: the first-boot welcome, with theme, mode, network and a tutorial slot (20 November 2026)
+
+**What:** Hello opens once per home as a welcome: the theme, Floating or Tiled mode, a button to Settings ▸ Network, then Files with Pull marked for the first pull, and a slot for a tour; then the "this machine" page as before. The session starts `zyme-hello --welcome` at every login. Hello 0.7.0 → 0.8.0, Settings 0.26.0 → 0.27.0 (`--page`, the `mode` area), Files 0.31.0 → 0.32.0 (`--show-pull`). **Not seen in a booted session.**
+
+**Where:** feature/341-hello-welcome
+
+**Choices:**
+- **First boot is once per home folder,** kept as `settings.json`'s `"hello": {"welcomed": true}`, written when the welcome ends (finish, skip, or the window closed on it). The live ISO starts each boot with a fresh home, so it is welcomed every boot, which suits a machine a new person just sat down at. `--welcome` in a home already welcomed exits before reading the hardware; plain `zyme-hello` still prints the GPUs, so the smoke test is untouched.
+- **Pull is shown by Files marking its own button,** `zyme-files --show-pull` (on `~/Zyme`, the inspector shown, PULL's heading, a "Start here" line and a ring around the button in the alarm hue until a pull starts), not a picture on Hello's page: the person lands on the real button, and nothing goes stale when Files' inspector changes.
+- **The mode is stored and read by nothing:** `zyme_settings::mode`, `{"preset": "tiled"}`, absent Floating. [340] settles what a mode sets; the step says the choice is only remembered for now, and `zyme_settings::wayfire` is where it will be read.
+- **The theme step offers Grey and Research blue only,** written as Settings writes them; Custom and pictures are left to Settings, which the step names. The tour step is words alone, with nothing built behind it.
+- **The steps live in `welcome::Welcome`, with no Slint in it:** a plain list of steps, each a `View` the window draws the same way (title, lines, choices, one button that starts another app), so the order, the writes and the launches are tested without a window. Hello links `zyme-settings`'s library, as `zyme-session` and Files do.
+
+**Files:**
+- `crates/zyme-hello/src/{welcome.rs, main.rs, tests.rs}`, `ui/hello.slint`, `docs/hello/index.md`, `Cargo.toml` (0.8.0; zyme-settings, serde, serde_json)
+- `crates/zyme-settings/src/{mode.rs, lib.rs, main.rs, tests.rs}`, `Cargo.toml` (0.27.0)
+- `crates/zyme-files/src/{main.rs, run.rs, inspector.rs}`, `ui/app.slint`, `Cargo.toml` (0.32.0)
+- `crates/zyme-session/wayfire.ini` (`[autostart] welcome`)
+- `apps/hello.md`, `apps/settings.md`, `apps/files.md`, `components.md`, `Cargo.lock`
+
 ## [322] #563 — Deck: the window, the opening pick, placement and the first six cards (19 November 2026)
 
 **What:** Deck's window on `zyme-canvas` plays a whole session: the 6 × 4 opening pick, placement with the standing mask brush, the deck as the button (commit, flatten to one 2400 × 3000 layer, deal; undo inside a card only), Ghost, Stain, Stamp, Blur, Dust and Hue with Searcher, Skim and Delay as trait objects in a registry, Zyme Draw's faces and flip, and the Coda's stamped PNG export. 0.2.0 → 0.3.0.

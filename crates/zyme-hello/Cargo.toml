@@ -1,6 +1,6 @@
 [package]
 name = "zyme-hello"
-version = "0.7.0"
+version = "0.8.0"
 description = "Hello: this machine's hardware, and which installed apps may run badly on it"
 edition.workspace = true
 license.workspace = true
@@ -12,6 +12,12 @@ wgpu.workspace = true
 pollster.workspace = true
 # The installed apps and what each declares it needs (`installed`).
 zyme-io.workspace = true
+# The welcome ([341]): settings.json's store, its library alone (no UI), to
+# write the theme and the mode as Settings does and keep that the welcome
+# was seen. serde and serde_json come with it.
+zyme-settings.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 # Slint, as every app (CONTEXT.md §4.5). zyme-app brings the
 # desktop language and the window setup.
 slint.workspace = true

@@ -2089,6 +2089,33 @@ fn top_level_files(dir: &Path) -> Vec<String> {
     names
 }
 
+/// `--show-pull` ([341]): the inspector shown in `~/Zyme` even after it was
+/// hidden, Pull marked with a line saying where to start, and the mark gone
+/// once a pull starts.
+#[test]
+fn show_pull_marks_pull_until_the_first_pull() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("show-pull", &[], &["Zyme"]);
+    let zyme = scratch.0.join("Zyme");
+    let (ui, mut events) = pulling_window(&zyme, &scratch.0, &["p00.jpg"]);
+    ui.ctx.with(|panes| panes.toggle_inspector());
+    assert!(!inspector_shown(&ui), "hidden by hand");
+
+    // As run does for `--show-pull`.
+    ui.ctx.with(|panes| panes.inspector.show());
+    ui.app.set_info_pull_marked(true);
+    assert!(inspector_shown(&ui));
+    assert!(ui.app.get_info_pull());
+    let start = "Start here: press pull, and pictures from the server land in this folder.";
+    assert!(ElementHandle::find_by_accessible_label(&ui.app, start).next().is_some());
+
+    ui.app.invoke_pull("1".into());
+    assert!(!ui.app.get_info_pull_marked());
+    run_pull(&ui, &mut events, |panes| !panes.pull.running());
+    assert!(ElementHandle::find_by_accessible_label(&ui.app, start).next().is_none());
+    assert!(zyme.join("p00.jpg").is_file(), "the picture landed in ~/Zyme");
+}
+
 #[test]
 fn pull_brings_new_pictures_into_the_open_folder_and_a_second_pull_skips_them() {
     i_slint_backend_testing::init_no_event_loop();

@@ -29,6 +29,12 @@
 //! typed in the save dialog; a file whose time changed gets a fresh
 //! thumbnail.
 //!
+//! `zyme-files --show-pull` opens on `~/Zyme` with the inspector shown and
+//! its Pull marked in the alarm hue until the first pull starts: how
+//! Hello's welcome shows a new person where their pictures come from
+//! ([341]). No app can point at a control in another's window, so Files
+//! marks its own.
+//!
 //! `zyme-files --trash` opens on the trash, which is also a place in the
 //! sidebar (never while picking or saving). There the items are listed by
 //! their original names, with the folder each came from and when it was
@@ -234,12 +240,13 @@ enum Layout {
     Grid,
 }
 
-const USAGE: &str = "usage: zyme-files [PATH]\n       zyme-files --trash\n       zyme-files --pick [--title TITLE] [--kind KIND] [--ext png,jpg] [PATH]\n       zyme-files --pick --folder [--title TITLE] [PATH]\n       zyme-files --save [--title TITLE] [--name NAME] [--ext zyme] [FOLDER]";
+const USAGE: &str = "usage: zyme-files [PATH]\n       zyme-files --trash\n       zyme-files --show-pull\n       zyme-files --pick [--title TITLE] [--kind KIND] [--ext png,jpg] [PATH]\n       zyme-files --pick --folder [--title TITLE] [PATH]\n       zyme-files --save [--title TITLE] [--name NAME] [--ext zyme] [FOLDER]";
 
 #[derive(Default)]
 struct Options {
     start: Option<PathBuf>,
     trash: bool,
+    show_pull: bool,
     picking: bool,
     saving: bool,
     name: Option<String>,
@@ -257,6 +264,7 @@ fn options() -> Result<Options, String> {
             |flag: &str| args.next().and_then(|v| v.into_string().ok()).ok_or_else(|| format!("{flag} needs a value"));
         match arg.to_str() {
             Some("--trash") => options.trash = true,
+            Some("--show-pull") => options.show_pull = true,
             Some("--pick") => options.picking = true,
             Some("--save") => options.saving = true,
             Some("--name") => options.name = Some(value("--name")?),

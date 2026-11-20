@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-11-19 — Hello is the first-boot welcome
+
+*The author's issue [341] (#589), built there; the mode it offers is [340] (#588).*
+
+- **[decided]** **Hello opens once on first boot as a welcome:** the system theme, Floating or Tiled mode, a button to Settings ▸ Network, then where Files' Pull is, so a new person learns that pictures come from the server, and a slot for a simple tutorial. After that it is the "this machine" page it was. *Getting online and the first pull are what a new person must do to get anything from Zyme, and pulling isn't a path anyone is used to.* Routed to `apps/hello.md` §2.
+- **[open]** What a mode sets, and when the stored choice starts to apply: [340].
+
 ## 2026-11-19 — Zyme Draw's Rust rebuild starts, as Deck
 
 *The author's ruling of 19 November 2026, after the read of 18 November (inventory in `apps/deck.md` §3). Opens rumination [320] (#561).*

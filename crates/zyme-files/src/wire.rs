@@ -375,8 +375,10 @@ pub(crate) fn wire(app: &App, ctx: &Ctx) {
     let c = ctx.clone();
     app.on_pull(move |typed| {
         c.with(|panes| panes.start_pull(&typed));
-        // The field shows the number it pulled, brought into range.
+        // The field shows the number it pulled, brought into range; and a
+        // mark for a first pull (`--show-pull`) has done its work.
         if let Some(app) = c.app.upgrade() {
+            app.set_info_pull_marked(false);
             app.set_info_pull_count(c.panes.borrow().pull.count.to_string().into());
         }
     });

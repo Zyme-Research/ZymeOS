@@ -5,7 +5,7 @@ priority: unranked
 constraint: other
 platforms: linux, mac, windows
 connects: [file-format, io-config, thumbnails, app-template, shell, look, drag-and-drop, docs, orb]
-updated: 2026-11-18
+updated: 2026-11-20
 ---
 
 # Files
@@ -41,6 +41,8 @@ updated: 2026-11-18
 ## 3. Leaning
 
 *The executors' choices, consistent with the codebase; open to change.*
+
+- **`zyme-files --show-pull`** ([341], #589): opens on `~/Zyme` (or the path given), the inspector shown whatever was chosen before, and PULL marked in the alarm hue (the heading, a "Start here" line and a ring around the button) until a pull starts. Hello's welcome opens it right after the network step. *No app can point at a control inside another's window, so Files marks its own; the person lands on the real button.*
 
 - **Polling, not watching.** The open folder, TAGS and `io.json` follow the disk on a one-second tick (`zyme_filing::listing::Stamp`, shared with the desktop). *Portable and on every filesystem.*
 - **One cross-process file clipboard** (`zyme_filing::clipboard`, `$XDG_RUNTIME_DIR/zyme/clipboard.json`, the per-user temp folder on macOS and Windows): the newest cut or copy from any Zyme process wins, written atomically.

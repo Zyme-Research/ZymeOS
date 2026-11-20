@@ -228,3 +228,59 @@ fn nothing_is_cut_off_at_the_minimum_size() {
     assert!(hello.get_warned());
     zyme_app::testing::assert_fits_at_minimum(&hello);
 }
+
+/// The welcome ([341]) in the window: each step in turn, every one fitting
+/// at the minimum size, the theme chosen written as Settings reads it, and
+/// past the last step the "this machine" page, with the welcome kept as
+/// seen.
+#[test]
+fn the_welcome_walks_its_steps_then_shows_the_machine() {
+    use std::cell::RefCell;
+
+    use slint::Model;
+
+    use super::welcome::{self, STEPS, Welcome};
+
+    let hello = window();
+    show(&hello, &laptop(vec![adapter("Iris Plus", false)]));
+    let dir = std::env::temp_dir().join(format!("zyme-hello-welcome-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch");
+    let store = zyme_settings::Store::at(dir.join("settings.json"));
+    let state = Rc::new(RefCell::new(Welcome::new(Some(store.clone()))));
+    super::wire_welcome(&hello, &state);
+
+    assert!(element(&hello, "THIS MACHINE").is_some(), "the page until the welcome opens");
+    hello.invoke_welcome_open();
+    assert!(hello.get_welcoming());
+    assert!(element(&hello, "THIS MACHINE").is_none());
+    assert!(element(&hello, "Pick a colour").is_some());
+    assert_eq!(hello.get_welcome_place(), format!("1 of {}", STEPS.len()));
+    assert!(hello.get_welcome_first());
+
+    hello.invoke_welcome_choose(1);
+    let blue = zyme_settings::theme::Theme::read(&store.read().expect("read")).ground();
+    assert_eq!(blue, zyme_settings::theme::RESEARCH_BLUE.ground);
+    assert!(hello.get_welcome_choices().row_data(1).is_some_and(|choice| choice.active));
+
+    let mut titles = vec![hello.get_welcome_title().to_string()];
+    zyme_app::testing::assert_fits_at_minimum(&hello);
+    while !hello.get_welcome_last() {
+        hello.invoke_welcome_next();
+        titles.push(hello.get_welcome_title().to_string());
+        assert!(element(&hello, hello.get_welcome_title().as_str()).is_some());
+        zyme_app::testing::assert_fits_at_minimum(&hello);
+    }
+    assert_eq!(titles.len(), STEPS.len());
+    let pull = titles.iter().position(|title| title == "Pull your first pictures").expect("a pull step");
+    if cfg!(target_os = "linux") {
+        assert_eq!(titles[pull - 1], "Get online", "the pull right after the network");
+    }
+    assert!(!welcome::welcomed(&store), "not before it's over");
+
+    hello.invoke_welcome_next();
+    assert!(!hello.get_welcoming());
+    assert!(element(&hello, "THIS MACHINE").is_some());
+    assert!(welcome::welcomed(&store));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -5,7 +5,7 @@ priority: unranked
 constraint: other
 platforms: linux, mac, windows
 connects: [distro, shell, app-template, io, gallery]
-updated: 2026-11-19
+updated: 2026-11-20
 ---
 
 # Settings
@@ -43,6 +43,8 @@ updated: 2026-11-19
 
 *The executor's choices for #219, consistent with the codebase; open to change.*
 
+- **`zyme-settings --page ID`** ([341], #589) opens on that area, by its id (`network`, `background`…), as Hello's welcome opens Network. An id that isn't one opens on the first area and says so on stderr. The area is opened after every page is attached, so a page that reads only while open (Network's scan) starts as if clicked.
+- **The `"mode"` area** ([341], `zyme_settings::mode`): `{"preset": "floating"}` or `"tiled"`, written by Hello's welcome; absent or another word is Floating, the session as it is. Nothing reads it yet and Settings has no page for it: [340] (#588) settles what a mode sets.
 - **One crate, two halves:** the library (`store`, `wayfire`), which `zyme-session` links with `default-features = false`, and the app behind the default `app` feature (Slint, `zyme-app`, wgpu; the binary's `required-features`). The session package links no UI toolkit.
 - **The store keeps JSON, not types** (`Settings` over a `serde_json` map). An area reads its section as its own type (`Settings::area::<T>`, a section that can't be read being the defaults) and writes it back with `set_area`, which replaces only the fields the type has, so a newer Settings' fields survive an older one. `Store::change` reads afresh, edits and writes only when something changed; a file that can't be parsed is an error and is never written over. `Follow::refresh` re-reads on a changed mtime, size or inode (a rename always gives a new inode, so two writes inside one mtime tick still show).
 - **The watcher lives in `zyme-session`** (`zyme-session --follow`, started by the base's `[autostart] settings`), not in a daemon of the app: the session binary is small and has no UI toolkit, and Settings needn't be running for a hand edit of `settings.json` to apply. It polls every 500 ms (the `stat` way `zyme-io` follows `io.json`, no inotify crate), also follows the base (a package upgrade mid-session), writes the ini only when its text differs (so Wayfire reloads only on a real change) and ends when the compositor's Wayland socket goes.

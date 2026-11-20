@@ -91,6 +91,20 @@ fn a_sidebar_click_opens_its_page() {
     assert_eq!(app.get_current(), 0);
 }
 
+/// `--page ID` ([341]): the word after it, and that area's place; an id
+/// that's none of them has none, so the window stays on its first.
+#[test]
+fn page_opens_the_area_it_names() {
+    let args = |line: &str| line.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(page_asked(args("--page background")), Some("background".to_owned()));
+    assert_eq!(page_asked(args("--page")), None);
+    assert_eq!(page_asked(args("")), None);
+    assert_eq!(area_index("background"), AREAS.iter().position(|(id, _)| *id == "background"));
+    #[cfg(target_os = "linux")]
+    assert_eq!(area_index("network"), Some(1));
+    assert_eq!(area_index("nowhere"), None);
+}
+
 #[test]
 fn cpu_names_come_from_x86_and_arm_cpuinfo() {
     let x86 = "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: AMD Ryzen 9 7950X 16-Core Processor\n";

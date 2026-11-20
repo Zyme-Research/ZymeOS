@@ -1,6 +1,20 @@
 # Hello
 
-Hello shows what this computer is made of, and tells you which installed apps may run badly on it and why. Nothing in it can be changed; it reads the machine once when it opens.
+Hello shows what this computer is made of, and tells you which installed apps may run badly on it and why. It reads the machine once when it opens.
+
+The first time you log in, Hello opens by itself with a short welcome.
+
+## The welcome
+
+The welcome walks through a few first choices, one step at a time. **next** moves on, **back** goes back, and **skip** closes the welcome and shows the rest of Hello.
+
+1. **Pick a colour:** the theme every Zyme window is painted on. More colours are in [Settings](settings) ▸ Background & Themes.
+2. **Floating or tiled:** how windows sit on the screen. For now Hello only remembers this choice; the session will switch between the two in a later update.
+3. **Get online:** **open network settings** opens Settings on its Network page, where you join a Wi-Fi network.
+4. **Pull your first pictures:** Zyme comes with no pictures of its own. **show me in Files** opens [Files](files) on your Zyme folder with **pull** marked on the right. Press it, and pictures from the server land in that folder. Do it again whenever you want more.
+5. **A tour is coming:** a short guided tour will start here once it exists.
+
+The welcome shows once for each account. To see it again, press **welcome** at the bottom of Hello.
 
 ## Starting
 
@@ -32,10 +46,10 @@ The verdicts come from simple rules, not from timing anything. Each app states w
 ## From the command line
 
 ```
-zyme-hello [--window]
+zyme-hello [--window] [--welcome]
 ```
 
-With no arguments, `zyme-hello` prints the GPUs the system can see and exits, without opening a window. Developers use this to check that an installed Zyme can reach the graphics. `--window` prints the same list and opens the window.
+With no arguments, `zyme-hello` prints the GPUs the system can see and exits, without opening a window. Developers use this to check that an installed Zyme can reach the graphics. `--window` prints the same list and opens the window. `--welcome` opens the window on the welcome if this account hasn't seen it yet, and otherwise does nothing; the session runs it at every login.
 
 ## Keys
 

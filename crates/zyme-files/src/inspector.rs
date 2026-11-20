@@ -233,6 +233,11 @@ impl Inspector {
         }
     }
 
+    /// Shown from now on, as if toggled on (`--show-pull`).
+    pub fn show(&mut self) {
+        self.chosen = Some(true);
+    }
+
     /// The disk changed: the lineage is worked out again at the next look.
     pub fn forget(&mut self) {
         self.lineage_of = None;
