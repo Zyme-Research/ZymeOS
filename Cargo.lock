@@ -7388,6 +7388,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "zyme-deck"
+version = "0.3.0"
+dependencies = [
+ "fastrand",
+ "futures-channel",
+ "i-slint-backend-testing",
+ "image",
+ "slint",
+ "slint-build",
+ "zyme-app",
+ "zyme-canvas",
+ "zyme-format",
+ "zyme-io",
+ "zyme-matte",
+]
+
+[[package]]
 name = "zyme-docs"
 version = "0.2.0"
 dependencies = [

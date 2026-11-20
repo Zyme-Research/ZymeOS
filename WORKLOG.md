@@ -12,6 +12,41 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [322] #563 — Deck: the window, the opening pick, placement and the first six cards (19 November 2026)
+
+**What:** Deck's window on `zyme-canvas` plays a whole session: the 6 × 4 opening pick, placement with the standing mask brush, the deck as the button (commit, flatten to one 2400 × 3000 layer, deal; undo inside a card only), Ghost, Stain, Stamp, Blur, Dust and Hue with Searcher, Skim and Delay as trait objects in a registry, Zyme Draw's faces and flip, and the Coda's stamped PNG export. 0.2.0 → 0.3.0.
+
+**Where:** feature/322-deck-window
+
+**Choices:**
+- **The table is a library type, `studio::Studio`, with no Slint in it.** The window only forwards input, runs the work it asks for on a thread (`Work::run`: tiles, pictures and Stamp's cutout, the export) and shows `panel`/`dock`/`grid_view`. In tests that work runs inline, so whole sessions run through the real window's callbacks on the testing backend with no event loop.
+- **History is cleared by reopening the piece**, not by a new canvas call: each commit flattens and `Canvas::open`s a one-layer document, and each card's own setup (its pictures, Hue's adjustment layer) is built into the document it opens, so undo can't reach past a commit or take the card's picture away. The camera refits at each, as Zyme Draw re-fits per phase. No change to `zyme-canvas` or `zyme-app`.
+- **A card with no hand tool shuts a `Budget` gate** (`card::Gate`) and holds Noise behind it, so presses do nothing and Move's handles never hang over a piece nothing can move; pans still work. A double-click picks between placed pictures but never the piece under them.
+- **Brightness and contrast are the layer's own (−100 to 100), not Zyme Draw's 25–200%.** Soften, the ground picker (paper white), the deck overlay, card zoom, sounds, hover names and a reduced-motion flip are left out; the modes' keys are written under them. Grids take 8 (Ghost, Stain) and 6 (Stamp) as Zyme Draw's do.
+- **Stamp degrades as Zyme Draw's does:** if `zyme_matte::subject` can't load (no network the first time), the whole picture is placed and the panel says the erase brush is the scissors. Faces are shipped at full size (7.0 MB, under the ~8 MB line) and scaled once to 200 px when decoded; the card back is Zyme Draw's ZYME mark on paper.
+
+**Files:**
+- `crates/zyme-deck/src/{card.rs, card/{graft,reveal,hue,deckwise}.rs, registry.rs, studio.rs, faces.rs, lib.rs, main.rs, tests.rs}`, `ui/app.slint`, `faces/` (15 faces and the back's mark), `Cargo.toml` (0.3.0; zyme-canvas, zyme-format, zyme-io, zyme-matte, image, futures-channel), `docs/deck/index.md`
+- `apps/deck.md` (the fixed 2400 × 3000 canvas decided in §2 and out of §5; §3, §4 rewritten), `components.md` (Deck row: building, 0.3.0), `Cargo.lock`
+
+## [321] #562 — Deck: the deck engine, Zyme Draw's rules playable with no window (2026-11-19)
+
+**What:** Zyme Draw's `deck.js` ported to `zyme_deck::deck`: the opening pick, placement, the stashed picture shuffled in and its Stash Return, the four-and-two rounds, Searcher, Skim, Delay and the Codas, as a `Session` driven by `Action`s. `cards` holds the 23 designs with Zyme Draw's own names and words; `zyme-deck --deal [SEED]` plays a whole house-deck session in a terminal.
+
+**Where:** experiment/320-deck
+
+**Choices:**
+- **Illegal actions are refused, not errors:** `apply` returns `false` and leaves the session as it was, as the reducer returns the same state. The window can send what a press asks for without checking first.
+- **The deck's order is private.** No accessor returns it; `spent`, `remaining` (Codas hidden) and `findable` are Zyme Draw's selectors. Rust's privacy keeps the rule that the next card is never shown.
+- **Seeded with `fastrand`** (already in the workspace), so a seed replays a session exactly and the tests play 500 whole sessions. Restart reseeds from the session's own generator.
+- **Reverberate is in the house deck** (one copy, as `deck.js` has it), so the house deck is 20 cards. The plan in [320] had it as pool-only; `apps/deck.md` is corrected.
+- **Cards are ids, not trait objects, for now.** What a card does to pixels is [322]; the engine only needs each card's id, family and copies. 0.1.0 → 0.2.0.
+
+**Files:**
+- `crates/zyme-deck/src/{lib,cards,deck,text}.rs`, `src/deck/tests.rs` (19 tests), `src/main.rs` (`--deal`), `Cargo.toml` (`fastrand`, 0.2.0)
+- `crates/zyme-deck/docs/deck/index.md`: Deck's help page, which Docs' test asks of every app in the start menu ([320] left it out)
+- `apps/deck.md`, `components.md`
+
 ## [316] #556 — Terminal: Zyme's own terminal in Slint on alacritty_terminal, replacing foot (19 November 2026)
 
 **What:** `zyme-terminal` is now a Slint `AppWindow` app (0.2.0): `alacritty_terminal` 0.26 does the emulation, PTY and history, and the crate draws the grid as runs of text in the theme's ground and ink and foot's 16 greys. It handles 256 colours and truecolor, the alternate screen, mouse reporting, resizing, wheel scrollback, mouse selection and Ctrl+Shift+C/V. foot's package (`build/meta/zyme-terminal/`) is gone, Super+T runs `zyme-terminal`, and Wayfire's bar is no longer kept on it. **Not seen in a booted session:** the `zvm` done criteria are owed (`apps/terminal.md` §6).

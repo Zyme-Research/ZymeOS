@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Deck
+Comment=Card-deck collage: each card dealt is the one tool you have
+Exec=zyme-deck
+Terminal=false
+Categories=Graphics;
+X-Zyme-Glyph=Dk

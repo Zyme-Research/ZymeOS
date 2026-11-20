@@ -1,0 +1,49 @@
+[package]
+name = "zyme-deck"
+version = "0.3.0"
+description = "Deck: card-deck collage, a slim Rust Zyme Draw on zyme-canvas (experiment)"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+slint.workspace = true
+zyme-app.workspace = true
+# The deck's shuffles and the text mode's choices: seedable, so a session
+# replays from its seed.
+fastrand.workspace = true
+# The canvas the cards work on ([322]): camera, layers, the reveal brushes,
+# masks, the transform, undo as a switch, and the export.
+zyme-canvas.workspace = true
+# The piece's layers, blends and effects, and its flatten at each commit.
+zyme-format.workspace = true
+# Its folders (io.json) and the pictures drawn at random from its input.
+zyme-io.workspace = true
+# Stamp's cutout (`zyme_matte::subject`, pure Rust), run on a thread.
+zyme-matte.workspace = true
+# The faces decoded, thumbnails made, cutouts trimmed.
+image = { workspace = true, features = ["png"] }
+# A picture read, or the piece written, on a worker thread reports back to
+# the UI thread.
+futures-channel.workspace = true
+
+[dev-dependencies]
+# The window driven headless in tests, and zyme-app's check that nothing is
+# cut off at the window's minimum size (`zyme_app::testing`).
+i-slint-backend-testing.workspace = true
+zyme-app = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+slint-build.workspace = true
+
+# Qt loads its Wayland plugin (qt6-wayland), and the winit fallback EGL,
+# Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
+# The .desktop file is how the shell's start menu finds it.
+[package.metadata.deb]
+depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+section = "graphics"
+assets = [
+    ["target/release/zyme-deck", "usr/bin/", "755"],
+    ["zyme-deck.desktop", "usr/share/applications/", "644"],
+    ["docs/deck/*", "usr/share/zyme/docs/deck/", "644"],
+]

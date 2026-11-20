@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-11-19 — Zyme Draw's Rust rebuild starts, as Deck
+
+*The author's ruling of 19 November 2026, after the read of 18 November (inventory in `apps/deck.md` §3). Opens rumination [320] (#561).*
+
+- **[decided]** **The slim Rust Zyme Draw is named Deck** (`zyme-deck`). *Zyme Draw called itself Deck inside; `zyme-draw` stays the full JS app's package.*
+- **[decided]** **It's a separate app on `zyme-canvas`, staged in this workspace on `experiment/320-deck`**, with the essential tools only and no heavy runtime. zymeDraw is left as it is, as the source to port from. → `apps/deck.md`, `components.md`
+- **[open]** What it revises in `CONTEXT.md` §4.5 ("don't refactor desktop Zyme now"; "migrates to Tauri"), the essential set, the canvas size and the JS app's future: [320].
+
 ## 2026-11-19 — The terminal is built in-house, on alacritty_terminal
 
 *The author's issue [316] (#556), built there. Reverses `components.md`'s Terminal row, "Not built in-house" (Debian's foot with Zyme's colours, `build/meta/zyme-terminal/`).*
